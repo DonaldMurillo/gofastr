@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -362,7 +363,9 @@ func (w *Writer) listPruneFiles() ([]pruneFile, int64, error) {
 			total += info.Size()
 		}
 	}
-	slices.SortStableFunc(files, func(a, b pruneFile) int { return a.day.Compare(b.day) })
+	sort.SliceStable(files, func(i, j int) bool {
+		return (func(a, b pruneFile) int { return a.day.Compare(b.day) })(files[i], files[j]) < 0
+	})
 	return files, total, nil
 }
 

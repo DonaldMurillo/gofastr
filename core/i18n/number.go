@@ -105,7 +105,7 @@ func Currency[N Numeric](ctx context.Context, amount N, code string) string {
 }
 
 func standardCurrencyDigits(code string) int {
-	if digits, ok := cldrCurrencyDigits[code]; ok {
+	if digits, ok := loadCLDRTables().currencyDigits[code]; ok {
 		return digits
 	}
 	return cldrCurrencyDefaultDigits

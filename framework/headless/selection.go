@@ -123,8 +123,8 @@ func SelectionItem(p SelectionItemProps, s Classes) render.HTML {
 // PartSelectionCopy wraps a Selection's Copy control in its hooks.
 const PartSelectionCopy Part = "selection-copy"
 
-func init() {
-	Register(Spec{
+func registerSpec_selection_1() {
+	registerBuiltin(Spec{
 		Name:    "Selection",
 		Anatomy: []Part{PartRoot, PartBody, PartActions, PartStatus, PartControl, PartSelectionCopy},
 		Hooks: []string{"data-hui-selection", "data-hui-selection-count", "data-hui-selection-signal",
@@ -166,7 +166,7 @@ func init() {
 			}}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "SelectionItem",
 		Anatomy: []Part{PartRoot, PartControl, PartBody},
 		WithParts: func(s Classes, parts Parts) render.HTML {

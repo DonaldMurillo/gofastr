@@ -1,0 +1,570 @@
+[data-cui-comp="ui-data-table"] { display: grid; gap: var(--spacing-md, 8px); }
+/* The scroll box is the containing block for a cell's absolutely
+   positioned parts (a visually hidden label, a menu panel), so the
+   clip holds them; otherwise they widen the page from where they sit
+   in a table wider than the viewport. */
+[data-cui-comp="ui-data-table"] .fui-data-table__scroll {
+  position: relative;
+  overflow: auto;
+  max-block-size: var(--ui-data-table-max-block-size, none);
+  border: var(--stroke-thin, 1px) solid var(--color-border);
+  border-radius: var(--radii-lg);
+  background: var(--color-surface);
+}
+[data-cui-comp="ui-data-table"].fui-data-table--flush .fui-data-table__scroll {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* The scroll region is a keyboard tab stop (tabindex=0, so it can be
+   scrolled by keyboard whenever it overflows), so its focus state
+   must be visible. */
+[data-cui-comp="ui-data-table"] .fui-data-table__scroll:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__caption {
+  text-align: start;
+  padding: calc(var(--spacing-sm, 4px) * 2.5) var(--spacing-lg, 16px);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  background: var(--color-surface-soft);
+  border-bottom: var(--stroke-thin, 1px) solid var(--color-border);
+  caption-side: top;
+}
+/* A cell's height counts its inset and rule: content-box sizing would
+   add them on top of the row height. */
+[data-cui-comp="ui-data-table"] .fui-data-table__table th,
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])) {
+  box-sizing: border-box;
+  padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
+  text-align: start;
+  vertical-align: middle;
+  border-bottom: var(--stroke-thin, 1px) solid var(--color-border);
+}
+/* Body rows are the control height plus a 4px inset (52px at the
+   comfortable density, 44px at the compact one): a row action (View,
+   Edit) fits inside the inset instead of stretching its row, and a
+   text-only row lands on the same height. */
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])) {
+  padding-block: var(--spacing-sm, 4px);
+  block-size: calc(var(--fui-density-control-h, var(--spacing-touch-target)) + 2 * var(--spacing-sm, 4px));
+  white-space: nowrap;
+}
+/* A cell holds its value on one line, so a wide table scrolls in its
+   box instead of breaking a date at its hyphens. Column.Wrap opts a
+   prose column out, inside a minimum width. */
+/* An empty result keeps its head, which can outgrow a narrow column.
+   The empty state stays in view at the scroll region's width instead
+   of scrolling off with the head, and wraps. */
+[data-cui-comp="ui-data-table"].is-empty .fui-data-table__scroll { container-type: inline-size; }
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).fui-data-table__empty { white-space: normal; block-size: auto; }
+[data-cui-comp="ui-data-table"] .fui-data-table__empty > * {
+  position: sticky;
+  inset-inline-start: var(--spacing-lg, 16px);
+  max-inline-size: calc(100cqi - 2 * var(--spacing-lg, 16px));
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).is-wrap {
+  white-space: normal;
+  /* A route, a URL or an id is one long word: it breaks where it must,
+     or it widens the table past its frame and pushes the last columns
+     out of sight. */
+  overflow-wrap: anywhere;
+  min-inline-size: var(--ui-data-table-wrap-width, 16rem);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).is-truncate {
+  max-inline-size: var(--ui-data-table-truncate-width, 20rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A code box in a truncated cell is one atomic box the cell's ellipsis
+   cannot reach: it is held to the cell's width and ends its own text.
+   Left alone it is laid out at its full length under the cell's clip,
+   with its end edge cut off. Code only: the same rule on every child
+   drew a hidden one (it out-ranks [hidden]) and collapsed a row of
+   controls to a few pixels. */
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).is-truncate > code:not([hidden]) {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr:last-child :is(td, th:where([scope="row"])) {
+  border-bottom: 0;
+}
+/* A table cell's height is a minimum: the header row holds the
+   control height whether or not a column sorts. */
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead { position: sticky; inset-block-start: 0; z-index: 1; }
+[data-cui-comp="ui-data-table"] .fui-data-table__table tbody th[scope="row"] { font-weight: var(--font-weight-medium); }
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead th {
+  block-size: var(--fui-density-control-h, var(--spacing-touch-target));
+  padding-block: 0;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  background: var(--color-surface-soft);
+  /* Each cell's fill bleeds 1px over its right edge: at a fractional
+     column edge on a 1x display the two anti-aliased fills otherwise
+     leave a light hairline seam. (A row fill is still painted per cell.)
+     The scroll wrapper clips the last cell's bleed. */
+  box-shadow: 1px 0 0 var(--color-surface-soft);
+  white-space: nowrap;
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr {
+  transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr:hover {
+  background: color-mix(in oklab, var(--color-surface-soft) 50%, transparent);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table .is-align-end   { text-align: end; }
+/* A fitted column takes its content's width; the spare width goes to
+   the data columns. */
+[data-cui-comp="ui-data-table"] .fui-data-table__table .is-fit { inline-size: 1%; }
+[data-cui-comp="ui-data-table"] .fui-data-table__select {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--fui-density-control-h, var(--spacing-touch-target));
+  vertical-align: middle;
+  cursor: pointer;
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table .is-align-center { text-align: center; }
+[data-cui-comp="ui-data-table"] .fui-data-table__sort {
+  display: inline-flex;
+  align-items: center;
+  /* The density's control height on both axes. Sort headers are the
+     most-tapped element in a data table on mobile, and short column
+     labels like "Email" (38px wide) failed the 44px width floor. */
+  min-block-size: var(--fui-density-control-h, var(--spacing-touch-target));
+  min-inline-size: var(--fui-density-control-h, var(--spacing-touch-target));
+  gap: var(--spacing-sm, 0.25rem);
+  box-sizing: border-box;
+  background: transparent;
+  border: 0;
+  padding: 0 var(--spacing-sm, 0.25rem);
+  /* The anchor's own inset hangs into the cell's padding, so the
+     label lines up with the values under it. */
+  margin-inline: calc(-1 * var(--spacing-sm, 0.25rem));
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__sort:hover {
+  color: var(--color-text, #09090B);
+  text-decoration: none;
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__sort:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+/* The direction indicator is drawn from aria-sort, the same
+   attribute assistive technology reads: state and appearance share
+   one source and cannot disagree. The markup carries no glyph. A
+   sortable column at rest (a sort link, no aria-sort) shows the
+   up-down chevrons, quiet; the sorted one shows its arrow at full
+   strength. */
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead th .fui-data-table__sort::after {
+  content: "";
+  flex: none;
+  inline-size: var(--ui-data-table-sort-icon-size, 14px);
+  block-size: var(--ui-data-table-sort-icon-size, 14px);
+  background: currentColor;
+  opacity: var(--opacity-muted, 0.6);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='7 15 12 20 17 15'/%3E%3Cpolyline points='7 9 12 4 17 9'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='7 15 12 20 17 15'/%3E%3Cpolyline points='7 9 12 4 17 9'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+/* A mask icon is painted by its background, which forced colours turn
+   to Canvas; opting out and painting CanvasText keeps it visible. */
+@media (forced-colors: active) {
+  [data-cui-comp="ui-data-table"] .fui-data-table__table thead th .fui-data-table__sort::after { forced-color-adjust: none; background: CanvasText; }
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead th[aria-sort="ascending"] .fui-data-table__sort::after {
+  opacity: 1;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='19' x2='12' y2='5'/%3E%3Cpolyline points='5 12 12 5 19 12'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='19' x2='12' y2='5'/%3E%3Cpolyline points='5 12 12 5 19 12'/%3E%3C/svg%3E");
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead th[aria-sort="descending"] .fui-data-table__sort::after {
+  opacity: 1;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='5' x2='12' y2='19'/%3E%3Cpolyline points='19 12 12 19 5 12'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='12' y1='5' x2='12' y2='19'/%3E%3Cpolyline points='19 12 12 19 5 12'/%3E%3C/svg%3E");
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead th[aria-sort="ascending"],
+[data-cui-comp="ui-data-table"] .fui-data-table__table thead th[aria-sort="descending"] {
+  color: var(--color-text);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+}
+[data-cui-comp="ui-data-table"] .fui-data-table__note {
+  margin: 0;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-muted);
+}
+/* The summary takes the left; the tools and the pager hold the right. */
+[data-cui-comp="ui-data-table"] .fui-data-table__summary {
+  margin-inline-end: auto;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Responsive-cards mode (Container Queries).
+   The .fui-data-table__scroll wrapper becomes a containment context
+   so the table responds to its own container's inline size — not the
+   viewport. A wide table in a narrow sidebar collapses to cards even
+   when the page itself is wide. */
+[data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__scroll {
+  container-type: inline-size;
+  /* Keep horizontal scroll: at container widths > 640px the table is still a
+     table and can be wider than its column — it must scroll WITHIN this
+     wrapper, not push the page. Below 640px it collapses to cards (block,
+     full-width) so there's nothing to scroll anyway. */
+  overflow-x: auto;
+}
+
+@container (max-width: 640px) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table,
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tbody,
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tr,
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])) {
+    display: block;
+    inline-size: 100%;
+    /* The card's padding and border sit inside that width. */
+    box-sizing: border-box;
+    /* A card is as wide as the phone: its values wrap. */
+    white-space: normal;
+  }
+  /* The caption is a block like the rest: left as a table caption
+     inside a table that is no longer one, it shrank to its longest
+     word and wrapped in a box of its own at the corner. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__caption:not(.fui-visually-hidden) {
+    display: block;
+    box-sizing: border-box;
+    inline-size: 100%;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead {
+    /* Visually hide the header row — labels travel with each cell via
+       data-label and the ::before pseudo. Keep it accessible for screen
+       readers via clip-path so column semantics aren't lost. */
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: clip;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Clipped, not removed: a header control that takes focus (a sort
+     link, the select-all box) draws the row, the way a skip link
+     appears, so a keyboard user sees where focus is and can sort. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within {
+    position: static;
+    display: block;
+    inline-size: auto;
+    block-size: auto;
+    overflow: visible;
+    clip-path: none;
+    /* Room for the focus ring inside the scroll wrapper's clip. */
+    padding-block-start: var(--spacing-sm, 4px);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within tr {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--spacing-md, 8px);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within th {
+    display: block;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within th:empty {
+    display: none;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tr {
+    border: var(--stroke-thin, 1px) solid var(--color-border);
+    border-radius: var(--radii-lg);
+    margin-block-end: var(--spacing-md, 8px);
+    padding: var(--spacing-sm, 4px) calc(var(--spacing-sm, 4px) * 3);
+    background: var(--color-surface);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tbody tr:hover {
+    background: var(--color-surface, #FFFFFF);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-md, 8px);
+    /* The row rhythm's block-size is a minimum in table layout but an
+       exact height on a flex box: a card cell grows to its content. */
+    block-size: auto;
+    padding-block: var(--spacing-sm, 4px);
+    padding-inline: 0;
+    border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+    text-align: end;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):last-child {
+    border-block-end: 0;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"]))::before {
+    content: attr(data-label);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-text-muted);
+    text-align: start;
+    flex: 0 0 auto;
+  }
+  /* Cells without a data-label (e.g. the Actions column) drop the
+     header pseudo and fill the row. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):not([data-label])::before {
+    content: none;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):not([data-label]) {
+    justify-content: flex-end;
+  }
+  /* A labelled cell's value is one part, however many it is made of,
+     and wraps inside its share of the line. A label-less cell's
+     controls stay apart, each its own part. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__value {
+    min-inline-size: 0;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):not([data-label]) > .fui-data-table__value {
+    display: contents;
+  }
+  /* The empty row's one spanning cell holds the empty state, which
+     fills the card rather than aligning to its end. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"]))[colspan] {
+    display: block;
+    text-align: start;
+  }
+}
+
+/* Responsive-rows mode: below 720px of container each row is a
+   two-line row, the phone list of a record index. The slots are the
+   cells' is-phone-* classes; a cell with none is not drawn. */
+[data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__scroll {
+  container-type: inline-size;
+  overflow-x: auto;
+}
+
+@container (max-width: 720px) {
+  /* As in the card layout: a caption is a block here. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__caption:not(.fui-visually-hidden) {
+    display: block;
+    box-sizing: border-box;
+    inline-size: 100%;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table,
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody {
+    display: block;
+    inline-size: 100%;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: clip;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Clipped, not removed: a header control that takes focus (a sort
+     link, the select-all box) draws the row, the way a skip link
+     appears, so a keyboard user sees where focus is and can sort. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within {
+    position: static;
+    display: block;
+    inline-size: auto;
+    block-size: auto;
+    overflow: visible;
+    clip-path: none;
+    /* Room for the focus ring inside the scroll wrapper's clip. */
+    padding-block-start: var(--spacing-sm, 4px);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within tr {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--spacing-md, 8px);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within th {
+    display: block;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within th:empty {
+    display: none;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "lead title meta end" "lead subtitle detail end";
+    align-items: center;
+    column-gap: calc(var(--spacing-sm, 4px) * 3);
+    row-gap: var(--spacing-xs, 2px);
+    padding: calc(var(--spacing-sm, 4px) * 3) calc(var(--spacing-sm, 4px) * 3.5);
+    border-block-end: var(--stroke-thin, 1px) solid var(--color-border);
+  }
+  /* A row with nothing to select keeps no empty lead column or gap. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "title meta end" "subtitle detail end";
+  }
+  /* Flush rows line up with the card's own content. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows.fui-data-table--flush .fui-data-table__table tbody tr {
+    padding-inline: 0;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:last-child {
+    border-block-end: 0;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])) {
+    display: none;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"]))[class*="is-phone-"] {
+    display: block;
+    inline-size: auto;
+    block-size: auto;
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* A column that wraps on a wide screen wraps in its slot too: an
+     error message or a log line cut to one line on a phone cannot be
+     read anywhere else. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-wrap[class*="is-phone-"] {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* A chip or an id in a slot is one atomic box the cell's ellipsis
+     cannot reach: it is held to the cell's width and ends its own text
+     instead. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"]))[class*="is-phone-"] > * {
+    max-inline-size: 100%;
+    vertical-align: middle;
+  }
+  /* The checkbox and the row menu are controls, never clipped. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-lead {
+    grid-area: lead;
+    display: flex;
+    min-inline-size: max-content;
+    overflow: visible;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-title { grid-area: title; font-weight: var(--font-weight-medium); }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-subtitle {
+    grid-area: subtitle;
+    color: var(--color-text-muted);
+    font-size: var(--text-sm, 0.875rem);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { grid-area: meta; justify-self: end; text-align: end; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail {
+    grid-area: detail;
+    justify-self: end;
+    text-align: end;
+    color: var(--color-text-muted);
+    font-size: var(--text-sm, 0.875rem);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])):is(.is-phone-meta, .is-phone-detail) > [data-cui-comp="ui-layout"] {
+    align-items: flex-end;
+    justify-items: end;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-end {
+    grid-area: end;
+    min-inline-size: max-content;
+    overflow: visible;
+  }
+  /* A row with no subtitle or detail centres its one line. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table .is-phone-title:last-child { grid-row: 1 / span 2; }
+  /* The empty row's one spanning cell holds the empty state. */
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> :is(td, th:where([scope="row"]))[colspan]) {
+    display: block;
+    padding: 0;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"]))[colspan] {
+    display: block;
+    text-align: start;
+  }
+}
+
+/* A narrow phone row (a 320px screen) gives each slot a line of its own:
+   beside a badge, a price and the row menu the title kept a few pixels
+   and a name read "C…", and a badge and a price side by side still ran
+   into each other. The meta and detail start where the title does, and
+   the columns close up so the text keeps more of the width. */
+@container (max-width: 21rem) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "lead title end" "lead subtitle end";
+    column-gap: var(--spacing-md, 8px);
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title end" "subtitle end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-meta, > .is-phone-detail) {
+    grid-template-areas: "lead title end" "lead subtitle end" "lead meta end" "lead detail end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-meta, > .is-phone-detail):not(:has(> .is-phone-lead)) {
+    grid-template-areas: "title end" "subtitle end" "meta end" "detail end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail,
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { justify-self: start; text-align: start; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])):is(.is-phone-meta, .is-phone-detail) > [data-cui-comp="ui-layout"] {
+    align-items: flex-start;
+    justify-items: start;
+  }
+}
+@container (17rem <= width <= 21rem) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
+    grid-template-areas: "lead title meta" "lead subtitle detail";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)):not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    grid-template-areas: "title meta" "subtitle detail";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) > :is(.is-phone-meta, .is-phone-detail) {
+    justify-self: end;
+    text-align: end;
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:not(:has(> .is-phone-end)) > :is(.is-phone-meta, .is-phone-detail) > [data-cui-comp="ui-layout"] {
+    align-items: flex-end;
+    justify-items: end;
+  }
+}
+/* When a phone row places a full button or action form in PhoneEnd, keep it
+   on its own trailing row below the content on phones (<= 26rem) so the
+   title column is never crushed to a few characters beside lead + meta +
+   button. Compact icon menus without .fui-button/form stay inline on the right. */
+@container (max-width: 26rem) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-end :is(.fui-button, form)) {
+    grid-template-columns: auto minmax(0, 1fr) fit-content(35%);
+    grid-template-areas: "lead title meta" "lead subtitle detail" "end end end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-end :is(.fui-button, form)):not(:has(> .is-phone-lead)) {
+    grid-template-columns: minmax(0, 1fr) fit-content(35%);
+    grid-template-areas: "title meta" "subtitle detail" "end end";
+  }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> .is-phone-end :is(.fui-button, form)) > .is-phone-end {
+    justify-self: start;
+    padding-block-start: var(--spacing-xs, 2px);
+  }
+}
+/* Small row-action buttons stay compact on fine-pointer desktops but restore
+   the touch-target floor on coarse-pointer phones (WCAG 2.5.5). */
+@media (pointer: coarse) {
+  :where([data-cui-comp="ui-data-table"]) .fui-button--small {
+    min-block-size: var(--spacing-touch-target, 44px);
+  }
+}

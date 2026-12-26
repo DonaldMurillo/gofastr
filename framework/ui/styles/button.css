@@ -1,0 +1,168 @@
+.fui-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fui-density-gap);
+  /* Density owns the touch target: --fui-density-control-h is the
+     theme's control height — the --spacing-touch-target token
+     (44px by default, the WCAG 2.5.5 floor) at comfortable density,
+     36px at compact. An explicit Size wins over it — see the size
+     rules below, which is why they come after this one. The block
+     padding is the --ui-control-padding-y knob (default 10px), shared
+     with the text inputs, so a dense surface (a desktop window)
+     tightens every control at once. */
+  min-height: var(--fui-density-control-h);
+  padding: var(--ui-control-padding-y, 10px) var(--spacing-lg);
+  border: var(--stroke-thin, 1px) solid transparent;
+  border-radius: var(--fui-button-radius);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--leading-tight, 1.2);
+  /* flex: 0 0 auto sizes the button to its unwrapped label (max-content), so
+     wrapping action rows move whole controls to the next line first. The
+     clamp below is container-driven, not viewport-driven: only a label wider
+     than its own container (a sidebar rail, a card cell — at any viewport)
+     wraps inside the bounded button. break-word, NOT anywhere: break-word
+     adds emergency break points at render time without entering min-content
+     sizing, so table/grid layout (a DataTable actions column under column
+     pressure) keeps the intact label as the button's minimum and overflows
+     horizontally instead of letter-stacking it. */
+  max-inline-size: 100%;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  text-decoration: none;
+  text-transform: var(--ui-button-case, none);
+  transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), translate var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), box-shadow var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+/* The display above beats the UA's [hidden] rule; a button a script
+   reveals once it can drive it must stay hidden until then. */
+.fui-button[hidden] { display: none; }
+/* Pointer motion. Knobs: --ui-button-shadow (the resting shadow of a
+   primary, danger or secondary button, default --shadow-xs),
+   --ui-button-hover-shadow and --ui-button-active-shadow, and
+   --ui-button-hover-translate / --ui-button-active-translate (default
+   0). Each falls back to the shared --ui-press-* knob every
+   clickable surface reads, then to the state before it. A press-down
+   theme lifts on hover and sinks flat on click without touching this
+   sheet.
+   The motion uses the individual translate property, never transform,
+   so a component that positions a button with transform keeps it; and
+   a state writes only --fui-button-state-shadow, so a component that
+   sets its button's box-shadow outright keeps that too. */
+.fui-button:hover:not(:disabled, [aria-disabled="true"]) {
+  translate: var(--ui-button-hover-translate, var(--ui-press-hover-translate, 0));
+  --fui-button-state-shadow: var(--ui-button-hover-shadow, var(--ui-press-hover-shadow, var(--ui-button-shadow, var(--shadow-xs))));
+}
+.fui-button:active:not(:disabled, [aria-disabled="true"]) {
+  translate: var(--ui-button-active-translate, var(--ui-press-active-translate, var(--ui-button-hover-translate, var(--ui-press-hover-translate, 0))));
+  --fui-button-state-shadow: var(--ui-button-active-shadow, var(--ui-press-active-shadow, var(--ui-button-hover-shadow, var(--ui-press-hover-shadow, var(--ui-button-shadow, var(--shadow-xs))))));
+}
+/* The shared focus ring: a 2px outline in the subtle ink, offset off
+   the control. An outline (never a box-shadow) so it survives forced
+   colours and never fights the control's own shadow; text-subtle so it
+   clears 3:1 on the page in both schemes. */
+.fui-button:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+.fui-button:disabled,
+.fui-button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: var(--opacity-disabled, 0.5);
+}
+/* The action lifecycle marks an in-flight request with aria-busy; the
+   click that started it must not still read as ready for another. */
+.fui-button[aria-busy="true"] { cursor: progress; }
+
+/* Variants. Primary and danger read the treatment trio the
+   component-options compiler declares per variant at every theme
+   boundary (filled, outline or soft); their contrast is the theme's
+   to keep — the trio resolves the same --color-primary /
+   --color-primary-fg pair the tokens guarantee. Hover lays a tint of
+   the label's own ink over whatever the treatment fills: white over a
+   near-black filled primary, the brand colour over an outline's
+   transparent face or a soft wash, so every treatment answers the
+   pointer. Secondary is the neutral outline and ghost is transparent
+   with text ink; neither reads a treatment. */
+.fui-button--primary {
+  background: var(--fui-button-primary-bg);
+  color: var(--fui-button-primary-fg);
+  border-color: var(--fui-button-primary-border);
+  box-shadow: var(--fui-button-state-shadow, var(--ui-button-shadow, var(--shadow-xs)));
+}
+.fui-button--danger {
+  background: var(--fui-button-danger-bg);
+  color: var(--fui-button-danger-fg);
+  border-color: var(--fui-button-danger-border);
+  box-shadow: var(--fui-button-state-shadow, var(--ui-button-shadow, var(--shadow-xs)));
+}
+.fui-button--primary:hover:not(:disabled, [aria-disabled="true"]),
+.fui-button--danger:hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: linear-gradient(color-mix(in oklab, currentColor 12%, transparent), color-mix(in oklab, currentColor 12%, transparent));
+}
+.fui-button--secondary {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-color: var(--color-border);
+  box-shadow: var(--fui-button-state-shadow, var(--ui-button-shadow, var(--shadow-xs)));
+}
+/* QuietUntilDirty: the leave guard sets data-hui-dirty on the form
+   and on a control naming it by form=; until then the button reads
+   as idle, in body text so its label and chips keep their contrast. */
+.fui-button--until-dirty:not([data-hui-dirty]) {
+  background: var(--color-surface-soft);
+  color: var(--color-text);
+  border-color: var(--color-border);
+}
+.fui-button--ghost {
+  background: transparent;
+  color: var(--color-text);
+  border-color: transparent;
+}
+.fui-button--secondary:hover:not([aria-pressed="true"]),
+.fui-button--ghost:hover:not([aria-pressed="true"]) {
+  background: var(--color-surface-soft);
+}
+.fui-button--secondary[aria-pressed="true"],
+.fui-button--ghost[aria-pressed="true"] {
+  background: var(--color-primary);
+  color: var(--color-primary-fg);
+  border-color: var(--color-primary);
+}
+.fui-button--secondary[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]),
+.fui-button--ghost[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: linear-gradient(color-mix(in oklab, currentColor 12%, transparent), color-mix(in oklab, currentColor 12%, transparent));
+}
+
+/* The icon part: sized by the glyph it carries, never squeezed by the
+   label's own line box. */
+.fui-button__icon { display: inline-flex; flex: 0 0 auto; }
+
+/* Size modifiers — the default Button size meets WCAG 2.5.5 through
+   the density rule above. --small explicitly opts out of the density
+   floor for compact row-action contexts (table rows, dense toolbars)
+   where the parent row already provides the tap area. --large bumps
+   padding + font-size for hero CTAs. Both set their own min-height,
+   so an explicit Size wins over whatever the theme's density set.
+   Knob: --ui-button-large-min-height (48px) is the large size's floor. */
+.fui-button--small {
+  min-height: auto;
+  padding: calc(var(--spacing-sm, 4px) * 1.5) calc(var(--spacing-sm, 4px) * 2.5);
+  gap: calc(var(--spacing-sm, 4px) * 1.5);
+}
+.fui-button--large {
+  min-height: var(--ui-button-large-min-height, 48px);
+  padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-xl, 24px);
+  font-size: var(--text-base);
+}
+/* IconOnly: a square the control's height, the glyph centred. */
+.fui-button--icon {
+  min-inline-size: var(--fui-density-control-h);
+  padding-inline: 0;
+}
+.fui-button--small:where(.fui-button--icon) {
+  min-inline-size: 0;
+  padding: calc(var(--spacing-sm, 4px) * 1.5);
+}

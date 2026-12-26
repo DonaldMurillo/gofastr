@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -96,6 +97,8 @@ func listFolder(root *os.Root, rel string) (fsListOutput, *Error) {
 	for _, e := range entries {
 		out.Entries = append(out.Entries, fsListEntry{Name: e.Name(), IsDir: e.IsDir()})
 	}
-	slices.SortFunc(out.Entries, func(a, b fsListEntry) int { return strings.Compare(a.Name, b.Name) })
+	sort.Slice(out.Entries, func(i, j int) bool {
+		return (func(a, b fsListEntry) int { return strings.Compare(a.Name, b.Name) })(out.Entries[i], out.Entries[j]) < 0
+	})
 	return out, nil
 }

@@ -5,7 +5,7 @@
 package docs
 
 import (
-	"embed"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"slices"
@@ -14,11 +14,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
-//go:embed content/*.md
-var contentFS embed.FS
+//go:generate go run ../../internal/gzembed/cmd/packembed -out content.tar.gz content/*.md
+
+//go:embed content.tar.gz
+var contentTarGZ []byte
+
+var contentFS = &gzembed.TarFS{DataPtr: &contentTarGZ}
 
 // Topic describes a single doc file in the embedded tree.
 type Topic struct {

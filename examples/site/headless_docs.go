@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"go/format"
 	"slices"
 	"strings"
 	"unicode"
@@ -1161,8 +1160,12 @@ func (s *HeadlessPrimitiveScreen) referenceSection() render.HTML {
 
 func starterClassesCode(spec headless.Spec) string {
 	prefix := "my-" + headlessSlug(spec.Name)
-	var b strings.Builder
-	b.WriteString("package p\nfunc f() {\nclasses := headless.Classes{\n")
+	type entry struct {
+		key string
+		cls string
+	}
+	entries := make([]entry, 0, len(spec.Anatomy))
+	maxKey := 0
 	for _, part := range spec.Anatomy {
 		key := fmt.Sprintf("%q", string(part))
 		if sym, ok := sharedPartSymbols[part]; ok {
@@ -1172,25 +1175,31 @@ func starterClassesCode(spec headless.Spec) string {
 		if part != headless.PartRoot {
 			cls = prefix + "__" + string(part)
 		}
-		fmt.Fprintf(&b, "%s: %q,\n", key, cls)
+		entries = append(entries, entry{key: key, cls: cls})
+		if len(key) > maxKey {
+			maxKey = len(key)
+		}
 	}
-	b.WriteString("}\n")
+	var b strings.Builder
+	if len(entries) == 0 {
+		b.WriteString("classes := headless.Classes{}")
+	} else {
+		b.WriteString("classes := headless.Classes{\n")
+		for _, e := range entries {
+			b.WriteByte('\t')
+			b.WriteString(e.key)
+			b.WriteByte(':')
+			for i := 0; i <= maxKey-len(e.key); i++ {
+				b.WriteByte(' ')
+			}
+			fmt.Fprintf(&b, "%q,\n", e.cls)
+		}
+		b.WriteByte('}')
+	}
 	if !slices.Contains(headlessNoPropsStruct, spec.Name) {
-		fmt.Fprintf(&b, "\n// Pass classes (or nil for unstyled HTML) to headless.%s:\n// headless.%s(headless.%sProps{...}, classes)\n", spec.Name, spec.Name, spec.Name)
+		fmt.Fprintf(&b, "\n\n// Pass classes (or nil for unstyled HTML) to headless.%s:\n// headless.%s(headless.%sProps{...}, classes)", spec.Name, spec.Name, spec.Name)
 	}
-	b.WriteString("}\n")
-	formatted, err := format.Source([]byte(b.String()))
-	if err != nil {
-		return strings.TrimSpace(b.String())
-	}
-	body := string(formatted)
-	_, body, _ = strings.Cut(body, "func f() {\n")
-	body = strings.TrimSuffix(strings.TrimSpace(body), "}")
-	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimPrefix(line, "\t")
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	return b.String()
 }
 
 var voidHTMLTags = map[string]bool{

@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed resizable.js
-var resizableJS string
+var resizableJS = behaviorsFS.MustString("resizable.js")
 
 // ResizableBehaviorName is the module that drives pointer/touch drag,
 // keyboard separator stepping, and width preset buttons for Resizable.

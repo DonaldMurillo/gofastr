@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -137,8 +138,10 @@ func SetUnmounted(p string, entries []Unmounted) error {
 		}
 	}
 	entries = slices.Clone(entries)
-	slices.SortFunc(entries, func(a, b Unmounted) int {
-		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Path, b.Path))
+	sort.Slice(entries, func(i, j int) bool {
+		return (func(a, b Unmounted) int {
+			return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Path, b.Path))
+		})(entries[i], entries[j]) < 0
 	})
 	var body strings.Builder
 	if len(entries) > 0 {

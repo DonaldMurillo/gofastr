@@ -129,8 +129,8 @@ func Counter(p CounterProps, s Classes) render.HTML {
 	)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_counter_1() {
+	registerBuiltin(Spec{
 		Name:    "Counter",
 		Anatomy: []Part{PartRoot, PartCounterDecrement, PartCounterValue, PartCounterIncrement},
 		Hooks:   []string{"data-hui-counter-value", "data-hui-counter-animate", "data-hui-counter-from", "data-hui-counter-to", "data-hui-counter-ms"},

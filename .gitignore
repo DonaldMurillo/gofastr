@@ -106,6 +106,13 @@ logs/
 *.tar
 *.tar.gz
 *.tgz
+# Checked-in compressed embed archives (each verified by a disk parity test).
+!core-ui/runtime/assets.tar.gz
+!framework/docs/content.tar.gz
+!framework/headless/behaviors.tar.gz
+!framework/ui/dictate_assets.tar.gz
+!framework/ui/styles.tar.gz
+!internal/upgrade/registry.tar.gz
 
 # ---- Build artifacts ----
 # Canonical output directory for `make build`, `make build-all`,

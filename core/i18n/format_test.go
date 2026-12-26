@@ -346,9 +346,10 @@ func TestMatchCLDR(t *testing.T) {
 }
 
 func TestNumberingSystemsKnown(t *testing.T) {
-	for id, i := range cldrLocaleIndex {
-		if _, ok := zeroDigits[cldrLocales[i].numbering]; !ok {
-			t.Errorf("%s: numbering system %q has no zero digit", id, cldrLocales[i].numbering)
+	tbl := loadCLDRTables()
+	for id, i := range tbl.localeIndex {
+		if _, ok := zeroDigits[tbl.locales[i].numbering]; !ok {
+			t.Errorf("%s: numbering system %q has no zero digit", id, tbl.locales[i].numbering)
 		}
 	}
 }
@@ -479,11 +480,12 @@ func inHourCycle(tag string, h HourCycle) context.Context {
 }
 
 func TestHourCycleInEveryLocale(t *testing.T) {
-	for id, i := range cldrLocaleIndex {
-		if _, ok := cldrClockIndex[id]; !ok {
+	tables := loadCLDRTables()
+	for id, i := range tables.localeIndex {
+		if _, ok := tables.clockIndex[id]; !ok {
 			t.Errorf("%s has no clock patterns", id)
 		}
-		m := cldrMatch{loc: &cldrLocales[i], id: id}
+		m := cldrMatch{loc: &tables.locales[i], id: id}
 		for _, h := range []HourCycle{Hour12, Hour24} {
 			for _, s := range []TimeStyle{TimeShort, TimeMedium, TimeLong, TimeFull} {
 				if p := m.timePattern(inHourCycle("en", h), s); !onClock(p, h) || twiceQuoted(p) {
