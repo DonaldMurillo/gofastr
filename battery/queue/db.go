@@ -34,12 +34,13 @@ type DBQueue struct {
 	dialect dbDialect
 	logger  *slog.Logger
 
-	handlers       map[string]Handler
-	workers        int
-	lease          time.Duration
-	handlerTimeout time.Duration
-	stop           chan struct{}
-	stopped        chan struct{}
+	schedulerLegacy bool
+	handlers        map[string]Handler
+	workers         int
+	lease           time.Duration
+	handlerTimeout  time.Duration
+	stop            chan struct{}
+	stopped         chan struct{}
 
 	started bool
 
