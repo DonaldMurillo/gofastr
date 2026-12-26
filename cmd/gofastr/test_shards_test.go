@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 // TestTestJobFailsClosedOnShardFailure pins the branch-protection invariant for
@@ -23,21 +21,7 @@ import (
 //gofastr:test-reads /.github/workflows/ci.yml
 func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
 	t.Parallel()
-	var wf struct {
-		Jobs map[string]struct {
-			Needs any    `yaml:"needs"`
-			If    string `yaml:"if"`
-			Steps []struct {
-				Name string            `yaml:"name"`
-				Env  map[string]string `yaml:"env"`
-				Run  string            `yaml:"run"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal([]byte(workflowSource(t, "ci.yml")), &wf); err != nil {
-		t.Fatalf("parse ci.yml: %v", err)
-	}
-	job, ok := wf.Jobs["test"]
+	job, ok := ciJobs(t)["test"]
 	if !ok {
 		t.Fatal("ci.yml has no test job")
 	}
@@ -63,6 +47,50 @@ func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
 			}
 		}
 	}
+}
+
+//gofastr:test-reads /.github/workflows/ci.yml scripts/merge-test-shards.sh
+func TestMergeRequiresEveryShardMarker(t *testing.T) {
+	bash := findCoverageBash(t)
+	steps := ciJobs(t)["test"].Steps
+	i := slices.IndexFunc(steps, func(s ciStep) bool { return s.Name == "Merge shard outputs" })
+	if i < 0 {
+		t.Fatal("missing shard merge")
+	}
+	count := steps[i].Env["TEST_SHARDS"]
+	n, err := strconv.Atoi(count)
+	if err != nil || n < 1 {
+		t.Fatalf("invalid TEST_SHARDS %q", count)
+	}
+	root := t.TempDir()
+	check := func(wantOK bool) {
+		t.Helper()
+		cmd := exec.Command(bash, "-e", "-c", steps[i].Run)
+		cmd.Dir = filepath.Join("..", "..")
+		cmd.Env = append(os.Environ(), "GITHUB_REF=refs/pull/1/merge", "HOME="+root, "RUNNER_TEMP="+root, "TEST_SHARDS="+count)
+		if out, err := cmd.CombinedOutput(); (err == nil) != wantOK {
+			t.Fatalf("merge with wantOK=%t: %v, %s", wantOK, err, out)
+		}
+	}
+	for shard := range n {
+		id := strconv.Itoa(shard)
+		dir := filepath.Join(root, "shards", "test-shard-"+id)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(dir, "meta.txt")
+		if shard == n-1 {
+			check(false)
+			if err := os.WriteFile(marker, []byte("shard="+count+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+		}
+		if err := os.WriteFile(marker, []byte("shard="+id+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
 }
 
 //gofastr:test-reads scripts/go-pkg-shard.sh scripts/merge-test-shards.sh
