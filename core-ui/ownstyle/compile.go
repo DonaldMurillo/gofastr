@@ -82,18 +82,7 @@ func Compile(sheet *Stylesheet, name string, kind Kind, tokens map[string]string
 		sb.WriteString("}")
 	}
 	for _, d := range dark {
-		body := c.emitNodes(d.rules, true)
-		if body == "" {
-			continue
-		}
-		inner := c.darkAttrHeader() + body + "}"
-		if len(d.conds) > 0 {
-			inner = "@media " + strings.Join(d.conds, " and ") + "{" + inner + "}"
-		}
-		sb.WriteString(inner)
-		conds := append([]string{"(prefers-color-scheme: dark)"}, d.conds...)
-		inner = c.darkMediaHeader() + body + "}"
-		sb.WriteString("@media " + strings.Join(conds, " and ") + "{" + inner + "}")
+		sb.WriteString(c.emitDark(d))
 	}
 	for _, k := range keyframes {
 		out := c.emitKeyframes(k.rule)
@@ -441,25 +430,41 @@ func (c *compiler) unknownBreakpoint(name string) error {
 	return fmt.Errorf("unknown custom media %s: the theme declares breakpoints %s", name, strings.Join(names, ", "))
 }
 
+const (
+	forcedDark  = `[data-color-scheme="dark"]`
+	forcedLight = `[data-color-scheme="light"]`
+	osDark      = `:root:not(` + forcedLight + `)`
+)
+
 func (c *compiler) wrapHeader() string {
 	if c.kind == KindApp {
 		return `@scope (:root) to ([data-cui-internal]){`
 	}
-	return `@scope ([data-cui-scope="` + c.name + `"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){`
+	return `@scope (` + c.owner() + `) to (:scope [data-cui-scope]>*,[data-cui-internal]){`
 }
 
-func (c *compiler) darkAttrHeader() string {
-	if c.kind == KindApp {
-		return `@scope (:root[data-color-scheme="dark"]) to ([data-cui-internal]){`
+func (c *compiler) owner() string { return `[data-cui-scope="` + c.name + `"]` }
+
+func (c *compiler) emitDark(d *darkSeg) string {
+	body := c.emitNodes(d.rules, true)
+	if body == "" {
+		return ""
 	}
-	return `@scope ([data-color-scheme="dark"] [data-cui-scope="` + c.name + `"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){`
+	forced := c.darkBlock(forcedDark, body)
+	if len(d.conds) > 0 {
+		forced = "@media " + strings.Join(d.conds, " and ") + "{" + forced + "}"
+	}
+	conds := append([]string{"(prefers-color-scheme: dark)"}, d.conds...)
+	return forced + "@media " + strings.Join(conds, " and ") + "{" + c.darkBlock(osDark, body) + "}"
 }
 
-func (c *compiler) darkMediaHeader() string {
+// darkBlock applies body from each root down to the next light section.
+func (c *compiler) darkBlock(root, body string) string {
 	if c.kind == KindApp {
-		return `@scope (:root:not([data-color-scheme="light"])) to ([data-cui-internal]){`
+		return `@scope (` + root + `) to (` + forcedLight + `,[data-cui-internal]){` + body + `}`
 	}
-	return `@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="` + c.name + `"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){`
+	return `@scope (` + root + `) to (` + forcedLight + `){@scope (` + c.owner() + `,:scope` + c.owner() + `) to (` +
+		forcedLight + `,:scope [data-cui-scope]>*,[data-cui-internal]){` + body + `}}`
 }
 
 func (c *compiler) emitNodes(nodes []*enode, rename bool) string {

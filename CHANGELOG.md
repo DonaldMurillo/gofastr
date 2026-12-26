@@ -96,6 +96,12 @@ few lines, and link the PR or the docs page for the rest.
   colours on a dark page. It took the dark ones from any dark ancestor, even with a
   light one nearer. The rule uses CSS `@scope`; a browser without it paints as before.
 
+- `@media (--dark)` rules in an owned style (`*.style.css`) stop at a
+  `ui.ColorScheme(ui.SchemeLight, ...)` section on a dark page. They applied inside it.
+  The app's style now also applies them in a dark section on a light page, as a layout's,
+  screen's or component's style did for owners inside one. For a dark section within an
+  owner's own markup, see "Dark mode" in [Theming](framework/docs/content/theming.md).
+
 - `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
   expression, such as one with a look-ahead, and names the field. The app used to start
   and then refuse every value of that field.

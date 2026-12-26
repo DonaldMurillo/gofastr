@@ -44,6 +44,12 @@ invariants:
       - test: core-ui/ownstyle.TestCompileDarkNestedMediaDeclarations
       - test: core-ui/ownstyle.TestCompileCaseVariantAnimationProperties
       - test: core-ui/ownstyle.TestCompileCustomMediaInteriorTrivia
+  - id: dark-rules-stop-at-a-light-section
+    rule: An owned style's --dark rules apply from a dark page or dark section down to the next light section, and again in a dark one below it, for an app sheet and for an owner that sits in that section or is its root; the OS scheme decides only where no scheme is forced.
+    enforced_by:
+      - test: core-ui/ownstyle.TestDarkRulesFollowTheNearestScheme
+      - test: core-ui/ownstyle.TestCompileDarkSplit
+      - test: core-ui/ownstyle.TestCompileDarkSplitAppRoots
   - id: checks-report-each-rule
     rule: Check reports an unknown theme token (GOFASTR1806), a hard-coded token value (1807), a drifted var() fallback (1808), a kit class or attribute selector however it is spelled or hidden (1810), a raw media width with advice in the query's comparison direction, a custom medium or breakpoint the compiler would refuse (invalid-media, an error no waiver, override or baseline lowers), an animation without a reduced-motion guard, an app-sheet selector off its subject, !important, a token custom property, a statement at-rule and every parse error, each at the line and column of its cause.
     enforced_by:
@@ -112,6 +118,16 @@ invariants:
       - test: core-ui/ownstyle.TestCheckTokenFiles
       - test: core-ui/ownstyle.TestParseTokensRefusesInvalidDarkBlockShape
 decisions:
+  - id: owner-scope-nests-in-the-scheme
+    date: 2026-12-26
+    status: accepted
+    decision: A dark block is an @scope from each dark root to the next light section, with the owner's own @scope nested in it, so :scope stays the owner, and both scopes stop at a light section because browsers may differ on whether an outer limit reaches into a nested scope; a dark section inside an owner's markup takes its dark rules only when the section carries the owner's scope too.
+    rejected:
+      - option: Match an owner below any dark ancestor.
+        why: Its dark rules then paint inside a light section on a dark page.
+      - option: Add a block rooted at each dark section inside the owner.
+        why: ":scope would name the section instead of the owner, and a selector whose first part sits above the section would not match."
+    upholds: [dark-rules-stop-at-a-light-section]
   - id: raw-token-text
     date: 2026-11-20
     status: accepted
