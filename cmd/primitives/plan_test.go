@@ -558,15 +558,25 @@ func assertCLIFlagsAndGitEdgeCasesRound3(t *testing.T, root string) {
 	for _, badArgs := range [][]string{
 		{"plan", "   "},
 		{"plan", "--"},
+		{"plan", "--json", "--json", "inspect ui"},
 		{"compile-rule", "   "},
+		{"compile-rule", "--json", "--json", "Never use eval"},
 		{"compile-rule", "--primitive", "--json", "Never use eval"},
 		{"compile-rule", "--primitive=", "Never use eval"},
+		{"compile-rule", "--primitive", "ui", "--primitive", "ui", "Never use eval"},
+		{"check", "--json", "--json"},
+		{"check", "--base="},
 	} {
 		out.Reset()
 		errBuf.Reset()
 		if code := run(root, badArgs, strings.NewReader(""), &out, &errBuf); code != 2 || strings.Contains(errBuf.String(), `unknown primitive "--json"`) {
 			t.Fatalf("args %v -> code=%d stderr=%q, want usage exit 2", badArgs, code, errBuf.String())
 		}
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--base=HEAD"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("check --base=HEAD failed (code=%d): %s\n%s", code, out.String(), errBuf.String())
 	}
 	out.Reset()
 	errBuf.Reset()

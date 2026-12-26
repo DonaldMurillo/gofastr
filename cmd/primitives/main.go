@@ -23,6 +23,10 @@
 //	                            the registry names for its file against it
 //	primitives assurance [id] [--json]
 //	                            report verification tiers across the registry, a north star, or a primitive
+//	primitives plan [--json] <task>...
+//	                            build a grounded work plan, conflicts, twins, docs, and obligations
+//	primitives compile-rule [--json] [--primitive <id>] <english>...
+//	                            lower plain English into a check or obligation YAML snippet
 package main
 
 import (

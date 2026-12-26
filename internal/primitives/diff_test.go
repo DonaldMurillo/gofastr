@@ -506,3 +506,22 @@ func TestDiffRulesReportsWeakenedImportBans(t *testing.T) {
 		t.Errorf("first bans: got %+v, want none", got)
 	}
 }
+
+func TestDiffRulesAdversarialConfigAndObligations(t *testing.T) {
+	beforeCfg := []byte("strict: true\ntool_command: primitives\nimport_check_pkg: example.org/chk\ndirective_prefixes: ['//mytool:']\nconcepts:\n  - effect: raw\n    match: 'raw'\n    rule: a/r\n    severity: block\n    primitives: [a]\n")
+	for name, after := range map[string]string{
+		"tool-command":       strings.Replace(string(beforeCfg), "tool_command: primitives", "tool_command: other", 1),
+		"import-check-pkg":   strings.Replace(string(beforeCfg), "example.org/chk", "example.org/other", 1),
+		"directive-prefixes": strings.Replace(string(beforeCfg), "'//mytool:'", "'//other:'", 1),
+		"concept-primitives": strings.Replace(string(beforeCfg), "primitives: [a]", "primitives: []", 1),
+	} {
+		if edits := DiffRules(NeutralConfigFile, beforeCfg, []byte(after)); len(edits) == 0 {
+			t.Errorf("%s edit was not reported by DiffRules", name)
+		}
+	}
+	beforeGate := []byte("primitive: a\nsummary: A.\ncode: [a/]\nobligations:\n  - kind: manual_gate\n    surface: visual_browser\n    instruction: Check contrast in Chromium.\n")
+	afterGate := []byte(strings.Replace(string(beforeGate), "Check contrast in Chromium.", "ok", 1))
+	if edits := DiffRules("primitives/a/primitive.yml", beforeGate, afterGate); !slices.ContainsFunc(edits, func(e RuleEdit) bool { return e.Kind == "obligation" }) {
+		t.Fatalf("manual_gate instruction gutting not flagged: %+v", edits)
+	}
+}

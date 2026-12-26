@@ -65,7 +65,7 @@ func registryRoot(dir string) (bool, error) {
 }
 
 func isRegularFile(p string) bool {
-	info, err := os.Stat(p)
+	info, err := os.Lstat(p)
 	return err == nil && info.Mode().IsRegular()
 }
 
@@ -107,16 +107,69 @@ func (c *Registry) ToolCommand() string {
 	return "gofastr primitives"
 }
 
+func readConfiguredHookCommand(root *os.Root) (string, error) {
+	if info, err := root.Lstat(ConfigFile); err == nil && info.Mode().IsRegular() {
+		return readSettingsToolCommand(root)
+	}
+	if info, err := root.Lstat(NeutralConfigFile); err == nil && info.Mode().IsRegular() {
+		return readNeutralToolCommand(root)
+	}
+	return "", nil
+}
+
+func readSettingsToolCommand(root *os.Root) (string, error) {
+	data, err := root.ReadFile(ConfigFile)
+	if err != nil {
+		return "", err
+	}
+	cfg, _, ok := parseConfigSnapshot(ConfigFile, data)
+	if !ok {
+		return "", fmt.Errorf("invalid %s", ConfigFile)
+	}
+	return cfg.toolCommand, nil
+}
+
+func readNeutralToolCommand(root *os.Root) (string, error) {
+	data, err := root.ReadFile(NeutralConfigFile)
+	if err != nil {
+		return "", err
+	}
+	var findings []Finding
+	cfg, _, ok := decodeStandaloneConfigBytes(NeutralConfigFile, data, &findings)
+	if !ok || len(findings) > 0 {
+		return "", fmt.Errorf("invalid %s", NeutralConfigFile)
+	}
+	return cfg.toolCommand, nil
+}
+
+func hookCheckCommandFromRoot(root *os.Root) (string, error) {
+	cmd, err := readConfiguredHookCommand(root)
+	if err != nil {
+		return "", err
+	}
+	if cmd == "" {
+		if info, err := root.Lstat("go.mod"); err == nil && info.Mode().IsRegular() {
+			return "gofastr primitives check --staged", nil
+		}
+		return "primitives check --staged", nil
+	}
+	tokens, err := parseSafeToolCommand(cmd)
+	if err != nil {
+		return "", fmt.Errorf("tool_command: %w", err)
+	}
+	return strings.Join(tokens, " ") + " check --staged", nil
+}
+
 func hookCheckCommand(dir string) string {
+	root, err := os.OpenRoot(dir)
+	if err == nil {
+		defer root.Close()
+		if check, err := hookCheckCommandFromRoot(root); err == nil {
+			return check
+		}
+	}
 	if isRegularFile(filepath.Join(dir, "go.mod")) {
 		return "gofastr primitives check --staged"
-	}
-	if data, err := os.ReadFile(filepath.Join(dir, NeutralConfigFile)); err == nil {
-		var findings []Finding
-		cfg, _, ok := decodeStandaloneConfigBytes(NeutralConfigFile, data, &findings)
-		if ok && cfg.toolCommand != "" {
-			return cfg.toolCommand + " check --staged"
-		}
 	}
 	return "primitives check --staged"
 }
@@ -149,7 +202,11 @@ func InstallHook(dir string) error {
 	if err := checkHooksDir(root, dir); err != nil {
 		return err
 	}
-	script := "#!/bin/sh\nexec " + hookCheckCommand(dir) + "\n"
+	check, err := hookCheckCommandFromRoot(root)
+	if err != nil {
+		return err
+	}
+	script := "#!/bin/sh\nexec " + check + "\n"
 	const name = ".git/hooks/pre-commit"
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
 	if errors.Is(err, fs.ErrExist) {

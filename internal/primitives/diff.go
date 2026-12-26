@@ -11,11 +11,13 @@ import (
 
 // RuleEdit reports changes to existing rules, ownership or project checks.
 type RuleEdit struct {
-	File   string `json:"file"`
-	Owner  string `json:"owner"`
-	Kind   string `json:"kind"` // "code", "import", "invariant", "decision", or "config"
-	ID     string `json:"id"`
-	Change string `json:"change"` // "edited", "removed", or "superseded"
+	File  string `json:"file"`
+	Owner string `json:"owner"`
+	// Kind is "code", "import", "obligation", "invariant", "decision", or "config".
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	// Change is "edited", "removed", or "superseded".
+	Change string `json:"change"`
 }
 
 // RuleFiles filters paths to registry files.
@@ -85,6 +87,15 @@ func diffConfig(file string, before, after []byte) []RuleEdit {
 	if prev.strict && !cur.strict {
 		changed("strict")
 	}
+	if !slices.Equal(prev.directivePrefixes, cur.directivePrefixes) {
+		changed("directive_prefixes")
+	}
+	if prev.importCheckPkg != cur.importCheckPkg {
+		changed("import_check_pkg")
+	}
+	if prev.toolCommand != cur.toolCommand {
+		changed("tool_command")
+	}
 	if !prevHasSec {
 		return edits
 	}
@@ -122,20 +133,43 @@ func parseConfigSnapshot(file string, data []byte) (projectConfig, bool, bool) {
 }
 
 func conceptsWeakened(before, after []ConceptRule) bool {
-	cur := make(map[string]ConceptRule, len(after))
-	for _, c := range after {
-		cur[c.Effect] = c
-	}
+	used := make([]bool, len(after))
 	for _, prev := range before {
-		next, ok := cur[prev.Effect]
-		if !ok || next.Match != prev.Match || (prev.Rule != "" && next.Rule != prev.Rule) {
-			return true
+		matched := false
+		for i, next := range after {
+			if !used[i] && conceptPreserves(prev, next) {
+				used[i] = true
+				matched = true
+				break
+			}
 		}
-		if conceptSeverityRank(next.Severity) < conceptSeverityRank(prev.Severity) {
+		if !matched {
 			return true
 		}
 	}
 	return false
+}
+
+func conceptPreserves(prev, next ConceptRule) bool {
+	if next.Effect != prev.Effect || next.Match != prev.Match {
+		return false
+	}
+	if prev.Rule != "" && next.Rule != prev.Rule {
+		return false
+	}
+	if conceptSeverityRank(next.Severity) < conceptSeverityRank(prev.Severity) {
+		return false
+	}
+	return sliceContainsAll(next.Primitives, prev.Primitives) && sliceContainsAll(next.Paths, prev.Paths)
+}
+
+func sliceContainsAll(haystack, needles []string) bool {
+	for _, n := range needles {
+		if !slices.Contains(haystack, n) {
+			return false
+		}
+	}
+	return true
 }
 
 func conceptSeverityRank(sev string) int {
@@ -150,19 +184,18 @@ func conceptSeverityRank(sev string) int {
 }
 
 func aliasesRemoved(before, after []PathAlias) bool {
-	cur := make(map[string][]string, len(after))
-	for _, a := range after {
-		cur[a.Match] = a.Paths
-	}
+	used := make([]bool, len(after))
 	for _, prev := range before {
-		paths, ok := cur[prev.Match]
-		if !ok {
-			return true
-		}
-		for _, p := range prev.Paths {
-			if !slices.Contains(paths, p) {
-				return true
+		matched := false
+		for i, next := range after {
+			if !used[i] && next.Match == prev.Match && sliceContainsAll(next.Paths, prev.Paths) {
+				used[i] = true
+				matched = true
+				break
 			}
+		}
+		if !matched {
+			return true
 		}
 	}
 	return false
@@ -259,7 +292,7 @@ func diffObligations(rel, owner string, before, after []Obligation) []RuleEdit {
 func obligationKey(ob Obligation) string {
 	targets := refValues(ob.Targets)
 	slices.Sort(targets)
-	return strings.Join([]string{ob.Kind, ob.When, strings.Join(targets, ","), ob.Command, ob.VerifiedBy.Value, ob.Surface}, "|")
+	return strings.Join([]string{ob.Kind, ob.When, strings.Join(targets, ","), ob.Command, ob.VerifiedBy.Value, ob.Surface, ob.Instruction}, "|")
 }
 
 func northStarIDFromPath(clean string) (string, bool) {

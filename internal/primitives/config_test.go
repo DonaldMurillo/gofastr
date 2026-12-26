@@ -218,3 +218,47 @@ func TestProjectGoOwnership(t *testing.T) {
 		t.Errorf("expected both unowned source files: %s", got)
 	}
 }
+
+func TestConfigAdversarialToolAndDirectives(t *testing.T) {
+	root := strictFixture(t)
+	write(t, root, NeutralConfigFile, "strict: false\ntool_command: \"primitives; rm -rf /\"\n")
+	if got := strings.Join(lint(t, root), "\n"); !strings.Contains(got, "shell metacharacters") {
+		t.Fatalf("expected shell metacharacter refusal, got %q", got)
+	}
+	if err := InstallHook(root); err == nil {
+		t.Fatal("InstallHook accepted unsafe tool_command")
+	}
+
+	root2 := strictFixture(t)
+	write(t, root2, NeutralConfigFile, "strict: false\ndirective_prefixes: ['//']\n")
+	if got := strings.Join(lint(t, root2), "\n"); !strings.Contains(got, "directive_prefixes") {
+		t.Fatalf("expected overly broad directive_prefixes refusal, got %q", got)
+	}
+}
+
+func TestConfigAdversarialExplicitFileAndImportAlias(t *testing.T) {
+	root := strictFixture(t)
+	c, findings, err := LoadWithOptions(root, Options{ConfigFile: "missing.yml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(findings) == 0 || !strings.Contains(findings[0].Msg, "config file not found") || HasRegistryErrors(findings) {
+		t.Fatalf("unexpected missing ConfigFile findings: %v", findings)
+	}
+
+	root2 := coveredStore(t)
+	write(t, root2, NeutralConfigFile, "strict: false\nimport_check_pkg: \"example.org/app/customchk\"\n")
+	c2, f2, err := Load(root2)
+	if err != nil || len(f2) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, f2)
+	}
+	defer c2.Close()
+	out, err := c2.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src := string(out["pkg/store/"+ImportsTestFile]); !strings.Contains(src, `importcheck "example.org/app/customchk"`) {
+		t.Fatalf("generated test missing importcheck alias:\n%s", src)
+	}
+}

@@ -177,3 +177,66 @@ invariants:
 		t.Fatalf("expected edited invariant when narrowing judge with a new where selector, got %+v", edits)
 	}
 }
+
+func TestObligationsAdversarialReview(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "go.mod", "module example.test/ob\n")
+	write(t, root, "pkg/a/a.go", "package a\nfunc A() {}\n")
+	write(t, root, "pkg/a/sub/sub.go", "package sub\nfunc Sub() {}\n")
+	write(t, root, "pkg/testonly/only_test.go", "package testonly\nimport \"testing\"\nfunc TestOnly(t *testing.T) {}\n")
+	write(t, root, "src/app.ts", "export const x = 1;\n")
+	write(t, root, "docs/a.md", "# A\n")
+	write(t, root, "primitives/a/primitive.yml", `primitive: a
+summary: Parent A.
+code: [pkg/a/]
+obligations:
+  - kind: extra_tests
+    targets: [pkg/testonly]
+  - kind: co_change
+    when: any_code_changed
+    targets: [docs/a.md]
+`)
+	write(t, root, "primitives/a/sub/primitive.yml", "primitive: a.sub\nsummary: Child.\ncode: [pkg/a/sub/]\n")
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if out := c.Lint(); len(out) != 0 {
+		t.Fatalf("test-only extra_tests dir should pass lint: %v", out)
+	}
+	if v := c.EvaluateCoChange([]string{"pkg/a/sub/sub.go"}, nil, nil); len(v) != 1 || v[0].Primitive != "a" {
+		t.Fatalf("ancestor co_change did not fire for child file: %+v", v)
+	}
+
+	write(t, root, "primitives/ts/primitive.yml", "primitive: ts\nsummary: TS.\ncode: [src/]\nobligations:\n  - kind: run_gen\n    command: npm run gen\n    verified_by: src/app.ts\n")
+	c2, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	if got := strings.Join(findingStrings(c2.Lint()), "\n"); !strings.Contains(got, "must name a test file") {
+		t.Fatalf("non-test TS verified_by should fail lint, got: %s", got)
+	}
+
+	baseAPI := "package p\nimport \"time\"\ntype hidden struct{ Promoted int }\ntype Public struct{ hidden }\nconst (\n\tFirst = iota\n\tSecond\n)\nvar Default = 1\nfunc Now() time.Time { return time.Time{} }\n"
+	for name, edited := range map[string]string{
+		"iota-shift":      strings.Replace(baseAPI, "\tFirst = iota\n", "\tZero = iota\n\tFirst\n", 1),
+		"untyped-var":     strings.Replace(baseAPI, "var Default = 1", "var Default = 1.5", 1),
+		"embedded-hidden": strings.Replace(baseAPI, "Promoted int", "Promoted string", 1),
+		"import-swap":     strings.Replace(baseAPI, `import "time"`, `import time "example.org/faketime"`, 1),
+	} {
+		if exportedAPISignature([]byte(baseAPI)) == exportedAPISignature([]byte(edited)) {
+			t.Errorf("exportedAPISignature missed %s change", name)
+		}
+	}
+}
+
+func findingStrings(fs []Finding) []string {
+	out := make([]string, len(fs))
+	for i, f := range fs {
+		out[i] = f.String()
+	}
+	return out
+}

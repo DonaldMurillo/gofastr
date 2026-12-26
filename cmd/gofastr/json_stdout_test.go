@@ -46,6 +46,10 @@ func TestJSONStdoutParity(t *testing.T) {
 		"primitives": {
 			{name: "no-project", args: []string{"check", "--json"}, code: 2},
 			{name: "success", args: []string{"assurance", "--json"}, setup: jsonParityPrimitives},
+			{name: "plan-success", args: []string{"plan", "--json", "inspect", "app"}, setup: jsonParityPrimitives},
+			{name: "plan-failure", args: []string{"plan", "--json"}, code: 2, setup: jsonParityPrimitives},
+			{name: "compile-rule-success", args: []string{"compile-rule", "--json", "--primitive", "app", "never call fmt.Println"}, setup: jsonParityPrimitives},
+			{name: "compile-rule-failure", args: []string{"compile-rule", "--json", "--primitive", "missing", "never call fmt.Println"}, code: 2, setup: jsonParityPrimitives},
 		},
 		"verify": {
 			{name: "failure", args: []string{"--json", "--unknown-json-parity"}, code: 2},
