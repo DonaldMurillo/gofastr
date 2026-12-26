@@ -239,8 +239,7 @@ func TestAPIToken_CreateIgnoresBodyOwner(t *testing.T) {
 	alice := &BasicUser{ID: "alice"}
 	// Body tries to mint a token owned by "evil" / kind "service".
 	body := `{"name":"pwn","owner_kind":"service","owner_id":"evil","scopes":["a:b"]}`
-	req := bearerRequestWithJSON("POST", "/auth/tokens", body)
-	req = req.WithContext(handler.SetUser(req.Context(), alice))
+	req := withTestSession(t, mgr, bearerRequestWithJSON("POST", "/auth/tokens", body), alice)
 	rec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -279,8 +278,7 @@ func TestAPIToken_RevokeOwnerScopedHTTP(t *testing.T) {
 
 	// Alice creates a token.
 	body := `{"name":"alice-tok"}`
-	createReq := bearerRequestWithJSON("POST", "/auth/tokens", body)
-	createReq = createReq.WithContext(handler.SetUser(createReq.Context(), alice))
+	createReq := withTestSession(t, mgr, bearerRequestWithJSON("POST", "/auth/tokens", body), alice)
 	createRec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(createRec, createReq)
 	if createRec.Code != http.StatusOK {
@@ -292,9 +290,8 @@ func TestAPIToken_RevokeOwnerScopedHTTP(t *testing.T) {
 	_ = json.Unmarshal(createRec.Body.Bytes(), &created)
 
 	// Bob tries to revoke Alice's token → 404 (owner-scoped).
-	delReq := httptest.NewRequest("DELETE", "/auth/tokens/"+created.ID, nil)
+	delReq := withTestSession(t, mgr, httptest.NewRequest("DELETE", "/auth/tokens/"+created.ID, nil), bob)
 	delReq.SetPathValue("id", created.ID)
-	delReq = delReq.WithContext(handler.SetUser(delReq.Context(), bob))
 	delRec := httptest.NewRecorder()
 	plugin.revokeTokenHandler().ServeHTTP(delRec, delReq)
 	if delRec.Code != http.StatusNotFound {
@@ -302,9 +299,8 @@ func TestAPIToken_RevokeOwnerScopedHTTP(t *testing.T) {
 	}
 
 	// Alice can still revoke her own token.
-	delReq2 := httptest.NewRequest("DELETE", "/auth/tokens/"+created.ID, nil)
+	delReq2 := withTestSession(t, mgr, httptest.NewRequest("DELETE", "/auth/tokens/"+created.ID, nil), alice)
 	delReq2.SetPathValue("id", created.ID)
-	delReq2 = delReq2.WithContext(handler.SetUser(delReq2.Context(), alice))
 	delRec2 := httptest.NewRecorder()
 	plugin.revokeTokenHandler().ServeHTTP(delRec2, delReq2)
 	if delRec2.Code != http.StatusNoContent {
@@ -432,8 +428,7 @@ func TestTokenCreateRejectsNegativeTTL(t *testing.T) {
 	plugin := NewTokensPlugin(ts)
 	plugin.Init(mgr)
 
-	req := bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"oops","ttl_seconds":-1}`)
-	req = req.WithContext(handler.SetUser(req.Context(), &BasicUser{ID: "alice"}))
+	req := withTestSession(t, mgr, bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"oops","ttl_seconds":-1}`), &BasicUser{ID: "alice"})
 	rec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -493,8 +488,7 @@ func TestTokenCreate_StoreErrNotLeaked(t *testing.T) {
 		t.Fatalf("plugin Init: %v", err)
 	}
 
-	req := bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"n"}`)
-	req = req.WithContext(handler.SetUser(req.Context(), &BasicUser{ID: "alice"}))
+	req := withTestSession(t, mgr, bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"n"}`), &BasicUser{ID: "alice"})
 	w := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(w, req)
 

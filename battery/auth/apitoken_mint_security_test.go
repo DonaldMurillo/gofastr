@@ -93,7 +93,7 @@ func (g *tokenMintRig) login() (cookie, jwt string) {
 	return cookie, resp.Token
 }
 
-func (g *tokenMintRig) enroll(cookie string) {
+func (g *tokenMintRig) enroll(cookie string) string {
 	g.t.Helper()
 	w := g.do(g.sessH, http.MethodPost, "/auth/2fa/enroll", "", "", cookie)
 	var er struct {
@@ -104,6 +104,7 @@ func (g *tokenMintRig) enroll(cookie string) {
 	if w.Code != http.StatusOK {
 		g.t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
+	return steppedUpSessionCookie(g.t, w, "session_id", cookie)
 }
 
 const mintAll = `{"name":"x","scopes":["*:*"]}`
@@ -113,11 +114,11 @@ func TestTokenMintNeedsSteppedUpSessionOn2FAAccount(t *testing.T) {
 	early, earlyJWT := g.login()
 	owner, _ := g.login()
 
-	// Before enrollment both credentials mint: no factor to pass.
+	// Before enrollment the cookie session mints: no factor to pass.
 	if w := g.do(g.sessH, http.MethodPost, "/auth/tokens", mintAll, "", early); w.Code != http.StatusOK {
 		t.Fatalf("control: pre-enrollment mint = %d %s", w.Code, w.Body.String())
 	}
-	g.enroll(owner)
+	owner = g.enroll(owner)
 
 	if w := g.do(g.sessH, http.MethodPost, "/auth/tokens", mintAll, "", early); w.Code != http.StatusForbidden {
 		t.Errorf("SECURITY: a session that predates 2FA enrollment minted a permanent token: %d %s", w.Code, w.Body.String())
@@ -250,5 +251,62 @@ func TestAuthReservesItsBasePathFromEmbeds(t *testing.T) {
 	}
 	if got := p.ReservedEmbedPrefixes(); len(got) != 1 || got[0] != "/account" {
 		t.Errorf("TokensPlugin.ReservedEmbedPrefixes = %v, want [/account]", got)
+	}
+}
+
+// /auth/tokens requires a live interactive browser session cookie even when
+// 2FA is not enrolled (or not wired): a bare Bearer JWT must never create,
+// list, or revoke API tokens.
+func TestTokenRoutesRejectBearerJWTWithoutSession(t *testing.T) {
+	g := newTokenMintRig(t)
+	cookie, jwt := g.login()
+
+	// Seed one token through the interactive session so list/revoke have a target.
+	w := g.do(g.sessH, http.MethodPost, "/auth/tokens", `{"name":"legit","scopes":["posts:read"]}`, "", cookie)
+	if w.Code != http.StatusOK {
+		t.Fatalf("control session mint = %d %s", w.Code, w.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodPost, "/auth/tokens", mintAll},
+		{http.MethodGet, "/auth/tokens", ""},
+		{http.MethodDelete, "/auth/tokens/" + created.ID, ""},
+	} {
+		resp := g.do(g.jwtH, tc.method, tc.path, tc.body, jwt, "")
+		if resp.Code != http.StatusUnauthorized {
+			t.Errorf("SECURITY: %s %s with Bearer JWT (2FA off) = %d %s, want 401", tc.method, tc.path, resp.Code, resp.Body.String())
+		}
+	}
+	list, err := g.tokens.List(context.Background(), OwnerKindUser, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Look up the actual user ID via the seeded token to verify count and non-revocation.
+	rows, err := g.tokens.db.Query(`SELECT id, revoked_at FROM auth_api_tokens`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var id string
+		var revoked any
+		if err := rows.Scan(&id, &revoked); err != nil {
+			t.Fatal(err)
+		}
+		total++
+		if revoked != nil {
+			t.Errorf("SECURITY: Bearer JWT revoked token %s", id)
+		}
+	}
+	_ = list
+	if total != 1 {
+		t.Errorf("SECURITY: Bearer JWT minted extra tokens; total rows = %d, want 1", total)
 	}
 }

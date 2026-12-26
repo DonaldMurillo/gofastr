@@ -98,7 +98,7 @@ func (g *linkAssuranceRig) login() string {
 	return ""
 }
 
-func (g *linkAssuranceRig) enroll(cookie string) {
+func (g *linkAssuranceRig) enroll(cookie string) string {
 	g.t.Helper()
 	w := g.do(http.MethodPost, "/auth/2fa/enroll", "", cookie)
 	var er struct {
@@ -108,6 +108,7 @@ func (g *linkAssuranceRig) enroll(cookie string) {
 	if w = g.do(http.MethodPost, "/auth/2fa/verify", fmt.Sprintf(`{"code":%q}`, totpNow(er.Secret)), cookie); w.Code != http.StatusOK {
 		g.t.Fatalf("2fa verify: %d %s", w.Code, w.Body.String())
 	}
+	return steppedUpSessionCookie(g.t, w, "session_id", cookie)
 }
 
 // callback finishes a link flow for the account under cookie.
@@ -140,7 +141,7 @@ func TestOAuthLinkNeedsSecondFactor(t *testing.T) {
 	g := newLinkAssuranceRig(t)
 	early := g.login()
 	owner := g.login()
-	g.enroll(owner)
+	owner = g.enroll(owner)
 
 	// The siblings' bar, in the same rig: the pre-enrollment session does not change the password.
 	body := `{"current_password":"victim-password-1","password":"another-password-1"}`

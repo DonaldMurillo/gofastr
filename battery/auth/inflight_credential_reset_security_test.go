@@ -58,8 +58,7 @@ func TestTokenCreateOvertakenByReset(t *testing.T) {
 		}
 	}
 
-	req := bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`)
-	req = req.WithContext(handler.SetUser(req.Context(), alice))
+	req := withTestSession(t, mgr, bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`), alice)
 	rec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
@@ -112,6 +111,7 @@ func TestTokenCreateAfterResetBeforeSnapshot(t *testing.T) {
 	}
 
 	req := bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`).WithContext(ctx)
+	req.AddCookie(&http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token})
 	rec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
@@ -151,6 +151,7 @@ func TestTokenCreateOnLiveSession(t *testing.T) {
 	ctx := handler.WithPrincipalCheck(handler.SetUser(context.Background(), alice),
 		sessionRecheck(mgr, []string{sess.Token}, sessionAssurance{userID: alice.ID}, slog.Default()))
 	req := bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`).WithContext(ctx)
+	req.AddCookie(&http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token})
 	rec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

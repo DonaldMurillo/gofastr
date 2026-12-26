@@ -247,8 +247,9 @@ func budgetSurfaces() []budgetSurface {
 		{"POST /auth/magic-link/verify", 30, http.StatusUnauthorized, probeMagicRoutes,
 			[]probeShape{
 				{"cross-site", http.StatusForbidden, post("/auth/magic-link/verify", form(url.Values{"token": {deadToken}}), formType).fromOtherSite()},
+				{"media type", http.StatusUnsupportedMediaType, post("/auth/magic-link/verify", form(url.Values{"token": {deadToken}}), textType)},
 			},
-			post("/auth/magic-link/verify?token="+deadToken, "", "")}, // not-a-secret: the fixture token in a path
+			post("/auth/magic-link/verify", form(url.Values{"token": {deadToken}}), formType)}, // not-a-secret: the fixture token in a form body
 		{"POST /auth/email-code/send", 10, http.StatusOK, probeCodeRoutes,
 			[]probeShape{
 				{"cross-site", http.StatusForbidden, post("/auth/email-code/send", form(url.Values{"email": {"erin@example.com"}}), formType).fromOtherSite()},

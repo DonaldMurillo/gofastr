@@ -476,6 +476,7 @@ func TestTwoFA_Challenge_WithTOTP(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Challenge with valid TOTP code
 	challengeCode := GenerateTOTP(secret, uint64(time.Now().Unix())/30)
@@ -520,6 +521,7 @@ func TestTwoFA_Challenge_WithBackupCode(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&verifyResp)
 	backupCodes := verifyResp["backup_codes"].([]any)
 	firstBackup := backupCodes[0].(string)
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Challenge with backup code
 	req = httptest.NewRequest("POST", "/auth/2fa/challenge", strings.NewReader(fmt.Sprintf(`{"code":"%s"}`, firstBackup)))
@@ -536,6 +538,7 @@ func TestTwoFA_Challenge_WithBackupCode(t *testing.T) {
 	if bc, _ := resp["backup_code"].(bool); !bc {
 		t.Fatal("expected backup_code=true")
 	}
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Same backup code should not work again
 	req = httptest.NewRequest("POST", "/auth/2fa/challenge", strings.NewReader(fmt.Sprintf(`{"code":"%s"}`, firstBackup)))
@@ -568,6 +571,7 @@ func TestTwoFA_Disable(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: "session_id", Value: cookie})
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Disable
 	req = httptest.NewRequest("POST", "/auth/2fa/disable", nil)
@@ -606,6 +610,7 @@ func TestTwoFA_BackupCodesRefresh(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: "session_id", Value: cookie})
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Generate new backup codes
 	req = httptest.NewRequest("POST", "/auth/2fa/backup-codes", nil)

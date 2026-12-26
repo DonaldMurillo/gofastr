@@ -115,23 +115,7 @@ func (p *AccountsPlugin) requireUserID(w http.ResponseWriter, r *http.Request) (
 }
 
 func (p *AccountsPlugin) sessionPassedSecondFactor(w http.ResponseWriter, r *http.Request, sess *Session) bool {
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return false
-	}
-	if sess.TwoFactorVerified {
-		return true
-	}
-	on, err := p.mgr.twoFactorEnabled(r.Context(), sess.UserID)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
-		return false
-	}
-	if on {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return false
-	}
-	return true
+	return p.mgr.requireTwoFASession(w, r, sess)
 }
 
 func (p *AccountsPlugin) listHandler(w http.ResponseWriter, r *http.Request) {

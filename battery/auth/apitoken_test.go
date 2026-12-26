@@ -417,6 +417,18 @@ func TestTokensPlugin_RejectsTokenAuthCaller(t *testing.T) {
 
 // ─── management endpoints: full cycle ───────────────────────────────────────
 
+// withTestSession creates a real browser session for user in mgr's session
+// store, attaches its cookie to req, and installs user in req's context.
+func withTestSession(t *testing.T, mgr *AuthManager, req *http.Request, user User) *http.Request {
+	t.Helper()
+	sess, err := mgr.SessionStore().Create(context.Background(), user.GetID(), time.Hour)
+	if err != nil {
+		t.Fatalf("create test session: %v", err)
+	}
+	req.AddCookie(&http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token})
+	return req.WithContext(handler.SetUser(req.Context(), user))
+}
+
 func TestTokensPlugin_CreateListRevoke(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
 	mgr := New(AuthConfig{JWTSecret: "plugin-test", DevMode: true})
@@ -427,24 +439,41 @@ func TestTokensPlugin_CreateListRevoke(t *testing.T) {
 	plugin.Init(mgr)
 
 	alice := &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}}
+	created := assertCreateToken(t, mgr, plugin, alice)
+	assertListHidesPlaintext(t, mgr, plugin, alice, created.Token, created.Prefix)
 
-	// CREATE: owner forced from the session user; body owner_* ignored.
+	users := &staticUserStore{byID: map[string]User{"alice": alice}}
+	assertTokenAuthenticates(t, users, ts, created.Token, "alice")
+
+	delReq := withTestSession(t, mgr, httptest.NewRequest("DELETE", "/auth/tokens/"+created.ID, nil), alice)
+	delReq.SetPathValue("id", created.ID)
+	delRec := httptest.NewRecorder()
+	plugin.revokeTokenHandler().ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("revoke status=%d, want 204", delRec.Code)
+	}
+	assertTokenAuthenticates(t, users, ts, created.Token, "")
+}
+
+type createdTokenResp struct {
+	Token     string     `json:"token"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Prefix    string     `json:"prefix"`
+	Scopes    []string   `json:"scopes"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+}
+
+func assertCreateToken(t *testing.T, mgr *AuthManager, plugin *TokensPlugin, user User) createdTokenResp {
+	t.Helper()
 	createBody := `{"name":"ci","scopes":["posts:read"],"ttl_seconds":3600,"owner_kind":"service","owner_id":"evil"}`
-	req := bearerRequestWithJSON("POST", "/auth/tokens", createBody)
-	req = req.WithContext(handler.SetUser(req.Context(), alice))
+	req := withTestSession(t, mgr, bearerRequestWithJSON("POST", "/auth/tokens", createBody), user)
 	rec := httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var created struct {
-		Token     string     `json:"token"`
-		ID        string     `json:"id"`
-		Name      string     `json:"name"`
-		Prefix    string     `json:"prefix"`
-		Scopes    []string   `json:"scopes"`
-		ExpiresAt *time.Time `json:"expiresAt"`
-	}
+	var created createdTokenResp
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
@@ -454,49 +483,41 @@ func TestTokensPlugin_CreateListRevoke(t *testing.T) {
 	if created.ExpiresAt == nil {
 		t.Error("expected expiresAt set from ttl_seconds")
 	}
+	return created
+}
 
-	// LIST: shows prefix, never the plaintext.
-	listReq := bearerRequestWithJSON("GET", "/auth/tokens", "")
-	listReq = listReq.WithContext(handler.SetUser(listReq.Context(), alice))
+func assertListHidesPlaintext(t *testing.T, mgr *AuthManager, plugin *TokensPlugin, user User, token, prefix string) {
+	t.Helper()
+	listReq := withTestSession(t, mgr, bearerRequestWithJSON("GET", "/auth/tokens", ""), user)
 	listRec := httptest.NewRecorder()
 	plugin.listTokensHandler().ServeHTTP(listRec, listReq)
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("list status=%d", listRec.Code)
 	}
-	if strings.Contains(listRec.Body.String(), created.Token) {
+	if strings.Contains(listRec.Body.String(), token) {
 		t.Errorf("LIST LEAKED PLAINTEXT: %s", listRec.Body.String())
 	}
-	if !strings.Contains(listRec.Body.String(), created.Prefix) {
-		t.Errorf("list missing prefix %q: %s", created.Prefix, listRec.Body.String())
+	if !strings.Contains(listRec.Body.String(), prefix) {
+		t.Errorf("list missing prefix %q: %s", prefix, listRec.Body.String())
 	}
+}
 
-	// The token authenticates before revocation.
-	users := &staticUserStore{byID: map[string]User{"alice": alice}}
-	mw := TokenMiddleware(users, nil, ts)
-	verify := func(pt string, wantNil bool) {
-		t.Helper()
-		var seen User
-		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = GetCurrentUser(r.Context()) }))
-		h.ServeHTTP(httptest.NewRecorder(), bearerRequest("GET", "/x", pt, ""))
-		if wantNil && seen != nil {
+func assertTokenAuthenticates(t *testing.T, users UserStore, ts APITokenStore, pt, wantUserID string) {
+	t.Helper()
+	var seen User
+	h := TokenMiddleware(users, nil, ts)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen = GetCurrentUser(r.Context())
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), bearerRequest("GET", "/x", pt, ""))
+	if wantUserID == "" {
+		if seen != nil {
 			t.Errorf("expected anonymous after revoke, got %+v", seen)
 		}
-		if !wantNil && (seen == nil || seen.GetID() != "alice") {
-			t.Errorf("expected alice, got %+v", seen)
-		}
+		return
 	}
-	verify(created.Token, false)
-
-	// REVOKE: owner-scoped; then the token stops working.
-	delReq := httptest.NewRequest("DELETE", "/auth/tokens/"+created.ID, nil)
-	delReq.SetPathValue("id", created.ID)
-	delReq = delReq.WithContext(handler.SetUser(delReq.Context(), alice))
-	delRec := httptest.NewRecorder()
-	plugin.revokeTokenHandler().ServeHTTP(delRec, delReq)
-	if delRec.Code != http.StatusNoContent {
-		t.Fatalf("revoke status=%d, want 204", delRec.Code)
+	if seen == nil || seen.GetID() != wantUserID {
+		t.Errorf("expected %s, got %+v", wantUserID, seen)
 	}
-	verify(created.Token, true) // revoked → anonymous
 }
 
 // ─── last-used throttling ───────────────────────────────────────────────────

@@ -1,9 +1,16 @@
 package admin
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 )
 
@@ -75,5 +82,42 @@ func TestBulkRunAdminIsElevated(t *testing.T) {
 	waitFor(t, "the drained job to finish", func() bool { return j.bulkJobStatus(t, jobID) == entityui.BulkDone })
 	if n := j.countPosts(t); n != 0 {
 		t.Fatalf("the admin's queued run left %d rows", n)
+	}
+}
+
+// A queued bulk job runs asynchronously under AuthPrincipal without the
+// originating API token's lifecycle or scopes, so scoped API tokens are
+// refused from queuing background bulk jobs (both at HTTP and at Enqueue).
+func TestBulkQueueRefusesAPIToken(t *testing.T) {
+	j := newJobsEnv(t, 120)
+	j.setRoles("u1", "admin", "editor")
+
+	ids := make([]string, 120)
+	for i := range 120 {
+		ids[i] = fmt.Sprintf("p%03d", i)
+	}
+	body, _ := json.Marshal(map[string]any{"action": "delete", "scope": "selected", "ids": ids})
+	req := httptest.NewRequest(http.MethodPost, "/admin/api/posts/_bulk", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	tokHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		j.asUser("u1").ServeHTTP(w, r.WithContext(auth.WithTokenScopes(r.Context(), []string{AdminScope, "*:*"})))
+	})
+	rr := serve(tokHandler, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: API token queued a background bulk job: status = %d body = %s, want 403", rr.Code, rr.Body.String())
+	}
+	var jobCount int
+	if err := j.db.QueryRow(`SELECT COUNT(*) FROM gofastr_bulk_jobs`).Scan(&jobCount); err != nil {
+		t.Fatal(err)
+	}
+	if jobCount != 0 {
+		t.Fatalf("SECURITY: refused API token left %d queued bulk jobs", jobCount)
+	}
+	if n := j.countPosts(t); n != 120 {
+		t.Fatalf("SECURITY: refused API token mutated posts: %d remain of 120", n)
+	}
+	tokCtx := auth.WithTokenScopes(context.Background(), []string{AdminScope, "*:*"})
+	if err := j.env.b.cfg.BulkJobs.Enqueue(tokCtx, entityui.BulkJob{ID: "j-tok", Entity: "posts", Creator: "u1"}); !errors.Is(err, errBulkJobNeedsSession) {
+		t.Fatalf("BulkJobs.Enqueue with token scopes = %v, want errBulkJobNeedsSession", err)
 	}
 }

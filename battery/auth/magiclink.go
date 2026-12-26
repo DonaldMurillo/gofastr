@@ -550,6 +550,9 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 	if rejectCrossSiteForm(w, r) {
 		return
 	}
+	if refuseUndecodedMediaType(w, r, true) {
+		return
+	}
 	if p.verifyLimit != nil && !p.verifyLimit.guard(w, r) {
 		return
 	}

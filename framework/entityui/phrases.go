@@ -20,6 +20,7 @@ var (
 	reasonBulkUnknown      = i18n.Define("entityui.bulk_unknown", "That action is not available.")
 	reasonBulkOverCap      = i18n.Define("entityui.bulk_over_cap", "Select at most {{cap}} records at once.")
 	reasonBulkNeedsUser    = i18n.Define("entityui.bulk_needs_user", "Sign in to run an action over more than {{cap}} records.")
+	reasonBulkNeedsSession = i18n.Define("entityui.bulk_needs_session", "Queued bulk actions require an interactive session, not a scoped token.")
 	reasonBulkBadFilter    = i18n.Define("entityui.bulk_bad_filter", "The filter could not be applied, so every match is not available.")
 	reasonBulkFailed       = i18n.Define("entityui.bulk_failed", "The action could not be run.")
 	reasonBulkBadScope     = i18n.Define("entityui.bulk_bad_scope", "Choose which records to apply it to.")
