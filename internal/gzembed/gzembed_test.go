@@ -8,6 +8,16 @@ import (
 	"testing/fstest"
 )
 
+func assertPanics(t *testing.T, label string, fn func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatalf("%s: expected panic, returned normally", label)
+		}
+	}()
+	fn()
+}
+
 func TestBytesAndString(t *testing.T) {
 	want := "hello compressed world\n"
 	var buf bytes.Buffer
@@ -18,8 +28,24 @@ func TestBytesAndString(t *testing.T) {
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := String(buf.Bytes()); got != want {
+	gz := buf.Bytes()
+	if got := Bytes(gz); !bytes.Equal(got, []byte(want)) {
+		t.Fatalf("Bytes() = %q, want %q", got, want)
+	}
+	if got := String(gz); got != want {
 		t.Fatalf("String() = %q, want %q", got, want)
+	}
+
+	corruptCases := []struct {
+		name string
+		data []byte
+	}{
+		{name: "not-gzip", data: []byte("plain text, not gzip")},
+		{name: "truncated-gzip", data: gz[:len(gz)-4]},
+	}
+	for _, tc := range corruptCases {
+		assertPanics(t, "Bytes/"+tc.name, func() { _ = Bytes(tc.data) })
+		assertPanics(t, "String/"+tc.name, func() { _ = String(tc.data) })
 	}
 }
 
