@@ -6,120 +6,258 @@ import (
 	"strings"
 	"testing"
 
-	corehandler "github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
-// TestSwaggerUI_EscapesBasePath pins that the docs landing page never
-// reflects basePath unescaped. The string flows into both an href and
-// visible text; a developer-set "/docs-<svg-onload=1>" would otherwise
-// give a viewer a reflected XSS the moment they hit the docs route.
-func TestSwaggerUI_EscapesBasePath(t *testing.T) {
-	for _, base := range []string{`/docs-<svg-onload=1>`, `/docs"/x`, `/docs&y`} {
-		t.Run(base, func(t *testing.T) {
-			spec := NewSpec("test", "1.0")
-			req := httptest.NewRequest(http.MethodGet, base+"/", nil)
-			req = req.WithContext(corehandler.SetUser(req.Context(), "admin"))
-			rec := httptest.NewRecorder()
-			DocsHandler(spec, base, false).ServeHTTP(rec, req)
+func docsSpec() *Spec {
+	s := NewSpec("Orders", "2.1.0")
+	s.SetDescription("Order intake.\n\nSecond paragraph.")
+	get, post, ping := NewOperation(), NewOperation(), NewOperation()
+	get.Summary, get.Tags = "List orders", []string{"orders"}
+	post.Summary, post.Tags = "Create <script>alert(1)</script>", []string{"orders"}
+	ping.Summary = "Health"
+	s.AddPath("GET", "/orders", *get)
+	s.AddPath("POST", "/orders", *post)
+	s.AddPath("GET", "/ping", *ping)
+	return s
+}
 
-			body := rec.Body.String()
-			if strings.Contains(body, base) {
-				t.Fatalf("DocsHandler reflected raw basePath %q into body", base)
+func serveDocs(h http.Handler, target string, authed bool) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	if authed {
+		r = r.WithContext(handler.SetUser(r.Context(), "u1"))
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+func TestDocsHandlerWithCustomPaths(t *testing.T) {
+	h := DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/swagger", SpecPath: "/v1/swagger.json", PagePath: "/index.html", Public: true})
+	if rec := serveDocs(h, "/swagger/v1/swagger.json", false); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi": "3.1.0"`) {
+		t.Fatalf("spec = %d %q", rec.Code, rec.Body.String())
+	}
+	for _, p := range []string{"/swagger/", "/swagger/index.html"} {
+		if rec := serveDocs(h, p, false); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `href="/swagger/v1/swagger.json"`) {
+			t.Fatalf("page at %s = %d: %s", p, rec.Code, rec.Body.String())
+		}
+	}
+	for _, p := range []string{"/swagger/openapi.json", "/swagger/other", "/swagger/v1/"} {
+		if rec := serveDocs(h, p, false); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d; want 404", p, rec.Code)
+		}
+	}
+}
+
+func TestDocsPageListsOperations(t *testing.T) {
+	s := docsSpec()
+	s.AddPath(http.MethodGet, "/status<detail", Operation{})
+	body := serveDocs(DocsHandlerWith(s, DocsConfig{BasePath: "/docs", Public: true}), "/docs/", false).Body.String()
+	for _, want := range []string{
+		"<h1>Orders — API reference</h1>", "Version 2.1.0", "<p>Order intake.</p>", "<p>Second paragraph.</p>",
+		`<h2 id="ops-0">orders</h2>`, "<code>GET</code></td><td><code>/orders</code></td><td>List orders</td>",
+		"Create &lt;script&gt;alert(1)&lt;/script&gt;", `<h2 id="ops-1">Other operations</h2>`, "<code>/ping</code>", "<code>/status&lt;detail</code>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "<script>") || strings.Index(body, "Other operations") < strings.Index(body, ">orders<") {
+		t.Fatal("unescaped value or wrong group order")
+	}
+}
+
+func TestDocsPageListsCatchAllOperations(t *testing.T) {
+	s := NewSpec("Files", "1")
+	s.AddPath(http.MethodGet, "/files/{file}", Operation{Summary: "Read one file"})
+	s.AddPath(http.MethodGet, "/files/{path...}", Operation{Summary: "Read a nested file"})
+	s.AddPath(http.MethodPost, "/files/{path...}", Operation{Summary: "Write a nested <file>"})
+	body := serveDocs(DocsHandler(s, "/docs", true), "/docs/", false).Body.String()
+	for _, want := range []string{
+		"<code>GET</code></td><td><code>/files/{file}</code></td><td>Read one file</td>",
+		"<code>GET</code></td><td><code>/files/{path}</code></td><td>Read a nested file</td>",
+		"<code>POST</code></td><td><code>/files/{path}</code></td><td>Write a nested &lt;file&gt;</td>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
+
+func TestDocsPageIsCSPClean(t *testing.T) {
+	rec := serveDocs(DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/docs", Public: true}), "/docs/", false)
+	body := strings.ToLower(rec.Body.String())
+	for _, bad := range []string{"<script", "<style", "style=", "<link"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("page carries %q", bad)
+		}
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); csp == "" || strings.Contains(csp, "unsafe-inline") {
+		t.Fatalf("CSP = %q", csp)
+	}
+}
+
+func TestDocsPageGatedUsesRequestView(t *testing.T) {
+	s := docsSpec()
+	s.RequestView = func(*http.Request) *Spec {
+		v, op := NewSpec("Orders", "2.1.0"), NewOperation()
+		op.Summary = "Health"
+		v.AddPath("GET", "/ping", *op)
+		return v
+	}
+	h := DocsHandlerWith(s, DocsConfig{BasePath: "/docs"})
+	if rec := serveDocs(h, "/docs/", false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous = %d; want 401", rec.Code)
+	}
+	body := serveDocs(h, "/docs/", true).Body.String()
+	if strings.Contains(body, "/orders") || !strings.Contains(body, "/ping") || !strings.Contains(body, "<p>Order intake.</p>") {
+		t.Fatalf("unexpected gated body: %s", body)
+	}
+}
+
+func TestDocsHandlerWithRefusesBadPaths(t *testing.T) {
+	for _, cfg := range []DocsConfig{
+		{BasePath: "/docs", SpecPath: "openapi.json"}, {BasePath: "/docs", SpecPath: "/a/../b"},
+		{BasePath: "/docs", SpecPath: "/a b"}, {BasePath: "/docs", PagePath: "/openapi.json"},
+	} {
+		mustPanicVal(t, "", func() { DocsHandlerWith(NewSpec("t", "1"), cfg) })
+	}
+}
+
+func TestDocsHandlerWithTrailingSlashBasePath(t *testing.T) {
+	h := DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/docs/", Public: true})
+	for _, p := range []string{"/docs/", "/docs", "/docs/openapi.json"} {
+		if rec := serveDocs(h, p, false); rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d", p, rec.Code)
+		}
+	}
+}
+
+func TestDocsHandlerWithRefusalsAreI18n(t *testing.T) {
+	cat := i18n.NewMapCatalog()
+	cat.Set("fr", i18n.StatusPhrase(http.StatusNotFound).Key(), i18n.Message{Text: "introuvable"})
+	cat.Set("fr", i18n.StatusPhrase(http.StatusMethodNotAllowed).Key(), i18n.Message{Text: "méthode refusée"})
+	fr := func(r *http.Request) *http.Request {
+		ctx := i18n.WithTranslator(i18n.WithContext(r.Context(), i18n.Locale{Tag: "fr"}), i18n.NewTranslator(cat, "en"))
+		return r.WithContext(ctx)
+	}
+	h := DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/docs", Public: true})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, fr(httptest.NewRequest(http.MethodGet, "/docs/nope", nil)))
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "introuvable") {
+		t.Fatalf("unknown path = %d %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, fr(httptest.NewRequest(http.MethodPost, "/docs/openapi.json", nil)))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" || !strings.Contains(rec.Body.String(), "méthode refusée") {
+		t.Fatalf("POST = %d %q allow=%q", rec.Code, rec.Body.String(), rec.Header().Get("Allow"))
+	}
+	if rec := serveDocs(h, "/docs/openapi.json", false); rec.Code != http.StatusOK {
+		t.Fatalf("spec = %d", rec.Code)
+	}
+}
+
+func TestDocsHandlerWithRootBasePath(t *testing.T) {
+	h := DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/", Public: true})
+	for _, p := range []string{"/", "/openapi.json"} {
+		if rec := serveDocs(h, p, false); rec.Code != http.StatusOK {
+			t.Errorf("GET %s = %d", p, rec.Code)
+		}
+	}
+	if body := serveDocs(h, "/", false).Body.String(); !strings.Contains(body, `href="/openapi.json"`) {
+		t.Fatalf("root page missing link: %s", body)
+	}
+}
+
+func TestRequestViewSpecIsNotMutated(t *testing.T) {
+	s, shared := NewSpec("Orders", "2.1.0"), NewSpec("Orders", "2.1.0")
+	s.SetDescription("Order intake.")
+	s.RequestView = func(*http.Request) *Spec { return shared }
+	serveDocs(DocsHandlerWith(s, DocsConfig{BasePath: "/docs"}), "/docs/", true)
+	serveDocs(Handler(s), "/", true)
+	if _, ok := shared.info["description"]; ok {
+		t.Fatal("serving mutated shared RequestView spec")
+	}
+}
+
+func TestDocsLinkRefusesUnsafeScheme(t *testing.T) {
+	for _, base := range []string{"javascript:alert(1)//", "JavaScript:alert(1)//", "data:text/html,x"} {
+		t.Run(base, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.URL.Path = base + "/"
+			req = req.WithContext(handler.SetUser(req.Context(), "admin"))
+			rec := httptest.NewRecorder()
+			DocsHandler(NewSpec("test", "1.0"), base, false).ServeHTTP(rec, req)
+			body := strings.ToLower(rec.Body.String())
+			if strings.Contains(body, `href="javascript:`) || strings.Contains(body, `href="data:`) || !strings.Contains(body, `href="/openapi.json"`) {
+				t.Fatalf("bad docs link for %q:\n%s", base, rec.Body.String())
 			}
 		})
 	}
 }
 
-// TestAddServer_RejectsUnsafeSchemes locks the allow-list for the
-// OpenAPI servers[].url field. The Swagger UI / Stoplight viewers
-// surface those URLs as clickable links; a `javascript:`/`data:`/`file:`
-// entry there is a stored XSS into every spec consumer.
+func TestSwaggerUI_EscapesBasePath(t *testing.T) {
+	for _, base := range []string{`/docs-<svg-onload=1>`, `/docs"/x`, `/docs&y`} {
+		t.Run(base, func(t *testing.T) {
+			rec := serveDocs(DocsHandler(NewSpec("test", "1.0"), base, false), base+"/", true)
+			if strings.Contains(rec.Body.String(), base) {
+				t.Fatalf("reflected raw basePath %q", base)
+			}
+		})
+	}
+}
+
 func TestAddServer_RejectsUnsafeSchemes(t *testing.T) {
 	for _, u := range []string{"javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ftp://x", "mailto:x"} {
 		t.Run(u, func(t *testing.T) {
 			spec := NewSpec("t", "1")
 			spec.AddServer(u, "")
-			doc := spec.Build()
-			if _, ok := doc["servers"]; ok {
-				t.Fatalf("AddServer accepted dangerous URL %q", u)
+			if _, ok := spec.Build()["servers"]; ok {
+				t.Fatalf("accepted dangerous URL %q", u)
 			}
 		})
 	}
-	// Sanity: http/https/relative + ws/wss survive.
 	for _, u := range []string{"https://api.example.com", "http://localhost:8080", "/v1", "wss://api.example.com"} {
 		t.Run(u, func(t *testing.T) {
 			spec := NewSpec("t", "1")
 			spec.AddServer(u, "")
-			doc := spec.Build()
-			if _, ok := doc["servers"]; !ok {
-				t.Fatalf("AddServer dropped safe URL %q", u)
+			if _, ok := spec.Build()["servers"]; !ok {
+				t.Fatalf("dropped safe URL %q", u)
 			}
 		})
 	}
 }
 
-// TestOpenAPI_OperationIDNoSpecialChars verifies that operation IDs
-// don't contain dangerous characters. Attack: injection via operation IDs.
 func TestOpenAPI_OperationIDNoSpecialChars(t *testing.T) {
 	op := NewOperation()
 	op.OperationID = "getUser"
 	if strings.ContainsAny(op.OperationID, `<>"'&\`) {
-		t.Errorf("SECURITY: [openapi] operation ID contains special chars: %q.", op.OperationID)
+		t.Errorf("SECURITY: [openapi] operation ID has special chars: %q", op.OperationID)
 	}
 }
 
-// TestOpenAPI_ParameterNameSafe verifies that parameter names don't
-// allow injection. Attack: parameter name injection into spec.
 func TestOpenAPI_ParameterNameSafe(t *testing.T) {
 	op := NewOperation()
 	op.AddParameter("id", "path", "User ID", true, nil)
-
-	if len(op.Parameters) != 1 {
-		t.Fatalf("expected 1 parameter")
-	}
-	name := op.Parameters[0]["name"].(string)
-	if strings.ContainsAny(name, `<>"'`) {
-		t.Errorf("SECURITY: [openapi] parameter name contains special chars: %q.", name)
+	if len(op.Parameters) != 1 || strings.ContainsAny(op.Parameters[0]["name"].(string), `<>"'`) {
+		t.Fatalf("bad parameter: %v", op.Parameters)
 	}
 }
 
-// TestOpenAPI_GatedHandlerHidesSpec verifies that GatedHandler responds
-// with 404 (not 401/403) when the allow predicate denies. Leaking the
-// existence of an OpenAPI endpoint is the disclosure we want to avoid.
 func TestOpenAPI_GatedHandlerHidesSpec(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	gated := GatedHandler(spec, func(r *http.Request) bool { return false })
-
-	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
-	rr := httptest.NewRecorder()
-	gated.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusNotFound {
-		t.Errorf("SECURITY: [openapi] denied request returned %d (want 404). Attack: 401/403 reveals the gated endpoint exists.", rr.Code)
-	}
-	if body := rr.Body.String(); strings.Contains(body, "openapi") || strings.Contains(body, "paths") {
-		t.Errorf("SECURITY: [openapi] denied request leaked spec contents: %s", body)
+	rec := serveDocs(GatedHandler(NewSpec("test", "1.0"), func(*http.Request) bool { return false }), "/openapi.json", false)
+	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "openapi") || strings.Contains(rec.Body.String(), "paths") {
+		t.Fatalf("SECURITY: [openapi] denied request = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestOpenAPI_GatedHandlerAdmitsAllowed verifies the allow=true path
-// still returns the spec.
 func TestOpenAPI_GatedHandlerAdmitsAllowed(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	gated := GatedHandler(spec, func(r *http.Request) bool { return true })
-
-	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
-	rr := httptest.NewRecorder()
-	gated.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("allowed request returned %d, want 200", rr.Code)
+	if rec := serveDocs(GatedHandler(NewSpec("test", "1.0"), func(*http.Request) bool { return true }), "/openapi.json", false); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 }
 
-// R11 U4-03: GatedHandler served the prebuilt full document, so a
-// spec's RequestView (the per-caller entity filter) never ran for a
-// caller the predicate admitted. An admitted caller sees only its view.
 func TestGatedHandlerUsesRequestView(t *testing.T) {
 	spec := docsSpec()
 	spec.RequestView = func(*http.Request) *Spec {
@@ -127,140 +265,79 @@ func TestGatedHandlerUsesRequestView(t *testing.T) {
 		v.AddPath("GET", "/ping", *NewOperation())
 		return v
 	}
-	gated := GatedHandler(spec, func(*http.Request) bool { return true })
-
-	rr := httptest.NewRecorder()
-	gated.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
-	body := rr.Body.String()
-	if rr.Code != http.StatusOK || strings.Contains(body, "/orders") || !strings.Contains(body, "/ping") {
-		t.Fatalf("SECURITY: [openapi] gated spec ignored RequestView (%d): %s", rr.Code, body)
+	rec := serveDocs(GatedHandler(spec, func(*http.Request) bool { return true }), "/openapi.json", false)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "/orders") || !strings.Contains(rec.Body.String(), "/ping") {
+		t.Fatalf("SECURITY: [openapi] ignored RequestView (%d): %s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestOpenAPI_GatedHandlerNilAllowDenies verifies a nil predicate
-// fail-closes, never returns the spec.
 func TestOpenAPI_GatedHandlerNilAllowDenies(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	gated := GatedHandler(spec, nil)
-
-	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
-	rr := httptest.NewRecorder()
-	gated.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusNotFound {
-		t.Errorf("SECURITY: [openapi] nil allow predicate did not fail-close (got %d, want 404). Attack: misconfigured gate accidentally exposes spec.", rr.Code)
+	if rec := serveDocs(GatedHandler(NewSpec("test", "1.0"), nil), "/openapi.json", false); rec.Code != http.StatusNotFound {
+		t.Fatalf("SECURITY: [openapi] nil allow = %d, want 404", rec.Code)
 	}
 }
 
-// TestOpenAPI_ToMapSanitized verifies that ToMap output is safe for
-// JSON serialization. Attack: JSON injection via operation fields.
 func TestOpenAPI_ToMapSanitized(t *testing.T) {
 	op := NewOperation()
-	op.Summary = "Get user by ID"
-	op.Description = "Returns a single user"
-	op.OperationID = "getUser"
-
-	m := op.ToMap()
-	if m["operationId"] != "getUser" {
-		t.Errorf("operationId not in map: %v", m)
+	op.Summary, op.Description, op.OperationID = "Get user by ID", "Returns a single user", "getUser"
+	if m := op.ToMap(); m["operationId"] != "getUser" {
+		t.Errorf("operationId missing: %v", m)
 	}
 }
 
 func TestOpenAPI_HandlerDoesNotAllowWildcardCORS(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
-	rr := httptest.NewRecorder()
-
-	Handler(spec).ServeHTTP(rr, req)
-
-	if rr.Header().Get("Access-Control-Allow-Origin") == "*" {
-		t.Fatalf("SECURITY: [openapi] handler returned Access-Control-Allow-Origin: *. Attack: any website can read the framework's route/spec inventory cross-origin.")
+	if rec := serveDocs(Handler(NewSpec("test", "1.0")), "/openapi.json", false); rec.Header().Get("Access-Control-Allow-Origin") == "*" {
+		t.Fatal("SECURITY: [openapi] wildcard CORS")
 	}
 }
 
 func TestOpenAPI_HandlerCarriesNoStore(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
-	rr := httptest.NewRecorder()
-
-	Handler(spec).ServeHTTP(rr, req)
-
-	if rr.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("SECURITY: [openapi] handler missing Cache-Control no-store: %#v", rr.Header())
+	if rec := serveDocs(Handler(NewSpec("test", "1.0")), "/openapi.json", false); rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("SECURITY: [openapi] missing no-store: %#v", rec.Header())
 	}
 }
 
 func TestDocsHandler_DoesNotLoadThirdPartyCDNAssets(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	req := httptest.NewRequest(http.MethodGet, "/docs/", nil)
-	rr := httptest.NewRecorder()
-
-	// public=true so the rendered page body is actually asserted. The
-	// gated variant 401s an anonymous request and the check is vacuous.
-	DocsHandler(spec, "/docs", true).ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("public docs page = %d, want 200", rr.Code)
-	}
-	body := rr.Body.String()
-	if strings.Contains(body, "https://unpkg.com/") {
-		t.Fatalf("SECURITY: [openapi] docs page loaded third-party CDN assets: %q. Attack: docs page depends on remote JS/CSS supply chain by default.", body)
+	rec := serveDocs(DocsHandler(NewSpec("test", "1.0"), "/docs", true), "/docs/", false)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "https://unpkg.com/") {
+		t.Fatalf("SECURITY: [openapi] code=%d body=%q", rec.Code, rec.Body.String())
 	}
 }
 
 func TestDocsHandler_CarriesContentSecurityPolicy(t *testing.T) {
-	spec := NewSpec("test", "1.0")
-	req := httptest.NewRequest(http.MethodGet, "/docs/", nil)
-	rr := httptest.NewRecorder()
-
-	DocsHandler(spec, "/docs", false).ServeHTTP(rr, req)
-
-	if rr.Header().Get("Content-Security-Policy") == "" {
-		t.Fatalf("SECURITY: [openapi] swagger UI missing Content-Security-Policy header: %#v", rr.Header())
+	if rec := serveDocs(DocsHandler(NewSpec("test", "1.0"), "/docs", false), "/docs/", false); rec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("SECURITY: [openapi] missing CSP")
 	}
 }
 
-// A spec with no RequestView is the same document for every admitted
-// caller, so GatedHandler serves bytes built once, as PublicHandler does,
-// and does not rebuild and marshal the spec per request.
 func TestGatedHandlerStaticSpecBuiltOnce(t *testing.T) {
 	spec := NewSpec("test", "1.0")
 	spec.SetDescription("at construction")
 	gated := GatedHandler(spec, func(*http.Request) bool { return true })
 	spec.SetDescription("rebuilt per request")
-
-	rr := httptest.NewRecorder()
-	gated.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
-	if body := rr.Body.String(); rr.Code != http.StatusOK || !strings.Contains(body, "at construction") {
-		t.Fatalf("got %d %s, want the document built once at construction", rr.Code, body)
+	if rec := serveDocs(gated, "/openapi.json", false); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "at construction") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-// Property: when RequestView is set and returns nil for a request, every
-// gated OpenAPI surface fails closed with an empty view instead of falling
-// back to the full unfiltered spec.
 func TestNilRequestViewFailsClosed(t *testing.T) {
 	spec := NewSpec("Orders", "1.0.0")
 	spec.SetDescription("Internal API")
 	op := NewOperation()
-	op.Summary = "Admin orders"
-	op.Tags = []string{"admin"}
+	op.Summary, op.Tags = "Admin orders", []string{"admin"}
 	spec.AddPath(http.MethodGet, "/admin/orders", *op)
 	spec.AddSchema("SecretOrder", map[string]any{"type": "object"})
-
 	spec.RequestView = func(r *http.Request) *Spec {
-		if u, ok := corehandler.GetUser(r.Context()); ok && u == "allowed" {
-			v := NewSpec("Orders", "1.0.0")
-			okOp := NewOperation()
+		if u, ok := handler.GetUser(r.Context()); ok && u == "allowed" {
+			v, okOp := NewSpec("Orders", "1.0.0"), NewOperation()
 			okOp.Summary = "Public ping"
 			v.AddPath(http.MethodGet, "/ping", *okOp)
 			return v
 		}
 		return nil
 	}
-
 	docs := DocsHandlerWith(spec, DocsConfig{BasePath: "/docs"})
-	surfaces := []struct {
+	for _, sf := range []struct {
 		name string
 		h    http.Handler
 		path string
@@ -269,39 +346,32 @@ func TestNilRequestViewFailsClosed(t *testing.T) {
 		{"GatedHandler", GatedHandler(spec, func(*http.Request) bool { return true }), "/openapi.json"},
 		{"DocsPage", docs, "/docs/"},
 		{"DocsSpec", docs, "/docs/openapi.json"},
-	}
-
-	for _, sf := range surfaces {
+	} {
 		t.Run(sf.name+"/nil-view", func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, sf.path, nil)
-			req = req.WithContext(corehandler.SetUser(req.Context(), "denied"))
+			req = req.WithContext(handler.SetUser(req.Context(), "denied"))
 			rec := httptest.NewRecorder()
 			sf.h.ServeHTTP(rec, req)
-			body := rec.Body.String()
-			if strings.Contains(body, "/admin/orders") || strings.Contains(body, "SecretOrder") {
-				t.Errorf("SECURITY: [openapi-view] %s leaked full unfiltered spec when RequestView returned nil: %s", sf.name, body)
+			if body := rec.Body.String(); strings.Contains(body, "/admin/orders") || strings.Contains(body, "SecretOrder") {
+				t.Errorf("SECURITY: [openapi-view] %s leaked full spec: %s", sf.name, body)
 			}
 		})
 		t.Run(sf.name+"/happy", func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, sf.path, nil)
-			req = req.WithContext(corehandler.SetUser(req.Context(), "allowed"))
+			req = req.WithContext(handler.SetUser(req.Context(), "allowed"))
 			rec := httptest.NewRecorder()
 			sf.h.ServeHTTP(rec, req)
-			body := rec.Body.String()
-			if rec.Code != http.StatusOK || !strings.Contains(body, "/ping") || strings.Contains(body, "/admin/orders") {
+			if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "/ping") || strings.Contains(body, "/admin/orders") {
 				t.Errorf("%s happy path got %d: %s", sf.name, rec.Code, body)
 			}
 		})
 	}
 }
 
-// Property: every session- or predicate-gated OpenAPI handler sets
-// Cache-Control: no-store on its denial response so a shared cache cannot
-// serve one caller's refusal to another.
 func TestGatedSpecRefusalSetsNoStore(t *testing.T) {
 	spec := NewSpec("Orders", "1.0.0")
 	docs := DocsHandlerWith(spec, DocsConfig{BasePath: "/docs"})
-	surfaces := []struct {
+	for _, sf := range []struct {
 		name string
 		h    http.Handler
 		path string
@@ -312,16 +382,11 @@ func TestGatedSpecRefusalSetsNoStore(t *testing.T) {
 		{"GatedHandler/nil", GatedHandler(spec, nil), "/openapi.json", http.StatusNotFound},
 		{"DocsPage", docs, "/docs/", http.StatusUnauthorized},
 		{"DocsSpec", docs, "/docs/openapi.json", http.StatusUnauthorized},
-	}
-	for _, sf := range surfaces {
+	} {
 		t.Run(sf.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			sf.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sf.path, nil))
-			if rec.Code != sf.want {
-				t.Fatalf("%s status = %d, want %d", sf.name, rec.Code, sf.want)
-			}
-			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-				t.Errorf("SECURITY: [openapi-cache] %s refusal missing Cache-Control: no-store (got %q)", sf.name, got)
+			rec := serveDocs(sf.h, sf.path, false)
+			if rec.Code != sf.want || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s: code=%d cc=%q", sf.name, rec.Code, rec.Header().Get("Cache-Control"))
 			}
 		})
 	}

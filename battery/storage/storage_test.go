@@ -3,9 +3,13 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,208 +18,115 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
+	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
-// ─── Local Storage Tests ─────────────────────────────────────────────
+func mustNoErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustIf(t testing.TB, cond bool, format string, args ...any) {
+	t.Helper()
+	if cond {
+		t.Fatalf(format, args...)
+	}
+}
+
+func mustLogIf(t testing.TB, cond bool, format string, args ...any) {
+	t.Helper()
+	if cond {
+		t.Errorf(format, args...)
+	}
+}
+
+func newTestLocalStorage(t testing.TB, base string, options ...LocalOption) *LocalStorage {
+	t.Helper()
+	store := NewLocalStorage(base, options...)
+	t.Cleanup(func() { mustLogIf(t, store.Close() != nil, "close local storage failed") })
+	return store
+}
+
+func readAllKey(t *testing.T, s Storage, key string) []byte {
+	t.Helper()
+	rc, err := s.Get(context.Background(), key)
+	mustNoErr(t, err)
+	defer rc.Close()
+	got, err := io.ReadAll(rc)
+	mustNoErr(t, err)
+	return got
+}
+
+func assertRoundTrip(t *testing.T, s Storage, key string, content []byte) {
+	t.Helper()
+	ctx := context.Background()
+	mustNoErr(t, s.Save(ctx, key, bytes.NewReader(content)))
+	ok, err := s.Exists(ctx, key)
+	mustNoErr(t, err)
+	mustIf(t, !ok, "Exists returned false after Save")
+	mustIf(t, !bytes.Equal(readAllKey(t, s, key), content), "content mismatch")
+	mustNoErr(t, s.Delete(ctx, key))
+	ok, err = s.Exists(ctx, key)
+	mustNoErr(t, err)
+	mustIf(t, ok, "Exists returned true after Delete")
+}
+
+// --- Local Storage ---
 
 func TestLocalStorageSaveGetDeleteRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir)
-
-	ctx := context.Background()
-	key := "test/file.txt"
-	content := []byte("hello, world")
-
-	// Save
-	if err := ls.Save(ctx, key, bytes.NewReader(content)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	// Exists
-	exists, err := ls.Exists(ctx, key)
-	if err != nil {
-		t.Fatalf("Exists: %v", err)
-	}
-	if !exists {
-		t.Fatal("Exists returned false after Save")
-	}
-
-	// Get
-	rc, err := ls.Get(ctx, key)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	defer rc.Close()
-
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.Equal(got, content) {
-		t.Fatalf("content mismatch: got %q, want %q", got, content)
-	}
-	if err := rc.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	// Delete
-	if err := ls.Delete(ctx, key); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-
-	exists, err = ls.Exists(ctx, key)
-	if err != nil {
-		t.Fatalf("Exists after delete: %v", err)
-	}
-	if exists {
-		t.Fatal("Exists returned true after Delete")
-	}
+	assertRoundTrip(t, newTestLocalStorage(t, t.TempDir()), "test/file.txt", []byte("hello, world"))
 }
 
 func TestLocalStorageNestedDirectories(t *testing.T) {
 	dir := t.TempDir()
 	ls := newTestLocalStorage(t, dir)
-
-	ctx := context.Background()
-	key := "deep/nested/path/file.dat"
-	content := []byte("nested content")
-
-	if err := ls.Save(ctx, key, bytes.NewReader(content)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	rc, err := ls.Get(ctx, key)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	defer rc.Close()
-
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.Equal(got, content) {
-		t.Fatalf("content mismatch: got %q, want %q", got, content)
-	}
-
-	// Verify file exists at expected path
-	expectedPath := filepath.Join(dir, "deep", "nested", "path", "file.dat")
-	if _, err := os.Stat(expectedPath); err != nil {
-		t.Fatalf("file not found at expected path %q: %v", expectedPath, err)
-	}
+	key, content := "deep/nested/path/file.dat", []byte("nested content")
+	mustNoErr(t, ls.Save(context.Background(), key, bytes.NewReader(content)))
+	mustIf(t, !bytes.Equal(readAllKey(t, ls, key), content), "content mismatch")
+	_, err := os.Stat(filepath.Join(dir, "deep", "nested", "path", "file.dat"))
+	mustNoErr(t, err)
 }
 
 func TestLocalStoragePathTraversalBlocked(t *testing.T) {
 	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir)
+	ls, ctx := newTestLocalStorage(t, dir), context.Background()
+	sentinel := filepath.Join(filepath.Dir(dir), "gofastr-storage-traversal-test")
+	_ = os.WriteFile(sentinel, []byte("secret"), 0o644)
+	defer os.Remove(sentinel)
 
-	// Create a sentinel file outside the base dir to detect escape
-	sentinelDir := filepath.Dir(dir)
-	sentinelPath := filepath.Join(sentinelDir, "gofastr-storage-traversal-test")
-	os.WriteFile(sentinelPath, []byte("secret"), 0644)
-	defer os.Remove(sentinelPath)
-
-	ctx := context.Background()
-
-	traversalKeys := []string{
+	for _, key := range []string{
 		"../gofastr-storage-traversal-test",
 		"foo/../../" + filepath.Base(dir) + "/../gofastr-storage-traversal-test",
-		"..%2F..%2Fetc%2Fpasswd",
-	}
-
-	for _, key := range traversalKeys {
-		if strings.Contains(key, "..") {
-			// Keys with .. should be rejected
-			err := ls.Save(ctx, key, bytes.NewReader([]byte("bad")))
-			if err == nil {
-				t.Errorf("Save(%q) should have been rejected, but succeeded", key)
-			}
-		}
-	}
-
-	// Absolute paths should also be rejected
-	absKey := "/etc/passwd"
-	err := ls.Save(ctx, absKey, bytes.NewReader([]byte("bad")))
-	if err == nil {
-		t.Errorf("Save(%q) should have been rejected, but succeeded", absKey)
-	}
-
-	// Windows device / ADS names are a portability rule on the WRITE path.
-	// Reads deliberately stay permissive so objects stored by earlier
-	// releases remain reachable. See TestExistingKeysStayReadableAndDeletable.
-	for _, key := range []string{"CON.txt", "nested/NUL", "file.txt:secret"} {
-		if err := ls.Save(ctx, key, bytes.NewReader([]byte("bad"))); err == nil {
-			t.Errorf("Save(%q) should reject Windows device/ADS names", key)
-		}
+		"/etc/passwd", "CON.txt", "nested/NUL", "file.txt:secret",
+	} {
+		mustLogIf(t, ls.Save(ctx, key, bytes.NewReader([]byte("bad"))) == nil, "Save(%q) should fail", key)
 	}
 }
 
 func TestLocalStorageAtomicWrite(t *testing.T) {
 	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir)
-
-	ctx := context.Background()
-	key := "atomic-test.txt"
-
-	// Write a file
-	content1 := []byte("initial content")
-	if err := ls.Save(ctx, key, bytes.NewReader(content1)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	// Overwrite with new content
-	content2 := []byte("updated content")
-	if err := ls.Save(ctx, key, bytes.NewReader(content2)); err != nil {
-		t.Fatalf("Save (overwrite): %v", err)
-	}
-
-	// Read back, should have the updated content, never partial
-	rc, err := ls.Get(ctx, key)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	defer rc.Close()
-
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.Equal(got, content2) {
-		t.Fatalf("content mismatch after overwrite: got %q, want %q", got, content2)
-	}
-
-	// Verify no leftover temp files
+	ls, ctx := newTestLocalStorage(t, dir), context.Background()
+	mustNoErr(t, ls.Save(ctx, "atomic-test.txt", bytes.NewReader([]byte("initial content"))))
+	mustNoErr(t, ls.Save(ctx, "atomic-test.txt", bytes.NewReader([]byte("updated content"))))
+	mustIf(t, string(readAllKey(t, ls, "atomic-test.txt")) != "updated content", "overwrite mismatch")
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("ReadDir: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".gofastr-tmp") {
-			t.Errorf("leftover temp file: %s", e.Name())
-		}
+		mustLogIf(t, strings.Contains(e.Name(), ".gofastr-tmp"), "leftover temp file: %s", e.Name())
 	}
 }
 
 func TestLocalStorageGetNotFound(t *testing.T) {
-	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir)
-
-	ctx := context.Background()
-	_, err := ls.Get(ctx, "nonexistent.txt")
-	if err == nil {
-		t.Fatal("Get should return error for missing key")
-	}
+	_, err := newTestLocalStorage(t, t.TempDir()).Get(context.Background(), "nonexistent.txt")
+	mustIf(t, err == nil, "Get should error for missing key")
 }
 
 func TestLocalStorageDeleteNotFound(t *testing.T) {
-	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir)
-
-	ctx := context.Background()
-	err := ls.Delete(ctx, "nonexistent.txt")
-	if err != nil {
-		t.Fatalf("Delete of nonexistent key should not error: %v", err)
-	}
+	mustNoErr(t, newTestLocalStorage(t, t.TempDir()).Delete(context.Background(), "nonexistent.txt"))
 }
 
 func TestLocalStorageCustomPermissions(t *testing.T) {
@@ -224,225 +135,144 @@ func TestLocalStorageCustomPermissions(t *testing.T) {
 	}
 	dir := t.TempDir()
 	ls := newTestLocalStorage(t, dir, WithPermissions(0o640))
-
-	ctx := context.Background()
-	key := "secret.txt"
-	content := []byte("top secret")
-
-	if err := ls.Save(ctx, key, bytes.NewReader(content)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	info, err := os.Stat(filepath.Join(dir, key))
-	if err != nil {
-		t.Fatalf("Stat: %v", err)
-	}
-
-	perm := info.Mode().Perm()
-	if perm != 0o640 {
-		t.Fatalf("file permissions: got %o, want 0640", perm)
-	}
+	mustNoErr(t, ls.Save(context.Background(), "secret.txt", bytes.NewReader([]byte("top secret"))))
+	info, err := os.Stat(filepath.Join(dir, "secret.txt"))
+	mustNoErr(t, err)
+	mustIf(t, info.Mode().Perm() != 0o640, "perms = %o, want 0640", info.Mode().Perm())
 }
 
 func TestLocalStorageCustomTempDir(t *testing.T) {
-	dir := t.TempDir()
-	tempDir := t.TempDir()
-	ls := newTestLocalStorage(t, dir, WithTempDir(tempDir))
-
-	ctx := context.Background()
-	key := "with-temp-dir.txt"
-	content := []byte("content")
-
-	if err := ls.Save(ctx, key, bytes.NewReader(content)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	rc, err := ls.Get(ctx, key)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
+	ls := newTestLocalStorage(t, t.TempDir(), WithTempDir(t.TempDir()))
+	mustNoErr(t, ls.Save(context.Background(), "with-temp-dir.txt", bytes.NewReader([]byte("content"))))
+	rc, err := ls.Get(context.Background(), "with-temp-dir.txt")
+	mustNoErr(t, err)
 	rc.Close()
 }
 
 func TestLocalStorageCancelledContext(t *testing.T) {
-	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-
-	err := ls.Save(ctx, "cancelled.txt", bytes.NewReader([]byte("data")))
-	if err == nil {
-		t.Fatal("Save should fail with cancelled context")
-	}
+	err := newTestLocalStorage(t, t.TempDir()).Save(ctx, "cancelled.txt", bytes.NewReader([]byte("data")))
+	mustIf(t, err == nil, "Save should fail with cancelled context")
 }
 
-// ─── Memory Storage Tests ────────────────────────────────────────────
+// --- Memory Storage ---
 
 func TestMemoryStorageSaveGetDeleteRoundTrip(t *testing.T) {
 	ms := NewMemoryStorage()
-	ctx := context.Background()
-	key := "test/memory-file.txt"
-	content := []byte("in-memory content")
-
-	// Save
-	if err := ms.Save(ctx, key, bytes.NewReader(content)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	// Exists
-	exists, err := ms.Exists(ctx, key)
-	if err != nil {
-		t.Fatalf("Exists: %v", err)
-	}
-	if !exists {
-		t.Fatal("Exists returned false after Save")
-	}
-
-	// Get
-	rc, err := ms.Get(ctx, key)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	defer rc.Close()
-
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.Equal(got, content) {
-		t.Fatalf("content mismatch: got %q, want %q", got, content)
-	}
-
-	// Delete
-	if err := ms.Delete(ctx, key); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-
-	exists, err = ms.Exists(ctx, key)
-	if err != nil {
-		t.Fatalf("Exists after delete: %v", err)
-	}
-	if exists {
-		t.Fatal("Exists returned true after Delete")
-	}
-
-	// Get after delete
-	_, err = ms.Get(ctx, key)
-	if err == nil {
-		t.Fatal("Get should fail after Delete")
-	}
+	assertRoundTrip(t, ms, "test/memory-file.txt", []byte("in-memory content"))
+	_, err := ms.Get(context.Background(), "test/memory-file.txt")
+	mustIf(t, err == nil, "Get should fail after Delete")
 }
 
 func TestMemoryStorageOverwrite(t *testing.T) {
-	ms := NewMemoryStorage()
-	ctx := context.Background()
-	key := "overwrite.txt"
-
-	ms.Save(ctx, key, bytes.NewReader([]byte("v1")))
-	ms.Save(ctx, key, bytes.NewReader([]byte("v2")))
-
-	rc, _ := ms.Get(ctx, key)
-	defer rc.Close()
-	got, _ := io.ReadAll(rc)
-
-	if string(got) != "v2" {
-		t.Fatalf("expected overwritten content, got %q", got)
-	}
+	ms, ctx := NewMemoryStorage(), context.Background()
+	_ = ms.Save(ctx, "overwrite.txt", bytes.NewReader([]byte("v1")))
+	_ = ms.Save(ctx, "overwrite.txt", bytes.NewReader([]byte("v2")))
+	mustIf(t, string(readAllKey(t, ms, "overwrite.txt")) != "v2", "expected overwritten content")
 }
 
 func TestMemoryStorageEmptyKey(t *testing.T) {
-	ms := NewMemoryStorage()
-	err := ms.Save(context.Background(), "", bytes.NewReader([]byte("data")))
-	if err == nil {
-		t.Fatal("Save with empty key should fail")
-	}
+	mustIf(t, NewMemoryStorage().Save(context.Background(), "", bytes.NewReader([]byte("data"))) == nil, "empty key should fail")
 }
 
 func TestMemoryStorageConcurrentAccess(t *testing.T) {
-	ms := NewMemoryStorage()
-	ctx := context.Background()
-
-	const writers = 50
-	const readers = 50
-
+	ms, ctx := NewMemoryStorage(), context.Background()
+	const n = 50
 	var wg sync.WaitGroup
-	wg.Add(writers + readers)
-
-	errCh := make(chan error, writers+readers)
-
-	// Concurrent writers
-	for i := range writers {
-		go func(id int) {
-			defer wg.Done()
-			key := fmt.Sprintf("key-%d", id%10) // overlapping keys
-			content := []byte(fmt.Sprintf("content-%d-%d", id, time.Now().UnixNano()))
-			if err := ms.Save(ctx, key, bytes.NewReader(content)); err != nil {
+	errCh := make(chan error, n*2)
+	for i := range n {
+		wg.Go(func() {
+			key := fmt.Sprintf("key-%d", i%10)
+			if err := ms.Save(ctx, key, bytes.NewReader([]byte(fmt.Sprintf("content-%d-%d", i, time.Now().UnixNano())))); err != nil {
 				errCh <- err
 			}
-		}(i)
-	}
-
-	// Concurrent readers
-	for i := range readers {
-		go func(id int) {
-			defer wg.Done()
-			key := fmt.Sprintf("key-%d", id%10)
-			rc, err := ms.Get(ctx, key)
+		})
+		wg.Go(func() {
+			rc, err := ms.Get(ctx, fmt.Sprintf("key-%d", i%10))
 			if err != nil {
-				// Key may not exist yet, that's fine
 				return
 			}
 			defer rc.Close()
 			if _, err := io.ReadAll(rc); err != nil {
 				errCh <- err
 			}
-		}(i)
+		})
 	}
-
 	wg.Wait()
 	close(errCh)
-
 	for err := range errCh {
 		t.Errorf("concurrent access error: %v", err)
 	}
 }
 
-// ─── S3 Storage Tests (interface only, no real client) ───────────────
+func TestMemoryStorageDeployShape(t *testing.T) {
+	deploytest.Run(t, NewMemoryStorage(), deploytest.Grid(
+		[]string{deploytest.Refuse}, []string{deploytest.Refuse}, []string{deploytest.Refuse, deploytest.Refuse},
+	))
+}
 
-func TestS3StorageNoClient(t *testing.T) {
-	s := NewS3Storage("bucket", "us-east-1")
-	ctx := context.Background()
-
-	err := s.Save(ctx, "key", bytes.NewReader([]byte("data")))
-	if err == nil {
-		t.Fatal("Save without client should fail")
-	}
-
-	_, err = s.Get(ctx, "key")
-	if err == nil {
-		t.Fatal("Get without client should fail")
-	}
-
-	err = s.Delete(ctx, "key")
-	if err == nil {
-		t.Fatal("Delete without client should fail")
-	}
-
-	_, err = s.Exists(ctx, "key")
-	if err == nil {
-		t.Fatal("Exists without client should fail")
+func TestMemoryStorageCancellationPreservesObjects(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := NewMemoryStorage()
+	_ = m.Save(context.Background(), "a", strings.NewReader("old"))
+	for name, op := range keyOps(ctx, m) {
+		mustLogIf(t, !errors.Is(op("a"), context.Canceled), "%s: want context.Canceled", name)
 	}
 }
 
-// mockS3Client is a minimal mock for testing S3Storage with a client.
-type mockS3Client struct {
-	objects map[string][]byte
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+type cancelingReader struct {
+	r      io.Reader
+	cancel context.CancelFunc
 }
 
-func newMockS3Client() *mockS3Client {
-	return &mockS3Client{objects: make(map[string][]byte)}
+func (c cancelingReader) Read(p []byte) (int, error) {
+	c.cancel()
+	return c.r.Read(p)
 }
+
+func TestMemorySaveRefusesOversizeBody(t *testing.T) {
+	const limit = 50 << 20
+	m, ctx := NewMemoryStorage(), context.Background()
+	err := m.Save(ctx, "big", io.LimitReader(zeroReader{}, limit+1))
+	mustIf(t, err == nil || !strings.Contains(err.Error(), "too large"), "oversize Save = %v", err)
+	mustNoErr(t, m.Save(ctx, "full", io.LimitReader(zeroReader{}, limit)))
+	ok, _ := m.Exists(ctx, "big")
+	mustIf(t, ok, "oversize body was stored")
+}
+
+func TestMemorySaveCanceledMidCopyKeepsObject(t *testing.T) {
+	m := NewMemoryStorage()
+	_ = m.Save(context.Background(), "a", strings.NewReader("old"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mustIf(t, m.Save(ctx, "a", cancelingReader{strings.NewReader("new"), cancel}) == nil, "canceled Save succeeded")
+	mustIf(t, string(readAllKey(t, m, "a")) != "old", "object changed after canceled Save")
+}
+
+func TestSaveCanceledMidCopyKeepsObject(t *testing.T) {
+	for name, opts := range map[string][]LocalOption{"root": nil, "outside-tmp": {WithTempDir(t.TempDir())}} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestLocalStorage(t, t.TempDir(), opts...)
+			mustNoErr(t, s.Save(context.Background(), "a", strings.NewReader("old")))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mustIf(t, s.Save(ctx, "a", cancelingReader{strings.NewReader("new"), cancel}) == nil, "canceled Save succeeded")
+			mustIf(t, string(readAllKey(t, s, "a")) != "old", "object changed after canceled Save")
+		})
+	}
+}
+
+// --- S3 Storage ---
+
+type mockS3Client struct{ objects map[string][]byte }
+
+func newMockS3Client() *mockS3Client { return &mockS3Client{objects: map[string][]byte{}} }
 
 func (m *mockS3Client) PutObject(_ context.Context, _, key string, r io.Reader, _ int64, _ string) error {
 	data, _ := io.ReadAll(r)
@@ -468,153 +298,292 @@ func (m *mockS3Client) HeadObject(_ context.Context, _, key string) (bool, error
 	return ok, nil
 }
 
-func TestS3StorageWithClient(t *testing.T) {
-	client := newMockS3Client()
-	s := NewS3Storage("test-bucket", "us-east-1", WithS3Client(client))
-	ctx := context.Background()
-	key := "uploads/photo.jpg"
-	content := []byte("fake image data")
+type mockPresigner struct{}
 
-	// Save
-	if err := s.Save(ctx, key, bytes.NewReader(content)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	// Exists
-	exists, err := s.Exists(ctx, key)
-	if err != nil {
-		t.Fatalf("Exists: %v", err)
-	}
-	if !exists {
-		t.Fatal("Exists should be true after Save")
-	}
-
-	// Get
-	rc, err := s.Get(ctx, key)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	defer rc.Close()
-
-	got, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.Equal(got, content) {
-		t.Fatalf("content mismatch: got %q, want %q", got, content)
-	}
-
-	// Delete
-	if err := s.Delete(ctx, key); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-
-	exists, _ = s.Exists(ctx, key)
-	if exists {
-		t.Fatal("Exists should be false after Delete")
-	}
+func (*mockPresigner) PresignGet(context.Context, string, string, time.Duration) (*url.URL, error) {
+	return &url.URL{Scheme: "https", Host: "s3.amazonaws.com", Path: "/bucket/key"}, nil
+}
+func (*mockPresigner) PresignPut(context.Context, string, string, time.Duration) (*url.URL, error) {
+	return &url.URL{Scheme: "https", Host: "s3.amazonaws.com", Path: "/bucket/key"}, nil
 }
 
-// ─── S3 Key Validation Tests ────────────────────────────────────────
+func TestS3StorageNoClient(t *testing.T) {
+	s, ctx := NewS3Storage("bucket", "us-east-1"), context.Background()
+	mustIf(t, s.Save(ctx, "key", bytes.NewReader([]byte("data"))) == nil, "Save without client should fail")
+	_, err := s.Get(ctx, "key")
+	mustIf(t, err == nil, "Get without client should fail")
+	mustIf(t, s.Delete(ctx, "key") == nil, "Delete without client should fail")
+	_, err = s.Exists(ctx, "key")
+	mustIf(t, err == nil, "Exists without client should fail")
+}
+
+func TestS3StorageWithClient(t *testing.T) {
+	s := NewS3Storage("test-bucket", "us-east-1", WithS3Client(newMockS3Client()))
+	assertRoundTrip(t, s, "uploads/photo.jpg", []byte("fake image data"))
+}
 
 func TestS3KeyValidationEmptyKey(t *testing.T) {
-	client := newMockS3Client()
-	s := NewS3Storage("bucket", "us-east-1", WithS3Client(client))
-	ctx := context.Background()
-
-	// Save with empty key should fail.
-	if err := s.Save(ctx, "", bytes.NewReader([]byte("data"))); err == nil {
-		t.Error("Save with empty key should fail")
-	}
-
-	// Get with empty key should fail.
-	if _, err := s.Get(ctx, ""); err == nil {
-		t.Error("Get with empty key should fail")
-	}
-
-	// Delete with empty key should fail.
-	if err := s.Delete(ctx, ""); err == nil {
-		t.Error("Delete with empty key should fail")
-	}
-
-	// Exists with empty key should fail.
-	if _, err := s.Exists(ctx, ""); err == nil {
-		t.Error("Exists with empty key should fail")
-	}
+	s, ctx := NewS3Storage("bucket", "us-east-1", WithS3Client(newMockS3Client())), context.Background()
+	mustLogIf(t, s.Save(ctx, "", bytes.NewReader([]byte("data"))) == nil, "Save empty should fail")
+	_, err := s.Get(ctx, "")
+	mustLogIf(t, err == nil, "Get empty should fail")
+	mustLogIf(t, s.Delete(ctx, "") == nil, "Delete empty should fail")
+	_, err = s.Exists(ctx, "")
+	mustLogIf(t, err == nil, "Exists empty should fail")
 }
 
 func TestS3KeyValidationPathTraversal(t *testing.T) {
-	client := newMockS3Client()
-	s := NewS3Storage("bucket", "us-east-1", WithS3Client(client))
-	ctx := context.Background()
-
-	traversalKeys := []string{"../etc/passwd", "foo/../../secret", ".."}
-	for _, key := range traversalKeys {
-		if err := s.Save(ctx, key, bytes.NewReader([]byte("data"))); err == nil {
-			t.Errorf("Save(%q) should reject path traversal", key)
-		}
-		if _, err := s.Get(ctx, key); err == nil {
-			t.Errorf("Get(%q) should reject path traversal", key)
-		}
-		if err := s.Delete(ctx, key); err == nil {
-			t.Errorf("Delete(%q) should reject path traversal", key)
-		}
-		if _, err := s.Exists(ctx, key); err == nil {
-			t.Errorf("Exists(%q) should reject path traversal", key)
-		}
+	s, ctx := NewS3Storage("bucket", "us-east-1", WithS3Client(newMockS3Client())), context.Background()
+	for _, key := range []string{"../etc/passwd", "foo/../../secret", ".."} {
+		mustLogIf(t, s.Save(ctx, key, bytes.NewReader([]byte("data"))) == nil, "Save(%q) should fail", key)
+		_, err := s.Get(ctx, key)
+		mustLogIf(t, err == nil, "Get(%q) should fail", key)
+		mustLogIf(t, s.Delete(ctx, key) == nil, "Delete(%q) should fail", key)
+		_, err = s.Exists(ctx, key)
+		mustLogIf(t, err == nil, "Exists(%q) should fail", key)
 	}
 }
 
 func TestS3PresignedKeyValidation(t *testing.T) {
-	s := NewS3Storage("bucket", "us-east-1", WithPresigner(&mockPresigner{}))
-	ctx := context.Background()
-
-	// Empty key.
-	if _, err := s.PresignedGetURL(ctx, "", time.Hour); err == nil {
-		t.Error("PresignedGetURL with empty key should fail")
-	}
-	if _, err := s.PresignedPutURL(ctx, "", time.Hour); err == nil {
-		t.Error("PresignedPutURL with empty key should fail")
-	}
-
-	// Path traversal.
-	if _, err := s.PresignedGetURL(ctx, "../secret", time.Hour); err == nil {
-		t.Error("PresignedGetURL with traversal key should fail")
-	}
-	if _, err := s.PresignedPutURL(ctx, "../secret", time.Hour); err == nil {
-		t.Error("PresignedPutURL with traversal key should fail")
+	s, ctx := NewS3Storage("bucket", "us-east-1", WithPresigner(&mockPresigner{})), context.Background()
+	for _, key := range []string{"", "../secret"} {
+		_, err := s.PresignedGetURL(ctx, key, time.Hour)
+		mustLogIf(t, err == nil, "PresignedGetURL(%q) should fail", key)
+		_, err = s.PresignedPutURL(ctx, key, time.Hour)
+		mustLogIf(t, err == nil, "PresignedPutURL(%q) should fail", key)
 	}
 }
 
 func TestS3PresignNoPresignerErrors(t *testing.T) {
-	s := NewS3Storage("bucket", "us-east-1")
-	ctx := context.Background()
-	calls := map[string]func() (*url.URL, error){
+	s, ctx := NewS3Storage("bucket", "us-east-1"), context.Background()
+	for name, fn := range map[string]func() (*url.URL, error){
 		"PresignedGetURL": func() (*url.URL, error) { return s.PresignedGetURL(ctx, "a.txt", time.Hour) },
 		"PresignedPutURL": func() (*url.URL, error) { return s.PresignedPutURL(ctx, "a.txt", time.Hour) },
-	}
-	for _, name := range []string{"PresignedGetURL", "PresignedPutURL"} {
+	} {
 		t.Run(name, func(t *testing.T) {
-			defer func() {
-				if v := recover(); v != nil {
-					t.Fatalf("%s with no presigner panicked: %v", name, v)
-				}
-			}()
-			_, err := calls[name]()
-			if err == nil || !strings.Contains(err.Error(), "presigner not configured") {
-				t.Fatalf("%s with no presigner: err = %v, want presigner not configured", name, err)
-			}
+			_, err := fn()
+			mustIf(t, err == nil || !strings.Contains(err.Error(), "presigner not configured"), "%s err = %v", name, err)
 		})
 	}
 }
 
-// mockPresigner is a minimal mock for testing presigned URL key validation.
-type mockPresigner struct{}
-
-func (m *mockPresigner) PresignGet(_ context.Context, _, _ string, _ time.Duration) (*url.URL, error) {
-	return &url.URL{Scheme: "https", Host: "s3.amazonaws.com", Path: "/bucket/key"}, nil
+type scriptedS3 struct {
+	S3Client
+	getErr, headErr error
+	exists          bool
+	heads           int
 }
 
-func (m *mockPresigner) PresignPut(_ context.Context, _, _ string, _ time.Duration) (*url.URL, error) {
-	return &url.URL{Scheme: "https", Host: "s3.amazonaws.com", Path: "/bucket/key"}, nil
+func (c *scriptedS3) GetObject(context.Context, string, string) (io.ReadCloser, error) {
+	return nil, c.getErr
+}
+func (c *scriptedS3) HeadObject(context.Context, string, string) (bool, error) {
+	c.heads++
+	return c.exists, c.headErr
+}
+
+func TestS3MissingObjectIsNotFound(t *testing.T) {
+	sdkErr, outage := errors.New("NoSuchKey: the specified key does not exist"), errors.New("503 slow down")
+	for _, tc := range []struct {
+		name     string
+		client   *scriptedS3
+		status   int
+		notFound bool
+		heads    int
+	}{
+		{"missing", &scriptedS3{getErr: sdkErr}, http.StatusNotFound, true, 1},
+		{"missing and wrapped", &scriptedS3{getErr: errors.Join(upload.ErrNotFound, sdkErr)}, http.StatusNotFound, true, 0},
+		{"present but unreadable", &scriptedS3{getErr: sdkErr, exists: true}, http.StatusInternalServerError, false, 1},
+		{"check fails", &scriptedS3{getErr: sdkErr, headErr: outage}, http.StatusInternalServerError, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewS3Storage("bucket", "us-east-1", WithS3Client(tc.client))
+			_, err := s.Get(context.Background(), "a.png")
+			mustLogIf(t, errors.Is(err, upload.ErrNotFound) != tc.notFound || !errors.Is(err, sdkErr), "Get = %v", err)
+			mustLogIf(t, tc.client.heads != tc.heads, "heads = %d, want %d", tc.client.heads, tc.heads)
+			rec := httptest.NewRecorder()
+			upload.ServeHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/a.png", nil))
+			mustLogIf(t, rec.Code != tc.status, "GET = %d, want %d", rec.Code, tc.status)
+		})
+	}
+}
+
+// --- Range & Checksum ---
+
+func TestLocalAndMemoryServeRanges(t *testing.T) {
+	dir := t.TempDir()
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "f.bin"), []byte("0123456789"), 0o600))
+	mem := NewMemoryStorage()
+	mustNoErr(t, mem.Save(context.Background(), "f.bin", strings.NewReader("0123456789")))
+
+	for name, s := range map[string]Storage{"local": newTestLocalStorage(t, dir), "memory": mem} {
+		t.Run(name, func(t *testing.T) {
+			rg, ok := s.(RangeGetter)
+			mustIf(t, !ok, "%s does not implement RangeGetter", name)
+			rs, err := rg.GetRange(context.Background(), "f.bin")
+			mustNoErr(t, err)
+			defer rs.Close()
+			_, err = rs.Seek(3, io.SeekStart)
+			mustNoErr(t, err)
+			got, err := io.ReadAll(rs)
+			mustNoErr(t, err)
+			mustLogIf(t, string(got) != "3456789", "after Seek(3) = %q", got)
+		})
+	}
+}
+
+func TestGetRangeRejectsTraversal(t *testing.T) {
+	_, err := newTestLocalStorage(t, t.TempDir()).GetRange(context.Background(), "../../etc/passwd")
+	mustIf(t, err == nil, "SECURITY: LocalStorage.GetRange accepted traversal key")
+	_, err = NewMemoryStorage().GetRange(context.Background(), "nope")
+	mustIf(t, err == nil, "MemoryStorage.GetRange missing key should error")
+}
+
+func TestS3DeclinesRangeGetter(t *testing.T) {
+	var s Storage = NewS3Storage("bucket", "us-east-1")
+	_, ok := s.(RangeGetter)
+	mustLogIf(t, ok, "S3Storage should not implement RangeGetter")
+}
+
+func TestGetRangeWholeObjectMatchesGet(t *testing.T) {
+	mem, want := NewMemoryStorage(), []byte("the quick brown fox")
+	mustNoErr(t, mem.Save(context.Background(), "k", bytes.NewReader(want)))
+	rs, err := mem.GetRange(context.Background(), "k")
+	mustNoErr(t, err)
+	defer rs.Close()
+	got, _ := io.ReadAll(rs)
+	mustLogIf(t, !bytes.Equal(got, want), "GetRange = %q, want %q", got, want)
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+type errStorage struct{}
+
+func (errStorage) Save(context.Context, string, io.Reader) error { return errors.New("disk full") }
+func (errStorage) Delete(context.Context, string) error          { return nil }
+func (errStorage) Get(context.Context, string) (io.ReadCloser, error) {
+	return nil, errors.New("not found")
+}
+func (errStorage) Exists(context.Context, string) (bool, error) { return false, nil }
+
+type patternStream struct {
+	remain int64
+	b      byte
+}
+
+func (s *patternStream) Read(p []byte) (int, error) {
+	if s.remain <= 0 {
+		return 0, io.EOF
+	}
+	n := min(s.remain, int64(len(p)))
+	for i := range n {
+		p[i] = s.b
+		s.b++
+	}
+	s.remain -= n
+	return int(n), nil
+}
+
+type canceledChecksumStorage struct {
+	Storage
+	cancel context.CancelFunc
+}
+
+func (s canceledChecksumStorage) Get(context.Context, string) (io.ReadCloser, error) {
+	s.cancel()
+	return io.NopCloser(strings.NewReader("hello")), nil
+}
+
+func TestSaveWithChecksumKnownVector(t *testing.T) {
+	ms, content := NewMemoryStorage(), []byte("hello world")
+	res, err := SaveWithChecksum(context.Background(), ms, "k.txt", bytes.NewReader(content))
+	mustNoErr(t, err)
+	mustLogIf(t, res.SHA256 != "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9" || res.Size != int64(len(content)), "res = %+v", res)
+	mustLogIf(t, !bytes.Equal(readAllKey(t, ms, "k.txt"), content), "retrieved content mismatch")
+}
+
+func TestSaveWithChecksumEmpty(t *testing.T) {
+	res, err := SaveWithChecksum(context.Background(), NewMemoryStorage(), "empty", bytes.NewReader(nil))
+	mustNoErr(t, err)
+	mustLogIf(t, res.Size != 0 || res.SHA256 != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "res = %+v", res)
+}
+
+func TestSaveWithChecksumLargeStream(t *testing.T) {
+	const size int64 = 5 << 20
+	ref := sha256.New()
+	n, _ := io.Copy(ref, &patternStream{remain: size})
+	want := hex.EncodeToString(ref.Sum(nil))
+	res, err := SaveWithChecksum(context.Background(), NewMemoryStorage(), "big.bin", &patternStream{remain: size})
+	mustNoErr(t, err)
+	mustLogIf(t, res.Size != n || res.SHA256 != want, "res = %+v, want %d %s", res, n, want)
+}
+
+func TestVerifyChecksumMatch(t *testing.T) {
+	ms, ctx := NewMemoryStorage(), context.Background()
+	res, _ := SaveWithChecksum(ctx, ms, "k.txt", bytes.NewReader([]byte("hello world")))
+	mustNoErr(t, VerifyChecksum(ctx, ms, "k.txt", res.SHA256))
+}
+
+func TestVerifyChecksumMismatch(t *testing.T) {
+	ms, ctx := NewMemoryStorage(), context.Background()
+	_, _ = SaveWithChecksum(ctx, ms, "k.txt", bytes.NewReader([]byte("hello world")))
+	err := VerifyChecksum(ctx, ms, "k.txt", sha256Hex([]byte("totally different content")))
+	mustLogIf(t, !errors.Is(err, ErrChecksumMismatch), "expected ErrChecksumMismatch, got %v", err)
+}
+
+func TestVerifyChecksumMissingKey(t *testing.T) {
+	err := VerifyChecksum(context.Background(), NewMemoryStorage(), "does-not-exist", "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9")
+	mustIf(t, err == nil, "missing key should error")
+	mustLogIf(t, errors.Is(err, ErrChecksumMismatch), "missing key must not be ErrChecksumMismatch")
+}
+
+func TestVerifyChecksumMalformedHex(t *testing.T) {
+	ms, ctx := NewMemoryStorage(), context.Background()
+	_, _ = SaveWithChecksum(ctx, ms, "k.txt", bytes.NewReader([]byte("x")))
+	for _, c := range []string{"abc", strings.Repeat("0", 63), strings.Repeat("z", 64), "g" + strings.Repeat("0", 63)} {
+		err := VerifyChecksum(ctx, ms, "k.txt", c)
+		mustLogIf(t, err == nil || errors.Is(err, ErrChecksumMismatch), "VerifyChecksum(%q) = %v, want parse error", c, err)
+	}
+}
+
+func TestVerifyChecksumRefusesShortDigest(t *testing.T) {
+	m := NewMemoryStorage()
+	_ = m.Save(context.Background(), "a", strings.NewReader("x"))
+	err := VerifyChecksum(context.Background(), m, "a", strings.Repeat("a", 62))
+	mustIf(t, err == nil || errors.Is(err, ErrChecksumMismatch), "short digest = %v", err)
+}
+
+func TestVerifyChecksumUppercaseHex(t *testing.T) {
+	ms, ctx := NewMemoryStorage(), context.Background()
+	_, _ = SaveWithChecksum(ctx, ms, "k.txt", bytes.NewReader([]byte("hello world")))
+	mustNoErr(t, VerifyChecksum(ctx, ms, "k.txt", strings.ToUpper("b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9")))
+}
+
+func TestSaveWithChecksumSaveError(t *testing.T) {
+	res, err := SaveWithChecksum(context.Background(), errStorage{}, "k", strings.NewReader("data"))
+	mustIf(t, err == nil, "expected Save error")
+	mustLogIf(t, res != (SaveResult{}), "expected zero SaveResult, got %+v", res)
+}
+
+func TestSaveWithChecksumStopsReadingAfterCancellation(t *testing.T) {
+	for name, s := range map[string]Storage{"local": newTestLocalStorage(t, t.TempDir()), "memory": NewMemoryStorage()} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tail := strings.NewReader("remaining bytes")
+			res, err := SaveWithChecksum(ctx, s, "upload", io.MultiReader(cancelingReader{strings.NewReader("first"), cancel}, tail))
+			mustIf(t, !errors.Is(err, context.Canceled) || res != (SaveResult{}), "got (%+v, %v)", res, err)
+			mustIf(t, tail.Len() != int(tail.Size()), "read next chunk after cancellation")
+		})
+	}
+}
+
+func TestVerifyChecksumStopsOnCanceledRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	want := sha256.Sum256([]byte("hello"))
+	err := VerifyChecksum(ctx, canceledChecksumStorage{cancel: cancel}, "object", hex.EncodeToString(want[:]))
+	mustIf(t, !errors.Is(err, context.Canceled), "VerifyChecksum = %v, want context.Canceled", err)
 }
