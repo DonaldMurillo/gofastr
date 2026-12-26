@@ -32,7 +32,7 @@ import (
 // this one was asked for on the page it lands on (whether it survived
 // used to depend on which of the two answers came first).
 func TestOpenDuringNavigationSurvivesCommit(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("chrome held", func(t *testing.T) { midNavOpenCase(t, "/chrome/late", false) })
 	t.Run("widgetlinks held", func(t *testing.T) { midNavOpenCase(t, "/__gofastr/runtime/widgetlinks.js", false) })
 	t.Run("modal lands before commit", func(t *testing.T) { midNavOpenCase(t, "", true) })
@@ -46,7 +46,7 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 	g := newMidNavGates(t)
 	srv := midNavServer(t, held, modal, g)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var mounted bool
 	var search, who string
 	if err := chromedp.Do(ctx,

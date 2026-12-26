@@ -8,8 +8,9 @@ import (
 )
 
 func TestPageHeadRejectsUnsafeMetadata(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := widgetHelpersServer(t, `<meta name="csrf-token" content="old">`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var safe bool
 	if err := chromedp.Do(ctx, chromedp.Navigate(base), chromedp.Poll[chromedp.Void](`!!window.__gofastr?._applyDocShell`),
 		chromedptest.EvalInto(`(()=>{

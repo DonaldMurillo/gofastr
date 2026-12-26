@@ -9,7 +9,7 @@ import (
 )
 
 func TestPopoverClosesWithoutTrigger(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, phase := range []string{"anchor", "scroll"} {
 		for _, change := range []string{"remove", "hide"} {
 			t.Run(phase+"/"+change, func(t *testing.T) { popoverClosesWithoutTrigger(t, phase, change) })
@@ -22,7 +22,7 @@ func TestPopoverClosesWithoutTrigger(t *testing.T) {
 // popover closed and cleared its trigger.
 func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 	url := ctxSwitchServer(t, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(url),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -60,11 +60,11 @@ func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 }
 
 func TestPopoverIgnoresStalePlacement(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, action := range []string{"reopen", "reanchor"} {
 		t.Run(action, func(t *testing.T) {
 			url := ctxSwitchServer(t, "")
-			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(url),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),

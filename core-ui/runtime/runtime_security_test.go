@@ -749,7 +749,7 @@ func TestBannerDismissCookieEncodesId(t *testing.T) {
 	g := startGadgetServer(t, `[]`, `
 <div data-hui-system="" data-hui-system-id="boot-marker" id="bn0"></div>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var raw string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
@@ -809,7 +809,7 @@ func TestRpcScrollSelectorDegradesOnly(t *testing.T) {
         data-cui-rpc-signal="result" data-cui-rpc-scroll-to="[[">go</button>
 <span id="sig" data-cui-signal="result"></span>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var raw string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),

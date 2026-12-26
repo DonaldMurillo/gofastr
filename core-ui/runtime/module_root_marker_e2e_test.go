@@ -20,7 +20,7 @@ import (
 // descendants, otherwise root-marker modules (dragdismiss) never load
 // and the sheet's drag handle is dead DOM.
 func TestModuleLoadsForRootMarkerNode(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestModuleLoadsForRootMarkerNode(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var loaded bool
 	if err := chromedp.Do(ctx,

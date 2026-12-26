@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -567,4 +568,14 @@ type countingTouchStore struct {
 func (c *countingTouchStore) TouchLastUsed(ctx context.Context, id string, at time.Time) error {
 	c.count.Add(1)
 	return c.APITokenStore.TouchLastUsed(ctx, id, at)
+}
+
+func TestSQLAPITokenStoreRefusesUnstorableNames(t *testing.T) {
+	_, store, _ := newTokenTestDB(t)
+	for _, name := range []string{"bad\x00name", "bad\xffname"} {
+		rec := APIToken{ID: "id", Name: name, OwnerKind: OwnerKindUser, OwnerID: "owner", Prefix: TokenPrefix, CreatedAt: time.Now()}
+		if err := store.Create(t.Context(), rec, "hash"); !errors.Is(err, ErrInvalidTokenSpec) {
+			t.Fatalf("name %q: want invalid token spec, got %v", name, err)
+		}
+	}
 }

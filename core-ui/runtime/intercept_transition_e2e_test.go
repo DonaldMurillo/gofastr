@@ -15,14 +15,14 @@ import (
 )
 
 func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const first = "transition"
 	ready := make(chan struct{})
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(ready) }) }
 	t.Cleanup(unblock)
 	server := paneDeclinedServer(t, first, ready)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: server.URL})
 		return err

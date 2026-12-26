@@ -27,7 +27,7 @@ var (
 // {{ name }} and {{user-name}} stayed literal after a client update.
 // The last phrase has no translation: say() fills its English.
 func TestRuntimeSayFillsLikeGo(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", sayFillCanonical.Key(), i18n.Message{Text: "Bonjour, {{name}} !"})
 	catalog.Set("fr", sayFillSpaced.Key(), i18n.Message{Text: "Bonjour, {{ name }} !"})
@@ -74,7 +74,7 @@ func TestRuntimeSayFillsLikeGo(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	browser := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	browser := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got []string
 	if err := chromedp.Do(browser,
 		chromedp.Navigate(srv.URL+"/"),

@@ -29,7 +29,6 @@
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
-20 battery/auth/apitoken_routes.go (*TokensPlugin).createTokenHandler
 30 battery/auth/apitoken_scope_envelope_test.go TestScopesRoundTripEveryReadSurface
 23 battery/auth/bff.go bffOriginGuard
 23 battery/auth/bff_security_test.go TestBFFOriginEchoAllowlistOnly
@@ -719,7 +718,6 @@
 226 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecBlock
 33 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecLayoutBlock
 21 cmd/gofastr/internal/appspec/validate_block.go validateStatCardFilterValues
-21 cmd/gofastr/internal/auditcmd/audit.go RunAudit
 24 cmd/gofastr/internal/auditcmd/audit.go scanFile
 36 cmd/gofastr/internal/auditcmd/audit_a11y.go parseA11yArgs
 35 cmd/gofastr/internal/auditcmd/audit_a11y_axe.go discoverA11yPages
@@ -1491,7 +1489,6 @@
 23 framework/contracts/analyzers/erasecover.go ecVerbIndex
 34 framework/contracts/analyzers/erasecover.go eraseCoverPackage
 21 framework/contracts/analyzers/fetchmeta.go ruleFetchMetadata
-17 framework/contracts/analyzers/guidance.go handrolledBattery
 21 framework/contracts/analyzers/guidance.go handrolledCRUD
 24 framework/contracts/analyzers/guidance.go rawSQLOverRepo
 23 framework/contracts/analyzers/keyfold.go (*keyFoldPkg).reachesFold

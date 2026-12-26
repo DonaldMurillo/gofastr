@@ -174,3 +174,16 @@ func TestHeaderWithoutCtxUsesTheDefaultTranslator(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderBoundsOverflowingDesktopLinksAndCTA(t *testing.T) {
+	entry, ok := registry.Lookup(siteheader.Style.Name())
+	if !ok {
+		t.Fatal("header stylesheet is not registered")
+	}
+	css := entry.CSSFor(style.DefaultTheme())
+	for _, want := range []string{"min-inline-size:0", "overflow-x:auto", "max-inline-size:50%", "scroll-padding-inline:calc(var(--stroke-focus)+var(--stroke-focus-offset))"} {
+		if !strings.Contains(strings.ReplaceAll(css, " ", ""), want) {
+			t.Errorf("header CSS missing %q:\n%s", want, css)
+		}
+	}
+}

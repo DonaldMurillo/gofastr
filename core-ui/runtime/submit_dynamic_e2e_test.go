@@ -9,12 +9,12 @@ import (
 )
 
 func TestEnterSubmitsInsertedTextareas(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startPollServer(t, `<!doctype html><html><head><title>Dynamic form</title></head><body>
 <form id="compose" data-cui-submit-on-enter><div id="part"><textarea id="initial"></textarea></div><input id="other"></form>
 <form id="peer" data-cui-submit-on-enter><textarea id="peer-text"></textarea></form>
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var got string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),

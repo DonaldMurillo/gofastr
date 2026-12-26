@@ -25,7 +25,7 @@ import (
 // by the post-swap scan, so the hash write on THAT navigation is the one
 // that must still land (after the bound expires, not never).
 func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var cssHits atomic.Int32
 	js, err := RuntimeJS()
 	if err != nil {
@@ -89,7 +89,7 @@ func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var reached bool
 	var y float64
 	if err := chromedp.Do(ctx,

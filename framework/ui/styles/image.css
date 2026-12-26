@@ -1,6 +1,8 @@
 [data-cui-comp="ui-image"] {
   display: inline-block;
   position: relative;
+  max-inline-size: 100%;
+  overflow: hidden;
   line-height: 0;
   /* contain ensures the aspect-ratio rules below don't bleed out. */
   contain: layout style;
