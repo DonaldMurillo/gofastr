@@ -1,5 +1,5 @@
 primitive: query.builder
-summary: The SELECT, COUNT, INSERT, UPDATE and DELETE builders, which scrub and keyword-quote their identifier slots, renumber $N placeholders across WHERE fragments and fold the WHERE connectors into one parenthesized predicate.
+summary: The SELECT, COUNT, INSERT, UPDATE and DELETE builders, which refuse malformed names and keyword-quote the rest, renumber $N placeholders across WHERE fragments and fold the WHERE connectors into one parenthesized predicate.
 code:
   - core/query/query.go
   - core/query/count.go
@@ -51,7 +51,7 @@ invariants:
     enforced_by:
       - test: core/query.TestTrailingLineCommentEndsBeforeTheCloseParen
   - id: identifier-slots-are-scrubbed
-    rule: Table slots for UPDATE, DELETE, INSERT and COUNT accept single (optionally schema-qualified) identifiers; FROM and JOIN table slots accept an identifier with an optional AS alias or non-keyword alias; INSERT columns and UPDATE SET targets accept single unqualified identifiers; SELECT, Matching and RETURNING columns accept *, table.*, integer literals and identifiers; join predicates scrub control bytes, parens, semicolons and comment markers; order and cursor slots keep identifiers and scrub raw expressions; and non-ASC/DESC order directions are dropped.
+    rule: Table slots for UPDATE, DELETE, INSERT and COUNT accept single (optionally schema-qualified) identifiers; FROM and JOIN table slots accept an identifier with an optional AS alias or non-keyword alias; INSERT columns and UPDATE SET targets accept single unqualified identifiers; SELECT, Matching and RETURNING columns accept *, table.*, integer literals and identifiers; order and cursor slots accept plain, dotted or double-quoted identifiers; any other name renders as a lone ! that neither SQLite nor Postgres parses, so the statement fails instead of reaching the table or column a cleaned name would spell; join predicates scrub control bytes, parens, semicolons and comment markers; and non-ASC/DESC order directions are dropped.
     enforced_by:
       - test: core/query.TestSelectFrom_DoesNotInterpolateUnsafeTableName
       - test: core/query.TestSelectColumns_DoesNotInterpolateUnsafeColumnExpression
@@ -64,6 +64,7 @@ invariants:
       - test: core/query.TestOrderIdentQuotingAndKeywords
       - test: core/query.TestColumnScrubKeepsQuotedMarkers
       - test: core/query.TestBuildersBlockSQLInjectionWithoutDelimiters
+      - test: core/query.TestMalformedNamesNeverReachAnotherTableOrColumn
   - id: clean-identifier-scrub-allocates-nothing
     rule: Scrubbing an identifier that holds nothing to scrub returns it without allocating.
     enforced_by:
@@ -115,13 +116,23 @@ decisions:
     upholds: [placeholders-renumber-by-position]
   - id: scrub-not-refuse
     date: 2026-11-18
-    status: accepted
+    status: superseded
+    superseded_by: refuse-malformed-names
     decision: The builders scrub injection markers out of identifier slots as defense in depth and leave validation to callers through SafeIdent.
     rejected:
       - option: Validate every slot and return an error from Build.
         why: Build returns no error, and slots legitimately hold *, join predicates and expressions a strict identifier check refuses.
       - option: Quote every slot.
         why: It would change the SQL of every schema and break slots that hold expressions or already-quoted names.
+  - id: refuse-malformed-names
+    date: 2026-12-26
+    status: accepted
+    decision: A malformed name in any identifier slot renders as a token no supported database parses, so the statement fails closed; Build still returns no error, and join predicates are still scrubbed.
+    rejected:
+      - option: Drop the bytes that are not part of an identifier and use the rest.
+        why: The rest can name another real table or column, so Delete("po-sts") deleted from posts and is_-admin passed a check that refuses is_admin.
+      - option: Return an error from Build.
+        why: It changes the signature every caller uses, and the database already reports the failed statement.
     upholds: [identifier-slots-are-scrubbed, keyword-names-quoted-in-every-slot]
   - id: sqlite-reading-of-unclosed-comment
     date: 2026-11-18

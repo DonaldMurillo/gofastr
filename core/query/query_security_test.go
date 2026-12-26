@@ -255,15 +255,15 @@ func TestOrderAndCursorBlockSQLInjection(t *testing.T) {
 	}
 }
 
-// OrderTerm, Order and Cursor must keyword-quote scrubbed keywords and
+// OrderTerm, Order and Cursor must refuse a padded name, keyword-quote
 // mixed-quoted dotted keywords, while keeping valid quoted SQL identifiers verbatim.
 func TestOrderIdentQuotingAndKeywords(t *testing.T) {
-	sql, _ := Select("id").From("posts").Order("TRUE ", "ASC").Cursor("TRUE ", false, "forward").Build()
+	sql, _ := Select("id").From("posts").Order("TRUE", "ASC").Cursor("TRUE", false, "forward").Build()
 	if want := `SELECT id FROM posts WHERE ("true" > $1) ORDER BY "true" ASC`; sql != want {
 		t.Errorf("TRUE cursor: got %q, want %q", sql, want)
 	}
 	sql, _ = Select("id").From("posts").Order("order ", "ASC").Build()
-	if want := `SELECT id FROM posts ORDER BY "order" ASC`; sql != want {
+	if want := `SELECT id FROM posts ORDER BY ! ASC`; sql != want {
 		t.Errorf("trailing-space keyword: got %q, want %q", sql, want)
 	}
 	sql, _ = Select("id").From("posts").Order(`"posts".order`, "ASC").Build()
@@ -286,14 +286,14 @@ func TestOrderIdentQuotingAndKeywords(t *testing.T) {
 }
 
 // Comment-marker stripping in column slots must preserve markers inside closed
-// double-quoted identifiers while still scrubbing malformed inputs cleanly.
+// double-quoted identifiers while a malformed name is refused whole.
 func TestColumnScrubKeepsQuotedMarkers(t *testing.T) {
 	sql, _ := Select(`"a--b"`, `"c/*d"`, `"e*/f"`).From("users").Build()
 	if want := `SELECT "a--b", "c/*d", "e*/f" FROM users`; sql != want {
 		t.Errorf("quoted comment markers: got %q, want %q", sql, want)
 	}
 	sql, _ = Select(`"a--b" - - drop`, `"unclosed - - drop`).From("users").Build()
-	if want := `SELECT abdrop, uncloseddrop FROM users`; sql != want {
+	if want := `SELECT !, ! FROM users`; sql != want {
 		t.Errorf("unquoted markers beside/unclosed quote: got %q, want %q", sql, want)
 	}
 }
@@ -367,11 +367,11 @@ func TestBuildersBlockSQLInjectionWithoutDelimiters(t *testing.T) {
 		}
 	}
 
-	// Legitimate SQLite text-cast projection (<ident>||'') stays intact while injected suffixes are scrubbed.
+	// Legitimate SQLite text-cast projection (<ident>||'') stays intact while injected suffixes are refused.
 	if got, _ := Select("created_at||''", `"order"||''`).From("posts").Build(); got != `SELECT created_at||'', "order"||'' FROM posts` {
 		t.Errorf("valid text-cast projection altered: %s", got)
 	}
 	if got, _ := Select("created_at||'injected'").From("posts").Build(); strings.Contains(got, "||") || strings.Contains(got, "'") {
-		t.Errorf("non-empty concat suffix not scrubbed: %s", got)
+		t.Errorf("non-empty concat suffix not refused: %s", got)
 	}
 }

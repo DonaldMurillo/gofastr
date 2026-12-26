@@ -101,9 +101,13 @@ With no assignments, `UpdateBuilder.Build` panics with
 SQL. When building updates from optional fields, handle the no-fields case
 before calling `Build`.
 
-### Sort, cursor, and column identifiers
+### Table, column, sort and cursor names
 
-`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`), keyword-quoting every unquoted keyword part and scrubbing raw expressions to keyword-quoted identifiers. Column lists preserve comment markers inside closed double-quoted identifiers while iteratively stripping unquoted `--`, `/*`, and `*/`.
+`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`). Every unquoted keyword part is quoted for you.
+
+Table names take the same forms, and `From` and `Join` also take an alias (`posts AS p`). `Select`, `Matching` and `Returning` also take `*`, `posts.*` and an integer literal. `Columns` and `Set` take one name with no dot.
+
+The builders refuse any other name, including one with a stray space: it is written as `!`, and the database reports a syntax error when the statement runs. Earlier releases removed the bad characters and used what was left, which could be another table or column. Write an expression such as `lower(name)` in SQL yourself instead of passing it as a name.
 
 ## MCP tool arguments
 
