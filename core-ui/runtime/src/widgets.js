@@ -465,9 +465,9 @@
         .then((r) => (r.ok && !r.redirected ? r.json() : {}))
         .then((state) => {
           for (const k in state) {
-            const existing = NS._signals[k];
-            if (existing?.value !== undefined) continue;
-            NS.setSignal(k, state[k]);
+            if (Object.hasOwn(state, k) && (!Object.hasOwn(NS._signals, k) || NS._signals[k]?.value === undefined)) {
+              NS.setSignal(k, state[k]);
+            }
           }
         })
         .catch(() => {});
