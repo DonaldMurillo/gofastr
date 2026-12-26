@@ -795,7 +795,7 @@ func (c *Registry) collectWorkObligations(files []string, owners map[string]*Pri
 			g.AddEdge(g.RootID, "twin:"+tw.Job, EdgeParityWith, tw.Status)
 		}
 	}
-	plan.ExtraTests = c.ExtraTestPackages(files)
+	plan.ExtraTests = append(c.ExtraTestPackages(files), c.extraTestCommands(files)...)
 	plan.ManualGates = c.ManualGates(files)
 	words := promptKeywordSet(prompt, syms)
 	for _, pid := range sortedPrimIDs(owners) {
@@ -1125,6 +1125,7 @@ var (
 	reCompCallOrder  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)\s+[^.\n]*?\bbefore\b[^.\n]*?\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)`)
 	reCompSymbolPin  = regexp.MustCompile(`(?i)\b(?:pin|keep|stamp\w*)\b[^.\n]*?\b(var|const|func|type)\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*(?:,|and)\s*[A-Za-z_][A-Za-z0-9_]*)*)`)
 	reCompForbidCall = regexp.MustCompile(`(?i)\b(?:never|must\s+not|no\s+\w+(?:\s+\w+){0,3})\s+calls?\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*(?:,|or)\s*[A-Za-z_][A-Za-z0-9_.]*)*)`)
+	reCompForbidPat  = regexp.MustCompile(`(?i)\b(?:never|must\s+not|forbid|ban|disallow)\s+(?:use|using|pattern|emit|write|contain|include)\s+(?:pattern\s+)?("[^"]+"|'[^']+'|` + "`[^`]+`" + `|[A-Za-z_\\][A-Za-z0-9_.*\\(\)|:-]+)`)
 	reCompReqCall    = regexp.MustCompile(`(?i)\b(?:always|must|only\s+through|calls?)\s+(?:calls?\s+)?([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+)`)
 	reCompFileParity = regexp.MustCompile(`(?i)\b(?:byte\s+for\s+byte|copy\s+it\s+over|identical\s+to)\b`)
 	reCompManual     = regexp.MustCompile(`(?i)\b(screenshot|look\s+at\s+it|by\s+hand|finger\s+on\s+a\s+phone|safari|firefox|windows-init\.yml|GOOS=(?:windows|darwin)|run\s+only\s+on\s+(?:windows|macos))\b`)
@@ -1134,7 +1135,7 @@ var (
 	reCompExported   = regexp.MustCompile(`(?i)\b(exported|public|subcommand|flag|AppOption|method)\b`)
 	reCompStructFld  = regexp.MustCompile(`(?i)\b(struct|field|spec\s+type|key)\b`)
 	reCompTestName   = regexp.MustCompile(`\b(Test[A-Z][A-Za-z0-9_]*)\b`)
-	reCompPathTok    = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:\.?[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]+|[A-Za-z0-9_.-]+\.(?:go|md|yml|yaml|json|js|ts|tsx|jsx|py|rs|toml))`)
+	reCompPathTok    = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:\.?[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]*|[A-Za-z0-9_.-]+\.(?:go|md|yml|yaml|json|js|ts|tsx|jsx|py|rs|toml))`)
 )
 
 // CompileRule lowers an English invariant or on_change sentence into a locked
@@ -1150,14 +1151,14 @@ func (c *Registry) CompileRule(english, primID string, idx *SymbolIndex) Compile
 		prim = c.Primitive(primID)
 	}
 	res.GroundedPaths = c.groundPathsFromSentence(english, prim, idx)
-	res.GroundedTests = groundTestsFromSentence(english, idx)
+	res.GroundedTests = c.groundTestsFromSentence(english, res.GroundedPaths, idx)
 
 	if lowered, ok := c.tryCompileCheck(english, prim, res.GroundedPaths, idx); ok {
 		lowered.GroundedPaths = res.GroundedPaths
 		lowered.GroundedTests = res.GroundedTests
 		return lowered
 	}
-	if lowered, ok := c.tryCompileObligation(english, res.GroundedPaths, res.GroundedTests); ok {
+	if lowered, ok := c.tryCompileObligation(english, prim, res.GroundedPaths, res.GroundedTests); ok {
 		lowered.Primitive = primID
 		lowered.GroundedPaths = res.GroundedPaths
 		lowered.GroundedTests = res.GroundedTests
@@ -1169,22 +1170,24 @@ func (c *Registry) CompileRule(english, primID string, idx *SymbolIndex) Compile
 }
 
 func (c *Registry) tryCompileCheck(english string, prim *Primitive, paths []string, idx *SymbolIndex) (CompiledRule, bool) {
-	scope := checkScopePaths(prim, paths)
-	inClause := formatInClause(paths)
-	funcClause := formatFuncClause(english, prim, idx)
+	scope := checkScopePaths(prim, paths, idx)
+	inClause := formatInClause(paths, idx)
 	if reCompFileParity.MatchString(english) && len(paths) >= 2 {
 		expr := fmt.Sprintf("file_parity(%s == %s)", paths[0], paths[1])
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered file parity check"), true
 	}
 	if m := reCompNoCallLock.FindStringSubmatch(english); m != nil {
+		funcClause := formatFuncClause(english, prim, idx, m[1], m[2])
 		expr := fmt.Sprintf("no_call_under_lock(%s -> %s)%s%s", m[2], m[1], inClause, funcClause)
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered no-call-under-lock check"), true
 	}
 	if m := reCompLockOrder.FindStringSubmatch(english); m != nil {
+		funcClause := formatFuncClause(english, prim, idx, m[1], m[2])
 		expr := fmt.Sprintf("lock_order(%s < %s)%s%s", m[1], m[2], inClause, funcClause)
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered mutex lock ordering check"), true
 	}
 	if m := reCompCallOrder.FindStringSubmatch(english); m != nil {
+		funcClause := formatFuncClause(english, prim, idx, m[1], m[2])
 		expr := fmt.Sprintf("call_order(%s < %s)%s%s", m[1], m[2], inClause, funcClause)
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered call ordering check"), true
 	}
@@ -1194,43 +1197,104 @@ func (c *Registry) tryCompileCheck(english string, prim *Primitive, paths []stri
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered symbol pin check"), true
 	}
 	if m := reCompTypeAssert.FindStringSubmatch(english); m != nil {
-		target := m[1]
-		if target == "" {
-			target = m[2]
-		}
-		expr := fmt.Sprintf("forbid_type_assert(%s)%s%s", target, inClause, funcClause)
-		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden type assertion check"), true
+		return c.compileTypeAssertCheck(english, prim, m, inClause, scope, idx), true
 	}
 	if m := reCompForbidCall.FindStringSubmatch(english); m != nil {
-		callees := normalizeCompiledCallees(m[1])
-		expr := fmt.Sprintf("forbid_call(%s)%s%s", strings.Join(callees, ", "), inClause, funcClause)
-		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden call check"), true
+		return c.compileForbidCallOrPattern(english, prim, m[1], inClause, scope, idx), true
+	}
+	if m := reCompForbidPat.FindStringSubmatch(english); m != nil {
+		return c.compileForbidPatternCheck(english, prim, m[1], inClause, scope), true
 	}
 	if m := reCompReqCall.FindStringSubmatch(english); m != nil {
+		funcClause := formatFuncClause(english, prim, idx, m[1])
 		expr := fmt.Sprintf("require_call(%s)%s%s", m[1], inClause, funcClause)
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered required call check"), true
 	}
 	return CompiledRule{}, false
 }
 
-func formatFuncClause(english string, prim *Primitive, idx *SymbolIndex) string {
+func (c *Registry) compileTypeAssertCheck(english string, prim *Primitive, m []string, inClause string, scope []string, idx *SymbolIndex) CompiledRule {
+	target := m[1]
+	if target == "" {
+		target = m[2]
+	}
+	funcClause := formatFuncClause(english, prim, idx, target)
+	expr := fmt.Sprintf("forbid_type_assert(%s)%s%s", target, inClause, funcClause)
+	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden type assertion check")
+}
+
+func (c *Registry) compileForbidCallOrPattern(english string, prim *Primitive, raw, inClause string, scope []string, idx *SymbolIndex) CompiledRule {
+	callees := normalizeCompiledCallees(raw)
+	if len(scope) > 0 && scopeHasOnlyNonGoFiles(c.fsys, scope) {
+		var alts []string
+		for _, callee := range callees {
+			alts = append(alts, `\b`+regexp.QuoteMeta(strings.TrimPrefix(callee, "."))+`\(`)
+		}
+		expr := fmt.Sprintf("forbid_pattern(%q)%s", strings.Join(alts, "|"), inClause)
+		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered polyglot forbidden call pattern check")
+	}
+	funcClause := formatFuncClause(english, prim, idx, callees...)
+	expr := fmt.Sprintf("forbid_call(%s)%s%s", strings.Join(callees, ", "), inClause, funcClause)
+	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden call check")
+}
+
+func (c *Registry) compileForbidPatternCheck(english string, prim *Primitive, raw, inClause string, scope []string) CompiledRule {
+	pat, err := unquotePattern(raw)
+	if err != nil {
+		pat = raw
+	}
+	expr := fmt.Sprintf("forbid_pattern(%q)%s", pat, inClause)
+	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden pattern check")
+}
+
+func scopeHasOnlyNonGoFiles(fsys fs.FS, scope []string) bool {
+	allFiles, err := expandCheckFiles(fsys, scope, nil, false)
+	if err != nil || len(allFiles) == 0 {
+		return false
+	}
+	goFiles, err := expandCheckFiles(fsys, scope, nil, true)
+	return err == nil && len(goFiles) == 0
+}
+
+func formatFuncClause(english string, prim *Primitive, idx *SymbolIndex, skip ...string) string {
 	if prim == nil || idx == nil {
 		return ""
 	}
-	fields := strings.Fields(english)
-	if len(fields) == 0 {
-		return ""
+	skipSet := map[string]bool{}
+	for _, s := range skip {
+		s = strings.TrimPrefix(s, ".")
+		skipSet[s] = true
+		if _, after, ok := strings.Cut(s, "."); ok {
+			skipSet[after] = true
+		}
 	}
-	cand := strings.Trim(fields[0], "`\"'().,;:")
-	if _, after, ok := strings.Cut(cand, "."); ok {
-		cand = after
-	}
-	for _, f := range idx.Symbols[cand] {
-		if prim.Owns(f) {
+	for _, field := range strings.Fields(english) {
+		cand := cleanFuncCandidate(field)
+		if cand == "" || skipSet[cand] {
+			continue
+		}
+		if symbolOwnedByPrim(cand, prim, idx) {
 			return " func=" + cand
 		}
 	}
 	return ""
+}
+
+func cleanFuncCandidate(field string) string {
+	cand := strings.Trim(field, "`\"'().,;:")
+	if _, after, ok := strings.Cut(cand, "."); ok {
+		cand = after
+	}
+	return cand
+}
+
+func symbolOwnedByPrim(sym string, prim *Primitive, idx *SymbolIndex) bool {
+	for _, f := range idx.Symbols[sym] {
+		if prim.Owns(f) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeCompiledSymbols(raw string) []string {
@@ -1276,7 +1340,7 @@ func (c *Registry) verifyCompiledCheck(english string, prim *Primitive, expr str
 	return res
 }
 
-func (c *Registry) tryCompileObligation(english string, paths, tests []string) (CompiledRule, bool) {
+func (c *Registry) tryCompileObligation(english string, prim *Primitive, paths, tests []string) (CompiledRule, bool) {
 	if reCompManual.MatchString(english) {
 		surf := SurfaceVisualBrowser
 		if strings.Contains(strings.ToLower(english), "windows") || strings.Contains(strings.ToLower(english), "darwin") {
@@ -1289,7 +1353,7 @@ func (c *Registry) tryCompileObligation(english string, paths, tests []string) (
 		return compileRunGenObligation(english, m[1], tests), true
 	}
 	if reCompCoChange.MatchString(english) {
-		return compileCoChangeObligation(english, paths), true
+		return c.compileCoChangeObligation(english, prim, paths), true
 	}
 	if reCompRunTests.MatchString(english) {
 		return compileExtraTestsObligation(english, paths), true
@@ -1315,8 +1379,15 @@ func compileRunGenObligation(english, cmd string, tests []string) CompiledRule {
 	return CompiledRule{Input: english, Status: StatusSettled, Kind: "obligation", VerifiedOnLive: true, SuggestedYAML: yaml, Reason: "lowered deterministic run_gen obligation"}
 }
 
-func compileCoChangeObligation(english string, paths []string) CompiledRule {
-	if len(paths) == 0 {
+func (c *Registry) compileCoChangeObligation(english string, prim *Primitive, paths []string) CompiledRule {
+	var targets []string
+	for _, p := range paths {
+		if prim != nil && prim.Owns(p) && c.IsSourceFile(p) {
+			continue
+		}
+		targets = append(targets, p)
+	}
+	if len(targets) == 0 {
 		return CompiledRule{
 			Input:  english,
 			Status: StatusNeedsInfo,
@@ -1347,7 +1418,7 @@ func compileCoChangeObligation(english string, paths []string) CompiledRule {
 			Default:     TriggerExportedAPI,
 		}}
 	}
-	yaml := fmt.Sprintf("obligations:\n  - kind: co_change\n    when: %s\n    targets: [%s]\n    why: %q", when, strings.Join(paths, ", "), english)
+	yaml := fmt.Sprintf("obligations:\n  - kind: co_change\n    when: %s\n    targets: [%s]\n    why: %q", when, strings.Join(targets, ", "), english)
 	return CompiledRule{Input: english, Status: status, Kind: "obligation", VerifiedOnLive: status == StatusSettled, SuggestedYAML: yaml, Questions: qs, Reason: "lowered diff-triggered co_change obligation"}
 }
 
@@ -1441,19 +1512,24 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-func groundTestsFromSentence(english string, idx *SymbolIndex) []string {
+func (c *Registry) groundTestsFromSentence(english string, paths []string, idx *SymbolIndex) []string {
 	var out []string
 	for _, m := range reCompTestName.FindAllStringSubmatch(english, -1) {
 		if dirs := idx.Tests[m[1]]; len(dirs) == 1 {
 			out = append(out, dirs[0]+"."+m[1])
 		}
 	}
+	for _, p := range paths {
+		if isNonGoAdapterFile(c.languages, p) && isTestSourcePath(c.languages, p) && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
 	return out
 }
 
-func checkScopePaths(prim *Primitive, paths []string) []string {
+func checkScopePaths(prim *Primitive, paths []string, idx *SymbolIndex) []string {
 	if len(paths) > 0 {
-		return paths
+		return withDirSlashes(paths, idx)
 	}
 	if prim == nil {
 		return nil
@@ -1461,11 +1537,23 @@ func checkScopePaths(prim *Primitive, paths []string) []string {
 	return refValues(prim.Code)
 }
 
-func formatInClause(paths []string) string {
+func formatInClause(paths []string, idx *SymbolIndex) string {
 	if len(paths) == 0 {
 		return ""
 	}
-	return " in " + strings.Join(paths, ", ")
+	return " in " + strings.Join(withDirSlashes(paths, idx), " ")
+}
+
+func withDirSlashes(paths []string, idx *SymbolIndex) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		if idx != nil && idx.Dirs[p] && !strings.HasSuffix(p, "/") {
+			out[i] = p + "/"
+		} else {
+			out[i] = p
+		}
+	}
+	return out
 }
 
 func normalizeCompiledCallees(raw string) []string {
@@ -1494,7 +1582,7 @@ func suggestJudgedYAML(english string, idx *SymbolIndex) string {
 	}
 	whereLine := ""
 	if len(tokens) > 0 {
-		whereLine = fmt.Sprintf("  where: %q\n", strings.Join(tokens, "|"))
+		whereLine = fmt.Sprintf("    where: %q\n", strings.Join(tokens, "|"))
 	}
 	return fmt.Sprintf("invariants:\n  - id: <kebab-id>\n    rule: %q\n%s    judge: \"Does this change violate this rule?\"", english, whereLine)
 }

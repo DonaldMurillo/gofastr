@@ -82,7 +82,8 @@ invariants:
       - test: framework/static.TestPWARefusesCaseTwin
   - id: pwa-outputs-respelled-before-hash
     rule: The PWA outputs are respelled before the tree is hashed, so a leftover in another case that is the same file on a case-insensitive disk drops out of the hash.
-    judge: Does this change hash the export tree before the PWA output paths are respelled?
+    enforced_by:
+      - check: "call_order(respell < hashExportTree) in framework/static/pwa.go func=dumpPWAAssets"
 decisions:
   - id: full-site-worker
     date: 2026-11-17

@@ -27,7 +27,9 @@ invariants:
       - test: framework/outbox.TestReplay_ResurrectsAllDeadDeliveries
   - id: reads-drain-before-writes
     rule: Normalization closes its SELECT before its first UPDATE, since the outbox commonly runs on a one-connection pool where an UPDATE under an open cursor deadlocks.
-    judge: Does this change issue an UPDATE while a rows cursor on the same pool is still open?
+    enforced_by:
+      - check: "call_order(rows.Close < .applyTimeFixes) in framework/outbox/legacy_normalize.go func=normalizeParentTimes"
+      - check: "call_order(rows.Close < .applyTimeFixes) in framework/outbox/legacy_normalize.go func=normalizeDeliveryTimes"
 decisions:
   - id: normalize-at-relay-start
     date: 2026-11-17

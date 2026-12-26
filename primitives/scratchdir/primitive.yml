@@ -26,7 +26,12 @@ invariants:
       - test: internal/scratchdir.TestCleanupRemovesTheScratchItMade
   - id: root-never-opened
     rule: Package, Make and Remove never open or stat Root itself, only the scratch package under it.
+    enforced_by:
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat) in internal/scratchdir/scratchdir.go func=Make"
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat) in internal/scratchdir/scratchdir.go func=Remove"
+      - check: "forbid_call(os.MkdirAll, os.RemoveAll, os.Open, os.Stat) in internal/scratchdir/scratchdir.go func=removeTree"
     judge: Does this change make Package, Make or Remove open, stat, list or remove Root itself, through os.MkdirAll, os.RemoveAll or otherwise?
+    where: "Root|os\\.(Open|Stat|Lstat|Mkdir|Remove|ReadDir)"
 decisions:
   - id: scratch-inside-the-module
     date: 2026-11-29

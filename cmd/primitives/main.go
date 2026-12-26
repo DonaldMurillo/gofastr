@@ -428,7 +428,15 @@ func printPrimitiveObligations(w io.Writer, obligs []primitives.Obligation) {
 	for _, ob := range obligs {
 		switch ob.Kind {
 		case primitives.ObligExtraTests:
-			fmt.Fprintf(w, "  obligation extra_tests: %s\n", joinRefs(ob.Targets, len(ob.Targets)))
+			if ob.Command != "" {
+				if len(ob.Targets) > 0 {
+					fmt.Fprintf(w, "  obligation extra_tests: %s (%s)\n", ob.Command, joinRefs(ob.Targets, len(ob.Targets)))
+				} else {
+					fmt.Fprintf(w, "  obligation extra_tests: %s\n", ob.Command)
+				}
+			} else {
+				fmt.Fprintf(w, "  obligation extra_tests: %s\n", joinRefs(ob.Targets, len(ob.Targets)))
+			}
 		case primitives.ObligCoChange:
 			fmt.Fprintf(w, "  obligation co_change (%s): %s\n", ob.When, joinRefs(ob.Targets, len(ob.Targets)))
 		case primitives.ObligRunGen:

@@ -28,6 +28,7 @@ invariants:
   - id: raced-id-validated
     rule: An identity read back after losing the first-boot race passes the same grammar check as any other read.
     judge: Does this change return an identity read after a lost create race without checking it with Valid?
+    where: "IsExist|parseIdentity|Valid\\("
   - id: install-yields-to-auth
     rule: Install sets Extractor only when no owner extractor is set, and reports auth owning identity only for an extractor other than Extractor.
     enforced_by:

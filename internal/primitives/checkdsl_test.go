@@ -777,6 +777,18 @@ func Good(cond bool) {
 			files:    map[string]string{"pkg/a/app.ts": "const x = danger;\r\n"},
 			wantFail: true,
 		},
+		{
+			name:     "forbid-pattern-exclude-all-fails-closed",
+			expr:     `forbid_pattern("eval") in pkg/a/ exclude=pkg/a/app.ts`,
+			files:    map[string]string{"pkg/a/app.ts": "eval(x)\n"},
+			wantFail: true,
+		},
+		{
+			name:     "forbid-pattern-single-quoted-regex",
+			expr:     `forbid_pattern('eval\(') in pkg/a/`,
+			files:    map[string]string{"pkg/a/app.ts": "eval(x)\n"},
+			wantFail: true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

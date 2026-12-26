@@ -160,6 +160,18 @@ func (c *Registry) ExtraTestPackages(changed []string) []string {
 	return slices.Sorted(maps.Keys(dirs))
 }
 
+func (c *Registry) extraTestCommands(changed []string) []string {
+	cmds := map[string]bool{}
+	for _, p := range c.changedCodePrimitives(changed) {
+		for _, ob := range p.Obligations {
+			if ob.Kind == ObligExtraTests && ob.Command != "" {
+				cmds[ob.Command] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(cmds))
+}
+
 func collectObligTestDirs(langs []LanguageAdapter, ob Obligation, dirs map[string]bool) {
 	if ob.Kind == ObligExtraTests {
 		if ob.Command != "" {

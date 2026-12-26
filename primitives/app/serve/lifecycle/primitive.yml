@@ -31,6 +31,7 @@ invariants:
   - id: registration-rechecks-under-the-lock
     rule: whileLive checks the shutdown flag again after taking the lock, so a registration racing Shutdown's snapshot is refused rather than added after it.
     judge: Does this change add to drainers or checkers without whileLive, or drop its check under the lock?
+    where: "whileLive|shuttingDown\\.Load|\\.Lock\\("
   - id: first-error-and-panics-are-errors
     rule: Shutdown returns the first drainer error, and a panicking drainer is logged via textsafe.LogRecovered and recovered into a type-only error (never carrying the panic payload) while the rest still run.
     enforced_by:

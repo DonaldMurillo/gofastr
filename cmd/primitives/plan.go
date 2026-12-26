@@ -11,11 +11,11 @@ import (
 
 func planCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 	asJSON, words, ok := parsePlanArgs(args)
-	if !ok || len(words) == 0 {
+	prompt := strings.TrimSpace(strings.Join(words, " "))
+	if !ok || prompt == "" {
 		fmt.Fprintln(stderr, "usage: primitives plan [--json] <task>...")
 		return 2
 	}
-	prompt := strings.TrimSpace(strings.Join(words, " "))
 	plan := c.PlanWork(prompt, nil)
 	if asJSON {
 		enc := json.NewEncoder(stdout)
@@ -149,7 +149,8 @@ func writePlanQuestions(w io.Writer, qs []primitives.PlanQuestion) {
 
 func compileRuleCmd(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
 	asJSON, primID, words, ok := parseCompileRuleArgs(args)
-	if !ok || len(words) == 0 {
+	english := strings.TrimSpace(strings.Join(words, " "))
+	if !ok || english == "" {
 		fmt.Fprintln(stderr, "usage: primitives compile-rule [--json] [--primitive <id>] <english>...")
 		return 2
 	}
@@ -157,7 +158,7 @@ func compileRuleCmd(c *primitives.Registry, args []string, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "primitives: unknown primitive %q\n", primID)
 		return 2
 	}
-	res := c.CompileRule(strings.TrimSpace(strings.Join(words, " ")), primID, nil)
+	res := c.CompileRule(english, primID, nil)
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -178,7 +179,16 @@ func parseCompileRuleArgs(args []string) (asJSON bool, primID string, words []st
 			return asJSON, primID, append(words, args[i+1:]...), true
 		case args[i] == "--json":
 			asJSON = true
-		case args[i] == "--primitive" && i+1 < len(args):
+		case strings.HasPrefix(args[i], "--primitive="):
+			val := strings.TrimPrefix(args[i], "--primitive=")
+			if val == "" || strings.HasPrefix(val, "-") {
+				return false, "", nil, false
+			}
+			primID = val
+		case args[i] == "--primitive":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return false, "", nil, false
+			}
 			i++
 			primID = args[i]
 		case strings.HasPrefix(args[i], "-"):

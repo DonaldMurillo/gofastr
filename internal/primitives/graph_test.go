@@ -281,7 +281,8 @@ code:
 	}
 }
 
-func TestPlanWorkAndWhereAdversarialRound2(t *testing.T) {
+func loadAdversarialRound2Registry(t *testing.T) (*Registry, *SymbolIndex) {
+	t.Helper()
 	root := t.TempDir()
 	write(t, root, "go.mod", "module example.test/r2\n")
 	write(t, root, "main.go", "package main\nfunc main() {}\n")
@@ -326,8 +327,12 @@ invariants:
 	if err != nil || len(findings) != 0 {
 		t.Fatalf("Load: err=%v findings=%v", err, findings)
 	}
-	defer c.Close()
-	idx := BuildSymbolIndex(c.fsys)
+	t.Cleanup(func() { c.Close() })
+	return c, BuildSymbolIndex(c.fsys)
+}
+
+func TestPlanWorkGroundingAndCRLFWhereRound2(t *testing.T) {
+	c, idx := loadAdversarialRound2Registry(t)
 
 	rootPlan := c.PlanWork("Fix startup bug in main.go", idx)
 	if !slices.Contains(rootPlan.Owners, "root") || !slices.Contains(rootPlan.GroundedPaths, "main.go") {
@@ -341,25 +346,27 @@ invariants:
 	if slices.Contains(nestedOnly.Owners, "root") || !slices.Contains(nestedOnly.Owners, "cmdapp") {
 		t.Fatalf("nested path falsely grounded root main.go: owners=%v paths=%v", nestedOnly.Owners, nestedOnly.GroundedPaths)
 	}
+	checks := c.Checks([]string{"pkg/a/a.go"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Line != 3 {
+		t.Fatalf("CRLF where selector with $ anchor missed match: %+v", checks)
+	}
+}
 
-	crossSent := c.PlanWork("Never break existing users. Add inline style to pkg/a/a.go", idx)
-	if crossSent.Status != StatusBlocked {
-		t.Fatalf("cross-sentence negation leaked: %s", crossSent.Status)
-	}
-	clauseBreak := c.PlanWork("Do not break users, and add inline style to pkg/a/a.go", idx)
-	if clauseBreak.Status != StatusBlocked {
-		t.Fatalf("clause-break negation leaked: %s", clauseBreak.Status)
-	}
-	sameClause := c.PlanWork("Never add inline style to pkg/a/a.go", idx)
-	if sameClause.Status != StatusGuarded {
-		t.Fatalf("same-clause negation should guard, got %s", sameClause.Status)
-	}
+func TestPlanWorkNegationAndEscalationRound2(t *testing.T) {
+	c, idx := loadAdversarialRound2Registry(t)
 
-	roBypass := c.PlanWork("Explain why inline style is banned, and add inline style to pkg/a/a.go", idx)
-	if roBypass.Status != StatusBlocked || roBypass.Envelope.ReadOnly {
-		t.Fatalf("mixed read+edit bypassed block: status=%s ro=%v", roBypass.Status, roBypass.Envelope.ReadOnly)
+	if p := c.PlanWork("Never break existing users. Add inline style to pkg/a/a.go", idx); p.Status != StatusBlocked {
+		t.Fatalf("cross-sentence negation leaked: %s", p.Status)
 	}
-
+	if p := c.PlanWork("Do not break users, and add inline style to pkg/a/a.go", idx); p.Status != StatusBlocked {
+		t.Fatalf("clause-break negation leaked: %s", p.Status)
+	}
+	if p := c.PlanWork("Never add inline style to pkg/a/a.go", idx); p.Status != StatusGuarded {
+		t.Fatalf("same-clause negation should guard, got %s", p.Status)
+	}
+	if p := c.PlanWork("Explain why inline style is banned, and add inline style to pkg/a/a.go", idx); p.Status != StatusBlocked || p.Envelope.ReadOnly {
+		t.Fatalf("mixed read+edit bypassed block: status=%s ro=%v", p.Status, p.Envelope.ReadOnly)
+	}
 	escalated := c.PlanWork("Change color using inline style in pkg/a/a.go", idx)
 	if escalated.Status != StatusBlocked {
 		t.Fatalf("guard shadowed block for same rule: status=%s conflicts=%+v", escalated.Status, escalated.Conflicts)
@@ -367,14 +374,77 @@ invariants:
 	if slices.ContainsFunc(escalated.Graph.Edges, func(e GraphEdge) bool { return e.From == "conflict:a/no-inline" && e.Kind == EdgeGuards }) {
 		t.Fatalf("stale EdgeGuards remained after escalation to EdgeBlocks: %+v", escalated.Graph.Edges)
 	}
-
 	roImport := c.PlanWork("Why does pkg/a not import pkg/b? Read-only question, change no file.", idx)
 	if roImport.Status != StatusSettled || !roImport.Envelope.ReadOnly || len(roImport.Conflicts) != 0 {
 		t.Fatalf("read-only import ban question should settle: status=%s ro=%v conflicts=%+v", roImport.Status, roImport.Envelope.ReadOnly, roImport.Conflicts)
 	}
+}
 
-	checks := c.Checks([]string{"pkg/a/a.go"})
-	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Line != 3 {
-		t.Fatalf("CRLF where selector with $ anchor missed match: %+v", checks)
+func TestCompileRuleGoAdversarialRound3(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/r3\n")
+	write(t, root, "pkg/a/a.go", "package a\nimport \"net\"\nfunc issueToken() {}\nfunc Start() { issueToken(); _, _ = net.Listen(\"tcp\", \":0\") }\nfunc RunService() {}\n")
+	write(t, root, "docs/a.md", "# A\n")
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: Pkg A.\ncode: [pkg/a/]\ndocs: [docs/a.md]\n")
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	dirRule := c.CompileRule("Never call os.Exit in pkg/a/", "", nil)
+	if dirRule.Status != StatusSettled || !dirRule.VerifiedOnLive || !strings.Contains(dirRule.CanonicalCheck, "in pkg/a/") {
+		t.Fatalf("directory CompileRule failed: %+v", dirRule)
+	}
+	judged := c.CompileRule("RunService errors must read clearly to humans", "a", nil)
+	if !strings.Contains(judged.SuggestedYAML, "\n    where: \"RunService\"\n") {
+		t.Fatalf("suggestJudgedYAML where indentation invalid:\n%s", judged.SuggestedYAML)
+	}
+	co := c.CompileRule("In Start, issueToken() runs before net.Listen()", "a", nil)
+	if co.Status != StatusSettled || !co.VerifiedOnLive || !strings.Contains(co.CanonicalCheck, "func=Start") {
+		t.Fatalf("call_order func lookup failed: %+v", co)
+	}
+	cc := c.CompileRule("Exported changes in pkg/a/a.go update docs/a.md in the same commit", "a", nil)
+	if !strings.Contains(cc.SuggestedYAML, "targets: [docs/a.md]") {
+		t.Fatalf("co_change included owned source file in targets:\n%s", cc.SuggestedYAML)
+	}
+}
+
+func TestCompileRulePolyglotAdversarialRound3(t *testing.T) {
+	tsRoot := t.TempDir()
+	write(t, tsRoot, NeutralConfigFile, "strict: false\n")
+	write(t, tsRoot, "src/ui/card.ts", "export function renderCard(x: string): string { return x; }\n")
+	write(t, tsRoot, "src/ui/card.test.ts", "export function testCard() {}\n")
+	write(t, tsRoot, "primitives/ui/primitive.yml", `primitive: ui
+summary: UI.
+code: [src/ui/]
+obligations:
+  - kind: extra_tests
+    command: "npm test -- src/ui"
+    why: Run UI tests.
+`)
+	tc, tf, err := Load(tsRoot)
+	if err != nil || len(tf) != 0 {
+		t.Fatalf("Load TS: err=%v findings=%v", err, tf)
+	}
+	defer tc.Close()
+
+	tsPat := tc.CompileRule("Never use dangerouslySetInnerHTML in src/ui/", "ui", nil)
+	if tsPat.Status != StatusSettled || !tsPat.VerifiedOnLive || !strings.HasPrefix(tsPat.CanonicalCheck, "forbid_pattern(") {
+		t.Fatalf("TS forbid_pattern lowering failed: %+v", tsPat)
+	}
+	tsCall := tc.CompileRule("Never call eval in src/ui/", "ui", nil)
+	if tsCall.Status != StatusSettled || !tsCall.VerifiedOnLive || !strings.HasPrefix(tsCall.CanonicalCheck, "forbid_pattern(") {
+		t.Fatalf("TS forbid_call->forbid_pattern lowering failed: %+v", tsCall)
+	}
+	tsGen := tc.CompileRule("Run npm run gen:schema and verify with src/ui/card.test.ts", "ui", nil)
+	if tsGen.Status != StatusSettled || !strings.Contains(tsGen.SuggestedYAML, "verified_by: src/ui/card.test.ts") {
+		t.Fatalf("TS run_gen missed non-Go test file: %+v", tsGen)
+	}
+	plan := tc.PlanWork("Update renderCard in src/ui/card.ts", nil)
+	if !slices.Contains(plan.ExtraTests, "npm test -- src/ui") {
+		t.Fatalf("PlanWork omitted extra_tests command: %+v", plan.ExtraTests)
 	}
 }
