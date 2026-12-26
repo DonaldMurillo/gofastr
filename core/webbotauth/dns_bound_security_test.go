@@ -221,6 +221,38 @@ func TestMiddlewareErrorBodiesHideInternalDetailsAndEmitValidJSON(t *testing.T) 
 	assertCleanProblemJSON(t, mwBusy, req(`sig1="https://secret-bot.example"`), http.StatusServiceUnavailable, "secret-bot.example")
 }
 
+// Require mode answers an invalid signature (here an agent whose host
+// resolves to an internal address) with the same 403 body as an unsigned
+// request, so the body cannot be used to probe which hostnames resolve
+// privately.
+func TestRequireRefusalBodyDoesNotRevealOutcome(t *testing.T) {
+	ver := New(true, nil)
+	ver.resolver.checkHost = func(_ context.Context, host string) error {
+		return fmt.Errorf("webbotauth: internal target (via %q): %w", host, netguard.ErrInternalTarget)
+	}
+	mw := ver.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("handler ran for rejected request")
+	}))
+	body := func(r *http.Request) string {
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	signed := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	signed.Header.Set("Signature-Input",
+		`sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
+	signed.Header.Set("Signature", dummyEd25519SigHeader("sig1"))
+	signed.Header.Set("Signature-Agent", `sig1="https://corp.example"`)
+	if res := ver.VerifyRequest(signed); res.Outcome != OutcomeInvalid {
+		t.Fatalf("internal DNS target outcome = %s (%s), want invalid", res.Outcome, res.Reason)
+	}
+	invalid := body(signed)
+	unsigned := body(httptest.NewRequest(http.MethodGet, "/orders", nil))
+	if invalid != unsigned {
+		t.Fatalf("403 body differs by outcome:\ninvalid:  %s\nunsigned: %s", invalid, unsigned)
+	}
+}
+
 func assertCleanProblemJSON(t *testing.T, h http.Handler, r *http.Request, wantCode int, forbidden ...string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
