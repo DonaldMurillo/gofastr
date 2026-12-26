@@ -219,6 +219,77 @@ func TestReusableDiscardsMultiOriginSlot(t *testing.T) {
 	}
 }
 
+// TestReusableDiscardsReplacedOriginSlot: a test that replaces its history
+// entry via location.replace to a second origin disposes its BrowserContext so
+// the earlier origin's localStorage cannot leak into a later checkout.
+func TestReusableDiscardsReplacedOriginSlot(t *testing.T) {
+	if shellPath() == "" {
+		t.Skip("no sh to run the reaper: every Context gets a private Chrome")
+	}
+	urlA := originServer(t)
+	urlB := originServer(t)
+	var firstBC, secondBC cdp.BrowserContextID
+	t.Run("replace-origin", func(t *testing.T) {
+		ctx := Context(t, Reusable())
+		firstBC, _ = slotIDs(ctx)
+		MustDo(t, ctx,
+			chromedp.Navigate(urlA),
+			chromedp.Evaluate[chromedp.Void](`localStorage.setItem("originA", "1")`),
+			chromedp.Evaluate[chromedp.Void](`location.replace(`+"`"+urlB+"`"+`)`),
+		)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var cur string
+			if err := chromedp.Do(ctx, Into(&cur, chromedp.Location())); err == nil && httpOrigin(cur) == httpOrigin(urlB) {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	})
+	t.Run("next", func(t *testing.T) {
+		ctx := Context(t, Reusable())
+		secondBC, _ = slotIDs(ctx)
+		var ls string
+		MustDo(t, ctx, chromedp.Navigate(urlA), EvalInto(`String(localStorage.getItem("originA"))`, &ls))
+		if ls != "null" {
+			t.Fatalf("originA localStorage leaked across location.replace: %q", ls)
+		}
+	})
+	if firstBC == secondBC {
+		t.Fatalf("replaced-origin BrowserContext %s was recycled instead of disposed", firstBC)
+	}
+}
+
+// TestReusableBlocksPagehideStorageLeak: a departing page's pagehide handler
+// cannot re-populate sessionStorage during reset navigation to about:blank.
+func TestReusableBlocksPagehideStorageLeak(t *testing.T) {
+	if shellPath() == "" {
+		t.Skip("no sh to run the reaper: every Context gets a private Chrome")
+	}
+	url := originServer(t)
+	var firstTarget, secondTarget target.ID
+	t.Run("pagehide-writer", func(t *testing.T) {
+		ctx := Context(t, Reusable())
+		_, firstTarget = slotIDs(ctx)
+		MustDo(t, ctx,
+			chromedp.Navigate(url),
+			chromedp.Evaluate[chromedp.Void](`window.addEventListener("pagehide", () => sessionStorage.setItem("pagehide_leak", "1"))`),
+		)
+	})
+	t.Run("reader", func(t *testing.T) {
+		ctx := Context(t, Reusable())
+		_, secondTarget = slotIDs(ctx)
+		var ss string
+		MustDo(t, ctx, chromedp.Navigate(url), EvalInto(`String(sessionStorage.getItem("pagehide_leak"))`, &ss))
+		if ss != "null" {
+			t.Fatalf("pagehide sessionStorage write leaked into next test: %q", ss)
+		}
+	})
+	if firstTarget != secondTarget {
+		t.Fatalf("reader did not reuse writer's slot (%s vs %s)", firstTarget, secondTarget)
+	}
+}
+
 // TestReusableDiscardsSlotWithOpenChildTab: if a test leaves an extra tab
 // open inside its BrowserContext, cleanup disposes the BrowserContext
 // instead of returning it to the pool.
@@ -231,7 +302,7 @@ func TestReusableDiscardsSlotWithOpenChildTab(t *testing.T) {
 	t.Run("leaks-child", func(t *testing.T) {
 		ctx := Context(t, Reusable())
 		firstBC, _ = slotIDs(ctx)
-		child, _ := chromedp.NewContext(ctx)
+		child, _ := chromedp.NewContext(context.WithoutCancel(ctx))
 		MustDo(t, child, chromedp.Navigate(url))
 	})
 	t.Run("next", func(t *testing.T) {
