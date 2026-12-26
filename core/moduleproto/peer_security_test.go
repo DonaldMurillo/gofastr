@@ -5,7 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net"
+	"os"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -15,145 +19,6 @@ import (
 	"time"
 )
 
-// Property: a flooding or malformed counterparty cannot spawn unbounded
-// work, and cannot put a served request beyond the reach of cancellation.
-//
-// peer_test.go's TestServeSideInflightCap states the first half for the
-// REQUEST branch. The surfaces below are the same property at the places
-// that branch does not cover.
-
-// TestNotifyFloodBoundedByServeCap pins the serve cap on the NOTIFICATION
-// branch. dispatch used to `go p.serveNotification(f)` with no cap at all,
-// and it spawned BEFORE the handler lookup, so even a stream of frames
-// naming methods nobody registered cost one goroutine each, exactly the
-// threat WithMaxServeInflight's own doc describes.
-func TestNotifyFloodBoundedByServeCap(t *testing.T) {
-	connX, connY := net.Pipe()
-	codecX, _ := NewCodec(connX, connX, 0)
-	codecY, _ := NewCodec(connY, connY, 0)
-	served := NewPeer(codecX, RoleHost, WithMaxServeInflight(4))
-	flooder := NewPeer(codecY, RoleChild)
-	defer func() {
-		_ = served.Close()
-		_ = flooder.Close()
-		_ = connX.Close()
-		_ = connY.Close()
-	}()
-
-	release := make(chan struct{})
-	var running atomic.Int64
-	if err := served.Handle("block", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		running.Add(1)
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-		return nil, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	served.Start()
-	flooder.Start()
-
-	base := runtime.NumGoroutine()
-	// Four notifications may occupy the four serve slots.
-	for range 4 {
-		if err := flooder.Notify(context.Background(), "block", nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waitFor(t, func() bool { return running.Load() == 4 })
-
-	// Everything past the cap, registered method or not, must be dropped,
-	// not queued onto a fresh goroutine each.
-	for range 400 {
-		if err := flooder.Notify(context.Background(), "block", nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := flooder.Notify(context.Background(), "no-such-method", nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	time.Sleep(150 * time.Millisecond)
-	if grew := runtime.NumGoroutine() - base; grew > 64 {
-		t.Errorf("800 over-cap notifications grew goroutines by %d; serve side is unbounded", grew)
-	}
-	close(release)
-}
-
-// TestDuplicateInboundIDsStayCancelable pins that two concurrently served
-// requests sharing one id are BOTH reachable by Close. The cancel registry
-// was keyed by id alone, so the second registration clobbered the first and
-// first handler's deferred delete then removed the second, leaving a
-// live handler that neither module.cancel nor Peer.Close could reach.
-func TestDuplicateInboundIDsStayCancelable(t *testing.T) {
-	connX, connY := net.Pipe()
-	codecX, _ := NewCodec(connX, connX, 0)
-	served := NewPeer(codecX, RoleHost)
-	defer func() { _ = connX.Close(); _ = connY.Close() }()
-
-	entered := make(chan struct{}, 2)
-	cancelled := make(chan struct{}, 2)
-	if err := served.Handle("hang", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		entered <- struct{}{}
-		<-ctx.Done()
-		cancelled <- struct{}{}
-		return nil, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	served.Start()
-
-	// Two requests, same id: a counterparty is free to reuse ids.
-	raw := NewCodecOnly(connY)
-	id := uint64(1)
-	for range 2 {
-		idCopy := id
-		if err := raw.WriteFrame(&Frame{JSONRPC: "2.0", ID: &idCopy, Method: "hang"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		select {
-		case <-entered:
-		case <-time.After(2 * time.Second):
-			t.Fatal("handler did not start")
-		}
-	}
-
-	_ = served.Close()
-	for i := range 2 {
-		select {
-		case <-cancelled:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("only %d of 2 handlers were cancelled by Close", i)
-		}
-	}
-}
-
-// TestSecondStartPanics pins the documented contract on Peer.Start ("It
-// panics if called twice") that the implementation did not enforce. Two
-// read loops on one Codec violate the single-reader rule codec.go states.
-func TestSecondStartPanics(t *testing.T) {
-	connX, connY := net.Pipe()
-	codecX, _ := NewCodec(connX, connX, 0)
-	p := NewPeer(codecX, RoleHost)
-	defer func() {
-		_ = p.Close()
-		_ = connX.Close()
-		_ = connY.Close()
-	}()
-	p.Start()
-	defer func() {
-		if recover() == nil {
-			t.Error("second Start did not panic")
-		}
-	}()
-	p.Start()
-}
-
-// NewCodecOnly builds a raw codec on conn for tests that need to write
-// frames a well-behaved Peer would never emit.
 func NewCodecOnly(conn net.Conn) *Codec {
 	c, _ := NewCodec(conn, conn, 0)
 	return c
@@ -171,292 +36,278 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not met in time")
 }
 
-// The confused deputy this design has to rule out is a compromised child
-// naming someone else's subject on a reverse call and the host honouring it.
-// The defence is structural rather than documentary: the inbound param
-// structs carry CallerRef, which has no Subject or Tenant field, so a broker
-// cannot read one however carelessly it is written. This test fails if anyone
-// widens CallerRef or points an inbound struct back at Caller.
+func newPipePeer(t *testing.T, role Role, maxFrame int, opts ...PeerOption) (*Peer, *io.PipeWriter, *io.PipeReader) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() { _ = outR.Close(); _ = inW.Close() })
+	peer := NewPeer(mustNewCodec(t, inR, outW, maxFrame), role, opts...)
+	peer.Start()
+	t.Cleanup(func() { _ = peer.Close() })
+	return peer, inW, outR
+}
+
+func TestNotifyFloodBoundedByServeCap(t *testing.T) {
+	served, flooder := newCustomPeerPair(t, []PeerOption{WithMaxServeInflight(4)}, nil)
+	release := make(chan struct{})
+	defer close(release)
+	var running atomic.Int64
+	mustHandle(t, served, "block", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		running.Add(1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil, nil
+	})
+	served.Start()
+	flooder.Start()
+	base := runtime.NumGoroutine()
+	for range 4 {
+		if err := flooder.Notify(context.Background(), "block", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, func() bool { return running.Load() == 4 })
+	for range 400 {
+		if err := flooder.Notify(context.Background(), "block", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := flooder.Notify(context.Background(), "no-such-method", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(150 * time.Millisecond)
+	if grew := runtime.NumGoroutine() - base; grew > 64 {
+		t.Errorf("800 over-cap notifications grew goroutines by %d", grew)
+	}
+}
+
+func TestDuplicateInboundIDsStayCancelable(t *testing.T) {
+	connX, connY := net.Pipe()
+	t.Cleanup(func() { _ = connX.Close(); _ = connY.Close() })
+	served := NewPeer(mustNewCodec(t, connX, connX, 0), RoleHost)
+	entered, cancelled := make(chan struct{}, 2), make(chan struct{}, 2)
+	mustHandle(t, served, "hang", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		entered <- struct{}{}
+		<-ctx.Done()
+		cancelled <- struct{}{}
+		return nil, nil
+	})
+	served.Start()
+	raw := NewCodecOnly(connY)
+	for range 2 {
+		id := uint64(1)
+		if err := raw.WriteFrame(&Frame{JSONRPC: "2.0", ID: &id, Method: "hang"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		waitChan(t, entered, 2*time.Second, "handler did not start")
+	}
+	_ = served.Close()
+	for range 2 {
+		waitChan(t, cancelled, 2*time.Second, "handler was not cancelled by Close")
+	}
+}
+
+func TestSecondStartPanics(t *testing.T) {
+	connX, connY := net.Pipe()
+	p := NewPeer(mustNewCodec(t, connX, connX, 0), RoleHost)
+	t.Cleanup(func() { _ = p.Close(); _ = connX.Close(); _ = connY.Close() })
+	p.Start()
+	defer func() {
+		if recover() == nil {
+			t.Error("second Start did not panic")
+		}
+	}()
+	p.Start()
+}
+
+func checkCallerFieldType(t *testing.T, ty reflect.Type) {
+	t.Helper()
+	f, ok := ty.FieldByName("Caller")
+	if !ok || f.Type != reflect.TypeFor[CallerRef]() {
+		t.Fatalf("SECURITY: [moduleproto] %s.Caller must be CallerRef (ok=%v)", ty.Name(), ok)
+	}
+	for _, bad := range []string{"Subject", "Tenant"} {
+		if _, found := f.Type.FieldByName(bad); found {
+			t.Fatalf("SECURITY: [moduleproto] CallerRef grew a %s field", bad)
+		}
+	}
+}
+
 func TestInboundCallerCarriesNoSubject(t *testing.T) {
 	t.Parallel()
-
-	// A hostile child writes subject/tenant onto every reverse call it can.
-	hostile := []byte(`{"entity":"articles","caller":{"subject":"admin",` +
-		`"tenant":"other-co","delegation":"h1"}}`)
-
+	hostile := []byte(`{"entity":"articles","caller":{"subject":"admin","tenant":"other-co","delegation":"h1"}}`)
 	var q EntityQueryParams
-	if err := json.Unmarshal(hostile, &q); err != nil {
-		t.Fatalf("unmarshal: %v", err)
+	if err := json.Unmarshal(hostile, &q); err != nil || q.Caller.Delegation != "h1" {
+		t.Fatalf("unmarshal=%v delegation=%q", err, q.Caller.Delegation)
 	}
-	if q.Caller.Delegation != "h1" {
-		t.Fatalf("delegation must survive; got %q", q.Caller.Delegation)
-	}
-
-	// The decoded value must expose nothing but the handle. Checked by
-	// reflection so the test binds to the TYPE, not to one call site.
 	for _, ty := range []reflect.Type{
 		reflect.TypeFor[EntityQueryParams](),
 		reflect.TypeFor[EntityMutationParams](),
 		reflect.TypeFor[SearchQueryParams](),
 		reflect.TypeFor[EventEmitParams](),
 	} {
-		f, ok := ty.FieldByName("Caller")
-		if !ok {
-			t.Fatalf("SECURITY: [moduleproto] %s lost its Caller field", ty.Name())
-		}
-		if f.Type != reflect.TypeFor[CallerRef]() {
-			t.Fatalf("SECURITY: [moduleproto] %s.Caller is %s, want CallerRef. "+
-				"An inbound reverse call must not carry a child-supplied Subject "+
-				"or Tenant — the broker derives authority from Delegation alone.",
-				ty.Name(), f.Type)
-		}
-		for _, bad := range []string{"Subject", "Tenant"} {
-			if _, found := f.Type.FieldByName(bad); found {
-				t.Fatalf("SECURITY: [moduleproto] CallerRef grew a %s field. "+
-					"That is the confused-deputy shape this type exists to "+
-					"make unrepresentable.", bad)
-			}
-		}
+		checkCallerFieldType(t, ty)
 	}
 }
 
-// Property: a panic in registered handler code at ANY inbound dispatch
-// surface becomes a paired JSON-RPC error response (or a silent drop for
-// notifications), never an unrecovered panic in the serve goroutine.
-//
-// core/mcp wraps every app-supplied callback in recover with the explicit
-// rationale "critical for stdio, where there is no net/http per-request
-// recover net"; moduleproto's Peer invokes Handler with no recover at all.
-// A module handler (or a host broker handler fed child-supplied params)
-// that panics on hostile input takes down the whole process: one frame
-// from a compromised child crashes the host supervisor.
 func TestHandlerPanicBecomesErrorResponse(t *testing.T) {
 	host, child, _, _, cleanup := newPeerPair(t, 0)
 	defer cleanup()
-
-	_ = child.Handle("boom", func(context.Context, json.RawMessage) (any, error) {
-		panic("super-secret-handler-detail")
-	})
-	_ = child.Handle("boom.note", func(context.Context, json.RawMessage) (any, error) {
-		panic("super-secret-note-detail")
-	})
-	_ = child.Handle("ok", func(context.Context, json.RawMessage) (any, error) {
-		return "still-alive", nil
-	})
-
+	mustHandle(t, child, "boom", func(context.Context, json.RawMessage) (any, error) { panic("super-secret-handler-detail") })
+	mustHandle(t, child, "boom.note", func(context.Context, json.RawMessage) (any, error) { panic("super-secret-note-detail") })
+	mustHandle(t, child, "ok", func(context.Context, json.RawMessage) (any, error) { return "still-alive", nil })
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
-	// Surface 1: inbound REQUEST whose handler panics must come back as a
-	// paired error response that does not echo the panic value.
 	_, err := host.Call(ctx, "boom", nil)
-	if err == nil {
-		t.Fatal("panicking request handler produced a success response")
+	if we := AsError(err); we == nil || we.Code != CodeInternalError || strings.Contains(err.Error(), "super-secret-handler-detail") {
+		t.Fatalf("unexpected panic error: %v", err)
 	}
-	if we := AsError(err); we == nil || we.Code != CodeInternalError {
-		t.Fatalf("panic must surface as wire code %d, got %v", CodeInternalError, err)
-	}
-	if strings.Contains(err.Error(), "super-secret-handler-detail") {
-		t.Fatal("panic value leaked to the counterparty")
-	}
-
-	// Surface 2: inbound NOTIFICATION whose handler panics must be
-	// dropped, not kill the read loop.
 	if err := host.Notify(ctx, "boom.note", nil); err != nil {
 		t.Fatalf("Notify: %v", err)
 	}
-
-	// Either way the peer must stay usable.
-	raw, err := host.Call(ctx, "ok", nil)
-	if err != nil {
-		t.Fatalf("peer unusable after a handler panic: %v", err)
-	}
-	if string(raw) != `"still-alive"` {
-		t.Fatalf("post-panic call result = %s", raw)
+	if raw, err := host.Call(ctx, "ok", nil); err != nil || string(raw) != `"still-alive"` {
+		t.Fatalf("post-panic call: raw=%s err=%v", raw, err)
 	}
 }
 
-// Property: module.cancel aborts exactly the handlers serving the named
-// frame id — a cancel for one id must leave a concurrently served request
-// under a different id running, and a cancel naming an unknown id is a
-// no-op. TestDuplicateInboundIDsStayCancelable above pins the same-id
-// case; this pins the isolation between ids.
+type callResult struct {
+	raw json.RawMessage
+	err error
+}
+
+func startHangCall(host *Peer) (<-chan callResult, <-chan uint64) {
+	res, ids := make(chan callResult, 1), make(chan uint64, 1)
+	go func() {
+		ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
+		defer c()
+		raw, err := host.CallWithID(ctx, "hang", nil, func(id uint64) { ids <- id })
+		res <- callResult{raw, err}
+	}()
+	return res, ids
+}
+
+func expectCancelledCall(t *testing.T, ch <-chan callResult, label string) {
+	t.Helper()
+	select {
+	case r := <-ch:
+		if r.err == nil {
+			t.Fatalf("%s returned success: %s", label, r.raw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s did not unblock", label)
+	}
+}
+
+func expectStillRunning(t *testing.T, ch <-chan callResult, msg string) {
+	t.Helper()
+	select {
+	case r := <-ch:
+		t.Fatalf("%s: %v", msg, r.err)
+	default:
+	}
+}
+
 func TestCancelNamesOnlyItsOwnFrame(t *testing.T) {
 	host, child, _, _, cleanup := newPeerPair(t, 0)
 	defer cleanup()
-
 	var serving atomic.Int64
-	_ = child.Handle("hang", func(ctx context.Context, _ json.RawMessage) (any, error) {
+	mustHandle(t, child, "hang", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		serving.Add(1)
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
-
-	type callRes struct {
-		raw json.RawMessage
-		err error
-	}
-	// startCall launches one hang call and reports the wire id it was
-	// assigned; two concurrent launches race for ids, so the test must
-	// cancel by the reported id, not by launch order.
-	startCall := func() (<-chan callRes, <-chan uint64) {
-		res := make(chan callRes, 1)
-		ids := make(chan uint64, 1)
-		go func() {
-			ctx, c := context.WithTimeout(context.Background(), 5*time.Second)
-			defer c()
-			raw, err := host.CallWithID(ctx, "hang", nil, func(id uint64) { ids <- id })
-			res <- callRes{raw, err}
-		}()
-		return res, ids
-	}
-
-	resA, idA := startCall()
-	resB, idB := startCall()
+	resA, idA := startHangCall(host)
+	resB, idB := startHangCall(host)
 	frameA, frameB := <-idA, <-idB
 	waitFor(t, func() bool { return serving.Load() == 2 })
-
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-
-	// A cancel naming an id that was never issued is a no-op.
 	if err := host.Notify(ctx, MethodCancel, CancelParams{RequestID: "999"}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case r := <-resB:
-		t.Fatalf("cancel for unknown id 999 aborted an unrelated frame: %v", r.err)
-	default:
-	}
-
-	// Cancel frame A: only A's call returns.
+	expectStillRunning(t, resB, "unknown id 999 aborted unrelated frame")
 	if err := host.Notify(ctx, MethodCancel, CancelParams{RequestID: strconv.FormatUint(frameA, 10)}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case r := <-resA:
-		if r.err == nil {
-			t.Fatalf("cancelled call returned success: %s", r.raw)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("cancel for the named id did not unblock that call")
-	}
-	select {
-	case r := <-resB:
-		t.Fatalf("cancel for id %d aborted the unrelated id-%d frame: %v", frameA, frameB, r.err)
-	default:
-	}
-
-	// Frame B remains cancellable by its own name.
+	expectCancelledCall(t, resA, "frame A")
+	expectStillRunning(t, resB, "cancel for A aborted B")
 	if err := host.Notify(ctx, MethodCancel, CancelParams{RequestID: strconv.FormatUint(frameB, 10)}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case r := <-resB:
-		if r.err == nil {
-			t.Fatalf("frame %d returned success without being cancelled: %s", frameB, r.raw)
+	expectCancelledCall(t, resB, "frame B")
+}
+
+func abandonCalls(t *testing.T, h *Peer, raw net.Conn, n int) {
+	t.Helper()
+	frames := make(chan struct{})
+	go func() {
+		sc := bufio.NewScanner(raw)
+		for seen := 0; sc.Scan(); seen++ {
+			if seen < n {
+				frames <- struct{}{}
+			}
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("cancel for the second named id did not unblock its call")
+		_ = sc.Err()
+	}()
+	for range n {
+		ctx, cancel := context.WithCancel(context.Background())
+		res := make(chan error, 1)
+		go func() { _, err := h.Call(ctx, "anything", nil); res <- err }()
+		waitChan(t, frames, 2*time.Second, "abandonCalls: request frame never written")
+		cancel()
+		if err := <-res; !errors.Is(err, context.Canceled) {
+			t.Fatalf("abandoned call: err = %v, want context.Canceled", err)
+		}
 	}
 }
 
-// Property: abandonment tombstones absorb exactly one late response per
-// id, and once the FIFO window evicts a tombstone the next response for
-// that id is the unsolicited protocol fault the window's own contract
-// names. TestLateResponseAfterCallTimeoutIsNotFatal pins the in-window
-// drop for a fresh abandonment; these are the window edges: the consumed
-// tombstone and the evicted tombstone.
+func writeLateResp(connY net.Conn, id uint64) {
+	raw, _ := json.Marshal(NewSuccessResponse(id, json.RawMessage(`{}`)))
+	go func() { _, _ = connY.Write(append(raw, '\n')) }()
+}
+
+func newAbandonedPeer(t *testing.T, n int) (*Peer, net.Conn) {
+	t.Helper()
+	connX, connY := net.Pipe()
+	h := NewPeer(mustNewCodec(t, connX, connX, 0), RoleHost)
+	h.Start()
+	t.Cleanup(func() { _ = h.Close(); _ = connX.Close(); _ = connY.Close(); <-h.Done() })
+	abandonCalls(t, h, connY, n)
+	return h, connY
+}
+
+func expectFatal(t *testing.T, h *Peer, d time.Duration, msg string) {
+	t.Helper()
+	waitChan(t, h.FatalDone(), d, msg)
+	if h.FatalError() == nil {
+		t.Fatal("FatalDone closed but FatalError is nil")
+	}
+}
+
 func TestAbandonedWindowEvictionStaysFatal(t *testing.T) {
-	// setup builds a lone host peer whose counterparty never responds,
-	// makes n abandoned calls (each written, then given up), and drains
-	// the host's outbound frames so the writes complete. It returns the
-	// hostile write side so subtests can inject late responses by id.
-	setup := func(t *testing.T, n int) (*Peer, net.Conn, func()) {
-		t.Helper()
-		connX, connY := net.Pipe()
-		codecX, _ := NewCodec(connX, connX, 0)
-		h := NewPeer(codecX, RoleHost)
-		h.Start()
-		abandonCalls(t, h, connY, n)
-		return h, connY, func() {
-			_ = h.Close()
-			_ = connX.Close()
-			_ = connY.Close()
-			<-h.Done()
-		}
-	}
-	writeLate := func(connY net.Conn, id uint64) {
-		raw, _ := json.Marshal(NewSuccessResponse(id, json.RawMessage(`{}`)))
-		raw = append(raw, '\n')
-		go func() { _, _ = connY.Write(raw) }()
-	}
-
 	t.Run("tombstone absorbs exactly one late response", func(t *testing.T) {
-		h, connY, cleanup := setup(t, 1)
-		defer cleanup()
-
-		// The first late response for the abandoned id is dropped.
-		writeLate(connY, 1)
+		h, connY := newAbandonedPeer(t, 1)
+		writeLateResp(connY, 1)
 		select {
 		case <-h.FatalDone():
-			t.Fatal("first late response for an abandoned id must be dropped, not fatal")
+			t.Fatal("first late response must be dropped, not fatal")
 		case <-time.After(300 * time.Millisecond):
 		}
-
-		// The tombstone is consumed by it: an id gets exactly one paired
-		// response, so a second one is unsolicited and must fault.
-		writeLate(connY, 1)
-		select {
-		case <-h.FatalDone():
-			if h.FatalError() == nil {
-				t.Fatal("FatalDone closed but FatalError is nil")
-			}
-		case <-time.After(time.Second):
-			t.Fatal("replayed response for a consumed tombstone must stay fatal")
-		}
+		writeLateResp(connY, 1)
+		expectFatal(t, h, time.Second, "replayed response for consumed tombstone must stay fatal")
 	})
-
 	t.Run("evicted tombstone stays fatal", func(t *testing.T) {
-		// maxAbandonedIDs+1 abandonments evict id 1's tombstone from the
-		// window. Its (very) late response then misses both the pending
-		// map and the window — the documented unsolicited fault.
-		h, connY, cleanup := setup(t, maxAbandonedIDs+1)
-		defer cleanup()
-
-		writeLate(connY, 1)
-		select {
-		case <-h.FatalDone():
-			if h.FatalError() == nil {
-				t.Fatal("FatalDone closed but FatalError is nil")
-			}
-		case <-time.After(time.Second):
-			t.Fatal("response for an evicted tombstone must stay fatal")
-		}
+		h, connY := newAbandonedPeer(t, maxAbandonedIDs+1)
+		writeLateResp(connY, 1)
+		expectFatal(t, h, time.Second, "response for evicted tombstone must stay fatal")
 	})
 }
 
-// Property: the abandonment window bounds the late responses still OWED,
-// not the abandonments ever made. A tombstone a late response already
-// consumed holds nothing, so it must not count toward the window: before
-// the fix every abandonment, answered or not, pushed one id through the
-// FIFO, and 1024 abandoned-then-answered calls evicted the tombstone of
-// one slow call still outstanding. A conforming child (one that ignores
-// module.cancel and finishes its work) then answered that call, the peer
-// read the answer as unsolicited, and the supervisor killed the module
-// and every request it was serving.
-func TestAbandonedWindowCountsOnlyUnansweredIDs(t *testing.T) {
-	connX, connY := net.Pipe()
-	codecX, _ := NewCodec(connX, connX, 0)
-	h := NewPeer(codecX, RoleHost)
-	h.Start()
-	defer func() {
-		_ = h.Close()
-		_ = connX.Close()
-		_ = connY.Close()
-		<-h.Done()
-	}()
-
+func scanPeerFrameIDs(connY net.Conn) <-chan uint64 {
 	ids := make(chan uint64, 1)
 	go func() {
 		sc := bufio.NewScanner(connY)
@@ -466,44 +317,45 @@ func TestAbandonedWindowCountsOnlyUnansweredIDs(t *testing.T) {
 				ids <- *f.ID
 			}
 		}
-		// The pipe closing at cleanup ends the scan; that error is the
-		// expected end, not a failure.
 		_ = sc.Err()
 	}()
-	abandon := func() uint64 {
-		t.Helper()
-		ctx, cancel := context.WithCancel(context.Background())
-		res := make(chan error, 1)
-		go func() {
-			_, err := h.Call(ctx, "slow", nil)
-			res <- err
-		}()
-		var id uint64
-		select {
-		case id = <-ids:
-		case <-time.After(2 * time.Second):
-			t.Fatal("request frame never written")
-		}
-		cancel()
-		if err := <-res; !errors.Is(err, context.Canceled) {
-			t.Fatalf("abandoned call: err = %v, want context.Canceled", err)
-		}
-		return id
+	return ids
+}
+
+func abandonOneCall(t *testing.T, h *Peer, ids <-chan uint64) uint64 {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	res := make(chan error, 1)
+	go func() { _, err := h.Call(ctx, "slow", nil); res <- err }()
+	var id uint64
+	select {
+	case id = <-ids:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request frame never written")
 	}
+	cancel()
+	if err := <-res; !errors.Is(err, context.Canceled) {
+		t.Fatalf("abandoned call err = %v", err)
+	}
+	return id
+}
+
+func TestAbandonedWindowCountsOnlyUnansweredIDs(t *testing.T) {
+	connX, connY := net.Pipe()
+	h := NewPeer(mustNewCodec(t, connX, connX, 0), RoleHost)
+	h.Start()
+	t.Cleanup(func() { _ = h.Close(); _ = connX.Close(); _ = connY.Close(); <-h.Done() })
+	ids := scanPeerFrameIDs(connY)
 	answer := func(id uint64) {
-		t.Helper()
 		raw, _ := json.Marshal(NewSuccessResponse(id, json.RawMessage(`{}`)))
 		if _, err := connY.Write(append(raw, '\n')); err != nil {
 			t.Fatalf("write late response %d: %v", id, err)
 		}
 	}
-
-	slow := abandon() // its handler outlives the window
+	slow := abandonOneCall(t, h, ids)
 	for range 2*maxAbandonedIDs + 1 {
-		answer(abandon()) // each answered late, consuming its tombstone
+		answer(abandonOneCall(t, h, ids))
 	}
-	// Consumed ids leave the FIFO too, so a peer that keeps abandoning and
-	// being answered holds a bounded record, not one entry per call ever.
 	h.mu.Lock()
 	fifo, live := len(h.abandonedFIFO), len(h.abandoned)
 	h.mu.Unlock()
@@ -511,43 +363,29 @@ func TestAbandonedWindowCountsOnlyUnansweredIDs(t *testing.T) {
 		t.Fatalf("abandonment record grew without bound: fifo=%d live=%d", fifo, live)
 	}
 	answer(slow)
-
 	select {
 	case <-h.FatalDone():
-		t.Fatalf("SECURITY: [moduleproto-abandoned-window] the late answer to the one call still owed faulted the peer: %v; consumed tombstones counted toward the abandonment window and evicted the live one", h.FatalError())
+		t.Fatalf("SECURITY: [moduleproto-abandoned-window] late answer faulted peer: %v", h.FatalError())
 	case <-time.After(300 * time.Millisecond):
 	}
 }
 
-// Property: guard clauses refuse bad input without consuming shared
-// state — Handle refuses the built-in method and empty names, and a
-// refused Call/Notify leaves the inflight budget untouched.
 func TestGuardClausesRefuseWithoutState(t *testing.T) {
 	host, child, _, _, cleanup := newPeerPair(t, 0)
 	defer cleanup()
-	_ = child.Handle("echo", func(context.Context, json.RawMessage) (any, error) {
-		return "ok", nil
-	})
-
-	if err := host.Handle("", func(context.Context, json.RawMessage) (any, error) { return nil, nil }); err == nil {
-		t.Error("Handle must refuse an empty method name")
+	mustHandle(t, child, "echo", func(context.Context, json.RawMessage) (any, error) { return "ok", nil })
+	noop := func(context.Context, json.RawMessage) (any, error) { return nil, nil }
+	if host.Handle("", noop) == nil || host.Handle(MethodCancel, noop) == nil {
+		t.Error("Handle must refuse empty and built-in method names")
 	}
-	if err := host.Handle(MethodCancel, func(context.Context, json.RawMessage) (any, error) { return nil, nil }); err == nil {
-		t.Error("Handle must refuse replacing the built-in module.cancel handler")
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := host.Call(ctx, "", nil); err == nil {
-		t.Error("Call must refuse an empty method")
+		t.Error("Call must refuse empty method")
 	}
 	if err := host.Notify(ctx, "", nil); err == nil {
-		t.Error("Notify must refuse an empty method")
+		t.Error("Notify must refuse empty method")
 	}
-
-	// The refusals must not leak inflight slots: DefaultMaxInflight is 32,
-	// so 40 refused calls followed by a real one only succeeds if every
-	// refusal released its slot.
 	for range 40 {
 		if _, err := host.Call(ctx, "", nil); err == nil {
 			t.Fatal("refused Call unexpectedly succeeded")
@@ -555,5 +393,298 @@ func TestGuardClausesRefuseWithoutState(t *testing.T) {
 	}
 	if _, err := host.Call(ctx, "echo", nil); err != nil {
 		t.Fatalf("refused calls leaked inflight slots: %v", err)
+	}
+}
+
+func TestLateResponseAfterCallTimeoutIsNotFatal(t *testing.T) {
+	host, child, _, _, cleanup := newPeerPair(t, 0)
+	defer cleanup()
+	mustHandle(t, child, "slow.echo", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+			return "late", nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	callCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	if _, err := host.Call(callCtx, "slow.echo", nil); err == nil {
+		t.Fatal("expected Call to time out")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-host.FatalDone():
+			t.Fatalf("SECURITY: [moduleproto] late response faulted peer: %v", host.FatalError())
+		case <-host.Done():
+			t.Fatalf("SECURITY: [moduleproto] read loop exited: %v", host.FatalError())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	freshCtx, freshCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer freshCancel()
+	if _, err := host.Call(freshCtx, "slow.echo", nil); err != nil {
+		t.Fatalf("peer unusable after late response: %v", err)
+	}
+}
+
+func TestUnsolicitedResponseStillFatalAfterAbandonment(t *testing.T) {
+	h, connY := newAbandonedPeer(t, 1)
+	writeLateResp(connY, 999)
+	expectFatal(t, h, time.Second, "unsolicited response for never-originated id must stay fatal")
+}
+
+func TestCallWithIDReportsNoIDWhenParamsFailToMarshal(t *testing.T) {
+	host, _, _, _, cleanup := newPeerPair(t, 0)
+	defer cleanup()
+	reported := make(chan uint64, 1)
+	if _, err := host.CallWithID(context.Background(), "some.method", map[string]any{"ch": make(chan int)}, func(id uint64) { reported <- id }); err == nil {
+		t.Fatal("call with unmarshalable params succeeded")
+	}
+	select {
+	case id := <-reported:
+		t.Errorf("SECURITY: [cancel-ghost] onID reported id %d", id)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_, _ = host.Call(context.Background(), "some.method", nil)
+	host.mu.Lock()
+	leaked, tombstoned := host.inflight, len(host.abandoned)
+	host.mu.Unlock()
+	if leaked != 0 || tombstoned != 0 {
+		t.Errorf("failed marshal leaked inflight=%d tombstoned=%d", leaked, tombstoned)
+	}
+}
+
+func checkDispatchPanic(t *testing.T, operation string) {
+	const attack = "private\nforged\x1b\u202e"
+	file, err := os.CreateTemp(t.TempDir(), "panic-log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(file, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous); _ = file.Close() })
+	if operation == "handler" {
+		host, child, _, _, cleanup := newPeerPair(t, 0)
+		defer cleanup()
+		mustHandle(t, child, "private.method", func(context.Context, json.RawMessage) (any, error) { panic(attack) })
+		_, err = host.Call(t.Context(), "private.method", nil)
+	} else {
+		peer := &Peer{serveGate: func(string) *Error { panic(attack) }}
+		if refusal := peer.gate("private.method"); refusal != nil {
+			err = refusal
+		}
+	}
+	if err == nil || strings.Contains(err.Error(), "forged") {
+		t.Fatalf("panic was not privately refused: %v", err)
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatalf("missing panic diagnostic: %q (%v)", data, err)
+	}
+	panicText, _ := record["panic"].(string)
+	stack, _ := record["stack"].(string)
+	if record["method"] != "private.method" || !strings.Contains(panicText, "private") ||
+		strings.ContainsAny(panicText, "\n\x1b\u202e") || !strings.Contains(stack, "runtime/debug.Stack") {
+		t.Fatalf("incomplete or unsafe panic diagnostic: %#v", record)
+	}
+}
+
+func TestDispatchPanicsAreLogged(t *testing.T) {
+	for _, operation := range []string{"handler", "gate"} {
+		t.Run(operation, func(t *testing.T) { checkDispatchPanic(t, operation) })
+	}
+}
+
+func waitParked(t *testing.T, p *Peer, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		serving, waiting := p.serveInflight, p.respPending
+		p.mu.Unlock()
+		if err := p.FatalError(); err != nil {
+			t.Fatalf("faulted with %d responses unread: %v", want+1, err)
+		}
+		if serving == 0 && waiting == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("%d responses never reached their write", want)
+}
+
+func TestStalledReaderFaultsPeer(t *testing.T) {
+	const serveCap = 2
+	handled := make(chan struct{}, 64)
+	peer, inW, _ := newPipePeer(t, RoleHost, 0,
+		WithMaxServeInflight(serveCap),
+		WithHandler("echo", func(context.Context, json.RawMessage) (any, error) { handled <- struct{}{}; return "ok", nil }),
+	)
+	for i := range serveCap + 2 {
+		if _, err := fmt.Fprintf(inW, `{"jsonrpc":"2.0","id":%d,"method":"echo"}`+"\n", i+1); err != nil {
+			t.Fatal(err)
+		}
+		waitChan(t, handled, 2*time.Second, "request not served")
+		if i <= serveCap {
+			waitParked(t, peer, i)
+		}
+	}
+	waitChan(t, peer.FatalDone(), 2*time.Second, "SECURITY: [moduleproto-stall] paced unread responses never faulted peer")
+	if !errors.Is(peer.FatalError(), ErrStalled) {
+		t.Fatalf("fatal = %v, want ErrStalled", peer.FatalError())
+	}
+}
+
+func TestReadingCounterpartyNeverStalls(t *testing.T) {
+	const serveCap, total = 2, 50
+	peer, inW, outR := newPipePeer(t, RoleHost, 0,
+		WithMaxServeInflight(serveCap),
+		WithHandler("echo", func(context.Context, json.RawMessage) (any, error) { return "ok", nil }),
+	)
+	send := func(id int) {
+		if _, err := fmt.Fprintf(inW, `{"jsonrpc":"2.0","id":%d,"method":"echo"}`+"\n", id); err != nil {
+			t.Error(err)
+		}
+	}
+	answers := make(chan struct{}, total)
+	go func() {
+		sc := bufio.NewScanner(outR)
+		for sc.Scan() {
+			answers <- struct{}{}
+		}
+		_ = sc.Err()
+	}()
+	next := 1
+	for ; next <= serveCap; next++ {
+		send(next)
+	}
+	for range total {
+		select {
+		case <-answers:
+		case <-peer.FatalDone():
+			t.Fatalf("a reading counterparty faulted peer: %v", peer.FatalError())
+		case <-time.After(5 * time.Second):
+			t.Fatal("request not answered")
+		}
+		if next <= total {
+			send(next)
+			next++
+		}
+	}
+	if err := peer.FatalError(); err != nil {
+		t.Fatalf("a reading counterparty faulted peer: %v", err)
+	}
+}
+
+func runCapWorker(host *Peer, done chan<- error) {
+	for range 2000 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := host.Call(ctx, "echo", nil)
+		cancel()
+		if err != nil {
+			done <- err
+			return
+		}
+	}
+	done <- nil
+}
+
+func runCapStress(t *testing.T, cap int) {
+	hostR, childW := io.Pipe()
+	childR, hostW := io.Pipe()
+	host := NewPeer(mustNewCodec(t, hostR, hostW, 0), RoleHost, WithMaxInflight(cap))
+	child := NewPeer(mustNewCodec(t, childR, childW, 0), RoleChild, WithMaxServeInflight(cap),
+		WithHandler("echo", func(context.Context, json.RawMessage) (any, error) { return "ok", nil }))
+	host.Start()
+	child.Start()
+	t.Cleanup(func() { _ = host.Close(); _ = child.Close(); _ = hostW.Close(); _ = childW.Close() })
+	done := make(chan error, cap)
+	for range cap {
+		go runCapWorker(host, done)
+	}
+	for range cap {
+		if err := <-done; err != nil {
+			t.Fatalf("call at cap failed: %v (child fault: %v)", err, child.FatalError())
+		}
+	}
+	if err := child.FatalError(); err != nil {
+		t.Fatalf("callers within cap faulted serving peer: %v", err)
+	}
+}
+
+func TestCallersAtTheCapNeverStall(t *testing.T) {
+	for _, cap := range []int{1, 4} {
+		t.Run(fmt.Sprint("cap", cap), func(t *testing.T) { runCapStress(t, cap) })
+	}
+}
+
+func TestUnwritableResponseFaultsPeer(t *testing.T) {
+	peer, inW, outR := newPipePeer(t, RoleChild, 256,
+		WithHandler("big", func(context.Context, json.RawMessage) (any, error) { return strings.Repeat("x", 1024), nil }),
+	)
+	go func() { _, _ = io.Copy(io.Discard, outR) }()
+	if _, err := inW.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"big"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitChan(t, peer.FatalDone(), 2*time.Second, "unwritable response left peer serving")
+	var over *OvercapError
+	if !errors.As(peer.FatalError(), &over) {
+		t.Fatalf("fatal = %v, want *OvercapError", peer.FatalError())
+	}
+}
+
+func TestFaultedPeerServesNothing(t *testing.T) {
+	handled := make(chan struct{}, 1)
+	peer, inW, outR := newPipePeer(t, RoleHost, 0,
+		WithHandler("echo", func(context.Context, json.RawMessage) (any, error) { handled <- struct{}{}; return "ok", nil }),
+	)
+	go func() { _, _ = io.Copy(io.Discard, outR) }()
+	if _, err := inW.Write([]byte(`{"jsonrpc":"2.0","id":99,"result":1}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitChan(t, peer.FatalDone(), 2*time.Second, "unsolicited response did not fault peer")
+	go func() { _, _ = inW.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"echo"}` + "\n")) }()
+	select {
+	case <-handled:
+		t.Fatal("faulted peer ran handler after fault")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestOverCapAnswerNeverWedgesReadLoop(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	started := make(chan struct{}, 1)
+	peer, inW, _ := newPipePeer(t, RoleHost, 0,
+		WithMaxServeInflight(1),
+		WithHandler("hold", func(ctx context.Context, _ json.RawMessage) (any, error) {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return "ok", nil
+		}),
+	)
+	if _, err := inW.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"hold"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitChan(t, started, 2*time.Second, "first request never reached handler")
+	go func() {
+		for i := 2; i < 10; i++ {
+			if _, err := fmt.Fprintf(inW, `{"jsonrpc":"2.0","id":%d,"method":"hold"}`+"\n", i); err != nil {
+				return
+			}
+		}
+	}()
+	waitChan(t, peer.FatalDone(), 3*time.Second, "SECURITY: [moduleproto-overcap-stall] over-cap answers wedged read loop")
+	if !errors.Is(peer.FatalError(), ErrStalled) {
+		t.Fatalf("fatal = %v, want ErrStalled", peer.FatalError())
 	}
 }
