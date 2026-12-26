@@ -9,7 +9,7 @@ code:
 docs:
   - framework/docs/content/cli.md
 on_change:
-  - A battery that ships an agents.md gets a row in the table in embedded/agents-template.md and is blank-imported at the top of agents.go, so its agents.md registers with agentsinv.
+  - A battery that ships an agents.md gets a row in the table in embedded/agents-template.md and is blank-imported in agents_imports_test.go, so its agents.md registers with agentsinv during tests without linking every battery into the gofastr binary.
   - A change to embedded/agents-template.md changes what every scaffolded app's agent reads first; keep AGENTS.md under 6 KiB and re-run the onboarding evals before adding a rule.
 invariants:
   - id: cite-project-rules

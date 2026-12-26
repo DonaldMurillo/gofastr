@@ -435,3 +435,22 @@ func TestDirForFindsTheWorkspace(t *testing.T) {
 		t.Errorf("DirFor under the workspace = %q, want %q", got, ws)
 	}
 }
+
+func TestResetClearsScreenObserver(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+	var seen string
+	SetScreenObserver(func(pattern string) { seen = pattern })
+	fn := ScreenObserver()
+	if fn == nil {
+		t.Fatal("ScreenObserver() = nil after SetScreenObserver")
+	}
+	fn("/reports/:id")
+	if seen != "/reports/:id" {
+		t.Fatalf("observer saw %q, want /reports/:id", seen)
+	}
+	Reset()
+	if ScreenObserver() != nil {
+		t.Fatal("Reset() did not clear ScreenObserver()")
+	}
+}

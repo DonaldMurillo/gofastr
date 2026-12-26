@@ -470,3 +470,33 @@ var _ = registry.RegisterBehavior("a", js, registry.Markers("[data-a]"))
 		t.Fatal("MustString naming a missing file returned no error")
 	}
 }
+
+func TestRegisteredBehaviorSources_TarNegativeCases(t *testing.T) {
+	behSrc := "package a\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n\nvar js = behaviorsFS.MustString(\"beh.js\")\nvar _ = registry.RegisterBehavior(\"a\", js)\n"
+
+	for name, archiveGo := range map[string]string{
+		"comment only":           "package a\n\n// not real: //go:embed behaviors.tar.gz\nvar x int\n",
+		"string literal only":    "package a\n\nvar s = \"//go:embed behaviors.tar.gz\"\n",
+		"non-targz embed + text": "package a\n\nimport _ \"embed\"\n\n//go:embed beh.js\nvar raw string\nvar note = \"behaviors.tar.gz\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, write := scratchTree(t)
+			write("a/archive.go", archiveGo)
+			write("a/beh.go", behSrc)
+			write("a/beh.js", "(function () {})();\n")
+			if _, err := RegisteredBehaviorSources(root); err == nil {
+				t.Fatalf("%s: expected error without a real //go:embed *.tar.gz directive", name)
+			}
+		})
+	}
+
+	t.Run("entry is directory", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\nvar archiveGZ []byte\n")
+		write("a/beh.go", "package a\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n\nvar js = behaviorsFS.MustString(\"sub\")\nvar _ = registry.RegisterBehavior(\"a\", js)\n")
+		write("a/sub/file.js", "")
+		if _, err := RegisteredBehaviorSources(root); err == nil {
+			t.Fatal("MustString naming a directory returned no error")
+		}
+	})
+}

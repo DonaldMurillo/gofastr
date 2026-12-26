@@ -435,6 +435,9 @@ func WithConfig(config AppConfig) AppOption {
 	return func(a *App) {
 		a.configDiscards = append(a.configDiscards, discardedConfigFields(a.Config, config)...)
 		a.Config = config
+		if config.PublicOpenAPI {
+			a.mountOpenAPIFn = a.mountOpenAPIRoutes
+		}
 	}
 }
 
@@ -1142,11 +1145,18 @@ func (a *App) Group(prefix string, opts ...routegroup.GroupOption) *routegroup.R
 	return routegroup.New(a.router, prefix, opts...)
 }
 
+func (a *App) wireEntityHooks() {
+	if a.Registry != nil {
+		a.Registry.handlerFor = a.CrudHandlerForEntity
+	}
+	a.migrateAndSeedFn = a.migrateAndSeed
+	a.mountOpenAPIFn = a.mountOpenAPIRoutes
+}
+
 // GroupEntity is App.Entity under g's prefix, MCP namespace and OpenAPI tag.
 // Panics on any misconfiguration.
 func (a *App) GroupEntity(g *routegroup.RouteGroup, name string, config entity.EntityConfig) *App {
-	a.migrateAndSeedFn = a.migrateAndSeed
-	a.mountOpenAPIFn = a.mountOpenAPIRoutes
+	a.wireEntityHooks()
 	if queued := a.pendingEndpoints[name]; len(queued) > 0 {
 		config.Endpoints = append(slices.Clip(config.Endpoints), queued...)
 	}
@@ -1632,8 +1642,7 @@ func (a *App) EntityEndpoints(name string, endpoints ...entity.Endpoint) *App {
 // TryEntity registers an entity, returning any misconfiguration as an error;
 // a rejected declaration leaves nothing registered.
 func (a *App) TryEntity(name string, config entity.EntityConfig) (err error) {
-	a.migrateAndSeedFn = a.migrateAndSeed
-	a.mountOpenAPIFn = a.mountOpenAPIRoutes
+	a.wireEntityHooks()
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("entity %q: %v", name, textsafe.Recovered(r))
@@ -1810,8 +1819,7 @@ func (a *App) RoutinesFS(fsys fs.FS, dir string) *App {
 // tables. A view that declares Columns is also a read-only entity with
 // read routes only. It panics on a misdeclared view.
 func (a *App) View(v migrate.View) *App {
-	a.migrateAndSeedFn = a.migrateAndSeed
-	a.mountOpenAPIFn = a.mountOpenAPIRoutes
+	a.wireEntityHooks()
 	a.migrationViews = append(a.migrationViews, v)
 
 	ent := v.ToEntity()

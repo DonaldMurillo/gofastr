@@ -14,6 +14,7 @@ import (
 type buildOptions struct {
 	output       string
 	pkg          string
+	ldflags      string
 	noGenerate   bool
 	noA11y       bool
 	noEmbedCheck bool
@@ -32,6 +33,7 @@ func parseBuildOptions(args []string) (buildOptions, error) {
 		"--pkg":      &opts.pkg,
 		"--output":   &opts.output,
 		"-o":         &opts.output,
+		"--ldflags":  &opts.ldflags,
 		"--target":   &opts.target,
 		"--env-file": &opts.envFile,
 	}, map[string]*bool{
@@ -49,8 +51,10 @@ func parseBuildOptions(args []string) (buildOptions, error) {
 	switch {
 	case opts.target == "" && opts.check:
 		return buildOptions{}, errors.New("build: --check needs --target=browser or --target=cloudflare")
-	case opts.check && (outputSet || opts.envFile != ""):
-		return buildOptions{}, errors.New("build: --check writes nothing, so --output and --env-file do nothing beside it")
+	case opts.check && (outputSet || opts.envFile != "" || seen["--ldflags"]):
+		return buildOptions{}, errors.New("build: --check writes nothing, so --output, --env-file and --ldflags do nothing beside it")
+	case opts.target != "" && seen["--ldflags"]:
+		return buildOptions{}, errors.New("build: --ldflags is not supported with --target")
 	case opts.target != "browser" && opts.envFile != "":
 		return buildOptions{}, errors.New("build: --env-file is for --target=browser; a Worker reads the vars and secrets of its wrangler.jsonc")
 	case opts.target != "" && !outputSet:

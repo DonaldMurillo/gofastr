@@ -214,3 +214,12 @@ func TestHardcodedTokenValueAllowDirectiveSuppresses(t *testing.T) {
 		t.Fatal("absence of a directive must keep the finding")
 	}
 }
+
+func TestHardcodedTokenValueInDesignSystemStylesheetIsReported(t *testing.T) {
+	ds := designFixture(t, "framework/ui/styles/card.css",
+		"/* .comment { font-size: 0.75rem; } */\n.eyebrow { font-size: 0.75rem; }\n.ok { font-size: var(--text-xs, 0.75rem); }\n")
+	found := countRule(t, ds, contracts.RuleHardcodedTokenValue)
+	if len(found) != 1 || found[0].Line != 2 || !strings.Contains(found[0].Message, "text-xs") {
+		t.Fatalf("want 1 GOFASTR1807 at line 2 naming text-xs, got %v", found)
+	}
+}

@@ -19,7 +19,7 @@ import (
 //go:embed dictate_assets.tar.gz
 var dictateAssetsTarGZ []byte
 
-var dictateAssetsFS = &gzembed.TarFS{Data: dictateAssetsTarGZ}
+var dictateAssetsFS = &gzembed.TarFS{DataPtr: &dictateAssetsTarGZ}
 
 var (
 	dictateJS      = dictateAssetsFS.MustString("dictate.js")

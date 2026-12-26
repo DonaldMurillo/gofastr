@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -140,7 +141,7 @@ func Cloudflare(a App) (map[string][]byte, error) {
 		"import gofastrApp from \"./app.wasm\";\nimport gofastrSQLiteModule from \"./sqlite3.wasm\";\n"
 	return map[string][]byte{
 		"app.wasm":       a.Wasm,
-		"sqlite3.wasm":   sqliteWasmBytes(),
+		"sqlite3.wasm":   slices.Clone(sqliteWasmBytes()),
 		"worker.mjs":     a.script(imports, asset("js/cloudflare.js")),
 		"wrangler.jsonc": append(config, '\n'),
 	}, nil
