@@ -145,6 +145,7 @@ func (p *Plugin) Init(m *auth.AuthManager) error {
 			return err
 		}
 	}
+	registerData()
 	return nil
 }
 
@@ -303,10 +304,13 @@ func (p *Plugin) save(ctx context.Context, tx *sql.Tx, v View, user string, c Ch
 	if _, err = tx.ExecContext(ctx, `DELETE FROM agent_allow WHERE company=? AND agent=? AND owner=? AND generation=? AND resource=?`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource); err != nil {
 		return err
 	}
-	for _, k := range selected {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO agent_allow(company,agent,owner,generation,resource,action) VALUES(?,?,?,?,?,?)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, k); err != nil {
-			return err
-		}
+	actions, err := json.Marshal(selected)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_allow(company,agent,owner,generation,resource,action)
+ SELECT ?,?,?,?,?,value FROM json_each(?)`, v.Company, v.AgentID, v.Owner, v.Generation, v.Resource, string(actions)); err != nil {
+		return err
 	}
 	if v.AgentID == "" {
 		c.Mode = "policy"

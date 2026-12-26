@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -383,4 +385,52 @@ func TestHistoryBound(t *testing.T) {
 	if len(events) != 50 || events[0].ID != 51 || events[49].ID != 2 {
 		t.Fatal("history must return latest 50 events first")
 	}
+}
+
+func TestStrictChoiceJSON(t *testing.T) {
+	for _, body := range []string{
+		`{"mode":"revoke","mode":"all"}`,
+		`{"mode":"revoke","MODE":"all"}`,
+		`{"mode":"custom","unknown":true}`,
+		`{"mode":"custom"} {}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, permissionsPath, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if _, err := readChoice(httptest.NewRecorder(), req); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+}
+
+func TestExportAndErasePermissions(t *testing.T) {
+	g := setup(t)
+	g.admin.choose(t, policy, "all")
+	g.owner.choose(t, permissionsPath, "all")
+	g.check(t, read, true)
+	app := framework.NewApp(framework.WithDB(g.p.DB))
+	dir := t.TempDir()
+	if err := app.ExportData(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"agent_allow.ndjson", "agent_events.ndjson"} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || !strings.Contains(string(data), g.dir.agent.Owner) {
+			t.Errorf("missing owner in %s: %v", file, err)
+		}
+	}
+	owner := g.dir.agent.Owner
+	if _, err := app.EraseUserData(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	var events, remaining, policyRows int
+	if err := g.p.DB.QueryRow("SELECT COUNT(*), COUNT(CASE WHEN owner=? OR actor=? THEN 1 END) FROM agent_events", owner, owner).Scan(&events, &remaining); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.p.DB.QueryRow("SELECT COUNT(*) FROM agent_allow WHERE agent=''").Scan(&policyRows); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 || events != 3 || policyRows != len(g.p.Actions) {
+		t.Fatalf("retained identifiers %d, events %d, policy rows %d", remaining, events, policyRows)
+	}
+	g.check(t, read, false)
 }
