@@ -124,47 +124,5 @@ func jsonSentence(on bool, ctx context.Context) string {
 var textAreaStyle = registry.RegisterStyle("ui-textarea", textAreaCSS)
 
 func textAreaCSS(theme style.Theme) string {
-	return style.TextControlCSS(".fui-textarea", theme) + `
-.fui-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
-  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
-  border-radius: var(--fui-field-radius);
-  background: var(--color-surface, #FFFFFF);
-  color: var(--color-text, #09090B);
-  box-shadow: var(--shadow-xs);
-  resize: vertical;
-  min-block-size: var(--fui-density-control-h);
-  line-height: var(--leading-normal, 1.5);
-}
-.fui-textarea[data-cui-autogrow] {
-  /* The JS sets the height. A long paste scrolls inside. */
-  resize: none;
-  max-block-size: 60vh;
-}
-.fui-textarea::placeholder { color: var(--color-text-subtle); }
-.fui-textarea:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
-.fui-textarea:is(:user-invalid, [aria-invalid="true"]) {
-  border-color: var(--color-danger, #B91C1C);
-  box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
-}
-.fui-textarea--mono .fui-textarea {
-  /* JSON and code: the mono token every code-ish component reads.
-     The variant class rides the FIELD root (TextArea's Class), so it
-     reaches the control as a descendant. */
-  font-family: var(--font-mono, ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
-  tab-size: 2;
-}
-.fui-textarea:disabled {
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text-muted, #52525B);
-  opacity: var(--opacity-muted, 0.6);
-  cursor: not-allowed;
-  resize: none;
-}
-`
+	return style.TextControlCSS(".fui-textarea", theme) + staticCSS("textArea.css")
 }

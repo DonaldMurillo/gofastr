@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed controls.js
-var controlsJS string
+var controlsJS = behaviorsFS.MustString("controls.js")
 
 // ControlsBehaviorName is the runtime module that binds the counter,
 // number input, slider and range slider hooks.

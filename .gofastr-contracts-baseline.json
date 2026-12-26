@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-18T21:13:12Z",
+  "generated": "2026-12-25T21:58:04Z",
   "note": "recorded by gofastr verify --baseline-write",
   "counts": {
     "GOFASTR1003": {
@@ -12,26 +12,19 @@
     },
     "GOFASTR1812": {
       "core-ui/app/layout_css.go": 1,
-      "framework/ui/barchart.go": 1,
-      "framework/ui/combobox.go": 1,
-      "framework/ui/commandpalette.go": 2,
-      "framework/ui/container.go": 2,
       "framework/ui/content_row.go": 3,
-      "framework/ui/inputgroup.go": 1,
-      "framework/ui/list_detail.go": 1,
-      "framework/ui/numberinput.go": 1,
-      "framework/ui/panehost.go": 1,
-      "framework/ui/passwordinput.go": 1,
       "framework/ui/record_summary.go": 2,
-      "framework/ui/responsive.go": 4,
-      "framework/ui/select.go": 1,
-      "framework/ui/selection.go": 1,
-      "framework/ui/sidebar.go": 6,
-      "framework/ui/styles_components.go": 3,
-      "framework/ui/taginput.go": 1,
-      "framework/ui/textarea.go": 1,
-      "framework/ui/timepicker.go": 1,
-      "framework/ui/workbench.go": 1
+      "framework/ui/styles/barChart.css": 1,
+      "framework/ui/styles/commandPaletteTrigger.css": 1,
+      "framework/ui/styles/commandPalette_2.css": 1,
+      "framework/ui/styles/container.css": 2,
+      "framework/ui/styles/formField.css": 1,
+      "framework/ui/styles/paneHost.css": 1,
+      "framework/ui/styles/responsive.css": 4,
+      "framework/ui/styles/selection.css": 1,
+      "framework/ui/styles/sidebar.css": 6,
+      "framework/ui/styles/statCard.css": 1,
+      "framework/ui/styles/workbench.css": 1
     },
     "GOFASTR1901": {
       "evals/upgrade-fixtures/fixtures/v0.38.0-app/entities/users.go": 1,

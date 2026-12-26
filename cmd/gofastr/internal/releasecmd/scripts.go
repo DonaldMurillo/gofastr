@@ -1,13 +1,11 @@
 package releasecmd
 
 import (
-	"bytes"
 	_ "embed"
 	"fmt"
 	"os"
 	"regexp"
 	"strings"
-	"text/template"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 )
@@ -17,11 +15,6 @@ var installShTmpl string
 
 //go:embed install.ps1.tmpl
 var installPs1Tmpl string
-
-var (
-	shTemplate  = template.Must(template.New("install.sh").Parse(installShTmpl))
-	ps1Template = template.Must(template.New("install.ps1").Parse(installPs1Tmpl))
-)
 
 type scriptBuild struct {
 	Platform string
@@ -89,16 +82,15 @@ func writeScripts(root *outDir, v scriptValues) ([]string, error) {
 		return nil, err
 	}
 	var written []string
-	render := func(t *template.Template, name string, mode os.FileMode, crlf bool) error {
-		var buf bytes.Buffer
-		if err := t.Execute(&buf, v); err != nil {
+	render := func(tmpl, name string, mode os.FileMode, crlf bool) error {
+		out, err := renderScriptTemplate(tmpl, v)
+		if err != nil {
 			return fmt.Errorf("release: %s: %v", name, err)
 		}
-		data := buf.Bytes()
 		if crlf {
-			data = bytes.ReplaceAll(data, []byte("\n"), []byte("\r\n"))
+			out = strings.ReplaceAll(out, "\n", "\r\n")
 		}
-		if err := writeNew(root, name, data, mode); err != nil {
+		if err := writeNew(root, name, []byte(out), mode); err != nil {
 			return err
 		}
 		written = append(written, name)
@@ -106,15 +98,93 @@ func writeScripts(root *outDir, v scriptValues) ([]string, error) {
 	}
 	if len(v.Unix) > 0 {
 		//gofastr:allow(worldreadable) the install script is a public download meant to be run, holds no state or secret
-		if err := render(shTemplate, "install.sh", 0o755, false); err != nil {
+		if err := render(installShTmpl, "install.sh", 0o755, false); err != nil {
 			return nil, err
 		}
 	}
 	if len(v.Windows) > 0 {
 		//gofastr:allow(worldreadable) the install script is a public download, holds no state or secret
-		if err := render(ps1Template, "install.ps1", 0o644, true); err != nil {
+		if err := render(installPs1Tmpl, "install.ps1", 0o644, true); err != nil {
 			return nil, err
 		}
 	}
 	return written, nil
+}
+
+// renderScriptTemplate expands the embedded install.{sh,ps1}.tmpl syntax
+// without importing text/template (which disables Go linker method DCE).
+func renderScriptTemplate(src string, v scriptValues) (string, error) {
+	s, err := expandScriptBlocks(src, v)
+	if err != nil {
+		return "", err
+	}
+	r := strings.NewReplacer(
+		`{{"${"}}`, "${",
+		"{{.Name}}", v.Name,
+		"{{.Version}}", v.Version,
+		"{{.BaseURL}}", v.BaseURL,
+		"{{.EnvPrefix}}", v.EnvPrefix,
+	)
+	return r.Replace(s), nil
+}
+
+func expandScriptBlocks(src string, v scriptValues) (string, error) {
+	var out strings.Builder
+	out.Grow(len(src))
+	rest := src
+	for {
+		start := strings.Index(rest, "{{-")
+		if start < 0 {
+			out.WriteString(rest)
+			return out.String(), nil
+		}
+		out.WriteString(strings.TrimRight(rest[:start], " \t\r\n"))
+		tagEnd := strings.Index(rest[start:], "}}")
+		if tagEnd < 0 {
+			return "", fmt.Errorf("unclosed directive")
+		}
+		tag := strings.TrimSpace(rest[start+3 : start+tagEnd])
+		afterTag := rest[start+tagEnd+2:]
+		endIdx := strings.Index(afterTag, "{{- end}}")
+		if endIdx < 0 {
+			return "", fmt.Errorf("unclosed %q block", tag)
+		}
+		body := strings.TrimRight(afterTag[:endIdx], " \t\r\n")
+		if err := writeScriptBlock(&out, tag, body, v); err != nil {
+			return "", err
+		}
+		rest = afterTag[endIdx+len("{{- end}}"):]
+	}
+}
+
+func writeScriptBlock(out *strings.Builder, tag, body string, v scriptValues) error {
+	switch tag {
+	case "if .Service":
+		if v.Service {
+			out.WriteString(body)
+		}
+	case "if .DarwinArm64":
+		if v.DarwinArm64 {
+			out.WriteString(body)
+		}
+	case "range .Unix":
+		writeBuildRange(out, body, v.Unix)
+	case "range .Windows":
+		writeBuildRange(out, body, v.Windows)
+	default:
+		return fmt.Errorf("unsupported template directive %q", tag)
+	}
+	return nil
+}
+
+func writeBuildRange(out *strings.Builder, body string, builds []scriptBuild) {
+	for _, b := range builds {
+		r := strings.NewReplacer(
+			"{{.Platform}}", b.Platform,
+			"{{.Arch}}", b.Arch,
+			"{{.File}}", b.File,
+			"{{.SHA256}}", b.SHA256,
+		)
+		out.WriteString(r.Replace(body))
+	}
 }

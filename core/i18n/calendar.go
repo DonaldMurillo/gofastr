@@ -36,7 +36,7 @@ func FirstWeekday(ctx context.Context) time.Weekday {
 		return d
 	}
 	region, _ := t.Region()
-	if d, ok := cldrFirstDay[region.String()]; ok {
+	if d, ok := loadCLDRTables().firstDay[region.String()]; ok {
 		return d
 	}
 	return cldrWorldFirstDay

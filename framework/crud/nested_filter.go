@@ -22,31 +22,27 @@ func isSafeIdentifier(s string) bool {
 	return query.IsSafeSingleIdent(s)
 }
 
-// isSafeTable reports whether s is an identifier or a schema-qualified one.
 func isSafeTable(s string) bool {
 	_, err := query.SafeIdent(s)
 	return err == nil
 }
 
-// selfJoinAlias is a self-joining hop's alias: app.nodes becomes nodes_sub.
 func selfJoinAlias(table string) string {
 	return tableBase(table) + "_sub"
 }
 
 type relationHop struct {
-	Relation   entity.Relation
-	Target     *entity.Entity
-	Table      string
-	SoftDelete bool
-	Scopes     []filter.ParsedFilter
-	// Pivot owns a many_to_many hop's Through table; nil when the migrator made it.
+	Relation        entity.Relation
+	Target          *entity.Entity
+	Table           string
+	SoftDelete      bool
+	Scopes          []filter.ParsedFilter
 	Pivot           *entity.Entity
 	PivotScopes     []filter.ParsedFilter
 	HookScopes      []hook.WhereClause
 	PivotHookScopes []hook.WhereClause
 }
 
-// nestedFilter is one parsed ?author.name=alice predicate.
 type nestedFilter struct {
 	Hops       []relationHop
 	Relation   entity.Relation
@@ -60,8 +56,6 @@ type nestedFilter struct {
 	table      string
 }
 
-// parseNestedFiltersValues parses the dotted keys of q (?comments.post.author.name_like=al)
-// into nested filters; an unknown relation or field is an error.
 func parseNestedFiltersValues(q url.Values, ent *entity.Entity, registry entity.Registry) ([]nestedFilter, error) {
 	if ent == nil {
 		return nil, nil
@@ -97,7 +91,6 @@ func parseNestedFiltersValues(q url.Values, ent *entity.Entity, registry entity.
 	return out, nil
 }
 
-// nestedPath resolves the relation path rels from ent, one hop per relation; key names the filter in a refusal.
 func nestedPath(ent *entity.Entity, registry entity.Registry, key string, rels []string) ([]relationHop, *entity.Entity, error) {
 	if len(rels) > maxIncludeDepth {
 		return nil, nil, i18n.NewError(reasonNestedTooManyHops, map[string]any{"key": strconv.Quote(key), "max": maxIncludeDepth})
@@ -132,8 +125,6 @@ func nestedPath(ent *entity.Entity, registry entity.Registry, key string, rels [
 	return hops, currentEntity, nil
 }
 
-// nestedTarget checks fieldName on the path's target, refusing an unsafe, hidden, unknown or no_query
-// field and an op its type does not take, and returns the filter without its values.
 func nestedTarget(registry entity.Registry, target *entity.Entity, hops []relationHop, key, fieldName string, op filter.FilterOp) (nestedFilter, error) {
 	if !isSafeIdentifier(fieldName) {
 		return nestedFilter{}, i18n.NewError(reasonNestedUnsafeField, map[string]any{"key": strconv.Quote(key)})
@@ -168,8 +159,6 @@ func nestedTarget(registry entity.Registry, target *entity.Entity, hops []relati
 	}, nil
 }
 
-// nestedValues sets nf's values, refusing an in-list of more than filter.MaxINListEntries (total counts them before
-// any cut), a repeated single value and a value the column cannot hold; sent is the field as the caller named it.
 func nestedValues(nf *nestedFilter, key, sent string, values []string, total int) error {
 	if nf.Op == filter.OpIn {
 		if total > filter.MaxINListEntries {
@@ -190,8 +179,6 @@ func nestedValues(nf *nestedFilter, key, sent string, values []string, total int
 	return nil
 }
 
-// nestedField finds the field name names on target, by column, wire or
-// camelCase name, Hidden fields included.
 func nestedField(registry entity.Registry, target *entity.Entity, name string) (schema.Field, bool) {
 	for _, f := range entity.ValueFields(registry, target) {
 		if f.Name == name || (f.WireName != "" && f.WireName == name) || casing.ToSnake(name) == f.Name {
@@ -201,8 +188,6 @@ func nestedField(registry entity.Registry, target *entity.Entity, name string) (
 	return schema.Field{}, false
 }
 
-// splitFieldOp splits a nested key's last segment into field and operator
-// as filter.ReadKey splits a top-level key.
 func splitFieldOp(target *entity.Entity, raw string) (string, filter.FilterOp, error) {
 	visible := func(name string) bool {
 		f, ok := nestedField(nil, target, name)
@@ -212,8 +197,6 @@ func splitFieldOp(target *entity.Entity, raw string) (string, filter.FilterOp, e
 	return name, op, err
 }
 
-// checkNestedValues refuses a value filter.CoerceValue refuses for the
-// target column; a like value is checked as text.
 func checkNestedValues(sent string, nf nestedFilter) error {
 	switch nf.Op {
 	case filter.OpLike:
@@ -243,7 +226,6 @@ type NestedFilter struct {
 	Values   []string
 }
 
-// resolveNestedFilters is parseNestedFiltersValues for in-process specs.
 func resolveNestedFilters(ent *entity.Entity, registry entity.Registry, specs []NestedFilter) ([]nestedFilter, error) {
 	if ent == nil || len(specs) == 0 {
 		return nil, nil
@@ -280,7 +262,6 @@ func resolveNestedFilters(ent *entity.Entity, registry entity.Registry, specs []
 	return out, nil
 }
 
-// applyNestedFilters adds one EXISTS subquery per filter through addWhere.
 func applyNestedFilters(addWhere func(sql string, args ...any), parentTable string, parentKey []string, filters []nestedFilter) {
 	for _, nf := range filters {
 		sql, args := buildExistsSubquery(parentTable, parentKey, nf)
@@ -288,8 +269,6 @@ func applyNestedFilters(addWhere func(sql string, args ...any), parentTable stri
 	}
 }
 
-// buildExistsSubquery returns the WHERE fragment for one nested filter;
-// its $N placeholders are renumbered by the outer builder.
 func buildExistsSubquery(parentTable string, parentKey []string, nf nestedFilter) (string, []any) {
 	hops := nf.Hops
 	if len(hops) == 0 {
@@ -321,7 +300,6 @@ func buildExistsSubquery(parentTable string, parentKey []string, nf nestedFilter
 	return buildHopSubquery(parentTable, parentKey, hops, nf)
 }
 
-// keyJoin renders "lt.a = rt.x AND lt.b = rt.y" for lcols and rcols.
 func keyJoin(lt string, lcols []string, rt string, rcols []string) string {
 	conds := make([]string, len(lcols))
 	for i := range lcols {
@@ -330,7 +308,6 @@ func keyJoin(lt string, lcols []string, rt string, rcols []string) string {
 	return strings.Join(conds, " AND ")
 }
 
-// safeIdentifiers reports whether cols is non-empty and all plain identifiers.
 func safeIdentifiers(cols []string) bool {
 	return len(cols) > 0 && !slices.ContainsFunc(cols, func(c string) bool { return !isSafeIdentifier(c) })
 }
@@ -481,14 +458,10 @@ func opToSQL(op filter.FilterOp) string {
 	return "="
 }
 
-// scopeNestedFiltersForCaller narrows every filter to the rows the caller
-// may read and refuses a target they may not read at all.
 func (ch *CrudHandler) scopeNestedFiltersForCaller(ctx context.Context, filters []nestedFilter) error {
 	return ch.scopeNestedFilters(ctx, filters, true)
 }
 
-// scopeNestedFilters narrows every filter to the caller's owner, tenant,
-// read and hook scopes; checkPosture also asks whether they may read each target.
 func (ch *CrudHandler) scopeNestedFilters(ctx context.Context, filters []nestedFilter, checkPosture bool) error {
 	if len(filters) == 0 {
 		return nil

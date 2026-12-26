@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/framework/semcov"
 )
 
 var observer atomic.Pointer[func(pattern string)]
@@ -24,13 +25,23 @@ func SetObserver(fn func(pattern string)) {
 
 func (ds *UIHost) observeScreen(ctx context.Context, path string) {
 	fn := observer.Load()
-	if fn == nil {
+	semFn := semcov.ScreenObserver()
+	if fn == nil && semFn == nil {
 		return
 	}
 	screen, _, ok := ds.App.Router.Resolve(path)
 	if !ok {
 		return
 	}
+	if fn != nil {
+		callScreenObserver(ctx, *fn, screen.Path)
+	}
+	if semFn != nil {
+		callScreenObserver(ctx, semFn, screen.Path)
+	}
+}
+
+func callScreenObserver(ctx context.Context, fn func(string), pattern string) {
 	defer textsafe.LogPanic(ctx, "uihost: observer panicked; ignored")
-	(*fn)(screen.Path)
+	fn(pattern)
 }

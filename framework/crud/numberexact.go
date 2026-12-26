@@ -17,7 +17,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// relationIntText is a reference to an integer key in canonical decimal, or false.
 func relationIntText(v any) (string, bool) {
 	switch x := v.(type) {
 	case string:
@@ -37,8 +36,6 @@ func relationIntText(v any) (string, bool) {
 	return "", false
 }
 
-// exactFloatInt64 converts an integral float64 strictly inside ±2^53; at or
-// past it the float may be another literal's rounding, so it reports false.
 func exactFloatInt64(f float64) (int64, bool) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, false
@@ -53,8 +50,6 @@ func exactFloatInt64(f float64) (int64, bool) {
 	return int64(f), true
 }
 
-// normalizeJSONNumbers turns each json.Number into int64 or float64 in place,
-// keeping the json.Number when neither holds it exactly.
 func normalizeJSONNumbers(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -84,8 +79,6 @@ func normalizeJSONNumbers(v any) any {
 	}
 }
 
-// The parsed float already fixes the sign and magnitude. Check the digits
-// its shortest decimal representation would send back to a JSON client.
 func roundTripsJSONNumber(literal string, f float64) bool {
 	if f == math.Trunc(f) {
 		return integerText(literal)
@@ -99,8 +92,6 @@ func roundTripsJSONNumber(literal string, f float64) bool {
 	return digits(literal) == digits(strconv.FormatFloat(f, 'g', -1, 64))
 }
 
-// integerText reports whether a JSON number literal names an integer, from
-// its digits, in time linear in its length.
 func integerText(s string) bool {
 	mant, exp := s, ""
 	if i := strings.IndexAny(s, "eE"); i >= 0 {
@@ -127,8 +118,6 @@ func roundsInteger(f float64) bool {
 	return f == math.Trunc(f) && math.Abs(f) >= 1<<53
 }
 
-// decodeStrictUseNumber decodes a JSON object body with UseNumber, refusing
-// ambiguous keys at any depth and trailing data.
 func decodeStrictUseNumber(data []byte) (map[string]any, error) {
 	if err := handler.CheckObjectKeys(data, handler.FoldJSONKey); err != nil {
 		return nil, err
@@ -156,7 +145,6 @@ func normalizeItemNumbers(items []map[string]any) {
 	}
 }
 
-// zonelessTimestamp reads a datetime-local value as UTC, in RFC 3339.
 func zonelessTimestamp(s string) (string, bool) {
 	for _, layout := range []string{"2006-01-02T15:04", "2006-01-02T15:04:05"} {
 		if t, err := time.Parse(layout, s); err == nil {
@@ -166,7 +154,6 @@ func zonelessTimestamp(s string) (string, bool) {
 	return "", false
 }
 
-// floatTextRe refuses hex floats, underscores and Inf/NaN.
 var floatTextRe = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
 
 func floatText(s string) (float64, bool) {
@@ -207,24 +194,16 @@ func boolSpelling(v any) (bool, bool) {
 	return false, false
 }
 
-// coerceNumberColumnValues converts a write body's values to their column's
-// bind type, after the Before hooks and before validation. An Int column
-// refuses a float or number it cannot hold exactly (reasonBeyondPrecision).
 func (ch *CrudHandler) coerceNumberColumnValues(body map[string]any) error {
 	return ch.coerceColumnValues(body, false)
 }
 
-// coerceBeforeHooks drops blank form values and converts what it can before
-// the Before hooks, refusing nothing.
 func (ch *CrudHandler) coerceBeforeHooks(s schema.Schema, body map[string]any, update bool) (cleared []string) {
 	cleared = dropEmptyFormValues(s, body, update)
 	_ = ch.coerceColumnValues(body, true)
 	return cleared
 }
 
-// coerced is what a column makes of a raw value: value when converted, the
-// reason when refused, and neither when the value stays as it came, for
-// validation to judge.
 type coerced struct {
 	value     any
 	converted bool
@@ -233,8 +212,6 @@ type coerced struct {
 
 func convertedTo(v any) coerced { return coerced{value: v, converted: true} }
 
-// coerceColumnValues writes body only where a value converts, so one body
-// that needs no conversion can serve several writes at once.
 func (ch *CrudHandler) coerceColumnValues(body map[string]any, lenient bool) error {
 	for _, f := range ch.snapshotFields() {
 		raw, ok := body[f.Name]
@@ -276,8 +253,6 @@ func (ch *CrudHandler) columnValue(f schema.Field, raw any) coerced {
 	}
 }
 
-// timestampValue is a Go time or a form's zoneless text as the zoned text
-// validation reads.
 func timestampValue(raw any) coerced {
 	switch v := raw.(type) {
 	case string:
@@ -358,8 +333,6 @@ func intColumnValue(raw any) coerced {
 	return coerced{}
 }
 
-// wholeFloat is fl as an int64 when it holds one exactly; validation
-// judges a fraction.
 func wholeFloat(fl float64) coerced {
 	if i, ok := exactFloatInt64(fl); ok {
 		return convertedTo(i)

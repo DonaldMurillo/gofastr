@@ -1116,10 +1116,11 @@ func refuseUnwiredTrimmer(store Store, maxTerminal, maxPush int) error {
 	}
 	t := reflect.TypeOf(store)
 	var found []string
-	for _, name := range []string{"TrimTerminalTasks", "TrimPushConfigs"} {
-		if _, ok := t.MethodByName(name); ok {
-			found = append(found, name)
-		}
+	if _, ok := t.MethodByName("TrimTerminalTasks"); ok {
+		found = append(found, "TrimTerminalTasks")
+	}
+	if _, ok := t.MethodByName("TrimPushConfigs"); ok {
+		found = append(found, "TrimPushConfigs")
 	}
 	if len(found) == 0 {
 		return nil

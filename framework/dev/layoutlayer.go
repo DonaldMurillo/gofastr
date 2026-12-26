@@ -6,14 +6,29 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
 // LayoutLayerScriptURL serves the dev layout layer, a script that outlines
 // the page's layouts, slots, islands and widgets (Alt+Shift+L toggles it).
 const LayoutLayerScriptURL = "/__devlayout.js"
 
-//go:embed layoutlayer.js
-var layoutLayerJS []byte
+//go:generate go run ../../internal/gzembed/cmd/packembed -out layoutlayer.js.gz layoutlayer.js
+
+//go:embed layoutlayer.js.gz
+var layoutLayerJSGZ []byte
+
+var (
+	layoutLayerJSOnce sync.Once
+	layoutLayerJSVal  []byte
+)
+
+func layoutLayerJS() []byte {
+	layoutLayerJSOnce.Do(func() {
+		layoutLayerJSVal = gzembed.Bytes(layoutLayerJSGZ)
+	})
+	return layoutLayerJSVal
+}
 
 // LayoutLayerEnabled reports whether the layout layer should auto-wire: the
 // livereload gate with GOFASTR_DEV_LAYOUT as its opt-out.
@@ -45,10 +60,11 @@ func RegisterLayoutLayer(r *router.Router) {
 			return
 		}
 	}
+	script := layoutLayerJS()
 	r.Get(LayoutLayerScriptURL, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(layoutLayerJS)
+		_, _ = w.Write(script)
 	}))
 	addDevScript(r, LayoutLayerScriptURL)
 }

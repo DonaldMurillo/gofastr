@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -13,18 +12,47 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 )
 
+// reservedEmbeddedModuleNames mirrors the .js files in src/ so package init
+// reserves every embedded module name without referencing modulesFS (letting
+// non-UI binaries dead-code-eliminate the embedded JS bundle). Guarded against
+// drift by TestReservedEmbeddedModuleNamesMatchesSrcFS.
+var reservedEmbeddedModuleNames = []string{
+	"action",
+	"actionloader",
+	"activelink",
+	"animate",
+	"compute",
+	"computed",
+	"confirm",
+	"desktop",
+	"dragdismiss",
+	"dropdown",
+	"envelope",
+	"formerrors",
+	"intercept",
+	"loading",
+	"navguard",
+	"overlay",
+	"parts",
+	"poll",
+	"popover",
+	"preload",
+	"reveal",
+	"rpc",
+	"rtc",
+	"sse",
+	"sse-tabs",
+	"textarea",
+	"transition",
+	"widgetfocus",
+	"widgethelpers",
+	"widgetlinks",
+	"widgets",
+	"ws",
+}
+
 func init() {
-	entries, err := fs.ReadDir(modulesFS, "src")
-	if err != nil {
-		return
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if n := e.Name(); strings.HasSuffix(n, ".js") {
-			names = append(names, strings.TrimSuffix(n, ".js"))
-		}
-	}
-	registry.ReserveBehaviorNames(names...)
+	registry.ReserveBehaviorNames(reservedEmbeddedModuleNames...)
 }
 
 var behaviorCache sync.Map

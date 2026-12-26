@@ -521,8 +521,8 @@ func tableBodyCell(b Box, col Column, content render.HTML, hasContent bool) rend
 		content)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_table_1() {
+	registerBuiltin(Spec{
 		Name: "Table",
 		Anatomy: []Part{PartRoot, PartScroll, PartTable, PartCaption, PartHead, PartRow, PartHeader,
 			PartSort, PartBody, PartCell, PartEmpty, PartStatus, PartTableSelect, PartControl},
