@@ -24,55 +24,32 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-// jobsEnv is the full bulk-jobs wiring over the memory queue: a
-// permission-gated posts entity, a policy whose "editor" role holds the
-// posts permissions, and a mutable user table both the request
-// middleware and the runner's principal read roles from.
 type jobsEnv struct {
 	*env
 	q      *queue.MemoryQueue
 	policy *access.RolePolicy
-
-	mu    sync.Mutex
-	roles map[string][]string
+	mu     sync.Mutex
+	roles  map[string][]string
 }
 
-// buildJobsEnv builds the app the documented way, up to but excluding
-// the admin's Init: NewBulkJobs → EntityUI(Extensions{Jobs}) →
-// Config{UI, BulkJobs}. posts are seeded with n rows, the bulk tables
-// exist, so a test can seed jobs Init will resume. It builds its own
-// app because the shared harness calls app.EntityUI without Extensions,
-// and EntityUI runs once per app.
 func buildJobsEnv(t *testing.T, posts int) *jobsEnv {
 	t.Helper()
 	return buildJobsEnvWith(t, posts, lockedPosts())
 }
 
-// buildJobsEnvWith is buildJobsEnv over the given posts declaration.
 func buildJobsEnvWith(t *testing.T, posts int, postsCfg entity.EntityConfig) *jobsEnv {
 	t.Helper()
 	policy := access.NewRolePolicy()
-	if err := policy.Grant("editor", "posts:read", "posts:write"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, policy.Grant("editor", "posts:read", "posts:write"))
 	j := &jobsEnv{q: queue.NewMemoryQueue(1), policy: policy, roles: map[string][]string{}}
 	jobs, err := NewBulkJobs(j.q, j.principal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	db := newDB(t)
-	if err := framework.EnsureAuditTable(db, ""); err != nil {
-		t.Fatalf("audit table: %v", err)
-	}
-	app := framework.NewUIHostApp(uihost.New(appui.NewApp("admin-test")),
-		framework.WithDB(db), framework.WithoutDefaultMiddleware())
+	mustNoErr(t, framework.EnsureAuditTable(db, ""))
+	app := framework.NewUIHostApp(uihost.New(appui.NewApp("admin-test")), framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	app.Entity("posts", postsCfg)
-	// notes is the app's own: the admin does not expose it, but its
-	// public bulk route queues on the same runner.
 	app.Entity("notes", notesConfig())
-	if err := framework.AutoMigrate(db, app.Registry); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	mustNoErr(t, framework.AutoMigrate(db, app.Registry))
 	app.WithAuditLog(framework.AuditConfig{})
 	ui := app.EntityUI(entityui.Extensions{Jobs: jobs})
 	b := New(Config{Entities: []string{"posts"}, UI: ui, BulkJobs: jobs})
@@ -84,15 +61,8 @@ func buildJobsEnvWith(t *testing.T, posts int, postsCfg entity.EntityConfig) *jo
 	return j
 }
 
-// init runs the admin's Init; separate so a test can seed state first.
-func (j *jobsEnv) init(t *testing.T) {
-	t.Helper()
-	if err := j.env.b.Init(j.env.app); err != nil {
-		t.Fatalf("admin init: %v", err)
-	}
-}
+func (j *jobsEnv) init(t *testing.T) { t.Helper(); mustNoErr(t, j.env.b.Init(j.env.app)) }
 
-// newJobsEnv is buildJobsEnv plus Init.
 func newJobsEnv(t *testing.T, posts int) *jobsEnv {
 	t.Helper()
 	j := buildJobsEnv(t, posts)
@@ -105,17 +75,13 @@ func (j *jobsEnv) principal(ctx context.Context, userID, tenantID string) (conte
 	if !ok {
 		return nil, fmt.Errorf("no user %q", userID)
 	}
-	c := handler.SetUser(ctx, roleUser{id: userID, roles: roles})
-	c = access.WithPolicy(c, j.policy)
-	c = access.WithRoles(c, roles)
+	c := access.WithRoles(access.WithPolicy(handler.SetUser(ctx, roleUser{id: userID, roles: roles}), j.policy), roles)
 	if tenantID != "" {
 		c = tenant.SetTenantID(c, tenantID)
 	}
 	return c, nil
 }
 
-// asUser serves with user id's current roles, the app's middleware
-// shape: user + policy + roles.
 func (j *jobsEnv) asUser(id string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		roles, _ := j.principalRolesOK(id)
@@ -123,27 +89,22 @@ func (j *jobsEnv) asUser(id string) http.Handler {
 		if roles != nil {
 			ctx = handler.SetUser(ctx, roleUser{id: id, roles: roles})
 		}
-		ctx = access.WithPolicy(ctx, j.policy)
-		ctx = access.WithRoles(ctx, roles)
-		j.h.ServeHTTP(w, r.WithContext(ctx))
+		j.h.ServeHTTP(w, r.WithContext(access.WithRoles(access.WithPolicy(ctx, j.policy), roles)))
 	})
 }
 
-// setRoles points a user id at fresh roles.
 func (j *jobsEnv) setRoles(id string, roles ...string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.roles[id] = roles
 }
 
-// forgetUser removes a user id, the shape of a deleted account.
 func (j *jobsEnv) forgetUser(id string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	delete(j.roles, id)
 }
 
-// principalRolesOK reads a user's current roles under the lock.
 func (j *jobsEnv) principalRolesOK(id string) ([]string, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -151,8 +112,6 @@ func (j *jobsEnv) principalRolesOK(id string) ([]string, bool) {
 	return roles, ok
 }
 
-// confirmBulk posts a delete of the first n posts through the admin's
-// bulk route and returns the answer's status and decoded body.
 func (j *jobsEnv) confirmBulk(t *testing.T, id string, n int) (int, map[string]any) {
 	t.Helper()
 	ids := make([]string, n)
@@ -168,65 +127,55 @@ func (j *jobsEnv) confirmBulk(t *testing.T, id string, n int) (int, map[string]a
 	return rr.Code, out
 }
 
+func (j *jobsEnv) mustConfirmBulk(t *testing.T, id string, n int) string {
+	t.Helper()
+	code, out := j.confirmBulk(t, id, n)
+	jobID, _ := out["job"].(string)
+	if code != http.StatusAccepted || jobID == "" {
+		t.Fatalf("confirm = %d %v, want 202 with job", code, out)
+	}
+	return jobID
+}
+
 func (j *jobsEnv) countPosts(t *testing.T) int {
 	t.Helper()
 	var n int
-	if err := j.db.QueryRow(`SELECT COUNT(*) FROM posts`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, j.db.QueryRow(`SELECT COUNT(*) FROM posts`).Scan(&n))
 	return n
 }
 
-// bulkJobStatus reads the snapshot store's row for a job id.
 func (j *jobsEnv) bulkJobStatus(t *testing.T, id string) string {
 	t.Helper()
 	var status string
-	if err := j.db.QueryRow(`SELECT status FROM gofastr_bulk_jobs WHERE id = ?`, id).Scan(&status); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, j.db.QueryRow(`SELECT status FROM gofastr_bulk_jobs WHERE id = ?`, id).Scan(&status))
 	return status
 }
 
-// waitFor polls cond until it holds or the deadline passes.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// A selection over InRequestCap confirmed through the bulk route is
-// queued, never run inline; draining the queue runs it to done and the
-// writes land through the app's own CRUD handler (audit rows and all).
 func TestBulkOverCapQueuedThenRunByDrain(t *testing.T) {
 	j := newJobsEnv(t, 120)
 	j.setRoles("u1", "admin", "editor")
-
 	code, out := j.confirmBulk(t, "u1", 120)
-	if code != http.StatusAccepted {
-		t.Fatalf("confirm = %d %v, want 202", code, out)
-	}
 	jobID, _ := out["job"].(string)
-	if jobID == "" || out["count"] != float64(120) {
-		t.Fatalf("confirm answered %v, want a job over 120 rows", out)
+	if code != http.StatusAccepted || jobID == "" || out["count"] != float64(120) {
+		t.Fatalf("confirm = %d %v", code, out)
 	}
-	// Not run inline: every row is still there, the job is queued.
-	if n := j.countPosts(t); n != 120 {
-		t.Fatalf("SECURITY: the request itself deleted %d of 120 rows; the run must be outside the request", 120-n)
+	if j.countPosts(t) != 120 || j.bulkJobStatus(t, jobID) != entityui.BulkQueued {
+		t.Fatal("job ran inline or was not queued")
 	}
-	if s := j.bulkJobStatus(t, jobID); s != entityui.BulkQueued {
-		t.Fatalf("job status = %q, want queued before the drain", s)
-	}
-
 	j.q.Start()
-	waitFor(t, "the drained job to finish", func() bool { return j.bulkJobStatus(t, jobID) == entityui.BulkDone })
-	if n := j.countPosts(t); n != 0 {
-		t.Fatalf("the drained run left %d rows", n)
+	waitFor(t, "drain finish", func() bool { return j.bulkJobStatus(t, jobID) == entityui.BulkDone })
+	if j.countPosts(t) != 0 {
+		t.Fatalf("drained run left %d rows", j.countPosts(t))
 	}
 	deletes := 0
 	for _, op := range j.auditOps("posts") {
@@ -235,13 +184,10 @@ func TestBulkOverCapQueuedThenRunByDrain(t *testing.T) {
 		}
 	}
 	if deletes != 120 {
-		t.Fatalf("audit wrote %d delete rows, want one per record", deletes)
+		t.Fatalf("audit wrote %d deletes, want 120", deletes)
 	}
 }
 
-// A named entity with CRUD off is written only through the admin's own
-// routes. A queued run over it runs through the same UI the bulk route
-// served, so it finishes instead of stopping on "no write routes".
 func TestBulkQueuedRunsOnCRUDOffEntity(t *testing.T) {
 	cfg := lockedPosts()
 	no := false
@@ -249,25 +195,14 @@ func TestBulkQueuedRunsOnCRUDOffEntity(t *testing.T) {
 	j := buildJobsEnvWith(t, 120, cfg)
 	j.init(t)
 	j.setRoles("u1", "admin", "editor")
-
-	code, out := j.confirmBulk(t, "u1", 120)
-	if code != http.StatusAccepted {
-		t.Fatalf("confirm = %d %v, want 202", code, out)
-	}
-	jobID, _ := out["job"].(string)
+	jobID := j.mustConfirmBulk(t, "u1", 120)
 	j.q.Start()
-	waitFor(t, "the drained job to settle", func() bool { return j.bulkJobStatus(t, jobID) != entityui.BulkQueued })
-	if s := j.bulkJobStatus(t, jobID); s != entityui.BulkDone {
-		t.Fatalf("job status = %q, want done: the runner refused a run the bulk route accepted", s)
-	}
-	if n := j.countPosts(t); n != 0 {
-		t.Fatalf("the drained run left %d rows", n)
+	waitFor(t, "drain settle", func() bool { return j.bulkJobStatus(t, jobID) != entityui.BulkQueued })
+	if j.bulkJobStatus(t, jobID) != entityui.BulkDone || j.countPosts(t) != 0 {
+		t.Fatalf("status=%q posts=%d", j.bulkJobStatus(t, jobID), j.countPosts(t))
 	}
 }
 
-// The app's own bulk route queues on the runner the admin binds: a run
-// over an entity the admin does not expose still finishes under the
-// app's REST routes.
 func TestBulkQueuedRunsOnAppOnlyEntity(t *testing.T) {
 	j := newJobsEnv(t, 0)
 	j.setRoles("u1", "editor")
@@ -283,177 +218,117 @@ func TestBulkQueuedRunsOnAppOnlyEntity(t *testing.T) {
 	out := map[string]any{}
 	_ = json.Unmarshal(rr.Body.Bytes(), &out)
 	if rr.Code != http.StatusAccepted {
-		t.Fatalf("confirm = %d %v, want 202", rr.Code, out)
+		t.Fatalf("confirm = %d %v", rr.Code, out)
 	}
 	jobID, _ := out["job"].(string)
 	j.q.Start()
-	waitFor(t, "the drained job to settle", func() bool { return j.bulkJobStatus(t, jobID) != entityui.BulkQueued })
-	if s := j.bulkJobStatus(t, jobID); s != entityui.BulkDone {
-		t.Fatalf("job status = %q, want done", s)
-	}
+	waitFor(t, "drain settle", func() bool { return j.bulkJobStatus(t, jobID) != entityui.BulkQueued })
 	var n int
-	if err := j.db.QueryRow(`SELECT COUNT(*) FROM notes`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Fatalf("the drained run left %d notes", n)
+	mustNoErr(t, j.db.QueryRow(`SELECT COUNT(*) FROM notes`).Scan(&n))
+	if j.bulkJobStatus(t, jobID) != entityui.BulkDone || n != 0 {
+		t.Fatalf("status=%q notes=%d", j.bulkJobStatus(t, jobID), n)
 	}
 }
 
-// Enqueue before Bind answers an error and enqueues nothing;
-// NewBulkJobs refuses a missing queue or principal.
 func TestBulkJobsUnboundRefusals(t *testing.T) {
 	if _, err := NewBulkJobs(nil, func(context.Context, string, string) (context.Context, error) { return nil, nil }); err == nil {
-		t.Error("NewBulkJobs accepted a nil queue")
+		t.Error("accepted nil queue")
 	}
 	q := queue.NewMemoryQueue(1)
 	t.Cleanup(func() { _ = q.Close() })
 	if _, err := NewBulkJobs(q, nil); err == nil {
-		t.Error("NewBulkJobs accepted a nil principal")
+		t.Error("accepted nil principal")
 	}
-	jobs, err := NewBulkJobs(q, func(context.Context, string, string) (context.Context, error) {
-		return context.Background(), nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	jobs, err := NewBulkJobs(q, func(context.Context, string, string) (context.Context, error) { return context.Background(), nil })
+	mustNoErr(t, err)
 	if err := jobs.Enqueue(context.Background(), entityui.BulkJob{ID: "j1", Entity: "posts"}); !errors.Is(err, errBulkJobsUnbound) {
-		t.Fatalf("Enqueue before Bind = %v, want the unbound error", err)
+		t.Fatalf("Enqueue before Bind = %v", err)
 	}
-	// The queue never saw it.
 	if stats, _ := q.Stats(context.Background()); len(stats) != 0 {
-		t.Errorf("an unbound Enqueue left %d statuses behind", len(stats))
+		t.Errorf("unbound Enqueue left stats: %v", stats)
 	}
 }
 
-// The queue payload decodes strictly: an unknown field, an absent id or
-// a non-object is an error, never a zero-value run.
 func TestBulkJobPayloadDecodesStrictly(t *testing.T) {
 	j := newJobsEnv(t, 1)
-	for _, c := range []struct {
-		payload string
-		reason  string
-	}{
+	for _, c := range []struct{ payload, reason string }{
 		{`{"id":"j1","ids":["p000"]}`, handler.ReasonJSONUnknownField.Key()},
 		{`["j1"]`, handler.ReasonInvalidJSON.Key()},
 	} {
 		err := j.env.b.cfg.BulkJobs.run(context.Background(), queue.Job{Type: bulkJobType, Payload: []byte(c.payload)})
 		if decodeErr, ok := errors.AsType[*handler.Error](err); !ok || decodeErr.Reason.Key() != c.reason {
-			t.Errorf("payload %s: error = %v, want decoder reason %s", c.payload, err, c.reason)
+			t.Errorf("payload %s: err=%v want %s", c.payload, err, c.reason)
 		}
 	}
-	err := j.env.b.cfg.BulkJobs.run(context.Background(), queue.Job{Type: bulkJobType, Payload: []byte(`{}`)})
-	if err == nil || err.Error() != "admin: bulk job payload carries no id" {
-		t.Errorf("payload {}: error = %v, want missing ID", err)
+	if err := j.env.b.cfg.BulkJobs.run(context.Background(), queue.Job{Type: bulkJobType, Payload: []byte(`{}`)}); err == nil || err.Error() != "admin: bulk job payload carries no id" {
+		t.Errorf("payload {}: err=%v", err)
 	}
 }
 
-// AuthPrincipal loads the user fresh: current roles, a deleted user an
-// error, the tenant stamped, a manager without a user store an error.
 func TestAuthPrincipalBuildsCurrentContext(t *testing.T) {
-	store := &stubUserStore{users: map[string]*auth.BasicUser{
-		"u1": {ID: "u1", Email: "u1@example.com", Roles: []string{"admin"}},
-	}}
-	am := auth.New(auth.AuthConfig{JWTSecret: "test-secret", UserStore: store})
-	p := AuthPrincipal(am, AnyTenant)
-
+	store := &stubUserStore{users: map[string]*auth.BasicUser{"u1": {ID: "u1", Email: "u1@example.com", Roles: []string{"admin"}}}}
+	p := AuthPrincipal(auth.New(auth.AuthConfig{JWTSecret: "test-secret", UserStore: store}), AnyTenant)
 	store.setRoles("u1", "editor")
 	ctx, err := p(context.Background(), "u1", "t9")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u, ok := handler.GetUser(ctx)
-	if !ok {
-		t.Fatal("no user on the rebuilt context")
+	if !ok || u.(interface{ GetID() string }).GetID() != "u1" || len(access.GetRoles(ctx)) != 1 || access.GetRoles(ctx)[0] != "editor" || tenant.GetTenantID(ctx) != "t9" {
+		t.Fatalf("rebuilt ctx mismatch")
 	}
-	if id := u.(interface{ GetID() string }).GetID(); id != "u1" {
-		t.Fatalf("ctx user = %s", id)
-	}
-	if roles := access.GetRoles(ctx); len(roles) != 1 || roles[0] != "editor" {
-		t.Fatalf("ctx roles = %v, want the CURRENT roles [editor]", roles)
-	}
-	if tenant.GetTenantID(ctx) != "t9" {
-		t.Fatalf("ctx tenant = %q", tenant.GetTenantID(ctx))
-	}
-
 	store.remove("u1")
 	if _, err := p(context.Background(), "u1", ""); err == nil {
-		t.Fatal("a deleted user rebuilt a context; the run must stop")
+		t.Fatal("deleted user rebuilt ctx")
 	}
 	if _, err := AuthPrincipal(nil, AnyTenant)(context.Background(), "u1", ""); err == nil {
-		t.Fatal("a nil manager rebuilt a context")
+		t.Fatal("nil manager rebuilt ctx")
 	}
 }
 
-// A tenant run checks the creator still belongs to the tenant before
-// every chunk: a removed member, a lookup error and a principal with no
-// membership check all stop it. Roles were re-read per chunk while the
-// tenant was stamped as given, so a bulk job kept writing tenant A's
-// rows after its creator left A.
 func TestAuthPrincipalChecksTenantMember(t *testing.T) {
-	store := &stubUserStore{users: map[string]*auth.BasicUser{
-		"u1": {ID: "u1", Email: "u1@example.com", Roles: []string{"admin"}},
-	}}
+	store := &stubUserStore{users: map[string]*auth.BasicUser{"u1": {ID: "u1", Email: "u1@example.com", Roles: []string{"admin"}}}}
 	am := auth.New(auth.AuthConfig{JWTSecret: "test-secret", UserStore: store})
 	var members sync.Map
 	members.Store("u1/t9", true)
 	p := AuthPrincipal(am, func(_ context.Context, userID, tenantID string) (bool, error) {
 		if tenantID == "broken" {
-			// true beside the error: the error alone must stop the run.
 			return true, errors.New("membership store down")
 		}
 		_, ok := members.Load(userID + "/" + tenantID)
 		return ok, nil
 	})
-
 	ctx, err := p(context.Background(), "u1", "t9")
-	if err != nil {
-		t.Fatalf("a member was refused: %v", err)
-	}
+	mustNoErr(t, err)
 	if tenant.GetTenantID(ctx) != "t9" {
-		t.Fatalf("ctx tenant = %q", tenant.GetTenantID(ctx))
+		t.Fatalf("tenant = %q", tenant.GetTenantID(ctx))
 	}
 	members.Delete("u1/t9")
-	if _, err := p(context.Background(), "u1", "t9"); err == nil {
-		t.Fatal("SECURITY: [tenant] a creator removed from the tenant kept running its bulk job")
+	for _, tid := range []string{"t9", "broken"} {
+		if _, err := p(context.Background(), "u1", tid); err == nil {
+			t.Fatalf("SECURITY: admitted %s", tid)
+		}
 	}
-	if _, err := p(context.Background(), "u1", "broken"); err == nil {
-		t.Fatal("a failed membership lookup admitted the run")
-	}
-	if _, err := p(context.Background(), "u1", ""); err != nil {
-		t.Fatalf("a run with no tenant asked for membership: %v", err)
-	}
+	_, err = p(context.Background(), "u1", "")
+	mustNoErr(t, err)
 	if _, err := AuthPrincipal(am, nil)(context.Background(), "u1", "t9"); err == nil {
-		t.Fatal("SECURITY: [tenant] a principal with no membership check stamped tenant t9")
+		t.Fatal("SECURITY: nil membership check stamped tenant")
 	}
-	if _, err := AuthPrincipal(am, nil)(context.Background(), "u1", ""); err != nil {
-		t.Fatalf("a run with no tenant needs no membership check: %v", err)
-	}
+	_, err = AuthPrincipal(am, nil)(context.Background(), "u1", "")
+	mustNoErr(t, err)
 }
 
-// A job a crash left between its snapshot and its Enqueue is handed
-// over by the admin's Init (Bind, then ResumeBulkJobs) and runs when
-// the queue drains.
 func TestBulkInitResumesOrphanJob(t *testing.T) {
 	j := buildJobsEnv(t, 2)
 	j.setRoles("u1", "admin", "editor")
-	// An orphan: written to the snapshot store minutes ago, never
-	// marked enqueued, its two ids unsettled.
-	old := time.Now().UTC().Add(-2 * time.Minute)
-	j.db.Exec(`INSERT INTO gofastr_bulk_jobs (id, entity, action, count, creator, tenant, filter_hash, run_key, status, enqueued, created_at)
-		VALUES ('orphan1', 'posts', 'delete', 2, 'u1', '', 'h', 'k', 'queued', 0, ?)`, old)
-	j.db.Exec(`INSERT INTO gofastr_bulk_items (job_id, record_id, seq) VALUES ('orphan1', 'p000', 0), ('orphan1', 'p001', 1)`)
-
+	_, _ = j.db.Exec(`INSERT INTO gofastr_bulk_jobs (id, entity, action, count, creator, tenant, filter_hash, run_key, status, enqueued, created_at) VALUES ('orphan1', 'posts', 'delete', 2, 'u1', '', 'h', 'k', 'queued', 0, ?)`, time.Now().UTC().Add(-2*time.Minute))
+	_, _ = j.db.Exec(`INSERT INTO gofastr_bulk_items (job_id, record_id, seq) VALUES ('orphan1', 'p000', 0), ('orphan1', 'p001', 1)`)
 	j.init(t)
 	j.q.Start()
-	waitFor(t, "the resumed orphan to finish", func() bool { return j.bulkJobStatus(t, "orphan1") == entityui.BulkDone })
-	if n := j.countPosts(t); n != 0 {
-		t.Fatalf("the resumed run left %d rows", n)
+	waitFor(t, "orphan finish", func() bool { return j.bulkJobStatus(t, "orphan1") == entityui.BulkDone })
+	if j.countPosts(t) != 0 {
+		t.Fatalf("resumed run left %d rows", j.countPosts(t))
 	}
 }
 
-// stubUserStore is the UserStore slice AuthPrincipal reads, with roles
-// mutable between calls.
 type stubUserStore struct {
 	mu    sync.Mutex
 	users map[string]*auth.BasicUser
@@ -491,7 +366,7 @@ func (s *stubUserStore) FindByID(_ context.Context, id string) (auth.User, error
 	return nil, auth.ErrUserNotFound
 }
 
-func (s *stubUserStore) CreateUser(_ context.Context, email, _ string, _ []string) (auth.User, error) {
+func (s *stubUserStore) CreateUser(_ context.Context, _, _ string, _ []string) (auth.User, error) {
 	return nil, auth.ErrEmailTaken
 }
 
@@ -503,17 +378,14 @@ func TestBulkInitLeavesAYoungUnenqueuedJob(t *testing.T) {
 	j := buildJobsEnv(t, 2)
 	j.setRoles("u1", "admin", "editor")
 	for id, age := range map[string]time.Duration{"young": 10 * time.Second, "old": 2 * time.Minute} {
-		j.db.Exec(`INSERT INTO gofastr_bulk_jobs (id, entity, action, count, creator, tenant, filter_hash, run_key, status, enqueued, created_at)
-			VALUES (?, 'posts', 'delete', 2, 'u1', '', 'h', ?, 'queued', 0, ?)`, id, "k-"+id, time.Now().UTC().Add(-age))
+		_, _ = j.db.Exec(`INSERT INTO gofastr_bulk_jobs (id, entity, action, count, creator, tenant, filter_hash, run_key, status, enqueued, created_at) VALUES (?, 'posts', 'delete', 2, 'u1', '', 'h', ?, 'queued', 0, ?)`, id, "k-"+id, time.Now().UTC().Add(-age))
 	}
 	j.init(t)
 	for id, want := range map[string]int{"young": 0, "old": 1} {
 		var enqueued int
-		if err := j.db.QueryRow(`SELECT enqueued FROM gofastr_bulk_jobs WHERE id = ?`, id).Scan(&enqueued); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, j.db.QueryRow(`SELECT enqueued FROM gofastr_bulk_jobs WHERE id = ?`, id).Scan(&enqueued))
 		if enqueued != want {
-			t.Errorf("%s job enqueued = %d after Init, want %d", id, enqueued, want)
+			t.Errorf("%s enqueued=%d want %d", id, enqueued, want)
 		}
 	}
 }
@@ -521,16 +393,141 @@ func TestBulkInitLeavesAYoungUnenqueuedJob(t *testing.T) {
 func TestBulkJobPayloadWithAnUnknownFieldRunsNothing(t *testing.T) {
 	j := newJobsEnv(t, 120)
 	j.setRoles("u1", "admin", "editor")
-	code, out := j.confirmBulk(t, "u1", 120)
-	jobID, _ := out["job"].(string)
-	if code != http.StatusAccepted || jobID == "" {
-		t.Fatalf("confirm = %d %v, want 202 and a job", code, out)
+	jobID := j.mustConfirmBulk(t, "u1", 120)
+	if err := j.env.b.cfg.BulkJobs.run(context.Background(), queue.Job{Type: bulkJobType, Payload: []byte(`{"id":"` + jobID + `","ids":["p000"]}`)}); err == nil {
+		t.Error("accepted unknown field")
 	}
-	payload := []byte(`{"id":"` + jobID + `","ids":["p000"]}`)
-	if err := j.env.b.cfg.BulkJobs.run(context.Background(), queue.Job{Type: bulkJobType, Payload: payload}); err == nil {
-		t.Error("the handler accepted a payload with an unknown field")
+	if j.countPosts(t) != 120 {
+		t.Errorf("refused payload ran: %d remain", j.countPosts(t))
 	}
-	if n := j.countPosts(t); n != 120 {
-		t.Errorf("a refused payload still ran: %d rows remain of 120", n)
+}
+
+func TestBulkRunUsesCurrentRoles(t *testing.T) {
+	j := newJobsEnv(t, 120)
+	j.setRoles("u1", "admin")
+	jobID := j.mustConfirmBulk(t, "u1", 120)
+	j.setRoles("u1", "viewer")
+	j.q.Start()
+	waitFor(t, "stop", func() bool { return j.bulkJobStatus(t, jobID) == entityui.BulkStopped })
+	if j.countPosts(t) != 120 {
+		t.Fatalf("SECURITY: deleted rows under revoked role")
+	}
+	for _, op := range j.auditOps("posts") {
+		if op == "delete" {
+			t.Fatal("SECURITY: revoked-role run wrote delete audit")
+		}
+	}
+}
+
+func TestBulkRunStopsForGoneCreator(t *testing.T) {
+	j := newJobsEnv(t, 120)
+	j.setRoles("u1", "admin", "editor")
+	jobID := j.mustConfirmBulk(t, "u1", 120)
+	j.forgetUser("u1")
+	j.q.Start()
+	waitFor(t, "stop", func() bool { return j.bulkJobStatus(t, jobID) == entityui.BulkStopped })
+	if j.countPosts(t) != 120 {
+		t.Fatalf("SECURITY: deleted rows for gone creator")
+	}
+}
+
+func TestBulkRunAdminIsElevated(t *testing.T) {
+	j := newJobsEnv(t, 120)
+	j.setRoles("u1", "admin")
+	jobID := j.mustConfirmBulk(t, "u1", 120)
+	j.q.Start()
+	waitFor(t, "finish", func() bool { return j.bulkJobStatus(t, jobID) == entityui.BulkDone })
+	if j.countPosts(t) != 0 {
+		t.Fatalf("left %d rows", j.countPosts(t))
+	}
+}
+
+type bulkRetryCapture struct {
+	handlerQueue
+	jobs []queue.Job
+	err  error
+}
+
+func (c *bulkRetryCapture) Enqueue(_ context.Context, job queue.Job) error {
+	c.jobs = append(c.jobs, job)
+	return c.err
+}
+
+func TestBulkLeaseRetriesAreDelayed(t *testing.T) {
+	for _, mode := range []string{"busy", "lost", "enqueue-refused"} {
+		t.Run(mode, func(t *testing.T) { runBulkLeaseRetryCase(t, mode) })
+	}
+}
+
+func runBulkLeaseRetryCase(t *testing.T, mode string) {
+	j := newJobsEnv(t, 120)
+	j.setRoles("u1", "admin", "editor")
+	jobID := j.mustConfirmBulk(t, "u1", 120)
+	ctx := context.Background()
+	job, err := j.q.Dequeue(ctx, bulkJobType)
+	mustNoErr(t, err)
+	job.Attempts, job.ClaimToken = bulkJobMaxAttempts, job.ID+"-old"
+	capture := &bulkRetryCapture{handlerQueue: j.q}
+	runner := j.b.cfg.BulkJobs
+	runner.q = capture
+	refused := errors.New("queue unavailable")
+	if mode == "enqueue-refused" {
+		capture.err = refused
+	}
+	if mode == "lost" {
+		runner.principal = func(ctx context.Context, userID, tenantID string) (context.Context, error) {
+			if _, err := j.db.Exec(`UPDATE gofastr_bulk_jobs SET claim_token = ?, lease_until = ? WHERE id = ?`, job.ID+"-other", time.Now().UTC().Add(5*time.Minute), jobID); err != nil {
+				return nil, err
+			}
+			return j.principal(ctx, userID, tenantID)
+		}
+	} else {
+		_, err = j.db.Exec(`UPDATE gofastr_bulk_jobs SET claim_token = ?, lease_until = ? WHERE id = ?`, job.ID+"-dead", time.Now().UTC().Add(3*time.Minute), jobID)
+		mustNoErr(t, err)
+	}
+	started := time.Now()
+	err = runner.run(ctx, job)
+	if (capture.err != nil && !errors.Is(err, refused)) || (capture.err == nil && err != nil) {
+		t.Errorf("run err = %v", err)
+	}
+	if len(capture.jobs) != 1 {
+		t.Fatalf("followups=%d, want 1", len(capture.jobs))
+	}
+	next := capture.jobs[0]
+	if next.ScheduledAt.Before(started.Add(5*time.Minute)) || next.ID != "" || next.ClaimToken != "" || next.Attempts != 0 || next.MaxAttempts != bulkJobMaxAttempts || next.Type != job.Type || string(next.Payload) != string(job.Payload) || next.UserID != "u1" {
+		t.Errorf("retry mismatch: %+v", next)
+	}
+	if j.bulkJobStatus(t, jobID) != entityui.BulkQueued {
+		t.Errorf("status=%s, want queued", j.bulkJobStatus(t, jobID))
+	}
+}
+
+func TestBulkResumeExpiredEnqueuedJob(t *testing.T) {
+	j := buildJobsEnv(t, 2)
+	j.setRoles("u1", "admin", "editor")
+	old := time.Now().UTC().Add(-2 * time.Minute)
+	_, err := j.db.Exec(`INSERT INTO gofastr_bulk_jobs (id, entity, action, count, creator, tenant, filter_hash, run_key, status, enqueued, created_at, claim_token, lease_until) VALUES ('abandoned', 'posts', 'delete', 2, 'u1', '', 'h', 'k', 'queued', 1, ?, 'dead-worker', ?)`, old, old)
+	mustNoErr(t, err)
+	_, err = j.db.Exec(`INSERT INTO gofastr_bulk_items (job_id, record_id, seq, outcome) VALUES ('abandoned', 'p000', 0, 'done'), ('abandoned', 'p001', 1, NULL)`)
+	mustNoErr(t, err)
+	_, err = j.db.Exec(`DELETE FROM posts WHERE id = 'p000'`)
+	mustNoErr(t, err)
+	j.init(t)
+	job, err := j.q.Dequeue(context.Background(), bulkJobType)
+	mustNoErr(t, err)
+	mustNoErr(t, j.b.cfg.BulkJobs.run(context.Background(), job))
+	var done int
+	mustNoErr(t, j.db.QueryRow(`SELECT done FROM gofastr_bulk_jobs WHERE id = 'abandoned'`).Scan(&done))
+	if j.bulkJobStatus(t, "abandoned") != entityui.BulkDone || done != 2 || j.countPosts(t) != 0 {
+		t.Fatalf("resumed status=%s done=%d posts=%d", j.bulkJobStatus(t, "abandoned"), done, j.countPosts(t))
+	}
+	deletes := 0
+	for _, op := range j.auditOps("posts") {
+		if op == "delete" {
+			deletes++
+		}
+	}
+	if deletes != 1 {
+		t.Fatalf("resumed deletes=%d, want 1", deletes)
 	}
 }
