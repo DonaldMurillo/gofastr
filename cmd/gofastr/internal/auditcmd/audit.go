@@ -208,6 +208,23 @@ func formatAuditReport(findings []AuditFinding) string {
 	return b.String()
 }
 
+// JSONMode reports whether an `audit` invocation owns stdout as JSON.
+func JSONMode(args []string) bool {
+	if len(args) == 0 || !cli.HasFlagBeforeTerminator(args, "--json") {
+		return false
+	}
+	switch args[0] {
+	case "ui":
+		return true
+	case "code":
+		return len(args) < 2 || args[1] != "hook"
+	case "taste":
+		return len(args) >= 2 && (args[1] == "profile" || args[1] == "train")
+	default:
+		return false
+	}
+}
+
 // RunAudit implements `gofastr audit deps`, `gofastr audit a11y`, `gofastr audit ui`, and `gofastr audit model`.
 func RunAudit(args []string) {
 	if wantsAuditHelp(args) {

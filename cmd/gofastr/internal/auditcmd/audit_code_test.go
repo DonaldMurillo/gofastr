@@ -139,3 +139,54 @@ func h(w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("expected empty output for test/non-Go apply_patch, got: %q", out.String())
 	}
 }
+
+func TestRunAuditCodeHookSymlinkAndPayloadCwd(t *testing.T) {
+	realDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(realDir, "go.mod"), []byte("module example.com/hookmod\n\ngo 1.26\n"), 0o644)
+	handlersDir := filepath.Join(realDir, "handlers")
+	subDir := filepath.Join(realDir, "sub", "nested")
+	if err := os.MkdirAll(handlersDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sseFile := filepath.Join(handlersDir, "sse.go")
+	_ = os.WriteFile(sseFile, []byte(`package handlers
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+
+	// 1. Symlinked root vs real edited file path (and symlinked file path vs real root).
+	linkDir := filepath.Join(t.TempDir(), "link-app")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	var out bytes.Buffer
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_input":{"file_path":"`+filepath.ToSlash(sseFile)+`"}}`), &out, linkDir)
+	if !strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected GOFASTR2012 across symlinked root, got:\n%s", out.String())
+	}
+
+	out.Reset()
+	linkFile := filepath.Join(linkDir, "handlers", "sse.go")
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_input":{"file_path":"`+filepath.ToSlash(linkFile)+`"}}`), &out, realDir)
+	if !strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected GOFASTR2012 for symlinked file path, got:\n%s", out.String())
+	}
+
+	// 2. Payload cwd inside a subdirectory walks up to go.mod and resolves sibling edits.
+	out.Reset()
+	unrelatedCwd := t.TempDir()
+	payload := `{"hook_event_name":"PostToolUse","cwd":"` + filepath.ToSlash(subDir) + `","tool_input":{"file_path":"../../handlers/sse.go"}}`
+	runAuditCodeHook(strings.NewReader(payload), &out, unrelatedCwd)
+	if !strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected GOFASTR2012 when payload cwd is a subdirectory of go.mod root, got:\n%s", out.String())
+	}
+}

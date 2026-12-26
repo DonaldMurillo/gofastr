@@ -21,6 +21,8 @@ type RunConfig struct {
 	Strict          bool
 	DisableS1       bool
 	RulesFile       string
+	BaselinePath    string
+	Analyzers       []string
 	ContractsConfig *contracts.Config
 	AuditConfig     *CodeAuditConfig
 	Promote         []string
@@ -37,18 +39,9 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		return nil, err
 	}
 
-	var cCfg *contracts.Config
-	if cfg.ContractsConfig != nil {
-		cloned := *cfg.ContractsConfig
-		cCfg = &cloned
-	} else {
-		cCfg, err = contracts.LoadConfig(absRoot, "")
-		if err != nil {
-			return nil, err
-		}
-	}
-	if cfg.Strict && cCfg.FailOn > contracts.SeverityWarn {
-		cCfg.FailOn = contracts.SeverityWarn
+	cCfg, err := loadRunContractsConfig(absRoot, cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	auditCfg, err := loadRunAuditConfig(absRoot, cfg)
@@ -65,8 +58,11 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		return nil, err
 	}
 	tAST := time.Now()
-	rep, err := contracts.Run(pass, contracts.RunOptions{})
+	rep, err := contracts.Run(pass, contracts.RunOptions{Analyzers: cfg.Analyzers})
 	if err != nil {
+		return nil, err
+	}
+	if err := applyRunBaseline(rep, cfg.BaselinePath); err != nil {
 		return nil, err
 	}
 	usage := analyzers.ReadUsage(pass)
@@ -90,14 +86,53 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		}},
 	}
 
-	applyCustomCodeConfig(pass, auditCfg, mask, graph)
-	if !cfg.DisableS1 {
-		runS1AndEscalation(ctx, cfg, pass, mask, usage, alreadyFlagged, graph)
-	}
+	runOptionalAuditStages(ctx, cfg, pass, auditCfg, mask, usage, alreadyFlagged, graph)
 
 	graph.HygieneScore, graph.RecipeScore = ComputeScores(graph)
 	graph.DurationMs = time.Since(t0).Milliseconds()
 	return graph, nil
+}
+
+func loadRunContractsConfig(absRoot string, cfg RunConfig) (*contracts.Config, error) {
+	var cCfg *contracts.Config
+	if cfg.ContractsConfig != nil {
+		cloned := *cfg.ContractsConfig
+		cCfg = &cloned
+	} else {
+		var err error
+		cCfg, err = contracts.LoadConfig(absRoot, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Strict && cCfg.FailOn > contracts.SeverityWarn {
+		cCfg.FailOn = contracts.SeverityWarn
+	}
+	return cCfg, nil
+}
+
+func applyRunBaseline(rep *contracts.Report, path string) error {
+	if path == "" {
+		return nil
+	}
+	b, err := contracts.ReadBaseline(path)
+	if err != nil {
+		return err
+	}
+	if b != nil {
+		rep.ApplyBaseline(b)
+	}
+	return nil
+}
+
+func runOptionalAuditStages(ctx context.Context, cfg RunConfig, pass *contracts.Pass, auditCfg *CodeAuditConfig, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool, graph *CodeGraph) {
+	if len(cfg.Analyzers) > 0 {
+		return
+	}
+	applyCustomCodeConfig(pass, auditCfg, mask, graph)
+	if !cfg.DisableS1 {
+		runS1AndEscalation(ctx, cfg, pass, mask, usage, alreadyFlagged, graph)
+	}
 }
 
 func resolveAuditRoot(root string) (string, error) {
