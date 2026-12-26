@@ -28,7 +28,7 @@ const endStream = `window.__body.enqueue(new TextEncoder().encode('"ok"')); wind
 // still resets. Before the fix the edit check ran before the body read,
 // so the reset after it erased "three".
 func TestStreamedSaveKeepsNewerEdits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" data-cui-rpc-reset`, 1)
 	for _, tc := range []struct{ name, typed, want string }{
 		{"edited", `setEmail('three');`, "three"},
@@ -43,7 +43,7 @@ func TestStreamedSaveKeepsNewerEdits(t *testing.T) {
 
 func saveKeepsStreamedEdit(t *testing.T, form, flow, want string) {
 	srv := commitSite(t, form, true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var value string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -71,7 +71,7 @@ const stubWidget = `window.__dismissed = 0; window.__gofastr._widgets.qa = { dis
 // navigates. Before the fix only the reset honoured the newer edit: the
 // widget closed and the page moved to /b, discarding it.
 func TestCloseAndNavigateKeepNewerEdits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := `<div data-cui-widget="qa">` + strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-close data-cui-rpc-navigate="/b"`, 1) + `</div>`
 	for _, tc := range []struct {
@@ -104,10 +104,10 @@ func TestCloseAndNavigateKeepNewerEdits(t *testing.T) {
 // the input disabled, which FormData leaves out, so it always looked
 // edited and the form never reported clean.
 func TestNamedInputTriggerReportsClean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f">`, `<input id="q" name="q" data-cui-rpc="/rpc/save" data-cui-rpc-trigger="input">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results string
 	var disabled bool
 	if err := chromedp.Do(ctx,
@@ -131,7 +131,7 @@ func TestNamedInputTriggerReportsClean(t *testing.T) {
 // Before the fix the edit was only checked before the toast's wait, so
 // the navigation discarded what was typed during it.
 func TestNavigateAfterToastKeepsNewerEdits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`, 1)
 	const spyNav = `const G = window.__gofastr, nav = G.navigate; window.__did = []; G.navigate = function (p, o) { window.__did.push(p); return nav.call(this, p, o); }`
@@ -141,7 +141,7 @@ func TestNavigateAfterToastKeepsNewerEdits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := commitSite(t, form, false, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var did string
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/a"),
