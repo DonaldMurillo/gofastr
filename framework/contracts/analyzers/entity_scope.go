@@ -102,6 +102,9 @@ func (s configSite) blockWrapsEntity(stmts []ast.Stmt, reg *ast.CallExpr, name s
 		if stmt.Pos() < reg.End() {
 			continue
 		}
+		if setupMayExit(stmt) {
+			break
+		}
 		target, ok := s.tenantWrapperArg(statementValue(stmt)).(*ast.Ident)
 		if !ok {
 			continue
@@ -185,21 +188,26 @@ func (s configSite) indirectTenantWrapper(reg *ast.CallExpr, name string) bool {
 		return false
 	}
 	pkg := s.wrapperPackage()
+	if len(pkg.wrappers) == 0 || !slices.Contains(setupCalls(s.decl, false), reg) {
+		return false
+	}
 	for _, w := range pkg.wrappers {
-		if w.lookup.literal && w.lookup.name != name {
-			continue
-		}
 		if w.fn == s.decl {
 			if !w.lookup.literal && w.lookup.sameApp(s.decl, app.Name, reg.End()) {
 				return true
 			}
-			continue
-		}
-		if w.mayWrap(s.decl, reg.End(), app.Name, name) || w.sharedCaller(pkg, s.decl, app.Name, name) {
+		} else if w.helperMatches(pkg, s.decl, reg.End(), app.Name, name) {
 			return true
 		}
 	}
 	return false
+}
+
+func (w indirectWrapper) helperMatches(pkg *tenantPackage, decl ast.Decl, after token.Pos, app, name string) bool {
+	if w.lookup.literal && w.lookup.name != name {
+		return false
+	}
+	return w.mayWrap(decl, after, app, name) || w.sharedCaller(pkg, decl, app, name)
 }
 
 func (l tenantLookup) sameApp(decl ast.Decl, app string, after token.Pos) bool {
@@ -247,13 +255,81 @@ func (pkg *tenantPackage) indexFile(file *ast.File) {
 	}
 }
 
-func (s configSite) functionWrappers(fn *ast.FuncDecl) []indirectWrapper {
-	var out []indirectWrapper
-	for n := range ast.Preorder(fn) {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
+// Follow direct setup statements only. A nested callback, branch or
+// deferred call need not run. A batch wrapper may iterate registry names.
+func setupCalls(decl ast.Decl, includeRanges bool) []*ast.CallExpr {
+	fn, ok := decl.(*ast.FuncDecl)
+	if !ok || fn.Body == nil {
+		return nil
+	}
+	return blockSetupCalls(fn.Body.List, includeRanges)
+}
+
+func blockSetupCalls(stmts []ast.Stmt, includeRanges bool) []*ast.CallExpr {
+	var calls []*ast.CallExpr
+	for _, stmt := range stmts {
+		if loop, ok := stmt.(*ast.RangeStmt); ok && includeRanges {
+			calls = append(calls, blockSetupCalls(loop.Body.List, false)...)
+		}
+		if setupMayExit(stmt) {
+			break
+		}
+		if call, ok := statementValue(stmt).(*ast.CallExpr); ok {
+			calls = append(calls, call)
+		}
+	}
+	return calls
+}
+
+// A guard can skip the rest of setup. A return inside a callback only
+// leaves that callback.
+func setupMayExit(stmt ast.Stmt) bool {
+	exits := false
+	ast.PreorderStack(stmt, nil, func(n ast.Node, stack []ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			exits = true
+		case *ast.BranchStmt:
+			exits = exits || branchLeavesSetup(v, stack)
+		}
+		return !exits
+	})
+	return exits
+}
+
+// Only branches targeting a construct outside this statement can skip
+// the next setup call. A goto has no enclosing target we can check.
+func branchLeavesSetup(branch *ast.BranchStmt, stack []ast.Node) bool {
+	switch branch.Tok {
+	case token.GOTO:
+		return true
+	case token.FALLTHROUGH:
+		return false
+	}
+	for _, parent := range stack {
+		if branch.Label != nil {
+			if l, ok := parent.(*ast.LabeledStmt); ok && l.Label.Name == branch.Label.Name {
+				return false
+			}
 			continue
 		}
+		switch parent.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			return false
+		case *ast.SelectStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt:
+			if branch.Tok == token.BREAK {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s configSite) functionWrappers(fn *ast.FuncDecl) []indirectWrapper {
+	var out []indirectWrapper
+	for _, call := range setupCalls(fn, true) {
 		id, ok := s.tenantWrapperArg(call).(*ast.Ident)
 		if !ok {
 			continue
@@ -291,9 +367,8 @@ func (w indirectWrapper) sharedCaller(pkg *tenantPackage, decl ast.Decl, app, na
 }
 
 func (w indirectWrapper) calledAfterRegistration(caller, reg *ast.FuncDecl, param int, name string) bool {
-	for n := range ast.Preorder(caller) {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || !unshadowedCall(caller, call, reg.Name.Name) || len(call.Args) <= param {
+	for _, call := range setupCalls(caller, false) {
+		if !unshadowedCall(caller, call, reg.Name.Name) || len(call.Args) <= param {
 			continue
 		}
 		app, ok := unparen(call.Args[param]).(*ast.Ident)
@@ -317,9 +392,8 @@ func (w indirectWrapper) mayWrap(decl ast.Decl, after token.Pos, app, name strin
 	if w.fn.Recv != nil || w.param < 0 || w.lookup.app != "" && changesApp(w.fn, w.lookup.app, w.fn.Pos(), w.lookup.pos) {
 		return false
 	}
-	for n := range ast.Preorder(decl) {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || call.Pos() < after || len(call.Args) <= w.param || !unshadowedCall(decl, call, w.fn.Name.Name) {
+	for _, call := range setupCalls(decl, false) {
+		if call.Pos() < after || len(call.Args) <= w.param || !unshadowedCall(decl, call, w.fn.Name.Name) {
 			continue
 		}
 		if w.matchesArgument(decl, unparen(call.Args[w.param]), after, app, name) {
