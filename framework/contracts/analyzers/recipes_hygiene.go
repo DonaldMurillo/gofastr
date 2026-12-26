@@ -202,10 +202,33 @@ func pkgCovered(pkg string, mounted map[string]bool, imports, importers map[stri
 
 func detectTenantWiring(p *contracts.Pass) (mounted map[string]bool, usesPkg bool) {
 	mounted = map[string]bool{}
-	pkgFiles := map[string][]*ast.File{}
-	pkgDecls := map[string]map[string]bool{}
+	pkgFiles, pkgNames, pkgDecls, usesPkg := indexTenantPackages(p)
 	pkgAssigned := map[string]map[string]bool{}
 	pkgClobbered := map[string]map[string]bool{}
+	for pkg, files := range pkgFiles {
+		for _, file := range files {
+			importTargets, _ := buildFileImportTargets(file, pkgNames, p.ModulePath)
+			if inspectFileTenantMiddleware(file, pkgAssigned, pkgClobbered, pkg, importTargets) {
+				mounted[pkg] = true
+				usesPkg = true
+			}
+		}
+	}
+	trustedByPkg, exportedByPkg := buildTrustedTenantVars(pkgDecls, pkgAssigned, pkgClobbered)
+	for propagateImportedTenantVarAliases(pkgFiles, pkgNames, p.ModulePath, pkgAssigned, exportedByPkg) {
+		trustedByPkg, exportedByPkg = buildTrustedTenantVars(pkgDecls, pkgAssigned, pkgClobbered)
+	}
+	if markInstalledTenantVars(pkgFiles, pkgNames, p.ModulePath, trustedByPkg, exportedByPkg, mounted) {
+		usesPkg = true
+	}
+	return mounted, usesPkg
+}
+
+func indexTenantPackages(p *contracts.Pass) (map[string][]*ast.File, map[string]string, map[string]map[string]bool, bool) {
+	pkgFiles := map[string][]*ast.File{}
+	pkgNames := map[string]string{}
+	pkgDecls := map[string]map[string]bool{}
+	usesPkg := false
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
 		if !ok {
@@ -219,20 +242,229 @@ func detectTenantWiring(p *contracts.Pass) (mounted map[string]bool, usesPkg boo
 			usesPkg = true
 		}
 		pkgFiles[pkg] = append(pkgFiles[pkg], file)
-		collectPackageVarDecls(file, pkgDecls, pkg)
-		if inspectFileTenantMiddleware(file, pkgAssigned, pkgClobbered, pkg) {
-			mounted[pkg] = true
-			usesPkg = true
+		if file.Name != nil && pkgNames[pkg] == "" {
+			pkgNames[pkg] = file.Name.Name
 		}
+		collectPackageVarDecls(file, pkgDecls, pkg)
 	}
+	return pkgFiles, pkgNames, pkgDecls, usesPkg
+}
+
+func buildFileImportTargets(file *ast.File, pkgNames map[string]string, modulePath string) (map[string]string, []string) {
+	if modulePath == "" {
+		return nil, nil
+	}
+	aliases := map[string]string{}
+	var dotImports []string
+	for _, imp := range file.Imports {
+		impPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		target, internal := modulePackage(modulePath, impPath)
+		if !internal {
+			continue
+		}
+		if imp.Name != nil {
+			addNamedImportTarget(imp.Name.Name, target, aliases, &dotImports)
+			continue
+		}
+		name := pkgNames[target]
+		if name == "" {
+			name = path.Base(target)
+		}
+		aliases[name] = target
+	}
+	return aliases, dotImports
+}
+
+func addNamedImportTarget(name, target string, aliases map[string]string, dotImports *[]string) {
+	switch name {
+	case "_":
+	case ".":
+		*dotImports = append(*dotImports, target)
+	default:
+		aliases[name] = target
+	}
+}
+
+func buildTrustedTenantVars(pkgDecls, pkgAssigned, pkgClobbered map[string]map[string]bool) (map[string]map[string]bool, map[string]map[string]bool) {
+	trustedByPkg := map[string]map[string]bool{}
+	exportedByPkg := map[string]map[string]bool{}
 	for pkg, vars := range pkgAssigned {
 		trusted := subtractMap(intersectMaps(vars, pkgDecls[pkg]), pkgClobbered[pkg])
-		if !mounted[pkg] && pkgInstallsTenantVars(pkgFiles[pkg], trusted) {
-			mounted[pkg] = true
-			usesPkg = true
+		if len(trusted) == 0 {
+			continue
+		}
+		trustedByPkg[pkg] = trusted
+		if exp := exportedVarNames(trusted); len(exp) > 0 {
+			exportedByPkg[pkg] = exp
 		}
 	}
-	return mounted, usesPkg
+	return trustedByPkg, exportedByPkg
+}
+
+func exportedVarNames(vars map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for name := range vars {
+		if ast.IsExported(name) {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+func propagateImportedTenantVarAliases(
+	pkgFiles map[string][]*ast.File,
+	pkgNames map[string]string,
+	modulePath string,
+	pkgAssigned, exportedByPkg map[string]map[string]bool,
+) bool {
+	if len(exportedByPkg) == 0 {
+		return false
+	}
+	added := false
+	for pkg, files := range pkgFiles {
+		for _, file := range files {
+			importedVars, dotVars := fileImportedTenantVars(file, pkgNames, modulePath, exportedByPkg)
+			if len(importedVars) == 0 && len(dotVars) == 0 {
+				continue
+			}
+			if collectTopLevelImportedTenantAliases(file, pkg, pkgAssigned, importedVars, dotVars) {
+				added = true
+			}
+		}
+	}
+	return added
+}
+
+func collectTopLevelImportedTenantAliases(
+	file *ast.File,
+	pkg string,
+	pkgAssigned, importedVars map[string]map[string]bool,
+	dotVars map[string]bool,
+) bool {
+	sc := &tenantLexicalScope{
+		shadows:      map[string]bool{},
+		localTenant:  map[string]bool{},
+		pkgVars:      dotVars,
+		importedVars: importedVars,
+	}
+	active := sc.activeVars()
+	added := false
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			if recordTopLevelAliasSpec(vs, pkg, pkgAssigned, sc, active) {
+				added = true
+			}
+		}
+	}
+	return added
+}
+
+func recordTopLevelAliasSpec(
+	vs *ast.ValueSpec,
+	pkg string,
+	pkgAssigned map[string]map[string]bool,
+	sc *tenantLexicalScope,
+	active map[string]bool,
+) bool {
+	added := false
+	for i, expr := range vs.Values {
+		if i >= len(vs.Names) || vs.Names[i].Name == "_" {
+			continue
+		}
+		if sc.isActiveTenantRef(expr, active) && !pkgAssigned[pkg][vs.Names[i].Name] {
+			addPkgVar(pkgAssigned, pkg, vs.Names[i].Name)
+			added = true
+		}
+	}
+	return added
+}
+
+func markInstalledTenantVars(
+	pkgFiles map[string][]*ast.File,
+	pkgNames map[string]string,
+	modulePath string,
+	trustedByPkg, exportedByPkg map[string]map[string]bool,
+	mounted map[string]bool,
+) bool {
+	anyMounted := false
+	for pkg, files := range pkgFiles {
+		if mounted[pkg] {
+			continue
+		}
+		if pkgInstallsTenantVars(files, pkgNames, modulePath, trustedByPkg[pkg], exportedByPkg) {
+			mounted[pkg] = true
+			anyMounted = true
+		}
+	}
+	return anyMounted
+}
+
+func fileImportedTenantVars(
+	file *ast.File,
+	pkgNames map[string]string,
+	modulePath string,
+	exportedByPkg map[string]map[string]bool,
+) (map[string]map[string]bool, map[string]bool) {
+	if len(exportedByPkg) == 0 {
+		return nil, nil
+	}
+	aliases, dotImports := buildFileImportTargets(file, pkgNames, modulePath)
+	imported := collectImportedAliasVars(aliases, exportedByPkg)
+	dotVars := collectDotImportedVars(dotImports, exportedByPkg)
+	return imported, dotVars
+}
+
+func collectImportedAliasVars(aliases map[string]string, exportedByPkg map[string]map[string]bool) map[string]map[string]bool {
+	var imported map[string]map[string]bool
+	for alias, target := range aliases {
+		vars := exportedByPkg[target]
+		if len(vars) == 0 {
+			continue
+		}
+		if imported == nil {
+			imported = map[string]map[string]bool{}
+		}
+		imported[alias] = vars
+	}
+	return imported
+}
+
+func collectDotImportedVars(dotImports []string, exportedByPkg map[string]map[string]bool) map[string]bool {
+	var dotVars map[string]bool
+	for _, target := range dotImports {
+		for name := range exportedByPkg[target] {
+			if dotVars == nil {
+				dotVars = map[string]bool{}
+			}
+			dotVars[name] = true
+		}
+	}
+	return dotVars
+}
+
+func unionBoolMaps(a, b map[string]bool) map[string]bool {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	out := cloneBoolMap(a)
+	for k := range b {
+		out[k] = true
+	}
+	return out
 }
 
 func collectPackageVarDecls(file *ast.File, dst map[string]map[string]bool, pkg string) {
@@ -266,7 +498,12 @@ func addPkgVar(dst map[string]map[string]bool, pkg, name string) {
 	dst[pkg][name] = true
 }
 
-func inspectFileTenantMiddleware(file *ast.File, pkgAssigned, pkgClobbered map[string]map[string]bool, pkg string) bool {
+func inspectFileTenantMiddleware(
+	file *ast.File,
+	pkgAssigned, pkgClobbered map[string]map[string]bool,
+	pkg string,
+	importTargets map[string]string,
+) bool {
 	discarded := map[*ast.CallExpr]bool{}
 	markTenantMiddlewareDiscard(file, discarded)
 	if hasDirectTenantMiddlewareInstall(file, discarded) {
@@ -279,11 +516,12 @@ func inspectFileTenantMiddleware(file *ast.File, pkgAssigned, pkgClobbered map[s
 			continue
 		}
 		sc := &tenantLexicalScope{
-			shadows:      funcSigShadows(fd.Recv, fd.Type),
-			localTenant:  map[string]bool{},
-			pkgAssigned:  pkgAssigned,
-			pkgClobbered: pkgClobbered,
-			pkg:          pkg,
+			shadows:       funcSigShadows(fd.Recv, fd.Type),
+			localTenant:   map[string]bool{},
+			pkgAssigned:   pkgAssigned,
+			pkgClobbered:  pkgClobbered,
+			pkg:           pkg,
+			importTargets: importTargets,
 		}
 		sc.walkStmts(fd.Body.List)
 		if sc.installed {
@@ -312,23 +550,27 @@ func collectTopLevelTenantVarAssigns(file *ast.File, pkgAssigned map[string]map[
 }
 
 type tenantLexicalScope struct {
-	shadows      map[string]bool
-	localTenant  map[string]bool
-	pkgVars      map[string]bool
-	pkgAssigned  map[string]map[string]bool
-	pkgClobbered map[string]map[string]bool
-	pkg          string
-	installed    bool
+	shadows       map[string]bool
+	localTenant   map[string]bool
+	pkgVars       map[string]bool
+	importedVars  map[string]map[string]bool
+	importTargets map[string]string
+	pkgAssigned   map[string]map[string]bool
+	pkgClobbered  map[string]map[string]bool
+	pkg           string
+	installed     bool
 }
 
 func (s *tenantLexicalScope) clone() *tenantLexicalScope {
 	return &tenantLexicalScope{
-		shadows:      cloneBoolMap(s.shadows),
-		localTenant:  cloneBoolMap(s.localTenant),
-		pkgVars:      s.pkgVars,
-		pkgAssigned:  s.pkgAssigned,
-		pkgClobbered: s.pkgClobbered,
-		pkg:          s.pkg,
+		shadows:       cloneBoolMap(s.shadows),
+		localTenant:   cloneBoolMap(s.localTenant),
+		pkgVars:       s.pkgVars,
+		importedVars:  s.importedVars,
+		importTargets: s.importTargets,
+		pkgAssigned:   s.pkgAssigned,
+		pkgClobbered:  s.pkgClobbered,
+		pkg:           s.pkg,
 	}
 }
 
@@ -446,7 +688,7 @@ func (s *tenantLexicalScope) walkDeclStmt(ds *ast.DeclStmt) {
 		}
 		s.walkExprSlice(vs.Values)
 		for i, id := range vs.Names {
-			isCtor := i < len(vs.Values) && isTenantMiddlewareCtorExpr(vs.Values[i])
+			isCtor := i < len(vs.Values) && s.isTenantMiddlewareSource(vs.Values[i])
 			s.shadowName(id.Name, isCtor)
 		}
 	}
@@ -455,17 +697,54 @@ func (s *tenantLexicalScope) walkDeclStmt(ds *ast.DeclStmt) {
 func (s *tenantLexicalScope) walkAssignStmt(as *ast.AssignStmt) {
 	s.walkExprSlice(as.Rhs)
 	for i, lhs := range as.Lhs {
-		id, ok := lhs.(*ast.Ident)
-		if !ok || id.Name == "_" {
-			continue
+		isCtor := i < len(as.Rhs) && s.isTenantMiddlewareSource(as.Rhs[i])
+		s.recordAssignLHS(lhs, as.Tok, isCtor)
+	}
+}
+
+func (s *tenantLexicalScope) recordAssignLHS(lhs ast.Expr, tok token.Token, isCtor bool) {
+	if id, ok := lhs.(*ast.Ident); ok {
+		if id.Name == "_" {
+			return
 		}
-		isCtor := i < len(as.Rhs) && isTenantMiddlewareCtorExpr(as.Rhs[i])
-		if as.Tok == token.DEFINE {
+		if tok == token.DEFINE {
 			s.shadowName(id.Name, isCtor)
-			continue
+			return
 		}
 		s.recordReassign(id.Name, isCtor)
+		return
 	}
+	if tok != token.DEFINE {
+		s.recordSelectorReassign(lhs, isCtor)
+	}
+}
+
+func (s *tenantLexicalScope) recordSelectorReassign(lhs ast.Expr, isCtor bool) {
+	sel, ok := unparen(lhs).(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	x, ok := unparen(sel.X).(*ast.Ident)
+	if !ok || s.shadows[x.Name] {
+		return
+	}
+	targetPkg := s.importTargets[x.Name]
+	if targetPkg == "" {
+		return
+	}
+	if isCtor {
+		if s.pkgAssigned != nil {
+			addPkgVar(s.pkgAssigned, targetPkg, sel.Sel.Name)
+		}
+		return
+	}
+	if s.pkgClobbered != nil {
+		addPkgVar(s.pkgClobbered, targetPkg, sel.Sel.Name)
+	}
+}
+
+func (s *tenantLexicalScope) isTenantMiddlewareSource(e ast.Expr) bool {
+	return isTenantMiddlewareCtorExpr(e) || s.isActiveTenantRef(e, s.activeVars())
 }
 
 func (s *tenantLexicalScope) recordReassign(name string, isCtor bool) {
@@ -494,7 +773,9 @@ func (s *tenantLexicalScope) shadowExpr(e ast.Expr) {
 func (s *tenantLexicalScope) clobberExpr(e ast.Expr) {
 	if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
 		s.recordReassign(id.Name, false)
+		return
 	}
+	s.recordSelectorReassign(e, false)
 }
 
 func (s *tenantLexicalScope) walkExprSlice(exprs []ast.Expr) {
@@ -508,6 +789,7 @@ func (s *tenantLexicalScope) walkNodeExprs(root ast.Node) {
 		return
 	}
 	active := s.activeVars()
+	hasRefs := len(active) > 0 || len(s.importedVars) > 0
 	ast.Inspect(root, func(n ast.Node) bool {
 		if s.installed {
 			return false
@@ -516,7 +798,7 @@ func (s *tenantLexicalScope) walkNodeExprs(root ast.Node) {
 			s.walkFuncLit(fl)
 			return false
 		}
-		if len(active) > 0 && isInstalledVarUseNode(n, active) {
+		if hasRefs && s.isInstalledVarUseNode(n, active) {
 			s.installed = true
 			return false
 		}
@@ -598,19 +880,27 @@ func subtractMap(a, drop map[string]bool) map[string]bool {
 	return out
 }
 
-func pkgInstallsTenantVars(files []*ast.File, vars map[string]bool) bool {
-	if len(vars) == 0 {
-		return false
-	}
+func pkgInstallsTenantVars(
+	files []*ast.File,
+	pkgNames map[string]string,
+	modulePath string,
+	pkgVars map[string]bool,
+	exportedByPkg map[string]map[string]bool,
+) bool {
 	for _, file := range files {
-		if hasInstalledPkgVarUse(file, vars) {
+		importedVars, dotVars := fileImportedTenantVars(file, pkgNames, modulePath, exportedByPkg)
+		vars := unionBoolMaps(pkgVars, dotVars)
+		if len(vars) == 0 && len(importedVars) == 0 {
+			continue
+		}
+		if hasInstalledPkgVarUse(file, vars, importedVars) {
 			return true
 		}
 	}
 	return false
 }
 
-func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool) bool {
+func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool, importedVars map[string]map[string]bool) bool {
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -618,9 +908,10 @@ func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool) bool {
 				continue
 			}
 			sc := &tenantLexicalScope{
-				shadows:     funcSigShadows(d.Recv, d.Type),
-				localTenant: map[string]bool{},
-				pkgVars:     vars,
+				shadows:      funcSigShadows(d.Recv, d.Type),
+				localTenant:  map[string]bool{},
+				pkgVars:      vars,
+				importedVars: importedVars,
 			}
 			sc.walkStmts(d.Body.List)
 			if sc.installed {
@@ -628,9 +919,10 @@ func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool) bool {
 			}
 		case *ast.GenDecl:
 			sc := &tenantLexicalScope{
-				shadows:     map[string]bool{},
-				localTenant: map[string]bool{},
-				pkgVars:     vars,
+				shadows:      map[string]bool{},
+				localTenant:  map[string]bool{},
+				pkgVars:      vars,
+				importedVars: importedVars,
 			}
 			sc.walkNodeExprs(d)
 			if sc.installed {
@@ -701,39 +993,48 @@ func hasDirectTenantMiddlewareInstall(file *ast.File, discarded map[*ast.CallExp
 	return found
 }
 
-func isInstalledVarUseNode(n ast.Node, vars map[string]bool) bool {
+func (s *tenantLexicalScope) isInstalledVarUseNode(n ast.Node, active map[string]bool) bool {
 	switch v := n.(type) {
 	case *ast.CallExpr:
-		return identInMap(v.Fun, vars) || anyIdentInMap(v.Args, vars)
+		return s.isActiveTenantRef(v.Fun, active) || s.anyTenantRef(v.Args, active)
 	case *ast.ReturnStmt:
-		return anyIdentInMap(v.Results, vars)
+		return s.anyTenantRef(v.Results, active)
 	case *ast.CompositeLit:
-		return anyCompositeValInMap(v.Elts, vars)
+		return s.anyCompositeTenantRef(v.Elts, active)
 	}
 	return false
 }
 
-func identInMap(e ast.Expr, vars map[string]bool) bool {
-	id, ok := unparen(e).(*ast.Ident)
-	return ok && vars[id.Name]
+func (s *tenantLexicalScope) isActiveTenantRef(e ast.Expr, active map[string]bool) bool {
+	switch v := unparen(e).(type) {
+	case *ast.Ident:
+		return active[v.Name]
+	case *ast.SelectorExpr:
+		x, ok := unparen(v.X).(*ast.Ident)
+		if !ok || s.shadows[x.Name] {
+			return false
+		}
+		return s.importedVars[x.Name][v.Sel.Name]
+	}
+	return false
 }
 
-func anyIdentInMap(exprs []ast.Expr, vars map[string]bool) bool {
+func (s *tenantLexicalScope) anyTenantRef(exprs []ast.Expr, active map[string]bool) bool {
 	for _, e := range exprs {
-		if identInMap(e, vars) {
+		if s.isActiveTenantRef(e, active) {
 			return true
 		}
 	}
 	return false
 }
 
-func anyCompositeValInMap(elts []ast.Expr, vars map[string]bool) bool {
+func (s *tenantLexicalScope) anyCompositeTenantRef(elts []ast.Expr, active map[string]bool) bool {
 	for _, e := range elts {
 		if kv, ok := e.(*ast.KeyValueExpr); ok {
-			if identInMap(kv.Value, vars) {
+			if s.isActiveTenantRef(kv.Value, active) {
 				return true
 			}
-		} else if identInMap(e, vars) {
+		} else if s.isActiveTenantRef(e, active) {
 			return true
 		}
 	}

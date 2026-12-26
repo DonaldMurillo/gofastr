@@ -981,3 +981,392 @@ func wire(site *app.App, comp app.Component) {
 		t.Fatalf("expected GOFASTR1906 on directly registered unguarded screen var: %+v", directUnguarded.Diagnostics)
 	}
 }
+
+func TestExportedTenantMiddlewareVarInstalledAcrossPackages(t *testing.T) {
+	testFile := "package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"
+	mwFile := `package mw
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var Tenant = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+
+func Logger(next http.Handler) http.Handler { return next }
+`
+	cases := []struct {
+		name     string
+		files    map[string]string
+		want1905 bool
+	}{
+		{
+			name: "direct_selector",
+			files: map[string]string{
+				"mw/mw.go": mwFile,
+				"main.go": `package main
+
+import (
+	"example.com/testapp/mw"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Use(mw.Tenant)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+				"main_test.go": testFile,
+			},
+			want1905: false,
+		},
+		{
+			name: "aliased_import_and_local_copy",
+			files: map[string]string{
+				"mw/mw.go": mwFile,
+				"main.go": `package main
+
+import (
+	tmw "example.com/testapp/mw"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	h := tmw.Tenant
+	app.Use(h)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+				"main_test.go": testFile,
+			},
+			want1905: false,
+		},
+		{
+			name: "package_name_differs_from_dir",
+			files: map[string]string{
+				"internal/tenantmw/mw.go": mwFile,
+				"main.go": `package main
+
+import (
+	"example.com/testapp/internal/tenantmw"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+var localMW = mw.Tenant
+
+func setup(app *framework.App) {
+	app.Use(localMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+				"main_test.go": testFile,
+			},
+			want1905: false,
+		},
+		{
+			name: "imported_pkg_without_installing_tenant_var",
+			files: map[string]string{
+				"mw/mw.go": mwFile,
+				"main.go": `package main
+
+import (
+	"example.com/testapp/mw"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Use(mw.Logger)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+				"main_test.go": testFile,
+			},
+			want1905: true,
+		},
+		{
+			name: "shadowed_import_alias",
+			files: map[string]string{
+				"mw/mw.go": mwFile,
+				"main.go": `package main
+
+import (
+	"net/http"
+	"example.com/testapp/mw"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+type fakeMW struct{ Tenant func(http.Handler) http.Handler }
+
+func setup(app *framework.App, mw fakeMW) {
+	app.Use(mw.Tenant)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+
+var _ = mw.Logger
+`,
+				"main_test.go": testFile,
+			},
+			want1905: true,
+		},
+		{
+			name: "clobbered_exported_var",
+			files: map[string]string{
+				"mw/mw.go": mwFile,
+				"main.go": `package main
+
+import (
+	"net/http"
+	"example.com/testapp/mw"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, noop func(http.Handler) http.Handler) {
+	mw.Tenant = noop
+	app.Use(mw.Tenant)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+				"main_test.go": testFile,
+			},
+			want1905: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := runTreeContracts(t, tc.files, nil)
+			got := hasDiagRule(rep, contracts.RuleTenantMisconfigured)
+			if got != tc.want1905 {
+				t.Fatalf("GOFASTR1905 = %v, want %v; diags: %+v", got, tc.want1905, rep.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestScreensOnUnknownOriginGroupsAreNotFlagged(t *testing.T) {
+	testFile := "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n"
+	cases := []struct {
+		name     string
+		files    map[string]string
+		want1906 bool
+	}{
+		{
+			name: "param_field_and_cross_file_var_groups",
+			files: map[string]string{
+				"groups.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var adminGroup *app.ScreenGroup
+
+func initGroups(site *app.App, layout app.LayoutFunc) {
+	adminGroup = site.NewScreenGroup("/admin", layout, access.RequireRole("admin"))
+}
+`,
+				"wire_admin.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+type server struct {
+	admin *app.ScreenGroup
+}
+
+func wirePublic(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/public", layout, nil)
+	s := app.NewScreen("/public/info", comp)
+	admin.Screen(s, nil)
+}
+
+func wireAdmin(admin *app.ScreenGroup, layout app.LayoutFunc, comp app.Component) {
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+	admin.Standalone().Screen(app.NewScreen("/admin/tenants", comp), nil)
+	s := app.NewScreen("/admin/settings", comp)
+	admin.Screen(s, nil)
+	sub := admin.SubGroup("/billing", layout)
+	sub.Screen(app.NewScreen("/admin/billing", comp), nil)
+}
+
+func (s *server) wireFields(comp app.Component) {
+	s.admin.Screen(app.NewScreen("/admin/api-keys", comp), nil)
+	adminGroup.Screen(app.NewScreen("/admin/audit-log", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: false,
+		},
+		{
+			name: "assignment_in_block_updates_outer_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component, cond bool) {
+	var admin *app.ScreenGroup
+	if cond {
+		admin = site.NewScreenGroup("/admin", layout, nil)
+	}
+	if admin != nil {
+		admin.Screen(app.NewScreen("/admin/users", comp), nil)
+	}
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "replacement_of_package_group_drops_previous_policy",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var admin *app.ScreenGroup
+
+func initGroups(site *app.App, layout app.LayoutFunc) {
+	admin = site.NewScreenGroup("/admin", layout, access.RequireRole("admin"))
+}
+
+func replace(site *app.App, layout app.LayoutFunc) {
+	admin = site.NewScreenGroup("/admin", layout, nil)
+}
+
+func wire(comp app.Component) {
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "known_unguarded_subgroup_still_flagged",
+			files: map[string]string{
+				"wire.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, nil)
+	sub := admin.SubGroup("/billing", layout)
+	sub.Screen(app.NewScreen("/admin/billing", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "known_unguarded_inline_subgroup_still_flagged",
+			files: map[string]string{
+				"wire.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	site.NewScreenGroup("/admin", layout, nil).Standalone().SubGroup("/keys", layout).
+		Screen(app.NewScreen("/admin/api-keys", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "nested_guarded_shadow_does_not_mask_outer_unguarded_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component, cond bool) {
+	admin := site.NewScreenGroup("/admin", layout, nil)
+	s := app.NewScreen("/admin/leaked", comp)
+	if cond {
+		admin := site.NewScreenGroup("/admin", layout, access.RequireRole("admin"))
+		s := app.NewScreen("/admin/guarded", comp)
+		admin.Screen(s, nil)
+	}
+	admin.Screen(s, nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: true,
+		},
+		{
+			name: "nested_unguarded_shadow_does_not_hide_guarded_pkg_group",
+			files: map[string]string{
+				"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+var admin *app.ScreenGroup
+
+func initGroups(site *app.App, layout app.LayoutFunc) {
+	admin = site.NewScreenGroup("/admin", layout, access.RequireRole("admin"))
+}
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component, cond bool) {
+	if cond {
+		admin := site.NewScreenGroup("/public", layout, nil)
+		admin.Screen(app.NewScreen("/public/info", comp), nil)
+	}
+	admin.Screen(app.NewScreen("/admin/users", comp), nil)
+}
+`,
+				"wire_test.go": testFile,
+			},
+			want1906: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := runTreeContracts(t, tc.files, nil)
+			got := hasDiagRule(rep, contracts.RuleUnguardedSensitiveGet)
+			if got != tc.want1906 {
+				t.Fatalf("GOFASTR1906 = %v, want %v; diags: %+v", got, tc.want1906, rep.Diagnostics)
+			}
+		})
+	}
+}
