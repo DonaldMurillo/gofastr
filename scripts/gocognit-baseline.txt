@@ -1087,7 +1087,6 @@
 24 core-ui/runtime/bespoke_retired_test.go TestBespokeBehaviourModulesAreRetired
 22 core-ui/runtime/doubleclick_e2e_test.go newDoubleClickRig
 18 core-ui/runtime/envelope_leave_capture_e2e_test.go leaveCaptureServer
-20 core-ui/runtime/envelope_seed_replay_e2e_test.go envelopeSeedServer
 17 core-ui/runtime/fragment_composition_test.go TestComposedRuntimeIsSymbolComplete
 21 core-ui/runtime/fragment_composition_test.go TestCompositionsShareByteIdenticalFragments
 32 core-ui/runtime/hosttest/strings_test.go TestRuntimeSayCallsMatchPhrases

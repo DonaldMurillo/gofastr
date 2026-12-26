@@ -758,13 +758,11 @@
     // default stack into every shell, so the fallback is for a page
     // that lost it).
     _toastOrFallback(cfg) {
-      return this.loadModule('headless-feedback')
-        .then(() => {
-          let shown = null;
-          try { shown = this.toast(cfg); } catch (_) { shown = null; }
-          if (shown == null) { try { this._fallbackToast(cfg); } catch (_) {} }
-        })
-        .catch(() => { try { this._fallbackToast(cfg); } catch (_) {} });
+      const fb = () => { try { this._fallbackToast(cfg); } catch (_) {} };
+      const run = () => { try { if (this.toast(cfg) != null) return; } catch (_) {} fb(); };
+      if (this.toast) return Promise.resolve(run());
+      if (!document?.createElement) return Promise.resolve();
+      return this.loadModule('headless-feedback').then(run, fb);
     },
 
     // _fallbackToast renders an unstyled-but-visible toast notice when

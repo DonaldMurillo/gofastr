@@ -103,13 +103,10 @@ func (ds *UIHost) GetActionJS() string {
 	return sb.String()
 }
 
-// GetActionJSFor returns compiled action JS concatenated, sorted by
-// component id, restricted to components whose type is in types.
-func (ds *UIHost) GetActionJSFor(types map[reflect.Type]bool) string {
-	return ds.getActionJSFiltered(types, nil)
-}
-
-func (ds *UIHost) getActionJSFiltered(types map[reflect.Type]bool, screens map[*app.Screen]bool) string {
+// getActionJSFor returns compiled action JS concatenated, sorted by
+// component id, restricted to components whose type is in types (and when
+// screens is non-nil, excluding screen-owned registries outside screens).
+func (ds *UIHost) getActionJSFor(types map[reflect.Type]bool, screens map[*app.Screen]bool) string {
 	if len(types) == 0 {
 		return ""
 	}

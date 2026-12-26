@@ -132,18 +132,20 @@
     }
     return null;
   };
-  // _red follows manifest entry.redirect chains (capped at 8 hops), preserving
-  // query/hash and enforcing the same-origin gate so static exports rewrite
-  // directly to the target page without fetching the stub HTML.
-  const _red = (raw) => {
-    let cur = raw, n = 0, d;
-    for (; n <= 8; n++) {
+  // Follow manifest entry.redirect chains (<=8 hops), merging query/hash.
+  const _red = (cur) => {
+    let d = null;
+    for (let n = 0; n <= 8; n++) {
       const to = routeEntry(cur)?.redirect;
-      if (!to || to.includes('/:') || to.includes('{') || !_G._originOK(to)) return n ? d : null;
+      if (!to || to.includes('/:') || to.includes('{') || !_G._originOK(to)) return d;
       try {
         const s = new URL(cur, document.baseURI);
         d = new URL(routeEntry(to) ? _lp(to) : to, document.baseURI);
-        d.search ||= s.search;
+        if (!d.search) d.search = s.search;
+        else if (s.search) {
+          const dp = d.searchParams, keys = new Set(dp.keys());
+          for (const [k, v] of s.searchParams) if (!keys.has(k)) dp.append(k, v);
+        }
         d.hash ||= s.hash;
         cur = d.pathname + d.search + d.hash;
       } catch (_) { return null; }
@@ -751,7 +753,7 @@
     const d = _red(path + location.hash);
     if (d) {
       path = d.pathname + d.search;
-      if (crossesDocBoundary(path)) { location.replace(d.href); return; }
+      if (crossesDocBoundary(path)) { location.replace(path + d.hash); return; }
       opts = Object.assign({ from: currentPath }, opts);
       _pushPub(path + d.hash, { replace: true });
     }
@@ -1192,13 +1194,13 @@
     let fullPath = resolvePath(href);
     const d = _red(fullPath + navHash);
     if (d) fullPath = d.pathname + d.search, navHash = d.hash;
-    if (crossesDocBoundary(fullPath)) { if (d) e.preventDefault(), location.assign(d.href); return; }
+    if (crossesDocBoundary(fullPath)) { if (d) e.preventDefault(), location.assign(fullPath + navHash); return; }
     if (fullPath === currentPath) {
       // Already there (or on the way: a repeat click while the page
       // loads). A fragment is the browser's own in-page jump; anything
       // else no-ops, the browser would reload the whole document.
-      if (!navHash) { e._cuiNav = 1; e.preventDefault(); }
-      else if (d) { e._cuiNav = 1; e.preventDefault(); _pushPub(fullPath + navHash); scrollToHash(); }
+      if (!navHash || d) { e._cuiNav = 1; e.preventDefault(); }
+      if (navHash && d) { _pushPub(fullPath + navHash); scrollToHash(); }
       return;
     }
     // Suppress the browser default up front: with or without a
@@ -1380,7 +1382,7 @@
       // read as another one; the fragment rides the URL only.
       let u = new URL(path, document.baseURI);
       const d = _red(u.pathname + u.search + u.hash);
-      if (d) u = d, path = d.pathname + d.search + d.hash, replace = true;
+      if (d) u = d, path = d.pathname + d.search + d.hash;
       const to = u.pathname + u.search;
       const same = u.href === location.href;
       if (same && !force) return;

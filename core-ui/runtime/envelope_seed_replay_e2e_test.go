@@ -22,29 +22,103 @@ import (
 // a cross-chain whole-document swap. "/s" answers a partial request
 // with a whole document, the way a static host does; "/f" does too, with
 // an outlet the live page lacks.
+const (
+	envelopeSeedRoutes    = `[{"path":"/","layouts":["l:site"]},{"path":"/a","layouts":["l:site"]},{"path":"/prototype","layouts":["l:site"]},{"path":"/prototype-page","layouts":["l:site"]},{"path":"/s","layouts":["l:site"]},{"path":"/f","layouts":["l:site"]},{"path":"/c","layouts":["l:other"]},{"path":"/c2","layouts":["l:other"]}]`
+	envelopeSeedHome      = `<p id="screen-home"><span data-cui-signal="quantity">1</span><span id="home-cart" data-cui-signal="cart">0</span></p>`
+	envelopeSeedScreenA   = `<p id="screen-a"><span data-cui-signal="quantity">10</span><span id="a-cart" data-cui-signal="cart">0</span></p>`
+	envelopeSeedPrototype = `<p id="screen-prototype"><span data-cui-signal="newGlobal">7</span><span data-cui-signal="toString">11</span><span data-cui-signal="valueOf">12</span></p>`
+)
+
+func envelopeSeedDoc(seed, body string) string {
+	return `<!doctype html><html lang="en"><head><title>seed</title>` +
+		`<script type="application/json" id="gofastr-routes">` + envelopeSeedRoutes + `</script>` +
+		`<script type="application/json" id="gofastr-signals">` + seed + `</script>` +
+		`<script type="application/json" id="gofastr-signals-page">["quantity"]</script>` +
+		`</head><body>` + body + `<script src="/__gofastr/runtime.js"></script></body></html>`
+}
+
+func envelopeSeedSite(inner string) string {
+	return `<div data-cui-layout="site" data-cui-layout-key="l:site">` +
+		`<nav><a id="goA" href="/a">A</a><a id="goPrototype" href="/prototype">Prototype names</a><a id="goPrototypePage" href="/prototype-page">Prototype page</a><a id="goS" href="/s">S</a><a id="goC" href="/c">C</a><a id="goF" href="/f">F</a></nav>` +
+		`<div data-cui-outlet="l:site#side" id="side">SIDE</div>` +
+		`<main role="main" tabindex="-1" data-cui-layout-slot="l:site" id="main">` + inner + `</main></div>`
+}
+
+func envelopeSeedOtherDoc(qty, inner string) string {
+	return envelopeSeedDoc(`{"quantity":`+qty+`,"cart":0}`,
+		`<div data-cui-layout="other" data-cui-layout-key="l:other"><nav><a id="goC2" href="/c2">C2</a></nav>`+
+			`<main role="main" tabindex="-1" data-cui-layout-slot="l:other">`+inner+`</main></div>`)
+}
+
+func envelopeSeedWholeDocRoute(path string) (string, bool) {
+	switch path {
+	case "/c":
+		return envelopeSeedOtherDoc("7", `<p id="screen-c">C</p>`), true
+	case "/c2":
+		return envelopeSeedOtherDoc("8", `<p id="screen-c2">C2</p>`), true
+	case "/s":
+		return envelopeSeedDoc(`{"quantity":5,"cart":0}`, envelopeSeedSite(`<p id="screen-s">S</p>`)), true
+	case "/f":
+		// An outlet the live page lacks: the document cannot be read
+		// as an envelope, so its main swaps in whole.
+		body := strings.Replace(envelopeSeedSite(`<p id="screen-f">F</p>`),
+			`<main`, `<div data-cui-outlet="l:site#extra">X</div><main`, 1)
+		return envelopeSeedDoc(`{"quantity":6,"cart":0}`, body), true
+	default:
+		return "", false
+	}
+}
+
+func envelopeSeedPartialBody(path string) string {
+	switch path {
+	case "/prototype":
+		return `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":3},"g":{"newGlobal":7,"toString":11,"valueOf":12}}</script>` +
+			`<template data-cui-fill="l:site">` + envelopeSeedPrototype + `</template>`
+	case "/prototype-page":
+		return `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":3,"toString":21,"valueOf":22},"g":{}}</script>` +
+			`<template data-cui-fill="l:site"><p id="screen-prototype-page"><span data-cui-signal="toString">21</span><span data-cui-signal="valueOf">22</span></p></template>`
+	case "/a":
+		return `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":10},"g":{"cart":0}}</script>` +
+			`<template data-cui-fill="l:site">` + envelopeSeedScreenA + `</template>`
+	default:
+		return `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":1},"g":{"cart":0}}</script>` +
+			`<template data-cui-fill="l:site">` + envelopeSeedHome + `</template>`
+	}
+}
+
+func envelopeSeedFullBody(path string) string {
+	switch path {
+	case "/a":
+		return envelopeSeedDoc(`{"quantity":10,"cart":0}`, envelopeSeedSite(envelopeSeedScreenA))
+	case "/prototype":
+		return envelopeSeedDoc(`{"quantity":3,"newGlobal":7,"toString":11,"valueOf":12}`, envelopeSeedSite(envelopeSeedPrototype))
+	default:
+		return envelopeSeedDoc(`{"quantity":1,"cart":0}`, envelopeSeedSite(envelopeSeedHome))
+	}
+}
+
+func serveEnvelopeSeedPage(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if doc, ok := envelopeSeedWholeDocRoute(req.URL.Path); ok {
+		fmt.Fprint(w, doc)
+		return
+	}
+	if req.Header.Get("X-Gofastr-Navigate") == "1" {
+		w.Header().Set("X-Gofastr-Partial", "true")
+		w.Header().Set("X-Gofastr-Swap", "l:site")
+		w.Header().Set("X-Gofastr-Envelope", "2")
+		fmt.Fprint(w, envelopeSeedPartialBody(req.URL.Path))
+		return
+	}
+	fmt.Fprint(w, envelopeSeedFullBody(req.URL.Path))
+}
+
 func envelopeSeedServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	coreJS, err := runtime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes := `[{"path":"/","layouts":["l:site"]},{"path":"/a","layouts":["l:site"]},{"path":"/prototype","layouts":["l:site"]},{"path":"/prototype-page","layouts":["l:site"]},{"path":"/s","layouts":["l:site"]},{"path":"/f","layouts":["l:site"]},{"path":"/c","layouts":["l:other"]},{"path":"/c2","layouts":["l:other"]}]`
-	doc := func(seed, body string) string {
-		return `<!doctype html><html lang="en"><head><title>seed</title>` +
-			`<script type="application/json" id="gofastr-routes">` + routes + `</script>` +
-			`<script type="application/json" id="gofastr-signals">` + seed + `</script>` +
-			`<script type="application/json" id="gofastr-signals-page">["quantity"]</script>` +
-			`</head><body>` + body + `<script src="/__gofastr/runtime.js"></script></body></html>`
-	}
-	site := func(inner string) string {
-		return `<div data-cui-layout="site" data-cui-layout-key="l:site">` +
-			`<nav><a id="goA" href="/a">A</a><a id="goPrototype" href="/prototype">Prototype names</a><a id="goPrototypePage" href="/prototype-page">Prototype page</a><a id="goS" href="/s">S</a><a id="goC" href="/c">C</a><a id="goF" href="/f">F</a></nav>` +
-			`<div data-cui-outlet="l:site#side" id="side">SIDE</div>` +
-			`<main role="main" tabindex="-1" data-cui-layout-slot="l:site" id="main">` + inner + `</main></div>`
-	}
-	home := `<p id="screen-home"><span data-cui-signal="quantity">1</span><span id="home-cart" data-cui-signal="cart">0</span></p>`
-	screenA := `<p id="screen-a"><span data-cui-signal="quantity">10</span><span id="a-cart" data-cui-signal="cart">0</span></p>`
-	prototype := `<p id="screen-prototype"><span data-cui-signal="newGlobal">7</span><span data-cui-signal="toString">11</span><span data-cui-signal="valueOf">12</span></p>`
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -60,60 +134,7 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/javascript")
 		_, _ = w.Write([]byte(src))
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		switch req.URL.Path {
-		case "/c", "/c2":
-			other := func(qty, inner string) string {
-				return doc(`{"quantity":`+qty+`,"cart":0}`,
-					`<div data-cui-layout="other" data-cui-layout-key="l:other"><nav><a id="goC2" href="/c2">C2</a></nav>`+
-						`<main role="main" tabindex="-1" data-cui-layout-slot="l:other">`+inner+`</main></div>`)
-			}
-			if req.URL.Path == "/c2" {
-				fmt.Fprint(w, other("8", `<p id="screen-c2">C2</p>`))
-			} else {
-				fmt.Fprint(w, other("7", `<p id="screen-c">C</p>`))
-			}
-			return
-		case "/s":
-			fmt.Fprint(w, doc(`{"quantity":5,"cart":0}`, site(`<p id="screen-s">S</p>`)))
-			return
-		case "/f":
-			// An outlet the live page lacks: the document cannot be read
-			// as an envelope, so its main swaps in whole.
-			fmt.Fprint(w, doc(`{"quantity":6,"cart":0}`, strings.Replace(site(`<p id="screen-f">F</p>`),
-				`<main`, `<div data-cui-outlet="l:site#extra">X</div><main`, 1)))
-			return
-		}
-		if req.Header.Get("X-Gofastr-Navigate") == "1" {
-			w.Header().Set("X-Gofastr-Partial", "true")
-			w.Header().Set("X-Gofastr-Swap", "l:site")
-			w.Header().Set("X-Gofastr-Envelope", "2")
-			if req.URL.Path == "/prototype" {
-				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":3},"g":{"newGlobal":7,"toString":11,"valueOf":12}}</script>`+
-					`<template data-cui-fill="l:site">`+prototype+`</template>`)
-			} else if req.URL.Path == "/prototype-page" {
-				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":3,"toString":21,"valueOf":22},"g":{}}</script>`+
-					`<template data-cui-fill="l:site"><p id="screen-prototype-page"><span data-cui-signal="toString">21</span><span data-cui-signal="valueOf">22</span></p></template>`)
-			} else if req.URL.Path == "/a" {
-				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":10},"g":{"cart":0}}</script>`+
-					`<template data-cui-fill="l:site">`+screenA+`</template>`)
-			} else {
-				fmt.Fprint(w, `<script type="application/json" id="gofastr-signals-partial">{"p":{"quantity":1},"g":{"cart":0}}</script>`+
-					`<template data-cui-fill="l:site">`+home+`</template>`)
-			}
-			return
-		}
-		if req.URL.Path == "/a" {
-			fmt.Fprint(w, doc(`{"quantity":10,"cart":0}`, site(screenA)))
-			return
-		}
-		if req.URL.Path == "/prototype" {
-			fmt.Fprint(w, doc(`{"quantity":3,"newGlobal":7,"toString":11,"valueOf":12}`, site(prototype)))
-			return
-		}
-		fmt.Fprint(w, doc(`{"quantity":1,"cart":0}`, site(home)))
-	})
+	mux.HandleFunc("/", serveEnvelopeSeedPage)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv

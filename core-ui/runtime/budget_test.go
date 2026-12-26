@@ -763,7 +763,7 @@ const (
 	// seed merge, and the html paint and the computed module ask that set
 	// (TestFedSignalIsUntrustedOnEverySeedPath): +111 when it landed; the
 	// merged tree measures 18620 under a line of 18623 (2026-12-18).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 268
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1337,10 +1337,11 @@ const (
 	// Partial inline CSS adoption, strict Option A single-bundle CSS fallback +
 	// bundle-membership/replacement-link waits, parallel loadModule preload,
 	// post-init global widgets skip, and hover prewarm of envelope.js (#1118).
-	// Client-side entry.redirect chain rewrite in nav.js, prefetch transition
-	// pick pass-through, and fallback error toast role="alert" in kernel.js:
-	// measured 23004 at level 1 (+2 clearance = 23006; cliff fixture re-run).
-	coreCongestionWindowGZ = 21365 + 148 + 1221 + 272
+	// Client-side entry.redirect chain rewrite with nonconflicting query merge
+	// in nav.js, prefetch transition pick pass-through, fallback error toast
+	// role="alert", and _toastOrFallback fast-path in kernel.js: measured
+	// 23135 at level 1 (+2 clearance = 23137; cliff fixture re-run).
+	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1553,12 +1554,14 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// fallback + waits (_sheetsFor/nav.js), parallel loadModule preload,
 		// post-init global-widget nav skip, and hover prewarm of envelope.js.
 		"partial inline CSS adoption, single-bundle CSS fallback, parallel module preload, global widgets skip and envelope prewarm": 1017,
-		// Measured 19906 (+2 clearance = 19908): client-side entry.redirect
-		// chain rewrite across click interception, navigate() and loadPage()
-		// (cannot demand-load: runs synchronously on click/navigate before
-		// any fetch), prefetch transition pick pass-through, and fallback
-		// error toast role="alert".
-		"client-side entry.redirect rewrite, prefetch transition pick and fallback alert role": 268,
+		// Measured 19966 (+2 clearance = 19968): client-side entry.redirect
+		// chain rewrite with nonconflicting query merge across click
+		// interception, navigate() and loadPage() (cannot demand-load: runs
+		// synchronously on click/navigate before any fetch), prefetch
+		// transition pick pass-through, fallback error toast role="alert",
+		// and _toastOrFallback short-circuit when NS.toast is already set
+		// or document.createElement is absent.
+		"client-side entry.redirect rewrite, prefetch transition pick and fallback alert role": 328,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2429,10 +2432,10 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// (stacked custom modals, static-export origin, negative-tabindex landmark filter)
 	// plus empty-signal scanner trigger in boot.js for lazy tree tab-stop repair;
 	// measured 23929 (+8 clearance).
-	// +275: client-side entry.redirect rewrite in nav.js + fallback error
-	// role="alert" in kernel.js + Object.hasOwn signal guard in widgets.js;
-	// measured 24204 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 275
+	// +335: client-side entry.redirect rewrite with query merge in nav.js +
+	// fallback error role="alert" & _toastOrFallback fast-path in kernel.js +
+	// Object.hasOwn signal guard in widgets.js; measured 24264 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2484,7 +2487,11 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// (TestFedSignalIsUntrustedOnEverySeedPath) ships here too.
 		// 13691 measured (+2 clearance, 2026-12-19, #1118): _sheetLinks/_sheetsFor
 		// bundle waits in kernel.js and parallel loadModule preload in boot.js.
-		frameBudgetGZ = 12*1024 + 1002 + 118 + 285
+		// 13723 measured (+2 clearance = 13725): _toastOrFallback fast-path
+		// (uses already-loaded/mocked NS.toast without loadModule, skips
+		// headless-feedback load when document.createElement is absent) and
+		// fallback error toast role="alert" in kernel.js.
+		frameBudgetGZ = 12*1024 + 1002 + 118 + 285 + 32
 	)
 
 	loader, err := EmbedLoaderJS()
