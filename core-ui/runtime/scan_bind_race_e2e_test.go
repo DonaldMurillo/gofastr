@@ -21,7 +21,6 @@ import (
 // as soon as it is visible. The click must commit: binding may not
 // depend on the renderer producing a frame.
 func TestNavSwappedElementsBindWithoutAFrame(t *testing.T) {
-	chromedptest.Parallel(t)
 	srv := invalidationSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
