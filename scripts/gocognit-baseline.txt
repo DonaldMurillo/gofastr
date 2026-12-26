@@ -729,14 +729,8 @@
 26 core/a2a/sse_test.go TestStreamEventSequence
 18 core/a2a/sse_test.go TestSubscribeMidRun
 17 core/a2a/sse_test.go TestSubscribeOutlivesStaleLocalRun
-21 core/acp/auth_gate_security_test.go TestSessionsRequireAuthenticate
-28 core/acp/callback_log_security_test.go TestCallbackPanicsAreLogged
-22 core/acp/panic_security_test.go TestEmbedderPanicBecomesInternalError
-30 core/acp/params_strict_security_test.go TestACPParamsRedRefuseFoldedKeys
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
-20 core/acp/server_test.go TestInitializeDeclaresAbsencesExplicitly
-33 core/acp/server_test.go TestNewSessionRefusesHeldID
 18 core/acp/sessions.go (*serverState).recordSession
 62 core/cliplugin/config.go DecodeProjectPlugins
 41 core/cliplugin/config.go FormatUserConfig
@@ -811,11 +805,8 @@
 30 core/query/orwhere_scope_security_test.go TestWhereChainsMatchALeftFoldOnSQLite
 58 core/query/query.go renumberCondition
 30 core/render/ids.go containsToken
-19 core/router/bench_test.go BenchmarkRouter_Lookup
-30 core/router/callback_recover_security_test.go TestRouterHookPanicParity
 21 core/router/fallback.go (*Router).fallbackFor
 21 core/router/fallback.go prefixCovers
-17 core/router/hook_test.go TestServeHookSkipsFallbacks
 28 core/schema/jsonschema.go FieldProperty
 16 core/schema/text_storage_security_test.go TestTextRefusesUnstorableBytes
 23 core/schema/validate.go validateDecimal
@@ -844,7 +835,6 @@
 18 core/upload/keyfold.go foldedEntryName
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
-20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
 25 core/webbotauth/sfv.go (*sfParser).parseNumber
 18 core/webbotauth/webbotauth.go (*Verifier).VerifyRequest
 17 core/webbotauth/webbotauth.go agentRefFor

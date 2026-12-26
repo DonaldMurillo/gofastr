@@ -7,7 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+var (
+	_ router.Middleware                              = middleware.Middleware(nil)
+	_ middleware.Middleware                          = router.Middleware(nil)
+	_ func(*router.Router, ...middleware.Middleware) = (*router.Router).Use
 )
 
 func TestMatchNamesTheRouteWithoutServingIt(t *testing.T) {
@@ -17,13 +24,11 @@ func TestMatchNamesTheRouteWithoutServingIt(t *testing.T) {
 	})
 	handler := http.RedirectHandler("/x", http.StatusFound)
 	r.Group("/api").Handle(http.MethodGet, "/posts/{id}", handler)
-
 	m, ok := r.Match(httptest.NewRequest(http.MethodGet, "/api/posts/4", nil))
 	if !ok || m.Method != http.MethodGet || m.Pattern != "/api/posts/{id}" || m.Handler != handler {
 		t.Errorf("match = %+v, %v", m, ok)
 	}
-	m, ok = r.Match(httptest.NewRequest(http.MethodDelete, "/api/posts/4", nil))
-	if ok || !slices.Contains(m.Allowed, http.MethodGet) {
+	if m, ok = r.Match(httptest.NewRequest(http.MethodDelete, "/api/posts/4", nil)); ok || !slices.Contains(m.Allowed, http.MethodGet) {
 		t.Errorf("other method = %+v, %v", m, ok)
 	}
 	if m, ok = r.Match(httptest.NewRequest(http.MethodGet, "/nope", nil)); ok || len(m.Allowed) != 0 {
@@ -32,11 +37,10 @@ func TestMatchNamesTheRouteWithoutServingIt(t *testing.T) {
 	r.Group("/api").Handle(http.MethodPost, "/posts/{id}", handler)
 	r.SetRouteGate(func(pattern string) bool { return strings.HasPrefix(pattern, http.MethodPost) })
 	if m, ok = r.Match(httptest.NewRequest(http.MethodGet, "/api/posts/4", nil)); ok || len(m.Allowed) != 0 {
-		t.Errorf("SECURITY: [route-disclosure] a gated route: %+v, %v", m, ok)
+		t.Errorf("SECURITY: [route-disclosure] gated route = %+v, %v", m, ok)
 	}
 }
 
-// Match has to say what ServeHTTP does with the same request.
 func TestMatchFollowsThePreRouteHookAndRedirects(t *testing.T) {
 	r := router.New()
 	answer := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
@@ -59,23 +63,20 @@ func TestMatchFollowsThePreRouteHookAndRedirects(t *testing.T) {
 		pattern, redirect string
 		status            int
 	}{
-		"/posts":    {"/posts", "", http.StatusTeapot},
-		"/es/posts": {"/posts", "", http.StatusTeapot},
-		"/old":      {"", "/posts", http.StatusPermanentRedirect},
-		"/docs?q=1": {"", "/docs/?q=1", http.StatusTemporaryRedirect},
-		"/broken":   {"", "", http.StatusInternalServerError},
-		"/nope":     {"", "", http.StatusNotFound},
+		"/posts": {"/posts", "", http.StatusTeapot}, "/es/posts": {"/posts", "", http.StatusTeapot},
+		"/old": {"", "/posts", http.StatusPermanentRedirect}, "/docs?q=1": {"", "/docs/?q=1", http.StatusTemporaryRedirect},
+		"/broken": {"", "", http.StatusInternalServerError}, "/nope": {"", "", http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		m, ok := r.Match(req)
 		if ok != (want.pattern != "") || m.Pattern != want.pattern || m.Redirect != want.redirect || w.Code != want.status || w.Header().Get("Location") != want.redirect {
-			t.Errorf("%s: match %+v, %v; served %d to %q", path, m, ok, w.Code, w.Header().Get("Location"))
+			t.Errorf("%s: match %+v %v; served %d to %q", path, m, ok, w.Code, w.Header().Get("Location"))
 		}
 	}
 	r.SetRouteGate(func(string) bool { return false })
 	if m, _ := r.Match(httptest.NewRequest(http.MethodGet, "/docs", nil)); m.Redirect != "" {
-		t.Errorf("SECURITY: [route-disclosure] a gated route's redirect shows: %+v", m)
+		t.Errorf("SECURITY: [route-disclosure] gated redirect = %+v", m)
 	}
 }
