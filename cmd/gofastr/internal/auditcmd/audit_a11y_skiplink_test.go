@@ -34,6 +34,8 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 			after: `<footer><a href="#main-content">Back to the content</a></footer>`},
 		"/no-tab-stop": {before: builtinSkipLink + `<a href="#main-content" hidden>a</a><a href="#main-content" style="visibility:hidden">b</a><a href="#main-content" tabindex="-1">c</a><div inert><a href="#main-content">d</a></div>` +
 			`<a href="#main-content" data-hui-back-to-top="">Back to top</a>`},
+		"/light-only": {before: builtinSkipLink + `<a class="light-only" href="#main-content">skip in light</a>`,
+			want: []string{`a.light-only[href="#main-content"] "skip in light"`, "App.WithSkipLabel"}},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := pages[r.URL.Path]
@@ -42,7 +44,7 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><head><title>Page</title></head><body>%s
+		fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><head><title>Page</title><style>html[data-color-scheme="dark"] .light-only{display:none}</style></head><body>%s
 <main id="main-content" tabindex="-1"><h1>Page</h1><p>one</p><p>two</p><p>three</p><p>four</p>%s</main>%s</body></html>`, p.before, p.inside, p.after)
 	}))
 	defer srv.Close()

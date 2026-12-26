@@ -195,7 +195,7 @@ type Decider func(ctx context.Context, roles []string, capability access.Permiss
 ```
 
 A `Decider` returns one of three values:
-- **`access.DecisionAllow`:** Permits immediately on permission gates (`Can`, `CanResource`, `RequirePermission`), loosening beyond role policy while still narrowed by token scopes. Role gates (`auth.RequireRole`, `auth.MCPRole`, `framework.MCPRequireRole`, `/.debug`) consult the decider as **deny-only**, so `DecisionAllow` does not bypass a missing role.
+- **`access.DecisionAllow`:** Permits immediately on Decider-aware permission gates (`CanResource`, `CanResourceExact`, `RequirePermission`), loosening beyond role policy while still narrowed by token scopes. (`access.Can` checks only token scopes and `RolePolicy`, not the `Decider`; use `CanResource` or `RequirePermission` when a `Decider` must apply.) Role gates (`auth.RequireRole`, `auth.MCPRole`, `framework.MCPRequireRole`, `/.debug`) consult the decider as **deny-only**, so `DecisionAllow` does not bypass a missing role.
 - **`access.DecisionDeny`:** Refuses immediately on both permission and role gates (tightens below role policy; even `access.Wildcard` cannot override it).
 - **`access.DecisionAbstain`** (zero value): Falls through to `RolePolicy`.
 

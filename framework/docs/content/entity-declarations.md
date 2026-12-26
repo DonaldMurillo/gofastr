@@ -151,7 +151,7 @@ What `OwnerField` enforces automatically:
 | --- | --- | --- |
 | Default (no `OwnerField`, `Access`, `Public`) | `401` | Full CRUD on all rows |
 | `Scope.OwnerField` set | `401` (and **401 until an owner extractor is registered**) | Full CRUD on own rows only |
-| `Exposure.Access` set | Disables the `401` session gate: gated verbs return `403` (unless a `Decider` allows), blank `Read` is open (`200`), and blank write verbs return `403` to everyone | Checked per verb (`Read`, `Create`, `Update`, `Delete`); blank `Read` is allowed, blank write verbs return `403` |
+| `Exposure.Access` set (at least one verb non-empty; an empty `AccessControl{}` has `Declared() == false` and leaves the default session gate active) | Disables the `401` session gate: gated verbs return `403` (unless a `Decider` allows), blank `Read` is open (`200`), and blank write verbs return `403` to everyone | Checked per verb (`Read`, `Create`, `Update`, `Delete`); blank `Read` is allowed, blank write verbs return `403` |
 | `Exposure.Public: true` | Allowed on every CRUD verb | Allowed on every CRUD verb |
 
 Combine `Scope.OwnerField` with `Exposure.Access` when you need both per-user isolation and role/permission gates, or set `Scope.CrossOwnerRead` (`cross_owner_read:` in YAML) to let staff/admin roles read across owners while keeping writes owner-scoped:

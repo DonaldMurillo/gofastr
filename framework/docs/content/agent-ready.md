@@ -40,7 +40,7 @@ func main() {
 }
 ```
 
-That mounts `/mcp` (Streamable HTTP JSON-RPC + SSE), `/llms.txt`, `/.well-known/agent-card.json`, `/.well-known/mcp.json`, and `Link` response headers on every HTML page. Add `uihost.WithRobots(...)` alongside `WithAgentReady` if you also want `/robots.txt` served with AI-bot rules.
+That mounts `/mcp` (Streamable HTTP JSON-RPC + SSE), `/llms.txt`, `/.well-known/agent-card.json`, `/.well-known/mcp.json`, and `Link` response headers on every HTML page. Add `uihost.WithRobots(...)` alongside `WithAgentReady` and set `AgentReadyConfig.AllowAIBots` if you also want `/robots.txt` served with explicit AI-bot rules.
 
 ## Discovery & markdown surfaces
 
@@ -230,13 +230,13 @@ framework.WithOAuthProtectedResource(framework.OAuthProtectedResourceConfig{
 
 `uihost` discovery URLs (`/llms.txt`, `/.well-known/agent-card.json`, `Link` headers) resolve in order: `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then request scheme + `r.Host`. Framework-owned well-known endpoints (`/.well-known/api-catalog`, `/.well-known/mcp.json`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/ucp`, etc.) read `AppConfig.BaseURL` (not `WithAgentReady.BaseURL`), then fall back to request scheme + `r.Host`.
 
-Behind a TLS-terminating proxy, set `BaseURL` (on both `AppConfig` and `WithAgentReady` when using both layers) or list the proxy in `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`) so `X-Forwarded-Proto` is trusted. `X-Forwarded-Host` is deliberately **not** honored from any caller (reflecting it into `Link` headers or discovery docs enables cache poisoning); always set `BaseURL` when a proxy rewrites the host.
+Behind a TLS-terminating proxy, set `BaseURL` (on both `AppConfig.BaseURL` and `WithAgentReady` when using both layers) or list the proxy in `AppConfig.TrustedProxies` for framework-owned discovery endpoints (such as `/.well-known/mcp.json`) and `uihost.WithTrustedProxies` for `uihost` discovery surfaces so `X-Forwarded-Proto` is trusted. `X-Forwarded-Host` is deliberately **not** honored from any caller (reflecting it into `Link` headers or discovery docs enables cache poisoning); always set `BaseURL` when a proxy rewrites the host.
 
 ## Granular options
 
 | Option | Serves |
 |---|---|
-| `uihost.WithAgentReady(cfg)` | Bundle: `/llms.txt`, agent card, `Link` headers, and AI-bot robots rules (when paired with `uihost.WithRobots`) |
+| `uihost.WithAgentReady(cfg)` | Bundle: `/llms.txt`, agent card, `Link` headers, and AI-bot robots rules (when `AgentReadyConfig.AllowAIBots` is set and paired with `uihost.WithRobots`) |
 | `uihost.WithLLMsTxt(...)` / `WithLLMsFullTxt(...)` | `/llms.txt` or `/llms-full.txt` standalone |
 | `uihost.WithAgentCard(cfg)` | `/.well-known/agent-card.json` (+ `/.well-known/jwks.json` if signed) |
 | `uihost.WithAgentLinkHeaders()` | `Link:` headers on HTML pages |

@@ -303,13 +303,18 @@ func goTmpBase(ctx context.Context, dir string) string {
 	return v
 }
 
-func resolveGoEnvPath(dir, ge string) string {
-	if ge == "" || ge == "off" || filepath.IsAbs(ge) {
-		return ""
+func isRootedPath(p string) bool {
+	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" ||
+		strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\")
+}
+
+func resolveRelativeToDir(dir, p string) string {
+	if p == "" || isRootedPath(p) {
+		return p
 	}
-	target := ge
+	target := p
 	if dir != "" {
-		target = filepath.Join(dir, ge)
+		target = filepath.Join(dir, p)
 	}
 	abs, err := filepath.Abs(target)
 	if err != nil {
@@ -318,12 +323,19 @@ func resolveGoEnvPath(dir, ge string) string {
 	return abs
 }
 
+func resolveGoEnvPath(dir, ge string) string {
+	if ge == "" || ge == "off" || isRootedPath(ge) {
+		return ""
+	}
+	return resolveRelativeToDir(dir, ge)
+}
+
 func readGoEnvTmpDir(ctx context.Context, dir string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "go", "env", "GOTMPDIR")
 	cmd.Dir = os.TempDir()
-	env := append(os.Environ(), "GOWORK=off")
+	env := append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local")
 	if resolved := resolveGoEnvPath(dir, os.Getenv("GOENV")); resolved != "" {
 		env = slices.DeleteFunc(env, func(entry string) bool {
 			name, _, _ := strings.Cut(entry, "=")
@@ -345,7 +357,11 @@ func runGoCommand(ctx context.Context, dir string, args ...string) (string, erro
 	cmd.Dir = dir
 	cmd.Env = primitives.ProjectEnv(cmd)
 	cmd.WaitDelay = goCommandWaitDelay
-	if tmpDir, err := os.MkdirTemp(goTmpBase(ctx, dir), "primitives-go-*"); err == nil {
+	base := resolveRelativeToDir(dir, goTmpBase(ctx, dir))
+	if tmpDir, err := os.MkdirTemp(base, "primitives-go-*"); err == nil {
+		if abs, err := filepath.Abs(tmpDir); err == nil {
+			tmpDir = abs
+		}
 		// RemoveAll runs after ownGoGroup's release kills the group so a
 		// SIGKILL'd go command never leaves go-build* directories behind.
 		defer os.RemoveAll(tmpDir)

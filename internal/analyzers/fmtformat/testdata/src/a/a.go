@@ -106,3 +106,62 @@ func (genBox[T]) encode(q string) string { return url.QueryEscape(q) }
 func sinkGenericMethod(b genBox[int], q string) string {
 	return fmt.Sprintf(b.encode(q), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
+
+// multi-return helper tracks taint per return position, not across all slots.
+func parts(q string) (string, string) {
+	return "q=%s", url.QueryEscape(q)
+}
+
+func multiReturnCleanFormatOK(q string) string {
+	format, value := parts(q)
+	return fmt.Sprintf(format, value)
+}
+
+func multiReturnTaintedSlotReported(q string) string {
+	_, value := parts(q)
+	return fmt.Sprintf(value) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+func multiReturnVarCleanFormatOK(q string) string {
+	var format, value = parts(q)
+	return fmt.Sprintf(format, value)
+}
+
+func multiReturnVarTaintedSlotReported(q string) string {
+	var _, value = parts(q)
+	return fmt.Sprintf(value) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+// unconditional sanitizing reassignment clears taint; conditional reassignment keeps it.
+func sanitizedUnconditionallyOK(q string) string {
+	enc := url.QueryEscape(q)
+	enc = strings.ReplaceAll(enc, "%", "%%")
+	return fmt.Sprintf(enc)
+}
+
+func sanitizedConditionallyReported(q string, flag bool) string {
+	enc := url.QueryEscape(q)
+	if flag {
+		enc = strings.ReplaceAll(enc, "%", "%%")
+	}
+	return fmt.Sprintf(enc) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+func sanitizedHelperUnconditional(q string) string {
+	enc := url.QueryEscape(q)
+	enc = strings.ReplaceAll(enc, "%", "%%")
+	return enc
+}
+
+func sanitizedHelperConditional(q string, flag bool) string {
+	enc := url.QueryEscape(q)
+	if flag {
+		enc = strings.ReplaceAll(enc, "%", "%%")
+	}
+	return enc
+}
+
+func sinkViaSanitizedHelpers(q string, flag bool) string {
+	_ = fmt.Sprintf(sanitizedHelperUnconditional(q))
+	return fmt.Sprintf(sanitizedHelperConditional(q, flag)) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
