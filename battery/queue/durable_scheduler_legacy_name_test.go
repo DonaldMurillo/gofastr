@@ -31,7 +31,7 @@ func TestPG_SchedulerKeepsLegacySchemaQualifiedTables(t *testing.T) {
 	if old.legacySchedulerName("_scheduler_schedules") == old.schedulerName("_scheduler_schedules") {
 		t.Fatal("fixture does not reach a renamed scheduler table")
 	}
-	old.schedulerLegacy = true // the names an earlier release created
+	old.schedulerLegacy = allLegacySchedulerNames() // the names an earlier release created
 	oldSched, err := NewDurableScheduler(old, cfg)
 	if err != nil {
 		t.Fatalf("old scheduler: %v", err)
@@ -49,7 +49,7 @@ func TestPG_SchedulerKeepsLegacySchemaQualifiedTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgraded scheduler: %v", err)
 	}
-	if !upgraded.schedulerLegacy {
+	if !upgraded.schedulerLegacy["_scheduler_schedules"] {
 		t.Fatal("upgraded queue ignored the scheduler tables it already had")
 	}
 	if err := sched.RunOnce(context.Background(), base.Add(time.Minute+time.Microsecond)); err != nil {
@@ -57,6 +57,62 @@ func TestPG_SchedulerKeepsLegacySchemaQualifiedTables(t *testing.T) {
 	}
 	if jobs := pendingJobs(t, upgraded); len(jobs) != 1 {
 		t.Fatalf("pending jobs = %d, want the schedule registered before the upgrade to fire once", len(jobs))
+	}
+}
+
+func allLegacySchedulerNames() map[string]bool {
+	m := map[string]bool{}
+	for _, s := range schedulerSuffixes {
+		m[s] = true
+	}
+	return m
+}
+
+// A schema-qualified queue short enough that its scheduler tables keep their
+// names, but whose longer occurrence index names an earlier release cut from
+// the whole schema.table+suffix string, keeps those indexes after the upgrade
+// instead of building a second pair on the occurrence table.
+func TestPG_SchedulerKeepsLegacyIndexNamesWhenTablesMatch(t *testing.T) {
+	db := pgtest.DB(t)
+	schema := fmt.Sprintf("lgy%d", time.Now().UnixNano()%1_000_000_000)
+	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	table := schema + ".jobs" + strings.Repeat("j", 16)
+	cfg := DurableSchedulerConfig{OwnerID: "legacy", LeaseDuration: time.Minute}
+
+	old, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.legacySchedulerName("_scheduler_occurrences") != old.schedulerName("_scheduler_occurrences") ||
+		old.legacySchedulerName("_scheduler_occurrences_schedule_job_idx") == old.schedulerName("_scheduler_occurrences_schedule_job_idx") {
+		t.Fatal("fixture must keep the occurrence table name and rename its index")
+	}
+	old.schedulerLegacy = allLegacySchedulerNames()
+	if _, err := NewDurableScheduler(old, cfg); err != nil {
+		t.Fatalf("old scheduler: %v", err)
+	}
+	occurrences := strings.TrimPrefix(old.schedulerName("_scheduler_occurrences"), schema+".")
+	count := func() int {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname = $1 AND tablename = $2`, schema, occurrences).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+
+	upgraded, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewDurableScheduler(upgraded, cfg); err != nil {
+		t.Fatalf("upgraded scheduler: %v", err)
+	}
+	if after := count(); after != before {
+		t.Fatalf("occurrence table indexes went from %d to %d after the upgrade, want no copies", before, after)
 	}
 }
 
