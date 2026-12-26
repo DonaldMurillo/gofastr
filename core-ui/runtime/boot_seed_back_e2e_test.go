@@ -18,7 +18,7 @@ import (
 // host names the seed's page-scoped keys in #gofastr-signals-page; a
 // global (cart) keeps the value the user gave it.
 func TestBackRestoresFirstPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestBackRestoresFirstPageSignals(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var qtyBack, shownAfterInc, cart, note string
 	var pwn bool
 	if err := chromedp.Do(ctx,
@@ -106,7 +106,7 @@ func TestBackRestoresFirstPageSignals(t *testing.T) {
 // the cross-chain swap (/c brings a layout chain A lacks) and a full
 // answer to a partial request (/d, a host that ignores the header).
 func TestFullDocNavAppliesPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestFullDocNavAppliesPageSignals(t *testing.T) {
 		{"#tod", "#pageD", "5"},
 	} {
 		t.Run(tc.page, func(t *testing.T) {
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 			var qty, cart string
 			var soft bool
 			if err := chromedp.Do(ctx,

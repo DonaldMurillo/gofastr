@@ -22,7 +22,7 @@ import (
 // "Network error: please try again"), and the leave guard hears that
 // the edits were not saved.
 func TestDispatchRPC_FormNetworkErrorIsNotSilent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestDispatchRPC_FormNetworkErrorIsNotSilent(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var got string
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
@@ -99,7 +99,7 @@ func TestDispatchRPC_FormNetworkErrorIsNotSilent(t *testing.T) {
 // the form had already reported ok, so the user saw "Network error" for a
 // save the server committed and the leave guard kept the edits unsaved.
 func TestDispatchRPC_FormAnsweredSaveIsNotANetworkError(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestDispatchRPC_FormAnsweredSaveIsNotANetworkError(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var got string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

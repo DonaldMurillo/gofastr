@@ -174,7 +174,7 @@ func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
 		t.Skip("e2e: -short")
 	}
 	base := startE2EServer(t)
-	ctx := newE2EBrowserCtx(t)
+	ctx := freshSiteBrowserCtx(t)
 
 	var raw, afterEmpty string
 	var emptySummary bool

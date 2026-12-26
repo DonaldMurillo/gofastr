@@ -17,7 +17,7 @@ import (
 // the module in, or at its boot capture when it loads with the first
 // navigation.
 func TestEnvelopeLeaveSkipsAnInvalidatedPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, warm string }{
 		{"module loaded before the save", `window.__gofastr.loadModule('envelope')`},
 		{"module loaded by the navigation", `0`},
@@ -28,7 +28,7 @@ func TestEnvelopeLeaveSkipsAnInvalidatedPage(t *testing.T) {
 
 func leaveSkipsInvalidated(t *testing.T, warm string) {
 	srv := commitSite(t, commitForm("rpc"), false, true)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	// The first save answers 200; the queued one is refused.
 	const answer = `window.__bodies.length === 1 ? new Response('"ok"', { status: 200, headers: { 'Content-Type': 'application/json' } }) : new Response('{"error":"no","fields":{"email":["is taken"]}}', { status: 422, headers: { 'Content-Type': 'application/json' } })`
 	// __pages counts the page fetches of /a.

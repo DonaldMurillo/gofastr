@@ -152,7 +152,7 @@ const attachedExpr = `!!(document.querySelector('[data-probe]') && document.quer
 func TestBehaviorLoadsOnMarker(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>probe target</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -172,7 +172,7 @@ func TestBehaviorLoadsOnMarker(t *testing.T) {
 func TestBehaviorNoMarkerNoFetch(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -191,7 +191,7 @@ func TestBehaviorNoMarkerNoFetch(t *testing.T) {
 func TestBehaviorLoadsOnInsertedMarker(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -220,7 +220,7 @@ func TestBehaviorLoadsOnInsertedMarker(t *testing.T) {
 func TestBehaviorScannerRunsAfterNavigate(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>first page marker</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -261,7 +261,7 @@ func TestBehaviorLoadIdleAttaches(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			registerProbe(t, registry.LoadIdle())
 			p := startProbeServer(t, head+inlineBehaviorsBlock(t), `<p data-probe>idle target</p>`, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(p.srv.URL+"/"),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -283,7 +283,7 @@ func TestBehaviorLoadIdleAttaches(t *testing.T) {
 func TestBehaviorHoverPrefetch(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -315,7 +315,7 @@ func TestBehaviorFailedFetchLeavesPageUsable(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>doomed</p>`, true)
 
 	var exceptions atomic.Int32
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedp.Listen(ctx, func(ev any) {
 		if _, ok := ev.(*cdruntime.EventExceptionThrown); ok {
 			exceptions.Add(1)
@@ -357,7 +357,7 @@ func TestBehaviorGlobalManifestPath(t *testing.T) {
 	registerProbe(t)
 	head := `<script>window.__gofastr_behaviors = {"probe-beh":{"s":["[data-probe]"]}};</script>`
 	p := startProbeServer(t, head, `<p data-probe>global path</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -384,7 +384,7 @@ func TestBehaviorFetchCarriesManifestHash(t *testing.T) {
 	head := inlineBehaviorsBlock(t) +
 		`<script type="application/json" id="gofastr-runtime-modules">{"probe-beh":"` + hash + `"}</script>`
 	p := startProbeServer(t, head, `<p data-probe>versioned</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
@@ -491,7 +491,7 @@ func TestBehaviorRequiresLoadsTheRequirementFirst(t *testing.T) {
 		registry.Markers("[data-probe]"), registry.Requires("probe-dep"))
 
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>dependent</p>`)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -527,7 +527,7 @@ func TestBehaviorThatNeverRegistersRejectsAndRetries(t *testing.T) {
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), `<p>no marker</p>`)
 	p.broken.Store(true)
 	var armed string
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -579,7 +579,7 @@ func TestBehaviorPrefetchWarmsRequirements(t *testing.T) {
 		registry.Markers("[data-probe]"), registry.Requires("probe-dep"))
 
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), ``)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -631,7 +631,7 @@ func TestBehaviorMalformedManifestsLeaveTheKernelStanding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			registerProbe(t)
 			p := startProbeServer(t, tc.head, `<p data-probe>probe marker</p><p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(p.srv.URL+"/"),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
