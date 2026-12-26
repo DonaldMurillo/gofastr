@@ -506,7 +506,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "examples": [
         {
           "bad": "r.Post(\"/webhooks/stripe\", handleStripeWebhook)",
-          "good": "stripeFmt := webhook.SignatureFormat{Header: \"Stripe-Signature\", Prefix: \"t={timestamp},v1=\", Signed: \"{timestamp}.{body}\"}\nh, _ := webhook.IngestHandler(webhook.IngestConfig{Source: \"stripe\", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})\nr.Post(\"/webhooks/stripe\", h)"
+          "good": "import \"github.com/DonaldMurillo/gofastr/battery/webhook\"\n\nfunc mountStripeWebhook(r *router.Router, secret string, inboundStore webhook.InboundStore) {\n\tstripeFmt := webhook.SignatureFormat{Header: \"Stripe-Signature\", Prefix: \"t={timestamp},v1=\", Signed: \"{timestamp}.{body}\"}\n\th, _ := webhook.IngestHandler(webhook.IngestConfig{Source: \"stripe\", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})\n\tr.Post(\"/webhooks/stripe\", h)\n}"
         }
       ],
       "doc": "overview",
@@ -3435,9 +3435,13 @@ Fix
 
 Example
   ✗ r.Post("/webhooks/stripe", handleStripeWebhook)
-  ✓ stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}
-  ✓ h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})
-  ✓ r.Post("/webhooks/stripe", h)
+  ✓ import "github.com/DonaldMurillo/gofastr/battery/webhook"
+  ✓ 
+  ✓ func mountStripeWebhook(r *router.Router, secret string, inboundStore webhook.InboundStore) {
+  ✓ 	stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}
+  ✓ 	h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})
+  ✓ 	r.Post("/webhooks/stripe", h)
+  ✓ }
 
 Docs
   gofastr docs overview
@@ -3467,7 +3471,7 @@ Relax project-wide
       "examples": [
         {
           "bad": "r.Post(\"/webhooks/stripe\", handleStripeWebhook)",
-          "good": "stripeFmt := webhook.SignatureFormat{Header: \"Stripe-Signature\", Prefix: \"t={timestamp},v1=\", Signed: \"{timestamp}.{body}\"}\nh, _ := webhook.IngestHandler(webhook.IngestConfig{Source: \"stripe\", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})\nr.Post(\"/webhooks/stripe\", h)"
+          "good": "import \"github.com/DonaldMurillo/gofastr/battery/webhook\"\n\nfunc mountStripeWebhook(r *router.Router, secret string, inboundStore webhook.InboundStore) {\n\tstripeFmt := webhook.SignatureFormat{Header: \"Stripe-Signature\", Prefix: \"t={timestamp},v1=\", Signed: \"{timestamp}.{body}\"}\n\th, _ := webhook.IngestHandler(webhook.IngestConfig{Source: \"stripe\", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})\n\tr.Post(\"/webhooks/stripe\", h)\n}"
         }
       ],
       "doc": "overview",

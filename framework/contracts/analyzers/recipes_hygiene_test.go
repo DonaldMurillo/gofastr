@@ -616,6 +616,14 @@ func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
 	sub := admin.SubGroup("/billing", layout).Standalone()
 	sub.Screen(app.NewScreen("/admin/billing", comp))
 
+	fluentSub := admin.Standalone().SubGroup("/audit", layout)
+	fluentSub.Screen(app.NewScreen("/admin/audit-log", comp))
+
+	inlineSub := site.NewScreenGroup("/admin", layout, access.RequireRole("admin")).Standalone().SubGroup("/keys", layout)
+	inlineSub.Screen(app.NewScreen("/admin/api-keys", comp))
+
+	admin.Standalone().Screen(app.NewScreen("/admin/tenants", comp))
+
 	site.NewScreenGroup("/settings", layout, access.RequireRole("admin")).Standalone().
 		Screen(app.NewScreen("/settings/profile", comp))
 }
@@ -640,5 +648,30 @@ func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
 	}, nil)
 	if !hasDiagRule(unguarded, contracts.RuleUnguardedSensitiveGet) {
 		t.Fatalf("expected GOFASTR1906 on chained screen group with nil policy, got: %+v", unguarded.Diagnostics)
+	}
+}
+
+func TestCustomIngestHandlerNameDoesNotSuppressWebhookCheck(t *testing.T) {
+	rep := runTreeContracts(t, map[string]string{
+		"webhooks.go": `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core/router"
+)
+
+func myIngestHandler(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+func wire(r *router.Router) {
+	r.Post("/webhooks/stripe", myIngestHandler)
+}
+`,
+		"webhooks_test.go": "package main\nimport \"testing\"\nfunc TestWebhooks(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(rep, contracts.RuleUnverifiedWebhook) {
+		t.Fatalf("expected GOFASTR1907 on custom myIngestHandler without signature verification, got: %+v", rep.Diagnostics)
 	}
 }
