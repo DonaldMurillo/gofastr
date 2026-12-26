@@ -268,12 +268,18 @@ func (s *SQLInboundStore) CommitDedupeKey(ctx context.Context, id string) error 
 	})
 }
 
-// ReleaseDedupeKey clears an uncommitted in-flight claim after Queue.Enqueue fails.
-func (s *SQLInboundStore) ReleaseDedupeKey(ctx context.Context, id string) error {
-	q := fmt.Sprintf("UPDATE %s SET dedupe_key = '', dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until > 0",
-		s.table, s.placeholder(1))
+// ReleaseDedupeKey atomically releases and fences an uncommitted in-flight
+// claim after Queue.Enqueue fails or times out, leaving envelopes already
+// claimed by a worker untouched so a late worker and a retry cannot both run.
+func (s *SQLInboundStore) ReleaseDedupeKey(ctx context.Context, id, lastError string, now time.Time) error {
+	q := fmt.Sprintf(`UPDATE %s
+		SET dedupe_key = '', dedupe_claimed_until = %d, status = %s, last_error = %s, updated_at = %s
+		WHERE id = %s AND dedupe_claimed_until > 0 AND status <> %s AND status <> %s`,
+		s.table, inboundClaimExpired, s.placeholder(1), s.placeholder(2), s.placeholder(3),
+		s.placeholder(4), s.placeholder(5), s.placeholder(6))
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, q, id)
+		_, err := s.db.ExecContext(ctx, q, InboundStatusFailed, lastError, now.UTC(), id,
+			InboundStatusProcessing, InboundStatusProcessed)
 		return err
 	})
 }

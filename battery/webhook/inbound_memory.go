@@ -123,15 +123,23 @@ func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error
 	return nil
 }
 
-// ReleaseDedupeKey clears an uncommitted in-flight claim after Queue.Enqueue fails.
-func (m *MemoryInboundStore) ReleaseDedupeKey(_ context.Context, id string) error {
+// ReleaseDedupeKey atomically releases and fences an uncommitted in-flight
+// claim after Queue.Enqueue fails or times out, leaving envelopes already
+// claimed by a worker untouched so a late worker and a retry cannot both run.
+func (m *MemoryInboundStore) ReleaseDedupeKey(_ context.Context, id, lastError string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if rec, ok := m.envelopes[id]; ok && rec.claimUntil > 0 {
-		rec.env.DedupeKey = ""
-		rec.claimUntil = 0
-		m.envelopes[id] = rec
+	rec, ok := m.envelopes[id]
+	if !ok || rec.claimUntil <= 0 ||
+		rec.env.Status == InboundStatusProcessing || rec.env.Status == InboundStatusProcessed {
+		return nil
 	}
+	rec.env.DedupeKey = ""
+	rec.claimUntil = inboundClaimExpired
+	rec.env.Status = InboundStatusFailed
+	rec.env.LastError = lastError
+	rec.env.UpdatedAt = now.UTC()
+	m.envelopes[id] = rec
 	return nil
 }
 
