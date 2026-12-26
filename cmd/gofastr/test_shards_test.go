@@ -18,8 +18,7 @@ import (
 // TestTestJobFailsClosedOnShardFailure pins the branch-protection invariant for
 // sharded deterministic tests: because GitHub treats a skipped required check
 // as passing, `test` (build · vet · test (blocking)) must run under
-// `!cancelled()` and fail closed in its first step whenever `test-shards` did
-// not succeed.
+// `!cancelled()` and fail closed whenever a prerequisite did not succeed.
 //
 //gofastr:test-reads /.github/workflows/ci.yml
 func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
@@ -49,14 +48,20 @@ func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
 		t.Fatal("test job has no steps")
 	}
 	first := job.Steps[0]
-	hasResultEnv := false
-	for _, v := range first.Env {
-		if strings.Contains(v, "needs.test-shards.result") {
-			hasResultEnv = true
+	needs, _ := job.Needs.([]any)
+	bash := findCoverageBash(t)
+	for dependency, variable := range map[string]string{"test-shards": "SHARDS_RESULT", "test-prep": "PREP_RESULT"} {
+		if !slices.Contains(needs, any(dependency)) || first.Env[variable] != "${{ needs."+dependency+".result }}" {
+			t.Fatalf("test must depend on %s and check its result in %s", dependency, variable)
 		}
-	}
-	if !hasResultEnv || !strings.Contains(first.Run, "exit 1") {
-		t.Fatalf("test job first step %q must check needs.test-shards.result and exit 1 on non-success (env=%v)", first.Name, first.Env)
+		for _, result := range []string{"success", "failure", "skipped", "cancelled", ""} {
+			cmd := exec.Command(bash, "-e", "-c", first.Run)
+			cmd.Env = append(os.Environ(), "SHARDS_RESULT=success", "PREP_RESULT=success", variable+"="+result)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (result == "success") {
+				t.Errorf("%s=%q: gate returned %v, output %s", dependency, result, err, out)
+			}
+		}
 	}
 }
 
