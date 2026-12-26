@@ -743,7 +743,7 @@ var webhookPathSegments = map[string]bool{
 }
 
 var webhookVerifyIdents = []string{
-	"verifysignature", "validatesignature", "verifywebhook", "constructevent", "checksignature", "verifymac", "hmac",
+	"verifysignature", "validatesignature", "verifywebhook", "constructevent", "checksignature", "verifymac", "hmac", "ingesthandler",
 }
 
 func checkUnverifiedWebhook(p *contracts.Pass) []contracts.Diagnostic {

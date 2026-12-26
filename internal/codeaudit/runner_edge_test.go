@@ -1,6 +1,9 @@
 package codeaudit
 
-import "testing"
+import (
+	"go/parser"
+	"testing"
+)
 
 func TestMatchProtectedRoutePrefixHandlesRoot(t *testing.T) {
 	for _, pat := range []string{"/", "/orders", "/admin/users"} {
@@ -26,5 +29,22 @@ func TestAppendUniqueAuditFindingsPreservesDistinctLinesInSameFile(t *testing.T)
 	})
 	if len(g.AuditFindings) != 2 {
 		t.Fatalf("got %d findings, want 2 distinct lines: %+v", len(g.AuditFindings), g.AuditFindings)
+	}
+}
+
+func TestIsInterpolatedSQLHandlesThreePartConcatAndIgnoresConstantConcat(t *testing.T) {
+	threePart, err := parser.ParseExpr(`"SELECT * FROM users WHERE name = '" + name + "'"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isInterpolatedSQL(threePart) {
+		t.Fatal("expected three-part SQL string concatenation with variable to be flagged")
+	}
+	constOnly, err := parser.ParseExpr(`"SELECT * FROM users " + "WHERE active = 1"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isInterpolatedSQL(constOnly) {
+		t.Fatal("expected pure string-literal SQL concatenation not to be flagged")
 	}
 }

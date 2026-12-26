@@ -506,7 +506,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "examples": [
         {
           "bad": "r.Post(\"/webhooks/stripe\", handleStripeWebhook)",
-          "good": "r.Post(\"/webhooks/stripe\", webhook.VerifySignature(secret, handleStripeWebhook))"
+          "good": "stripeFmt := webhook.SignatureFormat{Header: \"Stripe-Signature\", Prefix: \"t={timestamp},v1=\", Signed: \"{timestamp}.{body}\"}\nh, _ := webhook.IngestHandler(webhook.IngestConfig{Source: \"stripe\", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})\nr.Post(\"/webhooks/stripe\", h)"
         }
       ],
       "doc": "overview",
@@ -2244,7 +2244,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "examples": [
         {
           "bad": "go func() { sendReceipt(orderID) }()",
-          "good": "queue.Enqueue(ctx, \"send_receipt\", orderID)"
+          "good": "_ = q.Enqueue(ctx, queue.Job{Type: \"send_receipt\", Payload: payload})"
         }
       ],
       "doc": "overview",
@@ -2265,7 +2265,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "examples": [
         {
           "bad": "w.Header().Set(\"Content-Type\", \"text/event-stream\")",
-          "good": "// \u003cdiv data-cui-poll=\"5s\" data-cui-poll-src=\"/status\"\u003e\u003c/div\u003e\n_ = live.Publish(ctx, \"status\", payload)"
+          "good": "// \u003cdiv data-cui-poll=\"5s\" data-cui-poll-src=\"/status\"\u003e\u003c/div\u003e\n_ = statusChannel.Notify(ctx, params)"
         }
       ],
       "doc": "reactivity",
@@ -2286,7 +2286,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "examples": [
         {
           "bad": "f, hdr, _ := r.FormFile(\"avatar\")\n_ = os.WriteFile(hdr.Filename, data, 0o644)",
-          "good": "_, _ = store.Put(ctx, key, f, storage.PutOptions{ContentType: ct})"
+          "good": "err := store.Save(ctx, key, f)"
         }
       ],
       "doc": "overview",
@@ -3435,7 +3435,9 @@ Fix
 
 Example
   ✗ r.Post("/webhooks/stripe", handleStripeWebhook)
-  ✓ r.Post("/webhooks/stripe", webhook.VerifySignature(secret, handleStripeWebhook))
+  ✓ stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}
+  ✓ h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})
+  ✓ r.Post("/webhooks/stripe", h)
 
 Docs
   gofastr docs overview
@@ -3465,7 +3467,7 @@ Relax project-wide
       "examples": [
         {
           "bad": "r.Post(\"/webhooks/stripe\", handleStripeWebhook)",
-          "good": "r.Post(\"/webhooks/stripe\", webhook.VerifySignature(secret, handleStripeWebhook))"
+          "good": "stripeFmt := webhook.SignatureFormat{Header: \"Stripe-Signature\", Prefix: \"t={timestamp},v1=\", Signed: \"{timestamp}.{body}\"}\nh, _ := webhook.IngestHandler(webhook.IngestConfig{Source: \"stripe\", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})\nr.Post(\"/webhooks/stripe\", h)"
         }
       ],
       "doc": "overview",
@@ -9064,7 +9066,7 @@ Fix
 
 Example
   ✗ go func() { sendReceipt(orderID) }()
-  ✓ queue.Enqueue(ctx, "send_receipt", orderID)
+  ✓ _ = q.Enqueue(ctx, queue.Job{Type: "send_receipt", Payload: payload})
 
 Docs
   gofastr docs overview
@@ -9094,7 +9096,7 @@ Relax project-wide
       "examples": [
         {
           "bad": "go func() { sendReceipt(orderID) }()",
-          "good": "queue.Enqueue(ctx, \"send_receipt\", orderID)"
+          "good": "_ = q.Enqueue(ctx, queue.Job{Type: \"send_receipt\", Payload: payload})"
         }
       ],
       "doc": "overview",
@@ -9128,7 +9130,7 @@ Fix
 Example
   ✗ w.Header().Set("Content-Type", "text/event-stream")
   ✓ // <div data-cui-poll="5s" data-cui-poll-src="/status"></div>
-  ✓ _ = live.Publish(ctx, "status", payload)
+  ✓ _ = statusChannel.Notify(ctx, params)
 
 Docs
   gofastr docs reactivity
@@ -9158,7 +9160,7 @@ Relax project-wide
       "examples": [
         {
           "bad": "w.Header().Set(\"Content-Type\", \"text/event-stream\")",
-          "good": "// \u003cdiv data-cui-poll=\"5s\" data-cui-poll-src=\"/status\"\u003e\u003c/div\u003e\n_ = live.Publish(ctx, \"status\", payload)"
+          "good": "// \u003cdiv data-cui-poll=\"5s\" data-cui-poll-src=\"/status\"\u003e\u003c/div\u003e\n_ = statusChannel.Notify(ctx, params)"
         }
       ],
       "doc": "reactivity",
@@ -9193,7 +9195,7 @@ Fix
 Example
   ✗ f, hdr, _ := r.FormFile("avatar")
   ✗ _ = os.WriteFile(hdr.Filename, data, 0o644)
-  ✓ _, _ = store.Put(ctx, key, f, storage.PutOptions{ContentType: ct})
+  ✓ err := store.Save(ctx, key, f)
 
 Docs
   gofastr docs overview
@@ -9223,7 +9225,7 @@ Relax project-wide
       "examples": [
         {
           "bad": "f, hdr, _ := r.FormFile(\"avatar\")\n_ = os.WriteFile(hdr.Filename, data, 0o644)",
-          "good": "_, _ = store.Put(ctx, key, f, storage.PutOptions{ContentType: ct})"
+          "good": "err := store.Save(ctx, key, f)"
         }
       ],
       "doc": "overview",

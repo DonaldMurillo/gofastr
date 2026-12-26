@@ -599,3 +599,46 @@ func wire(app *framework.App) {
 		t.Fatalf("unexpected GOFASTR1905 on owner-scoped entity with org_id foreign key: %+v", rep.Diagnostics)
 	}
 }
+
+func TestChainedScreenGroupPoliciesGuardScreens(t *testing.T) {
+	guarded := runTreeContracts(t, map[string]string{
+		"screens.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, access.RequireRole("admin")).Standalone()
+	admin.Screen(app.NewScreen("/admin/users", comp))
+
+	sub := admin.SubGroup("/billing", layout).Standalone()
+	sub.Screen(app.NewScreen("/admin/billing", comp))
+
+	site.NewScreenGroup("/settings", layout, access.RequireRole("admin")).Standalone().
+		Screen(app.NewScreen("/settings/profile", comp))
+}
+`,
+		"screens_test.go": "package main\nimport \"testing\"\nfunc TestScreens(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(guarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("unexpected GOFASTR1906 on chained policy screen groups: %+v", guarded.Diagnostics)
+	}
+
+	unguarded := runTreeContracts(t, map[string]string{
+		"screens.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, nil).Standalone()
+	admin.Screen(app.NewScreen("/admin/secrets", comp))
+}
+`,
+		"screens_test.go": "package main\nimport \"testing\"\nfunc TestScreens(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(unguarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("expected GOFASTR1906 on chained screen group with nil policy, got: %+v", unguarded.Diagnostics)
+	}
+}

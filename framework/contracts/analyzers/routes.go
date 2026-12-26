@@ -343,7 +343,7 @@ func recordScreenGroupAssign(a *ast.AssignStmt, groups map[string]bool, subParen
 		groups[id.Name] = true
 		return
 	}
-	recv, method, call, ok := selectorCall(a.Rhs[0])
+	recv, method, call, ok := rootScreenGroupCall(a.Rhs[0])
 	if !ok {
 		return
 	}
@@ -353,6 +353,8 @@ func recordScreenGroupAssign(a *ast.AssignStmt, groups map[string]bool, subParen
 	if method == "SubGroup" {
 		if pid, ok := unparen(recv).(*ast.Ident); ok {
 			subParents[id.Name] = pid.Name
+		} else if exprHasGroupPolicy(recv, groups) {
+			groups[id.Name] = true
 		}
 		if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
 			groups[id.Name] = true
@@ -457,11 +459,31 @@ func exprHasGroupPolicy(e ast.Expr, policyGroups map[string]bool) bool {
 	if chainHasMethodPolicy(e) {
 		return true
 	}
-	_, method, call, ok := selectorCall(e)
+	recv, method, call, ok := rootScreenGroupCall(e)
 	if !ok {
 		return false
 	}
-	return (method == "NewScreenGroup" || method == "SubGroup") && hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):])
+	if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		return true
+	}
+	if method == "SubGroup" {
+		return exprHasGroupPolicy(recv, policyGroups)
+	}
+	return false
+}
+
+func rootScreenGroupCall(e ast.Expr) (ast.Expr, string, *ast.CallExpr, bool) {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil, "", nil, false
+		}
+		if method == "NewScreenGroup" || method == "SubGroup" {
+			return recv, method, call, true
+		}
+		cur = unparen(recv)
+	}
+	return nil, "", nil, false
 }
 
 func chainHasMethodPolicy(e ast.Expr) bool {

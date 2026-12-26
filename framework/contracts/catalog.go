@@ -1375,7 +1375,7 @@ func permissionRules() []Rule {
 		Fix:     "Verify the request HMAC signature using `battery/webhook` (or `crypto/hmac` with `hmac.Equal` against the raw body) before trusting the payload, or annotate intentionally public hooks with `//gofastr:allow(GOFASTR1907) <why>`.",
 		Doc:     "overview",
 		Examples: example(`r.Post("/webhooks/stripe", handleStripeWebhook)`,
-			`r.Post("/webhooks/stripe", webhook.VerifySignature(secret, handleStripeWebhook))`),
+			`stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}`+"\n"+`h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})`+"\n"+`r.Post("/webhooks/stripe", h)`),
 	}}
 }
 
@@ -1489,7 +1489,7 @@ func aiRules() []Rule {
 		Fix:     "Enqueue durable async work via `battery/queue` or schedule recurring work via `framework/cron`. Keep `//gofastr:allow(GOFASTR2011) <why>` only for genuinely ephemeral in-memory work.",
 		Doc:     "overview",
 		Examples: example(`go func() { sendReceipt(orderID) }()`,
-			`queue.Enqueue(ctx, "send_receipt", orderID)`),
+			`_ = q.Enqueue(ctx, queue.Job{Type: "send_receipt", Payload: payload})`),
 	}, {
 		ID: RuleHandrolledSSE, Slug: "ai/handrolled-sse-endpoint",
 		Title: "Hand-rolled text/event-stream SSE endpoint bypassing polling and /__gofastr/sse", Severity: SeverityInfo,
@@ -1498,7 +1498,7 @@ func aiRules() []Rule {
 		Fix:     "Use `data-cui-poll` for passive freshness, or push events onto the single `/__gofastr/sse` bus via `framework/live` / `framework/uihost`.",
 		Doc:     "reactivity",
 		Examples: example(`w.Header().Set("Content-Type", "text/event-stream")`,
-			`// <div data-cui-poll="5s" data-cui-poll-src="/status"></div>`+"\n"+`_ = live.Publish(ctx, "status", payload)`),
+			`// <div data-cui-poll="5s" data-cui-poll-src="/status"></div>`+"\n"+`_ = statusChannel.Notify(ctx, params)`),
 	}, {
 		ID: RuleHandrolledFileUpload, Slug: "ai/handrolled-file-upload",
 		Title: "Raw multipart file upload written to local disk bypassing battery/storage", Severity: SeverityInfo,
@@ -1507,6 +1507,6 @@ func aiRules() []Rule {
 		Fix:     "Store uploads via `battery/storage` (or `framework/file` / `framework/imagefield`) so local dev and cloud object storage share one validated path.",
 		Doc:     "overview",
 		Examples: example(`f, hdr, _ := r.FormFile("avatar")`+"\n"+`_ = os.WriteFile(hdr.Filename, data, 0o644)`,
-			`_, _ = store.Put(ctx, key, f, storage.PutOptions{ContentType: ct})`),
+			`err := store.Save(ctx, key, f)`),
 	}}
 }
