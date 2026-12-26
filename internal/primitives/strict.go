@@ -115,7 +115,7 @@ func ruleRefs(guide string) [][2]string {
 }
 
 func (l *linter) checkGoOwners(owners map[string][]*Primitive) {
-	l.file = ConfigFile
+	l.file = l.c.config.file
 	for _, ref := range l.c.config.ownedGo {
 		err := walkGoSources(l.c.fsys, ref.Value, skipProseDir, func(file string) {
 			if len(owners[file]) == 0 {

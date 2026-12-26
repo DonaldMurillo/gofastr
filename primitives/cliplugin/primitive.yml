@@ -7,6 +7,11 @@ docs:
   - framework/docs/content/cli-plugins.md
 on_change:
   - Update framework/docs/content/cli-plugins.md when changing the manifest schema, env filtering rules, or plugin subcommands.
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [framework/docs/content/cli-plugins.md]
+    why: Exported CLI plugin manifest or command API changes must update cli-plugins.md in the same commit.
 invariants:
   - id: no-builtin-shadowing
     rule: A plugin namespace name that collides with any built-in command name or alias is rejected during registration and resolution.

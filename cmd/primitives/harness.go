@@ -115,11 +115,47 @@ func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
 	all := changed
 	changed = slices.DeleteFunc(slices.Clone(all), func(file string) bool { return commentOnly(c.Root, base, file) })
 	groups := changedPackageGroups(c.Root, changed)
+	groups = addExtraTestGroups(c.Root, groups, c.ExtraTestPackages(changed))
 	modules := changedModules(c.Root, changed)
 	if len(groups) == 0 && len(modules) == 0 && !anyRegistryOrGoverned(c, changed) {
 		return stopScope{changed: all}, false
 	}
 	return stopScope{base: base, changed: changed, groups: groups, modules: modules}, true
+}
+
+func addExtraTestGroups(root string, groups []packageGroup, extraDirs []string) []packageGroup {
+	if len(extraDirs) == 0 {
+		return groups
+	}
+	synth := make([]string, 0, len(extraDirs))
+	for _, d := range extraDirs {
+		synth = append(synth, path.Join(d, "extra.go"))
+	}
+	return mergePackageGroups(groups, changedPackageGroups(root, synth))
+}
+
+func mergePackageGroups(base, extra []packageGroup) []packageGroup {
+	byDir := map[string][]string{}
+	var order []string
+	add := func(gs []packageGroup) {
+		for _, g := range gs {
+			if _, ok := byDir[g.dir]; !ok {
+				order = append(order, g.dir)
+			}
+			for _, pkg := range g.pkgs {
+				if !slices.Contains(byDir[g.dir], pkg) {
+					byDir[g.dir] = append(byDir[g.dir], pkg)
+				}
+			}
+		}
+	}
+	add(base)
+	add(extra)
+	out := make([]packageGroup, 0, len(order))
+	for _, dir := range order {
+		out = append(out, packageGroup{dir: dir, pkgs: byDir[dir]})
+	}
+	return out
 }
 
 func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
@@ -130,14 +166,23 @@ func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
 		if c.Strict() && (file == "AGENTS.md" || file == "CLAUDE.md") {
 			return true
 		}
-		if strings.EqualFold(file, primitives.ConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
+		if strings.EqualFold(file, primitives.ConfigFile) || strings.EqualFold(file, primitives.NeutralConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
 			return true
 		}
-		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return len(p.OnChange) > 0 }) {
+		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return primitiveGovernedForStop(c, p, file) }) {
 			return true
 		}
 	}
 	return false
+}
+
+func primitiveGovernedForStop(c *primitives.Registry, p *primitives.Primitive, file string) bool {
+	if len(p.OnChange) > 0 || len(p.Obligations) > 0 || (c.IsSourceFile(file) && len(p.Invariants) > 0) {
+		return true
+	}
+	return slices.ContainsFunc(p.Invariants, func(inv primitives.Invariant) bool {
+		return slices.ContainsFunc(inv.EnforcedBy, func(e primitives.Enforcer) bool { return e.Kind == primitives.KindCheck })
+	})
 }
 
 func findingMessages(findings []primitives.Finding) []string {
@@ -185,7 +230,8 @@ func stopCheckEvent(c *primitives.Registry, loadFindings []primitives.Finding, e
 	state := stopTreeState(c.Root, scope.base, scope.changed)
 	tested := state != "" && slices.Contains(toldFiles(c.Root, "stop-pass"), state)
 	problems := lintAndStaleProblems(c, append(loadFindings, c.Lint()...))
-	if !tested {
+	problems = append(problems, coChangeProblems(c, primitives.CheckOptions{Base: scope.base}, scope.base, scope.changed)...)
+	if !tested && (len(scope.modules) > 0 || len(scope.groups) > 0) {
 		goProblems, warn := runStopGoChecks(scope.modules, scope.groups)
 		problems = append(problems, goProblems...)
 		if warn != "" {
@@ -294,10 +340,36 @@ func collectStopReminders(c *primitives.Registry, session, base string, changed 
 		}
 		rememberTold(c.Root, docsKey(session), append(toldFiles(c.Root, docsKey(session)), ids...))
 	}
+	if gateNotice := manualGateStopNotice(c, session, changed); gateNotice != "" {
+		lines = append(lines, gateNotice)
+	}
 	if len(lines) == 0 {
 		return ""
 	}
 	return "Before you finish:\n\n" + strings.Join(lines, "\n\n")
+}
+
+func manualGateStopNotice(c *primitives.Registry, session string, changed []string) string {
+	gates := c.ManualGates(changed)
+	if len(gates) == 0 {
+		return ""
+	}
+	told := toldFiles(c.Root, manualGatesKey(session))
+	var fresh, freshKeys []string
+	for _, g := range gates {
+		sum := sha256.Sum256([]byte(g.Primitive + "\x00" + g.Surface + "\x00" + g.Instruction))
+		key := hex.EncodeToString(sum[:12])
+		if slices.Contains(told, key) {
+			continue
+		}
+		freshKeys = append(freshKeys, key)
+		fresh = append(fresh, fmt.Sprintf("  - %s [%s]: %s", g.Primitive, g.Surface, g.Instruction))
+	}
+	if len(fresh) == 0 {
+		return ""
+	}
+	rememberTold(c.Root, manualGatesKey(session), append(told, freshKeys...))
+	return "Manual verification gates for the primitives you changed:\n" + strings.Join(fresh, "\n")
 }
 
 const siblingsQuestion = "Does any other code path do the same job as the one you changed: a sibling handler, another mode or spelling of the same input, the layer above or below? " +
@@ -338,6 +410,8 @@ func ruleEditsKey(session string) string { return sessionStateKey("re", session)
 func siblingsKey(session string) string { return sessionStateKey("sib", session) }
 
 func docsKey(session string) string { return sessionStateKey("doc", session) }
+
+func manualGatesKey(session string) string { return sessionStateKey("mg", session) }
 
 type docsNotice struct{ primitive, text string }
 
@@ -423,15 +497,15 @@ func docsNotices(c *primitives.Registry, changed, told []string) []docsNotice {
 	}
 	for _, file := range changed {
 		col.record(c, file, told, &out)
-		if strings.HasSuffix(file, "_test.go") {
+		if c.IsTestFile(file) {
 			continue
 		}
-		goFile := strings.HasSuffix(file, ".go")
+		sourceFile := c.IsSourceFile(file)
 		for _, p := range c.Chain(file) {
 			if seen[p.ID] || slices.Contains(told, p.ID) {
 				continue
 			}
-			if notice, ok := primitiveDocsNotice(p, changed, goFile); ok {
+			if notice, ok := primitiveDocsNotice(p, changed, sourceFile); ok {
 				seen[p.ID] = true
 				out = append(out, notice)
 			}

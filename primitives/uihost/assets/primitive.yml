@@ -88,6 +88,8 @@ invariants:
       - test: framework/uihost.TestSweepAssetsReleaseKeepsAppThemeCacheForSameTheme
   - id: variant-lock-before-registry
     rule: ReleaseThemeVariant calls into core-ui/registry only after releasing the variants lock, so no registry lock is ever held while variants.mu is taken.
+    enforced_by:
+      - check: "no_call_under_lock(variants.mu -> registry.*) in framework/uihost/themevariant.go func=ReleaseThemeVariant"
     judge: Does this change call a core-ui/registry function while holding ds.variants.mu, or take ds.variants.mu from code the registry calls?
   - id: component-css-follows-request-theme
     rule: The single-component and the bundle stylesheet both render under the variant ?t= names, falling back to the app theme.

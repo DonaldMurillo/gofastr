@@ -1,0 +1,179 @@
+package primitives
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestExtraTestPackagesAndManualGates(t *testing.T) {
+	prim := validPrimitive + `obligations:
+  - kind: extra_tests
+    targets:
+      - pkg/heavy
+    why: Heavy exercises store.
+  - kind: run_gen
+    command: go generate ./pkg/store
+    verified_by: pkg/store.TestOrder
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Inspect store view in a real browser.
+`
+	root := fixture(t, prim)
+	write(t, root, ConfigFile, projectSettings("strict: false"))
+	write(t, root, "pkg/heavy/heavy_test.go", "package heavy\nfunc TestHeavy(t *testing.T) {}\n")
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatal(err, findings)
+	}
+	t.Cleanup(c.Close)
+	if got := c.Lint(); len(got) != 0 {
+		t.Fatalf("lint findings: %v", got)
+	}
+	if pkgs := c.ExtraTestPackages([]string{"pkg/store/store_test.go"}); len(pkgs) != 0 {
+		t.Fatalf("test-only change triggered extra_tests: %v", pkgs)
+	}
+	pkgs := c.ExtraTestPackages([]string{"pkg/store/store.go"})
+	if !slices.Equal(pkgs, []string{"pkg/heavy", "pkg/store"}) {
+		t.Fatalf("ExtraTestPackages = %v, want [pkg/heavy pkg/store]", pkgs)
+	}
+	gates := c.ManualGates([]string{"pkg/store/store.go"})
+	if len(gates) != 1 || gates[0].Surface != SurfaceVisualBrowser || gates[0].Primitive != "store" {
+		t.Fatalf("ManualGates = %+v", gates)
+	}
+	if gates := c.ManualGates([]string{"pkg/store/store_test.go"}); len(gates) != 0 {
+		t.Fatalf("test-only change triggered manual gate: %+v", gates)
+	}
+}
+
+func TestEvaluateCoChangeTriggers(t *testing.T) {
+	prim := validPrimitive + `obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/store.md]
+    why: Exported API updates docs.
+  - kind: co_change
+    when: struct_field_changed
+    targets: [pkg/heavy/heavy.go]
+    why: Struct fields update heavy mirror.
+`
+	root := fixture(t, prim)
+	c, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+
+	beforeSrc := `package store
+const Version = "v1"
+type Box[T any] struct {
+	V T
+}
+type Alias = int
+type Row struct {
+	ID string
+}
+func Open() error { return nil }
+func helper() int { return 1 }
+`
+	cases := []struct {
+		name     string
+		afterSrc string
+		changed  []string
+		wantWhen []string
+	}{
+		{
+			name:     "internal-body-refactor-no-trigger",
+			afterSrc: strings.Replace(beforeSrc, "return 1", "return 2", 1),
+			changed:  []string{"pkg/store/store.go"},
+		},
+		{
+			name:     "exported-const-value-triggers-exported-api",
+			afterSrc: strings.Replace(beforeSrc, `"v1"`, `"v2"`, 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI},
+		},
+		{
+			name:     "exported-func-sig-triggers-exported-api",
+			afterSrc: strings.Replace(beforeSrc, "func Open() error", "func Open(path string) error", 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI},
+		},
+		{
+			name:     "generic-type-param-constraint-change-triggers-exported-api",
+			afterSrc: strings.Replace(beforeSrc, "type Box[T any]", "type Box[T comparable]", 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI},
+		},
+		{
+			name:     "type-alias-to-defined-type-triggers-exported-api",
+			afterSrc: strings.Replace(beforeSrc, "type Alias = int", "type Alias int", 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI},
+		},
+		{
+			name:     "exported-api-satisfied-by-doc-change",
+			afterSrc: strings.Replace(beforeSrc, "func Open() error", "func Open(path string) error", 1),
+			changed:  []string{"pkg/store/store.go", "docs/store.md"},
+		},
+		{
+			name:     "struct-field-add-triggers-both-exported-and-struct",
+			afterSrc: strings.Replace(beforeSrc, "ID string", "ID string\n\tName string", 1),
+			changed:  []string{"pkg/store/store.go"},
+			wantWhen: []string{TriggerExportedAPI, TriggerStructField},
+		},
+		{
+			name:     "struct-field-satisfied-when-both-targets-change",
+			afterSrc: strings.Replace(beforeSrc, "ID string", "ID string\n\tName string", 1),
+			changed:  []string{"pkg/store/store.go", "docs/store.md", "pkg/heavy/heavy.go"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			readBefore := func(string) ([]byte, error) { return []byte(beforeSrc), nil }
+			readAfter := func(string) ([]byte, error) { return []byte(tc.afterSrc), nil }
+			got := c.EvaluateCoChange(tc.changed, readBefore, readAfter)
+			var whens []string
+			for _, v := range got {
+				whens = append(whens, v.When)
+			}
+			if !slices.Equal(whens, tc.wantWhen) {
+				t.Fatalf("violations when=%v, want %v (full: %+v)", whens, tc.wantWhen, got)
+			}
+		})
+	}
+}
+
+func TestDiffRulesDetectsObligationAndWhereEdits(t *testing.T) {
+	before := `primitive: store
+summary: Keeps rows.
+code:
+  - pkg/store/
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/store.md]
+invariants:
+  - id: judged-only
+    rule: Names are kind.
+    where: "kindName"
+    judge: Is a name unkind?
+`
+	droppedOblig := strings.Replace(before, "obligations:\n  - kind: co_change\n    when: exported_api_changed\n    targets: [docs/store.md]\n", "", 1)
+	edits := DiffRules("primitives/store/primitive.yml", []byte(before), []byte(droppedOblig))
+	if !slices.ContainsFunc(edits, func(e RuleEdit) bool { return e.Kind == "obligation" && e.Change == "removed" }) {
+		t.Fatalf("expected removed obligation edit, got %+v", edits)
+	}
+
+	editedWhere := strings.Replace(before, `where: "kindName"`, `where: "otherName"`, 1)
+	edits = DiffRules("primitives/store/primitive.yml", []byte(before), []byte(editedWhere))
+	if !slices.ContainsFunc(edits, func(e RuleEdit) bool { return e.Kind == "invariant" && e.Change == "edited" }) {
+		t.Fatalf("expected edited invariant on where change, got %+v", edits)
+	}
+
+	withoutWhere := strings.Replace(before, "    where: \"kindName\"\n", "", 1)
+	edits = DiffRules("primitives/store/primitive.yml", []byte(withoutWhere), []byte(before))
+	if !slices.ContainsFunc(edits, func(e RuleEdit) bool { return e.Kind == "invariant" && e.Change == "edited" }) {
+		t.Fatalf("expected edited invariant when narrowing judge with a new where selector, got %+v", edits)
+	}
+}

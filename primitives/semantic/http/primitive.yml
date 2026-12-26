@@ -21,6 +21,8 @@ invariants:
       - test: battery/semantic.TestHTTPAuthRunsBeforeBodyAndMediaChecks
   - id: bearer-compare-is-constant-time
     rule: requireAuth compares the SHA-256 digests of the presented bearer and the configured token with subtle.ConstantTimeCompare, so the time it takes depends on neither the token's bytes nor its length.
+    enforced_by:
+      - check: "require_call(subtle.ConstantTimeCompare) in battery/semantic/routes.go func=requireAuth"
     judge: Does requireAuth compare the bearer and the token in any other way, raw bytes through ConstantTimeCompare included, so a guess's timing can show how much of it, or its length, is right?
   - id: bearer-auth-failures-rate-limited
     rule: requireAuth limits failed bearer attempts per peer IP key (IPv6 /64 collapsed, untrusted X-Forwarded-For ignored) and answers locked peers with 429, Retry-After and Cache-Control no-store before checking credentials.

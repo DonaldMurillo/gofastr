@@ -55,9 +55,13 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallClearsUpdateLeftovers
   - id: fixture-writes-through-the-build
     rule: linuxbundletest writes bundles through WithManifest and WriteArchive, the manifest builder and archive writer gofastr desktop build uses, and differs from a release only in its payload's bytes.
+    enforced_by:
+      - check: "require_call(linuxbundle.WithManifest, linuxbundle.WriteArchive) in internal/linuxbundle/linuxbundletest/linuxbundletest.go"
     judge: Does this change make linuxbundletest build a manifest or write an archive by any path but linuxbundle.WithManifest and linuxbundle.WriteArchive?
   - id: build-identity-is-the-bundle-check
     rule: gofastr desktop build checks a Linux bundle's id, name, version and scheme through CheckIdentity, the check Open applies to a manifest, and DesktopEntry refuses a scheme off SchemeGrammar.
+    enforced_by:
+      - check: "require_call(linuxbundle.CheckIdentity) in cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go"
     judge: Does this change let gofastr desktop build or DesktopEntry accept an id, name, version or scheme that CheckIdentity refuses?
   - id: install-rolls-back-its-own
     rule: desktop install reserves each destination with Mkdir or an exclusive create, rechecks the payload while copying, and on failure removes only what this attempt created.

@@ -1,0 +1,552 @@
+package primitives
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestLanguageAdapterCommentBlanking(t *testing.T) {
+	js := JSAdapter()
+	jsSrc := []byte("const url = \"https://ok\"; // eval(bad)\nconst tpl = `/* keep */ // keep`;\n/* block eval(bad)\n   still comment */\nconst ok = 1;\n")
+	jsOut := string(js.BlankComments("app.ts", jsSrc))
+	if strings.Contains(jsOut, "eval(bad)") {
+		t.Fatalf("JS comments not blanked:\n%s", jsOut)
+	}
+	if !strings.Contains(jsOut, `"https://ok"`) || !strings.Contains(jsOut, "`/* keep */ // keep`") {
+		t.Fatalf("JS strings were corrupted:\n%s", jsOut)
+	}
+	if strings.Count(jsOut, "\n") != strings.Count(string(jsSrc), "\n") {
+		t.Fatalf("JS line count changed")
+	}
+
+	py := PythonAdapter()
+	pySrc := []byte("url = \"#keep\"\ndoc = \"\"\"\n# keep inside triple\n\"\"\"\n# danger_call() in comment\nx = 1 # trailing danger_call()\n")
+	pyOut := string(py.BlankComments("app.py", pySrc))
+	if strings.Contains(pyOut, "danger_call") {
+		t.Fatalf("Python comments not blanked:\n%s", pyOut)
+	}
+	if !strings.Contains(pyOut, `"#keep"`) || !strings.Contains(pyOut, "# keep inside triple") {
+		t.Fatalf("Python strings corrupted:\n%s", pyOut)
+	}
+
+	rs := RustAdapter()
+	rsSrc := []byte("fn keep<'a>(s: &'a str) -> char { let c = '/'; /* outer /* inner unsafe */ still unsafe */ c }\n// unsafe comment\n")
+	rsOut := string(rs.BlankComments("lib.rs", rsSrc))
+	if strings.Contains(rsOut, "unsafe") {
+		t.Fatalf("Rust comments not blanked:\n%s", rsOut)
+	}
+	if !strings.Contains(rsOut, "fn keep<'a>(s: &'a str)") || !strings.Contains(rsOut, "let c = '/'") {
+		t.Fatalf("Rust lifetimes/chars corrupted:\n%s", rsOut)
+	}
+}
+
+func TestPolyglotTypeScriptRepoEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	writePolyglotTSFixture(t, root)
+
+	ok, err := registryRoot(root)
+	if err != nil || !ok {
+		t.Fatalf("registryRoot(non-Go TS repo) = %v, %v; want true, nil", ok, err)
+	}
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load TS repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	assertPolyglotTSLoadAndLint(t, c)
+	assertPolyglotTSCoChange(t, root, c)
+	assertPolyglotTSPlanAndViolation(t, root, c)
+}
+
+func writePolyglotTSFixture(t *testing.T, root string) {
+	t.Helper()
+	write(t, root, NeutralConfigFile, `strict: true
+tool_command: "npx primitives"
+path_aliases:
+  - match: '\btheme-token\b'
+    paths: [src/ui]
+concepts:
+  - effect: raw_inner_html
+    surface: ui
+    match: '(?i)\bdangerouslySetInnerHTML\b'
+    rule: ui/no-raw-html
+    severity: block
+    instead: "Render JSX text nodes instead of raw HTML."
+    primitives: [ui]
+`)
+	write(t, root, "AGENTS.md", "1. Never inject raw HTML. `ui/no-raw-html`.\n")
+	write(t, root, "docs/ui.md", "# UI docs\n")
+	write(t, root, "src/ui/card.ts", `export interface CardProps {
+  title: string;
+}
+
+export function renderCard(props: CardProps): string {
+  // dangerouslySetInnerHTML in comment is ignored
+  return props.title;
+}
+`)
+	write(t, root, "src/ui/card.test.ts", "export function testCard() {}\n")
+	write(t, root, "primitives/northstars/frontend.yml", `northstar: frontend
+summary: Keep UI rendering safe.
+when: [editing UI components]
+covers: [ui]
+decisions:
+  - id: escaped-text-only
+    date: 2026-12-20
+    status: accepted
+    decision: Render component text through escaped JSX nodes.
+    rejected:
+      - option: Inject HTML strings directly.
+        why: Creates XSS surfaces in every component.
+`)
+	write(t, root, "primitives/ui/primitive.yml", `primitive: ui
+summary: UI card components.
+code:
+  - src/ui/
+docs:
+  - docs/ui.md
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/ui.md]
+    why: Update UI docs when exported TS APIs change.
+  - kind: co_change
+    when: struct_field_changed
+    targets: [docs/ui.md]
+    why: Update UI docs when CardProps fields change.
+  - kind: extra_tests
+    command: "npm test -- src/ui"
+    targets: [src/ui/card.test.ts]
+    why: Run UI unit tests.
+  - kind: run_gen
+    command: "npm run gen:schema"
+    verified_by: src/ui/card.test.ts
+invariants:
+  - id: no-raw-html
+    rule: Components never use dangerouslySetInnerHTML.
+    enforced_by:
+      - check: 'forbid_pattern("dangerouslySetInnerHTML") in src/ui/'
+  - id: review-card-render
+    rule: renderCard escapes titles cleanly.
+    where: 'props\.title'
+    judge: Does renderCard emit unescaped HTML?
+`)
+}
+
+func assertPolyglotTSLoadAndLint(t *testing.T, c *Registry) {
+	t.Helper()
+	if got := c.ToolCommand(); got != "npx primitives" {
+		t.Fatalf("ToolCommand = %q, want npx primitives", got)
+	}
+	if lintOut := c.Lint(); len(lintOut) != 0 {
+		t.Fatalf("Lint TS repo failed: %v", lintOut)
+	}
+	if genOut, err := c.Generate(); err != nil || len(genOut) != 0 {
+		t.Fatalf("Generate TS repo: out=%v err=%v", genOut, err)
+	}
+	if stale, err := c.Stale(); err != nil || len(stale) != 0 {
+		t.Fatalf("Stale TS repo: out=%v err=%v", stale, err)
+	}
+	checks := c.Checks([]string{"src/ui/card.ts"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "renderCard" {
+		t.Fatalf("TS where site mismatch: %+v", checks)
+	}
+}
+
+func assertPolyglotTSCoChange(t *testing.T, root string, c *Registry) {
+	t.Helper()
+	beforeTS, _ := os.ReadFile(filepath.Join(root, "src/ui/card.ts"))
+	bodyOnly := []byte(strings.Replace(string(beforeTS), "return props.title;", "return props.title.trim();", 1))
+	apiEdit := []byte(strings.Replace(string(beforeTS), "props: CardProps", "props: CardProps, dense: boolean", 1))
+	fieldEdit := []byte(strings.Replace(string(beforeTS), "title: string;", "title: string;\n  subtitle?: string;", 1))
+	readMap := func(m map[string][]byte) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) { return m[p], nil }
+	}
+	if v := c.EvaluateCoChange([]string{"src/ui/card.ts"}, readMap(map[string][]byte{"src/ui/card.ts": beforeTS}), readMap(map[string][]byte{"src/ui/card.ts": bodyOnly})); len(v) != 0 {
+		t.Fatalf("body-only TS edit should not fire co_change, got %+v", v)
+	}
+	if v := c.EvaluateCoChange([]string{"src/ui/card.test.ts"}, readMap(map[string][]byte{"src/ui/card.test.ts": nil}), readMap(map[string][]byte{"src/ui/card.test.ts": []byte("export function x() {}\n")})); len(v) != 0 {
+		t.Fatalf("TS test file edit should not fire co_change, got %+v", v)
+	}
+	if v := c.EvaluateCoChange([]string{"src/ui/card.ts"}, readMap(map[string][]byte{"src/ui/card.ts": beforeTS}), readMap(map[string][]byte{"src/ui/card.ts": apiEdit})); len(v) != 1 || v[0].When != TriggerExportedAPI {
+		t.Fatalf("TS exported_api_changed expected 1 violation, got %+v", v)
+	}
+	if v := c.EvaluateCoChange([]string{"src/ui/card.ts"}, readMap(map[string][]byte{"src/ui/card.ts": beforeTS}), readMap(map[string][]byte{"src/ui/card.ts": fieldEdit})); len(v) != 2 {
+		t.Fatalf("TS interface field edit should fire both exported_api_changed and struct_field_changed, got %+v", v)
+	}
+}
+
+func assertPolyglotTSPlanAndViolation(t *testing.T, root string, c *Registry) {
+	t.Helper()
+	beforeTS, _ := os.ReadFile(filepath.Join(root, "src/ui/card.ts"))
+	plan := c.PlanWork("Update renderCard to use dangerouslySetInnerHTML", nil)
+	if plan.Status != StatusBlocked || !slices.Contains(plan.Owners, "ui") || !slices.Contains(plan.GroundedSyms, "renderCard") {
+		t.Fatalf("TS PlanWork blocked mismatch: %+v", plan)
+	}
+	aliasPlan := c.PlanWork("Adjust theme-token spacing", nil)
+	if aliasPlan.Status != StatusSettled || !slices.Contains(aliasPlan.Owners, "ui") {
+		t.Fatalf("TS path_alias PlanWork mismatch: %+v", aliasPlan)
+	}
+	write(t, root, "src/ui/card.ts", string(beforeTS)+"\nexport const bad = 'dangerouslySetInnerHTML';\n")
+	if lintOut := c.Lint(); len(lintOut) == 0 || !strings.Contains(lintOut[0].Msg, "forbid_pattern") {
+		t.Fatalf("expected forbid_pattern failure on real TS violation, got %v", lintOut)
+	}
+}
+
+func TestPolyglotPythonRepo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "docs/auth.md", "# Auth\n")
+	write(t, root, "app/auth.py", `class TokenConfig:
+    issuer: str
+
+class AuthService:
+    def verify_token(self, raw: str) -> bool:
+        # eval(raw) inside comment must not match
+        return raw.startswith("ok_")
+
+def issue_token(user: str) -> str:
+    return "ok_" + user
+`)
+	write(t, root, "tests/test_auth.py", "def test_verify_token():\n    assert True\n")
+	write(t, root, "primitives/auth/primitive.yml", `primitive: auth
+summary: Python token auth.
+code:
+  - app/auth.py
+docs:
+  - docs/auth.md
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/auth.md]
+    why: Sync auth docs.
+  - kind: co_change
+    when: struct_field_changed
+    targets: [docs/auth.md]
+    why: Sync config fields.
+invariants:
+  - id: no-eval
+    rule: Never call eval in auth code.
+    enforced_by:
+      - check: 'forbid_pattern("\\beval\\(") in app/auth.py'
+  - id: check-prefix
+    rule: verify_token validates prefix.
+    where: 'startswith'
+    judge: Does verify_token accept an empty prefix?
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load Python repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if c.ToolCommand() != "primitives" {
+		t.Fatalf("default non-Go ToolCommand = %q, want primitives", c.ToolCommand())
+	}
+	if out := c.Lint(); len(out) != 0 {
+		t.Fatalf("Lint Python repo: %v", out)
+	}
+	checks := c.Checks([]string{"app/auth.py"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "AuthService.verify_token" {
+		t.Fatalf("Python where site mismatch: %+v", checks)
+	}
+	plan := c.PlanWork("Harden AuthService.verify_token and issue_token", nil)
+	if plan.Status != StatusSettled || !slices.Contains(plan.Owners, "auth") || !slices.Contains(plan.GroundedSyms, "issue_token") {
+		t.Fatalf("Python PlanWork mismatch: %+v", plan)
+	}
+	beforePy, _ := os.ReadFile(filepath.Join(root, "app/auth.py"))
+	fieldEdit := []byte(strings.Replace(string(beforePy), "issuer: str", "issuer: str\n    ttl_seconds: int", 1))
+	v := c.EvaluateCoChange([]string{"app/auth.py"},
+		func(string) ([]byte, error) { return beforePy, nil },
+		func(string) ([]byte, error) { return fieldEdit, nil })
+	if len(v) != 1 || v[0].When != TriggerStructField {
+		t.Fatalf("Python struct_field_changed mismatch: %+v", v)
+	}
+}
+
+func TestPolyglotRustRepo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "docs/cache.md", "# Cache\n")
+	write(t, root, "src/cache.rs", `pub struct CacheConfig {
+    pub max_entries: usize,
+}
+
+impl CacheStore {
+    pub fn evict_stale(&mut self, now: u64) -> usize {
+        /* unsafe { nested /* unsafe */ } */
+        let _ = now;
+        0
+    }
+}
+`)
+	write(t, root, "primitives/cache/primitive.yml", `primitive: cache
+summary: Rust LRU cache.
+code:
+  - src/cache.rs
+docs:
+  - docs/cache.md
+obligations:
+  - kind: co_change
+    when: struct_field_changed
+    targets: [docs/cache.md]
+    why: Document CacheConfig fields.
+invariants:
+  - id: no-unsafe
+    rule: Cache avoids unsafe blocks.
+    enforced_by:
+      - check: 'forbid_pattern("\\bunsafe\\b") in src/cache.rs'
+  - id: review-evict
+    rule: evict_stale cleans expired items.
+    where: 'let _ = now'
+    judge: Does evict_stale ignore now?
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load Rust repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if out := c.Lint(); len(out) != 0 {
+		t.Fatalf("Lint Rust repo: %v", out)
+	}
+	checks := c.Checks([]string{"src/cache.rs"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "CacheStore.evict_stale" {
+		t.Fatalf("Rust where site mismatch: %+v", checks)
+	}
+	plan := c.PlanWork("Fix CacheStore.evict_stale TTL handling", nil)
+	if plan.Status != StatusSettled || !slices.Contains(plan.Owners, "cache") || !slices.Contains(plan.GroundedSyms, "CacheStore.evict_stale") {
+		t.Fatalf("Rust PlanWork mismatch: %+v", plan)
+	}
+	beforeRs, _ := os.ReadFile(filepath.Join(root, "src/cache.rs"))
+	fieldEdit := []byte(strings.Replace(string(beforeRs), "pub max_entries: usize,", "pub max_entries: usize,\n    pub ttl_secs: u64,", 1))
+	v := c.EvaluateCoChange([]string{"src/cache.rs"},
+		func(string) ([]byte, error) { return beforeRs, nil },
+		func(string) ([]byte, error) { return fieldEdit, nil })
+	if len(v) != 1 || v[0].When != TriggerStructField {
+		t.Fatalf("Rust struct_field_changed mismatch: %+v", v)
+	}
+}
+
+type sqlTestAdapter struct{}
+
+func (sqlTestAdapter) Name() string                                { return "sql" }
+func (sqlTestAdapter) Extensions() []string                        { return []string{".sql"} }
+func (sqlTestAdapter) IsTestFile(string) bool                      { return false }
+func (sqlTestAdapter) FuncSpans(string, []byte) []FuncSpan         { return nil }
+func (sqlTestAdapter) IndexSymbols(string, []byte) []IndexedSymbol { return nil }
+func (sqlTestAdapter) APISurface(string, []byte) (string, bool)    { return "", false }
+
+func (sqlTestAdapter) BlankComments(_ string, src []byte) []byte {
+	lines := strings.Split(string(src), "\n")
+	for i, l := range lines {
+		if idx := strings.Index(l, "--"); idx >= 0 {
+			lines[i] = l[:idx] + strings.Repeat(" ", len(l)-idx)
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+func TestLoadWithOptionsCustomAdapterAndOverrides(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "custom.yml", "strict: false\n")
+	write(t, root, "migrations/001.sql", "-- DROP TABLE legacy\nCREATE TABLE users (id INT);\n")
+	write(t, root, "primitives/db/primitive.yml", `primitive: db
+summary: SQL migrations.
+code:
+  - migrations/
+invariants:
+  - id: no-drop
+    rule: Migrations never drop tables.
+    enforced_by:
+      - check: 'forbid_pattern("DROP TABLE") in migrations/'
+`)
+
+	c, findings, err := LoadWithOptions(root, Options{
+		ConfigFile:  "custom.yml",
+		ToolCommand: "my-rules",
+		Languages:   []LanguageAdapter{sqlTestAdapter{}},
+		Concepts: []ConceptRule{{
+			Effect:     "drop_table",
+			Surface:    "db",
+			Match:      `(?i)\bdrop\s+table\b`,
+			Rule:       "db/no-drop",
+			Severity:   "block",
+			Instead:    "Archive columns instead of dropping tables.",
+			Primitives: []string{"db"},
+		}},
+		PathAliases: []PathAlias{{
+			Match: `\bschema-migration\b`,
+			Paths: []string{"migrations"},
+		}},
+	})
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("LoadWithOptions: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	if c.ToolCommand() != "my-rules" {
+		t.Fatalf("ToolCommand = %q, want my-rules", c.ToolCommand())
+	}
+	if out := c.Lint(); len(out) != 0 {
+		t.Fatalf("custom SQL comment blanker should pass lint, got %v", out)
+	}
+	plan := c.PlanWork("Add a schema-migration to DROP TABLE users", nil)
+	if plan.Status != StatusBlocked || !slices.Contains(plan.Owners, "db") {
+		t.Fatalf("custom Options PlanWork mismatch: %+v", plan)
+	}
+
+	dirRoot := t.TempDir()
+	write(t, dirRoot, "go.mod", "module example.test/custom\n")
+	write(t, dirRoot, NeutralConfigFile, "strict: false\ndirective_prefixes: ['//mytool:']\nimport_check_pkg: \"example.test/custom/check\"\n")
+	write(t, dirRoot, "pkg/a/a.go", "package a\n//mytool:allow\nfunc A() {}\n")
+	write(t, dirRoot, "pkg/b/b.go", "package b\nfunc B() {}\n")
+	write(t, dirRoot, "primitives/a/primitive.yml", `primitive: a
+summary: Package A.
+code: [pkg/a/]
+imports:
+  - deny: pkg/b
+    from: [pkg/a]
+    why: Keep a decoupled from b.
+    instead: Pass an interface.
+invariants:
+  - id: zero-internal-comments
+    rule: No internal comments outside directives.
+    enforced_by:
+      - max_go_internal_comment_lines: 0
+`)
+	dc, df, err := Load(dirRoot)
+	if err != nil || len(df) != 0 {
+		t.Fatalf("Load directive_prefixes fixture: err=%v findings=%v", err, df)
+	}
+	defer dc.Close()
+	if out := dc.Lint(); len(out) != 0 {
+		t.Fatalf("directive_prefixes should exempt //mytool: comment, got %v", out)
+	}
+	genFiles, err := dc.Generate()
+	if err != nil || !strings.Contains(string(genFiles["pkg/a/"+ImportsTestFile]), `"example.test/custom/check"`) {
+		t.Fatalf("import_check_pkg override missing in generated file: err=%v out=%s", err, string(genFiles["pkg/a/"+ImportsTestFile]))
+	}
+}
+
+func TestLanguageAdapterAdversarialJS(t *testing.T) {
+	js := JSAdapter()
+	if got := string(js.BlankComments("a.ts", []byte("const r = /https:\\/\\//; eval(x);\nconst r2 = /\\/\\*/;\neval(y);\n"))); !strings.Contains(got, "eval(x)") || !strings.Contains(got, "eval(y)") {
+		t.Fatalf("JS regex literals corrupted comment blanking:\n%s", got)
+	}
+	jsBrace := []byte("export function renderCard() {\n  const s = \"}\";\n  return dangerCall();\n}\n")
+	if spans := js.FuncSpans("a.ts", jsBrace); len(spans) != 1 || spans[0].End != 4 {
+		t.Fatalf("JS brace in string cut FuncSpan short: %+v", spans)
+	}
+	jsClassA := []byte("export class AuthService {\n  private helper() {\n    innerCall();\n  }\n  verifyToken(\n    raw: string,\n  ): boolean {\n    innerCall();\n    return raw.length > 0;\n  }\n}\n")
+	jsClassBody := []byte(strings.Replace(string(jsClassA), "raw.length > 0", "raw.length > 5", 1))
+	jsClassAPI := []byte(strings.Replace(string(jsClassA), "raw: string,", "raw: string,\n    strict: boolean,", 1))
+	aSurf, _ := js.APISurface(TriggerExportedAPI, jsClassA)
+	bSurf, _ := js.APISurface(TriggerExportedAPI, jsClassBody)
+	cSurf, _ := js.APISurface(TriggerExportedAPI, jsClassAPI)
+	if aSurf != bSurf {
+		t.Fatalf("JS class body edit false-positived API surface:\n%s\nvs\n%s", aSurf, bSurf)
+	}
+	if aSurf == cSurf {
+		t.Fatalf("JS multiline class method param change missed:\n%s", aSurf)
+	}
+	if strings.Contains(aSurf, "innerCall") || strings.Contains(aSurf, "helper") {
+		t.Fatalf("JS private method or inner call leaked into exported API:\n%s", aSurf)
+	}
+	classSpans := js.FuncSpans("a.ts", jsClassA)
+	if got := enclosingSpanAt(classSpans, 8); got != "AuthService.verifyToken" {
+		t.Fatalf("line inside JS class method mapped to %q, want AuthService.verifyToken (spans=%+v)", got, classSpans)
+	}
+}
+
+func TestLanguageAdapterAdversarialPythonAndRust(t *testing.T) {
+	py := PythonAdapter()
+	pyClassA := []byte("class AuthService:\n    def verify_token(\n        self,\n        raw: str,\n    ) -> bool:\n        return True\n")
+	pyClassBody := []byte(strings.Replace(string(pyClassA), "return True", "return len(raw) > 0", 1))
+	pyClassAPI := []byte(strings.Replace(string(pyClassA), "raw: str,", "raw: str,\n        strict: bool = True,", 1))
+	pa, _ := py.APISurface(TriggerExportedAPI, pyClassA)
+	pb, _ := py.APISurface(TriggerExportedAPI, pyClassBody)
+	pc, _ := py.APISurface(TriggerExportedAPI, pyClassAPI)
+	if pa != pb {
+		t.Fatalf("Python class body edit false-positived API surface:\n%s\nvs\n%s", pa, pb)
+	}
+	if pa == pc {
+		t.Fatalf("Python multiline public class method change missed:\n%s", pa)
+	}
+
+	rs := RustAdapter()
+	rsRaw := []byte("fn ok() {\n    let a = r#\"C:\\\"#;\n    let b = r#\"say \"hi\" /* not comment\"#;\n    unsafe { boom(); }\n}\n")
+	if got := string(rs.BlankComments("lib.rs", rsRaw)); !strings.Contains(got, "unsafe") {
+		t.Fatalf("Rust raw strings broke comment blanking:\n%s", got)
+	}
+	rsImpl := []byte("impl<'a> Cache<'a> for CacheStore<'a> {\n    pub fn evict(\n        &mut self,\n        now: u64,\n    ) {\n        let _ = now;\n    }\n}\npub enum Role {\n    Admin,\n}\n")
+	if spans := rs.FuncSpans("lib.rs", rsImpl); len(spans) != 1 || spans[0].Name != "CacheStore.evict" {
+		t.Fatalf("Rust impl<'a> Trait<'a> for Type<'a> span mismatch: %+v", spans)
+	}
+	rsEnumB := []byte(strings.Replace(string(rsImpl), "Admin,", "Admin,\n    Guest,", 1))
+	rsFnB := []byte(strings.Replace(string(rsImpl), "now: u64,", "now: u64,\n        limit: usize,", 1))
+	ra, _ := rs.APISurface(TriggerExportedAPI, rsImpl)
+	rb, _ := rs.APISurface(TriggerExportedAPI, rsEnumB)
+	rc, _ := rs.APISurface(TriggerExportedAPI, rsFnB)
+	if ra == rb || ra == rc {
+		t.Fatalf("Rust enum variant or multiline pub fn change missed:\nbase=%s\nenum=%s\nfn=%s", ra, rb, rc)
+	}
+}
+
+func TestLanguageAdapterAdversarialRound2(t *testing.T) {
+	js := JSAdapter()
+	tsArrow := []byte("export const parseToken = <T>(\r\n  raw: string,\r\n): T => {\r\n  return JSON.parse(raw);\r\n};\r\nexport const formatDate = (d: Date): string => {\r\n  return d.toISOString();\r\n};\r\nexport const double = (n: number): number => n * 2;\r\nexport function afterArrow() {\r\n  return 1;\r\n}\r\n")
+	tsSpans := js.FuncSpans("a.ts", tsArrow)
+	wantTS := []FuncSpan{
+		{Name: "parseToken", Start: 1, End: 5},
+		{Name: "formatDate", Start: 6, End: 8},
+		{Name: "double", Start: 9, End: 9},
+		{Name: "afterArrow", Start: 10, End: 12},
+	}
+	if !slices.Equal(tsSpans, wantTS) {
+		t.Fatalf("TS arrow FuncSpans = %+v, want %+v", tsSpans, wantTS)
+	}
+
+	py := PythonAdapter()
+	pySrc := []byte("def verify_token(\r\n    raw: str,\r\n    strict: bool = True,\r\n) -> bool:\r\n    return raw.startswith('ok')\r\n\r\nclass AuthService(\r\n    BaseService,\r\n):\r\n    issuer: str\r\n    def check(self, raw: str) -> bool:\r\n        return True\r\n")
+	pySpans := py.FuncSpans("a.py", pySrc)
+	wantPy := []FuncSpan{
+		{Name: "verify_token", Start: 1, End: 5},
+		{Name: "AuthService", Start: 7, End: 12},
+		{Name: "AuthService.check", Start: 11, End: 12},
+	}
+	if !slices.Equal(pySpans, wantPy) {
+		t.Fatalf("Python multiline FuncSpans = %+v, want %+v", pySpans, wantPy)
+	}
+	pyFields, _ := py.APISurface(TriggerStructField, pySrc)
+	if !strings.Contains(pyFields, "AuthService.issuer:str") {
+		t.Fatalf("Python multiline class fields missing: %q", pyFields)
+	}
+	pyAPI, _ := py.APISurface(TriggerExportedAPI, pySrc)
+	if !strings.Contains(pyAPI, "AuthService.def check(self, raw: str) -> bool:") {
+		t.Fatalf("Python multiline class method missing from API surface: %q", pyAPI)
+	}
+
+	rs := RustAdapter()
+	rsImpl := []byte("impl<T> CacheStore<T>\r\nwhere\r\n    T: std::fmt::Debug,\r\n{\r\n    pub fn evict(&mut self) {\r\n        let _ = 1;\r\n    }\r\n}\r\n")
+	if spans := rs.FuncSpans("lib.rs", rsImpl); len(spans) != 1 || spans[0].Name != "CacheStore.evict" || spans[0].End != 7 {
+		t.Fatalf("Rust impl multiline where span mismatch: %+v", spans)
+	}
+	rsStructA := []byte("pub struct Cache<T>\r\nwhere\r\n    T: Eq,\r\n{\r\n    pub cap: usize,\r\n}\r\n")
+	rsStructB := []byte("pub struct Cache<T>\r\nwhere\r\n    T: Eq,\r\n{\r\n    pub cap: usize,\r\n    pub ttl: u64,\r\n}\r\n")
+	sa, _ := rs.APISurface(TriggerStructField, rsStructA)
+	sb, _ := rs.APISurface(TriggerStructField, rsStructB)
+	if sa == "" || sa == sb || strings.Contains(sa, "T: Eq") {
+		t.Fatalf("Rust struct multiline where fields mismatch: A=%q B=%q", sa, sb)
+	}
+	rsTraitA := []byte("pub trait Store {\n    fn get(&self, key: &str) -> Option<String>;\n}\n")
+	rsTraitB := []byte("pub trait Store {\n    fn get(&self, key: &str) -> Option<String>;\n    fn del(&mut self, key: &str);\n}\n")
+	ta, _ := rs.APISurface(TriggerExportedAPI, rsTraitA)
+	tb, _ := rs.APISurface(TriggerExportedAPI, rsTraitB)
+	tf, _ := rs.APISurface(TriggerStructField, rsTraitA)
+	if ta == tb || tf != "" {
+		t.Fatalf("Rust pub trait surface mismatch: apiA=%q apiB=%q fields=%q", ta, tb, tf)
+	}
+}

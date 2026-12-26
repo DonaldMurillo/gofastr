@@ -18,10 +18,12 @@ reviewer instead (`judge`).
 ```
 go run ./cmd/primitives                  # the top-level north stars (or `list --all` for top-level primitives)
 go run ./cmd/primitives about <work>...  # how we work and what is already built for a type of work
+go run ./cmd/primitives plan [--json] <task>... # deterministic Pass-1 IntentGraph work plan (exits 1 when blocked)
+go run ./cmd/primitives compile-rule [--json] [--primitive <id>] <english>... # lower English into verified check/obligation YAML
 go run ./cmd/primitives for <path>...    # what governs these files
 go run ./cmd/primitives show <id>        # one north star or primitive's details and its children
-go run ./cmd/primitives lint [--strict]  # validate the registry, its references and configured limits
-go run ./cmd/primitives check [--strict] [--staged] # lint, gen --check (exit 1 on failure), and advisory review packet (rule edits, twins, docs, on_change, judged, north stars)
+go run ./cmd/primitives lint [--strict]  # validate the registry, its references, check enforcers and configured limits
+go run ./cmd/primitives check [--strict] [--staged] # lint, gen --check, co_change obligations (exit 1 on failure), and review packet
 go run ./cmd/primitives prove            # break the guards your change touched against their named tests
 go run ./cmd/primitives assurance [id] [--json] # verification tier breakdown (formal, property, example, judged)
 ```
@@ -183,6 +185,17 @@ decisions:
 Quote any string that holds `: ` or ` #`. Block scalars (`|`, `>`) are not
 read; a rule or a reason is one sentence on one line.
 
+### Declarative `check`, typed `obligations`, and `where` selectors
+
+- **`enforced_by: - check: "<expr>"`** runs a bounded, zero-LLM static check directly through `fs.FS` during `lint` and `check --staged` (ranked in the `formal` tier). Supported ops: `forbid_call(a, b)`, `require_call(a)`, `forbid_type_assert(Type)` (covering type assertions and type-switch cases), `call_order(first < second) func=<Name>` (requiring `first` to dominate `second` across branches), `lock_order(aMu < bMu, cMu)`, `no_call_under_lock(mu -> target)`, `symbol_pin(<var|const|type|func>: Name)`, `forbid_pattern("<re2>")`, and `file_parity(<pathA> == <pathB>)`. Optional trailing clauses (not accepted on `file_parity`): `in <path>...`, `func=<Name>`, `exclude=<path>,...`. Default scope when `in` is omitted is the primitive's `code` plus any invariant `applies`.
+- **`obligations:`** declares executable post-change duties on a primitive:
+  - `kind: extra_tests` with `targets: [<pkg dir>...]` (or a non-Go `command:` with optional path `targets:`) — for Go packages, `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
+  - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the language-adapter API surface trigger fires and none of `targets` changed in the diff (supports Go, JS/TS, Python, Rust, and custom adapters; test files are ignored).
+  - `kind: run_gen` with `command:` and `verified_by: <pkg>.<TestName>` (or a non-Go test file path) — `lint` verifies the target exists and `stop` includes Go test packages.
+  - `kind: manual_gate` with `surface: visual_browser | cross_os | hardware` and `instruction:` — surfaced under `MANUAL GATES` in `check` and `plan`, and reminded once per session by `stop`.
+- **`where: "<re2>"`** on a judged invariant narrows `judge` and `check` to changed files with at least one non-comment match (using the file's `LanguageAdapter` comment blanker and enclosing function spans) and attaches exact `file:line (Func): snippet` sites.
+- **`plan`** grounds mentioned paths (including root-level files), `path_aliases`, primitive IDs, and symbols (Go, JS/TS, Python, Rust, or custom adapters), blocks on import bans or configured `concepts` hard rules (escalating matching `guard` rules to `block` regardless of order while keeping pure read-only questions settled), surfaces top matched accepted decisions and invariants (guarding when a task proposes a previously rejected option), and lists sibling symbols, twins, extra test packages, and manual gates. The Go `primitives` package re-exports `GraphVersion` and all `Node*`, `Status*`, and `Edge*` constants for callers inspecting `WorkPlan` and `IntentGraph`.
+
 A file has one owner chain, but a rule can govern files of other
 primitives. `applies` names them, in the same form as `code`, and the
 rule then shows for those files too: in `primitives for`, in the stop
@@ -218,7 +231,9 @@ site needs no change.
 ## Project settings
 
 Configure the checker under `primitives` in `gofastr.settings.yml` at the
-registry root. Use the exact lowercase filename on every platform.
+registry root (or in a standalone `primitives.yml` for non-GoFastr and
+polyglot repositories without `go.mod`). Use the exact lowercase filename on
+every platform.
 Strict checks apply by default to `lint`, `check` and the agent
 Stop hook, including in projects without a settings file.
 Set `strict: false` in this section to opt out. Use `lint --strict` or `check --strict` to
@@ -230,18 +245,45 @@ changing an enforcer source appears in the review packet.
 primitives:
   strict: true
   owned_go: [cmd, internal]
+  tool_command: "gofastr primitives"
+  import_check_pkg: "github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck"
+  docs_prefixes: [docs/, framework/docs/content/]
+  directive_prefixes: ["//mytool:"]
   analyzers:
     dir: internal/analyzers
     suite: internal/analyzers/suite/suite.go
   contracts:
     catalog: framework/contracts/catalog.go
+  path_aliases:
+    - match: '\btheme-token\b'
+      paths: [src/ui]
+  concepts:
+    - effect: inline_css
+      surface: ui
+      match: '(?i)\binline style\b'
+      rule: ui/no-inline-style
+      severity: block
+      instead: "Use theme tokens."
+      primitives: [ui]
+      paths: [src/ui]
 ```
 
-Each key under `primitives` is optional. The analyzer and contract paths above are
+Each key under `primitives` is optional; keep settings in one file (having both
+`gofastr.settings.yml` and `primitives.yml` is a lint error). Lint also checks
+that every `concepts` rule, primitive ID, and path and every `path_aliases` path
+exists, and that `severity` is paired with a `rule`. Weakening `concepts` or
+`path_aliases` in either config file appears in `RuleEdits` during `check` and
+`stop`. `check --staged` and `install-hooks` work with either `go.mod` or a
+standalone `primitives.yml`. The analyzer and contract paths above are
 the defaults. Set them to the files in your own module. An `analyzer` names
 a package under `dir` imported by `suite`. A `contract` names a string literal
 declared as a Go constant in `catalog`. Lint checks the Go source without
-running either tool. The [other-module walkthrough](../framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module)
+running either tool. For custom languages or programmatic overrides in Go, call
+`primitives.LoadWithOptions(root, primitives.Options{...})` with any custom
+`LanguageAdapter` implementations alongside the built-in `GoAdapter`,
+`JSAdapter`, `PythonAdapter`, and `RustAdapter` returned by `DefaultLanguages()`
+(and inspect `reg.Languages()`, `reg.IsSourceFile(path)`, and `reg.IsTestFile(path)`).
+The [other-module walkthrough](../framework/docs/content/building-with-agents.md#using-primitives-in-another-go-module)
 shows how to use `github.com/DonaldMurillo/gofastr/primitives` from Go tests.
 
 ## What the harness enforces
@@ -335,6 +377,15 @@ in `.claude/settings.json`).
   so lint can validate references for other platforms and opt-in test runs.
 - An analyzer that is not registered or a contract rule that is not in
   the catalog.
+- A `check` enforcer with an unknown op, malformed syntax, invalid `forbid_pattern`
+  regular expression, nonexistent `in`/`exclude`/`file_parity` path, missing `func=`
+  on `call_order`, or a live violation against the checked tree.
+- A `where` selector on an invariant without `judge`, or whose value is not a valid
+  regular expression.
+- An `obligations` entry with an unknown `kind`, an `extra_tests` target that is not
+  a Go package directory, a `co_change` entry with an unknown `when` trigger or
+  nonexistent target, a `run_gen` entry missing `command` or a valid `verified_by`
+  test, or a `manual_gate` entry with an unknown `surface` or empty `instruction`.
 - A project-wide `enforced_by` limit exceeded or set to an invalid value.
   `max_markdown_files` takes a non-negative integer and counts `.md` files
   case-insensitively. `max_go_comment_percent` takes an integer from 0 to
@@ -369,7 +420,7 @@ in `.claude/settings.json`).
 
 ## Assurance tiers
 
-`go run ./cmd/primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier. The `formal` tier includes `analyzer`, `contract`, `exhaustive` and all `max_*` limits. The `property` tier includes `property` and `model`. The `example` tier means `test`, and `judged` means `judge` only. It emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
+`go run ./cmd/primitives assurance [id] [--json]` ranks every invariant by its strongest enforcer tier. The `formal` tier includes `analyzer`, `contract`, `exhaustive`, `check` and all `max_*` limits. The `property` tier includes `property` and `model`. The `example` tier means `test`, and `judged` means `judge` only. It emits `{target, total, formal, property, example, judged, by_kind}` under `--json`. Promoting an existing invariant to a higher tier is flagged by `DiffRules` so a reviewer checks that the proof covers the full rule text.
 
 ## Generated code
 
@@ -389,13 +440,14 @@ listed with no build tags whatever `GOFLAGS` sets.
 
 ## Judged invariants
 
-Prefer `enforced_by`. Use `judge` alone only for a rule no test or
-analyzer can state. `go run ./cmd/primitives judge --json` lists the questions
-that apply to the files changed against the default base, or to the paths
-you name instead (`judge <path>...`), each with its rule
-and files, for a reviewer model to answer. It asks nothing itself and
-costs nothing: questions are limited to changed files on judged
-invariants.
+Prefer `enforced_by`. Use `judge` alone only for a rule no test, declarative
+`check`, or analyzer can state, and attach a `where` regular expression when
+only specific code sites can violate it. `go run ./cmd/primitives judge --json`
+lists the questions that apply to the files changed against the default base,
+or to the paths you name instead (`judge <path>...`), each with its rule,
+files, and matched `sites` (skipping Go comments), for a reviewer model to
+answer. It asks nothing itself and costs nothing: questions are limited to
+changed files on judged invariants.
 
 ## Proving the named tests
 

@@ -18,6 +18,8 @@ invariants:
       - test: cmd/gofastr/internal/harnesscmd.TestHTTPListenerPinsTheBoundAuthority
   - id: token-before-the-socket
     rule: startHTTPListener encodes the session token before it opens the listener, so a failure to encode leaves no socket bound.
+    enforced_by:
+      - check: "call_order(.Encode < net.Listen) in cmd/gofastr/internal/harnesscmd/harness_http.go func=startHTTPListener"
     judge: Does this change open the listener before the token is encoded, or return an error after Listen without closing it?
   - id: chat-page-is-never-cached-or-framed
     rule: The chat page and /endpoints are served with Cache-Control no-store, X-Frame-Options DENY and Content-Security-Policy frame-ancestors 'none'.

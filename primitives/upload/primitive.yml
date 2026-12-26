@@ -9,6 +9,11 @@ docs:
   - framework/docs/content/uploads.md
 on_change:
   - framework/file builds on SanitizeFilename and UniqueFilename; run its tests too.
+obligations:
+  - kind: extra_tests
+    targets:
+      - framework/file
+    why: framework/file builds on SanitizeFilename and UniqueFilename.
 invariants:
   - id: one-mime-allow-check
     rule: core/upload's ValidateMIME and framework/file's AllowTypes test a sniffed type against the allow list through the one upload.MIMEAllowed, which compares base media types without parameters or case.

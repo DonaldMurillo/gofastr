@@ -1,0 +1,804 @@
+package primitives
+
+import (
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+func TestParseCheckSpec(t *testing.T) {
+	valid := []struct {
+		raw  string
+		op   string
+		fn   string
+		in   []string
+		excl []string
+	}{
+		{"forbid_call(os.OpenFile, os.Create) in pkg/a/ func=Append exclude=pkg/a/skip.go", CheckForbidCall, "Append", []string{"pkg/a/"}, []string{"pkg/a/skip.go"}},
+		{"require_call(subtle.ConstantTimeCompare) func=requireAuth", CheckRequireCall, "requireAuth", nil, nil},
+		{"forbid_type_assert(Client) in pkg/a/", CheckForbidTypeAssert, "", []string{"pkg/a/"}, nil},
+		{"call_order(issueToken < net.Listen) func=startHTTP", CheckCallOrder, "startHTTP", nil, nil},
+		{"lock_order(aMu < bMu, cMu) in pkg/a/", CheckLockOrder, "", []string{"pkg/a/"}, nil},
+		{"no_call_under_lock(mu -> sink.Emit, net.*) in pkg/a/", CheckNoCallUnderLock, "", []string{"pkg/a/"}, nil},
+		{"symbol_pin(var: Version, Commit) in pkg/a/ver.go", CheckSymbolPin, "", []string{"pkg/a/ver.go"}, nil},
+		{`forbid_pattern("style\\s*=") in pkg/a/ exclude=pkg/a/ok.go`, CheckForbidPattern, "", []string{"pkg/a/"}, []string{"pkg/a/ok.go"}},
+		{"file_parity(a/x.md == b/x.md)", CheckFileParity, "", nil, nil},
+	}
+	for _, tc := range valid {
+		spec, err := ParseCheckSpec(tc.raw)
+		if err != nil {
+			t.Fatalf("ParseCheckSpec(%q) error = %v", tc.raw, err)
+		}
+		if spec.Op != tc.op || spec.Func != tc.fn {
+			t.Fatalf("ParseCheckSpec(%q) = %+v", tc.raw, spec)
+		}
+		if strings.Join(spec.In, ",") != strings.Join(tc.in, ",") || strings.Join(spec.Exclude, ",") != strings.Join(tc.excl, ",") {
+			t.Fatalf("ParseCheckSpec(%q) clauses = in:%v excl:%v", tc.raw, spec.In, spec.Exclude)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"not_a_call",
+		"unknown_op(foo)",
+		"forbid_call()",
+		"call_order(a, b)",
+		"call_order(a < b, c)",
+		"lock_order(a)",
+		"no_call_under_lock(mu)",
+		"symbol_pin(method: Foo)",
+		"symbol_pin(var:)",
+		"symbol_pin(var Foo)",
+		`forbid_pattern("[unclosed")`,
+		"file_parity(a.md)",
+		"forbid_call(os.Open) bogus=1",
+		"forbid_call(os.Open) func=",
+	}
+	for _, raw := range invalid {
+		if _, err := ParseCheckSpec(raw); err == nil {
+			t.Errorf("ParseCheckSpec(%q) succeeded, want error", raw)
+		}
+	}
+}
+
+func evalSpecOnMap(t *testing.T, files map[string]string, expr string, scope []string) []string {
+	t.Helper()
+	fsys := fstest.MapFS{}
+	for name, body := range files {
+		fsys[name] = &fstest.MapFile{Data: []byte(body)}
+	}
+	spec, err := ParseCheckSpec(expr)
+	if err != nil {
+		t.Fatalf("ParseCheckSpec(%q): %v", expr, err)
+	}
+	return EvaluateCheck(fsys, spec, scope)
+}
+
+func TestCheckForbidCallAndAdversarialBypasses(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	clean := map[string]string{
+		"pkg/a/a.go": `package a
+import "os"
+func Safe() {
+	if false {
+		_, _ = os.OpenFile("dead", 0, 0)
+	}
+}
+func Other() { _, _ = os.OpenFile("ok", 0, 0) }
+`,
+		"pkg/a/skip.go": `package a
+import "os"
+func Skipped() { _, _ = os.OpenFile("skip", 0, 0) }
+`,
+	}
+	if got := evalSpecOnMap(t, clean, "forbid_call(os.OpenFile) func=Safe", scope); len(got) != 0 {
+		t.Fatalf("clean func=Safe got violations: %v", got)
+	}
+	if got := evalSpecOnMap(t, clean, "forbid_call(os.OpenFile) in pkg/a/a.go func=Safe", scope); len(got) != 0 {
+		t.Fatalf("clean single-file got violations: %v", got)
+	}
+	if got := evalSpecOnMap(t, map[string]string{
+		"pkg/a/a.go":    "package a\nfunc Clean() {}\n",
+		"pkg/a/skip.go": clean["pkg/a/skip.go"],
+	}, "forbid_call(os.OpenFile) exclude=pkg/a/skip.go", scope); len(got) != 0 {
+		t.Fatalf("exclude= got violations: %v", got)
+	}
+
+	bypasses := []struct {
+		name string
+		expr string
+		src  string
+	}{
+		{"direct", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+func Target() { _, _ = os.OpenFile("x", 0, 0) }`},
+		{"import-alias", "forbid_call(os.OpenFile) func=Target", `package a
+import myos "os"
+func Target() { _, _ = myos.OpenFile("x", 0, 0) }`},
+		{"dot-import", "forbid_call(os.OpenFile) func=Target", `package a
+import . "os"
+func Target() { _, _ = OpenFile("x", 0, 0) }`},
+		{"wildcard-pkg", "forbid_call(os.*) func=Target", `package a
+import myos "os"
+func Target() { _, _ = myos.Create("x") }`},
+		{"method-selector", "forbid_call(.Close) func=Target", `package a
+type c struct{}
+func (c) Close() {}
+func Target(x c) { x.Close() }`},
+		{"transitive-helper", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+func Target() { helper() }
+func helper() { _, _ = os.OpenFile("x", 0, 0) }`},
+		{"method-helper", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+type s struct{}
+func Target(x s) { x.open() }
+func (s) open() { _, _ = os.OpenFile("x", 0, 0) }`},
+		{"local-func-value", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+func Target() { fn := os.OpenFile; _, _ = fn("x", 0, 0) }`},
+		{"callback-func-value", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+func run(f any) {}
+func Target() { run(os.OpenFile) }`},
+		{"dot-import-func-value", "forbid_call(os.OpenFile) func=Target", `package a
+import . "os"
+func Target() { fn := OpenFile; _, _ = fn("x", 0, 0) }`},
+		{"pkg-var-alias", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+var opener = os.OpenFile
+func Target() { _, _ = opener("x", 0, 0) }`},
+		{"pkg-var-closure", "forbid_call(os.OpenFile) func=Target", `package a
+import "os"
+var opener = func() { _, _ = os.OpenFile("x", 0, 0) }
+func Target() { opener() }`},
+	}
+	for _, tc := range bypasses {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": tc.src}, tc.expr, scope)
+			if len(got) == 0 {
+				t.Fatalf("bypass %q escaped %q", tc.name, tc.expr)
+			}
+		})
+	}
+}
+
+func TestCheckRequireCall(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	pass := map[string]string{
+		"pkg/a/auth.go": `package a
+import "crypto/subtle"
+func Check(a, b []byte) bool { return compare(a, b) }
+func compare(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
+`,
+	}
+	if got := evalSpecOnMap(t, pass, "require_call(subtle.ConstantTimeCompare) func=Check", scope); len(got) != 0 {
+		t.Fatalf("transitive require_call failed: %v", got)
+	}
+	deadOnly := map[string]string{
+		"pkg/a/auth.go": `package a
+import "crypto/subtle"
+func Check(a, b []byte) bool {
+	if false {
+		_ = subtle.ConstantTimeCompare(a, b)
+	}
+	return string(a) == string(b)
+}
+`,
+	}
+	if got := evalSpecOnMap(t, deadOnly, "require_call(subtle.ConstantTimeCompare) func=Check", scope); len(got) == 0 {
+		t.Fatalf("dead if-false branch falsely satisfied require_call")
+	}
+}
+
+func TestCheckForbidTypeAssertAndAdversarialBypasses(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	clean := map[string]string{
+		"pkg/a/eng.go": `package a
+type Client interface{ Do() }
+func Run(c Client, x any) {
+	c.Do()
+	_ = x.(string)
+}
+`,
+	}
+	if got := evalSpecOnMap(t, clean, "forbid_type_assert(Client)", scope); len(got) != 0 {
+		t.Fatalf("clean code flagged: %v", got)
+	}
+	if got := evalSpecOnMap(t, clean, "forbid_type_assert(*)", scope); len(got) == 0 {
+		t.Fatalf("wildcard forbid_type_assert(*) missed x.(string)")
+	}
+
+	bypasses := []struct {
+		name string
+		expr string
+		src  string
+	}{
+		{"direct", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { _ = c.(int) }`},
+		{"short-alias", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { v := c; _ = v.(int) }`},
+		{"var-any", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { var v any = c; _ = v.(int) }`},
+		{"var-empty-iface", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { var v interface{} = c; _ = v.(int) }`},
+		{"paren", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { _ = (c).(int) }`},
+		{"indexed", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(cs []Client) { _ = cs[0].(int) }`},
+		{"selector", "forbid_type_assert(Client)", `package a
+type h struct{ client any }
+func Run(x h) { _ = x.client.(int) }`},
+		{"any-conv", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { _ = any(c).(int) }`},
+		{"type-switch", "forbid_type_assert(Client)", `package a
+type Client interface{}
+func Run(c Client) { switch c.(type) { case int: } }`},
+		{"transitive-helper", "forbid_type_assert(Client) func=Run", `package a
+type Client interface{}
+func Run(c Client) { unwrap(c) }
+func unwrap(c Client) { _ = c.(int) }`},
+	}
+	for _, tc := range bypasses {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, map[string]string{"pkg/a/eng.go": tc.src}, tc.expr, scope)
+			if len(got) == 0 {
+				t.Fatalf("bypass %q escaped %q", tc.name, tc.expr)
+			}
+		})
+	}
+}
+
+func TestCheckCallOrderAndAdversarialBypasses(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	expr := "call_order(issueToken < net.Listen) func=Start"
+	good := []struct {
+		name string
+		src  string
+	}{
+		{"direct", `package a
+import "net"
+func issueToken() {}
+func Start() { issueToken(); _, _ = net.Listen("tcp", ":0") }`},
+		{"via-helpers", `package a
+import "net"
+func issueToken() {}
+func mint() { issueToken() }
+func bind() { _, _ = net.Listen("tcp", ":0") }
+func Start() { mint(); bind() }`},
+		{"iife", `package a
+import "net"
+func issueToken() {}
+func Start() { func() { issueToken() }(); _, _ = net.Listen("tcp", ":0") }`},
+	}
+	for _, tc := range good {
+		if got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": tc.src}, expr, scope); len(got) != 0 {
+			t.Fatalf("%s failed: %v", tc.name, got)
+		}
+	}
+
+	bad := []struct {
+		name string
+		src  string
+	}{
+		{"reversed", `package a
+import "net"
+func issueToken() {}
+func Start() { _, _ = net.Listen("tcp", ":0"); issueToken() }`},
+		{"defer-bypass", `package a
+import "net"
+func issueToken() {}
+func Start() { defer issueToken(); _, _ = net.Listen("tcp", ":0") }`},
+		{"go-bypass", `package a
+import "net"
+func issueToken() {}
+func Start() { go issueToken(); _, _ = net.Listen("tcp", ":0") }`},
+		{"uninvoked-closure", `package a
+import "net"
+func issueToken() {}
+func Start() { f := func() { issueToken() }; _ = f; _, _ = net.Listen("tcp", ":0") }`},
+		{"dead-false-branch", `package a
+import "net"
+func issueToken() {}
+func Start() { if false { issueToken() }; _, _ = net.Listen("tcp", ":0") }`},
+	}
+	for _, tc := range bad {
+		if got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": tc.src}, expr, scope); len(got) == 0 {
+			t.Fatalf("bypass %q escaped %q", tc.name, expr)
+		}
+	}
+}
+
+func TestCheckLockOrderAndNoCallUnderLock(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	lockOrderClean := `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) OK(cond bool) {
+	s.aMu.Lock()
+	s.bMu.Lock()
+	s.bMu.Unlock()
+	s.aMu.Unlock()
+	s.bMu.Lock()
+	if cond { s.bMu.Unlock() } else { s.bMu.Unlock() }
+	s.aMu.Lock()
+	s.aMu.Unlock()
+	s.bMu.Lock()
+	if cond { return } else { s.bMu.Unlock() }
+	s.aMu.Lock()
+	s.aMu.Unlock()
+}
+`
+	if got := evalSpecOnMap(t, map[string]string{"pkg/a/s.go": lockOrderClean}, "lock_order(aMu < bMu)", scope); len(got) != 0 {
+		t.Fatalf("clean lock_order failed: %v", got)
+	}
+
+	lockOrderBad := []struct {
+		name string
+		src  string
+	}{
+		{"direct", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad() { s.bMu.Lock(); s.aMu.Lock() }`},
+		{"rlock", `package a
+import "sync"
+type S struct{ aMu sync.Mutex; bMu sync.RWMutex }
+func (s *S) Bad() { s.bMu.RLock(); s.aMu.Lock() }`},
+		{"helper", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad() { s.bMu.Lock(); s.takeA() }
+func (s *S) takeA() { s.aMu.Lock(); s.aMu.Unlock() }`},
+		{"if-defer-escape", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad(cond bool) { if cond { s.bMu.Lock(); defer s.bMu.Unlock() }; s.aMu.Lock() }`},
+		{"if-nondefer-escape", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad(cond bool) { if cond { s.bMu.Lock() }; s.aMu.Lock() }`},
+		{"for-defer-escape", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad(xs []int) { for range xs { s.bMu.Lock(); defer s.bMu.Unlock() }; s.aMu.Lock() }`},
+		{"closure", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad() { s.bMu.Lock(); func() { s.aMu.Lock() }() }`},
+		{"select", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad(ch chan int) { select { case <-ch: s.bMu.Lock(); s.aMu.Lock() } }`},
+		{"type-switch", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad(x any) { switch x.(type) { case int: s.bMu.Lock(); s.aMu.Lock() } }`},
+		{"goroutine-body", `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad() { go func() { s.bMu.Lock(); s.aMu.Lock() }() }`},
+	}
+	for _, tc := range lockOrderBad {
+		if got := evalSpecOnMap(t, map[string]string{"pkg/a/s.go": tc.src}, "lock_order(aMu < bMu)", scope); len(got) == 0 {
+			t.Fatalf("lock_order bypass %q escaped", tc.name)
+		}
+	}
+
+	noCallClean := `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func emit() {}
+func (s *S) OK() {
+	s.mu.Lock()
+	go emit()
+	s.mu.Unlock()
+	emit()
+}
+`
+	if got := evalSpecOnMap(t, map[string]string{"pkg/a/s.go": noCallClean}, "no_call_under_lock(mu -> emit)", scope); len(got) != 0 {
+		t.Fatalf("clean no_call_under_lock failed: %v", got)
+	}
+	noCallBad := `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func emit() {}
+func (s *S) Bad() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer emit()
+}
+`
+	if got := evalSpecOnMap(t, map[string]string{"pkg/a/s.go": noCallBad}, "no_call_under_lock(mu -> emit)", scope); len(got) == 0 {
+		t.Fatalf("LIFO defer emit() while holding mu escaped no_call_under_lock")
+	}
+	pkgVsFieldOK := `package a
+import "sync"
+var mu sync.Mutex
+type E struct{ mu sync.Mutex }
+func ok(e *E) { mu.Lock(); e.mu.Lock(); e.mu.Unlock(); mu.Unlock() }
+`
+	if got := evalSpecOnMap(t, map[string]string{"pkg/a/s.go": pkgVsFieldOK}, "lock_order(mu < e.mu)", scope); len(got) != 0 {
+		t.Fatalf("valid lock_order(mu < e.mu) failed: %v", got)
+	}
+	pkgVsFieldBad := `package a
+import "sync"
+var mu sync.Mutex
+type E struct{ mu sync.Mutex }
+func bad(e *E) { e.mu.Lock(); mu.Lock(); mu.Unlock(); e.mu.Unlock() }
+`
+	if got := evalSpecOnMap(t, map[string]string{"pkg/a/s.go": pkgVsFieldBad}, "lock_order(mu < e.mu)", scope); len(got) == 0 {
+		t.Fatalf("reversed lock_order(mu < e.mu) escaped")
+	}
+}
+
+func TestCheckSymbolPinForbidPatternAndFileParity(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+var BuildVersion = "dev"
+const BuildKind = "x"
+type Runner struct{}
+func (Runner) Top() {}
+func Exported() {
+	// bad_token in line comment
+	/* bad_token in block comment */
+	_ = "ok" // bad_token trailing comment
+}
+`,
+		"pkg/a/web.js":   "const x = 'ok';\n",
+		"pkg/a/copy.txt": "same\n",
+		"pkg/b/copy.txt": "same\n",
+	}
+	scope := []string{"pkg/a/"}
+	for _, okExpr := range []string{
+		"symbol_pin(var: BuildVersion)",
+		"symbol_pin(const: BuildKind)",
+		"symbol_pin(type: Runner)",
+		"symbol_pin(func: Exported)",
+		`forbid_pattern("bad_token")`,
+		"file_parity(pkg/a/copy.txt == pkg/b/copy.txt)",
+	} {
+		if got := evalSpecOnMap(t, files, okExpr, scope); len(got) != 0 {
+			t.Fatalf("%q failed unexpectedly: %v", okExpr, got)
+		}
+	}
+	for _, failExpr := range []string{
+		"symbol_pin(func: Top)",
+		"symbol_pin(var: BuildKind)",
+		"symbol_pin(var: Missing)",
+		`forbid_pattern("// bad_token")`,
+		`forbid_pattern("const x =")`,
+	} {
+		if got := evalSpecOnMap(t, files, failExpr, scope); len(got) == 0 {
+			t.Fatalf("%q passed unexpectedly", failExpr)
+		}
+	}
+	files["pkg/b/copy.txt"] = "different\n"
+	if got := evalSpecOnMap(t, files, "file_parity(pkg/a/copy.txt == pkg/b/copy.txt)", scope); len(got) == 0 {
+		t.Fatalf("file_parity missed content mismatch")
+	}
+
+	reFiles := map[string]string{
+		"pkg/a/ok.js":  "const x = medieval(1);\n",
+		"pkg/a/bad.js": "const x = eval(1);\n",
+	}
+	for _, expr := range []string{`forbid_pattern("\beval\(")`, "forbid_pattern(`\\beval\\(`)"} {
+		if got := evalSpecOnMap(t, reFiles, expr, []string{"pkg/a/ok.js"}); len(got) != 0 {
+			t.Fatalf("%s falsely matched medieval(: %v", expr, got)
+		}
+		if got := evalSpecOnMap(t, reFiles, expr, []string{"pkg/a/bad.js"}); len(got) == 0 {
+			t.Fatalf("%s failed to match real eval(", expr)
+		}
+	}
+}
+
+func TestCheckWave2GenericParenAndClosureLocks(t *testing.T) {
+	scope := []string{"pkg/a/"}
+
+	callCases := []struct {
+		name     string
+		expr     string
+		src      string
+		wantFail bool
+	}{
+		{
+			name:     "forbid-parenthesized-callee",
+			expr:     "forbid_call(os.OpenFile) func=Target",
+			src:      "package a\nimport \"os\"\nfunc Target() { _, _ = (os.OpenFile)(\"x\", 0, 0) }",
+			wantFail: true,
+		},
+		{
+			name:     "forbid-generic-callee",
+			expr:     "forbid_call(slices.Sort) func=Target",
+			src:      "package a\nimport \"slices\"\nfunc Target(xs []int) { slices.Sort[[]int](xs) }",
+			wantFail: true,
+		},
+		{
+			name:     "require-generic-callee",
+			expr:     "require_call(slices.Equal) func=Target",
+			src:      "package a\nimport \"slices\"\nfunc Target(a, b []int) bool { return slices.Equal[[]int, int](a, b) }",
+			wantFail: false,
+		},
+		{
+			name:     "lock-order-parenthesized-lock",
+			expr:     "lock_order(aMu < bMu)",
+			src:      "package a\nimport \"sync\"\ntype S struct{ aMu, bMu sync.Mutex }\nfunc (s *S) Bad() { (s.bMu).Lock(); (s.aMu).Lock() }",
+			wantFail: true,
+		},
+		{
+			name: "lock-order-prebound-closure-under-lock",
+			expr: "lock_order(aMu < bMu)",
+			src: `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) Bad() {
+	cb := func() { s.aMu.Lock(); s.aMu.Unlock() }
+	s.bMu.Lock()
+	cb()
+	s.bMu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-prebound-closure",
+			expr: "no_call_under_lock(mu -> emit)",
+			src: `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func emit() {}
+func (s *S) Bad() {
+	cb := func() { emit() }
+	s.mu.Lock()
+	cb()
+	s.mu.Unlock()
+}`,
+			wantFail: true,
+		},
+		{
+			name: "closure-defined-under-lock-called-after-unlock-ok",
+			expr: "no_call_under_lock(mu -> emit)",
+			src: `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func emit() {}
+func (s *S) OK() {
+	s.mu.Lock()
+	cb := func() { emit() }
+	s.mu.Unlock()
+	cb()
+}`,
+			wantFail: false,
+		},
+		{
+			name: "lock-order-closure-defined-under-lock-called-after-unlock-ok",
+			expr: "lock_order(aMu < bMu)",
+			src: `package a
+import "sync"
+type S struct{ aMu, bMu sync.Mutex }
+func (s *S) OK() {
+	s.bMu.Lock()
+	cb := func() { s.aMu.Lock(); s.aMu.Unlock() }
+	s.bMu.Unlock()
+	cb()
+}`,
+			wantFail: false,
+		},
+		{
+			name: "call-order-chained-field-selector-exact",
+			expr: "call_order(toggleMu.Lock < .write) func=Do",
+			src: `package a
+import "sync"
+type S struct{ mu, toggleMu sync.Mutex }
+func (s *S) write() { s.mu.Lock(); s.mu.Unlock() }
+func (s *S) Do() { s.mu.Lock(); s.mu.Unlock(); s.write() }`,
+			wantFail: true,
+		},
+		{
+			name: "call-order-first-only-inside-second-fails",
+			expr: "call_order(.Lock < .write) func=Do",
+			src: `package a
+import "sync"
+type S struct{ mu sync.Mutex }
+func (s *S) write() { s.mu.Lock(); s.mu.Unlock() }
+func (s *S) Do() { s.write(); s.mu.Lock(); s.mu.Unlock() }`,
+			wantFail: true,
+		},
+	}
+	for _, tc := range callCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, map[string]string{"pkg/a/a.go": tc.src}, tc.expr, scope)
+			if tc.wantFail && len(got) == 0 {
+				t.Fatalf("%s unexpectedly passed %q", tc.name, tc.expr)
+			}
+			if !tc.wantFail && len(got) != 0 {
+				t.Fatalf("%s unexpectedly failed %q: %v", tc.name, tc.expr, got)
+			}
+		})
+	}
+}
+
+func TestCheckDSLAdversarialRound2(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []struct {
+		name     string
+		expr     string
+		files    map[string]string
+		wantFail bool
+	}{
+		{
+			name: "type-switch-case-pointer-target",
+			expr: "forbid_type_assert(Secret)",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Secret struct{}
+func Bad(x any) {
+	switch x.(type) {
+	case *Secret:
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "type-switch-multi-case-target",
+			expr: "forbid_type_assert(Secret)",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Secret struct{}
+func Bad(x any) {
+	switch x.(type) {
+	case int, *Secret:
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "type-assert-target-type",
+			expr: "forbid_type_assert(Secret)",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Secret struct{}
+func Bad(x any) { _ = x.(*Secret) }`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-if-else-mutually-exclusive",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	if cond {
+		first()
+	} else {
+		second()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-early-return-branch-only",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	if cond {
+		first()
+		return
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-conditional-without-else",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	if cond {
+		first()
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-loop-only-first",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Bad(cond bool) {
+	for cond {
+		first()
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-both-branches-dominate-ok",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Good(cond bool) {
+	if cond {
+		first()
+	} else {
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-if-init-dominates-ok",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() error { return nil }
+func second() {}
+func Good(ready bool) {
+	if !ready {
+		return
+	}
+	if err := first(); err != nil {
+		return
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-early-return-other-branch-ok",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Good(cond bool) {
+	if cond {
+		return
+	} else {
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name:     "forbid-pattern-crlf-dollar-anchor",
+			expr:     `forbid_pattern("danger;$") in pkg/a/`,
+			files:    map[string]string{"pkg/a/app.ts": "const x = danger;\r\n"},
+			wantFail: true,
+		},
+		{
+			name:     "forbid-pattern-exclude-all-fails-closed",
+			expr:     `forbid_pattern("eval") in pkg/a/ exclude=pkg/a/app.ts`,
+			files:    map[string]string{"pkg/a/app.ts": "eval(x)\n"},
+			wantFail: true,
+		},
+		{
+			name:     "forbid-pattern-single-quoted-regex",
+			expr:     `forbid_pattern('eval\(') in pkg/a/`,
+			files:    map[string]string{"pkg/a/app.ts": "eval(x)\n"},
+			wantFail: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := evalSpecOnMap(t, tc.files, tc.expr, scope)
+			if tc.wantFail && len(got) == 0 {
+				t.Fatalf("%s unexpectedly passed %q", tc.name, tc.expr)
+			}
+			if !tc.wantFail && len(got) != 0 {
+				t.Fatalf("%s unexpectedly failed %q: %v", tc.name, tc.expr, got)
+			}
+		})
+	}
+}

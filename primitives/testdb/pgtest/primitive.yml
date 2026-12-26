@@ -23,3 +23,4 @@ invariants:
   - id: unused-dsn-connects-late
     rule: UnusedDSN opens no connection before the test body runs; only its returned cleanup connects, to drop the database if something created it.
     judge: Does this change make UnusedDSN, or BaseDSN under it, ping or open a connection before returning?
+    where: "UnusedDSN|sql\\.Open"

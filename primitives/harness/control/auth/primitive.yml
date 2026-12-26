@@ -59,6 +59,8 @@ invariants:
       - test: framework/experimental/harness/control/auth.TestPrintTTYChannelScrubsDesc
   - id: issue-direct-stays-off-the-network
     rule: No control transport handler calls Issuer.IssueDirect, so a network client can never get a token without the confirmation code.
+    enforced_by:
+      - check: "forbid_call(.IssueDirect) in framework/experimental/harness/control/rest/ framework/experimental/harness/control/ws/ framework/experimental/harness/control/mcpserver/"
     judge: Does a rest, ws or mcpserver handler call IssueDirect or mint a token without Issuer.Confirm?
     applies:
       - framework/experimental/harness/control/rest/

@@ -14,3 +14,4 @@ invariants:
   - id: no-inputs-reads-no-change-set
     rule: VariantBuild given no inputs never reads GOFASTR_AFFECTED_FILES, because Go keys a package's cached test results on every variable its tests read and the change set differs from run to run.
     judge: Does this change make VariantBuild, or a test that calls it with no inputs, read GOFASTR_AFFECTED_FILES?
+    where: "Changed\\(|GOFASTR_AFFECTED_FILES"

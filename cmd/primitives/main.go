@@ -147,8 +147,12 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 		return prove(c, args, stdout, stderr)
 	case "assurance":
 		return assurance(c, args, stdout, stderr)
+	case "plan":
+		return planCmd(c, args, stdout, stderr)
+	case "compile-rule":
+		return compileRuleCmd(c, args, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, for, show, lint, gen, check, install-hooks, hook, stop, judge, prove, assurance)\n", cmd)
+	fmt.Fprintf(stderr, "primitives: unknown command %q (list, about, plan, compile-rule, for, show, lint, gen, check, install-hooks, hook, stop, judge, prove, assurance)\n", cmd)
 	return 2
 }
 
@@ -381,6 +385,9 @@ func printEnforcers(w io.Writer, inv primitives.Invariant) {
 	for _, e := range inv.EnforcedBy {
 		fmt.Fprintf(w, "    %s %s\n", e.Kind, e.Ref)
 	}
+	if inv.Where != "" {
+		fmt.Fprintf(w, "    where: %s\n", inv.Where)
+	}
 	if inv.Judge != "" {
 		fmt.Fprintf(w, "    judge: %s\n", inv.Judge)
 	}
@@ -394,6 +401,7 @@ func printPrimitive(c *primitives.Registry, w io.Writer, p *primitives.Primitive
 	for _, ref := range p.OnChange {
 		fmt.Fprintf(w, "  on change: %s\n", ref.Value)
 	}
+	printPrimitiveObligations(w, p.Obligations)
 	for _, inv := range p.Invariants {
 		fmt.Fprintf(w, "  invariant %s: %s\n", inv.ID, inv.Rule)
 		printEnforcers(w, inv)
@@ -412,6 +420,29 @@ func printPrimitive(c *primitives.Registry, w io.Writer, p *primitives.Primitive
 	if full {
 		for _, child := range c.Children(p.ID) {
 			fmt.Fprintf(w, "  child %s: %s\n", child.ID, child.Summary)
+		}
+	}
+}
+
+func printPrimitiveObligations(w io.Writer, obligs []primitives.Obligation) {
+	for _, ob := range obligs {
+		switch ob.Kind {
+		case primitives.ObligExtraTests:
+			if ob.Command != "" {
+				if len(ob.Targets) > 0 {
+					fmt.Fprintf(w, "  obligation extra_tests: %s (%s)\n", ob.Command, joinRefs(ob.Targets, len(ob.Targets)))
+				} else {
+					fmt.Fprintf(w, "  obligation extra_tests: %s\n", ob.Command)
+				}
+			} else {
+				fmt.Fprintf(w, "  obligation extra_tests: %s\n", joinRefs(ob.Targets, len(ob.Targets)))
+			}
+		case primitives.ObligCoChange:
+			fmt.Fprintf(w, "  obligation co_change (%s): %s\n", ob.When, joinRefs(ob.Targets, len(ob.Targets)))
+		case primitives.ObligRunGen:
+			fmt.Fprintf(w, "  obligation run_gen: %s (verified by %s)\n", ob.Command, ob.VerifiedBy.Value)
+		case primitives.ObligManualGate:
+			fmt.Fprintf(w, "  obligation manual_gate [%s]: %s\n", ob.Surface, ob.Instruction)
 		}
 	}
 }
@@ -561,11 +592,22 @@ func judge(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 		}
 		return 0
 	}
+	writeJudgeText(stdout, checks, len(changed), against)
+	return 0
+}
+
+func writeJudgeText(stdout io.Writer, checks []primitives.Check, nChanged int, against string) {
 	for _, check := range checks {
 		fmt.Fprintf(stdout, "%s/%s\n  rule: %s\n  ask:  %s\n  in:   %s\n", check.Primitive, check.Invariant, check.Rule, check.Question, strings.Join(check.Files, ", "))
+		for _, s := range check.Sites {
+			loc := fmt.Sprintf("%s:%d", s.File, s.Line)
+			if s.Func != "" {
+				loc += " (" + s.Func + ")"
+			}
+			fmt.Fprintf(stdout, "  site: %s: %s\n", loc, s.Snippet)
+		}
 	}
-	fmt.Fprintf(stdout, "primitives: %d judged question(s) apply to %d changed file(s)%s\n", len(checks), len(changed), against)
-	return 0
+	fmt.Fprintf(stdout, "primitives: %d judged question(s) apply to %d changed file(s)%s\n", len(checks), nChanged, against)
 }
 
 func changedFiles(root, base string) ([]string, error) {

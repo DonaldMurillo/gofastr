@@ -8,6 +8,10 @@ docs:
   - framework/docs/content/wasm.md
 on_change:
   - The fields handle reads and response sets are host.js's side of the bridge in internal/wasmhost; change both and run both packages' tests.
+obligations:
+  - kind: extra_tests
+    targets: [internal/wasmhost]
+    why: internal/wasmhost tests the JavaScript host side of the bridge.
 invariants:
   - id: requests-cross-whole
     rule: A request's method, URL, repeated headers, body, client address and scheme reach the handler as the host gave them, and the answer's status, headers, each Set-Cookie and body come back whole, streamed as they are written.

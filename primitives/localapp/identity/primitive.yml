@@ -6,6 +6,10 @@ docs:
   - framework/docs/content/local-apps.md
 on_change:
   - battery/desktop/localuser_security_test.go pins how the fallback identity yields to battery/auth; run battery/desktop's tests on a change here.
+obligations:
+  - kind: extra_tests
+    targets: [battery/desktop]
+    why: battery/desktop/localuser_security_test.go pins fallback identity precedence against battery/auth.
 invariants:
   - id: id-grammar
     rule: An identity is exactly 32 lowercase hex characters, and LoadOrMint mints 16 crypto/rand bytes as hex, stores it 0600 and refuses a stored id outside the grammar with an error naming the file.
@@ -24,6 +28,7 @@ invariants:
   - id: raced-id-validated
     rule: An identity read back after losing the first-boot race passes the same grammar check as any other read.
     judge: Does this change return an identity read after a lost create race without checking it with Valid?
+    where: "IsExist|parseIdentity|Valid\\("
   - id: install-yields-to-auth
     rule: Install sets Extractor only when no owner extractor is set, and reports auth owning identity only for an extractor other than Extractor.
     enforced_by:

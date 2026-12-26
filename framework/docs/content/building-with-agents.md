@@ -40,7 +40,11 @@ Put durable rules in the owning primitive. For example, after adding a test name
       - test: ..TestPromptDoesNotRepeat
 ```
 
-Run `gofastr primitives check` before committing. It checks the registry against the working tree, including test references and generated files. It also shows relevant decisions, changes to existing rules and questions for review. Answer the questions yourself or with your agent. The checker runs locally and makes no model calls. Run `gofastr test` to execute the tests.
+Run `gofastr primitives check` before committing. It checks the registry against the working tree, including test references, declarative `check` enforcers, `co_change` obligations, and generated files. It also shows relevant decisions, manual gates, changes to existing rules, and review questions narrowed by any `where` selector. Answer the questions yourself or with your agent. The checker runs locally and makes no model calls. Run `gofastr test` to execute the tests.
+
+Before editing, run `gofastr primitives plan <task>...` to build a deterministic work plan from your task description: it grounds mentioned paths, primitive IDs, and Go symbols against the repository, blocks on declared import bans or forbidden patterns (exiting 1), surfaces relevant accepted decisions and guards when a task proposes a previously rejected option, flags cross-package sibling symbols, and lists extra test packages and manual gates (which `stop` also surfaces once per session). When authoring a new rule, run `gofastr primitives compile-rule --primitive <id> <english>...` to lower plain English into a locked `check:` or `obligations:` YAML snippet verified against the live tree.
+
+An invariant can also carry a declarative `check:` entry under `enforced_by` (ranked in the `formal` assurance tier and evaluated directly by `lint` and `check --staged` through `fs.FS`) using nine bounded operations: `forbid_call`, `require_call`, `forbid_type_assert`, `call_order`, `lock_order`, `no_call_under_lock`, `symbol_pin`, `forbid_pattern`, and `file_parity` (with optional `in <paths>`, `func=<Name>`, and `exclude=<paths>`). Primitives can declare typed `obligations:` (`extra_tests`, `co_change` triggered on `any_code_changed`, `exported_api_changed`, or `struct_field_changed`, `run_gen`, and `manual_gate`), and judged invariants can attach a `where:` regular expression so `judge` and `check` show only matched source lines and skip unrelated files.
 
 To see just the review questions, use `gofastr primitives judge`, or `gofastr primitives judge <path>...` for files you name. To see which changed Go conditions have a named test, use `gofastr primitives prove --plan`. A plan with an uncovered condition exits 1. Run `gofastr primitives prove` to temporarily change each condition, run the named tests and restore the file. These commands work before the first commit. Once you have history, they report what changed since your branch left `origin/main`, or since `HEAD` if there is no `origin/main`. You can choose another branch with `--base`.
 
@@ -146,26 +150,40 @@ To opt out, set `strict: false` under `primitives` in [`gofastr.settings.yml`](s
 
 ### Choosing project paths
 
-Set paths under `primitives` in the `gofastr.settings.yml` next to `primitives/`. Each key is optional. If the section already exists, add the keys to it.
+Set paths under `primitives` in the `gofastr.settings.yml` next to `primitives/`, or in a standalone `primitives.yml` at the root of a non-GoFastr or polyglot repository (even without `go.mod`). Each key is optional. If the section already exists, add the keys to it.
 
 ```yaml
 primitives:
   strict: true
   owned_go: [.]
+  tool_command: "primitives"
+  docs_prefixes: [docs/]
+  directive_prefixes: ["//mytool:"]
   analyzers:
     dir: lint
     suite: cmd/quality/main.go
   contracts:
     catalog: api/rules.go
+  path_aliases:
+    - match: '\btheme-token\b'
+      paths: [src/ui]
+  concepts:
+    - effect: inline_css
+      surface: ui
+      match: '(?i)\binline style\b'
+      rule: ui/no-inline-style
+      severity: block
+      instead: "Use theme tokens."
+      primitives: [ui]
 ```
 
-`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage.
+`owned_go: [.]` requires a primitive to own every non-test Go file, including files in nested modules. It skips the same directories as the Markdown scan. To start with specific directories, use `owned_go: [cmd, internal]`. The review report flags lost coverage. Expanding `[cmd, internal]` to `[.]` keeps the original coverage. `path_aliases` and `concepts` let any repository define its own Pass-1 `plan` domain grounding and hard-rule blocks in YAML without modifying Go code.
 
 With these paths, `enforced_by` can name `analyzer: orderly` if `cmd/quality/main.go` imports your module's `lint/orderly` package. A `contract: RULE1` reference needs a string constant with the value `"RULE1"` in `api/rules.go`. Lint reads Go source to verify these references. Run the analyzers and contract checks in your own test or CI commands.
 
 ### Checking rules from Go tests
 
-Import `github.com/DonaldMurillo/gofastr/primitives` to use the CLI's parser from a project test. Check both the findings from `Load` and those from lint. `reg.Lint()` runs strict checks by default. `reg.LintStrict()` also runs them when the project opts out.
+Import `github.com/DonaldMurillo/gofastr/primitives` to use the CLI's parser from a project test. Check both the findings from `Load` (or `LoadWithOptions` when passing custom `Options` or `LanguageAdapter` implementations) and those from lint. `reg.Lint()` runs strict checks by default. `reg.LintStrict()` also runs them when the project opts out. Built-in adapters from `DefaultLanguages()` cover Go (`GoAdapter`), JavaScript/TypeScript (`JSAdapter`), Python (`PythonAdapter`), and Rust (`RustAdapter`) for comment-aware `forbid_pattern` and `where:` site matching, `co_change` API/field triggers, and `BuildSymbolIndex` / `PlanWork` symbol grounding.
 
 ```go
 package main
@@ -192,7 +210,7 @@ func TestProjectRules(t *testing.T) {
 }
 ```
 
-For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars` and `reg.NorthStarsOf(id)` directly. `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` returns `primitives.ErrNoRegistry` when the current checkout has no enclosing registry.
+For project-specific tests, inspect `reg.Primitives`, `reg.NorthStars`, `reg.NorthStarsOf(id)`, `reg.Languages()`, and `reg.PlanWork` directly (using the re-exported `GraphVersion`, `Status*`, `Node*`, and `Edge*` constants). `primitives.EnforcerKinds()` lists the supported `enforced_by` keys. `primitives.FindRoot()` locates the nearest `primitives/` beside either `go.mod` or `primitives.yml` and returns `primitives.ErrNoRegistry` when none exists.
 
 ## Reviewing the change
 

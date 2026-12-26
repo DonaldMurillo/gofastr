@@ -8,6 +8,10 @@ docs:
 on_change:
   - framework/crud, framework/entityui and framework/imagefield call ProcessFileField and DeleteFileField; run their upload tests too, and read crud.uploads, which holds the ban on framework/file linking framework/image.
   - Adding a token to hardActiveTokens is safe only for markup that never appears in raster, PDF or font bytes; anything that can goes to softActiveTokens.
+obligations:
+  - kind: extra_tests
+    targets: [framework/crud, framework/entityui, framework/imagefield]
+    why: CRUD, entityui, and imagefield invoke ProcessFileField and DeleteFileField.
 invariants:
   - id: validate-string-caps
     rule: FileField.Validate refuses any string field over MaxFileFieldStringBytes and a negative Size.
