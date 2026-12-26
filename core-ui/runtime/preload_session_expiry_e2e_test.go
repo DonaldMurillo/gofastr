@@ -18,7 +18,7 @@ import (
 // (X-Gofastr-Session-Expires-In); the preload cache drops the entry at
 // that point when it comes before the TTL, so the click fetches.
 func TestPrefetchDroppedAtSessionEnd(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, expiresIn string
 		bodyDelay, wait time.Duration
@@ -95,7 +95,7 @@ func clickAfterPrefetch(t *testing.T, expiresIn string, bodyDelay, wait time.Dur
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var got string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),

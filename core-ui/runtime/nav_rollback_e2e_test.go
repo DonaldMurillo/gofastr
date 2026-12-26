@@ -42,7 +42,7 @@ func navRollbackContent(base, id string) string {
 // loads and E fails: the rollback names D, so the chain's starting page
 // is not kept past the navigation that ended it.
 func TestFailedNavRollsBackToTheShownPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	srv := navRollbackServer(t, hold)
@@ -104,7 +104,7 @@ func navRollbackServer(t *testing.T, hold <-chan struct{}) *httptest.Server {
 // failedNavRollsBack checks, under base, a failed navigation rolls back
 // to the page shown, past a superseded one and after a loaded one.
 func failedNavRollsBack(t *testing.T, srv *httptest.Server, base string) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	id := base[1:]
 	settled := func(path string) chromedp.Action[chromedp.Void] {
 		return chromedp.Poll[chromedp.Void](`location.pathname !== '` + base + path + `' && !document.documentElement.hasAttribute('aria-busy')`)

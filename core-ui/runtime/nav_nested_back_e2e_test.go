@@ -76,9 +76,9 @@ func nestedBackServer(t *testing.T) *httptest.Server {
 // input and element identity gone. The cell it replays keeps the
 // entry's page head and seed: Back restores A's description and quantity.
 func TestPlainBackKeepsSharedNestedLayout(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := nestedBackServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var screen, typed, desc, qtyB, qtyBack string
 	var same, soft bool
 	var layers int

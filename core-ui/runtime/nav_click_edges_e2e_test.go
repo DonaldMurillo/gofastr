@@ -31,9 +31,9 @@ func clickEdgeVariants(t *testing.T, run func(t *testing.T, r *dcRig)) {
 // before preventDefault, so the browser loaded /b as a whole document.
 // The repeat click is a no-op: one request, the page stamp survives.
 func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 		r.hold("/b")
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
@@ -70,9 +70,9 @@ func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
 // TestLinkToCurrentPageStaysSoft: a link naming the page already shown
 // (no fragment) was handed to the browser, which reloaded the document.
 func TestLinkToCurrentPageStaysSoft(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 		var stamp, path string
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
@@ -97,9 +97,9 @@ func TestLinkToCurrentPageStaysSoft(t *testing.T) {
 // itself runs before the router's document listener; when it calls
 // preventDefault the router must stand down, as the browser would.
 func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 		var path, main string
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
@@ -127,9 +127,9 @@ func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
 // also sets a signal (interactive.SetLocal on an <a href>) sets it and
 // navigates, as it did before the router honoured page prevents.
 func TestSignalLinkStillNavigates(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 		var sig string
 		if err := chromedp.Do(ctx,
 			chromedp.Navigate(r.srv.URL+"/"),
@@ -152,7 +152,7 @@ func TestSignalLinkStillNavigates(t *testing.T) {
 // #anchor jump returns to; the router's popstate saw the same path and
 // did nothing, leaving the reader at the section.
 func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var atSec, back, atNamed float64
 	var hash string
 	if err := chromedp.Do(ctx,
@@ -216,7 +216,7 @@ func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
 // store[k] test read the inherited function: a page seed wrote .value
 // onto Object.prototype.valueOf, and a global seed was never created.
 func TestNavSeedPrototypeNamedKey(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestNavSeedPrototypeNamedKey(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var polluted bool
 	var page, global string
 	if err := chromedp.Do(ctx,
