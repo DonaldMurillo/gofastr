@@ -397,6 +397,9 @@ func joinSchemaTable(schema, base string) string {
 }
 
 func (q *DBQueue) indexName(suffix string) string {
+	if q.dialect != dialectPostgres {
+		return legacyIndexName(q.table, suffix)
+	}
 	schema, base := splitSchemaTable(q.table)
 	name := base + suffix
 	if len(name) <= maxIdentLen {
