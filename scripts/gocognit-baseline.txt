@@ -912,8 +912,6 @@
 16 cmd/gofastr/readme_quickstart_test.go TestReadmeGoQuickstartRuns
 51 cmd/gofastr/release_gate_test.go TestActionsArePinnedBySHA
 22 cmd/gofastr/release_gate_test.go TestChromeIsPinned
-24 cmd/gofastr/release_gate_test.go TestGoCacheIsPrunedBeforeSave
-48 cmd/gofastr/release_gate_test.go TestGoCachePathsMatch
 28 cmd/gofastr/release_gate_test.go TestNarrowedVetPassesCompareWithTheFullPass
 16 cmd/gofastr/release_gate_test.go TestReleaseGate
 16 cmd/gofastr/release_gate_test.go ciBlockingCheckNames
