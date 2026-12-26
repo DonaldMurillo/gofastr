@@ -98,14 +98,12 @@ func (s configSite) tenantWrapped(reg *ast.CallExpr, name string, stack []ast.No
 func (s configSite) blockWrapsEntity(stmts []ast.Stmt, reg *ast.CallExpr, name string) bool {
 	receiver, method, _, _ := selectorCall(reg)
 	app, _ := unparen(receiver).(*ast.Ident)
-	for _, stmt := range stmts {
-		if stmt.Pos() < reg.End() {
-			continue
-		}
-		if setupMayExit(stmt) {
-			break
-		}
-		target, ok := s.tenantWrapperArg(statementValue(stmt)).(*ast.Ident)
+	start := slices.IndexFunc(stmts, func(stmt ast.Stmt) bool { return stmt.Pos() >= reg.End() })
+	if start < 0 {
+		return false
+	}
+	for _, call := range blockSetupCalls(stmts[start:], false) {
+		target, ok := s.tenantWrapperArg(call).(*ast.Ident)
 		if !ok {
 			continue
 		}
@@ -123,6 +121,14 @@ func (s configSite) blockWrapsEntity(stmts []ast.Stmt, reg *ast.CallExpr, name s
 
 func statementValue(stmt ast.Stmt) ast.Expr {
 	switch v := stmt.(type) {
+	case *ast.IfStmt:
+		return statementValue(v.Init)
+	case *ast.SwitchStmt:
+		return statementValue(v.Init)
+	case *ast.TypeSwitchStmt:
+		return statementValue(v.Init)
+	case *ast.ForStmt:
+		return statementValue(v.Init)
 	case *ast.ExprStmt:
 		return v.X
 	case *ast.AssignStmt:
@@ -271,11 +277,11 @@ func blockSetupCalls(stmts []ast.Stmt, includeRanges bool) []*ast.CallExpr {
 		if loop, ok := stmt.(*ast.RangeStmt); ok && includeRanges {
 			calls = append(calls, blockSetupCalls(loop.Body.List, false)...)
 		}
-		if setupMayExit(stmt) {
-			break
-		}
 		if call, ok := statementValue(stmt).(*ast.CallExpr); ok {
 			calls = append(calls, call)
+		}
+		if setupMayExit(stmt) {
+			break
 		}
 	}
 	return calls

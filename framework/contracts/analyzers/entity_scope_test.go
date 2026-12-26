@@ -59,6 +59,7 @@ func TestTenantWrapperOnRegisteredEntity(t *testing.T) {
 		name, body, issue string
 	}{
 		{"tenant", get + wrap, ""},
+		{"wrapper initializer before return", get + "if " + wrap + "; disabled { return }", ""},
 		{"facade", get + `fw.WithMultiTenant(ent, ten.DefaultTenantConfig())`, ""},
 		{"no middleware", get + wrap, "tenant_middleware_missing"},
 		{"other entity", `ent, _ := app.Registry.Get("notes"); ` + wrap, missing},
@@ -142,6 +143,7 @@ func wrap(e *entity.Entity) { ten.WithMultiTenant(e, ten.DefaultTenantConfig()) 
 		wantMissing             bool
 	}{
 		{"loop", dynamic, "", "", false},
+		{"unreachable loop wrapper", strings.ReplaceAll(dynamic, "ten.WithMultiTenant", "continue; ten.WithMultiTenant"), "", "", true},
 		{"pointer helper", `e, _ := app.Registry.Get("projects"); wrap(e)`, byPointer, "scope.go", false},
 		{"other pointer", `e, _ := app.Registry.Get("users"); wrap(e)`, byPointer, "scope.go", true},
 		{"shadowed helper", `wrap := other; e, _ := app.Registry.Get("projects"); wrap(e)`, byPointer, "scope.go", true},
@@ -154,6 +156,9 @@ func wrap(e *entity.Entity) { ten.WithMultiTenant(e, ten.DefaultTenantConfig()) 
 			ten.WithMultiTenant(e, ten.DefaultTenantConfig())
 		}`, "other.go", true},
 		{"separate registration function", "", helper + `func start(a *fw.App) { setup(a,nil); scopeProject(a) }`, "scope.go", false},
+		{"registration initializer", "", helper + `func start(a *fw.App) { if setup(a,nil); enabled { log() }; scopeProject(a) }`, "scope.go", false},
+		{"helper initializer", "if scopeProject(app); enabled { return }", helper, "scope.go", false},
+		{"exit after registration initializer", "", helper + `func start(a *fw.App) { if setup(a,nil); disabled { return }; scopeProject(a) }`, "scope.go", true},
 		{"different caller apps", "", helper + `func start(a,b *fw.App) { setup(a,nil); scopeProject(b) }`, "scope.go", true},
 		{"unused helper", "", helper, "scope.go", true},
 		{"conditional helper", "if enabled { scopeProject(app) }", helper, "scope.go", true},
