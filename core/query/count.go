@@ -34,7 +34,7 @@ func buildFiltered(verb, table string, wheres whereClauses) (string, []any) {
 	var sb strings.Builder
 
 	sb.WriteString(verb)
-	sb.WriteString(identSlot(sanitizeFragment(table)))
+	sb.WriteString(sanitizeOrderIdent(table))
 
 	if len(wheres.clauses) > 0 {
 		sb.WriteString(" WHERE ")

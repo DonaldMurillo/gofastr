@@ -344,14 +344,36 @@ func (q *DBQueue) ensureIndexes() error {
 
 const maxIdentLen = 63
 
-func (q *DBQueue) indexName(suffix string) string {
-	name := q.table + suffix
-	if len(name) <= maxIdentLen {
-		return name
+func splitSchemaTable(name string) (schema, base string) {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		return name[:i], name[i+1:]
 	}
-	sum := sha256.Sum256([]byte(q.table))
+	return "", name
+}
+
+func joinSchemaTable(schema, base string) string {
+	if schema == "" {
+		return base
+	}
+	return schema + "." + base
+}
+
+func (q *DBQueue) indexName(suffix string) string {
+	schema, base := splitSchemaTable(q.table)
+	name := base + suffix
+	if len(name) <= maxIdentLen {
+		return joinSchemaTable(schema, name)
+	}
+	sum := sha256.Sum256([]byte(base))
 	tag := "_" + hex.EncodeToString(sum[:4])
-	return q.table[:maxIdentLen-len(suffix)-len(tag)] + tag + suffix
+	prefixLen := maxIdentLen - len(suffix) - len(tag)
+	if prefixLen < 0 {
+		prefixLen = 0
+	}
+	if prefixLen > len(base) {
+		prefixLen = len(base)
+	}
+	return joinSchemaTable(schema, base[:prefixLen]+tag+suffix)
 }
 
 const liveUniqueKey = "unique_key <> '' AND status IN ('pending', 'claimed')"

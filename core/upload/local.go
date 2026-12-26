@@ -550,21 +550,38 @@ func ResolveUnderRoot(absBase, absPath string) (resolved, realBase string, err e
 	}
 	escape := fmt.Errorf("%w: path escapes base directory through a symlink", ErrInvalidKey)
 
-	for dir := absPath; ; dir = filepath.Dir(dir) {
-		realDir, err := filepath.EvalSymlinks(dir)
-		if err == nil {
-			if !underRoot(realDir, realBase) {
-				return "", "", escape
-			}
-			return filepath.Join(realDir, strings.TrimPrefix(absPath, dir)), realBase, nil
+	for dir := absPath; ; {
+		resolved, done, err := resolveAncestorStep(absPath, dir, realBase, escape)
+		if done || err != nil {
+			return resolved, realBase, err
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("resolving storage path: %w", scrubPathError(err, "<file>"))
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return resolveAtVolumeRoot(absPath, realBase, escape)
 		}
-		if dir == string(os.PathSeparator) {
-			return absPath, realBase, nil
-		}
+		dir = parent
 	}
+}
+
+func resolveAncestorStep(absPath, dir, realBase string, escape error) (string, bool, error) {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		if !underRoot(realDir, realBase) {
+			return "", true, escape
+		}
+		return filepath.Join(realDir, strings.TrimPrefix(absPath, dir)), true, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", true, fmt.Errorf("resolving storage path: %w", scrubPathError(err, "<file>"))
+	}
+	return "", false, nil
+}
+
+func resolveAtVolumeRoot(absPath, realBase string, escape error) (string, string, error) {
+	if !underRoot(absPath, realBase) {
+		return "", "", escape
+	}
+	return absPath, realBase, nil
 }
 
 // ScrubPath replaces full with <file> and base with <base> in msg.

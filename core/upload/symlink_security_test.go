@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/internal/teststorage"
@@ -113,5 +114,33 @@ func TestLocalStorageRefusesSymlinkEscape(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(outside, "evil.txt")); statErr == nil {
 		t.Errorf("SECURITY: [upload-symlink-write] Save(\"link/evil.txt\") wrote a file OUTSIDE the storage root via the symlinked directory.")
+	}
+}
+
+func TestResolveUnderRootTerminatesAtVolumeRoot(t *testing.T) {
+	base := t.TempDir()
+	outside := filepath.Join(filepath.VolumeName(base)+string(os.PathSeparator), "nonexistent-gofastr-dir-9f3a", "leaf")
+	if vol := filepath.VolumeName(base); vol != "" {
+		// Pick an unused Windows drive letter so walking reaches a non-existent volume root.
+		for letter := byte('Z'); letter >= 'D'; letter-- {
+			root := string(letter) + `:\`
+			if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+				outside = filepath.Join(root, "missing-dir", "leaf")
+				break
+			}
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := upload.ResolveUnderRoot(base, outside)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, upload.ErrInvalidKey) {
+			t.Fatalf("ResolveUnderRoot(%q, %q) = %v, want ErrInvalidKey", base, outside, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ResolveUnderRoot(%q, %q) hung walking past volume root", base, outside)
 	}
 }

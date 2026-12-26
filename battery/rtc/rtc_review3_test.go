@@ -37,11 +37,11 @@ func TestRemoteDisplacementSweepsRoom(t *testing.T) {
 	}
 	b1, b2 := startSignaler(t, s1), startSignaler(t, s2)
 
-	a1, _ := join(t, b1, "room1", "pA")
+	a1, _ := joinAs(t, b1, "room1", "pA", "u1")
 	defer a1.close()
 	waitFor(t, 2*time.Second, func() bool { return hasPeer(s2, "room1", "pA") }, "s2 to see pA")
 
-	a2, _ := join(t, b2, "room1", "pA")
+	a2, _ := joinAs(t, b2, "room1", "pA", "u1")
 	defer a2.close()
 	waitFor(t, 2*time.Second, func() bool {
 		s1.mu.Lock()
@@ -74,7 +74,7 @@ func TestRemoteDisplacementBeatsAheadClock(t *testing.T) {
 	}
 	b1, b2 := startSignaler(t, s1), startSignaler(t, s2)
 
-	a1, _ := join(t, b1, "room1", "pA")
+	a1, _ := joinAs(t, b1, "room1", "pA", "u1")
 	defer a1.close()
 	waitFor(t, 2*time.Second, func() bool { return hasPeer(s2, "room1", "pA") }, "s2 to see pA")
 
@@ -95,7 +95,7 @@ func TestRemoteDisplacementBeatsAheadClock(t *testing.T) {
 		return ok && order == ahead
 	}, "s2 to learn pA's ahead Order")
 
-	a2, _ := join(t, b2, "room1", "pA")
+	a2, _ := joinAs(t, b2, "room1", "pA", "u1")
 	defer a2.close()
 	waitFor(t, 2*time.Second, func() bool {
 		s1.mu.Lock()
@@ -267,7 +267,7 @@ func TestRemoteJoinRespectsCap(t *testing.T) {
 	node := fanout.NewNodeID()
 	remoteJoin := func(id string, order int64) {
 		t.Helper()
-		body, err := json.Marshal(fanoutMsg{Node: node, Kind: evJoin, Room: "room1", Peer: &PeerInfo{ID: id, Order: order}})
+		body, err := json.Marshal(fanoutMsg{Node: node, Kind: evJoin, Room: "room1", Peer: &PeerInfo{ID: id, User: "u-" + id, Order: order}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -93,3 +93,25 @@ func TestPgRelNameFitsAndDiffers(t *testing.T) {
 		t.Errorf("long names %q, %q: want distinct, <= 63 bytes, not the table", a, b)
 	}
 }
+
+func TestPgNamesPreserveTenantSchema(t *testing.T) {
+	schema := "tenant_alpha_workspace"
+	for _, baseLen := range []int{12, 55, 63} {
+		qualified := schema + "." + strings.Repeat("d", baseLen)
+		fn := pgName(qualified + "_tsv_prefix")
+		tsv := pgTsvIndexName(qualified)
+		pref := pgRelName(qualified, "_tsv_prefix_idx")
+		for label, got := range map[string]string{"pgName": fn, "pgTsvIndexName": tsv, "pgRelName": pref} {
+			if !strings.HasPrefix(got, schema+".") {
+				t.Fatalf("len=%d %s=%q lost schema prefix %q", baseLen, label, got, schema)
+			}
+			base := strings.TrimPrefix(got, schema+".")
+			if len(base) > 63 {
+				t.Errorf("len=%d %s base %q exceeds 63 bytes", baseLen, label, base)
+			}
+		}
+		if tsv == pref || tsv == qualified || pref == qualified {
+			t.Errorf("len=%d colliding names: tsv=%q pref=%q table=%q", baseLen, tsv, pref, qualified)
+		}
+	}
+}

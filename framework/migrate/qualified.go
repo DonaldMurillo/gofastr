@@ -66,7 +66,7 @@ func sqlitePragma(fn, table string) (string, error) {
 
 func sqliteMaster(table string) string {
 	if s, _ := splitTable(table); s != "" {
-		return s + ".sqlite_master"
+		return ddlIdent(s) + ".sqlite_master"
 	}
 	return "sqlite_master"
 }

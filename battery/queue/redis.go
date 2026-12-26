@@ -357,141 +357,163 @@ func (q *RedisQueue) Dequeue(ctx context.Context, types ...string) (Job, error) 
 	if err := q.promoteDue(ctx); err != nil {
 		return Job{}, err
 	}
-
-	recoveryPush := func(list string, values ...any) error {
-		return q.recoveryPush(ctx, list, values...)
-	}
-
-	typeSet := make(map[string]struct{}, len(types))
-	for _, t := range types {
-		typeSet[t] = struct{}{}
-	}
-
+	typeSet := makeTypeSet(types)
 	var skipped, skippedRecs []string
-	requeueSkipped := func() error {
-		if len(skipped) == 0 {
-			return nil
+	for len(skipped) < maxSkipDrain {
+		claimed, done, err := q.dequeueStep(ctx, typeSet, &skipped, &skippedRecs)
+		if err != nil {
+			return Job{}, err
 		}
-		if runner, ok := q.client.(ScriptRunner); ok && skippedRecs[0] != "" {
-			entries := make([]moveEntry, len(skipped))
-			for i, s := range skipped {
-				entries[i] = moveEntry{skippedRecs[i], s, "", s}
+		if done {
+			if len(skipped) == 0 {
+				return claimed, nil
 			}
 			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
 			defer cancel()
-			if _, err := q.scriptMove(rctx, runner, q.poppedQueue, true, q.queueName, false, entries...); err != nil {
-				return fmt.Errorf("restore skipped jobs: %w", err)
-			}
-			return nil
+			return claimed, q.requeueSkipped(rctx, skipped, skippedRecs)
 		}
-		values := make([]any, len(skipped))
-		for i, s := range skipped {
-			values[i] = s
-		}
-		if err := recoveryPush(q.queueName, values...); err != nil {
-			return fmt.Errorf("restore skipped jobs: %w", err)
-		}
-		q.settle(ctx, skippedRecs...)
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	if rerr := q.requeueSkipped(rctx, skipped, skippedRecs); rerr != nil {
+		return Job{}, rerr
+	}
+	return Job{}, ErrNoJob
+}
+
+func (q *RedisQueue) dequeueStep(ctx context.Context, typeSet map[string]struct{}, skipped, skippedRecs *[]string) (Job, bool, error) {
+	token := randomID()
+	data, rec, err := q.pop(ctx, token)
+	if err != nil {
+		job, popErr := q.handlePopError(ctx, err, *skipped, *skippedRecs)
+		return job, false, popErr
+	}
+	job, err := q.decodePoppedJob(ctx, rec, data, *skipped, *skippedRecs)
+	if err != nil {
+		return Job{}, false, err
+	}
+	if !matchesTypeSet(typeSet, job.Type) {
+		*skipped = append(*skipped, data)
+		*skippedRecs = append(*skippedRecs, rec)
+		return Job{}, false, nil
+	}
+	return q.claimPoppedJob(ctx, rec, data, token, job, *skipped, *skippedRecs)
+}
+
+func makeTypeSet(types []string) map[string]struct{} {
+	if len(types) == 0 {
 		return nil
 	}
-
-	for {
-		if len(skipped) >= maxSkipDrain {
-			if rerr := requeueSkipped(); rerr != nil {
-				return Job{}, rerr
-			}
-			return Job{}, ErrNoJob
-		}
-
-		token := randomID()
-		data, rec, err := q.pop(ctx, token)
-		if err != nil {
-			isEmpty := errors.Is(err, ErrRedisEmpty)
-			if rerr := requeueSkipped(); rerr != nil {
-				return Job{}, rerr
-			}
-			if isEmpty {
-				return Job{}, ErrNoJob
-			}
-			return Job{}, fmt.Errorf("dequeue: pop: %w", err)
-		}
-		// restoreAndRequeue returns a popped entry to the main list and
-		// re-enqueues the skipped jobs, joining every failure onto err.
-		restoreAndRequeue := func(err error, restoreBytes, restoreLabel string) error {
-			if _, restoreErr := q.homePopped(ctx, rec, data, q.queueName, "", restoreBytes, true); restoreErr != nil {
-				err = errors.Join(err, fmt.Errorf("%s: %w", restoreLabel, restoreErr))
-			}
-			if rerr := requeueSkipped(); rerr != nil {
-				return errors.Join(err, rerr)
-			}
-			return err
-		}
-
-		var job Job
-		if err := json.Unmarshal([]byte(data), &job); err != nil {
-			resultErr := fmt.Errorf("unmarshal job: %w", err)
-			if _, qerr := q.homePopped(ctx, rec, data, q.deadLetterQueue, "", data, true); qerr != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("quarantine malformed job: %w", qerr))
-				return Job{}, restoreAndRequeue(resultErr, data, "restore malformed job")
-			}
-			if rerr := requeueSkipped(); rerr != nil {
-				resultErr = errors.Join(resultErr, rerr)
-			}
-			return Job{}, resultErr
-		}
-
-		if len(typeSet) > 0 {
-			if _, ok := typeSet[job.Type]; !ok {
-				skipped = append(skipped, data)
-				skippedRecs = append(skippedRecs, rec)
-				continue
-			}
-		}
-
-		job.Attempts++
-		if job.Attempts > job.MaxAttempts {
-			dlqData, err := json.Marshal(job)
-			if err != nil {
-				return Job{}, restoreAndRequeue(
-					fmt.Errorf("dequeue: marshal exhausted job: %w", err),
-					data, "restore exhausted job")
-			}
-			if _, err := q.homePopped(ctx, rec, data, q.deadLetterQueue, "", string(dlqData), true); err != nil {
-				return Job{}, restoreAndRequeue(
-					fmt.Errorf("dequeue: dead-letter exhausted job: %w", err),
-					string(dlqData), "restore exhausted job")
-			}
-			continue
-		}
-		job.ClaimToken = token
-		bumped, err := json.Marshal(job)
-		if err != nil {
-			return Job{}, restoreAndRequeue(
-				fmt.Errorf("dequeue: marshal bumped job: %w", err),
-				data, "restore popped job")
-		}
-
-		visTimeout := time.Duration(q.visibilityTimeout.Load())
-		jobData, _ := json.Marshal(map[string]any{
-			"job":       string(bumped),
-			"expiresAt": q.now().Add(visTimeout).UnixNano(),
-		})
-		claimedIt, err := q.homePopped(ctx, rec, data, q.processingQueue, job.ID, string(jobData), false)
-		if err != nil {
-			return Job{}, restoreAndRequeue(
-				fmt.Errorf("dequeue: track in processing: %w", err),
-				string(bumped), "restore popped job")
-		}
-		if !claimedIt {
-			continue
-		}
-
-		if rerr := requeueSkipped(); rerr != nil {
-			return job, rerr
-		}
-
-		return job, nil
+	set := make(map[string]struct{}, len(types))
+	for _, t := range types {
+		set[t] = struct{}{}
 	}
+	return set
+}
+
+func matchesTypeSet(typeSet map[string]struct{}, jobType string) bool {
+	if len(typeSet) == 0 {
+		return true
+	}
+	_, ok := typeSet[jobType]
+	return ok
+}
+
+func (q *RedisQueue) requeueSkipped(ctx context.Context, skipped, skippedRecs []string) error {
+	if len(skipped) == 0 {
+		return nil
+	}
+	if runner, ok := q.client.(ScriptRunner); ok && skippedRecs[0] != "" {
+		entries := make([]moveEntry, len(skipped))
+		for i, s := range skipped {
+			entries[i] = moveEntry{skippedRecs[i], s, "", s}
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+		defer cancel()
+		if _, err := q.scriptMove(rctx, runner, q.poppedQueue, true, q.queueName, false, entries...); err != nil {
+			return fmt.Errorf("restore skipped jobs: %w", err)
+		}
+		return nil
+	}
+	values := make([]any, len(skipped))
+	for i, s := range skipped {
+		values[i] = s
+	}
+	if err := q.recoveryPush(ctx, q.queueName, values...); err != nil {
+		return fmt.Errorf("restore skipped jobs: %w", err)
+	}
+	q.settle(ctx, skippedRecs...)
+	return nil
+}
+
+func (q *RedisQueue) restorePoppedAndSkipped(ctx context.Context, err error, rec, data, restoreLabel string, skipped, skippedRecs []string) error {
+	if _, restoreErr := q.homePopped(ctx, rec, data, q.queueName, "", data, true); restoreErr != nil {
+		err = errors.Join(err, fmt.Errorf("%s: %w", restoreLabel, restoreErr))
+	}
+	if rerr := q.requeueSkipped(ctx, skipped, skippedRecs); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	return err
+}
+
+func (q *RedisQueue) handlePopError(ctx context.Context, err error, skipped, skippedRecs []string) (Job, error) {
+	isEmpty := errors.Is(err, ErrRedisEmpty)
+	if rerr := q.requeueSkipped(ctx, skipped, skippedRecs); rerr != nil {
+		return Job{}, rerr
+	}
+	if isEmpty {
+		return Job{}, ErrNoJob
+	}
+	return Job{}, fmt.Errorf("dequeue: pop: %w", err)
+}
+
+func (q *RedisQueue) decodePoppedJob(ctx context.Context, rec, data string, skipped, skippedRecs []string) (Job, error) {
+	var job Job
+	if err := json.Unmarshal([]byte(data), &job); err != nil {
+		resultErr := fmt.Errorf("unmarshal job: %w", err)
+		if _, qerr := q.homePopped(ctx, rec, data, q.deadLetterQueue, "", data, true); qerr != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("quarantine malformed job: %w", qerr))
+			return Job{}, q.restorePoppedAndSkipped(ctx, resultErr, rec, data, "restore malformed job", skipped, skippedRecs)
+		}
+		if rerr := q.requeueSkipped(ctx, skipped, skippedRecs); rerr != nil {
+			resultErr = errors.Join(resultErr, rerr)
+		}
+		return Job{}, resultErr
+	}
+	return job, nil
+}
+
+func (q *RedisQueue) claimPoppedJob(ctx context.Context, rec, data, token string, job Job, skipped, skippedRecs []string) (Job, bool, error) {
+	job.Attempts++
+	if job.Attempts > job.MaxAttempts || (job.Attempts > 1 && pastMaxAge(job, q.now())) {
+		return Job{}, false, q.deadLetterPoppedJob(ctx, rec, data, job, skipped, skippedRecs)
+	}
+	job.ClaimToken = token
+	bumped, err := json.Marshal(job)
+	if err != nil {
+		return Job{}, false, q.restorePoppedAndSkipped(ctx, fmt.Errorf("dequeue: marshal bumped job: %w", err), rec, data, "restore popped job", skipped, skippedRecs)
+	}
+	visTimeout := time.Duration(q.visibilityTimeout.Load())
+	jobData, _ := json.Marshal(map[string]any{
+		"job":       string(bumped),
+		"expiresAt": q.now().Add(visTimeout).UnixNano(),
+	})
+	claimedIt, err := q.homePopped(ctx, rec, data, q.processingQueue, job.ID, string(jobData), false)
+	if err != nil {
+		return Job{}, false, q.restorePoppedAndSkipped(ctx, fmt.Errorf("dequeue: track in processing: %w", err), rec, data, "restore popped job", skipped, skippedRecs)
+	}
+	return job, claimedIt, nil
+}
+
+func (q *RedisQueue) deadLetterPoppedJob(ctx context.Context, rec, data string, job Job, skipped, skippedRecs []string) error {
+	dlqData, err := json.Marshal(job)
+	if err != nil {
+		return q.restorePoppedAndSkipped(ctx, fmt.Errorf("dequeue: marshal exhausted job: %w", err), rec, data, "restore exhausted job", skipped, skippedRecs)
+	}
+	if _, err := q.homePopped(ctx, rec, data, q.deadLetterQueue, "", string(dlqData), true); err != nil {
+		return q.restorePoppedAndSkipped(ctx, fmt.Errorf("dequeue: dead-letter exhausted job: %w", err), rec, data, "restore exhausted job", skipped, skippedRecs)
+	}
+	return nil
 }
 
 func (q *RedisQueue) pop(ctx context.Context, token string) (data, rec string, err error) {
@@ -509,13 +531,23 @@ func (q *RedisQueue) pop(ctx context.Context, token string) (data, rec string, e
 }
 
 func (q *RedisQueue) settle(ctx context.Context, recs ...string) {
+	_ = q.settleErr(ctx, recs...)
+}
+
+func (q *RedisQueue) settleErr(ctx context.Context, recs ...string) error {
 	recs = slices.DeleteFunc(slices.Clone(recs), func(r string) bool { return r == "" })
 	if len(recs) == 0 {
-		return
+		return nil
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
 	defer cancel()
-	_ = q.client.HDel(rctx, q.poppedQueue, recs...)
+	return q.client.HDel(rctx, q.poppedQueue, recs...)
+}
+
+func (q *RedisQueue) recordPop(ctx context.Context, rec, raw string) error {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisRecoveryTimeout)
+	defer cancel()
+	return q.client.HSet(rctx, q.poppedQueue, rec, raw)
 }
 
 func (q *RedisQueue) recoveryPush(ctx context.Context, list string, values ...any) error {
@@ -529,44 +561,91 @@ func (q *RedisQueue) promoteDue(ctx context.Context) error {
 	kept := int64(0)
 	for {
 		page, err := q.client.LRange(ctx, q.delayedQueue, -(kept + maxSkipDrain), -(kept + 1))
+		if errors.Is(err, ErrRedisEmpty) {
+			return nil
+		}
 		if err != nil {
-			if errors.Is(err, ErrRedisEmpty) {
-				return nil
-			}
 			return fmt.Errorf("dequeue: read delayed jobs: %w", err)
 		}
-		for i := len(page) - 1; i >= 0; i-- {
-			raw := page[i]
-			var job Job
-			if json.Unmarshal([]byte(raw), &job) == nil && job.ScheduledAt.After(now) {
-				kept++
-				continue
-			}
-			if runner, ok := q.client.(ScriptRunner); ok {
-				if _, err := q.scriptMove(ctx, runner, q.delayedQueue, false, q.queueName, false, moveEntry{"", raw, "", raw}); err != nil {
-					return fmt.Errorf("dequeue: promote delayed job: %w", err)
-				}
-				continue
-			}
-			if err := q.client.LPush(ctx, q.queueName, raw); err != nil {
-				return fmt.Errorf("dequeue: promote delayed job: %w", err)
-			}
-			n, err := q.client.LRem(ctx, q.delayedQueue, 1, raw)
-			if err != nil {
-				return fmt.Errorf("dequeue: take due delayed job: %w", err)
-			}
-			if n == 0 {
-				if _, err := q.client.LRem(ctx, q.queueName, 1, raw); err != nil {
-					return fmt.Errorf("dequeue: drop duplicate promote: %w", err)
-				}
-				kept++
-				continue
-			}
+		delta, err := q.promoteDelayedPage(ctx, page, now)
+		if err != nil {
+			return err
 		}
+		kept += delta
 		if len(page) < maxSkipDrain {
 			return nil
 		}
 	}
+}
+
+func (q *RedisQueue) promoteDelayedPage(ctx context.Context, page []string, now time.Time) (int64, error) {
+	kept := int64(0)
+	for i := len(page) - 1; i >= 0; i-- {
+		keep, err := q.promoteDelayedEntry(ctx, page[i], now)
+		if err != nil {
+			return kept, err
+		}
+		if keep {
+			kept++
+		}
+	}
+	return kept, nil
+}
+
+func (q *RedisQueue) promoteDelayedEntry(ctx context.Context, raw string, now time.Time) (bool, error) {
+	var job Job
+	if json.Unmarshal([]byte(raw), &job) == nil && job.ScheduledAt.After(now) {
+		return true, nil
+	}
+	if runner, ok := q.client.(ScriptRunner); ok {
+		if _, err := q.scriptMove(ctx, runner, q.delayedQueue, false, q.queueName, false, moveEntry{"", raw, "", raw}); err != nil {
+			return false, fmt.Errorf("dequeue: promote delayed job: %w", err)
+		}
+		return false, nil
+	}
+	return false, q.promoteDelayedScriptless(ctx, raw, now)
+}
+
+// promoteDelayedScriptless moves one due job when the Redis client does not
+// implement ScriptRunner. It records a unique per-attempt :promote: entry in
+// poppedQueue before calling LRem so neither a crash nor a canceled LRem that
+// Redis already applied can lose the job. Losing racers (LRem == 0) clear only
+// their own entry and skip LPush; Reclaim deduplicates stale :promote: entries
+// against both processingQueue and delayedQueue before re-enqueueing.
+func (q *RedisQueue) promoteDelayedScriptless(ctx context.Context, raw string, now time.Time) error {
+	rec := strconv.FormatInt(now.UnixNano(), 10) + ":promote:" + randomID()
+	if err := q.recordPop(ctx, rec, raw); err != nil {
+		return fmt.Errorf("dequeue: record delayed promote: %w", err)
+	}
+	n, err := q.client.LRem(ctx, q.delayedQueue, 1, raw)
+	if err != nil {
+		// Do not settle rec here: Redis may have applied LRem before the error
+		// (e.g. context canceled in flight). Reclaim deduplicates against
+		// delayedQueue before moving rec to queueName.
+		return fmt.Errorf("dequeue: take due delayed job: %w", err)
+	}
+	if n != 1 {
+		if derr := q.settleErr(ctx, rec); derr != nil {
+			return fmt.Errorf("dequeue: clear lost delayed promote: %w", derr)
+		}
+		return nil
+	}
+	if err := q.client.LPush(ctx, q.queueName, raw); err != nil {
+		return q.rollbackDelayedPromote(ctx, rec, raw, err)
+	}
+	if err := q.settleErr(ctx, rec); err != nil {
+		return fmt.Errorf("dequeue: settle promoted job: %w", err)
+	}
+	return nil
+}
+
+func (q *RedisQueue) rollbackDelayedPromote(ctx context.Context, rec, raw string, pushErr error) error {
+	if rerr := q.recoveryPush(ctx, q.delayedQueue, raw); rerr == nil {
+		if derr := q.settleErr(ctx, rec); derr != nil {
+			return fmt.Errorf("dequeue: promote delayed job: %w (cleanup pop record: %v)", pushErr, derr)
+		}
+	}
+	return fmt.Errorf("dequeue: promote delayed job: %w", pushErr)
 }
 
 const maxSkipDrain = 1024
@@ -721,7 +800,8 @@ func (q *RedisQueue) Reclaim(ctx context.Context) (reclaimed int, err error) {
 	if err != nil {
 		return reclaimed, fmt.Errorf("reclaim: scan processing: %w", err)
 	}
-	now := q.now().UnixNano()
+	nowTime := q.now()
+	now := nowTime.UnixNano()
 	for jobID, raw := range entries {
 		var entry processingEntry
 		if err := json.Unmarshal([]byte(raw), &entry); err != nil {
@@ -731,7 +811,8 @@ func (q *RedisQueue) Reclaim(ctx context.Context) (reclaimed int, err error) {
 		if entry.ExpiresAt > now {
 			continue
 		}
-		moved, err := q.moveClaim(ctx, jobID, raw, q.queueName, entry.Job)
+		dest := q.reclaimDest(entry.Job, nowTime)
+		moved, err := q.moveClaim(ctx, jobID, raw, dest, entry.Job)
 		if err != nil && !moved {
 			return reclaimed, fmt.Errorf("reclaim: re-enqueue %s: %w", jobID, err)
 		}
@@ -743,6 +824,17 @@ func (q *RedisQueue) Reclaim(ctx context.Context) (reclaimed int, err error) {
 	return reclaimed, q.reclaimReplays(ctx)
 }
 
+func (q *RedisQueue) reclaimDest(jobJSON string, now time.Time) string {
+	var job Job
+	if err := json.Unmarshal([]byte(jobJSON), &job); err != nil {
+		return q.deadLetterQueue
+	}
+	if job.Attempts >= job.MaxAttempts || pastMaxAge(job, now) {
+		return q.deadLetterQueue
+	}
+	return q.queueName
+}
+
 func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 	recs, err := q.client.HGetAll(ctx, q.poppedQueue)
 	if err != nil {
@@ -750,13 +842,14 @@ func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 	}
 	cutoff := q.now().Add(-time.Duration(q.visibilityTimeout.Load())).UnixNano()
 	reclaimed := 0
+	var queued map[string]struct{}
 	for _, field := range slices.Sorted(maps.Keys(recs)) {
 		raw := recs[field]
 		at, token, _ := strings.Cut(field, ":")
 		if popped, err := strconv.ParseInt(at, 10, 64); err == nil && popped > cutoff {
 			continue
 		}
-		moved, err := q.reclaimPop(ctx, field, raw, token)
+		moved, err := q.reclaimPop(ctx, field, raw, token, &queued)
 		if err != nil {
 			return reclaimed, err
 		}
@@ -767,25 +860,82 @@ func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 	return reclaimed, nil
 }
 
-func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string) (bool, error) {
-	var job Job
-	if json.Unmarshal([]byte(raw), &job) == nil {
-		cur, _, found, err := q.currentClaim(ctx, job.ID)
-		if err != nil {
-			return false, nil
+func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string, queued *map[string]struct{}) (bool, error) {
+	isPromote := strings.HasPrefix(token, "promote:")
+	if dropped, err := q.dropClaimedPop(ctx, field, raw, token, isPromote); err != nil || dropped {
+		return false, err
+	}
+	if isPromote {
+		if dropped, err := q.dropQueuedPromote(ctx, field, raw, queued); err != nil || dropped {
+			return false, err
 		}
-		if found && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1 {
-			if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
-				return false, fmt.Errorf("reclaim: drop pop record: %w", err)
-			}
-			return false, nil
+		// Remove any still-delayed copy (e.g. crash between recordPop and LRem)
+		// so Reclaim moves the job onto queueName once instead of duplicating it.
+		if _, err := q.client.LRem(ctx, q.delayedQueue, 1, raw); err != nil {
+			return false, fmt.Errorf("reclaim: remove delayed copy: %w", err)
 		}
 	}
 	moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
 	if err != nil && !moved {
 		return false, fmt.Errorf("reclaim: put back a popped job: %w", err)
 	}
+	if moved && *queued != nil {
+		(*queued)[raw] = struct{}{}
+	}
 	return moved, nil
+}
+
+func (q *RedisQueue) dropQueuedPromote(ctx context.Context, field, raw string, queued *map[string]struct{}) (bool, error) {
+	if *queued == nil {
+		loaded, err := q.loadQueuedSet(ctx)
+		if err != nil {
+			return false, err
+		}
+		*queued = loaded
+	}
+	if _, ok := (*queued)[raw]; !ok {
+		return false, nil
+	}
+	if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
+		return false, fmt.Errorf("reclaim: drop queued promote record: %w", err)
+	}
+	return true, nil
+}
+
+func (q *RedisQueue) loadQueuedSet(ctx context.Context) (map[string]struct{}, error) {
+	items, err := q.client.LRange(ctx, q.queueName, 0, -1)
+	if errors.Is(err, ErrRedisEmpty) {
+		return map[string]struct{}{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reclaim: scan main queue: %w", err)
+	}
+	set := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		set[item] = struct{}{}
+	}
+	return set, nil
+}
+
+func (q *RedisQueue) dropClaimedPop(ctx context.Context, field, raw, token string, isPromote bool) (bool, error) {
+	var job Job
+	if json.Unmarshal([]byte(raw), &job) != nil {
+		return false, nil
+	}
+	cur, _, found, err := q.currentClaim(ctx, job.ID)
+	if err != nil {
+		return true, nil
+	}
+	if !found {
+		return false, nil
+	}
+	if !isPromote && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) != 1 {
+		return false, nil
+	}
+	if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
+		return false, fmt.Errorf("reclaim: drop pop record: %w", err)
+	}
+	return true, nil
 }
 
 // Replay implements Replayable.

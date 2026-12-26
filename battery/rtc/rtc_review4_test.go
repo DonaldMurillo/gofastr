@@ -93,7 +93,7 @@ func TestRemoteJoinOncePerSeat(t *testing.T) {
 	y, _ := join(t, startSignaler(t, s1), "room1", "pY")
 	defer y.close()
 
-	pX := PeerInfo{ID: "pX", Order: 5}
+	pX := PeerInfo{ID: "pX", User: "uX", Order: 5}
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{pX}})
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &pX})
 	joins, _ := joinLeaveCounts(t, collectEnvs(y, 300*time.Millisecond))
@@ -101,7 +101,7 @@ func TestRemoteJoinOncePerSeat(t *testing.T) {
 		t.Fatalf("roster then join mirror for one seat: pY saw %d joins, want 1", joins["pX"])
 	}
 
-	moved := PeerInfo{ID: "pX", Order: 9}
+	moved := PeerInfo{ID: "pX", User: "uX", Order: 9}
 	fakeReplica(t, bus, "ghostC", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &moved})
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{pX}})
 	joins, _ = joinLeaveCounts(t, collectEnvs(y, 300*time.Millisecond))
@@ -135,7 +135,7 @@ func stableIDMove(t *testing.T) (*wsClient, fanout.Fanout, *Signaler, func()) {
 	y, _ := join(t, startSignaler(t, s1), "room1", "pY")
 	t.Cleanup(y.close)
 
-	if err := beatAs(bus, "ghostB", []PeerInfo{{ID: "pX", Order: 1}}); err != nil {
+	if err := beatAs(bus, "ghostB", []PeerInfo{{ID: "pX", User: "uX", Order: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -144,7 +144,7 @@ func stableIDMove(t *testing.T) (*wsClient, fanout.Fanout, *Signaler, func()) {
 	go func() {
 		defer wg.Done()
 		for {
-			_ = beatAs(bus, "ghostC", []PeerInfo{{ID: "pX", Order: 2}})
+			_ = beatAs(bus, "ghostC", []PeerInfo{{ID: "pX", User: "uX", Order: 2}})
 			select {
 			case <-done:
 				return
@@ -306,12 +306,12 @@ func TestLocalCloseUnderNewerSeatAnnouncesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	base1 := startSignaler(t, s1)
-	x, _ := join(t, base1, "room1", "pX")
+	x, _ := joinAs(t, base1, "room1", "pX", "uX")
 	y, _ := join(t, base1, "room1", "pY")
 	defer y.close()
 	x.expectEnv(t, "join") // pY's arrival
 
-	moved := PeerInfo{ID: "pX", Order: time.Now().Add(time.Hour).UnixNano()}
+	moved := PeerInfo{ID: "pX", User: "uX", Order: time.Now().Add(time.Hour).UnixNano()}
 	fakeReplica(t, bus, "ghostC", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{moved}})
 	waitFor(t, 3*time.Second, func() bool { return s1.remoteHasPeer("room1", "pX") }, "ghostC's seat recorded")
 	y.expectSilence(t, 200*time.Millisecond) // local wins while the socket lives

@@ -67,8 +67,8 @@ func TestRosterBeatRepairsStatus(t *testing.T) {
 func TestStaleReplicaStatusIsDropped(t *testing.T) {
 	y, bus := remoteStatusRoom(t)
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1",
-		Members: []PeerInfo{{ID: "pX", Order: 1}}})
-	moved := PeerInfo{ID: "pX", Order: 2}
+		Members: []PeerInfo{{ID: "pX", User: "uX", Order: 1}}})
+	moved := PeerInfo{ID: "pX", User: "uX", Order: 2}
 	fakeReplica(t, bus, "ghostC", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &moved})
 	collectEnvs(y, 200*time.Millisecond) // the join and the reconnect
 

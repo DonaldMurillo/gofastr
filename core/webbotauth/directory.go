@@ -52,7 +52,7 @@ type agentRef struct {
 	typ        discoveryType // how the URL was derived
 }
 
-func parseAgentRef(ctx context.Context, raw string, typ discoveryType) (*agentRef, error) {
+func parseAgentRef(_ context.Context, raw string, typ discoveryType) (*agentRef, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("signature-agent URL: %w", err)
@@ -66,7 +66,7 @@ func parseAgentRef(ctx context.Context, raw string, typ discoveryType) (*agentRe
 	if u.User != nil {
 		return nil, fmt.Errorf("signature-agent URL with embedded userinfo not allowed")
 	}
-	if err := checkHostPublic(ctx, u.Hostname()); err != nil {
+	if _, err := netguard.CheckHostLiteral(u.Hostname(), "webbotauth"); err != nil {
 		return nil, err
 	}
 	if typ == "" {
@@ -116,7 +116,7 @@ func checkHostPublic(ctx context.Context, host string) error {
 	for _, a := range addrs {
 		ip := a.IP
 		if reason := netguard.Reason(ip); reason != "" {
-			return fmt.Errorf("webbotauth: %s %s not allowed (via %q)", reason, ip, host)
+			return fmt.Errorf("webbotauth: %s %s not allowed (via %q): %w", reason, ip, host, netguard.ErrInternalTarget)
 		}
 	}
 	return nil
@@ -143,6 +143,7 @@ type cacheEntry struct {
 
 type negativeEntry struct {
 	reason    string
+	internal  bool
 	expiresAt time.Time
 }
 
@@ -221,6 +222,7 @@ type directoryResolver struct {
 	slotWait    time.Duration
 	siteFetches map[string]int
 	perSite     int
+	checkHost   func(ctx context.Context, host string) error
 }
 
 type fetchCall struct {
@@ -251,6 +253,7 @@ func newDirectoryResolver(log *slog.Logger) *directoryResolver {
 		slotWait:    fetchSlotWait,
 		siteFetches: make(map[string]int),
 		perSite:     maxFetchesPerSite,
+		checkHost:   checkHostPublic,
 	}
 }
 
@@ -270,6 +273,9 @@ func (d *directoryResolver) resolve(ctx context.Context, ref *agentRef) (*jwkSet
 	if v, ok := d.neg.get(ref.identifier); ok {
 		e := v.(*negativeEntry)
 		if now.Before(e.expiresAt) {
+			if e.internal {
+				return nil, fmt.Errorf("discovery failed (cached): %s: %w", e.reason, netguard.ErrInternalTarget)
+			}
 			return nil, fmt.Errorf("discovery failed (cached): %s", e.reason)
 		}
 	}
@@ -332,7 +338,21 @@ func (d *directoryResolver) fetchBounded(ctx context.Context, ref *agentRef) (*j
 	}
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
+	if err := d.checkFetchHost(fetchCtx, ref.fetchURL); err != nil {
+		return nil, err
+	}
 	return d.fetch(fetchCtx, ref)
+}
+
+func (d *directoryResolver) checkFetchHost(ctx context.Context, fetchURL string) error {
+	if d.checkHost == nil {
+		return nil
+	}
+	u, err := url.Parse(fetchURL)
+	if err != nil {
+		return fmt.Errorf("directory fetch URL: %w", err)
+	}
+	return d.checkHost(ctx, u.Hostname())
 }
 
 func (d *directoryResolver) fetchCoalesced(ctx context.Context, ref *agentRef) (*jwkSet, error) {
@@ -370,7 +390,11 @@ func (d *directoryResolver) leadFetch(ctx context.Context, ref *agentRef, call *
 		e := v.(*cacheEntry)
 		d.pos.put(ref.identifier, &cacheEntry{keys: e.keys, expiresAt: e.expiresAt, retryAt: d.now().Add(d.negativeTTL)})
 	case !held && !ended && !errors.Is(call.err, ErrResolverBusy):
-		d.neg.put(ref.identifier, &negativeEntry{reason: call.err.Error(), expiresAt: d.now().Add(d.negativeTTL)})
+		d.neg.put(ref.identifier, &negativeEntry{
+			reason:    call.err.Error(),
+			internal:  errors.Is(call.err, netguard.ErrInternalTarget),
+			expiresAt: d.now().Add(d.negativeTTL),
+		})
 	}
 	d.mu.Lock()
 	delete(d.inflight, ref.identifier)

@@ -8,6 +8,7 @@ package webbotauth
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 )
 
 // Agent is a verified signer: its resolved directory URL, which the
@@ -134,21 +137,35 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 		if v.require && res.Outcome != OutcomeVerified && !isPublicDiscoveryPath(r.URL.Path) {
 			if res.Retryable {
 				w.Header().Set("Retry-After", "1")
-				w.Header().Set("Content-Type", "application/problem+json")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				//gofastr:allow(rawtext) RFC 9457 problem details for a signing agent, protocol text like the Accept-Signature header
-				fmt.Fprintf(w, `{"title":"Web Bot Auth verification unavailable","status":503,"detail":%q}`+"\n", res.Reason)
+				writeProblem(w, http.StatusServiceUnavailable, "Web Bot Auth verification unavailable", "resolver busy")
 				return
 			}
 			w.Header().Set("Accept-Signature", `wba=("@authority" "signature-agent");created;expires;keyid;tag="web-bot-auth";alg="ed25519"`)
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusForbidden)
-			//gofastr:allow(rawtext) RFC 9457 problem details for a signing agent, protocol text like the Accept-Signature header
-			fmt.Fprintf(w, `{"title":"Web Bot Auth signature required","status":403,"detail":%q}`+"\n", res.Reason)
+			detail := "request signature required"
+			if res.Outcome == OutcomeInvalid {
+				detail = "request signature invalid"
+			}
+			writeProblem(w, http.StatusForbidden, "Web Bot Auth signature required", detail)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+type problemDetail struct {
+	Title  string `json:"title"`
+	Status int    `json:"status"`
+	Detail string `json:"detail"`
+}
+
+func writeProblem(w http.ResponseWriter, status int, title, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	body, err := json.Marshal(problemDetail{Title: title, Status: status, Detail: detail})
+	if err != nil {
+		return
+	}
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func isPublicDiscoveryPath(path string) bool {
@@ -222,6 +239,9 @@ func (v *Verifier) verifyOne(r *http.Request, inputs, sigs *sfDictionary, m sfMe
 	keyid, failed := v.checkSignatureParams(params, label, now)
 	if failed != nil {
 		return *failed
+	}
+	if len(sigEntry) != ed25519.SignatureSize {
+		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "signature value is not 64 bytes"}
 	}
 	memberKey, failed := coveredAgentKey(covered, label)
 	if failed != nil {
@@ -335,6 +355,9 @@ func scanCoveredAgents(covered []sfItem) (keys []string, bare bool) {
 func (v *Verifier) verifySignature(ctx context.Context, ref *agentRef, label, keyid, base string, sigEntry []byte, now time.Time) Result {
 	set, err := v.resolver.resolve(ctx, ref)
 	if err != nil {
+		if errors.Is(err, netguard.ErrInternalTarget) {
+			return Result{Outcome: OutcomeInvalid, Label: label, Reason: err.Error()}
+		}
 		return Result{Outcome: OutcomeUnverified, Label: label, Reason: err.Error(),
 			Retryable: errors.Is(err, ErrResolverBusy)}
 	}
@@ -342,9 +365,6 @@ func (v *Verifier) verifySignature(ctx context.Context, ref *agentRef, label, ke
 	if key == nil {
 		return Result{Outcome: OutcomeUnverified, Label: label,
 			Reason: fmt.Sprintf("key %s not provided by %s", keyid, ref.identifier)}
-	}
-	if len(sigEntry) != ed25519.SignatureSize {
-		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "signature value is not 64 bytes"}
 	}
 	if !ed25519.Verify(key.pub, []byte(base), sigEntry) {
 		return Result{Outcome: OutcomeInvalid, Label: label, Reason: "signature verification failed"}

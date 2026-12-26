@@ -317,6 +317,9 @@ func (s *Server) originOK(r *http.Request) bool {
 	if !netguard.OriginAllowed(r, origins) {
 		return false
 	}
+	if handler.IsCrossOriginFetchMetadata(r) && !originInAllowList(r, origins) {
+		return false
+	}
 	if loopbackOnly && !netguard.IsLoopbackAuthority(r.Host) {
 		return false
 	}
@@ -325,6 +328,19 @@ func (s *Server) originOK(r *http.Request) bool {
 	}
 	for _, h := range hosts {
 		if strings.EqualFold(r.Host, h) {
+			return true
+		}
+	}
+	return false
+}
+
+func originInAllowList(r *http.Request, allowed []string) bool {
+	vals := r.Header.Values("Origin")
+	if len(vals) != 1 || vals[0] == "" {
+		return false
+	}
+	for _, o := range allowed {
+		if strings.EqualFold(vals[0], o) {
 			return true
 		}
 	}

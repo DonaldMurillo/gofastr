@@ -102,13 +102,13 @@ func TestReplacedPeerSeesLeaveThenJoin(t *testing.T) {
 	s := newTestSignaler(t, Config{})
 	base := startSignaler(t, s)
 
-	old, _ := join(t, base, "room1", "p1")
+	old, _ := joinAs(t, base, "room1", "p1", "u1")
 	watcher, _ := join(t, base, "room1", "pW")
 	defer watcher.close()
 	// The watcher's snapshot contains p1; the next envelopes it sees
 	// are the replacement's leave and join.
 
-	nu, _ := join(t, base, "room1", "p1")
+	nu, _ := joinAs(t, base, "room1", "p1", "u1")
 	defer nu.close()
 
 	le := watcher.expectEnv(t, "leave")
