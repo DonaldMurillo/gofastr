@@ -94,6 +94,16 @@ func credentialTag(secret, userID, hash string) string {
 }
 
 func (j *JWTAuth) storedHash(ctx context.Context, user User) (string, error) {
+	if es, ok := j.users.(*EntityUserStore); ok {
+		row, hash, err := es.findByIDWithHash(ctx, user.GetID())
+		if err != nil {
+			return "", fmt.Errorf("%w: credential lookup: %v", ErrUnauthorized, err)
+		}
+		if row == nil || row.GetID() != user.GetID() || (user.GetEmail() != "" && row.GetEmail() != user.GetEmail()) {
+			return "", fmt.Errorf("%w: credential lookup found another user", ErrUnauthorized)
+		}
+		return hash, nil
+	}
 	row, hash, err := j.users.FindByEmail(ctx, user.GetEmail())
 	if err != nil {
 		return "", fmt.Errorf("%w: credential lookup: %v", ErrUnauthorized, err)
@@ -104,6 +114,23 @@ func (j *JWTAuth) storedHash(ctx context.Context, user User) (string, error) {
 	return hash, nil
 }
 
+func (j *JWTAuth) credentialTagMatches(gotCredMAC, userID, hash string) bool {
+	if gotCredMAC == "" {
+		return false
+	}
+	ok := false
+	for _, secret := range append([]string{j.Secret}, j.PreviousSecrets...) {
+		if secret == "" {
+			continue
+		}
+		expectedCredMAC := credentialTag(secret, userID, hash)
+		if hmac.Equal([]byte(gotCredMAC), []byte(expectedCredMAC)) {
+			ok = true
+		}
+	}
+	return ok
+}
+
 func (j *JWTAuth) credentialCurrent(ctx context.Context, c Claims, user User) bool {
 	if c.cred == "" {
 		return false
@@ -112,18 +139,7 @@ func (j *JWTAuth) credentialCurrent(ctx context.Context, c Claims, user User) bo
 	if err != nil {
 		return false
 	}
-	gotCredMAC := c.cred
-	ok := false
-	for _, secret := range append([]string{j.Secret}, j.PreviousSecrets...) {
-		if secret == "" {
-			continue
-		}
-		expectedCredMAC := credentialTag(secret, user.GetID(), hash)
-		if hmac.Equal([]byte(gotCredMAC), []byte(expectedCredMAC)) {
-			ok = true
-		}
-	}
-	return ok
+	return j.credentialTagMatches(c.cred, user.GetID(), hash)
 }
 
 // ValidateToken checks a token's signature (current or previous key), subject, expiry and issue time, and returns its claims.
@@ -167,6 +183,19 @@ func (j *JWTAuth) ValidateToken(tokenString string) (Claims, error) {
 func (j *JWTAuth) resolveOwner(ctx context.Context, c Claims) (User, bool) {
 	if j.users == nil {
 		return claimsToUser(c), true
+	}
+	if c.cred == "" {
+		return nil, false
+	}
+	if es, ok := j.users.(*EntityUserStore); ok {
+		u, hash, err := es.findByIDWithHash(ctx, c.UserID)
+		if err != nil || u == nil || u.GetID() != c.UserID {
+			return nil, false
+		}
+		if !j.credentialTagMatches(c.cred, u.GetID(), hash) {
+			return nil, false
+		}
+		return u, true
 	}
 	u, err := j.users.FindByID(ctx, c.UserID)
 	if err != nil || u == nil {
