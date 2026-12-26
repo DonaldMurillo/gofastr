@@ -11,7 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
@@ -20,22 +19,18 @@ import (
 // The catalog must show every drawing, with readable controls in both schemes
 // and without horizontal scrolling on phones. Exercise the actual site page.
 func TestIconCatalogBrowser(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
-	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {
 		for _, scheme := range axetest.Schemes {
 			t.Run(fmt.Sprintf("%d/%s", width, scheme), func(t *testing.T) {
-				ctx, cancel := axetest.NewTab(t, browser)
-				defer cancel()
+				ctx := chromedptest.Context(t, chromedptest.WindowSize(width, 844), chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 				var state struct {
 					Tiles    int  `json:"tiles"`
 					Samples  int  `json:"samples"`
 					Overflow bool `json:"overflow"`
 				}
 				if err := chromedp.Do(ctx,
-					chromedptest.Send(page.BringToFront, cdp.Empty{}),
-					chromedp.EmulateViewport(int64(width), 844),
 					chromedp.Navigate(base+"/components/icon"),
 					pageReady(),
 					axetest.Prepare(scheme),
@@ -170,11 +165,9 @@ func iconCatalogState(ctx context.Context) string {
 // Progressive enhancement retains the native GET fallback when the runtime
 // cannot load. The same query still renders the matching catalog server-side.
 func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
-	browser := axetest.NewBrowser(t)
-	ctx, cancel := axetest.NewTab(t, browser)
-	defer cancel()
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(45*time.Second))
 	if err := chromedp.Do(ctx,
 		chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}),
 		chromedp.Navigate(base+"/components/icon"),
@@ -202,20 +195,17 @@ func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
 // At the end of its containing block a sticky toolbar moves above its normal
 // offset. The page banner must paint over it rather than behind it.
 func TestIconCatalogStickyHeaderBoundary(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
-	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {
 		for _, scheme := range axetest.Schemes {
 			t.Run(fmt.Sprintf("%d/%s", width, scheme), func(t *testing.T) {
-				ctx, cancel := axetest.NewTab(t, browser)
-				defer cancel()
+				ctx := chromedptest.Context(t, chromedptest.WindowSize(width, 844), chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 				var state struct {
 					Overlaps, HeaderOnTop     bool
 					Top, Bottom, HeaderBottom float64
 				}
 				if err := chromedp.Do(ctx,
-					chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.EmulateViewport(int64(width), 844),
 					chromedp.Navigate(base+"/components/icon?category=files"), pageReady(), axetest.Prepare(scheme),
 					chromedptest.EvalInto(`(() => {
 						const bar = document.getElementById('icon-catalog-header');
