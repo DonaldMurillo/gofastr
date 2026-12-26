@@ -1,0 +1,8 @@
+:is(:focus-visible, :has(:focus-visible)) { mask-image: none; }
+  }
+}
+@keyframes fui-inline-scroll-edges {
+  from { --fui-scroll-fade-start: 0px; --fui-scroll-fade-end: var(--spacing-lg, 16px); }
+  1%, 99% { --fui-scroll-fade-start: var(--spacing-lg, 16px); --fui-scroll-fade-end: var(--spacing-lg, 16px); }
+  to { --fui-scroll-fade-start: var(--spacing-lg, 16px); --fui-scroll-fade-end: 0px; }
+}

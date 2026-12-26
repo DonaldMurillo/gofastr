@@ -1,0 +1,44 @@
+[data-cui-comp="ui-sticky"] {
+  position: -webkit-sticky;
+  position: sticky;
+  z-index: var(--z-sticky, 200);
+}
+:where([data-cui-comp="ui-sticky"])[data-fui-z-tier="dropdown"] { z-index: var(--z-dropdown, 100); }
+:where([data-cui-comp="ui-sticky"])[data-fui-z-tier="modal"]    { z-index: var(--z-modal, 300); }
+:where([data-cui-comp="ui-sticky"])[data-fui-z-tier="popover"]  { z-index: var(--z-popover, 400); }
+:where([data-cui-comp="ui-sticky"])[data-fui-z-tier="toast"]    { z-index: var(--z-toast, 500); }
+[data-cui-comp="ui-sticky"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--color-border, #E4E4E7);
+  opacity: 0;
+  transition: opacity var(--duration-fast, 150ms);
+}
+/* Edge offsets. A top edge starts at --ui-sticky-top: under a
+   StickyHeader page's header, or the window's top. */
+:where([data-cui-comp="ui-sticky"]).fui-sticky--top { top: var(--ui-sticky-top, 0px); }
+:where([data-cui-comp="ui-sticky"]).fui-sticky--bottom { bottom: 0; }
+:where([data-cui-comp="ui-sticky"]).fui-sticky--offset-sm { top: calc(var(--ui-sticky-top, 0px) + var(--spacing-sm, 4px)); }
+:where([data-cui-comp="ui-sticky"]).fui-sticky--offset-md { top: calc(var(--ui-sticky-top, 0px) + var(--spacing-md, 8px)); }
+:where([data-cui-comp="ui-sticky"]).fui-sticky--offset-lg { top: calc(var(--ui-sticky-top, 0px) + var(--spacing-lg, 16px)); }
+:where([data-cui-comp="ui-sticky"]).fui-sticky--offset-xl { top: calc(var(--ui-sticky-top, 0px) + var(--spacing-xl, 24px)); }
+/* A bottom edge takes its offset from the bottom and leaves top alone:
+   the offset rules above set top, which would also pin a bottom bar to
+   the top of the viewport once it scrolls past. */
+:where([data-cui-comp="ui-sticky"].fui-sticky--bottom):is(.fui-sticky--offset-0, .fui-sticky--offset-sm, .fui-sticky--offset-md, .fui-sticky--offset-lg, .fui-sticky--offset-xl) { top: auto; }
+:where([data-cui-comp="ui-sticky"].fui-sticky--bottom).fui-sticky--offset-sm { bottom: var(--spacing-sm, 4px); }
+:where([data-cui-comp="ui-sticky"].fui-sticky--bottom).fui-sticky--offset-md { bottom: var(--spacing-md, 8px); }
+:where([data-cui-comp="ui-sticky"].fui-sticky--bottom).fui-sticky--offset-lg { bottom: var(--spacing-lg, 16px); }
+:where([data-cui-comp="ui-sticky"].fui-sticky--bottom).fui-sticky--offset-xl { bottom: var(--spacing-xl, 24px); }
+/* A subtle bottom hairline while a top-sticky element is stuck. Only
+   a browser that can report the stuck state draws it: a rule keyed on
+   document position drew it at rest, mid-page. */
+@supports (container-type: scroll-state) {
+  [data-cui-comp="ui-sticky"].fui-sticky--top { container-type: scroll-state; }
+  @container scroll-state(stuck: top) {
+    [data-cui-comp="ui-sticky"].fui-sticky--top::after { opacity: 1; }
+  }
+}

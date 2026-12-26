@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed carousel.js
-var carouselJS string
+var carouselJS = behaviorsFS.MustString("carousel.js")
 
 // CarouselBehaviorName is the runtime module that binds the carousel's data-hui-* hooks.
 const CarouselBehaviorName = "headless-carousel"

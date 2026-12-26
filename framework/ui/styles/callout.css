@@ -1,0 +1,69 @@
+[data-cui-comp="ui-callout"] {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  column-gap: var(--spacing-md, 8px);
+  row-gap: var(--spacing-xs, 2px);
+  padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-radius: var(--radii-lg);
+  background: var(--color-surface);
+}
+/* display:grid above outranks the UA's [hidden] { display: none }, so
+   a server-rendered notice that starts hidden showed as an empty bar;
+   same fix as the sidebar sublist and the combobox listbox. */
+[data-cui-comp="ui-callout"][hidden] {
+  display: none;
+}
+[data-cui-comp="ui-callout"]::before {
+  content: var(--ui-callout-icon, "i");
+  grid-row: 1 / span 2;
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--ui-callout-icon-size, 18px);
+  block-size: var(--ui-callout-icon-size, 18px);
+  margin-block-start: 1px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: calc(var(--text-xs, 0.75rem) * 0.917);
+  font-weight: var(--font-weight-bold);
+  font-style: normal;
+  line-height: 1;
+  color: var(--ui-callout-accent, var(--color-text-muted, #52525B));
+  /* A stroked ring, the same weight as the line icons Banner and
+     Notification draw, so the three notices read as one family. */
+  border: calc(1.5 * var(--stroke-thin, 1px)) solid currentColor;
+  border-radius: var(--radii-full, 9999px);
+}
+[data-cui-comp="ui-callout"] .fui-callout__head {
+  grid-column: 2;
+  display: grid;
+  gap: var(--spacing-xs, 2px);
+}
+/* The primitive always draws the head node; empty (a titleless
+   callout) it takes no space. */
+[data-cui-comp="ui-callout"] .fui-callout__head:empty { display: none; }
+[data-cui-comp="ui-callout"] .fui-callout__title {
+  margin: 0;
+  /* The primitive renders the title as a p; a host's global p rule
+     must not retune its metrics — the rhythm is the family's. */
+  line-height: inherit;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text, #09090B);
+}
+[data-cui-comp="ui-callout"] .fui-callout__body {
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+  grid-column: 2;
+}
+[data-cui-comp="ui-callout"] .fui-callout__desc {
+  margin: 0;
+  grid-column: 2;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text-muted, #52525B);
+}
+[data-cui-comp="ui-callout"].fui-callout--info    { --ui-callout-accent: var(--color-info, #1D4ED8);    --ui-callout-icon: "i"; }
+[data-cui-comp="ui-callout"].fui-callout--success { --ui-callout-accent: var(--color-success, #166534); --ui-callout-icon: "✓"; }
+[data-cui-comp="ui-callout"].fui-callout--warning { --ui-callout-accent: var(--color-warning, #854D0E); --ui-callout-icon: "!"; }
+[data-cui-comp="ui-callout"].fui-callout--danger  { --ui-callout-accent: var(--color-danger, #B91C1C);  --ui-callout-icon: "!"; }
+[data-cui-comp="ui-callout"].fui-callout--neutral { --ui-callout-accent: var(--color-text-muted, #52525B); --ui-callout-icon: "·"; }

@@ -87,7 +87,11 @@ func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 	if !query.SafeTableName(s.subTable) || !query.SafeTableName(s.delTable) {
 		return nil, errors.New("webhook: unsafe table name")
 	}
-	if query.IsPostgres(db) {
+	pg, err := query.ProbePostgresStrict(context.Background(), db)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: detect dialect: %w", err)
+	}
+	if pg {
 		s.dialect = "postgres"
 	}
 	if err := s.ensureTables(); err != nil {

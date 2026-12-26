@@ -79,48 +79,5 @@ func ColorPicker(cfg ColorPickerConfig) render.HTML {
 var colorPickerStyle = registry.RegisterStyle("ui-color-picker", colorPickerCSS)
 
 func colorPickerCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-color-picker"] {
-  display: grid;
-  gap: var(--spacing-sm, 4px);
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__row {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-md, 8px);
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__label {
-  font-weight: var(--font-weight-medium);
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__input {
-  appearance: none;
-  -webkit-appearance: none;
-  width: var(--spacing-touch-target, 44px);
-  height: var(--spacing-touch-target, 44px);
-  padding: 0;
-  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
-  border-radius: var(--radii-md, 8px);
-  background: transparent;
-  cursor: pointer;
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__input::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__input::-webkit-color-swatch {
-  border: 0;
-  border-radius: calc(var(--radii-md, 8px) - 2px);
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__input::-moz-color-swatch {
-  border: 0;
-  border-radius: calc(var(--radii-md, 8px) - 2px);
-}
-[data-cui-comp="ui-color-picker"] .fui-color-picker__input:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
-[data-cui-comp="ui-color-picker"].is-disabled .fui-color-picker__input {
-  opacity: var(--opacity-muted, 0.6);
-  cursor: not-allowed;
-}`
+	return staticCSS("colorPicker.css")
 }

@@ -1,0 +1,48 @@
+[data-cui-comp="ui-avatar"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radii-full, 9999px);
+  background: var(--ui-avatar-bg, var(--color-surface-soft, #F4F4F5));
+  color: var(--ui-avatar-fg, var(--color-text-muted, #52525B));
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--text-xs, 0.75rem);
+  flex-shrink: 0;
+  inline-size: var(--ui-avatar-size, 2.5rem);
+  block-size:  var(--ui-avatar-size, 2.5rem);
+}
+:where([data-cui-comp="ui-avatar"]).fui-avatar--sm { inline-size: var(--ui-avatar-size-sm, 1.5rem); block-size: var(--ui-avatar-size-sm, 1.5rem); font-size: var(--text-xs, 0.75rem); }
+:where([data-cui-comp="ui-avatar"]).fui-avatar--lg { inline-size: var(--ui-avatar-size-lg, 3rem);   block-size: var(--ui-avatar-size-lg, 3rem);   font-size: var(--text-base, 1rem); }
+:where([data-cui-comp="ui-avatar"]).fui-avatar--square,
+[data-cui-comp="ui-avatar"].fui-avatar--square .fui-avatar__img { border-radius: var(--radii-md, 8px); }
+:where([data-cui-comp="ui-avatar"]).fui-avatar--xl { inline-size: var(--ui-avatar-size-xl, 4rem);   block-size: var(--ui-avatar-size-xl, 4rem);   font-size: var(--text-lg, 1.125rem); }
+[data-cui-comp="ui-avatar"] .fui-avatar__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--radii-full, 9999px);
+}
+[data-cui-comp="ui-avatar"] .fui-avatar__initials {
+  letter-spacing: var(--tracking-wide, 0.04em);
+}
+/* Presence dot: sized as a fraction of the avatar so it scales with
+   every size variant, with a ring in the surface color so it reads as
+   an overlay. Colors come from the status tokens. */
+[data-cui-comp="ui-avatar"] .fui-avatar__status {
+  position: absolute;
+  inset-block-end: 0.0625rem;
+  inset-inline-end: 0.0625rem;
+  inline-size: 25%;
+  block-size: 25%;
+  min-inline-size: var(--ui-avatar-status-min-size, 6px);
+  min-block-size: var(--ui-avatar-status-min-size, 6px);
+  max-inline-size: var(--ui-avatar-status-max-size, 12px);
+  max-block-size: var(--ui-avatar-status-max-size, 12px);
+  border-radius: var(--radii-full, 9999px);
+  box-shadow: 0 0 0 0.14em var(--color-surface, #fff);
+}
+[data-cui-comp="ui-avatar"] .fui-avatar__status--online  { background: var(--color-success, #166534); }
+[data-cui-comp="ui-avatar"] .fui-avatar__status--away     { background: var(--color-warning, #854D0E); }
+[data-cui-comp="ui-avatar"] .fui-avatar__status--busy     { background: var(--color-danger, #B91C1C); }
+[data-cui-comp="ui-avatar"] .fui-avatar__status--offline  { background: var(--color-text-muted, #52525B); }

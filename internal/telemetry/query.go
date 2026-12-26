@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -208,8 +209,10 @@ func (s *Store) SlowestTraces(route string, from, to time.Time, n int) ([]TraceS
 	}
 	var out []TraceSummary
 	trim := func() {
-		slices.SortFunc(out, func(a, b TraceSummary) int {
-			return cmp.Or(cmp.Compare(b.Dur, a.Dur), b.Time.Compare(a.Time))
+		sort.Slice(out, func(i, j int) bool {
+			return (func(a, b TraceSummary) int {
+				return cmp.Or(cmp.Compare(b.Dur, a.Dur), b.Time.Compare(a.Time))
+			})(out[i], out[j]) < 0
 		})
 		out = out[:min(len(out), n)]
 	}
@@ -640,11 +643,13 @@ func (p *pageOf[T]) more(line []byte) bool {
 }
 
 func (p *pageOf[T]) rows() []T {
-	slices.SortStableFunc(p.got, func(a, b T) int {
-		if p.newestFirst {
-			return p.at(b).Compare(p.at(a))
-		}
-		return p.at(a).Compare(p.at(b))
+	sort.SliceStable(p.got, func(i, j int) bool {
+		return (func(a, b T) int {
+			if p.newestFirst {
+				return p.at(b).Compare(p.at(a))
+			}
+			return p.at(a).Compare(p.at(b))
+		})(p.got[i], p.got[j]) < 0
 	})
 	return p.got[:min(len(p.got), p.limit)]
 }

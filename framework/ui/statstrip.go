@@ -88,40 +88,5 @@ func StatStrip(cfg StatStripConfig) render.HTML {
 var statStripStyle = registry.RegisterStyle("ui-stat-strip", statStripCSS)
 
 func statStripCSS(_ style.Theme) string {
-	return `:where([data-cui-comp="ui-stat-strip"]).fui-stat-strip {
-  container: fui-stat-strip / inline-size;
-  contain-intrinsic-inline-size: 24rem;
-  inline-size: 100%;
-  overflow: clip;
-  background: var(--color-surface);
-  border: var(--stroke-thin, 1px) solid var(--color-border);
-  border-radius: var(--radii-xl, 14px);
-  box-shadow: var(--shadow-xs);
-}
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--1 { --ui-stat-strip-columns: 1; contain-intrinsic-inline-size: 12rem; }
-[data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid {
-  display: grid;
-  grid-template-columns: repeat(var(--ui-stat-strip-columns, 1), minmax(0, 1fr));
-}
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--2 { --ui-stat-strip-columns: 2; }
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--3 { --ui-stat-strip-columns: 3; }
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--4 { --ui-stat-strip-columns: 4; }
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--5 { --ui-stat-strip-columns: 5; }
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--6 { --ui-stat-strip-columns: 6; }
-[data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid > .fui-stat-strip__cell {
-  min-inline-size: 0;
-  border-inline-start: var(--stroke-thin, 1px) solid var(--color-border);
-}
-[data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid > .fui-stat-strip__cell:first-child {
-  border-inline-start: 0;
-}
-@container fui-stat-strip (inline-size <= 45rem) {
-  [data-cui-comp="ui-stat-strip"]:not(.fui-stat-strip--1) > .fui-stat-strip__grid { --ui-stat-strip-columns: 2; }
-  [data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid > .fui-stat-strip__cell:nth-child(odd) { border-inline-start: 0; }
-  [data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid > .fui-stat-strip__cell:nth-child(n+3) {
-    border-block-start: var(--stroke-thin, 1px) solid var(--color-border);
-  }
-  /* An odd last figure spans the row, not half of it. */
-  [data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid > .fui-stat-strip__cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
-}`
+	return staticCSS("statStrip.css")
 }

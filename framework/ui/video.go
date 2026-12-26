@@ -147,17 +147,5 @@ func Video(cfg VideoConfig) render.HTML {
 var videoStyle = registry.RegisterStyle("ui-video", videoCSS)
 
 func videoCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-video"] {
-  display: block;
-  max-inline-size: 100%;
-  block-size: auto;
-  object-fit: contain;
-  background: var(--color-surface-soft, #F4F4F5);
-}
-:where([data-cui-comp="ui-video"]).fui-video--rounded { border-radius: var(--radii-md, 8px); }
-:where([data-cui-comp="ui-video"]).fui-video--aspect-1-1  { aspect-ratio: 1 / 1;  inline-size: 100%; }
-:where([data-cui-comp="ui-video"]).fui-video--aspect-4-3  { aspect-ratio: 4 / 3;  inline-size: 100%; }
-:where([data-cui-comp="ui-video"]).fui-video--aspect-16-9 { aspect-ratio: 16 / 9; inline-size: 100%; }
-:where([data-cui-comp="ui-video"]).fui-video--aspect-21-9 { aspect-ratio: 21 / 9; inline-size: 100%; }
-:where([data-cui-comp="ui-video"]).fui-video--aspect-3-4  { aspect-ratio: 3 / 4;  inline-size: 100%; }`
+	return staticCSS("video.css")
 }

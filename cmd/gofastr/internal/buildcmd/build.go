@@ -131,7 +131,7 @@ func compile(opts buildOptions) bool {
 		return compiled != nil && writeWasm(compiled)
 	}
 	cli.Info("Compiling %s...", opts.pkg)
-	if !runGo("build", "-o", opts.output, opts.pkg) {
+	if !runGo("build", "-trimpath", "-ldflags=-s -w", "-o", opts.output, opts.pkg) {
 		cli.Fail("Build target %q failed", opts.pkg)
 		return false
 	}

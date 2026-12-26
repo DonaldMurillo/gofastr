@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
 // WithLocalePrefixes serves every catalog locale but the fallback under
@@ -20,6 +22,9 @@ import (
 func WithLocalePrefixes() AppOption {
 	return func(a *App) {
 		a.localePrefixes = true
+		a.localePrefixMWFn = func() router.Middleware { return urlprefix.Middleware() }
+		a.installLocalePrefixesFn = a.installLocalePrefixes
+		a.checkLocaleRoutesFn = a.checkLocaleRoutes
 	}
 }
 

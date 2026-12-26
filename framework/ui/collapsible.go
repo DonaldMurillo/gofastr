@@ -20,10 +20,10 @@ var collapsibleClasses = headless.Classes{
 
 func collapsibleCSS(_ style.Theme) string {
 	return `[data-cui-comp="fui-collapsible"]{border-bottom:var(--stroke-thin, 1px) solid var(--fui-border, var(--color-border, #E4E4E7));color:var(--fui-foreground, var(--color-text, #09090B))}` +
-		`[data-cui-comp="fui-collapsible"] .fui-collapsible__summary{display:flex;align-items:center;justify-content:space-between;gap:var(--spacing-lg, 16px);min-block-size:var(--spacing-touch-target, 44px);padding:var(--spacing-md, 8px) 0;cursor:pointer;font-size:var(--text-sm, .875rem);font-weight:var(--font-weight-medium);color:var(--fui-foreground, var(--color-text, #09090B));list-style:none;user-select:none}` +
+		staticCSS("collapsible.css") +
 		`@media (hover: hover){[data-cui-comp="fui-collapsible"] > .fui-collapsible__summary:hover{text-decoration:underline;text-underline-offset:0.25em}}` +
 		`[data-cui-comp="fui-collapsible"] > .fui-collapsible__summary::-webkit-details-marker{display:none}` +
-		`[data-cui-comp="fui-collapsible"] > .fui-collapsible__summary::after{content:"";flex:none;inline-size:var(--ui-collapsible-chevron-size, 16px);block-size:var(--ui-collapsible-chevron-size, 16px);background:var(--fui-muted, var(--color-text-muted, #52525B));-webkit-mask:var(--fui-chevron-down-mask) center / contain no-repeat;mask:var(--fui-chevron-down-mask) center / contain no-repeat}` +
+		staticCSS("collapsible_2.css") +
 		`@media (prefers-reduced-motion: no-preference){[data-cui-comp="fui-collapsible"] > .fui-collapsible__summary::after{transition:rotate var(--duration-fast, 150ms) var(--easing-ease-out, ease)}}` +
 		`[data-cui-comp="fui-collapsible"][open] > .fui-collapsible__summary::after{rotate:180deg}` +
 		// Forced colours paint the mask icon's background Canvas; opting out and painting CanvasText keeps it visible.

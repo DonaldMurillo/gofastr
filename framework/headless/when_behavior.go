@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed when.js
-var whenJS string
+var whenJS = behaviorsFS.MustString("when.js")
 
 // WhenBehaviorName is the runtime module that binds ConditionalField's
 // data-hui-when regions.
