@@ -21,7 +21,7 @@ import (
 // reports clean and resets (untouched). Before the fix every success
 // reported clean and reset, erasing the unsaved "three".
 func TestSaveSuccessKeepsNewerEdits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	forms := map[string]string{
 		"rpc":   strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" data-cui-rpc-reset`, 1),
 		"plain": commitForm("plain"),
@@ -48,7 +48,7 @@ const held = async (n) => { for (let i = 0; i < 200 && window.__held.length < n;
 
 func runHeldSaveFlow(t *testing.T, srvURL, setupJS, flow string, settle time.Duration, tail ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	actions := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(srvURL + "/a"),
 		chromedp.WaitVisible(chromedp.ID(`save`)),
@@ -91,7 +91,7 @@ func pairForm(kind string) string {
 // went out, from the controls then: the lone hidden input split the
 // pair into ["false","true"].
 func TestQueuedJSONSendsTheConfirmedPair(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { queuedPairSent(t, kind) })
 	}
@@ -99,7 +99,7 @@ func TestQueuedJSONSendsTheConfirmedPair(t *testing.T) {
 
 func queuedPairSent(t *testing.T, kind string) {
 	srv := commitSite(t, pairForm(kind), true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var second string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),

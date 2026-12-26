@@ -70,14 +70,14 @@ func querySite(t *testing.T, envelope bool) *httptest.Server {
 // where they were. A link to another path still starts at the top. Core
 // and the envelope module each run their own navigation tail.
 func TestQueryNavKeepsScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("core", func(t *testing.T) { queryNavKeepsScroll(t, false) })
 	t.Run("envelope", func(t *testing.T) { queryNavKeepsScroll(t, true) })
 }
 
 func queryNavKeepsScroll(t *testing.T, envelope bool) {
 	srv := querySite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var heading string
 	var loaded bool
 	var sortY, awayY float64

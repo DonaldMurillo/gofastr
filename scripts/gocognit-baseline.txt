@@ -30,7 +30,6 @@
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
-20 battery/auth/apitoken_routes.go (*TokensPlugin).createTokenHandler
 27 battery/auth/apitoken_routes.go (*TokensPlugin).requireSessionUserID
 30 battery/auth/apitoken_scope_envelope_test.go TestScopesRoundTripEveryReadSurface
 17 battery/auth/apitoken_test.go TestTokensPlugin_CreateListRevoke

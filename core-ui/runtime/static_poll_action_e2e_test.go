@@ -107,7 +107,7 @@ const toastProbe = `(() => {
 
 func runStaticPollAction(t *testing.T, base string) staticRun {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var run staticRun
 	var probe struct {
 		Text    string `json:"text"`
@@ -130,7 +130,7 @@ func runStaticPollAction(t *testing.T, base string) staticRun {
 }
 
 func TestStaticPageStartsNoPollOrAction(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, polls, acts := startStaticPollActionServer(t, true)
 	run := runStaticPollAction(t, base)
 	if run.wired {
@@ -154,7 +154,7 @@ func TestStaticPageStartsNoPollOrAction(t *testing.T) {
 }
 
 func TestLivePageStillPollsAndActs(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base, polls, acts := startStaticPollActionServer(t, false)
 	run := runStaticPollAction(t, base)
 	if !run.wired || polls.Load() == 0 {

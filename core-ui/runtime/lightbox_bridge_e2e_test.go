@@ -148,7 +148,7 @@ document.getElementById('viewer').innerHTML =
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		// Use location assignment so this setup action does not wait for the
 		// deliberately held dynamic module response to finish the load event.

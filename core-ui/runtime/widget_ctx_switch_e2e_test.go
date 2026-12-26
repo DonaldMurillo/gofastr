@@ -66,9 +66,9 @@ func ctxSwitchServer(t *testing.T, head string) string {
 // nothing dismissed row 1. The second trigger now replaces the chrome
 // with its own context's.
 func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := ctxSwitchServer(t, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var mark string
 	var roots int
 	if err := chromedp.Do(ctx,
@@ -117,7 +117,7 @@ func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
 // document for the page's life. head counts every run of a document
 // click listener whose source names the widget trigger selector.
 func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := ctxSwitchServer(t, `<script>
 (() => {
   const add = EventTarget.prototype.addEventListener, rem = EventTarget.prototype.removeEventListener;
@@ -135,7 +135,7 @@ func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
   add.call(document, 'fui:widget-open', (e) => { if (window.__closeAtOnce) window.__gofastr.closeWidget(e.detail.name); });
 })();
 </script>`)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var runs int
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
@@ -162,9 +162,9 @@ func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
 // row's then met a mounted widget and was dropped, leaving the row the
 // reader clicked away from.
 func TestWidgetLateChromeOfEarlierOpenMountsNothing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := ctxSwitchServer(t, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var mark string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
