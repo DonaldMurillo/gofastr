@@ -6,12 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
+
+const cleanMain = "package main\n\nfunc main() {}\n"
 
 func devReport(t *testing.T, n int) *contracts.Report {
 	t.Helper()
@@ -20,106 +23,18 @@ func devReport(t *testing.T, n int) *contracts.Report {
 		t.Fatal("rule missing from catalog")
 	}
 	r := &contracts.Report{FailOn: contracts.SeverityWarn}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		r.Diagnostics = append(r.Diagnostics, contracts.Diagnostic{
 			RuleID: rule.ID, Slug: rule.Slug, Capability: rule.Capability,
-			Severity: contracts.SeverityWarn,
-			File:     "main.go", Line: i + 1,
-			Message: "unguarded mutation",
+			Severity: contracts.SeverityWarn, File: "main.go", Line: i + 1, Message: "unguarded mutation",
 		})
 	}
 	return r
 }
 
-func TestDevSummaryIsCompactAndActionable(t *testing.T) {
-	w := NewDevContractWatch(".")
-	out := w.Summarise(devReport(t, 2))
-
-	// The dev loop gets the rule ID and location, not the full reasoning.
-	// That is what `gofastr verify` is for, and repeating it every save
-	// would bury the loop.
-	if !strings.Contains(out, contracts.RuleUnguardedMutation) {
-		t.Errorf("summary omits the rule ID:\n%s", out)
-	}
-	if !strings.Contains(out, "main.go:1") {
-		t.Errorf("summary omits the location:\n%s", out)
-	}
-	if !strings.Contains(out, "--explain") {
-		t.Errorf("summary does not say how to get the reasoning:\n%s", out)
-	}
-	// The long-form Why must NOT be inlined here.
-	rule, _ := contracts.LookupRule(contracts.RuleUnguardedMutation)
-	if strings.Contains(out, rule.Why) {
-		t.Errorf("the dev summary inlined the full Why — that belongs in verify:\n%s", out)
-	}
-}
-
-func TestDevSummaryCapsTheWall(t *testing.T) {
-	// A wall of findings after a save is something you scroll past.
-	w := NewDevContractWatch(".")
-	out := w.Summarise(devReport(t, devContractMaxLines+5))
-
-	lines := 0
-	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, contracts.RuleUnguardedMutation) {
-			lines++
-		}
-	}
-	if lines != devContractMaxLines {
-		t.Errorf("printed %d findings, want the cap of %d", lines, devContractMaxLines)
-	}
-	if !strings.Contains(out, "5 more") {
-		t.Errorf("the truncation is silent — a capped report must say what it hid:\n%s", out)
-	}
-}
-
-func TestDevWatchDoesNotOverlapRuns(t *testing.T) {
-	// Saves during an analysis must not start a concurrent pass.
-	w := NewDevContractWatch(t.TempDir())
-	w.mu.Lock()
-	w.running = true
-	w.mu.Unlock()
-
-	w.Run() // must return without starting a second analysis
-	w.mu.Lock()
-	still := w.running
-	w.mu.Unlock()
-	if !still {
-		t.Error("an in-flight run was cleared by a concurrent Run")
-	}
-}
-
-func TestDevWatchIsConcurrencySafe(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"),
-		[]byte("module example.com/dev\n\ngo 1.26\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	w := NewDevContractWatch(dir)
-
-	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); w.Run() }()
-	}
-	wg.Wait()
-	// The analyses run in goroutines; this asserts Run() itself is safe to
-	// call concurrently, which is the contract the reload loop relies on.
-	// The one that started must finish before the test does: left running,
-	// it reads a TempDir the cleanup removed and prints the failure into
-	// whichever later test has stdout captured.
-	waitWatchIdle(t, w)
-}
-
-// waitWatchIdle waits until w has no analysis in flight.
 func waitWatchIdle(t *testing.T, w *devContractWatch) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		w.mu.Lock()
 		running := w.running
 		w.mu.Unlock()
@@ -127,95 +42,118 @@ func waitWatchIdle(t *testing.T, w *devContractWatch) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the contract analysis never finished")
+			t.Fatal("contract analysis never finished")
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 
-// captureWatch runs one synchronous analysis pass with stdout captured.
-// analyse is called directly rather than through Run: the goroutine and
-// the in-flight guard are covered above; here the reporting is under
-// test.
 func captureWatch(t *testing.T, w *devContractWatch) string {
 	t.Helper()
 	return clitest.CovT_capStdout(t, w.analyse)
 }
 
-// writeWatchTree lays out a tree with one GOFASTR1002 finding, plus any
-// extra files, and returns its directory.
 func writeWatchTree(t *testing.T, extra map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod": "module example.com/app\n\ngo 1.26\n",
-		"main.go": "package main\n\n" +
-			"import \"github.com/DonaldMurillo/gofastr/framework\"\n\n" +
-			"func main() {\n\tapp := framework.NewApp()\n\tapp.Router().Get(\"/users/:id\", nil)\n}\n",
+		"go.mod":  "module example.com/app\n\ngo 1.26\n",
+		"main.go": "package main\n\nimport \"github.com/DonaldMurillo/gofastr/framework\"\n\nfunc main() {\n\tapp := framework.NewApp()\n\tapp.Router().Get(\"/users/:id\", nil)\n}\n",
 	}
 	for name, body := range extra {
 		files[name] = body
 	}
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeDevFile(t, filepath.Join(dir, name), body)
 	}
 	return dir
 }
 
-// The failure class under test below: the analysis itself failing. Every
-// silent `return` in analyse leaves the loop printing nothing while the
-// analyzers have not actually looked, which reads as "clean".
+func TestDevSummaryIsCompactAndActionable(t *testing.T) {
+	out := NewDevContractWatch(".").Summarise(devReport(t, 2))
+	rule, _ := contracts.LookupRule(contracts.RuleUnguardedMutation)
+	for _, want := range []string{contracts.RuleUnguardedMutation, "main.go:1", "--explain"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, rule.Why) {
+		t.Errorf("dev summary inlined full Why:\n%s", out)
+	}
+}
+
+func TestDevSummaryCapsTheWall(t *testing.T) {
+	out := NewDevContractWatch(".").Summarise(devReport(t, devContractMaxLines+5))
+	lines := 0
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, contracts.RuleUnguardedMutation) {
+			lines++
+		}
+	}
+	if lines != devContractMaxLines || !strings.Contains(out, "5 more") {
+		t.Errorf("printed %d findings, want %d with truncation notice:\n%s", lines, devContractMaxLines, out)
+	}
+}
+
+func TestDevWatchDoesNotOverlapRuns(t *testing.T) {
+	w := NewDevContractWatch(t.TempDir())
+	w.mu.Lock()
+	w.running = true
+	w.mu.Unlock()
+	w.Run()
+	w.mu.Lock()
+	still := w.running
+	w.mu.Unlock()
+	if !still {
+		t.Error("in-flight run cleared by concurrent Run")
+	}
+}
+
+func TestDevWatchIsConcurrencySafe(t *testing.T) {
+	dir := t.TempDir()
+	writeDevFile(t, filepath.Join(dir, "go.mod"), "module example.com/dev\n\ngo 1.26\n")
+	writeDevFile(t, filepath.Join(dir, "main.go"), cleanMain)
+	w := NewDevContractWatch(dir)
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() { defer wg.Done(); w.Run() }()
+	}
+	wg.Wait()
+	waitWatchIdle(t, w)
+}
 
 func TestWatcherReportsAnUnreadableTree(t *testing.T) {
 	w := NewDevContractWatch(filepath.Join(t.TempDir(), "does-not-exist"))
-	out := captureWatch(t, w)
-	if !strings.Contains(out, "contracts") || !strings.Contains(out, "does-not-exist") {
-		t.Errorf("a tree that could not be scanned was swallowed silently; output:\n%s", out)
+	if out := captureWatch(t, w); !strings.Contains(out, "contracts") || !strings.Contains(out, "does-not-exist") {
+		t.Errorf("unreadable tree swallowed:\n%s", out)
 	}
-	// Once, not on every save.
 	if again := captureWatch(t, w); again != "" {
-		t.Errorf("the same failure was reprinted on the next save:\n%s", again)
+		t.Errorf("failure reprinted:\n%s", again)
 	}
 }
 
 func TestWatcherReportsACorruptBaseline(t *testing.T) {
-	dir := writeWatchTree(t, map[string]string{
-		contracts.BaselineFileName: "{ not json",
-	})
-	relativeRoot := "./" + filepath.Base(dir)
-	for _, tc := range []struct {
-		name string
-		cwd  string
-		root string
-		path string
-	}{
+	dir := writeWatchTree(t, map[string]string{contracts.BaselineFileName: "{ not json"})
+	rel := "./" + filepath.Base(dir)
+	for _, tc := range []struct{ name, cwd, root, path string }{
 		{"current directory", dir, ".", contracts.BaselineFileName},
 		{"absolute root", "", dir, filepath.Join(dir, contracts.BaselineFileName)},
 		{"trailing slash", "", dir + "/", filepath.Join(dir, contracts.BaselineFileName)},
-		{"explicit relative root", filepath.Dir(dir), relativeRoot, relativeRoot + "/" + contracts.BaselineFileName},
+		{"explicit relative root", filepath.Dir(dir), rel, rel + "/" + contracts.BaselineFileName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.cwd != "" {
 				t.Chdir(tc.cwd)
 			}
 			out := captureWatch(t, NewDevContractWatch(tc.root))
-			if !strings.Contains(filepath.ToSlash(out), "parse baseline "+filepath.ToSlash(tc.path)) {
-				t.Errorf("expected a corrupt baseline error for %s, got:\n%s", tc.path, out)
-			}
-			if strings.Contains(out, "GOFASTR1002") {
-				t.Errorf("findings were reported despite the unreadable baseline:\n%s", out)
+			if !strings.Contains(filepath.ToSlash(out), "parse baseline "+filepath.ToSlash(tc.path)) || strings.Contains(out, "GOFASTR1002") {
+				t.Errorf("unexpected baseline output for %s:\n%s", tc.path, out)
 			}
 		})
 	}
 }
 
 func TestWatcherSaysWhenTheChangedSetIsUnavailable(t *testing.T) {
-	// A repository with no commits: `git diff HEAD` has nothing to
-	// resolve, which is exactly the state of a fresh project after `git
-	// init` and before the first commit. The loop must fall back to the
-	// whole tree and say so, not silently widen.
 	dir := writeWatchTree(t, nil)
 	for _, args := range [][]string{{"init"}, {"add", "."}} {
 		cmd := exec.Command("git", args...)
@@ -224,37 +162,115 @@ func TestWatcherSaysWhenTheChangedSetIsUnavailable(t *testing.T) {
 			t.Skipf("git %v unavailable: %v\n%s", args, err, msg)
 		}
 	}
-	out := captureWatch(t, NewDevContractWatch(dir))
-	if !strings.Contains(out, "GOFASTR1002") {
-		t.Fatalf("the finding disappeared with the changed-set:\n%s", out)
-	}
-	if !strings.Contains(out, "whole tree") {
-		t.Errorf("the fallback to whole-tree reporting was silent:\n%s", out)
+	if out := captureWatch(t, NewDevContractWatch(dir)); !strings.Contains(out, "GOFASTR1002") || !strings.Contains(out, "whole tree") {
+		t.Errorf("unexpected fallback output:\n%s", out)
 	}
 }
 
-// The fix hint is only useful when a fix exists. Offering it against a
-// report of rules that have no autofix teaches people to ignore the line.
 func TestDevSummaryOffersTheFixOnlyWhenOneExists(t *testing.T) {
 	w := NewDevContractWatch(".")
-
-	unfixable := w.Summarise(devReport(t, 1))
-	if strings.Contains(unfixable, "--fix") {
-		t.Errorf("summary offered a fix for a rule that has none:\n%s", unfixable)
+	if strings.Contains(w.Summarise(devReport(t, 1)), "--fix") {
+		t.Error("offered fix for unfixable rule")
 	}
-
 	r := devReport(t, 1)
 	r.Diagnostics = append(r.Diagnostics, contracts.Diagnostic{
-		RuleID:   contracts.RuleNonUppercaseVerb,
-		Severity: contracts.SeverityError,
-		File:     "main.go", Line: 9,
-		Message: "lowercase method",
-		Fix: &contracts.SuggestedFix{Edits: []contracts.TextEdit{
-			{File: "main.go", Start: 0, End: 1, New: `"POST"`},
-		}},
+		RuleID: contracts.RuleNonUppercaseVerb, Severity: contracts.SeverityError, File: "main.go", Line: 9,
+		Message: "lowercase method", Fix: &contracts.SuggestedFix{Edits: []contracts.TextEdit{{File: "main.go", Start: 0, End: 1, New: `"POST"`}}},
 	})
-	fixable := w.Summarise(r)
-	if !strings.Contains(fixable, "--rule "+contracts.RuleNonUppercaseVerb+" --fix") {
-		t.Errorf("summary does not offer the rule-scoped fix:\n%s", fixable)
+	if out := w.Summarise(r); !strings.Contains(out, "--rule "+contracts.RuleNonUppercaseVerb+" --fix") {
+		t.Errorf("missing rule-scoped fix:\n%s", out)
+	}
+}
+
+func TestWatcherPrintsAReportOnceAndAnnouncesClean(t *testing.T) {
+	dir := writeWatchTree(t, nil)
+	w := NewDevContractWatch(dir)
+	if out := captureWatch(t, w); !strings.Contains(out, "GOFASTR1002") {
+		t.Fatalf("no finding:\n%s", out)
+	}
+	if again := captureWatch(t, w); again != "" {
+		t.Errorf("unchanged report printed again:\n%s", again)
+	}
+	writeDevFile(t, filepath.Join(dir, "main.go"), cleanMain)
+	if out := captureWatch(t, w); !strings.Contains(out, "contracts: clean") {
+		t.Errorf("clean not announced:\n%s", out)
+	}
+	if again := captureWatch(t, w); again != "" {
+		t.Errorf("clean announced twice:\n%s", again)
+	}
+}
+
+func TestWatcherNarrowsToChangedFiles(t *testing.T) {
+	dir := writeWatchTree(t, nil)
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-c", "user.email=dev@example.com", "-c", "user.name=dev"}, args...)...)
+		cmd.Dir = dir
+		if msg, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git %v unavailable: %v\n%s", args, err, msg)
+		}
+	}
+	git("init")
+	git("add", ".")
+	git("commit", "-m", "base")
+	w := NewDevContractWatch(dir)
+	if out := captureWatch(t, w); strings.Contains(out, "GOFASTR1002") {
+		t.Fatalf("unchanged file finding reported:\n%s", out)
+	}
+	src := must(os.ReadFile(filepath.Join(dir, "main.go")))(t)
+	writeDevFile(t, filepath.Join(dir, "main.go"), string(src)+"\n// edited\n")
+	if out := captureWatch(t, w); !strings.Contains(out, "GOFASTR1002") {
+		t.Errorf("changed file finding missed:\n%s", out)
+	}
+}
+
+func TestDevSummaryScrubsRepoText(t *testing.T) {
+	r := devReport(t, 1)
+	r.Diagnostics[0].File = "evil\x1b[2J.go"
+	r.Diagnostics[0].Message = "msg \x1b]52;c;cHduZWQ=\a\u009b31m"
+	if out := NewDevContractWatch(".").Summarise(r); strings.ContainsAny(out, "\x1b\a\u009b") {
+		t.Errorf("control byte reached summary: %q", out)
+	}
+}
+
+func TestDevWatchRunsTrailingSave(t *testing.T) {
+	root := must(filepath.EvalSymlinks(t.TempDir()))(t)
+	source := filepath.Join(root, "main.go")
+	writeDevFile(t, source, "package main\n")
+	watch := NewDevContractWatch(root)
+	analyzer := contracts.Analyzers()[0]
+	original := analyzer.Run
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	var runs atomic.Int32
+	observed := make(chan string, 4)
+	analyzer.Run = func(pass *contracts.Pass) ([]contracts.Diagnostic, error) {
+		if pass.Root != root {
+			return original(pass)
+		}
+		content, err := os.ReadFile(source)
+		if runs.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		observed <- string(content)
+		return nil, err
+	}
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); waitWatchIdle(t, watch); analyzer.Run = original })
+	watch.Run()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("analysis never started")
+	}
+	latest := "package main\nvar latest = true\n"
+	writeDevFile(t, source, latest)
+	for range 8 {
+		watch.Run()
+	}
+	releaseOnce.Do(func() { close(release) })
+	waitWatchIdle(t, watch)
+	<-observed
+	if runs.Load() != 2 || <-observed != latest {
+		t.Fatalf("trailing save mismatch: runs=%d", runs.Load())
 	}
 }

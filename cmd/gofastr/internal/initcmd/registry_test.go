@@ -20,10 +20,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
-func TestMain(m *testing.M) {
-	clitest.Main(m)
-}
-
 func TestInitProjectRegistry(t *testing.T) {
 	for _, tmpl := range []initTemplate{templateFullstack, templateUI, templateMinimal, templateBarebones} {
 		t.Run(string(tmpl), func(t *testing.T) {
@@ -48,9 +44,7 @@ func checkAgentMCP(t *testing.T, root string) {
 			Args    []string
 		}
 	}
-	if err := json.Unmarshal([]byte(clitest.ReadFile(t, root, ".mcp.json")), &config); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal([]byte(clitest.ReadFile(t, root, ".mcp.json")), &config))
 	if s := config.MCPServers["gofastr-dev"]; s.Command != "gofastr" || !slices.Equal(s.Args, []string{"dev", "mcp"}) {
 		t.Errorf(".mcp.json gofastr-dev = %+v, want gofastr dev mcp", s)
 	}
@@ -65,8 +59,7 @@ func checkStarterTests(t *testing.T, root string, tmpl initTemplate) {
 	case templateBarebones:
 		tests = append(tests, "TestServerURL")
 	}
-	code := clitest.ReadFile(t, root, "main_test.go")
-	rules := clitest.ReadFile(t, root, "primitives/app/primitive.yml")
+	code, rules := clitest.ReadFile(t, root, "main_test.go"), clitest.ReadFile(t, root, "primitives/app/primitive.yml")
 	for _, name := range tests {
 		if !strings.Contains(code, "func "+name+"(") || !strings.Contains(rules, "test: .."+name) {
 			t.Errorf("starter must provide and register %s", name)
@@ -77,9 +70,7 @@ func checkStarterTests(t *testing.T, root string, tmpl initTemplate) {
 func loadStarterRegistry(t *testing.T, root string) *primitives.Registry {
 	t.Helper()
 	reg, findings, err := primitives.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(reg.Close)
 	if !reg.Strict() {
 		t.Error("starter must run strict checks by default")
@@ -93,11 +84,10 @@ func loadStarterRegistry(t *testing.T, root string) *primitives.Registry {
 func checkProjectOwnership(t *testing.T, root string) {
 	t.Helper()
 	reg := loadStarterRegistry(t, root)
-	paths := []string{
+	for _, name := range []string{
 		"main.go", "main_test.go", "screens.go", "layout.go", "screens_auth.go", "entities/entities.go", "AGENTS.md",
 		"gofastr.settings.yml", "static/.gitkeep", "migrations/.gitkeep", "primitives/app/primitive.yml",
-	}
-	for _, name := range paths {
+	} {
 		if clitest.FileExists(root, name) && len(reg.NorthStarsForFile(name)) == 0 {
 			t.Errorf("no north star covers %s", name)
 		}
@@ -109,43 +99,30 @@ func checkProjectGuidance(t *testing.T, root string) {
 	if clitest.FileExists(root, "primitives/config.yml") {
 		t.Error("project settings must have a single home")
 	}
-	if clitest.FileExists(root, settings.FileName) && !strings.Contains(clitest.ReadFile(t, root, settings.FileName), "primitives:\n  strict: true\n") {
-		t.Error("starter settings must show the strict default")
+	if clitest.FileExists(root, settings.FileName) {
+		assertContainsAll(t, settings.FileName, clitest.ReadFile(t, root, settings.FileName), "primitives:\n  strict: true\n")
 	}
-	if !strings.Contains(clitest.ReadFile(t, root, "primitives/northstars/architecture.yml"), "max_agents_lines:") {
-		t.Error("AGENTS.md has no line limit")
-	}
-	if !strings.Contains(clitest.ReadFile(t, root, "go.mod"), "tool "+project.GofastrModule+"/cmd/primitives") {
-		t.Error("go.mod does not pin the primitives tool to the app's GoFastr dependency")
-	}
+	assertContainsAll(t, "architecture.yml", clitest.ReadFile(t, root, "primitives/northstars/architecture.yml"), "max_agents_lines:")
+	assertContainsAll(t, "go.mod", clitest.ReadFile(t, root, "go.mod"), "tool "+project.GofastrModule+"/cmd/primitives")
 	guide := clitest.ReadFile(t, root, "AGENTS.md")
-	if len(guide) > 6*1024 || !strings.Contains(guide, "app/rules-have-one-home") {
-		t.Errorf("expected a compact guide with a starter rule, got %d bytes", len(guide))
+	if len(guide) > 6*1024 {
+		t.Errorf("expected a compact guide, got %d bytes", len(guide))
 	}
-	for _, want := range []string{
-		"gofastr primitives about", "gofastr primitives for", "gofastr primitives check", "primitives/", "Markdown", "comments",
-		"strict by default", "under `primitives` in `gofastr.settings.yml`",
-	} {
-		if !strings.Contains(guide, want) {
-			t.Errorf("AGENTS.md lacks %q", want)
-		}
-	}
-	if strings.Contains(guide, "go run ./cmd/primitives") || strings.Contains(guide, "go tool primitives") {
-		t.Error("the project should use only the gofastr CLI for rules")
-	}
+	assertContainsAll(t, "AGENTS.md", guide,
+		"app/rules-have-one-home", "gofastr primitives about", "gofastr primitives for", "gofastr primitives check",
+		"primitives/", "Markdown", "comments", "strict by default", "under `primitives` in `gofastr.settings.yml`",
+	)
+	assertLacksAll(t, "AGENTS.md", guide, "go run ./cmd/primitives", "go tool primitives")
 }
 
 func checkAgentHooks(t *testing.T, root, name string) {
 	t.Helper()
-	data := clitest.ReadFile(t, root, name)
 	var config struct {
 		Hooks map[string][]struct {
 			Hooks []struct{ Type, Command string }
 		}
 	}
-	if err := json.Unmarshal([]byte(data), &config); err != nil {
-		t.Fatalf("%s: invalid hook config: %v", name, err)
-	}
+	noErr(t, json.Unmarshal([]byte(clitest.ReadFile(t, root, name)), &config))
 	for event, command := range map[string]string{"PostToolUse": "gofastr primitives hook", "Stop": "gofastr primitives stop"} {
 		groups := config.Hooks[event]
 		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
@@ -183,6 +160,11 @@ func newToolProject(t *testing.T) string {
 	return root
 }
 
+func gitCommitProject(t *testing.T, dir string, success bool, msg string) string {
+	t.Helper()
+	return runProjectCommand(t, dir, success, "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", msg)
+}
+
 //gofastr:test-reads cmd/gofastr/ cmd/primitives/ internal/primitives/ /go.mod /go.sum
 func TestProjectCheckerFromJunction(t *testing.T) {
 	root := newToolProject(t)
@@ -190,10 +172,7 @@ func TestProjectCheckerFromJunction(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "rules")
 	clitest.LinkProjectDir(t, link, filepath.Join(root, "primitives", "app"))
 	for _, path := range []string{"primitive.yml", filepath.Join(link, "primitive.yml")} {
-		out := runProjectCommand(t, link, true, "gofastr", "primitives", "for", path)
-		if !strings.Contains(out, "app:") || !strings.Contains(out, "primitives/app/primitive.yml") {
-			t.Errorf("caller path %q did not resolve through the link: %s", path, out)
-		}
+		assertContainsAll(t, path, runProjectCommand(t, link, true, "gofastr", "primitives", "for", path), "app:", "primitives/app/primitive.yml")
 	}
 	runProjectCommand(t, link, true, "gofastr", "primitives", "check", "--staged", "--json")
 }
@@ -203,24 +182,22 @@ func TestProjectLookupBeforeTidy(t *testing.T) {
 	root := scaffoldApp(t, "myapp", "--template=minimal")
 	clitest.UseLocalGoFastr(t, root)
 	before := clitest.ReadFile(t, root, "go.mod")
+	bin := clitest.BuildGofastrBinary(t)
 	for _, workspace := range []bool{false, true} {
 		if workspace {
 			t.Setenv("GOWORK", "auto")
 			runProjectCommand(t, root, true, "go", "work", "init", ".")
 		}
-		out := runProjectCommand(t, root, true, clitest.BuildGofastrBinary(t), "primitives", "for", "main.go")
-		if !strings.Contains(out, "architecture") || !strings.Contains(out, "gofastr primitives show") {
-			t.Errorf("initial lookup gave no project guidance: %s", out)
-		}
+		assertContainsAll(t, "lookup", runProjectCommand(t, root, true, bin, "primitives", "for", "main.go"), "architecture", "gofastr primitives show")
 	}
 	runProjectCommand(t, root, true, "git", "add", "-A")
-	runProjectCommand(t, root, true, clitest.BuildGofastrBinary(t), "primitives", "check", "--staged")
+	runProjectCommand(t, root, true, bin, "primitives", "check", "--staged")
 	if clitest.ReadFile(t, root, "go.mod") != before || clitest.FileExists(root, "go.sum") || clitest.FileExists(root, "go.work.sum") {
 		t.Error("looking up rules changed the app's dependencies")
 	}
 	clitest.WriteTestFile(t, filepath.Join(root, "go.sum"), "pending\n")
 	runProjectCommand(t, root, true, "git", "add", "-N", "go.sum")
-	runProjectCommand(t, root, true, clitest.BuildGofastrBinary(t), "primitives", "check", "--staged")
+	runProjectCommand(t, root, true, bin, "primitives", "check", "--staged")
 	if got := clitest.ReadFile(t, root, "go.sum"); got != "pending\n" {
 		t.Errorf("staged check changed the working go.sum: %q", got)
 	}
@@ -250,17 +227,14 @@ func TestProjectLookupWithLocalReplaceOnly(t *testing.T) {
 	if !found {
 		t.Fatal("missing barebones helpers")
 	}
-	const imports = "package main\nimport (\n\"os\"\n\"strconv\"\n\"strings\"\n)\n"
-	clitest.WriteTestFile(t, filepath.Join(root, "main.go"), imports+"func listenAddr("+helpers)
+	clitest.WriteTestFile(t, filepath.Join(root, "main.go"), "package main\nimport (\n\"os\"\n\"strconv\"\n\"strings\"\n)\nfunc listenAddr("+helpers)
 	runProjectCommand(t, root, true, "go", "mod", "edit", "-droprequire="+project.GofastrModule)
 	before := clitest.ReadFile(t, root, "go.mod")
 	runProjectCommand(t, root, true, "git", "add", "-A")
 	bin := clitest.BuildGofastrBinary(t)
 	runProjectCommand(t, root, true, bin, "primitives", "for", "main.go")
 	runProjectCommand(t, root, true, bin, "primitives", "check", "--staged")
-	if out := runProjectCommand(t, root, true, bin, "primitives", "prove"); !strings.Contains(out, "1 proven") {
-		t.Fatalf("prove did not test the guard: %s", out)
-	}
+	assertContainsAll(t, "prove", runProjectCommand(t, root, true, bin, "primitives", "prove"), "1 proven")
 	if before != clitest.ReadFile(t, root, "go.mod") || clitest.FileExists(root, "go.sum") {
 		t.Error("looking up a locally replaced checker modified the project")
 	}
@@ -279,9 +253,7 @@ func TestProjectProveAndStopInWorkspace(t *testing.T) {
 		checkProjectTools(t, root)
 	})
 	t.Run("workspace alias", func(t *testing.T) {
-		if err := os.Symlink(root, filepath.Join(parent, "alias")); err != nil {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
+		initDotSymlink(t, root, filepath.Join(parent, "alias"))
 		clitest.WriteTestFile(t, work, "go 1.27.5\nuse ./alias\n")
 		checkProjectTools(t, root)
 	})
@@ -311,11 +283,9 @@ func TestProjectProveAndStopInWorkspace(t *testing.T) {
 func TestProjectToolsRunOnHost(t *testing.T) {
 	root := newToolProject(t)
 	runProjectCommand(t, root, true, "git", "add", "-A")
-	t.Setenv("GOOS", "js")
-	t.Setenv("GOARCH", "wasm")
-	t.Setenv("CGO_ENABLED", "1")
-	t.Setenv("CC", "not-a-host-c-compiler")
-	t.Setenv("GOAMD64", "invalid-cross-target")
+	for k, v := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "1", "CC": "not-a-host-c-compiler", "GOAMD64": "invalid-cross-target"} {
+		t.Setenv(k, v)
+	}
 	runProjectCommand(t, root, true, "gofastr", "primitives", "check", "--staged")
 	checkProjectTools(t, root)
 }
@@ -344,9 +314,7 @@ func TestProjectCheckerWithParentWorkspace(t *testing.T) {
 		clitest.WriteTestFile(t, filepath.Join(parent, name), clitest.ReadFile(t, root, name))
 	}
 	runProjectCommand(t, root, true, "go", "mod", "edit", "-droptool="+primitives.ToolPath)
-	if out := runProjectCommand(t, root, false, "gofastr", "primitives", "list"); !strings.Contains(out, "go get -tool") {
-		t.Errorf("the parent supplied a missing tool: %s", out)
-	}
+	assertContainsAll(t, "missing tool", runProjectCommand(t, root, false, "gofastr", "primitives", "list"), "go get -tool")
 }
 
 //gofastr:test-reads cmd/gofastr/ cmd/primitives/ internal/primitives/ /go.mod /go.sum
@@ -357,39 +325,25 @@ func TestProjectLookupFromNestedModule(t *testing.T) {
 	clitest.WriteFileAll(t, filepath.Join(dir, "cmd/main.go"), "package main\n")
 	clitest.WriteFileAll(t, filepath.Join(root, "primitives/client/primitive.yml"), "primitive: client\nsummary: Client.\ncode: [tui/]\n")
 	out := runProjectCommand(t, filepath.Join(dir, "cmd"), true, "gofastr", "primitives", "for", "main.go", "../../main.go")
-	for _, want := range []string{"tui/cmd/main.go", "gofastr primitives show client", "gofastr primitives show app"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("nested lookup lacks %q: %s", want, out)
-		}
-	}
+	assertContainsAll(t, "nested lookup", out, "tui/cmd/main.go", "gofastr primitives show client", "gofastr primitives show app")
 	if clitest.FileExists(dir, "go.sum") {
 		t.Error("parent checker modified the nested module")
 	}
 	clitest.WriteFileAll(t, filepath.Join(dir, "primitives/tui/primitive.yml"), "primitive: tui\nsummary: Nested.\ncode: [cmd/]\n")
-	if out := runProjectCommand(t, dir, false, "gofastr", "primitives", "list"); !strings.Contains(out, "go get -tool") {
-		t.Errorf("a separate registry should explain how to install the checker: %s", out)
-	}
+	assertContainsAll(t, "separate registry", runProjectCommand(t, dir, false, "gofastr", "primitives", "list"), "go get -tool")
 }
 
 func TestInitCitesProjectInvariant(t *testing.T) {
 	root := inPlaceDir(t, "own-rules")
-	clitest.WriteFileAll(t, filepath.Join(root, "primitives/guide/primitive.yml"), `primitive: guide
-summary: Shared guide.
-code: [AGENTS.md]
-invariants:
-  - id: short
-    rule: Keep the guide short.
-    judge: Is the guide too long?
-`)
+	clitest.WriteFileAll(t, filepath.Join(root, "primitives/guide/primitive.yml"), "primitive: guide\nsummary: Shared guide.\ncode: [AGENTS.md]\ninvariants:\n  - id: short\n    rule: Keep the guide short.\n    judge: Is the guide too long?\n")
 	if code := runInitCode(t, "."); code != -1 {
 		t.Fatalf("init exited %d", code)
 	}
 	guide := clitest.ReadFile(t, root, "AGENTS.md")
-	if !strings.Contains(guide, "guide/short") || strings.Contains(guide, "app/rules-have-one-home") {
-		t.Error("init must cite the existing registry")
-	}
+	assertContainsAll(t, "AGENTS.md", guide, "guide/short")
+	assertLacksAll(t, "AGENTS.md", guide, "app/rules-have-one-home")
 	if clitest.FileExists(root, "primitives/config.yml") {
-		t.Error("init must preserve the existing registry without adding a second settings file")
+		t.Error("init added a second settings file")
 	}
 }
 
@@ -397,10 +351,7 @@ invariants:
 func TestPrimitivesInPlainModule(t *testing.T) {
 	root := t.TempDir()
 	bin := clitest.BuildGofastrBinary(t)
-	write := func(path, content string) {
-		t.Helper()
-		clitest.WriteFileAll(t, filepath.Join(root, path), content)
-	}
+	write := func(path, content string) { clitest.WriteFileAll(t, filepath.Join(root, path), content) }
 	run := func(args ...string) string { return runProjectCommand(t, root, true, args...) }
 	run("git", "init", "-q")
 	run("go", "mod", "init", "example.org/plain")
@@ -431,28 +382,8 @@ func TestRegistry(t *testing.T) {
 `)
 	write("AGENTS.md", "1. Check `limits/upper-bound`.\n")
 	write(settings.FileName, "primitives:\n  owned_go: [.]\n")
-	write("primitives/limits/primitive.yml", `primitive: limits
-summary: Enforce limits.
-code: ["*.go"]
-invariants:
-  - id: upper-bound
-    rule: Never return more than three.
-    enforced_by:
-      - test: ..TestLimit
-`)
-	write("primitives/northstars/design.yml", `northstar: design
-summary: Respect bounds.
-when: [editing limits]
-covers: [limits]
-decisions:
-  - id: cap
-    date: 2026-12-20
-    status: accepted
-    decision: Cap the result.
-    rejected:
-      - option: Return an error.
-        why: Callers can accept smaller results.
-`)
+	write("primitives/limits/primitive.yml", "primitive: limits\nsummary: Enforce limits.\ncode: [\"*.go\"]\ninvariants:\n  - id: upper-bound\n    rule: Never return more than three.\n    enforced_by:\n      - test: ..TestLimit\n")
+	write("primitives/northstars/design.yml", "northstar: design\nsummary: Respect bounds.\nwhen: [editing limits]\ncovers: [limits]\ndecisions:\n  - id: cap\n    date: 2026-12-20\n    status: accepted\n    decision: Cap the result.\n    rejected:\n      - option: Return an error.\n        why: Callers can accept smaller results.\n")
 	run("go", "mod", "tidy")
 	run("go", "test", "-count=1", ".")
 	run(bin, "primitives", "lint")
@@ -460,12 +391,9 @@ decisions:
 		if vendored {
 			run("go", "mod", "vendor")
 		}
-		out := run(bin, "primitives", "prove")
-		if !strings.Contains(out, "1 file(s) with changed guards") || !strings.Contains(out, "1 proven") {
-			t.Errorf("vendor=%t: expected only the consuming module's guard: %s", vendored, out)
-		}
+		assertContainsAll(t, "prove", run(bin, "primitives", "prove"), "1 file(s) with changed guards", "1 proven")
 		if clitest.ReadFile(t, root, "limit.go") != source {
-			t.Error("prove did not restore the consuming module's source")
+			t.Error("prove did not restore limit.go")
 		}
 	}
 }
@@ -490,15 +418,11 @@ func checkProveInterruption(t *testing.T, root string, sig os.Signal) {
 	cmd.Dir = root
 	var output clitest.SyncBuffer
 	cmd.Stdout, cmd.Stderr = &output, &output
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, cmd.Start())
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	waitForMutation(t, root, source, done, &output)
-	if !strings.Contains(output.String(), "main.go:") {
-		t.Error("prove buffered its progress until exit")
-	}
+	assertContainsAll(t, "prove output", output.String(), "main.go:")
 	if err := cmd.Process.Signal(sig); err != nil {
 		t.Error(err)
 	}
@@ -517,8 +441,7 @@ func waitForMutation(t *testing.T, root, source string, done <-chan error, outpu
 		case err := <-done:
 			t.Fatalf("prove exited before a mutation: %v\n%s", err, output.String())
 		case <-tick.C:
-			current, err := os.ReadFile(filepath.Join(root, "main.go"))
-			if err == nil && len(current) > 0 && string(current) != source {
+			if current, err := os.ReadFile(filepath.Join(root, "main.go")); err == nil && len(current) > 0 && string(current) != source {
 				return
 			}
 		}
@@ -529,82 +452,49 @@ func waitForMutation(t *testing.T, root, source string, done <-chan error, outpu
 func TestProjectCommitHookChecksIndex(t *testing.T) {
 	root := newToolProject(t)
 	run := func(args ...string) string { return runProjectCommand(t, root, true, args...) }
-	commit := func(success bool) string {
-		t.Helper()
-		return runProjectCommand(t, root, success, "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "project checks")
-	}
 	for _, args := range [][]string{{"about", "application"}, {"for", "main.go"}, {"check"}} {
-		out := run(append([]string{"gofastr", "primitives"}, args...)...)
-		if !strings.Contains(out, "architecture") {
-			t.Errorf("no project guidance for %v: %s", args, out)
-		}
+		assertContainsAll(t, strings.Join(args, " "), run(append([]string{"gofastr", "primitives"}, args...)...), "architecture")
 	}
-	if plan := run("gofastr", "primitives", "prove", "--plan"); !strings.Contains(plan, "TestServerURL") {
-		t.Errorf("no test planned for the starter: %s", plan)
-	}
+	assertContainsAll(t, "prove --plan", run("gofastr", "primitives", "prove", "--plan"), "TestServerURL")
 	run("git", "add", "-A")
-	commit(true)
-	main := clitest.ReadFile(t, root, "main.go")
-	path := filepath.Join(root, "main.go")
+	gitCommitProject(t, root, true, "project checks")
+	main, path := clitest.ReadFile(t, root, "main.go"), filepath.Join(root, "main.go")
 	clitest.WriteTestFile(t, path, main+strings.Repeat("// work log\n", 100))
 	run("git", "add", "main.go")
 	clitest.WriteTestFile(t, path, main)
-	if out := commit(false); !strings.Contains(out, "Go comments") {
-		t.Errorf("an unstaged repair hid a comment finding: %s", out)
-	}
+	assertContainsAll(t, "comment finding", gitCommitProject(t, root, false, "project checks"), "Go comments")
 	run("git", "add", "main.go")
 	for i := range 6 {
-		name := filepath.Join(root, strings.Repeat("a", i+1)+".md")
-		if err := os.WriteFile(name, []byte("notes\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFileMode(t, filepath.Join(root, strings.Repeat("a", i+1)+".md"), "notes\n", 0o600)
 	}
 	run("git", "add", "a.md")
-	commit(true)
+	gitCommitProject(t, root, true, "project checks")
 	run("git", "add", "-A")
-	if out := commit(false); !strings.Contains(out, "Markdown files") {
-		t.Errorf("expected a Markdown finding: %s", out)
-	}
+	assertContainsAll(t, "markdown finding", gitCommitProject(t, root, false, "project checks"), "Markdown files")
 }
 
 //gofastr:test-reads cmd/gofastr/ cmd/primitives/ internal/primitives/ /go.mod /go.sum
 func TestProjectNestedCommitHook(t *testing.T) {
 	root := newToolProject(t)
 	repo := filepath.Dir(root)
-	if err := os.Rename(filepath.Join(root, ".git"), filepath.Join(repo, ".git")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Rename(filepath.Join(root, ".git"), filepath.Join(repo, ".git")))
 	dir := filepath.Join(repo, "my app")
-	if err := os.Rename(root, dir); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Rename(root, dir))
 	command := primitives.HookCommand(dir)
-	if out := runProjectCommand(t, dir, false, "gofastr", "primitives", "install-hooks"); !strings.Contains(out, command) {
-		t.Fatalf("nested checkout did not suggest %q: %s", command, out)
-	}
-	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"+command+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	commit := func(success bool) string {
-		t.Helper()
-		runProjectCommand(t, repo, true, "git", "add", "-A")
-		return runProjectCommand(t, repo, success, "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "nested project")
-	}
-	commit(true)
+	assertContainsAll(t, "install-hooks", runProjectCommand(t, dir, false, "gofastr", "primitives", "install-hooks"), command)
+	writeFileMode(t, filepath.Join(repo, ".git", "hooks", "pre-commit"), "#!/bin/sh\n"+command+"\n", 0o700)
+	runProjectCommand(t, repo, true, "git", "add", "-A")
+	gitCommitProject(t, repo, true, "nested project")
 	clitest.WriteTestFile(t, filepath.Join(dir, "AGENTS.md"), "1. See `app/unknown`.\n")
-	if out := commit(false); !strings.Contains(out, "app/unknown") {
-		t.Errorf("nested hook missed the staged guide: %s", out)
-	}
+	runProjectCommand(t, repo, true, "git", "add", "-A")
+	assertContainsAll(t, "nested hook", gitCommitProject(t, repo, false, "nested project"), "app/unknown")
 }
 
 //gofastr:test-reads cmd/gofastr/ cmd/primitives/ internal/primitives/ /go.mod /go.sum
 func TestProjectCheckerUsesStagedRoot(t *testing.T) {
 	root := newToolProject(t)
 	parent := filepath.Dir(root)
-	if err := os.Rename(filepath.Join(root, ".git"), filepath.Join(parent, ".git")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Rename(filepath.Join(root, ".git"), filepath.Join(parent, ".git")))
 	for _, name := range []string{"go.mod", "go.sum"} {
 		clitest.WriteTestFile(t, filepath.Join(parent, name), clitest.ReadFile(t, root, name))
 	}
@@ -615,17 +505,9 @@ func TestProjectCheckerUsesStagedRoot(t *testing.T) {
 	for _, name := range []string{"go.mod", "primitives"} {
 		t.Run(name, func(t *testing.T) {
 			src := filepath.Join(root, name)
-			if err := os.Rename(src, src+".pending"); err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				if err := os.Rename(src+".pending", src); err != nil {
-					t.Fatal(err)
-				}
-			}()
-			if out := runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged", "--json"); !strings.Contains(out, "app/unknown") {
-				t.Errorf("staged check did not use the child registry: %s", out)
-			}
+			noErr(t, os.Rename(src, src+".pending"))
+			defer func() { noErr(t, os.Rename(src+".pending", src)) }()
+			assertContainsAll(t, name, runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged", "--json"), "app/unknown")
 		})
 	}
 }
@@ -656,8 +538,7 @@ func TestProjectCheckerUsesStagedVendorOffline(t *testing.T) {
 	runProjectCommand(t, root, true, "git", "add", "-A")
 	runProjectCommand(t, root, true, "git", "add", "-f", "vendor")
 	const checker = "vendor/" + primitives.ToolPath + "/main.go"
-	original := clitest.ReadFile(t, root, checker)
-	file := filepath.Join(root, checker)
+	original, file := clitest.ReadFile(t, root, checker), filepath.Join(root, checker)
 	clitest.WriteTestFile(t, file, "not a Go package\n")
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOMODCACHE", t.TempDir())
@@ -665,10 +546,7 @@ func TestProjectCheckerUsesStagedVendorOffline(t *testing.T) {
 	runProjectCommand(t, root, true, "gofastr", "primitives", "check", "--staged")
 	runProjectCommand(t, root, true, "git", "add", "-f", checker)
 	clitest.WriteTestFile(t, file, original)
-	out := runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged")
-	if !strings.Contains(out, "main.go") {
-		t.Fatalf("working vendor hid a broken staged tool: %s", out)
-	}
+	assertContainsAll(t, "broken staged tool", runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged"), "main.go")
 }
 
 //gofastr:test-reads cmd/gofastr/ cmd/primitives/ internal/primitives/ /go.mod /go.sum
@@ -676,28 +554,16 @@ func TestProjectCheckerUsesStagedModule(t *testing.T) {
 	root := newToolProject(t)
 	run := func(args ...string) string { return runProjectCommand(t, root, true, args...) }
 	for _, extra := range []string{"--bad", "--staged", "--base"} {
-		out := runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged", extra)
-		if !strings.Contains(out, "Usage: gofastr primitives check") {
-			t.Errorf("staged module lookup preceded flag validation: %s", out)
-		}
+		assertContainsAll(t, extra, runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged", extra), "Usage: gofastr primitives check")
 	}
-	out := runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged")
-	if !strings.Contains(out, "staged go.mod") {
-		t.Errorf("missing instruction to stage go.mod: %s", out)
-	}
+	assertContainsAll(t, "staged go.mod", runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged"), "staged go.mod")
 	run("git", "add", "-A")
 	run("go", "mod", "edit", "-droptool="+primitives.ToolPath)
 	run("gofastr", "primitives", "check", "--staged")
-	without := clitest.ReadFile(t, root, "go.mod")
-	if strings.Contains(without, "tool "+primitives.ToolPath) {
-		t.Fatal("the checker rewrote the working module")
-	}
+	assertLacksAll(t, "working go.mod", clitest.ReadFile(t, root, "go.mod"), "tool "+primitives.ToolPath)
 	run("git", "add", "go.mod")
 	run("go", "mod", "edit", "-tool="+primitives.ToolPath)
-	out = runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged")
-	if !strings.Contains(out, "go get -tool") {
-		t.Errorf("expected instructions for the missing staged checker: %s", out)
-	}
+	assertContainsAll(t, "missing staged checker", runProjectCommand(t, root, false, "gofastr", "primitives", "check", "--staged"), "go get -tool")
 	run("gofastr", "primitives", "check")
 }
 
@@ -728,17 +594,10 @@ func TestProjectAgentResponses(t *testing.T) {
 	if out := run(`{"session_id":"clean"}`, 0, "hook"); out != "" {
 		t.Errorf("unexpected PostToolUse response: %s", out)
 	}
-	main := clitest.ReadFile(t, root, "main.go")
-	clitest.WriteTestFile(t, filepath.Join(root, "main.go"), main+strings.Repeat("// work log\n", 100))
-	if out := run("", 1, "check", "--json"); !strings.Contains(out, `"problems"`) || !strings.Contains(out, "Go comments") {
-		t.Errorf("missing check report: %s", out)
-	}
-	if out := run("", 2, "check", "--staged", "--json", "--bad"); !strings.Contains(out, "Usage: gofastr primitives check") {
-		t.Errorf("missing CLI usage: %s", out)
-	}
-	if out := run(`{"session_id":"first"}`, 0, "stop"); !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "Go comments") {
-		t.Errorf("missing Stop decision: %s", out)
-	}
+	clitest.WriteTestFile(t, filepath.Join(root, "main.go"), clitest.ReadFile(t, root, "main.go")+strings.Repeat("// work log\n", 100))
+	assertContainsAll(t, "check --json", run("", 1, "check", "--json"), `"problems"`, "Go comments")
+	assertContainsAll(t, "check usage", run("", 2, "check", "--staged", "--json", "--bad"), "Usage: gofastr primitives check")
+	assertContainsAll(t, "stop", run(`{"session_id":"first"}`, 0, "stop"), `"decision":"block"`, "Go comments")
 	if out := run(`{"stop_hook_active":true}`, 0, "stop"); out != "" {
 		t.Errorf("already blocked session must be able to stop: %s", out)
 	}
@@ -749,11 +608,9 @@ func TestProjectAgentWithBrokenPluginRegistry(t *testing.T) {
 	root := newToolProject(t)
 	t.Setenv("GOFASTR_PLUGIN_CONFIG", t.TempDir())
 	run := agentCommand(t, root)
-	if out := run(`{"session_id":"broken"}`, 0, "stop"); !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "plugin") {
-		t.Errorf("no agent repair instruction: %s", out)
-	}
+	assertContainsAll(t, "stop", run(`{"session_id":"broken"}`, 0, "stop"), `"decision":"block"`, "plugin")
 	if out := run(`{"stop_hook_active":true}`, 0, "stop"); out != "" {
-		t.Errorf("blocked a repeat stop: %s", out)
+		t.Errorf("blocked repeat stop: %s", out)
 	}
 	if out := run(`{"conversationId":"active","continuationActive":true}`, 0, "stop"); strings.TrimSpace(out) != "{}" {
 		t.Errorf("invalid active continuation: %s", out)
@@ -769,21 +626,15 @@ func TestProjectAgentWithoutChecker(t *testing.T) {
 	root := newToolProject(t)
 	run := agentCommand(t, root)
 	clitest.WriteTestFile(t, filepath.Join(root, "go.mod"), "invalid module\n")
-	if out := run(`{"session_id":"broken"}`, 0, "stop"); !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "go.mod") {
-		t.Errorf("missing Stop diagnostic for a broken module: %s", out)
-	}
+	assertContainsAll(t, "stop broken mod", run(`{"session_id":"broken"}`, 0, "stop"), `"decision":"block"`, "go.mod")
 	if out := run(`{"stop_hook_active":true}`, 0, "stop"); out != "" {
-		t.Errorf("repeat Stop blocked on a broken module: %s", out)
+		t.Errorf("repeat Stop blocked on broken module: %s", out)
 	}
 	if out := run(`{"session_id":"broken"}`, 0, "hook"); out != "" {
 		t.Errorf("failed PostToolUse should be quiet: %s", out)
 	}
-	if err := os.Rename(filepath.Join(root, "primitives"), filepath.Join(root, "pending")); err != nil {
-		t.Fatal(err)
-	}
-	if out := run(`{"conversationId":"missing"}`, 0, "stop"); !strings.Contains(out, `"decision":"continue"`) || !strings.Contains(out, "primitives/") {
-		t.Errorf("missing Antigravity decision for an unavailable registry: %s", out)
-	}
+	noErr(t, os.Rename(filepath.Join(root, "primitives"), filepath.Join(root, "pending")))
+	assertContainsAll(t, "missing registry", run(`{"conversationId":"missing"}`, 0, "stop"), `"decision":"continue"`, "primitives/")
 	for _, command := range []string{"hook", "stop"} {
 		if out := run(`{"conversationId":"missing","continuationActive":true}`, 0, command); strings.TrimSpace(out) != "{}" {
 			t.Errorf("expected empty Antigravity %s response: %s", command, out)
@@ -795,30 +646,18 @@ func TestProjectAgentWithoutChecker(t *testing.T) {
 func TestProjectImportGuards(t *testing.T) {
 	root := newToolProject(t)
 	run := func(args ...string) string { return runProjectCommand(t, root, true, args...) }
-	write := func(name, content string) {
-		t.Helper()
-		clitest.WriteFileAll(t, filepath.Join(root, name), content)
-	}
+	write := func(name, content string) { clitest.WriteFileAll(t, filepath.Join(root, name), content) }
 	const manifest = "primitives/app/primitive.yml"
-	write(manifest, clitest.ReadFile(t, root, manifest)+`imports:
-  - deny: storage
-    from: [model]
-    why: Keep the model independent of storage.
-    instead: Pass a value.
-`)
+	write(manifest, clitest.ReadFile(t, root, manifest)+"imports:\n  - deny: storage\n    from: [model]\n    why: Keep the model independent of storage.\n    instead: Pass a value.\n")
 	write("model/model.go", "package model\n")
 	write("model/gen.go", "//go:build tools\n\npackage main\n")
 	write("storage/store.go", "package storage\n")
-	if out := runProjectCommand(t, root, false, "gofastr", "primitives", "check"); !strings.Contains(out, "gofastr primitives gen") {
-		t.Errorf("missing generation hint: %s", out)
-	}
+	assertContainsAll(t, "gen hint", runProjectCommand(t, root, false, "gofastr", "primitives", "check"), "gofastr primitives gen")
 	run("gofastr", "primitives", "gen")
 	run("gofastr", "primitives", "gen", "--check")
 	run("go", "test", "-count=1", "./model")
 	write("model/model.go", "package model\nimport _ \"local/app/storage\"\n")
-	if out := runProjectCommand(t, root, false, "go", "test", "-count=1", "./model"); !strings.Contains(out, "Keep the model independent of storage.") {
-		t.Fatalf("expected the ban to fail the generated test: %s", out)
-	}
+	assertContainsAll(t, "import ban", runProjectCommand(t, root, false, "go", "test", "-count=1", "./model"), "Keep the model independent of storage.")
 	write("model/model.go", "package model\n")
 	run("go", "test", "-count=1", "./model")
 }
@@ -841,13 +680,10 @@ func TestInitKeepsProjectRulesAndHooks(t *testing.T) {
 				t.Errorf("%v overwrote %s: %s", args, name, got)
 			}
 		}
-		if got := clitest.ReadFile(t, root, settings.FileName); got != custom {
-			t.Errorf("%v overwrote the project settings: %s", args, got)
+		if clitest.ReadFile(t, root, settings.FileName) != custom || clitest.FileExists(root, "primitives/northstars/architecture.yml") {
+			t.Errorf("%v altered settings or mixed stock rules", args)
 		}
 		filepermtest.AssertOwnerOnly(t, filepath.Join(root, settings.FileName), 0o600)
-		if clitest.FileExists(root, "primitives/northstars/architecture.yml") {
-			t.Errorf("%v mixed stock rules into an existing registry", args)
-		}
 	}
 }
 
@@ -869,13 +705,12 @@ func TestInitRejectsIncompatibleStarterTests(t *testing.T) {
 	if code := runInitCode(t, ".", "--template=barebones"); code != -1 {
 		t.Fatalf("first init exited %d", code)
 	}
-	main := clitest.ReadFile(t, root, "main.go")
-	test := clitest.ReadFile(t, root, "main_test.go")
+	main, test := clitest.ReadFile(t, root, "main.go"), clitest.ReadFile(t, root, "main_test.go")
 	if code := runInitCode(t, ".", "--template=ui", "--force"); code != 1 {
 		t.Errorf("incompatible template exited %d", code)
 	}
 	if clitest.ReadFile(t, root, "main.go") != main || clitest.ReadFile(t, root, "main_test.go") != test || clitest.FileExists(root, ".claude/settings.json") {
-		t.Fatal("changed the starter before detecting its incompatible tests")
+		t.Fatal("changed the starter before detecting incompatible tests")
 	}
 	if code := runInitCode(t, ".", "--template=barebones", "--force"); code != -1 {
 		t.Errorf("same-template init exited %d", code)
@@ -887,23 +722,16 @@ func TestInitProtectsCustomizedStarterTests(t *testing.T) {
 	if code := runInitCode(t, ".", "--template=barebones"); code != -1 {
 		t.Fatalf("first init exited %d", code)
 	}
-	main := clitest.ReadFile(t, root, "main.go")
-	file := filepath.Join(root, "main_test.go")
+	main, file := clitest.ReadFile(t, root, "main.go"), filepath.Join(root, "main_test.go")
 	original := clitest.ReadFile(t, root, "main_test.go") + "\nfunc TestLocal(t *testing.T) {}\n"
-	clitest.WriteTestFile(t, file, original)
-	if code := runInitCode(t, ".", "--template=ui", "--force"); code != 1 {
-		t.Fatalf("overwrote a starter with incompatible tests, exit %d", code)
-	}
-	if clitest.ReadFile(t, root, "main.go") != main || clitest.ReadFile(t, root, "main_test.go") != original {
-		t.Fatal("incompatible template changed the project")
-	}
-	edited := strings.Replace(original, "URL for a bare port", "local assertion", 1)
-	clitest.WriteTestFile(t, file, edited)
-	if code := runInitCode(t, ".", "--template=ui", "--force"); code != 1 {
-		t.Fatalf("overwrote helpers used by an edited starter test, exit %d", code)
-	}
-	if clitest.ReadFile(t, root, "main.go") != main || clitest.ReadFile(t, root, "main_test.go") != edited {
-		t.Fatal("template switch changed the project before checking test dependencies")
+	for _, body := range []string{original, strings.Replace(original, "URL for a bare port", "local assertion", 1)} {
+		clitest.WriteTestFile(t, file, body)
+		if code := runInitCode(t, ".", "--template=ui", "--force"); code != 1 {
+			t.Fatalf("overwrote starter with incompatible tests, exit %d", code)
+		}
+		if clitest.ReadFile(t, root, "main.go") != main || clitest.ReadFile(t, root, "main_test.go") != body {
+			t.Fatal("incompatible template changed the project")
+		}
 	}
 	portTest, _, ok := strings.Cut(original, "func TestServerURL")
 	if !ok {
@@ -937,8 +765,8 @@ func TestReinitLeavesOlderProjectsAlone(t *testing.T) {
 	if code := runInitCode(t, ".", "--reinit"); code != -1 {
 		t.Fatalf("reinit exited %d", code)
 	}
-	if got := clitest.ReadFile(t, root, "go.mod"); got != module {
-		t.Errorf("reinit changed go.mod: %s", got)
+	if clitest.ReadFile(t, root, "go.mod") != module {
+		t.Error("reinit changed go.mod")
 	}
 	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".claude/settings.json", ".mcp.json", ".codex/hooks.json"} {
 		if clitest.FileExists(root, name) {
@@ -952,10 +780,7 @@ func TestInitPreflightsProjectRulesAndHooks(t *testing.T) {
 		t.Run(name, func(t *testing.T) { initRefusesLinkedOut(t, name) })
 	}
 	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".codex/hooks.json", ".claude/settings.json", ".mcp.json", "main_test.go"} {
-		t.Run(name, func(t *testing.T) {
-			root := inPlaceDir(t, "linked")
-			checkLinkedDefault(t, root, name)
-		})
+		t.Run(name, func(t *testing.T) { checkLinkedDefault(t, inPlaceDir(t, "linked"), name) })
 	}
 }
 
@@ -978,12 +803,8 @@ func checkLinkedDefault(t *testing.T, root, name string) {
 
 func TestInitSeedsUnclaimedPrimitivesDirectory(t *testing.T) {
 	root := inPlaceDir(t, "empty-registry")
-	if err := os.Mkdir("primitives", 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile("primitives/.gitkeep", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Mkdir("primitives", 0o700))
+	writeFileMode(t, "primitives/.gitkeep", "", 0o600)
 	if code := runInitCode(t, "."); code != -1 {
 		t.Fatalf("init exited %d", code)
 	}
@@ -1000,8 +821,7 @@ func TestInitChecksRetainedTestHelpers(t *testing.T) {
 		t.Fatalf("first init exited %d", code)
 	}
 	main := clitest.ReadFile(t, root, "main.go")
-	tests := clitest.ReadFile(t, root, "main_test.go")
-	indirect := strings.Replace(tests, "func TestServerURL(t *testing.T) {", "func TestServerURL(t *testing.T) { checkServerURL(t) }\nfunc checkServerURL(t *testing.T) {", 1)
+	indirect := strings.Replace(clitest.ReadFile(t, root, "main_test.go"), "func TestServerURL(t *testing.T) {", "func TestServerURL(t *testing.T) { checkServerURL(t) }\nfunc checkServerURL(t *testing.T) {", 1)
 	clitest.WriteTestFile(t, filepath.Join(root, "main_test.go"), indirect)
 	if code := runInitCode(t, ".", "--template=ui", "--force"); code != 1 {
 		t.Fatalf("replaced helpers referenced indirectly by starter tests, exit %d", code)
