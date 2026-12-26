@@ -56,7 +56,7 @@ func ExtractTasteFeatures(tv *TasteVector) []float64 {
 		tv = &TasteVector{}
 	}
 	hbr := defaultIfNonPositive(tv.HeadingBodyRatio, 1.8)
-	hwd := defaultIfFalse(tv.HasDOMTelemetry, tv.HeadingWeightDelta, 200)
+	hwd := defaultIfFalse(hasHeadingWeightDelta(tv), tv.HeadingWeightDelta, 200)
 	prose := defaultIfNonPositive(tv.MaxProseCharsPerLine, 65)
 	ws := defaultIfFalse(tv.HasPixelTelemetry && !tv.FoldPixelsMasked, tv.WhitespaceRatioAboveFold, 0.48)
 	minSep := defaultIfFalse(tv.HasDOMTelemetry, tv.MinEffectiveSurfaceSep, 0.08)
@@ -102,6 +102,16 @@ func defaultIfFalse(ok bool, v, fallback float64) float64 {
 		return fallback
 	}
 	return v
+}
+
+func hasHeadingWeightDelta(tv *TasteVector) bool {
+	if !tv.HasDOMTelemetry {
+		return false
+	}
+	if tv.HasHeadingWeight || (tv.H1FontWeight > 0 && tv.BodyFontWeight > 0) || tv.HeadingWeightDelta != 0 {
+		return true
+	}
+	return tv.HeadingBodyRatio > 0 && tv.H1FontWeight == 0 && tv.BodyFontWeight == 0
 }
 
 func bodyLineHeightDeviation(ratio float64) float64 {

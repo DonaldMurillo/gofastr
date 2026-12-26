@@ -837,3 +837,26 @@ func TestRejectTruncatedBYOLLMResponses(t *testing.T) {
 		t.Fatal("expected Anthropic stop_reason=max_tokens to error")
 	}
 }
+
+func TestMissingH1WeightUsesNeutralBradleyTerryFeature(t *testing.T) {
+	noH1 := buildTasteVector(`{"h1_font_size_px":0,"body_font_size_px":14,"h1_font_weight":0,"body_font_weight":400}`, nil, 0, 0, "light")
+	if noH1.HasHeadingWeight {
+		t.Fatalf("expected HasHeadingWeight=false when h1_font_weight=0, got %+v", noH1)
+	}
+	if got := ExtractTasteFeatures(noH1)[1]; got != 200 {
+		t.Fatalf("missing h1 heading_weight_delta feature = %v, want neutral 200", got)
+	}
+
+	flatH1 := buildTasteVector(`{"h1_font_size_px":16,"body_font_size_px":14,"h1_font_weight":400,"body_font_weight":400}`, nil, 0, 0, "light")
+	if !flatH1.HasHeadingWeight {
+		t.Fatalf("expected HasHeadingWeight=true when h1 and body weights are measured, got %+v", flatH1)
+	}
+	if got := ExtractTasteFeatures(flatH1)[1]; got != 0 {
+		t.Fatalf("measured flat h1 heading_weight_delta feature = %v, want 0", got)
+	}
+
+	boldH1 := buildTasteVector(`{"h1_font_size_px":28,"body_font_size_px":14,"h1_font_weight":700,"body_font_weight":400}`, nil, 0, 0, "light")
+	if got := ExtractTasteFeatures(boldH1)[1]; got != 300 {
+		t.Fatalf("measured bold h1 heading_weight_delta feature = %v, want 300", got)
+	}
+}

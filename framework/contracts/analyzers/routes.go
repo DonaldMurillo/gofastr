@@ -241,7 +241,7 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 
 func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast.File, scope *routerScope, table *RouteTable) {
 	imports := importAliases(file)
-	screenPolicies := collectScreenPolicies(file)
+	screenPolicies, screenRegistered := collectScreenPolicies(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		recv, method, call, ok := selectorCall(n)
 		if !ok {
@@ -253,7 +253,7 @@ func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast
 		case "GroupEntity":
 			appendEntity(p, table, src.Rel, call, 1)
 		case "NewScreen":
-			appendScreen(p, table, src, call, screenPolicies[call])
+			appendScreen(p, table, src, call, screenPolicies[call] || !screenRegistered[call])
 		default:
 			collectRoute(p, table, src, imports, scope, recv, method, call)
 		}
@@ -301,14 +301,31 @@ func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile
 	table.Registered = true
 }
 
-func collectScreenPolicies(file *ast.File) map[*ast.CallExpr]bool {
-	out := map[*ast.CallExpr]bool{}
+func collectScreenPolicies(file *ast.File) (policies, registered map[*ast.CallExpr]bool) {
+	policies = map[*ast.CallExpr]bool{}
+	registered = map[*ast.CallExpr]bool{}
 	policyGroups := collectPolicyScreenGroups(file)
 	screenVars, screenCalls := collectScreenVarBindings(file)
-	markChainedScreenPolicies(file, out)
-	markVarScreenPolicies(file, screenVars, policyGroups, out)
-	markGroupRegisteredScreens(file, policyGroups, screenCalls, out)
-	return out
+	markChainedScreenPolicies(file, policies)
+	markVarScreenPolicies(file, screenVars, policyGroups, policies)
+	markGroupRegisteredScreens(file, policyGroups, screenCalls, policies)
+	markFileRegisteredScreens(file, screenVars, registered)
+	return policies, registered
+}
+
+func markFileRegisteredScreens(file *ast.File, screenVars map[string]*ast.CallExpr, registered map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		_, method, call, ok := selectorCall(n)
+		if !ok || (method != "Screen" && method != "RegisterScreen") || len(call.Args) < 1 {
+			return true
+		}
+		if root := rootNewScreenCall(call.Args[0]); root != nil {
+			registered[root] = true
+		} else if root := lookupScreenVar(call.Args[0], screenVars); root != nil {
+			registered[root] = true
+		}
+		return true
+	})
 }
 
 func collectPolicyScreenGroups(file *ast.File) map[string]bool {

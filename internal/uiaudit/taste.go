@@ -81,6 +81,7 @@ type TasteVector struct {
 	HasDOMTelemetry   bool `json:"has_dom_telemetry,omitempty"`
 	HasPixelTelemetry bool `json:"has_pixel_telemetry,omitempty"`
 	FoldPixelsMasked  bool `json:"fold_pixels_masked,omitempty"`
+	HasHeadingWeight  bool `json:"has_heading_weight,omitempty"`
 	HasSurfaceSamples bool `json:"has_surface_samples,omitempty"`
 	HasBodyContrast   bool `json:"has_body_contrast,omitempty"`
 	HasMutedContrast  bool `json:"has_muted_contrast,omitempty"`
@@ -229,6 +230,7 @@ func applyDOMPayload(vec *TasteVector, p *tasteDOMPayload, scheme string) {
 	vec.BodyFontWeight = p.BodyFontWeight
 	if p.H1FontWeight > 0 && p.BodyFontWeight > 0 {
 		vec.HeadingWeightDelta = p.H1FontWeight - p.BodyFontWeight
+		vec.HasHeadingWeight = true
 	}
 	vec.DistinctTypePairs = p.DistinctTypePairs
 	vec.DistinctFontSizes = p.DistinctFontSizes
