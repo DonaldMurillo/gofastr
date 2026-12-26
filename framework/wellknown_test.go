@@ -319,10 +319,11 @@ func TestAgentSkillsIndex_WithSkills(t *testing.T) {
 
 func TestOAuthAuthorizationServer(t *testing.T) {
 	app, cleanup := startApp(t, NewApp(WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{
-		Issuer:                "https://auth.example",
-		AuthorizationEndpoint: "https://auth.example/authorize",
-		TokenEndpoint:         "https://auth.example/token",
-		ScopesSupported:       []string{"openid", "read"},
+		Issuer:                      "https://auth.example",
+		AuthorizationEndpoint:       "https://auth.example/authorize",
+		TokenEndpoint:               "https://auth.example/token",
+		DeviceAuthorizationEndpoint: "https://auth.example/device", CodeChallengeMethodsSupported: []string{"S256"},
+		ScopesSupported: []string{"openid", "read"},
 	})))
 	defer cleanup()
 
@@ -337,6 +338,9 @@ func TestOAuthAuthorizationServer(t *testing.T) {
 	}
 	if doc["issuer"] != "https://auth.example" {
 		t.Errorf("issuer = %v", doc["issuer"])
+	}
+	if got, ok := doc["code_challenge_methods_supported"].([]any); !ok || len(got) != 1 || got[0] != "S256" || doc["device_authorization_endpoint"] != "https://auth.example/device" {
+		t.Fatalf("agent metadata: %v", doc)
 	}
 	if doc["token_endpoint"] != "https://auth.example/token" {
 		t.Errorf("token_endpoint = %v", doc["token_endpoint"])
@@ -371,5 +375,19 @@ func TestOAuthAuthorizationServerOptionOwnsCapabilities(t *testing.T) {
 	scopes[0] = "changed"
 	if got := app.oauthAuthServer.ScopesSupported[0]; got != "profile" {
 		t.Fatalf("configured scope = %q after caller changed its slice", got)
+	}
+}
+
+func TestOAuthAuthorizationServerDeviceOnly(t *testing.T) {
+	app, cleanup := startApp(t, NewApp(WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{
+		Issuer: "https://auth.example", DeviceAuthorizationEndpoint: "https://auth.example/device",
+		ResponseTypesSupported: []string{},
+	})))
+	defer cleanup()
+	rec := httptest.NewRecorder()
+	app.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || string(doc["response_types_supported"]) != "[]" {
+		t.Fatalf("device-only metadata: %s", rec.Body.String())
 	}
 }

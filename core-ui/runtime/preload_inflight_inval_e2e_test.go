@@ -18,7 +18,7 @@ import (
 // invalidation had swept only the finished entries. The server holds the
 // prefetch response until the mutation's invalidation has run.
 func TestInflightPrefetchInvalidated(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestInflightPrefetchInvalidated(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	wait := func(ch <-chan struct{}, what string) chromedp.Action[chromedp.Void] {
 		return chromedp.Func(func(context.Context, *chromedp.Target) error {
 			select {

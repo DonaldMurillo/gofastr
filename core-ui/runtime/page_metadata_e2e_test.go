@@ -13,7 +13,7 @@ import (
 )
 
 func TestPageMetadataFollowsStaticAndPartialAreaNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprintf("partial=%v", partial), func(t *testing.T) {
 			js, err := RuntimeJS()
@@ -46,7 +46,7 @@ func TestPageMetadataFollowsStaticAndPartialAreaNavigation(t *testing.T) {
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
-			ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/en"), chromedp.Evaluate[chromedp.Void](`window.stamp='kept'`), chromedp.Click(`#next`),
 				chromedp.WaitVisible(`#screen-es`), chromedp.Poll[chromedp.Void](`document.documentElement.lang==='es' && document.querySelector('meta[name="description"]').content==='es' && document.querySelector('link[hreflang="en"]').getAttribute('href')==='/en' && document.querySelector('[data-skip-link]').textContent==='Saltar contenido' && window.stamp==='kept' && !window.pageHeadPoison`),
 				chromedp.Click(`#next`), chromedp.WaitVisible(`#screen-en`), chromedp.Poll[chromedp.Void](`document.documentElement.lang==='en' && document.querySelector('meta[name="description"]').content==='en' && document.querySelector('link[hreflang="es"]') && document.querySelector('meta[name="global"]').content==='keep'`),

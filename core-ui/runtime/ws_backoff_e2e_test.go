@@ -14,7 +14,7 @@ import (
 // to reset the backoff on every open: the client redialed every second
 // forever. The delay must grow while no socket stays up.
 func TestWSQuickCloseBacksOff(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var dials []time.Time
 	mux := http.NewServeMux()
@@ -37,7 +37,7 @@ func TestWSQuickCloseBacksOff(t *testing.T) {
     });
   `
 	base := wsTestPage(t, mux, script)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),

@@ -13,6 +13,7 @@ import (
 )
 
 func TestTransitionFailureRestoresURL(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, navigator := range []string{"plain", "envelope", "envelope after primary"} {
 		t.Run(navigator, func(t *testing.T) { transitionFailureRestoresURL(t, navigator) })
 	}
@@ -22,7 +23,7 @@ func TestTransitionFailureRestoresURL(t *testing.T) {
 // a view transition and checks the URL and content are restored.
 func transitionFailureRestoresURL(t *testing.T, navigator string) {
 	server := transitionFailureServer(t, navigator)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL))
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules?.transition`) {
 		t.Fatal("transition module did not load")

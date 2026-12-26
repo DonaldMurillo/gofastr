@@ -16,7 +16,7 @@ import (
 // mountWidget appeared, which never happens: a 4 ms timer spun for the
 // life of the page. Both compositions carry the same boot path.
 func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name    string
 		compose func() (string, error)
@@ -58,7 +58,7 @@ func TestWidgetsLoadFailureStopsBoot(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDof(t, ctx, "chromedp",
 				chromedp.Navigate(srv.URL+"/"),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),

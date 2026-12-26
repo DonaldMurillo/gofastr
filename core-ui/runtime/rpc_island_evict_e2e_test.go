@@ -116,14 +116,14 @@ func leaveAndReturn(shown *int, sameDoc *bool) chromedp.Action[chromedp.Void] {
 // Back fetches it (a second render), in the same document. A GET RPC is
 // a read: /a stays cached and Back replays it with no request.
 func TestBackAfterIslandMutationShowsServerState(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		method  string
 		renders int // of /a, by the end
 	}{{"POST", 2}, {"GET", 1}} {
 		t.Run(tc.method, func(t *testing.T) {
 			s := startIslandSrv(t, tc.method)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var shown int
 			var sameDoc bool
 			if err := chromedp.Do(ctx,
@@ -157,9 +157,9 @@ func TestBackAfterIslandMutationShowsServerState(t *testing.T) {
 // and optimistic adapters' request) is a write too. Its page paints the
 // new state itself, so the cached copy is stale the same way.
 func TestBackAfterActionShowsServerState(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := startIslandSrv(t, "POST")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var shown int
 	var sameDoc bool
 	if err := chromedp.Do(ctx,
