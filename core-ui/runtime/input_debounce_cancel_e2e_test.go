@@ -62,10 +62,10 @@ func typeAndWaitForTimer() chromedp.Action[chromedp.Void] {
 // The pending input timer was left armed, so it fired after the submit
 // and POSTed the same form a second time.
 func TestSubmitCancelsPendingInputRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -84,10 +84,10 @@ func TestSubmitCancelsPendingInputRPC(t *testing.T) {
 // nothing: the timer fired against the detached form and wrote its
 // stale value after the reader had moved on.
 func TestDetachedFormSkipsPendingInputRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),

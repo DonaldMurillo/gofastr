@@ -126,6 +126,21 @@ func TestParseAxeWorkers(t *testing.T) {
 	}
 }
 
+// TestAxeTimeoutForDocs pins which pages get the longer scan budget: the docs,
+// whose length nobody bounds, and nothing else, so a hung demo still fails fast.
+func TestAxeTimeoutForDocs(t *testing.T) {
+	for path, want := range map[string]time.Duration{
+		docPagePath("runtime-contract"):     axeDocsTimeout,
+		docPagePath("harness-architecture"): axeDocsTimeout,
+		"/":                                 axePageTimeout,
+		"/components/datatable":             axePageTimeout,
+	} {
+		if got := axeTimeoutFor(path); got != want {
+			t.Errorf("axeTimeoutFor(%q) = %s, want %s", path, got, want)
+		}
+	}
+}
+
 // TestScanAxeItemBoundsStalledAttach proves that a Chrome that creates a window
 // but stops answering Target.attachToTarget (and Target.closeTarget) fails
 // within axePageTimeout + axeCleanupTimeout instead of hanging scanAxeItems.

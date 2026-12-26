@@ -17,7 +17,7 @@ import (
 // get() must report what set() chose, or a toggle that cycles from get()
 // is stuck on its first value.
 func TestColorSchemeToggleWorksWithStorageBlocked(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +28,7 @@ Object.defineProperty(window, 'localStorage', { configurable: true, get() { thro
 </script><script>`+js+`</script></head><body>Theme</body></html>`)
 	}))
 	defer srv.Close()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var scheme, got, theme, themeGot string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),

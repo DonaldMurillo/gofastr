@@ -14,9 +14,9 @@ import (
 )
 
 func TestWidgetOpenMarksCurrentLink(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := activelinkSweepServer(t, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	// The mounted root stands in for lazily fetched drawer chrome: the
 	// server rendered it with no current path, so nothing is marked.

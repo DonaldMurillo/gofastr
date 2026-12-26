@@ -152,7 +152,7 @@ decisions:
   - id: gated-filters-listings-too
     date: 2026-12-26
     status: accepted
-    decision: WithToolGate remains the idiomatic registration option for gating tools, while Tool.listingGate now also composes mcp.Gated handler gates so Gated tools are hidden from tools/list, ListToolsFor and list_changed notifications too.
+    decision: WithToolGate remains the idiomatic registration option for gating tools, while Tool.listingGate now also composes mcp.Gated handler gates so Gated tools are hidden from tools/list, ListToolsFor and list_changed notifications too; an app that wants a restricted tool listed leaves it ungated and checks inside its handler.
     rejected:
       - option: Leave Gated as a call-only wrapper and rely on callers to remember WithToolGate.
         why: Any tool wrapped with mcp.Gated remained visible in tools/list, ListToolsFor and list_changed notifications, leaking its name, description and inputSchema to refused callers.

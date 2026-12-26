@@ -70,6 +70,7 @@ All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth r
 | Plugin | Routes | Purpose |
 |---|---|---|
 | `CorePlugin` | `POST /auth/{login,register,logout,password}`, `GET /auth/me` | Base password login/register/logout, `/me`, and self-service password change. Always register first. Requires `WithTwoFactorURL` when `TwoFAPlugin` is present. `/auth/me` and `/auth/logout` refuse API tokens and embed grants (`401`) and act only on the context principal's sessions when one is set. Logout sends `Clear-Site-Data: "cache", "storage"` (customize via `WithLogoutClearSiteData`). |
+| [`agentpermissions.Plugin`](agent-permissions.md) | `GET/POST /auth/agents/policy`, `GET/POST /auth/agents/{id}/permissions`, activity feeds | Company limits, owner consent and an audit trail for user-controlled agents. |
 | `MagicLinkPlugin` | `POST /auth/magic-link/send`, `GET/POST /auth/magic-link/verify` | Passwordless email links with a confirmation screen (`POST` redeems, `GET` never does). Auto-creates verified users or claims unverified ones. Requires `EmailSender` (unless `DevMode`) and `TwoFactorURL` next to 2FA. |
 | `EmailCodePlugin` | `POST /auth/email-code/{send,verify}` | 8-digit emailed sign-in code bound to an `HttpOnly` challenge cookie in the requesting browser. |
 | `OAuth2Plugin` | `GET /auth/oauth/{provider}`, `GET/POST /auth/oauth/{provider}/callback`, `GET /auth/oauth/{provider}/link` | Google, GitHub, Apple, and generic `OIDCProvider`. Requires `OAuthLinker` in prod and `TwoFactorURL` next to 2FA. |
