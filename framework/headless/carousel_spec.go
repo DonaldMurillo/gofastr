@@ -2,8 +2,8 @@ package headless
 
 import "github.com/DonaldMurillo/gofastr/core/render"
 
-func init() {
-	Register(Spec{
+func registerSpec_carousel_spec_1() {
+	registerBuiltin(Spec{
 		Name: "Carousel", Anatomy: []Part{PartRoot, PartCarouselStage, PartCarouselTrack, PartCarouselSlide, PartCarouselDot, PartCarouselPrev, PartCarouselNext, PartCarouselPause, PartVisuallyHidden, PartMarker},
 		Hooks: []string{"data-hui-carousel", "data-hui-carousel-rotate-ms", "data-hui-carousel-loop", "data-hui-carousel-track", "data-hui-carousel-status", "data-hui-carousel-status-fmt", "data-hui-carousel-live", "data-hui-carousel-goto", "data-hui-carousel-prev", "data-hui-carousel-next", "data-hui-carousel-pause"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

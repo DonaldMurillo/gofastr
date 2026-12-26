@@ -97,6 +97,7 @@ func hoverEl(tab *e2eTab, id string) {
 }
 
 func TestHoverPrefetchServesClick(t *testing.T) {
+	t.Parallel()
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -117,6 +118,7 @@ func TestHoverPrefetchServesClick(t *testing.T) {
 }
 
 func TestPrefetchedRedirectNotCached(t *testing.T) {
+	t.Parallel()
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -134,6 +136,7 @@ func TestPrefetchedRedirectNotCached(t *testing.T) {
 }
 
 func TestInterceptedRouteNeverPrefetched(t *testing.T) {
+	t.Parallel()
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -146,6 +149,7 @@ func TestInterceptedRouteNeverPrefetched(t *testing.T) {
 }
 
 func TestPrefetchTTLExpiryRefetches(t *testing.T) {
+	t.Parallel()
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -161,6 +165,7 @@ func TestPrefetchTTLExpiryRefetches(t *testing.T) {
 }
 
 func TestInvalidateEvictsPrefetched(t *testing.T) {
+	t.Parallel()
 	base, requests := newPreloadURL(t)
 	tab := openTab(t, base+"/hub", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#hub-screen")
@@ -222,6 +227,7 @@ func (p *prefetchPriorities) seen(path string) chromedp.Action[chromedp.Void] {
 }
 
 func TestPrefetchPriorityFollowsIntent(t *testing.T) {
+	t.Parallel()
 	base, _ := newPreloadURL(t)
 	tab := openTab(t, "", chromedptest.Timeout(90*time.Second))
 	prio := listenPrefetchPriorities(tab.ctx)
@@ -245,6 +251,7 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 }
 
 func TestPollFetchIsLowPriority(t *testing.T) {
+	t.Parallel()
 	base := newRuntimeSite(t,
 		pageRoute("/", `<div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>`),
 		htmlRoute("/fresh", `<span>fresh</span>`),
@@ -310,6 +317,7 @@ func (s *stateRequests) await(want int, every time.Duration, fail func(int, erro
 }
 
 func TestWidgetPollFetchIsLowPriority(t *testing.T) {
+	t.Parallel()
 	const widgetHTML = `<div class="cui-widget cui-pos-bottom-right" data-cui-widget="poller" role="status"><span data-cui-signal="count">0</span></div>`
 	base := newRuntimeSite(t,
 		pageRoute("/", widgetHTML),
@@ -341,6 +349,7 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 }
 
 func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
+	t.Parallel()
 	mod, ok := Module("widgetfocus")
 	if !ok {
 		t.Fatal("widgetfocus module not embedded")
@@ -374,6 +383,7 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 }
 
 func TestPrefetchDecodesEncodedSwapKey(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, side string
 		outlet     bool
@@ -437,6 +447,7 @@ func prefetchEncodedSwapKeyCase(t *testing.T, side string, outlet bool) {
 }
 
 func TestInflightPrefetchInvalidated(t *testing.T) {
+	t.Parallel()
 	var version atomic.Int64
 	version.Store(1)
 	arrived, release := make(chan struct{}, 1), make(chan struct{})
@@ -487,6 +498,7 @@ func TestInflightPrefetchInvalidated(t *testing.T) {
 }
 
 func TestHoverPrefetchKeepsQuery(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var detail []string
 	const routesJSON = `[{"path":"/hub","layouts":["l:site"]},{"path":"/detail","layouts":["l:site"],"preload":"hover"}]`
@@ -521,6 +533,7 @@ func TestHoverPrefetchKeepsQuery(t *testing.T) {
 }
 
 func TestPrefetchDroppedAtSessionEnd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, expiresIn string
 		bodyDelay, wait time.Duration
@@ -585,6 +598,7 @@ func clickAfterPrefetch(t *testing.T, expiresIn string, bodyDelay, wait time.Dur
 }
 
 func TestVisiblePreloadDropsDetachedLinks(t *testing.T) {
+	t.Parallel()
 	base, _ := newPreloadURL(t)
 	tab := openTab(t, "")
 	tab.do(

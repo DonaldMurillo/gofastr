@@ -22,6 +22,7 @@ const siteCSSFloor = 1 << 10
 // TestCSSWeightSite weighs the CSS of every page the axe gate scans
 // against siteCSSCap.
 func TestCSSWeightSite(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots the site")
 	}

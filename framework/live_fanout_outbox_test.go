@@ -1242,9 +1242,28 @@ func assertFormRefusal(t *testing.T, name string, rec *httptest.ResponseRecorder
 	checkEq(t, rec.Header().Get("Cache-Control"), "no-store")
 }
 
-type stalledRelayConnector struct{ entered, release chan struct{} }
+type stalledRelayConnector struct {
+	probed           atomic.Bool
+	entered, release chan struct{}
+}
+
+type sqliteProbeConn struct{}
+
+func (sqliteProbeConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not implemented") }
+func (sqliteProbeConn) Close() error                        { return nil }
+func (sqliteProbeConn) Begin() (driver.Tx, error)           { return nil, errors.New("not implemented") }
+func (sqliteProbeConn) IsValid() bool                       { return false }
+func (sqliteProbeConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "version()") {
+		return nil, errors.New("no such function: version")
+	}
+	return nil, errors.New("connection unavailable")
+}
 
 func (c *stalledRelayConnector) Connect(context.Context) (driver.Conn, error) {
+	if c.probed.CompareAndSwap(false, true) {
+		return sqliteProbeConn{}, nil
+	}
 	if c.entered != nil {
 		select {
 		case c.entered <- struct{}{}:

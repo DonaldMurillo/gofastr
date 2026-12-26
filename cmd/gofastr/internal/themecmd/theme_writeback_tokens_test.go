@@ -12,6 +12,7 @@ import (
 // Every token of every set reaches the file under its own field and type,
 // with no Name, except an unset stroke, leading, tracking or opacity.
 func TestWritebackEmitsEveryToken(t *testing.T) {
+	t.Parallel()
 	th := uitheme.Default()
 	style.AutoFillNames(&th)
 	th.Strokes.Focus = style.Stroke{}

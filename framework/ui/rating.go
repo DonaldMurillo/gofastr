@@ -171,20 +171,4 @@ func ratingIcon(shape RatingShape) string {
 	return `<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">` + ratingIconBody(shape) + `</svg>`
 }
 
-var ratingStyle = registerStaticStyle("ui-rating", `[data-cui-comp="ui-rating"] { --_rating-glyph: var(--ui-rating-glyph, 24px); --_rating-cell: var(--ui-rating-cell, var(--spacing-touch-target, 44px)); display: inline-flex; gap: var(--spacing-xs, 2px); margin: 0; padding: 0; border: 0; }
-[data-cui-comp="ui-rating"] .fui-rating__input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; clip-path: inset(50%); overflow: clip; white-space: nowrap; }
-[data-cui-comp="ui-rating"] .fui-rating__choice { display: inline-flex; align-items: center; justify-content: center; min-block-size: var(--spacing-touch-target, 44px); min-inline-size: var(--_rating-cell); color: var(--color-border, #E4E4E7); cursor: pointer; transition: color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), transform var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
-[data-cui-comp="ui-rating"] .fui-rating__star svg { width: var(--_rating-glyph); height: var(--_rating-glyph); }
-[data-cui-comp="ui-rating"].fui-rating--small { --ui-rating-glyph: 16px; }
-[data-cui-comp="ui-rating"].fui-rating--large { --ui-rating-glyph: 32px; }
-[data-cui-comp="ui-rating"].fui-rating--gap-tight { --_rating-cell: max(24px, calc(var(--_rating-glyph) + 8px)); gap: 0; }
-[data-cui-comp="ui-rating"].fui-rating--gap-loose { gap: var(--spacing-md, 8px); }
-[data-cui-comp="ui-rating"].fui-rating--gap-wide { gap: calc(var(--spacing-sm, 4px) * 5); }
-[data-cui-comp="ui-rating"] .fui-rating__choice:hover { transform: scale(1.08); }
-[data-cui-comp="ui-rating"] .fui-rating__input:focus-visible + .fui-rating__choice { outline: var(--stroke-focus, 2px) solid var(--color-text-subtle); outline-offset: var(--stroke-focus-offset, 2px); border-radius: var(--radii-sm, 6px); }
-[data-cui-comp="ui-rating"] .fui-rating__input:checked + .fui-rating__choice, [data-cui-comp="ui-rating"] .fui-rating__choice:has(~ .fui-rating__input:checked), [data-cui-comp="ui-rating"]:not(.is-disabled) .fui-rating__choice:hover, [data-cui-comp="ui-rating"]:not(.is-disabled) .fui-rating__choice:has(~ .fui-rating__choice:hover) { color: var(--ui-rating-color, var(--_rating-shape-color, #D97706)); }
-.fui-rating--heart { --_rating-shape-color: var(--color-danger, #B91C1C); }
-.fui-rating--fire { --_rating-shape-color: var(--color-danger, #B91C1C); }
-.fui-rating--thumb { --_rating-shape-color: var(--color-primary, #18181B); }
-.fui-rating--diamond { --_rating-shape-color: var(--color-info, #1D4ED8); }
-[data-cui-comp="ui-rating"].is-disabled .fui-rating__choice { cursor: not-allowed; opacity: var(--opacity-muted, 0.6); }`)
+var ratingStyle = registerStaticCSS("ui-rating", "rating.css")

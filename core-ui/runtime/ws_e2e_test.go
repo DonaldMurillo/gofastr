@@ -111,6 +111,7 @@ const wsConsoleTap = `
 
 // The Field Assist ordering regression (#375), through the shipped reducer in a real browser: a snapshot captured.
 func TestWSReducerRejectsStaleSnapshot(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	script := wsConsoleTap + `
@@ -183,6 +184,7 @@ type wsProbe struct {
 
 // The #377 minimal failure, replayed and fixed: generation 1 carries a ready pulse and an in-flight negotiation when.
 func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
+	t.Parallel()
 	var conns atomic.Int32
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
@@ -327,6 +329,7 @@ func wsPulseThenResync(conns *atomic.Int32, hold <-chan struct{}) http.HandlerFu
 
 // Close reasons never reach the log or any observable surface: the server closes with a close frame whose REASON.
 func TestWSCloseReasonNeverLogged(t *testing.T) {
+	t.Parallel()
 	const secret = "hunter2-close-secret"
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -400,6 +403,7 @@ func TestWSCloseReasonNeverLogged(t *testing.T) {
 
 // A channel whose source has never mutated sends its snapshot at sequence 0, and that snapshot must hydrate: the.
 func TestWSReducerAppliesSequenceZeroSnapshot(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	script := wsConsoleTap + `
@@ -424,6 +428,7 @@ func TestWSReducerAppliesSequenceZeroSnapshot(t *testing.T) {
 
 // A new connection's snapshot always hydrates a reducer kept across the reconnect: generation 2's snapshot at 3.
 func TestWSReducerNewGenerationHydrates(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	script := wsConsoleTap + `
@@ -454,6 +459,7 @@ func TestWSReducerNewGenerationHydrates(t *testing.T) {
 
 // hydrated and resyncComplete are bound to the generation the caller names and to the phase order open → hydrated.
 func TestWSLifecycleBoundToGeneration(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -498,6 +504,7 @@ func TestWSLifecycleBoundToGeneration(t *testing.T) {
 
 // A server that accepts the handshake and closes with a code in the 4400-4599 band refused the connection (the rtc.
 func TestWSRefusedStopsReconnect(t *testing.T) {
+	t.Parallel()
 	var dials atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -531,6 +538,7 @@ func TestWSRefusedStopsReconnect(t *testing.T) {
 
 // The refused band is split by meaning: 44xx (4000 + a 4xx status) is a final refusal, 45xx (4000 + a 5xx) is the.
 func TestWS5xxRefusalRetries(t *testing.T) {
+	t.Parallel()
 	var dials atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -566,6 +574,7 @@ func TestWS5xxRefusalRetries(t *testing.T) {
 
 // A 45xx close is "not now" even when the closing handshake completes.
 func TestWS5xxCleanCloseReadsError(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -607,6 +616,7 @@ func TestWS5xxCleanCloseReadsError(t *testing.T) {
 
 // A server that accepts the handshake and closes with 4503 at once used to reset the backoff on every open: the.
 func TestWSQuickCloseBacksOff(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var dials []time.Time
 	mux := http.NewServeMux()

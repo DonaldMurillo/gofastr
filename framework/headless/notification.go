@@ -300,8 +300,8 @@ func bellBadgeEl(b Box, w *Strings, p NotificationBellProps, callerIcon bool) re
 	return b.El("span", PartMarker, countAttrs, b.El("span", PartText, nil, render.Text(w.Number(p.UnreadCount))))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_notification_1() {
+	registerBuiltin(Spec{
 		Name: "Toast", Anatomy: []Part{PartRoot, PartToastToneWord, PartIcon, PartTitle, PartBody, PartDismiss},
 		Hooks:     []string{"data-hui-toast", "data-hui-toast-dismiss", "data-hui-toast-ttl-ms"},
 		WithParts: func(s Classes, parts Parts) render.HTML { return Toast(ToastProps{Title: "Saved", Parts: parts}, s) },
@@ -315,7 +315,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "ToastTemplate", Anatomy: []Part{PartToastItem, PartRoot, PartToastToneWord, PartIcon, PartTitle, PartBody, PartToastAction, PartDismiss},
 		Hooks:     []string{"data-hui-toast-template", "data-hui-toast-item", "data-hui-toast", "data-hui-toast-tone", "data-hui-toast-icon", "data-hui-toast-title", "data-hui-toast-body", "data-hui-toast-action", "data-hui-toast-dismiss", "data-hui-toast-glyph-info", "data-hui-toast-glyph-success", "data-hui-toast-glyph-warning", "data-hui-toast-glyph-danger", "data-hui-toast-variant-info", "data-hui-toast-variant-success", "data-hui-toast-variant-warning", "data-hui-toast-variant-danger", "data-hui-toast-dismiss-label", "data-hui-toast-variants", "data-hui-toast-tone-info", "data-hui-toast-tone-success", "data-hui-toast-tone-warning", "data-hui-toast-tone-danger"},
 		WithParts: func(s Classes, parts Parts) render.HTML { return ToastTemplate(ToastTemplateProps{Parts: parts}, s) },
@@ -331,7 +331,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "ToastStack", Anatomy: []Part{PartRoot},
 		Hooks: []string{"data-hui-toast-stack", "data-hui-toast-max", "data-hui-toast-dismiss-label", "data-hui-toast-tone-info", "data-hui-toast-tone-success", "data-hui-toast-tone-warning", "data-hui-toast-tone-danger"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -347,7 +347,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "NotificationBell", Anatomy: []Part{PartRoot, PartIcon, PartMarker, PartText},
 		Hooks: []string{"data-hui-notification-bell", "data-hui-notification-count", "data-hui-notification-count-fmt", "data-hui-notification-label"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

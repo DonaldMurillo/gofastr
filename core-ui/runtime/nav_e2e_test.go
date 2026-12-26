@@ -19,6 +19,7 @@ import (
 
 // The kernel hands a loaded module's scanner each inserted node, so a swap or append whose root IS the marked.
 func TestModulesWireInsertedRoot(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>arrival</title></head><body>
 <textarea data-cui-autogrow></textarea>
 <div data-cui-dropdown-wrap><button data-cui-dropdown aria-expanded="false">a</button><div data-cui-dropdown-panel hidden>p</div></div>
@@ -103,6 +104,7 @@ func beforeNavigateServer(t *testing.T, spaFetches *atomic.Int32) *httptest.Serv
 
 // TestBeforeNavigateCancelStopsRouter: a listener that cancels gofastr:beforenavigate claims the click.
 func TestBeforeNavigateCancelStopsRouter(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -123,6 +125,7 @@ func TestBeforeNavigateCancelStopsRouter(t *testing.T) {
 
 // TestBeforeNavigateDetailProceeds: without cancellation the event fires on the anchor with href/path/hash/anchor in.
 func TestBeforeNavigateDetailProceeds(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -166,6 +169,7 @@ func TestBeforeNavigateDetailProceeds(t *testing.T) {
 
 // TestBeforeNavigateSkipsSamePathFragment: a link whose only diff from the current URL is the #fragment is NOT.
 func TestBeforeNavigateSkipsSamePathFragment(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -188,6 +192,7 @@ func TestBeforeNavigateSkipsSamePathFragment(t *testing.T) {
 
 // TestUppercaseSelfTargetIsSoftNavigated: HTML matches the underscore target keywords ASCII-case-insensitively, so.
 func TestUppercaseSelfTargetIsSoftNavigated(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -207,6 +212,7 @@ func TestUppercaseSelfTargetIsSoftNavigated(t *testing.T) {
 
 // The other half, and the reason the guard is not simply deleted: a real non-_self target must still fall through to the browser.
 func TestBlankTargetStillEscapesTheRouter(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -227,6 +233,7 @@ func TestBlankTargetStillEscapesTheRouter(t *testing.T) {
 
 // An SVG <a href> matches a[href] and closest() reaches it from a child, but SVGAElement.target is an.
 func TestSVGAnchorDoesNotBreakTheClickPath(t *testing.T) {
+	t.Parallel()
 	var fetches atomic.Int32
 	srv := beforeNavigateServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -291,6 +298,7 @@ const insertLazy = `(() => { const d = document.createElement('div'); d.setAttri
 
 // A component whose sheet loads after first paint (an island swap, a poll, a navigation) must keep the server head's.
 func TestLazyComponentSheetLandsBeforeAppCSS(t *testing.T) {
+	t.Parallel()
 	srv, _ := compCSSServer(t, 0)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var color string
@@ -302,6 +310,7 @@ func TestLazyComponentSheetLandsBeforeAppCSS(t *testing.T) {
 
 // A sheet fetch that fails (a 503 mid-deploy) must not pin the component unstyled for the rest of the visit: the.
 func TestFailedComponentSheetIsRetried(t *testing.T) {
+	t.Parallel()
 	srv, hits := compCSSServer(t, 1)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`), chromedp.Evaluate[chromedp.Void](insertLazy))
@@ -329,6 +338,7 @@ func TestFailedComponentSheetIsRetried(t *testing.T) {
 
 // The head's bundle link names the sheets it covers, and boot seeds those names as loaded so the scanner does not fetch them twice.
 func TestFailedBundleLeavesItsNamesToTheScanner(t *testing.T) {
+	t.Parallel()
 	srv, hits := compCSSServer(t, 0,
 		`<link rel="stylesheet" href="/bundle-down.css" data-cui-bundle="lazy">`,
 		`<div data-cui-comp="lazy"><span class="x">x</span></div>`)
@@ -343,6 +353,7 @@ func TestFailedBundleLeavesItsNamesToTheScanner(t *testing.T) {
 
 // Markup written by a path that does not scan for sheets itself (a compiled action's updateHTML or fetchPage, a.
 func TestInsertedMarkupLoadsItsSheets(t *testing.T) {
+	t.Parallel()
 	srv, _ := compCSSServer(t, 0)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	chromedptest.MustDof(t, ctx, "markup from updateHTML never loaded its component sheet", chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`), chromedp.Evaluate[chromedp.Void](`window.__gofastr.updateHTML('#host', '<div data-cui-comp="lazy"><span class="x">x</span></div>'); 0`), chromedp.Poll[chromedp.Void](`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, chromedp.WithPollingTimeout(5*time.Second)))
@@ -502,6 +513,7 @@ func newDocShellSite(t *testing.T) *docShellSite {
 
 // A per-language keyed shell (WithKey) makes a language switch a cross-chain navigation: the shell element is.
 func TestKeyedShellSwapSyncsDocLangAndSkip(t *testing.T) {
+	t.Parallel()
 	site := newDocShellSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -542,6 +554,7 @@ func TestKeyedShellSwapSyncsDocLangAndSkip(t *testing.T) {
 
 // Same outer key on both sides keeps the shell node (the existing swap behavior) while the swapped payload's markers.
 func TestSharedShellKeepsNodeSyncsDocLang(t *testing.T) {
+	t.Parallel()
 	site := newDocShellSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -576,6 +589,7 @@ func TestSharedShellKeepsNodeSyncsDocLang(t *testing.T) {
 
 // TestLayoutlessLangSwitchFetchesFullPage: two layout-less pages have no layer to carry the doc markers, so the.
 func TestLayoutlessLangSwitchFetchesFullPage(t *testing.T) {
+	t.Parallel()
 	site := newDocShellSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -644,6 +658,7 @@ func evalOnDocState(t *testing.T, expr string) string {
 
 // TestDocScrollLockRefcount proves the scroll lock is owner-refcounted: two lockers → unlock one keeps the.
 func TestDocScrollLockRefcount(t *testing.T) {
+	t.Parallel()
 	got := evalOnDocState(t, `(() => {
 			const D = window.__gofastr.doc;
 			const ov = () => document.documentElement.style.overflow;
@@ -668,6 +683,7 @@ func TestDocScrollLockRefcount(t *testing.T) {
 
 // TestDocSingletonSemantics proves singleton(id, factory): - creates once, appends to <body>, returns the same node.
 func TestDocSingletonSemantics(t *testing.T) {
+	t.Parallel()
 	got := evalOnDocState(t, `(() => {
 			const D = window.__gofastr.doc;
 			const out = [];
@@ -706,6 +722,7 @@ func TestDocSingletonSemantics(t *testing.T) {
 
 // TestDocManifestGuardWarns proves the dev-guard: writes outside the frozen MANIFEST still land (warn, don't break.
 func TestDocManifestGuardWarns(t *testing.T) {
+	t.Parallel()
 	got := evalOnDocState(t, `(() => {
 			const D = window.__gofastr.doc;
 			const warns = [];
@@ -911,6 +928,7 @@ func localePrefixSrvWith(t *testing.T, outlet string) (*httptest.Server, func(st
 }
 
 func TestPrefixedLinkNavigatesSoftly(t *testing.T) {
+	t.Parallel()
 	srv, seen := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark bool
@@ -925,6 +943,7 @@ func TestPrefixedLinkNavigatesSoftly(t *testing.T) {
 }
 
 func TestLocaleSwitchLoadsDocument(t *testing.T) {
+	t.Parallel()
 	srv, seen := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/es/a"), waitText("#v", "/es/a 1"), chromedp.Evaluate[chromedp.Void](`window.__mark = 1`), chromedp.Click(chromedp.ID("to-en")))
@@ -958,6 +977,7 @@ var localeNavigators = map[string]string{
 
 // A server redirect from /es/redir to the English /b crosses into another locale, so it loads a document like a link there would.
 func TestRedirectToLocaleLoadsDocument(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		link, text string
 		soft       bool
@@ -983,6 +1003,7 @@ func TestRedirectToLocaleLoadsDocument(t *testing.T) {
 // X-Gofastr-Document names a page to load; anything but an http(s) URL
 // fails the navigation instead of running.
 func TestDocumentHeaderRefusesScript(t *testing.T) {
+	t.Parallel()
 	for name, outlet := range localeNavigators {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := localePrefixSrvWith(t, outlet)
@@ -1026,6 +1047,7 @@ func redirectLands(t *testing.T, outlet, link, text string, soft bool) {
 }
 
 func TestSwitcherFollowsSoftNav(t *testing.T) {
+	t.Parallel()
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	const read = `['alt-en','alt-es','plain-es','alt-de'].map((id) => document.getElementById(id).getAttribute('href')).join(' ')`
@@ -1043,6 +1065,7 @@ func TestSwitcherFollowsSoftNav(t *testing.T) {
 // Each navigator keeps its own screen cache, keyed with the prefix; the
 // server names screens without one.
 func TestInvalidateMatchesPrefixedKey(t *testing.T) {
+	t.Parallel()
 	for name, outlet := range localeNavigators {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := localePrefixSrvWith(t, outlet)
@@ -1055,6 +1078,7 @@ func TestInvalidateMatchesPrefixedKey(t *testing.T) {
 // A home link under a prefix is /es, which is no section: it must not
 // light up on every Spanish page the way "/" never does.
 func TestPrefixedHomeIsNoSection(t *testing.T) {
+	t.Parallel()
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/es/a"), waitText("#v", "/es/a 1"), chromedp.Click(chromedp.ID("to-b")), waitText("#v", "/es/b 1"))
@@ -1080,6 +1104,7 @@ func TestPrefixedHomeIsNoSection(t *testing.T) {
 }
 
 func TestEndpointFetchesCarryPrefix(t *testing.T) {
+	t.Parallel()
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var es, en []string
@@ -1173,6 +1198,7 @@ func okPage(html string) func(int) (int, string) {
 
 // A prefetched layout-less page is not swapped into a layout shell: the click leaves the shell the way an.
 func TestPrefetchedBarePageLeavesShell(t *testing.T) {
+	t.Parallel()
 	for name, marker := range map[string]string{"plain": "", "envelope": `<div data-cui-outlet="side"></div>`} {
 		t.Run(name, func(t *testing.T) {
 			routes := `[{"path":"/hub","layouts":["l:site"]},{"path":"/bare","preload":"eager"}]`
@@ -1210,6 +1236,7 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 // An error page a cross-chain navigation fetched is not cached: going
 // back to it fetches it again.
 func TestCrossChainErrorPageNotCached(t *testing.T) {
+	t.Parallel()
 	routes := `[{"path":"/hub","layouts":["l:site"]},{"path":"/oops"},{"path":"/other"}]`
 	s := newNavGapSite(t, routes, map[string]navGapPage{
 		"/hub": {shell: true, inner: okPage(`<h1 id="hub">Hub</h1><a id="to-oops" href="/oops">Oops</a>`)},
@@ -1232,6 +1259,7 @@ func TestCrossChainErrorPageNotCached(t *testing.T) {
 // X-Gofastr-Session on a navigation answer is an identity change: the
 // plain navigator drops its cache, as the envelope navigator does.
 func TestNavSessionChangeClearsCache(t *testing.T) {
+	t.Parallel()
 	routes := `[{"path":"/"},{"path":"/a"},{"path":"/b"}]`
 	s := newNavGapSite(t, routes, map[string]navGapPage{
 		"/":  {inner: okPage(`<p id="m">HOME</p><a id="to-a" href="/a">A</a>`)},
@@ -1259,6 +1287,7 @@ func clickEdgeVariants(t *testing.T, run func(t *testing.T, r *dcRig)) {
 
 // TestRepeatClickOnInFlightLinkStaysSoft: the first click pushes /b and moves currentPath there; a second click on.
 func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		r.hold("/b")
@@ -1281,6 +1310,7 @@ func TestRepeatClickOnInFlightLinkStaysSoft(t *testing.T) {
 // TestLinkToCurrentPageStaysSoft: a link naming the page already shown
 // (no fragment) was handed to the browser, which reloaded the document.
 func TestLinkToCurrentPageStaysSoft(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var stamp, path string
@@ -1293,6 +1323,7 @@ func TestLinkToCurrentPageStaysSoft(t *testing.T) {
 
 // TestPreventedLinkClickDoesNotNavigate: a page listener on the anchor itself runs before the router's document.
 func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var path, main string
@@ -1308,6 +1339,7 @@ func TestPreventedLinkClickDoesNotNavigate(t *testing.T) {
 
 // TestSignalLinkStillNavigates: the runtime's own signal delegate prevents the click it serves (signals is composed.
 func TestSignalLinkStillNavigates(t *testing.T) {
+	t.Parallel()
 	clickEdgeVariants(t, func(t *testing.T, r *dcRig) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var sig string
@@ -1320,6 +1352,7 @@ func TestSignalLinkStillNavigates(t *testing.T) {
 
 // TestBackAfterHashJumpRestoresScroll: manual scrollRestoration means the browser no longer restores the position a.
 func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -1353,6 +1386,7 @@ func TestBackAfterHashJumpRestoresScroll(t *testing.T) {
 
 // TestNavSeedPrototypeNamedKey: a seed key that names an Object.prototype member (valueOf) is an ordinary signal.
 func TestNavSeedPrototypeNamedKey(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -1491,6 +1525,7 @@ func probeWidth(t *testing.T, ctx context.Context, actions ...chromedp.Action[ch
 
 // TestNavWaitsForIncomingSheet: a client navigation must not paint the new page before the component sheets it renders have loaded.
 func TestNavWaitsForIncomingSheet(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		site navCSSSite
@@ -1523,6 +1558,7 @@ const unloadProbeSheet = `(() => { const G = window.__gofastr;
 
 // TestCachedNavWaitsForSheet: the screen-cache replay waits like a fetch does.
 func TestCachedNavWaitsForSheet(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		site navCSSSite
@@ -1552,6 +1588,7 @@ func TestCachedNavWaitsForSheet(t *testing.T) {
 
 // TestPrefetchedNavWaitsForSheet: a hover-prefetched page starts its sheets when the prefetch lands, and the click.
 func TestPrefetchedNavWaitsForSheet(t *testing.T) {
+	t.Parallel()
 	for _, outlet := range []bool{false, true} {
 		t.Run(fmt.Sprintf("outlet=%v", outlet), func(t *testing.T) {
 			srv, fetches := navCSSSite{aChain: true, bChain: true, partial: true, preload: true, outlet: outlet, envelope: outlet}.serve(t)
@@ -1583,6 +1620,7 @@ func TestPrefetchedNavWaitsForSheet(t *testing.T) {
 
 // TestNavIgnoresUnrelatedSheet: a navigation waits for the sheets its own markup renders and no others.
 func TestNavIgnoresUnrelatedSheet(t *testing.T) {
+	t.Parallel()
 	srv, _ := navCSSSite{aChain: true, bChain: true, partial: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var ms float64
@@ -1594,6 +1632,7 @@ func TestNavIgnoresUnrelatedSheet(t *testing.T) {
 
 // TestEnvelopeNavOnOlderKernel: a tab opened before a deploy keeps its kernel and demand-loads the new envelope module.
 func TestEnvelopeNavOnOlderKernel(t *testing.T) {
+	t.Parallel()
 	srv, _ := navCSSSite{aChain: true, bChain: true, outlet: true, partial: true, envelope: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`)))
@@ -1602,6 +1641,7 @@ func TestEnvelopeNavOnOlderKernel(t *testing.T) {
 
 // TestForcedNavigateNotDedupedByCacheReplay: a click on /b replays the cached copy and waits on its component.
 func TestForcedNavigateNotDedupedByCacheReplay(t *testing.T) {
+	t.Parallel()
 	for _, outlet := range []bool{false, true} {
 		name := "plain"
 		if outlet {
@@ -1689,6 +1729,7 @@ func lateEnvelopeContent(id string) string {
 
 // The envelope module keyed its boot capture on the served URL, read off the performance navigation entry, assuming.
 func TestLateEnvelopeKeepsTheBootPage(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -1781,6 +1822,7 @@ func navPrefixServer(t *testing.T) *httptest.Server {
 
 // A canonical href with no trailing slash must light up on descendant routes.
 func TestMatchPrefixCanonicalHrefOnDescendant(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -1804,6 +1846,7 @@ func TestMatchPrefixCanonicalHrefOnDescendant(t *testing.T) {
 // The href's own page counts as a match, with or without the trailing
 // slash on the href. Before, "/blog/" went dark on exactly /blog.
 func TestMatchPrefixMatchesOwnPage(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -1821,6 +1864,7 @@ func TestMatchPrefixMatchesOwnPage(t *testing.T) {
 
 // The other half of the slash mismatch: a trailing slash on the PATH against a slashless href.
 func TestMatchPrefixTrailingSlashPath(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -1837,6 +1881,7 @@ func TestMatchPrefixTrailingSlashPath(t *testing.T) {
 // Client-side navigation runs the same matcher, so a descendant reached
 // without a page load has to land in the same state as a cold load.
 func TestMatchPrefixAfterClientNav(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -1856,6 +1901,7 @@ func TestMatchPrefixAfterClientNav(t *testing.T) {
 
 // The attribute's VALUE is the prefix when non-empty: ui.Sidebar emits MatchPath there, and the value can differ.
 func TestMatchPrefixAttributeValueWinsOverHref(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -1874,6 +1920,7 @@ func TestMatchPrefixAttributeValueWinsOverHref(t *testing.T) {
 }
 
 func TestMatchPrefixTrueReadsAsTheBareFlag(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -1924,6 +1971,7 @@ func navRollbackContent(base, id string) string {
 
 // A navigation that fails puts the address bar back on the page the DOM still shows.
 func TestFailedNavRollsBackToTheShownPage(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	srv := navRollbackServer(t, hold)
@@ -2015,6 +2063,7 @@ func failedNavRollsBack(t *testing.T, srv *httptest.Server, base string) {
 
 // The server percent-decodes a segment before it tests a typed constraint (app.RoutePath), so /orders/%33%34 is the :id:int route.
 func TestRouteLookupDecodesSegment(t *testing.T) {
+	t.Parallel()
 	s := newRouteDecodeSite(t)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -2125,6 +2174,7 @@ func newRouteDecodeSite(t *testing.T) *routeDecodeSite {
 
 // TestNav_RejectsStaleResponseRace pins the SPA navigator stale-response guard.
 func TestNav_RejectsStaleResponseRace(t *testing.T) {
+	t.Parallel()
 
 	var aBegun sync.WaitGroup
 	aBegun.Add(1)
@@ -2182,6 +2232,7 @@ func TestNav_RejectsStaleResponseRace(t *testing.T) {
 
 // The route manifest lists /orders/:id:int (scoped to a document script) before /orders/:slug, the order the server.
 func TestTypedSegmentPicksServerRoute(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	partials := map[string]int{}
@@ -2235,6 +2286,7 @@ func TestTypedSegmentPicksServerRoute(t *testing.T) {
 
 // TestRpcNavigateRefusesJavascriptScheme: security: a successful RPC whose data-cui-rpc-navigate carries an.
 func TestRpcNavigateRefusesJavascriptScheme(t *testing.T) {
+	t.Parallel()
 
 	var mutateN atomic.Int32
 	mux := http.NewServeMux()
@@ -2282,6 +2334,7 @@ func TestRpcNavigateRefusesJavascriptScheme(t *testing.T) {
 
 // TestNavigateRelativeQueryKeysByPage: navigate('?p=2') is this page's second page.
 func TestNavigateRelativeQueryKeysByPage(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -2319,6 +2372,7 @@ func TestNavigateRelativeQueryKeysByPage(t *testing.T) {
 
 // TestNavigateFragmentKeepsPageScopedWidgets: navigate('/b#frag') lands on the page /b.
 func TestNavigateFragmentKeepsPageScopedWidgets(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	var pages []string
@@ -2415,6 +2469,7 @@ func fragmentSite(t *testing.T, envelope bool) (*httptest.Server, *atomic.Int32)
 
 // TestFragmentArrivalThenAnchorJumpKeepsPage: the reader lands on /b#frag, types into a field, and follows an in-page "#other" link.
 func TestFragmentArrivalThenAnchorJumpKeepsPage(t *testing.T) {
+	t.Parallel()
 	arrivals := []struct {
 		name   string
 		arrive chromedp.Action[chromedp.Void]
@@ -2480,6 +2535,7 @@ func fragmentArrivalThenJump(t *testing.T, envelope bool, arrive chromedp.Action
 
 // TestRedirectLocationOffOriginLoadsNothing: the redirect leg resolves a same-origin target to its path, and only that.
 func TestRedirectLocationOffOriginLoadsNothing(t *testing.T) {
+	t.Parallel()
 	for _, nav := range []struct {
 		name     string
 		envelope bool
@@ -2555,6 +2611,7 @@ func offOriginRedirectServer(t *testing.T, envelope bool) (*httptest.Server, *at
 
 // TestNavigateRelativeQueryStaysSoftUnderLocalePrefix: navigate('?p=2') on /es/list is /es/list?p=2, the same locale.
 func TestNavigateRelativeQueryStaysSoftUnderLocalePrefix(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -2587,6 +2644,7 @@ func TestNavigateRelativeQueryStaysSoftUnderLocalePrefix(t *testing.T) {
 
 // TestNavigateRelativePathResolvesOnce: navigate('sub/b') on /dir/a is /dir/sub/b.
 func TestNavigateRelativePathResolvesOnce(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -2643,6 +2701,7 @@ func TestNavigateRelativePathResolvesOnce(t *testing.T) {
 }
 
 func TestPageMetadataFollowsStaticAndPartialAreaNavigation(t *testing.T) {
+	t.Parallel()
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprintf("partial=%v", partial), func(t *testing.T) {
 
@@ -2680,6 +2739,7 @@ func TestPageMetadataFollowsStaticAndPartialAreaNavigation(t *testing.T) {
 
 // parseDoc drops the head's inline sheets before the parse (no style-src report against the live policy).
 func TestParseDocSkipsHeadScriptText(t *testing.T) {
+	t.Parallel()
 	base, _, _, _ := startStaticModeServer(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	type parsed struct {
@@ -2759,6 +2819,7 @@ func stateSite(t *testing.T) (*httptest.Server, *atomic.Int64) {
 
 // Back across a deep-link push (only a stateful param differs) must not refetch the screen, refetching is what.
 func TestStatefulQueryBackForwardZeroFetch(t *testing.T) {
+	t.Parallel()
 	srv, count := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -2782,6 +2843,7 @@ func TestStatefulQueryBackForwardZeroFetch(t *testing.T) {
 // A non-stateful query diff (?p=2, pagination pushed via push-state) IS
 // screen identity: back must refetch (or cache-replay) as before.
 func TestIdentityQueryBackRefetches(t *testing.T) {
+	t.Parallel()
 	srv, count := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -2798,6 +2860,7 @@ func TestIdentityQueryBackRefetches(t *testing.T) {
 
 // A repeated query key is screen identity value by value: Back from ?tag=a&tag=c to ?tag=a&tag=b compared only the.
 func TestRepeatedQueryBackRefetches(t *testing.T) {
+	t.Parallel()
 	srv, _ := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -2810,6 +2873,7 @@ func TestRepeatedQueryBackRefetches(t *testing.T) {
 
 // A key present with an empty value is not the key absent, in either direction: Back from ?tag= to the bare path,.
 func TestEmptyQueryValueBackRefetches(t *testing.T) {
+	t.Parallel()
 	srv, _ := stateSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -3042,6 +3106,7 @@ func raRead(t *testing.T, ctx context.Context) raState {
 
 // An RPC form whose session expired: the action endpoint redirects to the sign-in page.
 func TestRedirectedRPCFormKeepsInput(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<form id="f" data-cui-rpc="/api/save" data-cui-rpc-reset data-cui-rpc-success-toast="Saved">`+
 		`<input id="note" name="note"><button id="go" type="submit">Save</button></form>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/save": raSeeOther("/login")})
@@ -3075,6 +3140,7 @@ document.getElementById('go').click();`), chromedp.Poll[chromedp.Void](`window._
 
 // An RPC button (no form) whose endpoint redirects: the action failed, so no success toast and the response signal.
 func TestRedirectedRPCButtonHandsOffToNavigator(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<button id="b" type="button" data-cui-rpc="/api/act" data-cui-rpc-signal="out" data-cui-rpc-success-toast="Done">Act</button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/act": raSeeOther("/login")})
 	ctx := raOpen(t, s)
@@ -3103,6 +3169,7 @@ func TestRedirectedRPCButtonHandsOffToNavigator(t *testing.T) {
 
 // An optimistic action (action.js, behind OptimisticAction/ToggleAction) whose endpoint redirects rolls back, never.
 func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<button id="t" type="button"><span id="idle">Follow</span><span id="done" hidden>Following</span></button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/toggle": raSeeOther("/login")})
 	ctx := raOpen(t, s)
@@ -3130,6 +3197,7 @@ func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
 // A data-cui-poll region whose source redirects keeps its content: the
 // redirect target's body is never swapped in.
 func TestRedirectedPollSwapsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/fresh":     raSeeOther("/elsewhere"),
@@ -3161,6 +3229,7 @@ const raCountExpr = `String(window.__gofastr._signals && window.__gofastr._signa
 // A widget's mount hydration whose state endpoint redirects sets no
 // signal from the redirect target's JSON.
 func TestRedirectedWidgetStateSetsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", raWidgetMarkup)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/__gofastr/widgets": raJSON(raWidgetCatalog(0)),
@@ -3180,6 +3249,7 @@ func TestRedirectedWidgetStateSetsNothing(t *testing.T) {
 // A widget poll (Builder.Poll) whose state endpoint starts redirecting
 // keeps the last real state: the redirect target's JSON never overwrites.
 func TestRedirectedWidgetPollSetsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", raWidgetMarkup)
 	var mu sync.Mutex
 	first := true
@@ -3210,6 +3280,7 @@ func TestRedirectedWidgetPollSetsNothing(t *testing.T) {
 
 // A widget whose chrome endpoint redirects does not open with the redirect target's markup; the open fails the way a.
 func TestRedirectedWidgetChromeMountsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<button id="open" type="button" data-cui-open="panel">Open</button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/__gofastr/widgets": raJSON(`[{"hidden":true,"cfg":{"name":"panel","position":"center","stylePath":"/w/panel.css","chromePath":"/w/chrome"}}]`),
@@ -3252,6 +3323,7 @@ func raDiscoveryRoutes(catalogPath string) map[string]http.HandlerFunc {
 // Widget discovery (widgets-boot) at boot and on gofastr:navigate: a
 // redirected catalog mounts none of the widgets the redirect target lists.
 func TestRedirectedWidgetDiscoveryMountsNothing(t *testing.T) {
+	t.Parallel()
 	s := newRASite(t, raFullJS(t), raDoc("Home", "", ""), raDiscoveryRoutes("/__gofastr/widgets"))
 	ctx := raOpen(t, s)
 	s.waitHits(t, "/w/catalog", 1)
@@ -3271,6 +3343,7 @@ func TestRedirectedWidgetDiscoveryMountsNothing(t *testing.T) {
 // The static composition's discovery (widgets-boot-static) reads the
 // dumped catalog; a redirected one mounts nothing either.
 func TestRedirectedStaticWidgetDiscoveryMountsNothing(t *testing.T) {
+	t.Parallel()
 	js, err := StaticJS()
 	if err != nil {
 		t.Fatal(err)
@@ -3287,6 +3360,7 @@ func TestRedirectedStaticWidgetDiscoveryMountsNothing(t *testing.T) {
 
 // Kernel fetchPage: a redirected partial is not injected and not returned.
 func TestRedirectedFetchPageInjectsNothing(t *testing.T) {
+	t.Parallel()
 	s := newRASite(t, raFullJS(t), raDoc("Home", "", `<div id="slot">original</div>`), map[string]http.HandlerFunc{
 		"/frag": raSeeOther("/login"),
 	})
@@ -3304,6 +3378,7 @@ func TestRedirectedFetchPageInjectsNothing(t *testing.T) {
 // Kernel server actions: a redirected /__gofastr/action answer is a
 // failed action (null), never the redirect target's JSON.
 func TestRedirectedServerActionIsNull(t *testing.T) {
+	t.Parallel()
 	s := newRASite(t, raFullJS(t), raDoc("Home", "", ""), map[string]http.HandlerFunc{
 		"/__gofastr/action": raSeeOther("/w/action2"),
 		"/w/action2":        raJSON(`{"ok":true,"data":"STOLEN"}`),
@@ -3318,6 +3393,7 @@ func TestRedirectedServerActionIsNull(t *testing.T) {
 
 // A deferred part whose request redirects applies nothing to its region and is not cached: the redirect target here.
 func TestRedirectedPartAppliesNothing(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/c", http.StatusSeeOther)
@@ -3350,6 +3426,7 @@ func TestRedirectedPartAppliesNothing(t *testing.T) {
 
 // The SSE module's session re-mint (POST /__gofastr/session, the bus's bootstrap of a fresh stream id) ignores a.
 func TestRedirectedSessionRemintIgnored(t *testing.T) {
+	t.Parallel()
 	mux := map[string]http.HandlerFunc{
 		"/__gofastr/sse": func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "unknown session", http.StatusUnauthorized)
@@ -3374,6 +3451,7 @@ func TestRedirectedSessionRemintIgnored(t *testing.T) {
 // The desktop bridge's call rejects a redirected answer instead of
 // resolving with the redirect target's result.
 func TestRedirectedDesktopCallRejects(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", `<script>window.__gofastr_desktop = {};</script>`, "")
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/__gofastr/desktop/call/clip/read": raSeeOther("/w/desk2"),
@@ -3392,6 +3470,7 @@ func TestRedirectedDesktopCallRejects(t *testing.T) {
 // The embed frame's handshake: a redirected exchange grants nothing and a
 // redirected content request injects nothing; both fail the panel.
 func TestRedirectedEmbedHandshakeFails(t *testing.T) {
+	t.Parallel()
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)
@@ -3435,6 +3514,7 @@ func TestRedirectedEmbedHandshakeFails(t *testing.T) {
 
 // A post-mutation navigation (data-cui-rpc-navigate) calls loadPage(path, {bypassCache:true}).
 func TestRedirectNavBypassesStaleCache(t *testing.T) {
+	t.Parallel()
 
 	var staleN atomic.Int32
 	mux := http.NewServeMux()
@@ -3526,6 +3606,7 @@ func evalWait(t *testing.T, url, before string) float64 {
 
 // TestBundleMarkerCannotLoop: a bundle marker the fullbundle module does not spend (one in page content, or a module.
 func TestBundleMarkerCannotLoop(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, head, body string }{
 		{"body", "", `<div data-cui-bundle-href="/x.css"></div>`},
 		{"head", `<meta data-cui-bundle-href="/x.css">`, ""},
@@ -3541,6 +3622,7 @@ func TestBundleMarkerCannotLoop(t *testing.T) {
 
 // TestStalledBundleModuleIsBounded: a fullbundle module whose fetch never answers costs a navigation the sheet.
 func TestStalledBundleModuleIsBounded(t *testing.T) {
+	t.Parallel()
 	url := sheetWaitPage(t, `<meta data-cui-bundle-href="/x.css">`, "", func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	})
@@ -3551,6 +3633,7 @@ func TestStalledBundleModuleIsBounded(t *testing.T) {
 
 // TestSPAMerge_GlobalSurvivesNavPageScopedReseeds proves the SPA-nav merge rule: navigating from / to /b must NOT.
 func TestSPAMerge_GlobalSurvivesNavPageScopedReseeds(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -3650,6 +3733,7 @@ func stringsNavPartial(lang, strs, id, next string) string {
 }
 
 func TestNavSwapsRuntimeStrings(t *testing.T) {
+	t.Parallel()
 	srv := stringsNavServer(t)
 	for _, base := range []string{"/s", "/k", "/e", "/f"} {
 		stringsNavFlips(t, srv, base)
@@ -3766,6 +3850,7 @@ func stringsNavChain(t *testing.T, srv *httptest.Server, base string) {
 
 // uihost percent-encodes a layer key holding non-ASCII in X-Gofastr-Swap, since fetch reads header bytes as Latin-1.
 func TestSwapKeyDecodesNonASCII(t *testing.T) {
+	t.Parallel()
 
 	const key = "g:/p/café/:p"
 	routes := `<script type="application/json" id="gofastr-routes">[` +
@@ -3810,6 +3895,7 @@ func TestSwapKeyDecodesNonASCII(t *testing.T) {
 
 // A navigation answer with no X-Gofastr-Title (uihost now always names one, falling back to the app name; another.
 func TestNavKeepsPercentTitle(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	mountRuntimeJS(t, mux)

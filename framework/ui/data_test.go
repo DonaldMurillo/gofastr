@@ -1691,7 +1691,7 @@ func TestTimelineIDLandsOnTheRoot(t *testing.T) {
 func TestTimelineLeadReplacesTitle(t *testing.T) {
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Lead: render.HTML(`<strong>dom</strong> edited <a href="/r/1">INV-1</a>`), Meta: "2h ago"}}}))
 	mustContainS(t, h, `<p class="fui-timeline__title" data-lead=""><strong>dom</strong> edited <a href="/r/1">INV-1</a></p>`)
-	mustContainS(t, sheetCSS(timelineStyle), ".fui-timeline__title[data-lead] { font-weight: var(--font-weight-normal, 400);")
+	mustContainS(t, flatCSS(sheetCSS(timelineStyle)), ".fui-timeline__title[data-lead] { font-weight: var(--font-weight-normal, 400);")
 	defer func() {
 		fatalIf(t, recover() == nil, "an event with both Title and Lead should panic")
 	}()

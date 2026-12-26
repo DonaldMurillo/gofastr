@@ -59,6 +59,7 @@ func isRegularFile(path string) bool {
 
 //gofastr:test-reads scripts/coverage-floors.sh
 func TestCoverageReportsMissingAndContinues(t *testing.T) {
+	t.Parallel()
 	bash := findCoverageBash(t)
 	source, err := os.ReadFile(filepath.Join("..", "..", "scripts", "coverage-floors.sh"))
 	if err != nil {

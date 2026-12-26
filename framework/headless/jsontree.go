@@ -117,8 +117,8 @@ func jsonNodeObject(b Box, obj map[string]any, depth int, p JSONTreeProps, w *St
 	return jsonCollectionEl(b, "ul", w.JSONObject, items, depth, p, w, own)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_jsontree_1() {
+	registerBuiltin(Spec{
 		Name:    "JSONTree",
 		Anatomy: []Part{PartRoot, PartControl, PartTitle, PartBody, PartLabel, PartText, PartJSONColon, PartJSONType, PartJSONCount, PartJSONStr, PartJSONNum, PartJSONBool, PartJSONNull, PartJSONEmpty},
 		WithParts: func(s Classes, parts Parts) render.HTML {

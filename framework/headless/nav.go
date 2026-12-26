@@ -491,8 +491,8 @@ func BackToTop(p BackToTopProps, s Classes) render.HTML {
 	)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_nav_1() {
+	registerBuiltin(Spec{
 		Name: "Badge", Anatomy: []Part{PartRoot, PartIcon},
 		WithParts: func(s Classes, parts Parts) render.HTML { return Badge(BadgeProps{Label: "running", Parts: parts}, s) },
 		Cases: func(k Kit) []Case {
@@ -503,7 +503,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Tag", Anatomy: []Part{PartRoot, PartIcon, PartLabel, PartBadgeDismiss},
 		WithParts: func(s Classes, parts Parts) render.HTML { return Tag(TagProps{Label: "env=prod", Parts: parts}, s) },
 		Cases: func(k Kit) []Case {
@@ -516,7 +516,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Pagination", Anatomy: []Part{PartRoot, PartPagination, PartPaginationLink, PartPaginationGap}, Hooks: []string{"data-hui-page"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Pagination(PaginationProps{Page: 1, Pages: 2, Path: "/apps", AriaLabel: "Pages", Island: Island{Endpoint: "/island/apps", Signal: "apps"}, Parts: parts}, s)
@@ -533,7 +533,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Steps", Anatomy: []Part{PartRoot, PartStep, PartStepRow, PartMarker, PartStepText, PartLabel, PartStepHint},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
@@ -547,7 +547,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Toolbar", Anatomy: []Part{PartRoot, PartToolbarOverflow, PartToolbarOverflowTrigger, PartToolbarOverflowPanel},
 		Hooks: []string{"data-hui-toolbar-overflow", "data-hui-toolbar-overflow-menu", "data-hui-toolbar-overflow-panel", "data-hui-toolbar-pin", "data-hui-disclosure", "data-hui-disclosure-dismiss"},
 		Cases: func(k Kit) []Case {
@@ -560,27 +560,27 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "ToolbarGroup", Anatomy: []Part{PartToolbarGroup, PartToolbarLabel},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("labelled group", "the label names what the group of controls acts on, so the controls inside can stay short without becoming ambiguous",
 				ToolbarGroup(k.Classes, "Sort", Button(ButtonProps{Label: "Name", Variant: "secondary"}, k.For("Button"))))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "ToolbarSpacer", Anatomy: []Part{PartToolbarSpacer}, Hooks: []string{"data-hui-toolbar-spacer"},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("gap", "an empty element that pushes what follows to the far end — it renders nothing, says nothing, and is in the markup only because the layout needs a thing to grow", ToolbarSpacer(k.Classes))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "ToolbarSearch", Anatomy: []Part{PartToolbarSearch},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("search slot", "the search field is the one control in a toolbar that should grow, so its wrapper is the GET form that submits it — an island update with script, the page's own query without",
 				ToolbarSearch(ToolbarSearchProps{Island: Island{Endpoint: "/island/apps", Signal: "apps"}}, k.Classes, Input(InputProps{Type: "search", Name: "q", AriaLabel: "Search apps"}, k.For("Input"))))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "BackToTop", Anatomy: []Part{PartRoot, PartIcon, PartLabel},
 		Hooks: []string{"data-hui-back-to-top", "data-hui-back-to-top-target", "data-hui-back-to-top-threshold", "data-hui-back-to-top-smooth"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

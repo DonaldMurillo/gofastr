@@ -195,6 +195,7 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 }
 
 func TestOtherFormSuccessKeepsTheRefusalAnnouncement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, formB string }{
 		{"rpc", `<form id="b" data-cui-rpc="/rpc/ok" data-cui-rpc-method="POST">`},
 		{"plain form", `<form id="b" action="/rpc/ok" method="POST" data-cui-spa>`},
@@ -231,6 +232,7 @@ func TestOtherFormSuccessKeepsTheRefusalAnnouncement(t *testing.T) {
 }
 
 func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
+	t.Parallel()
 	page := htmlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value="" aria-describedby="email-hint"><p id="email-hint">We never share it.</p></div><button type="submit" id="go">Save</button></form>`)
 	var afterReport, afterClear string
 	refuseThenRetry(t, page, `{"email":["is not an address"]}`,
@@ -244,6 +246,7 @@ func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
 }
 
 func TestRefusedSubmitFocusesFirstInvalidField(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="name">Name</label><input id="name" name="name" value="ok"></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"city":["is required"],"email":["is required"]}`, "city-error", nil, clickSave())
 	if got != "email" {
@@ -252,6 +255,7 @@ func TestRefusedSubmitFocusesFirstInvalidField(t *testing.T) {
 }
 
 func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div></form>`,
 		`{"email":["is required"]}`, "email-error", nil, chromedp.WaitVisible(chromedp.ID(`city`)), chromedp.SendKeys(chromedp.ID(`city`), "Lisbon"))
 	if got != "city" {
@@ -260,6 +264,7 @@ func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
 }
 
 func TestRefusedSubmitFocusesAnExternalControl(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<div data-hui-field=""><label for="code">Code</label><input id="code" name="code" form="f" value=""></div><form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"email":["is required"],"code":["is required"]}`, "code-error", nil, clickSave())
 	if got != "code" {
@@ -268,6 +273,7 @@ func TestRefusedSubmitFocusesAnExternalControl(t *testing.T) {
 }
 
 func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	got := focusAfterRefusal(t, `<input id="search" aria-label="Search"><form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"email":["is required"]}`, "email-error", release, clickSave(), chromedp.Focus(chromedp.ID(`search`)),
@@ -278,6 +284,7 @@ func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
 }
 
 func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="button" id="plan" data-cui-rpc="/rpc/save" name="plan" value="pro">Pro</button></form>`,
 		`{"email":["is required"]}`, "email-error", nil, chromedp.WaitVisible(chromedp.ID(`plan`)), chromedp.Click(chromedp.ID(`plan`)))
 	if got == "email" {
@@ -286,6 +293,7 @@ func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsAHiddenInput(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="owner-q">Owner</label><input id="owner-q" value=""><input type="hidden" id="owner" name="owner" value=""></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"owner":["is required"],"email":["is required"]}`, "email-error", nil, clickSave())
 	if got != "email" {
@@ -294,6 +302,7 @@ func TestRefusedSubmitSkipsAHiddenInput(t *testing.T) {
 }
 
 func TestRefusedSubmitFocusesTheCheckedRadio(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><fieldset data-hui-field=""><legend>Plan</legend><input type="radio" id="p-free" name="plan" value="free"><input type="radio" id="p-pro" name="plan" value="pro" checked><input type="radio" id="p-team" name="plan" value="team"></fieldset><button type="submit" id="go">Save</button></form>`,
 		`{"plan":["is not available"]}`, "p-team-error", nil, clickSave())
 	if got != "p-pro" {
@@ -302,6 +311,7 @@ func TestRefusedSubmitFocusesTheCheckedRadio(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsADisabledControl(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="owner">Owner</label><input id="owner" name="owner" value="ann" disabled></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"owner":["is required"],"email":["is required"]}`, "email-error", nil, clickSave())
 	if got != "email" {
@@ -310,6 +320,7 @@ func TestRefusedSubmitSkipsADisabledControl(t *testing.T) {
 }
 
 func TestRetryClearsAnExternalControlsError(t *testing.T) {
+	t.Parallel()
 	for name, outside := range map[string]string{
 		"field":       `<div data-hui-field=""><label for="code">Code</label><input id="code" name="code" form="f" value=""></div>`,
 		"bare choice": `<label data-hui-choice=""><input type="checkbox" id="code" name="code" form="f" value="yes"> Agree</label>`,
@@ -337,6 +348,7 @@ func TestRetryClearsAnExternalControlsError(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsADisabledFieldset(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><fieldset disabled><div data-hui-field=""><label for="owner">Owner</label><input id="owner" name="owner" value=""></div></fieldset><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"owner":["is required"],"email":["is required"]}`, "email-error", nil, clickSave())
 	if got != "email" {
@@ -345,6 +357,7 @@ func TestRefusedSubmitSkipsADisabledFieldset(t *testing.T) {
 }
 
 func TestRefusedRadioGroupWithADisabledLastRadio(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"adjacent":         `<fieldset data-hui-field=""><legend>Plan</legend><input type="radio" id="p-free" name="plan" value="free"><input type="radio" id="p-team" name="plan" value="team" disabled></fieldset><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>`,
 		"split by a field": `<div data-hui-field=""><input type="radio" id="p-free" name="plan" value="free" aria-label="Free"></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><input type="radio" id="p-team" name="plan" value="team" aria-label="Team" disabled></div>`,
@@ -360,6 +373,7 @@ func TestRefusedRadioGroupWithADisabledLastRadio(t *testing.T) {
 }
 
 func TestRefusedPlainFormSubmitFocusesFirstInvalidField(t *testing.T) {
+	t.Parallel()
 	got := focusAfterRefusal(t, `<form id="f" action="/rpc/save" method="POST" data-cui-spa><div data-hui-field=""><label for="name">Name</label><input id="name" name="name" value="ok"></div><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div><button type="submit" id="go">Save</button></form>`,
 		`{"city":["is required"],"email":["is required"]}`, "city-error", nil, clickSave())
 	if got != "email" {
@@ -368,6 +382,7 @@ func TestRefusedPlainFormSubmitFocusesFirstInvalidField(t *testing.T) {
 }
 
 func TestRefusedSubmitSkipsAnUnrenderedField(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, wrap string }{
 		{"hidden", `<div hidden>`},
 		{"display none", `<div style="display:none">`},
@@ -384,6 +399,7 @@ func TestRefusedSubmitSkipsAnUnrenderedField(t *testing.T) {
 }
 
 func TestRefusalHeldAcrossNavigationIsDropped(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, inLayout := range []bool{false, true} {
 			name := kind + " detached"
@@ -413,6 +429,7 @@ func TestRefusalHeldAcrossNavigationIsDropped(t *testing.T) {
 }
 
 func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := newRuntimeSite(t,
 		route("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
@@ -456,6 +473,7 @@ func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
 }
 
 func TestTwoRefusalsInOneBeatAreBothRead(t *testing.T) {
+	t.Parallel()
 	refuse := func(field string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -483,6 +501,7 @@ func TestTwoRefusalsInOneBeatAreBothRead(t *testing.T) {
 }
 
 func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="typed" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>
 <form id="far" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button id="top" type="submit">Save</button><textarea name="body">words</textarea>`+strings.Repeat("<p>line</p>", 80)+`</form>
 <form id="low" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><div id="tall" style="height:90vh"></div><textarea name="body">words</textarea><button id="again" type="submit">Save</button></form>
@@ -510,6 +529,7 @@ func TestRefusalNamingNoFieldStaysInTheForm(t *testing.T) {
 }
 
 func TestAChangedFieldLosesItsRefusal(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="a">A</label><input id="a" name="title" aria-describedby="hint"><p id="hint">Hint</p></div><div data-hui-field><label for="b">B</label><input id="b" name="other" aria-invalid="true" aria-describedby="b-error"><p id="b-error" data-hui-field-error="filled">Kept</p></div><button id="save" type="submit">Save</button></form>`, "title")
 	const state = `(() => { const a = document.getElementById('a'), b = document.getElementById('b'); return [a.getAttribute('aria-invalid'), a.getAttribute('aria-describedby'), document.querySelectorAll('#f [data-hui-field-error="live"]').length, b.getAttribute('aria-invalid')].join(); })()`
 	tab := openTab(t, url)
@@ -526,6 +546,7 @@ func TestAChangedFieldLosesItsRefusal(t *testing.T) {
 }
 
 func TestAChangedFieldKeepsAnotherChecksMark(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST" novalidate><div data-hui-field><label for="a">A</label><input id="a" name="title"></div><div data-hui-field><label for="mail">M</label><input id="mail" name="mail" type="email"></div><button id="save" type="submit">Save</button></form><form><div data-hui-field><label for="json">J</label><input id="json" name="json"></div></form>`, "title")
 	const marks = `['a', 'json', 'mail'].map((id) => document.getElementById(id).getAttribute('aria-invalid')).join()`
 	tab := openTab(t, url)
@@ -546,6 +567,7 @@ document.addEventListener('focusout', ({target: t}) => { if (t.id === 'mail') se
 }
 
 func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="a">A</label><input id="a" name="title"></div><button id="save" type="submit">Save</button></form>`, "title")
 	tab := openTab(t, url)
 	tab.click("#save")
@@ -556,6 +578,7 @@ func TestSaveAfterACorrectionTakesOneClick(t *testing.T) {
 }
 
 func TestARefusalTakesTheSavedNoticeAway(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<p id="saved" data-cui-clear-on-refusal>Saved.</p><p id="other">Stays.</p><form id="f" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><textarea name="body">words</textarea><button id="save" type="submit">Save</button></form>`, "title")
 	tab := openTab(t, url)
 	tab.click("#save")
@@ -566,6 +589,7 @@ func TestARefusalTakesTheSavedNoticeAway(t *testing.T) {
 }
 
 func TestRefusalIsReadFromOnePoliteRegion(t *testing.T) {
+	t.Parallel()
 	page := htmlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""><p id="city-error" data-hui-field-error=""></p></div><fieldset data-hui-field=""><legend>Plan</legend><label data-hui-choice=""><input type="radio" id="p-free" name="plan" value="free"> Free</label><label data-hui-choice=""><input type="radio" id="p-pro" name="plan" value="pro"> Pro</label></fieldset><button type="submit" id="go">Save</button></form>`)
 	var got struct {
 		Text, Role, Live string
@@ -583,6 +607,7 @@ func TestRefusalIsReadFromOnePoliteRegion(t *testing.T) {
 }
 
 func TestRefusalNamesTheGroupAndClearsOnNavigation(t *testing.T) {
+	t.Parallel()
 	page := htmlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST"><fieldset><legend>Plan</legend><label data-hui-choice=""><input type="radio" name="plan" value="a"> Alpha</label><label data-hui-choice=""><input type="radio" name="plan" value="b"> Beta</label></fieldset><div data-hui-field=""><label>Nickname <input name="nick" value=""></label></div><button type="submit" id="go">Save</button></form>`)
 	var text, nickDescribed, after string
 	refuseThenRetry(t, page, `{"plan":["pick one"],"nick":["is required"]}`,
@@ -600,6 +625,7 @@ func TestRefusalNamesTheGroupAndClearsOnNavigation(t *testing.T) {
 }
 
 func TestRefusalSentDuringNavigationIsDroppedAfterCommit(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, envelope := range []bool{false, true} {
 			name := kind + " plain navigator"
@@ -633,6 +659,7 @@ func refusalDuringNavCase(t *testing.T, kind string, envelope bool) {
 }
 
 func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, inLayout := range []bool{false, true} {
 			name := kind + " in main"
@@ -663,6 +690,7 @@ func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
 }
 
 func TestPlainFormOlderSuccessKeepsNewerRefusal(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	head := `<script>window.__gofastr_transport=(i,n)=>{const p=fetch(i,n);return String((i&&i.url)||i).includes('/save')?new Promise(r=>{(window.__held||={})[String(n.body)]=()=>r(p);}):p;};
 addEventListener('gofastr:formresult',(e)=>(window.__results||=[]).push(e.detail.ok));</script>`
@@ -711,6 +739,7 @@ addEventListener('gofastr:formresult',(e)=>(window.__results||=[]).push(e.detail
 }
 
 func TestOneFormSuccessKeepsTheOthersRefusal(t *testing.T) {
+	t.Parallel()
 	refuseOnce := func(field string) http.HandlerFunc {
 		var n atomic.Int32
 		return func(w http.ResponseWriter, _ *http.Request) {
@@ -759,6 +788,7 @@ const ssrErroredFormBody = `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-m
 const ssrErrorState = `JSON.stringify({a:document.getElementById('a-error').textContent,b:document.getElementById('b-error').textContent,aInvalid:document.getElementById('a').getAttribute('aria-invalid')||'',bInvalid:document.getElementById('b').getAttribute('aria-invalid')||''})`
 
 func TestSSRErrorClearedOnJSRetry(t *testing.T) {
+	t.Parallel()
 	srv := formErrorsServer(t, htmlPage(ssrErroredFormBody), func(int32) (int, string) {
 		return http.StatusUnprocessableEntity, `{"error":"validation failed","fields":{"b":["B is still wrong"]}}`
 	})
@@ -772,6 +802,7 @@ func TestSSRErrorClearedOnJSRetry(t *testing.T) {
 }
 
 func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
+	t.Parallel()
 	srv := formErrorsServer(t, htmlPage(ssrErroredFormBody), func(int32) (int, string) { return http.StatusOK, `{"ok":true}` })
 	tab := openTab(t, srv.URL+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#go")
@@ -783,6 +814,7 @@ func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
 }
 
 func TestSSRExternalErrorClearedOnJSSuccess(t *testing.T) {
+	t.Parallel()
 	outside := map[string]string{
 		"field":       `<div data-hui-field=""><label for="x">X</label><input id="x" name="x" form="f" value="" aria-invalid="true" aria-describedby="x-error"><p id="x-error" role="alert" data-hui-field-error="">X was wrong</p></div>`,
 		"bare choice": `<label data-hui-choice=""><input type="checkbox" id="x" name="x" form="f" value="yes" aria-invalid="true" aria-describedby="x-error"> X</label><p id="x-error" role="alert" data-hui-field-error="">X was wrong</p>`,
@@ -812,6 +844,7 @@ func TestSSRExternalErrorClearedOnJSSuccess(t *testing.T) {
 }
 
 func TestRetryClearsServerSummary(t *testing.T) {
+	t.Parallel()
 	forms := map[string]string{
 		"rpc":   `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-hui-form-errors="">`,
 		"plain": `<form id="f" action="/rpc/save" method="POST" data-cui-spa data-hui-form-errors="">`,
@@ -856,6 +889,7 @@ func retryClearsSummaryCase(t *testing.T, formOpen string, warm bool, status int
 }
 
 func TestWireErrorsMatchNamesExactly(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"addressLine1", "address_line1"} {
 		t.Run(name, func(t *testing.T) {
 			url := typedRefusalServer(t, fmt.Sprintf(`<form data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="author">Author</label><input id="author" name="%s"></div><button id="save" type="submit">Save</button></form>`, name), "addressLine1")
@@ -873,6 +907,7 @@ func TestWireErrorsMatchNamesExactly(t *testing.T) {
 }
 
 func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field=""><label for="f-title">Title</label><input id="f-title" name="title" value=""></div><button type="submit" id="go">Save</button></form><form id="g" data-cui-rpc="/rpc/plain" data-cui-rpc-method="POST"><button type="submit" id="go2">Save</button></form>`)
 	tab := openTab(t, url, chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -889,6 +924,7 @@ func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
 }
 
 func TestRPCErrorToastReadsTypedHandlerEnvelope(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<button id="b" data-cui-rpc="/rpc/plain" data-cui-rpc-error-toast="Could not save">Go</button>`)
 	tab := openTab(t, url, chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")

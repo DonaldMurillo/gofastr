@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed feedback.js
-var feedbackJS string
+var feedbackJS = behaviorsFS.MustString("feedback.js")
 
 // FeedbackBehaviorName is the runtime module that binds the feedback hooks and
 // owns the toast runtime the kernel's response-header path dispatches into.

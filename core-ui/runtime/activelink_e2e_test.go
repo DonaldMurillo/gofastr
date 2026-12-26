@@ -126,6 +126,7 @@ func activelinkSkipURL(t *testing.T) string {
 }
 
 func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
+	t.Parallel()
 	url := activelinkSite(t, `
   <nav aria-label="Primary">
     <a id="home" href="/" data-cui-match-prefix="/">Home</a>
@@ -157,6 +158,7 @@ func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
 }
 
 func TestActiveLinkTrimsHrefEnds(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="sec" href=" #sec" data-cui-activelink>s</a><a id="orders" href=" /orders" data-cui-activelink>o</a></nav><main id="main">ready</main>`,
 		[]string{"sec", "orders"}, []string{"/", "/orders"},
@@ -164,6 +166,7 @@ func TestActiveLinkTrimsHrefEnds(t *testing.T) {
 }
 
 func TestActiveLinkTrimsAsTheURLParser(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="ctl" href="`+"\x1f"+`#sec" data-cui-activelink>c</a><a id="nbsp" href="`+"\u00a0"+`#sec" data-cui-activelink>n</a></nav><main id="main">ready</main>`,
 		[]string{"ctl", "nbsp"}, []string{"/", "/orders", "/%C2%A0"},
@@ -171,6 +174,7 @@ func TestActiveLinkTrimsAsTheURLParser(t *testing.T) {
 }
 
 func TestActiveLinkOptInOutsideNav(t *testing.T) {
+	t.Parallel()
 	url := newRuntimeSite(t, route("/", func(w http.ResponseWriter, r *http.Request) {
 		writeHTML(w, htmlPage(`<header>
 			<a id="issues" href="/issues" data-cui-match-prefix="">Issues</a>
@@ -190,6 +194,7 @@ func TestActiveLinkOptInOutsideNav(t *testing.T) {
 }
 
 func TestActiveLinkIgnoresScreenQuery(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="ask" href="/ask" data-cui-activelink>ask</a><a id="all" href="/orders">all</a><a id="open" href="/orders?status=open" data-cui-activelink>open</a></nav><main id="main">ready</main>`,
 		[]string{"ask", "all", "open"},
@@ -204,6 +209,7 @@ func TestActiveLinkIgnoresScreenQuery(t *testing.T) {
 }
 
 func TestActiveLinkIgnoresTrailingSlash(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="root" href="/">home</a><a id="about" href="/about/">about</a><a id="docs" href="/docs">docs</a></nav>`+
 			`<nav><a id="all" href="/orders/">all</a><a id="open" href="/orders/?status=open">open</a></nav><main id="main">ready</main>`,
@@ -222,6 +228,7 @@ func TestActiveLinkIgnoresTrailingSlash(t *testing.T) {
 }
 
 func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
+	t.Parallel()
 	url := activelinkSite(t, `<main id="main"><nav aria-label="Orders">
 		<a id="all" href="/orders" data-cui-activelink aria-current="page" class="is-active">all</a>
 		<a id="open" href="/orders?status=open" data-cui-activelink>open</a>
@@ -244,6 +251,7 @@ func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
 }
 
 func TestActiveLinkIgnoresFragment(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="all" href="/orders#list">all</a><a id="open" href="/orders?status=open#details">open</a></nav><main id="main">ready</main>`,
 		[]string{"all", "open"}, []string{"/orders", "/orders?status=open", "/orders?page=2"},
@@ -251,6 +259,7 @@ func TestActiveLinkIgnoresFragment(t *testing.T) {
 }
 
 func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="details" href="/orders#details?spec">details</a><a id="ask" href="/ask">ask</a></nav><main id="main">ready</main>`,
 		[]string{"details", "ask"}, []string{"/orders?page=2", "/orders", "/ask"},
@@ -258,6 +267,7 @@ func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
 }
 
 func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="open" href="?status=open">open</a><a id="all" href="/orders">all</a><a id="cafe" href="/search?q=café">café</a><a id="here" href="/docs/../here">here</a></nav><main id="main">ready</main>`,
 		[]string{"open", "all", "cafe", "here"}, []string{"/orders?status=open", "/orders", "/search?q=caf%C3%A9", "/here"},
@@ -270,6 +280,7 @@ func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
 }
 
 func TestActiveLinkKeysTheParsedURL(t *testing.T) {
+	t.Parallel()
 	assertActiveLinkMarks(t,
 		`<nav><a id="dbl" href="/orders//">orders</a></nav><nav><a id="open" href="/orders?status=open">open</a><a id="spaced" href="/orders?status=open #x">spaced</a></nav><main id="main">ready</main>`,
 		[]string{"dbl", "open", "spaced"}, []string{"/orders?page=2", "/orders?status=open", "/orders?status=open%20"},
@@ -299,6 +310,7 @@ func activelinkRollbackURL(t *testing.T, hold <-chan struct{}, outlet, script st
 }
 
 func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, outlet, script, pending string
 		wantEnvelope                  bool
@@ -336,6 +348,7 @@ func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
 }
 
 func TestSidebarActiveLinkContracts(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, path, markup, check string }{
 		{"nested groups", "/docs/start", `<nav><details id="outer"><summary>Outer</summary><details id="inner"><summary>Inner</summary><a href="/docs/start" data-cui-activelink>Start</a></details></details></nav>`, `document.getElementById('outer').open && document.getElementById('inner').open`},
 		{"button groups", "/docs/start", `<nav><ul><li><button id="toggle" data-hui-sidebar-group-toggle aria-controls="children" aria-expanded="false">Group</button><ul id="children" hidden><li><a href="/docs/start" data-cui-activelink>Start</a></li></ul></li></ul></nav>`, `!document.getElementById('children').hidden && document.getElementById('toggle').getAttribute('aria-expanded') === 'true'`},
@@ -360,6 +373,7 @@ func TestSidebarActiveLinkContracts(t *testing.T) {
 }
 
 func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
+	t.Parallel()
 	tab := openTab(t, activelinkSkipURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	time.Sleep(700 * time.Millisecond)
@@ -369,6 +383,7 @@ func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
 }
 
 func TestActiveLinkSkipKeepsAuthorState(t *testing.T) {
+	t.Parallel()
 	tab := openTab(t, activelinkSkipURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	time.Sleep(500 * time.Millisecond)
@@ -415,6 +430,7 @@ func assertActiveLinkSkipState(t *testing.T, got map[string]any) {
 }
 
 func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
+	t.Parallel()
 	tab := openTab(t, activelinkSweepURL(t, nil)+"/orders?page=2", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#main")
 	tab.waitJS(activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second))
@@ -437,6 +453,7 @@ func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
 }
 
 func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
+	t.Parallel()
 	hold := make(chan struct{})
 	tab := openTab(t, activelinkSweepURL(t, hold)+"/orders", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#main")
@@ -461,6 +478,7 @@ func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
 }
 
 func TestTabStripKeepsOneCurrentTab(t *testing.T) {
+	t.Parallel()
 	const strip = `<nav aria-label="Tabs"><a id="all" href="/orders" data-cui-activelink aria-current="page">All</a><a id="open" href="/orders?status=open" data-cui-activelink>Open</a></nav>`
 	url := newRuntimeSite(t, route("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Gofastr-Navigate") == "1" {
@@ -495,6 +513,7 @@ func TestTabStripKeepsOneCurrentTab(t *testing.T) {
 }
 
 func TestWidgetOpenMarksCurrentLink(t *testing.T) {
+	t.Parallel()
 	tab := openTab(t, activelinkSweepURL(t, nil)+"/settings/profile", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#main")
 	tab.waitJS(activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second))

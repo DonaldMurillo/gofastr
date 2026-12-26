@@ -56,7 +56,6 @@
 31 battery/desktop/cap_window.go (*Battery).windowCapability
 20 battery/desktop/capability.go validateCapability
 20 battery/desktop/desktop.go (*Battery).OpenWindow
-59 battery/desktop/desktop.go (*Battery).Run
 37 battery/desktop/desktop.go New
 19 battery/desktop/desktoptest/harness_test.go TestEventsAndNavigationsParse
 17 battery/desktop/desktoptest/native.go NativeMain
@@ -92,7 +91,6 @@
 16 battery/desktop/linux/activation_native_linux_test.go startActivationChildAtBus
 36 battery/desktop/linux/activation_pointer_contract_linux_test.go TestActivationPointerEscapeContract
 21 battery/desktop/linux/bridge_linux_test.go exerciseBridge
-19 battery/desktop/linux/caps_linux.go (*linuxShell).Show
 23 battery/desktop/linux/caps_linux.go (*linuxShell).chooseFiles
 19 battery/desktop/linux/caps_linux.go (*linuxShell).launchCaps
 16 battery/desktop/linux/caps_linux.go (*linuxShell).waitCaps
@@ -100,7 +98,6 @@
 18 battery/desktop/linux/lifetimes_linux_test.go TestNativeGTKLifetimes
 46 battery/desktop/linux/menu_linux.go (*linuxWindow).menuRows
 34 battery/desktop/linux/notifications_graphical_linux_test.go exerciseNotificationGraphical
-19 battery/desktop/linux/notifications_native_linux_test.go (*notificationTestDaemon).method
 17 battery/desktop/linux/notifications_native_linux_test.go TestNativeNotifications
 37 battery/desktop/linux/notifications_native_linux_test.go exerciseNativeNotifications
 19 battery/desktop/linux/notifications_native_linux_test.go exerciseNotificationStall
@@ -134,8 +131,6 @@
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
 60 battery/desktop/macos/frame_scope_darwin_security_test.go frameScopeCheck
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
-27 battery/desktop/macos/shell_darwin.go (*darwinShell).Run
-30 battery/desktop/macos/shell_darwin_caps.go (*darwinShell).Show
 18 battery/desktop/macos/shell_darwin_menu.go (*darwinShell).buildMenu
 18 battery/desktop/macos/shell_darwin_native.go (*darwinShell).ActivateMenu
 18 battery/desktop/menu.go (*Battery).dispatchMenuMode
@@ -158,7 +153,6 @@
 18 battery/desktop/windows/menu_windows.go (*winShell).WindowState
 26 battery/desktop/windows/menu_windows.go (*winShell).appendRows
 27 battery/desktop/windows/menu_windows.go (*winShell).findAction
-48 battery/desktop/windows/shell_windows.go (*winShell).Run
 37 battery/desktop/windows/shell_windows.go (*winShell).createController
 19 battery/desktop/windows/shell_windows.go (*winShell).enableWebViewChrome
 18 battery/desktop/windows/shell_windows.go (*winShell).installBootstrap
@@ -582,7 +576,6 @@
 17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
-23 core-ui/check/behaviors.go behaviorSourcesInFile
 31 core-ui/check/behaviors.go embedDirectives
 28 core-ui/check/behaviors.go embedPatterns
 33 core-ui/check/clipboardawait.go writeDropped
@@ -667,7 +660,6 @@
 23 core-ui/ownstyle/compile.go animationNameTokens
 16 core-ui/ownstyle/compile.go emitRun
 22 core-ui/ownstyle/container_media_test.go TestContainerRefusesCustomMedia
-64 core-ui/ownstyle/gen.go (*fileGen).declareIdentifiers
 32 core-ui/ownstyle/kitroot.go (*kitRootChecker).subjectRoot
 16 core-ui/ownstyle/kitroot.go (*kitRootChecker).walk
 29 core-ui/ownstyle/model.go (*modelBuilder).compound
@@ -836,9 +828,7 @@
 28 core/i18n/check.go CheckCatalog
 19 core/i18n/i18n.go flatten
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
-25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
-26 core/i18n/internal/cldrgen/main.go render
 24 core/i18n/number.go (*cldrLocale).affix
 19 core/i18n/number.go (*cldrLocale).formatNumber
 27 core/i18n/plural_samples_test.go TestPluralRulesMatchCLDRSamples
@@ -1083,7 +1073,6 @@
 24 framework/headless/harness_test.go TestFilledSlotsKeepTheContract
 26 framework/headless/harness_test.go exportedComponents
 19 framework/headless/sortablelist_version_e2e_test.go (*versionBoard).routes
-61 framework/headless/strings_test.go TestHeadlessSaysNothingInEnglishOutsideStrings
 32 framework/host_lifecycle_test.go TestRunCancelledDatabaseWorkIsGraceful
 22 framework/host_lifecycle_test.go TestRunReportsBootAndTeardownFailures
 16 framework/host_lifecycle_test.go TestRunReportsIndependentBootErrorDuringStop

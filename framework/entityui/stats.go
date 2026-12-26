@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/big"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -362,7 +363,9 @@ func (u *UI) groupCounts(ctx context.Context, entityName, groupBy string) (*meta
 		return m, nil
 	}
 	if f.Type == schema.Enum {
-		slices.SortStableFunc(out, func(a, b groupCount) int { return enumRank(f, a.key) - enumRank(f, b.key) })
+		sort.SliceStable(out, func(i, j int) bool {
+			return (func(a, b groupCount) int { return enumRank(f, a.key) - enumRank(f, b.key) })(out[i], out[j]) < 0
+		})
 	}
 	return m, out
 }
@@ -400,7 +403,9 @@ func tallyGroupRows(m *meta, groupBy string, rows []map[string]any) []groupCount
 		idx[k] = len(out)
 		out = append(out, groupCount{key: k, n: 1})
 	}
-	slices.SortStableFunc(out, func(a, b groupCount) int { return strings.Compare(a.key, b.key) })
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b groupCount) int { return strings.Compare(a.key, b.key) })(out[i], out[j]) < 0
+	})
 	return out
 }
 

@@ -132,10 +132,4 @@ func ftoa(f float64) string {
 	return s
 }
 
-var sparklineStyle = registerStaticStyle("ui-sparkline", `[data-cui-comp="ui-sparkline"] { display: inline-block; vertical-align: middle; color: var(--color-primary, #18181B); }
-[data-cui-comp="ui-sparkline"] .fui-sparkline__line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-[data-cui-comp="ui-sparkline"] .fui-sparkline__area { fill: currentColor; opacity: var(--opacity-faint, 0.2); stroke: none; }
-.fui-sparkline.fui-sparkline--success { color: var(--color-success, #166534); }
-.fui-sparkline.fui-sparkline--warning { color: var(--color-warning, #854D0E); }
-.fui-sparkline.fui-sparkline--danger { color: var(--color-danger, #B91C1C); }
-.fui-sparkline.fui-sparkline--info { color: var(--color-info, #1D4ED8); }`)
+var sparklineStyle = registerStaticCSS("ui-sparkline", "sparkline.css")

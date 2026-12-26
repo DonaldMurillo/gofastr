@@ -63,12 +63,15 @@ const (
 // empty) or adds the columns an older one lacks. It is idempotent.
 func EnsureAuditTable(db *sql.DB, table string) error {
 	table = cmp.Or(table, "audit_log")
-	dialect := migrate.DetectDialect(db)
-	tsType := boolLabel(dialect == migrate.DialectPostgres, "TIMESTAMPTZ", "DATETIME")
 	safeTable, err := query.SafeIdent(table)
 	if err != nil {
 		return fmt.Errorf("audit: invalid table name %q: %w", table, err)
 	}
+	dialect, err := migrate.DetectDialectStrict(db)
+	if err != nil {
+		return fmt.Errorf("audit: detect dialect: %w", err)
+	}
+	tsType := boolLabel(dialect == migrate.DialectPostgres, "TIMESTAMPTZ", "DATETIME")
 	if dialect == migrate.DialectPostgres {
 		if err := query.RefuseCaseKeptTables(context.Background(), db, safeTable); err != nil {
 			return fmt.Errorf("audit: %w", err)

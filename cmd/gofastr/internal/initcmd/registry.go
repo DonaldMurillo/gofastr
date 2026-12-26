@@ -12,7 +12,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"text/template"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/projectfs"
@@ -34,11 +33,124 @@ type projectDefault struct {
 	name, body string
 }
 
-func renderStarter(sources *template.Template, name string, tmpl initTemplate, tests bool) (projectDefault, error) {
-	options := struct{ UI, Fullstack, Tests bool }{tmpl.hasUI(), tmpl.hasEntities(), tests}
-	var b strings.Builder
-	err := sources.ExecuteTemplate(&b, path.Base(name)+".tmpl", options)
-	return projectDefault{name, b.String()}, err
+type starterFlags struct{ ui, fullstack, tests bool }
+
+func (f starterFlags) eval(expr string) (bool, error) {
+	switch expr {
+	case ".UI":
+		return f.ui, nil
+	case "not .UI":
+		return !f.ui, nil
+	case ".Fullstack":
+		return f.fullstack, nil
+	case ".Tests":
+		return f.tests, nil
+	default:
+		return false, fmt.Errorf("init: unsupported template condition %q", expr)
+	}
+}
+
+func renderStarter(name string, tmpl initTemplate, tests bool) (projectDefault, error) {
+	raw, err := starterSources.ReadFile("scaffold/" + path.Base(name) + ".tmpl")
+	if err != nil {
+		return projectDefault{}, err
+	}
+	flags := starterFlags{ui: tmpl.hasUI(), fullstack: tmpl.hasEntities(), tests: tests}
+	body, err := evalStarterTemplate(string(raw), flags)
+	return projectDefault{name, body}, err
+}
+
+type condFrame struct {
+	parentActive bool
+	branchTaken  bool
+	active       bool
+}
+
+// evalStarterTemplate evaluates the if / else if / else / end blocks in
+// scaffold/primitive.yml.tmpl and scaffold/main_test.go.tmpl without importing
+// text/template (which disables Go linker method dead-code elimination).
+func evalStarterTemplate(src string, flags starterFlags) (string, error) {
+	var out strings.Builder
+	out.Grow(len(src))
+	var stack []condFrame
+	rest := src
+	trimNext := false
+	for {
+		start := strings.Index(rest, "{{")
+		if start < 0 {
+			writeIfActive(&out, stack, rest, trimNext)
+			if len(stack) != 0 {
+				return "", errors.New("init: unclosed template block")
+			}
+			return out.String(), nil
+		}
+		end := strings.Index(rest[start:], "}}")
+		if end < 0 {
+			return "", errors.New("init: unclosed template action")
+		}
+		seg := rest[:start]
+		raw := rest[start+2 : start+end]
+		trimLeft := strings.HasPrefix(raw, "-")
+		trimRight := strings.HasSuffix(raw, "-")
+		tag := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "-"), "-"))
+		if trimLeft {
+			seg = strings.TrimRight(seg, " \t\r\n")
+		}
+		writeIfActive(&out, stack, seg, trimNext)
+		var err error
+		stack, err = stepCondFrame(stack, tag, flags)
+		if err != nil {
+			return "", err
+		}
+		trimNext = trimRight
+		rest = rest[start+end+2:]
+	}
+}
+
+func writeIfActive(out *strings.Builder, stack []condFrame, seg string, trimLeft bool) {
+	if len(stack) > 0 && !stack[len(stack)-1].active {
+		return
+	}
+	if trimLeft {
+		seg = strings.TrimLeft(seg, " \t\r\n")
+	}
+	out.WriteString(seg)
+}
+
+func stepCondFrame(stack []condFrame, tag string, flags starterFlags) ([]condFrame, error) {
+	parentActive := len(stack) == 0 || stack[len(stack)-1].active
+	if expr, ok := strings.CutPrefix(tag, "if "); ok {
+		cond, err := flags.eval(strings.TrimSpace(expr))
+		if err != nil {
+			return nil, err
+		}
+		active := parentActive && cond
+		return append(stack, condFrame{parentActive: parentActive, branchTaken: cond, active: active}), nil
+	}
+	if len(stack) == 0 {
+		return nil, fmt.Errorf("init: unexpected template directive %q", tag)
+	}
+	top := &stack[len(stack)-1]
+	if expr, ok := strings.CutPrefix(tag, "else if "); ok {
+		cond, err := flags.eval(strings.TrimSpace(expr))
+		if err != nil {
+			return nil, err
+		}
+		take := !top.branchTaken && cond
+		top.branchTaken = top.branchTaken || cond
+		top.active = top.parentActive && take
+		return stack, nil
+	}
+	switch tag {
+	case "else":
+		top.active = top.parentActive && !top.branchTaken
+		top.branchTaken = true
+		return stack, nil
+	case "end":
+		return stack[:len(stack)-1], nil
+	default:
+		return nil, fmt.Errorf("init: unsupported template directive %q", tag)
+	}
 }
 
 type testReferences struct {
@@ -96,7 +208,7 @@ func projectTests(root *os.Root, tmpl initTemplate) (testReferences, error) {
 	return tests, nil
 }
 
-func starterTests(root *os.Root, sources *template.Template, tmpl initTemplate) (bool, error) {
+func starterTests(root *os.Root, tmpl initTemplate) (bool, error) {
 	info, err := root.Lstat("main_test.go")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
@@ -114,7 +226,7 @@ func starterTests(root *os.Root, sources *template.Template, tmpl initTemplate) 
 	if info != nil || len(tests.declared) == 0 {
 		return info == nil, nil
 	}
-	stock, err := renderStarter(sources, "main_test.go", tmpl, true)
+	stock, err := renderStarter("main_test.go", tmpl, true)
 	if err != nil {
 		return false, err
 	}
@@ -149,11 +261,7 @@ func checkStarterCompatibility(tmpl initTemplate, tests testReferences) error {
 }
 
 func starterRegistry(root *os.Root, tmpl initTemplate) ([]projectDefault, error) {
-	sources, err := template.ParseFS(starterSources, "scaffold/*.tmpl")
-	if err != nil {
-		return nil, err
-	}
-	tests, err := starterTests(root, sources, tmpl)
+	tests, err := starterTests(root, tmpl)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +281,7 @@ func starterRegistry(root *os.Root, tmpl initTemplate) ([]projectDefault, error)
 		names = append(names, "main_test.go")
 	}
 	for _, name := range names {
-		file, err := renderStarter(sources, name, tmpl, tests)
+		file, err := renderStarter(name, tmpl, tests)
 		if err != nil {
 			return nil, err
 		}

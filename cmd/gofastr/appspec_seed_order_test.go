@@ -85,6 +85,7 @@ seed:
 `
 
 func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("boots a generated app against a fresh DB")
 	}

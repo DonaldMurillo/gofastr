@@ -42,7 +42,7 @@ func TestAuthCardNoticeIsStatus(t *testing.T) {
 func TestCardHeadingHrefStretchesTheHeadingLink(t *testing.T) {
 	h := string(Card(CardConfig{Heading: "Release", HeadingHref: "/blog/r", Article: true, Footer: render.HTML(`<button type="button">Share</button>`)}, render.Text("body")))
 	mustContainS(t, h, `<article class="fui-card fui-card--interactive fui-card--stretched"`, `<a class="fui-card__heading-link" href="/blog/r">Release</a>`)
-	css := cardCSS(style.DefaultTheme())
+	css := flatCSS(cardCSS(style.DefaultTheme()))
 	mustContainS(t, css, `:where([data-cui-comp="ui-card"].fui-card--stretched) { position: relative; }`, `.fui-card--stretched .fui-card__heading-link::after { content: ""; position: absolute; inset: 0;`, `.fui-card--stretched :is(.fui-card__action, .fui-card__footer),`, `z-index: 1;`, `.fui-card--stretched:has(.fui-card__heading-link:focus-visible) {`)
 }
 

@@ -91,8 +91,6 @@ func flagValue(args []string, name string) string {
 func exportDir(args []string) string  { return flagValue(args, "--export") }
 func exportBase(args []string) string { return flagValue(args, "--export-base") }
 
-var siteIslands *island.Manager
-
 func mustRegisterBattery(fwApp *framework.App, b framework.Battery) {
 	if err := fwApp.Batteries.Register(b); err != nil {
 		panic(err)
@@ -111,7 +109,8 @@ func setupServer() *framework.App {
 	docsLink := app.NewOutlet("docs-link")
 	site.SetDefaultLayout(mainLayout(docsLink))
 	registerHome(site, docsLink, siteheader.HomeDocs())
-	registerScreens(site, search)
+	presence := &PresenceScreen{}
+	registerScreens(site, search, presence)
 
 	allowAIBots, markdownNeg := true, true
 	host := uihost.New(site,
@@ -141,7 +140,7 @@ func setupServer() *framework.App {
 	)
 	host.SetStaticFS(homeAssets)
 
-	siteIslands = host.Islands
+	presence.islands = host.Islands
 	host.Islands.SetOnPresenceChange(func(topic string) {
 		rosterHTML := string(renderPresenceRoster(host.Islands.PresenceRoster(topic)))
 		for _, sid := range host.Islands.PresenceSessions(topic) {
@@ -568,7 +567,7 @@ func siteSearchConfig() sitesearch.Config {
 	}
 }
 
-func registerScreens(site *app.App, search *sitesearch.Battery) {
+func registerScreens(site *app.App, search *sitesearch.Battery, presence *PresenceScreen) {
 	group, out := docsGroup()
 	for _, hub := range hubScreens() {
 		group.Screen(guideScreen(hub.Path, hub.Screen, out).Fill(out.Rail, hub.Screen.TOC()), nil)
@@ -594,7 +593,7 @@ func registerScreens(site *app.App, search *sitesearch.Battery) {
 		{"/examples/workspace", &WorkspaceScreen{}, nil},
 		{"/examples/catalog", &CatalogScreen{}, nil},
 		{"/examples/catalog/:id", &CatalogItemScreen{}, []app.ScreenOption{app.InterceptFrom("/examples/catalog", app.ScreenDrawer, "/components/drawerbar")}},
-		{"/examples/presence", &PresenceScreen{}, nil},
+		{"/examples/presence", presence, nil},
 		{"/examples/live-dashboard", &LiveDashboardScreen{}, nil},
 		{"/examples/canvas", &CanvasScreen{}, nil},
 		{"/examples/workflow", &WorkflowScreen{}, []app.ScreenOption{app.NoScreenCache()}},

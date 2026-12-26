@@ -20,6 +20,7 @@ import (
 
 // An Escape pressed while an IME is composing cancels the conversion: it belongs to the candidate window, so.
 func TestClearOnEscSkipsComposing(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <input id="clr" data-cui-clear-on-esc value="きょう">
 <script src="/__gofastr/runtime.js"></script></body></html>`
@@ -45,6 +46,7 @@ func TestClearOnEscSkipsComposing(t *testing.T) {
 
 // TestDispatchRPC_HiddenCheckboxPairIsScalar pins the HTML checkbox idiom: a hidden input followed by a checkbox of.
 func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var bodies []map[string]any
 
@@ -118,6 +120,7 @@ func namedControlPage(form, body string, hold bool) string {
 
 // TestNamedControlKeepsPlainFormClean: a control named querySelector shadows the form's method (HTML's named access).
 func TestNamedControlKeepsPlainFormClean(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
 		`<input type="hidden" name="querySelector" value="x">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
@@ -131,6 +134,7 @@ func TestNamedControlKeepsPlainFormClean(t *testing.T) {
 
 // TestNamedControlDetachedFormRefusal: a form whose control is named isConnected leaves the page while its submit is.
 func TestNamedControlDetachedFormRefusal(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-signal="save-result">`,
 		`<input type="hidden" name="isConnected" value="x">`, true)
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
@@ -146,6 +150,7 @@ func TestNamedControlDetachedFormRefusal(t *testing.T) {
 
 // TestRemovedFormIsNotAnnounced: formerrors announces a refusal after a 50ms beat.
 func TestRemovedFormIsNotAnnounced(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`, ``, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
 		return 422, `{"error":"validation failed","fields":{"email":["is taken"]}}`
@@ -163,6 +168,7 @@ func TestRemovedFormIsNotAnnounced(t *testing.T) {
 
 // TestNamedControlsLetTheFormFinish: controls named setAttribute, removeAttribute and reset shadow the form's own methods.
 func TestNamedControlsLetTheFormFinish(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`,
 		`<input type="hidden" name="setAttribute" value="x"><input type="hidden" name="removeAttribute" value="x"><button type="button" name="reset">Reset</button>`, false)
 	var hits atomic.Int32
@@ -195,6 +201,7 @@ func TestNamedControlsLetTheFormFinish(t *testing.T) {
 
 // TestSecondPressAfterAResetSendsNothing: the second press of a double click can land after the first one's answer emptied the form.
 func TestSecondPressAfterAResetSendsNothing(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-reset>`, ``, false)
 	var hits atomic.Int32
 	srv := formErrorsServer(t, page, func(n int32) (int, string) { hits.Store(n); return 200, `{"ok":true}` })
@@ -218,6 +225,7 @@ const namedMatches = `<input type="hidden" name="matches" value="x">`
 
 // TestNamedMatchesKeepsSubmitIntercepted: a control named matches shadows the form's matches method (HTML's named access).
 func TestNamedMatchesKeepsSubmitIntercepted(t *testing.T) {
+	t.Parallel()
 	for name, form := range map[string]string{
 		"rpc":   `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`,
 		"plain": `<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
@@ -239,6 +247,7 @@ func namedMatchesSubmit(t *testing.T, form string) {
 
 // TestNamedMatchesFallbackReplays: a plain SPA form holding a control named matches, submitted while the RPC module fails to load.
 func TestNamedMatchesFallbackReplays(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`, namedMatches, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -255,6 +264,7 @@ func TestNamedMatchesFallbackReplays(t *testing.T) {
 }
 
 func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
+	t.Parallel()
 	for _, encoding := range []string{"application/json", "multipart/form-data", "text/plain"} {
 		t.Run(encoding, func(t *testing.T) { submitterPostOverrides(t, encoding) })
 	}
@@ -286,6 +296,7 @@ func submitterPostOverrides(t *testing.T, encoding string) {
 }
 
 func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
+	t.Parallel()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
@@ -302,6 +313,7 @@ func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
 }
 
 func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
+	t.Parallel()
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><head><base target="answer"></head><body>
 	<iframe id="answer" name="answer"></iframe>
@@ -322,6 +334,7 @@ func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
 }
 
 func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
+	t.Parallel()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
@@ -338,6 +351,7 @@ func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
 }
 
 func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
+	t.Parallel()
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><body>
 	<form method="post" action="/wrong" enctype="application/json" data-cui-spa>
@@ -359,6 +373,7 @@ func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
 // Exercise the real headless guard and themed asynchronous Cancel/Discard
 // path, rather than stubbing the guard API whose invocation is under test.
 func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
+	t.Parallel()
 	guard, err := os.ReadFile("../../framework/headless/leaveguard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -390,6 +405,7 @@ func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
 // A data-cui-spa form with no method, or a non-GET one, keeps the fetch
 // it had before GET forms navigated: only an explicit GET goes to the URL.
 func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"", "patch"} {
 		t.Run("method="+method, func(t *testing.T) {
 			var recv atomic.Pointer[formRequest]
@@ -414,6 +430,7 @@ func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
 // A JSON form whose submitter picks GET navigates with the query; fetch
 // refuses a GET with a body, so the submission would otherwise be lost.
 func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
+	t.Parallel()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
@@ -430,6 +447,7 @@ func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
 
 // With the rpc module down, a marked form the bridge would POST or PATCH is not replayed natively: the browser would.
 func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"", "patch"} {
 		t.Run("method="+method, func(t *testing.T) {
 			var hits atomic.Int32
@@ -459,6 +477,7 @@ func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
 // A JSON form whose submitter picks GET needs no JSON body, so a module
 // failure replays it as the browser's own GET.
 func TestFormIntercept_MissingModuleJSONGETReplays(t *testing.T) {
+	t.Parallel()
 	var query atomic.Value
 	base := startPollServer(t, `<!doctype html><html><body>
 	<form method="post" action="/wrong" enctype="application/json">
@@ -516,6 +535,7 @@ func typeAndWaitForTimer() chromedp.Action[chromedp.Void] {
 
 // A submit that lands inside the debounce window sends the form once.
 func TestSubmitCancelsPendingInputRPC(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -527,6 +547,7 @@ func TestSubmitCancelsPendingInputRPC(t *testing.T) {
 
 // A form that leaves the page inside its debounce window sends nothing: the timer fired against the detached form.
 func TestDetachedFormSkipsPendingInputRPC(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -565,6 +586,7 @@ func serveInputTriggerRPC(t *testing.T, endpoint, pageHTML string) (string, *ato
 
 // TestInputTrigger drives one input-triggered RPC round trip per carrier shape a hand-written island can take: each.
 func TestInputTrigger(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		sel       string // the control waited for before driving it
@@ -678,6 +700,7 @@ func submitPlainForm(t *testing.T, url string, after ...chromedp.Action[chromedp
 
 // A JSON body carries no form field middleware.CSRF can read, so the bridge sends the page's token as the.
 func TestJSONFormSendsCSRFHeader(t *testing.T) {
+	t.Parallel()
 	var status atomic.Int64
 	csrf := middleware.CSRF(middleware.CSRFConfig{CookieName: "auth_csrf"})
 	url := plainFormPage(t, `<meta name="csrf-token" content="{{tok}}">`,
@@ -710,6 +733,7 @@ func TestJSONFormSendsCSRFHeader(t *testing.T) {
 // A refused data-cui-spa submit shows the server's field errors in place,
 // like a refused data-cui-rpc form.
 func TestSPAFormShowsFieldErrors(t *testing.T) {
+	t.Parallel()
 	url := plainFormPage(t, "",
 		`<form id="f" action="/submit" method="POST" data-cui-spa>
   <div data-hui-field><input id="email" type="text" name="email" value="a@b.com"></div>
@@ -733,6 +757,7 @@ func TestSPAFormShowsFieldErrors(t *testing.T) {
 // A data-cui-spa submit answered 2xx with no redirect still delivers the
 // server's toast.
 func TestSPAFormDeliversToastHeader(t *testing.T) {
+	t.Parallel()
 	url := plainFormPage(t, "",
 		`<form id="f" action="/submit" method="POST" data-cui-spa>
   <input type="text" name="email" value="a@b.com">
@@ -754,6 +779,7 @@ func TestSPAFormDeliversToastHeader(t *testing.T) {
 
 // A plain form with enctype="application/json" posts every successful control, and a name that repeats (a checkbox.
 func TestPlainJSONForm_MultiValueFormKeys(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var got map[string]any
 	hits := 0
@@ -829,6 +855,7 @@ func TestPlainJSONForm_MultiValueFormKeys(t *testing.T) {
 
 // A plain form the runtime intercepts (enctype="application/json", or data-cui-spa) and POSTs creates, exactly as a.
 func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
+	t.Parallel()
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		name, attrs string
@@ -901,6 +928,7 @@ type formRequest struct {
 
 // The dispatcher hands marked GET forms to the existing navigator with a native-shaped query, rather than asking.
 func TestFormIntercept_GETUsesClientNavigation(t *testing.T) {
+	t.Parallel()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
@@ -989,6 +1017,7 @@ func startFormE2EServer(t *testing.T, recv *atomic.Pointer[formRequest]) string 
 }
 
 func TestFormIntercept_FormEnctypeSendsFormEncoded(t *testing.T) {
+	t.Parallel()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
@@ -1045,6 +1074,7 @@ func submitFormE2E(t *testing.T, query string) *formRequest {
 
 // TestFormIntercept_NativeByDefaultForNoEnctype pins the safe-by-default behaviour: a form with no enctype attribute.
 func TestFormIntercept_NativeByDefaultForNoEnctype(t *testing.T) {
+	t.Parallel()
 	got := submitFormE2E(t, "")
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/x-www-form-urlencoded") {
 		t.Errorf("expected native urlencoded for default-enctype form; Content-Type=%q (got intercepted?)", got.contentType)
@@ -1056,6 +1086,7 @@ func TestFormIntercept_NativeByDefaultForNoEnctype(t *testing.T) {
 
 // TestFormIntercept_JSONEnctypeIsIntercepted pins that explicit enctype="application/json" still opts INTO the SPA.
 func TestFormIntercept_JSONEnctypeIsIntercepted(t *testing.T) {
+	t.Parallel()
 	got := submitFormE2E(t, "?enctype=application/json")
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/json") {
 		t.Errorf("enctype=application/json should produce JSON; Content-Type=%q", got.contentType)
@@ -1067,6 +1098,7 @@ func TestFormIntercept_JSONEnctypeIsIntercepted(t *testing.T) {
 
 // TestFormIntercept_DataFuiSPAOptsIn pins that data-cui-spa on a plain urlencoded form opts INTO interception with.
 func TestFormIntercept_DataFuiSPAOptsIn(t *testing.T) {
+	t.Parallel()
 	got := submitFormE2E(t, "?spa=1")
 	// data-cui-spa + no enctype → urlencoded body via the interceptor.
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/x-www-form-urlencoded") {
@@ -1081,6 +1113,7 @@ func TestFormIntercept_DataFuiSPAOptsIn(t *testing.T) {
 var _ sync.Mutex
 
 func TestEnterSubmitsInsertedTextareas(t *testing.T) {
+	t.Parallel()
 	base := startPollServer(t, `<!doctype html><html><head><title>Dynamic form</title></head><body>
 <form id="compose" data-cui-submit-on-enter><div id="part"><textarea id="initial"></textarea></div><input id="other"></form>
 <form id="peer" data-cui-submit-on-enter><textarea id="peer-text"></textarea></form>
@@ -1117,6 +1150,7 @@ func TestEnterSubmitsInsertedTextareas(t *testing.T) {
 
 // The Enter that confirms an IME conversion belongs to the input method, so data-cui-submit-on-enter does not submit the form on it.
 func TestSubmitOnEnterSkipsComposing(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <form id="f" data-cui-submit-on-enter><textarea id="ta" name="requestSubmit">きょう</textarea></form>
 <script src="/__gofastr/runtime.js"></script></body></html>`

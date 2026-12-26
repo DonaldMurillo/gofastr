@@ -419,7 +419,7 @@ func TestSeedAcceptsWhatTheFirstStartAccepts(t *testing.T) {
 }
 
 func TestSeedOfOwnedRowsNeedsAnAdmin(t *testing.T) {
-	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n"
+	const auth, email, password = "  auth:\n    enabled: true\n", "    seed_email: a@example.com\n", "    seed_password: seed-pw-123\n" // not-a-secret: test fixture
 	for _, tc := range []struct {
 		name, app string
 		missing   []string

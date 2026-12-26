@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -55,4 +56,8 @@ func Thumbnail(cfg ThumbnailConfig) render.HTML {
 		ExtraAttrs: html.Attrs{"loading": "lazy", "decoding": "async", "data-cui-internal": ""},
 	})
 	return thumbnailStyle.WrapHTML(html.Span(html.TextConfig{Class: cls, ID: cfg.ID, ExtraAttrs: html.SafeExtraAttrs(cfg.ExtraAttrs)}, img))
+}
+
+func thumbnailCSS(_ style.Theme) string {
+	return staticCSS("thumbnail.css")
 }

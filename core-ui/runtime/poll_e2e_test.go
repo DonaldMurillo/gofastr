@@ -86,6 +86,7 @@ func spaPartial(fetches *atomic.Int32, title, swap, partial, full string) http.H
 
 // TestPoll_SwapsRegion proves the load-bearing behavior: a data-cui-poll element fetches data-cui-poll-src on the.
 func TestPoll_SwapsRegion(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -119,6 +120,7 @@ func TestPoll_SwapsRegion(t *testing.T) {
 
 // TestPoll_ClampsIntervalToFiveSeconds locks the clamp + parser via the module's exposed _pollClampedMs test hook.
 func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head></head><body>
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
@@ -188,6 +190,7 @@ func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
 
 // TestPoll_TeardownOnRemoval proves timers don't leak: after the polled element leaves the DOM, the source endpoint.
 func TestPoll_TeardownOnRemoval(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -219,6 +222,7 @@ func TestPoll_TeardownOnRemoval(t *testing.T) {
 
 // TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss drives the widget polling path end-to-end: a widget catalog.
 func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stateHits := 0
 	// 1s pollMs, the widget poll path doesn't apply the 5s clamp (only data-cui-poll does), so the test observes.
@@ -301,6 +305,7 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 
 // TestWidgetPollNow_RefreshesAfterRPC pins the mutation→authoritative- refresh contract added in #112: after a.
 func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stateHits := 0
 
@@ -351,6 +356,7 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 
 // TestWidgetPollLargeIntervalNoOverflow pins the round-2 fix for the `| 0` 32-bit overflow: a legitimate long.
 func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stateHits := 0
 	const bigMs = 30 * 24 * 60 * 60 * 1000 // 30 days; > math.MaxInt32
@@ -385,6 +391,7 @@ func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
 
 // TestPoll_StopsOnTerminalHeader pins issue #192 on the page-level path: a poll-src handler ends the poll by setting.
 func TestPoll_StopsOnTerminalHeader(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -427,6 +434,7 @@ func TestPoll_StopsOnTerminalHeader(t *testing.T) {
 
 // TestWidgetPoll_StopsOnTerminalHeader pins issue #192 on the widget path: a Builder.Poll widget whose /state.
 func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stateHits := 0
 	// 1s pollMs, the widget poll path doesn't apply the 5s clamp, so
@@ -527,6 +535,7 @@ func waitHits(t *testing.T, hits *atomic.Int64, n int64) {
 
 // TestPoll_LeavesAnUnchangedRegionAlone: a response identical to the last one applied must not replace the region's nodes.
 func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -551,6 +560,7 @@ func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
 
 // TestPoll_WaitsWhileFocusIsInside: a region with keyboard focus inside it is not replaced under the person using it.
 func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int64
 	var terminal atomic.Bool
 	page := `<!doctype html><html><head></head><body>
@@ -619,6 +629,7 @@ func tabStop(t *testing.T, ctx context.Context) string {
 
 // A mouse click leaves focus on the button it clicked.
 func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -651,6 +662,7 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 
 // A region something else redrew is written again even when the server answers what it answered before: "the same.
 func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -677,6 +689,7 @@ func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
 // A hold has an end: a caret left in a field does not stop the region
 // for good. After MAX_HELD ticks it is brought up to date.
 func TestPoll_AHoldEnds(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -712,6 +725,7 @@ func TestPoll_AHoldEnds(t *testing.T) {
 
 // TestPoll_PausesOffScreen: a region far below the viewport is not fetched while it stays there, and a tick that.
 func TestPoll_PausesOffScreen(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div style="height:20000px">spacer</div>
@@ -742,6 +756,7 @@ func TestPoll_PausesOffScreen(t *testing.T) {
 
 // A poll region that leaves the page and comes back polls again.
 func TestPollRegionReinsertedPollsAgain(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="host"><div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div></div>
@@ -773,6 +788,7 @@ func TestPollRegionReinsertedPollsAgain(t *testing.T) {
 
 // A region the server stopped (#192, X-Gofastr-Poll-Stop) stays stopped through a later rescan: only a region that.
 func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -794,6 +810,7 @@ func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
 
 // A widget poll skips a key whose value did not change, so an unchanged count does not re-render or flash its badge.
 func TestPollSkipsUnchangedObject(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

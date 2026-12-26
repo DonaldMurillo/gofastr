@@ -40,6 +40,7 @@ func axNameOf(t *testing.T, ctx context.Context, sel string) string {
 }
 
 func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
+	t.Parallel()
 	toggle := ToggleAction(ToggleActionProps{
 		Endpoint: "/__hui/ok", IdleLabel: "Watch", CommittedLabel: "Watching", AllowUntoggle: true,
 	}, nil)
@@ -80,6 +81,7 @@ func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
 }
 
 func TestE2E_PasswordRevealSwapsAccessibleName(t *testing.T) {
+	t.Parallel()
 	pw := Password(PasswordProps{Name: "pw", ID: "pw"}, nil)
 	b := startBehaviorServer(t, string(pw))
 	ctx := behaviorPage(t, b)

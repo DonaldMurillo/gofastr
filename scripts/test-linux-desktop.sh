@@ -53,7 +53,7 @@ export GOFASTR_LINUX_TEST_OUTPUT="$output"
 # TestNativeGTKLifetimes alone proves several shell lifetimes share a process.
 # -count=1 also forbids a cached success from standing in for actual
 # graphical execution.
-for test in TestNativeGTKWebKit TestNativeGTKLifetimes TestNativeWindowEffects TestNativeGoFastrBridge TestNativeActivation TestNativeActivationGraphical TestNativeFileManager TestNativeProfile TestNativeTray TestNativeTrayGraphical TestNativeNotifications TestNativeNotificationGraphical TestNativePickersAutomated TestLinuxDesktopUpdateNative; do
+for test in TestNativeGTKWebKit TestNativeGTKLifetimes TestNativeWindowEffects TestNativeGoFastrBridge TestNativeActivation TestNativeActivationGraphical TestNativeFileManager TestNativeProfile TestNativeTray TestNativeTrayGraphical TestNativeNotifications TestNativeNotificationGraphical TestNativeNotificationSignals TestNativeNotificationOpensPath TestNativePickersAutomated TestLinuxDesktopUpdateNative; do
   log="$output/$test.log"
   timeout=90s
   pkg=./battery/desktop/linux

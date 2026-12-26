@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"net/url"
 	"strings"
 
@@ -103,33 +104,15 @@ func PaneDeepLink(q url.Values, param string) (slot, key string, ok bool) {
 	return slot, key, true
 }
 
-var paneHostStyle = registerStaticStyle("ui-pane-host", `[data-cui-comp="ui-pane-host"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fui-pane-host-gap, var(--spacing-lg, 16px)); align-items: start; position: relative; }
-[data-cui-comp="ui-pane-host"] .fui-pane-host__pane { min-width: 0; }
-[data-cui-comp="ui-pane-host"] [data-hui-pane][hidden] { display: none; }
-[data-cui-comp="ui-pane-host"].fui-pane-host--secondary-open, [data-cui-comp="ui-pane-host"][data-hui-pane-open~="secondary"] { grid-template-columns: minmax(0, 1fr) var(--fui-pane-host-secondary-w, 360px); }
-[data-cui-comp="ui-pane-host"].fui-pane-host--tertiary-open:not(.fui-pane-host--secondary-open), [data-cui-comp="ui-pane-host"][data-hui-pane-open~="tertiary"]:not([data-hui-pane-open~="secondary"]) { grid-template-columns: minmax(0, 1fr) var(--fui-pane-host-tertiary-w, 300px); }
-[data-cui-comp="ui-pane-host"].fui-pane-host--secondary-open.fui-pane-host--tertiary-open, [data-cui-comp="ui-pane-host"][data-hui-pane-open~="secondary"][data-hui-pane-open~="tertiary"] { grid-template-columns: minmax(0, 1fr) var(--fui-pane-host-secondary-w, 360px) var(--fui-pane-host-tertiary-w, 300px); }
-[data-cui-comp="ui-pane-host"] .fui-pane-host__pane--secondary, [data-cui-comp="ui-pane-host"] .fui-pane-host__pane--tertiary { background: var(--color-surface, transparent); border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-radius: var(--radii-lg, 10px); padding: var(--spacing-lg, 16px); }
-@media (max-width: 768px) {
-  [data-cui-comp="ui-pane-host"], [data-cui-comp="ui-pane-host"].fui-pane-host--secondary-open, [data-cui-comp="ui-pane-host"].fui-pane-host--tertiary-open, [data-cui-comp="ui-pane-host"].fui-pane-host--secondary-open.fui-pane-host--tertiary-open, [data-cui-comp="ui-pane-host"][data-hui-pane-open~="secondary"], [data-cui-comp="ui-pane-host"][data-hui-pane-open~="tertiary"], [data-cui-comp="ui-pane-host"][data-hui-pane-open~="secondary"][data-hui-pane-open~="tertiary"] { grid-template-columns: minmax(0, 1fr); }
-  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"], [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"] { position: fixed; inset-block: 0; inset-inline-end: 0; block-size: 100vh; z-index: var(--z-modal, 300); `+style.OverlayEdgeDrawerCSS("", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))")+` padding: var(--spacing-lg, 16px); padding-block-start: max(var(--spacing-lg, 16px), env(safe-area-inset-top, 0px)); padding-block-end: max(var(--spacing-lg, 16px), env(safe-area-inset-bottom, 0px)); padding-inline-end: max(var(--spacing-lg, 16px), env(safe-area-inset-right, 0px)); --ui-sticky-top: 0px; transition: translate `+style.OverlayEnterDuration+` `+style.OverlayEnterEasing+`, opacity var(--duration-fast, 150ms) var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), display `+style.OverlayEnterDuration+` allow-discrete; }
-  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"][hidden], [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"][hidden] { translate: 100% 0; opacity: 0; pointer-events: none; }
-  [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"][hidden], [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"][hidden], [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="secondary"][hidden], [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="tertiary"][hidden] { translate: -100% 0; }
-  @starting-style {
-    [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"]:not([hidden]), [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"]:not([hidden]) { translate: 100% 0; opacity: 0; }
-    [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"]:not([hidden]), [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"]:not([hidden]), [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="secondary"]:not([hidden]), [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="tertiary"]:not([hidden]) { translate: -100% 0; }
-  }
+var paneHostStyle = registry.RegisterStyle("ui-pane-host", paneHostCSS)
+
+func paneHostCSS(_ style.Theme) string {
+	return staticCSS("paneHost.css") + style.OverlayEdgeDrawerCSS("    ", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))") + staticCSS("paneHost_2.css") + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + `,
+      opacity var(--duration-fast, 150ms) var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+      display ` + style.OverlayEnterDuration + staticCSS("paneHost_3.css") + style.OverlayEdgeDrawerCSS("  ", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))") + staticCSS("paneHost_4.css") + style.OverlayBackdropCSS("  ", "var(--fui-pane-host-scrim, "+style.OverlayScrim+")") + `  z-index: calc(var(--z-modal, 300) - 1);
+  cursor: pointer;
 }
-[data-hui-pane-mode="overlay"] [data-hui-pane="secondary"]:not([hidden]), [data-hui-pane-mode="overlay"] [data-hui-pane="tertiary"]:not([hidden]) { position: fixed; inset-block: 0; inset-inline-end: 0; block-size: 100vh; z-index: var(--z-modal, 300); `+style.OverlayEdgeDrawerCSS("", "end", "min(85vw, var(--fui-pane-host-drawer-w, var(--ui-overlay-drawer-width, 400px)))")+` padding: var(--spacing-lg, 16px); padding-block-start: max(var(--spacing-lg, 16px), env(safe-area-inset-top, 0px)); padding-block-end: max(var(--spacing-lg, 16px), env(safe-area-inset-bottom, 0px)); padding-inline-end: max(var(--spacing-lg, 16px), env(safe-area-inset-right, 0px)); --ui-sticky-top: 0px; }
-[data-hui-pane-mode="overlay"]::before { content: ""; position: fixed; inset: 0; `+style.OverlayBackdropCSS("", "var(--fui-pane-host-scrim, "+style.OverlayScrim+")")+` z-index: calc(var(--z-modal, 300) - 1); cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-hui-pane-mode="overlay"]::before { animation: fui-pane-host-scrim-in `+style.OverlayEnterDuration+` `+style.OverlayEnterEasing+`; }
-  @keyframes fui-pane-host-scrim-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
+  [data-hui-pane-mode="overlay"]::before {
+    animation: fui-pane-host-scrim-in ` + style.OverlayEnterDuration + ` ` + style.OverlayEnterEasing + staticCSS("paneHost_5.css")
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"], [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"] { transition: none; }
-  [data-hui-pane-mode="overlay"]::before { animation: none; }
-}`)

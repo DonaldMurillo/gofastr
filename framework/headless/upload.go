@@ -107,8 +107,8 @@ func DropStatusHooks() html.Attrs {
 	return Internal(Mark(kv("role", "status"), "data-hui-drop-status"))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_upload_1() {
+	registerBuiltin(Spec{
 		Name:    "FileUpload",
 		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartDropClear, PartStatus},
 		Hooks:   []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list", "data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many", "data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},

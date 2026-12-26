@@ -280,10 +280,4 @@ func exactText(ctx context.Context, v float64) string {
 	return s
 }
 
-var scatterChartStyle = registerStaticStyle("ui-scatter-chart", `[data-cui-comp="ui-scatter-chart"] { display: block; max-inline-size: 100%; }
-[data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__grid { stroke: var(--color-border, #E4E4E7); stroke-width: 1; opacity: var(--opacity-muted, 0.6); }
-[data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__axis { stroke: var(--color-border, #E4E4E7); stroke-width: 1; }
-[data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__tick, [data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__legend { font-size: var(--text-xs, 0.75rem); font-variant-numeric: tabular-nums; fill: var(--color-text-muted, #52525B); }
-[data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__title { font-size: var(--text-xs, 0.75rem); font-weight: var(--font-weight-medium); fill: var(--color-text, #09090B); }
-[data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__point { stroke: var(--color-surface, #FFFFFF); stroke-width: 1; }
-`+cssChartPalette(`[data-cui-comp="ui-scatter-chart"] .fui-scatter-chart__point--%s`, "fill"))
+var scatterChartStyle = registerStaticCSS("ui-scatter-chart", "scatterChart.css")

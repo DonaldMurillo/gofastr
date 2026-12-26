@@ -438,8 +438,8 @@ func tableBodyCell(b Box, col Column, content render.HTML, hasContent bool) rend
 	return b.El(tag, PartCell, Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), internalIf(hasContent && content == "", td)), content)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_table_1() {
+	registerBuiltin(Spec{
 		Name: "Table", Anatomy: []Part{PartRoot, PartScroll, PartTable, PartCaption, PartHead, PartRow, PartHeader, PartSort, PartBody, PartCell, PartEmpty, PartStatus, PartTableSelect, PartControl},
 		Hooks: []string{"data-hui-table", "data-hui-table-signal", "data-hui-table-sort", "data-hui-table-scroll", "data-hui-table-status", "data-hui-table-announcement", "data-hui-table-select-all"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

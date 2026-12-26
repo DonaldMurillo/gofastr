@@ -148,6 +148,7 @@ func (c *choiceRPC) openDialog() {
 
 // A radio or checkbox that carries data-cui-rpc is both the trigger and the value.
 func TestChoiceRPCKeepsItsSelection(t *testing.T) {
+	t.Parallel()
 	c := openChoiceRPC(t)
 
 	// Two radios clicked before the RPC module is in: only the one still
@@ -170,6 +171,7 @@ func TestChoiceRPCKeepsItsSelection(t *testing.T) {
 // A server that answers 200 with the control as it saved it decides what
 // the control shows.
 func TestChoiceRPCAnswerRedrawsControl(t *testing.T) {
+	t.Parallel()
 	c := openChoiceRPC(t)
 	c.eval(`window.before = document.getElementById('redrawn-low')`)
 	c.do(chromedp.Click(chromedp.ID("redrawn-high")))
@@ -179,6 +181,7 @@ func TestChoiceRPCAnswerRedrawsControl(t *testing.T) {
 // A module that cannot load is reported, for a widget's form and for its
 // clicks in a tab whose older boot has no _rpcClick.
 func TestWidgetReportsMissingRPCModule(t *testing.T) {
+	t.Parallel()
 	c := openChoiceRPC(t, "rpc")
 	c.openDialog()
 	c.eval(`window.warned = 0; console.warn = (m) => { window.warned += /RPC module unavailable/.test(m); };
@@ -192,6 +195,7 @@ func TestWidgetReportsMissingRPCModule(t *testing.T) {
 
 // TestDispatchRPC_FormFailureShowsFieldErrors: a form whose submission the server refuses with the validation.
 func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 
 	mux := http.NewServeMux()
@@ -262,6 +266,7 @@ func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
 
 // TestDispatchRPC_RetryKeepsErrorsUntilResponse: re-submitting a refused data-cui-rpc form must not clear.
 func TestDispatchRPC_RetryKeepsErrorsUntilResponse(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 
 	mux := http.NewServeMux()
@@ -311,6 +316,7 @@ func TestDispatchRPC_RetryKeepsErrorsUntilResponse(t *testing.T) {
 
 // TestDispatchRPC_FormNetworkErrorIsNotSilent: a data-cui-rpc form whose fetch fails (offline, a dropped connection).
 func TestDispatchRPC_FormNetworkErrorIsNotSilent(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -371,6 +377,7 @@ func TestDispatchRPC_FormNetworkErrorIsNotSilent(t *testing.T) {
 
 // TestDispatchRPC_FormAnsweredSaveIsNotANetworkError: the network-error toast and the failed form result belong to a.
 func TestDispatchRPC_FormAnsweredSaveIsNotANetworkError(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	mountCoreJS(t, mux)
@@ -440,6 +447,7 @@ func (s staleStep) serve(w http.ResponseWriter, r *http.Request, crossOrigin str
 
 // TestDispatchRPC_StaleFormResponseDropped: a form with no data-cui-rpc-signal has no abort controller, so two quick submits race.
 func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -603,6 +611,7 @@ func runStaleCase(t *testing.T, js string, tc staleCase) {
 
 // TestDispatchRPC_MultiValueFormKeys pins that a data-cui-rpc form with repeated field names (checkbox group,.
 func TestDispatchRPC_MultiValueFormKeys(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var got map[string]any
 	hits := 0
@@ -852,6 +861,7 @@ const (
 // The click is not cancelled, so nothing but the answer says whether the
 // server has the choice the page shows. One it did not take goes back.
 func TestRefusedCheckableRPCGoesBack(t *testing.T) {
+	t.Parallel()
 	const island = `<div id="island">`
 	swap := `$('island').innerHTML = $('island').innerHTML;`
 	for _, tc := range []choiceCase{
@@ -1080,6 +1090,7 @@ $('x').click(); $('save').click(); await wait(600); see()`,
 
 // A checkbox or radio behind data-cui-confirm sends its new value once the question is accepted.
 func TestConfirmedCheckableRPC(t *testing.T) {
+	t.Parallel()
 	askBox := `<input type="checkbox" id="x" name="x" data-cui-rpc="/act"` + askAttr
 	for _, tc := range []choiceCase{
 		{name: "checkbox accepted", page: inForm(askBox + `>`),
@@ -1134,6 +1145,7 @@ $('b').click(); await wait(100); $('c').click(); await asked(); await sent(1); a
 
 // Clicks, saves and answers in random orders end on what the server last accepted: the newest accepted request that.
 func TestCheckableRPCInAnyOrder(t *testing.T) {
+	t.Parallel()
 	choiceCase{page: `<div id="page"></div>`, script: `
 const NS = window.__gofastr, out = [], turn = async () => { for (let i = 0; i < 9; i++) await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); };
 for (const m of ['rpc', 'confirm', 'formerrors']) await NS.loadModule(m);
@@ -1173,6 +1185,7 @@ for (let trial = 0; trial < 400 && !seen.length; trial++) {
 
 // TestRPCAddressFollowsWhatThePageShows: the address of an RPC's answer names what that answer shows, so it is.
 func TestRPCAddressFollowsWhatThePageShows(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>rpc address</title></head><body>
 <p id="is" data-cui-signal="is">one</p>
 <button id="go" data-cui-rpc="/api/two" data-cui-rpc-signal="is">Go</button>
@@ -1230,6 +1243,7 @@ const held = `
 
 // TestRPCAddressStaysWithTheReader: an answer that ends when the reader is on the way to another page, or has opened.
 func TestRPCAddressStaysWithTheReader(t *testing.T) {
+	t.Parallel()
 	site := startInterceptStackServer(t)
 	const escape = `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`
 	const leave = `window.__gofastr.navigate('/slow-page')`
@@ -1320,6 +1334,7 @@ const sent = `
 
 // TestRPCAddressIsOfThePaneTheControlIsIn: an answer writes the address when it is that of the page or the pane its.
 func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
+	t.Parallel()
 	site := ownedModalSite(t, "back", false, "")
 	for name, tc := range map[string]struct{ run, want string }{
 		"two controls of a pane": {`await open(); await press('a-sort', 'one'); await press('a-sort', 'two'); await answer('one'); const first = at(); await answer('two'); return first + ' ' + at();`,
@@ -1405,6 +1420,7 @@ func TestRPCAddressIsOfThePaneTheControlIsIn(t *testing.T) {
 // TestRPCInAnEmbedWritesNoAddress: an embed has no router, also when it loads the
 // module for view transitions, and what an answer does there is all the same.
 func TestRPCInAnEmbedWritesNoAddress(t *testing.T) {
+	t.Parallel()
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)
@@ -1481,6 +1497,7 @@ func busyRig(t *testing.T, page string) (*httptest.Server, *atomic.Int32, chan s
 
 // A data-cui-rpc trigger the runtime cannot disable (a span, a link) sends one request per settled dispatch: a.
 func TestBusyRPCTriggerSendsOnce(t *testing.T) {
+	t.Parallel()
 	srv, hits, hold := busyRig(t, `<span id="go" data-cui-rpc="/rpc">Go</span>`)
 	ctx := chromedptest.Context(t)
 
@@ -1499,6 +1516,7 @@ func TestBusyRPCTriggerSendsOnce(t *testing.T) {
 // A control carries a value, so a second change while the first is in
 // flight still goes out: the server must see the newest state.
 func TestControlRPCSendsEveryChange(t *testing.T) {
+	t.Parallel()
 	srv, hits, _ := busyRig(t, `<input type="checkbox" id="go" name="on" data-cui-rpc="/rpc">`)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](`(() => { const g = document.getElementById('go'); g.click(); g.click(); })()`), chromedp.Sleep(400*time.Millisecond))
@@ -1509,6 +1527,7 @@ func TestControlRPCSendsEveryChange(t *testing.T) {
 
 // A data-cui-rpc form whose method is POST creates, so a re-submit while its own POST is in flight is dropped: a.
 func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
+	t.Parallel()
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		method string
@@ -1543,6 +1562,7 @@ func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 
 // A data-cui-rpc carrier that is not a form serializes its named, enabled controls "exactly like a form's".
 func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var bodies []map[string]any
 	js := MustRuntimeJS()
@@ -1602,6 +1622,7 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 // Clicking inside a non-form data-cui-rpc-trigger="input" carrier must
 // not dispatch the RPC: only input events trigger it.
 func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	js := MustRuntimeJS()
 	mux := http.NewServeMux()
@@ -1635,6 +1656,7 @@ func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
 
 // An input-triggered carrier nested inside an outer non-form click carrier must stop click dispatch instead of.
 func TestNestedInputCarrierBlocksOuterRPCInDocumentAndWidget(t *testing.T) {
+	t.Parallel()
 	var outerHits, innerHits, btnHits atomic.Int32
 	js := MustRuntimeJS()
 	mux := http.NewServeMux()
@@ -1679,6 +1701,7 @@ func TestNestedInputCarrierBlocksOuterRPCInDocumentAndWidget(t *testing.T) {
 }
 
 func TestRPCRequestContentTypes(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "GET", "HEAD", "multipart"} {
 		t.Run(method, func(t *testing.T) { rpcRequestContentType(t, method) })
 	}
@@ -1748,6 +1771,7 @@ func rpcContentTypeServer(t *testing.T, method string, received *atomic.Pointer[
 }
 
 func TestRPCMixedCaseJSONResponse(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -1788,6 +1812,7 @@ func TestRPCMixedCaseJSONResponse(t *testing.T) {
 
 // TestQueuedSaveSendsWhatWasConfirmed: save "one", change to "two" and save (queued behind the first), then type without saving.
 func TestQueuedSaveSendsWhatWasConfirmed(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, typed := range []string{"three", "one"} {
 			t.Run(kind+" then "+typed, func(t *testing.T) { queuedSaveSendsConfirmed(t, kind, typed) })
@@ -1818,6 +1843,7 @@ const holdRPCModule = `(() => {
 
 // TestColdSubmitStaysOnItsPage: a layout form submitted on /a while the RPC module is still loading belongs to /a.
 func TestColdSubmitStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var bodies string
@@ -1833,6 +1859,7 @@ func TestColdSubmitStaysOnItsPage(t *testing.T) {
 
 // TestDebouncedInputStaysOnItsPage: a layout form that saves as you type, edited on /a.
 func TestDebouncedInputStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="1500"`, 1)
 	srv := commitSite(t, form, true, false)
@@ -1846,6 +1873,7 @@ func TestDebouncedInputStaysOnItsPage(t *testing.T) {
 
 // TestFormBusyClearsAfterAButtonInside: a form's save and then an RPC button inside that form, both in flight.
 func TestFormBusyClearsAfterAButtonInside(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `<button type="submit"`,
 		`<button type="button" id="ping" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="PATCH">Ping</button><button type="submit"`, 1)
 	srv := commitSite(t, form, true, false)
@@ -1859,6 +1887,7 @@ func TestFormBusyClearsAfterAButtonInside(t *testing.T) {
 
 // TestAfterDisableWithNamedSetAttribute: a form marked data-cui-rpc-after-disable holds a control named.
 func TestAfterDisableWithNamedSetAttribute(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-after-disable data-cui-rpc-signal="save-result">`,
 		`<input type="hidden" name="setAttribute" value="x">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
@@ -1872,6 +1901,7 @@ func TestAfterDisableWithNamedSetAttribute(t *testing.T) {
 
 // TestRPCErrorToastShowsServerMessage: a non-form data-cui-rpc button carrying data-cui-rpc-error-toast turns a.
 func TestRPCErrorToastShowsServerMessage(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>rpc error</title></head><body>
 <button id="del" data-cui-rpc="/api/things/1" data-cui-rpc-method="DELETE"
   data-cui-rpc-error-toast="Could not delete this thing.">Delete</button>
@@ -1983,6 +2013,7 @@ func leaveAndReturn(shown *int, sameDoc *bool) chromedp.Action[chromedp.Void] {
 
 // TestBackAfterIslandMutationShowsServerState: a POST island RPC adds a row; a link away and Back must show the row.
 func TestBackAfterIslandMutationShowsServerState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		method  string
 		renders int // of /a, by the end
@@ -2012,6 +2043,7 @@ func TestBackAfterIslandMutationShowsServerState(t *testing.T) {
 
 // TestBackAfterActionShowsServerState: the action primitive (the toggle and optimistic adapters' request) is a write too.
 func TestBackAfterActionShowsServerState(t *testing.T) {
+	t.Parallel()
 	s := startIslandSrv(t, "POST")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var shown int
@@ -2037,6 +2069,7 @@ var lateAnswers = map[string]string{
 
 // TestLateAnswerLeavesTheNextPage: a layout form outlives the swap to /b, so its answer from /a, whatever it is, is /a's.
 func TestLateAnswerLeavesTheNextPage(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, answer := range []string{"200", "422 body", "rejected", "redirect"} {
 			if kind == "plain" && answer == "redirect" {
@@ -2075,6 +2108,7 @@ document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.d
 
 // The bridge calls preventDefault() before awaiting src/rpc.js so a click that lands mid-download is not lost.
 func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
+	t.Parallel()
 	var posts atomic.Int32
 
 	mux := http.NewServeMux()
@@ -2112,6 +2146,7 @@ func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
 
 // The counterpart: a data-cui-rpc form must NOT be submitted natively when the module is missing.
 func TestRPCFormIsNotNativelySubmittedWhenModuleMissing(t *testing.T) {
+	t.Parallel()
 	var posts atomic.Int32
 
 	mux := http.NewServeMux()
@@ -2213,6 +2248,7 @@ func evictSrv(t *testing.T) *httptest.Server {
 
 // A delete that navigates away leaves its own page stale: Back served the deleted record from the screen cache.
 func TestUnsafeRPCEvictsItsPage(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"", "/es"} {
 		t.Run("prefix="+prefix, func(t *testing.T) {
 			srv := evictSrv(t)
@@ -2252,6 +2288,7 @@ const endStream = `window.__body.enqueue(new TextEncoder().encode('"ok"')); wind
 
 // TestStreamedSaveKeepsNewerEdits: a data-cui-rpc-reset form saves, the 200 answers, and the reader types while its.
 func TestStreamedSaveKeepsNewerEdits(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" data-cui-rpc-reset`, 1)
 	for _, tc := range []struct{ name, typed, want string }{
 		{"edited", `setEmail('three');`, "three"},
@@ -2280,6 +2317,7 @@ const stubWidget = `window.__dismissed = 0; window.__gofastr._widgets.qa = { dis
 
 // TestCloseAndNavigateKeepNewerEdits: a quick-add form that closes its widget and navigates on success.
 func TestCloseAndNavigateKeepNewerEdits(t *testing.T) {
+	t.Parallel()
 	form := `<div data-cui-widget="qa">` + strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-close data-cui-rpc-navigate="/b"`, 1) + `</div>`
 	for _, tc := range []struct {
@@ -2307,6 +2345,7 @@ func TestCloseAndNavigateKeepNewerEdits(t *testing.T) {
 
 // TestNamedInputTriggerReportsClean: a named input inside a form sends itself as you type.
 func TestNamedInputTriggerReportsClean(t *testing.T) {
+	t.Parallel()
 	page := namedControlPage(`<form id="f">`, `<input id="q" name="q" data-cui-rpc="/rpc/save" data-cui-rpc-trigger="input">`, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
@@ -2320,6 +2359,7 @@ func TestNamedInputTriggerReportsClean(t *testing.T) {
 
 // TestNavigateAfterToastKeepsNewerEdits: a save that toasts before it navigates, with the toast module slow to load.
 func TestNavigateAfterToastKeepsNewerEdits(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`, 1)
 	const spyNav = `const G = window.__gofastr, nav = G.navigate; window.__did = []; G.navigate = function (p, o) { window.__did.push(p); return nav.call(this, p, o); }`
@@ -2381,6 +2421,7 @@ func runEffectCases(t *testing.T, cases []effectCase) {
 
 // TestResetSaveStillOpensAndNavigates: a data-cui-rpc-reset form that also opens a widget or navigates.
 func TestResetSaveStillOpensAndNavigates(t *testing.T) {
+	t.Parallel()
 	opens := withAttrs(`data-cui-rpc-reset data-cui-rpc-open="next"`)
 	navs := withAttrs(`data-cui-rpc-reset data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`)
 	runEffectCases(t, []effectCase{
@@ -2393,6 +2434,7 @@ func TestResetSaveStillOpensAndNavigates(t *testing.T) {
 
 // TestFixedBodySaveKeepsNewerEdits: a form whose data-cui-rpc-body is fixed still holds what the reader types in its fields.
 func TestFixedBodySaveKeepsNewerEdits(t *testing.T) {
+	t.Parallel()
 	const body = `data-cui-rpc-body='{"save":true}' `
 	navs := withAttrs(body + `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`)
 	runEffectCases(t, []effectCase{
@@ -2407,6 +2449,7 @@ func TestFixedBodySaveKeepsNewerEdits(t *testing.T) {
 
 // TestDisabledTriggerStillOpensAndNavigates: a named input disables itself while its save is in flight and is.
 func TestDisabledTriggerStillOpensAndNavigates(t *testing.T) {
+	t.Parallel()
 	input := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
 		`<input id="q" name="q" value="x" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-open="next"><div data-hui-field="">`, 1)
 	sel := strings.Replace(commitForm("rpc"), `<div data-hui-field="">`,
@@ -2422,6 +2465,7 @@ func TestDisabledTriggerStillOpensAndNavigates(t *testing.T) {
 
 // TestHiddenWidgetKeepsReopenedDraft: a save that closes its widget, toasts and navigates.
 func TestHiddenWidgetKeepsReopenedDraft(t *testing.T) {
+	t.Parallel()
 	form := `<div data-cui-widget="qa">` + withAttrs(`data-cui-rpc-close data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`) + `</div>`
 	const hides = `window.__gofastr._widgets.qa = { dismiss() { document.getElementById('f').hidden = true; } }`
 	const reopen = `document.getElementById('f').hidden = false; document.getElementById('email').value = 'second draft'`
@@ -2434,6 +2478,7 @@ func TestHiddenWidgetKeepsReopenedDraft(t *testing.T) {
 
 // TestOverlappingInputAndFormSaveKeepsFieldAndNavigates: a named input with its own debounced RPC stays enabled.
 func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(withAttrs(`data-cui-rpc-navigate="/b"`), `<div data-hui-field="">`,
 		`<input id="q" name="q" value="alpha" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, false, false)
@@ -2451,6 +2496,7 @@ func TestOverlappingInputAndFormSaveKeepsFieldAndNavigates(t *testing.T) {
 
 // TestUnnamedFieldEditNotErasedByReset: a fixed-body reset form carrying an unnamed input (and a multiple email.
 func TestUnnamedFieldEditNotErasedByReset(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(withAttrs(`data-cui-rpc-body='{"save":true}' data-cui-rpc-reset`), `<div data-hui-field="">`,
 		`<input id="note" type="text"><input id="multi" type="email" multiple value="a@b.c"><div data-hui-field="">`, 1)
 	srv := commitSite(t, form, true, false)
@@ -2464,6 +2510,7 @@ func TestUnnamedFieldEditNotErasedByReset(t *testing.T) {
 
 // TestSignalDetachBeforeDismissCancelsNavigate: when a form's own success signal synchronously replaces the region.
 func TestSignalDetachBeforeDismissCancelsNavigate(t *testing.T) {
+	t.Parallel()
 	form := `<div data-cui-widget="qa"><div id="slot" data-cui-signal="box" data-cui-signal-mode="html">` +
 		withAttrs(`data-cui-rpc-signal="box" data-cui-rpc-close data-cui-rpc-navigate="/b"`) +
 		`</div></div>`
@@ -2523,6 +2570,7 @@ var waitOnB = chromedp.Poll[chromedp.Void](`document.getElementById('page')?.tex
 
 // TestQueuedSaveIsDroppedOnTheNextPage: a changed save queued behind the one in flight on /a is /a's.
 func TestQueuedSaveIsDroppedOnTheNextPage(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { queuedSaveDropped(t, kind) })
 	}
@@ -2572,6 +2620,7 @@ func queuedSaveDropped(t *testing.T, kind string) {
 
 // TestSuccessEffectsStayOnTheirPage: a 200 whose success effect waits on a module (the toast before.
 func TestSuccessEffectsStayOnTheirPage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, attrs, module, spy, read string }{
 		{"navigate after the toast", `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/a"`, "headless-feedback",
 			`const G = window.__gofastr, nav = G.navigate; window.__did = []; G.navigate = function (p, o) { window.__did.push(p); return nav.call(this, p, o); }`, `JSON.stringify(window.__did)`},
@@ -2600,6 +2649,7 @@ func successEffectStays(t *testing.T, carrier, attrs, module, spy, read string) 
 
 // TestSupersededBodyLeavesTheSignal: a 200 whose body is still reading when the reader queues a changed save is.
 func TestSupersededBodyLeavesTheSignal(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-signal="save-result"`, 1)
 	srv := commitSite(t, form, true, false)
@@ -2615,6 +2665,7 @@ func TestSupersededBodyLeavesTheSignal(t *testing.T) {
 
 // TestSupersededWriteStillEvicts: a 200 to a save the reader has since superseded still evicts what the server names.
 func TestSupersededWriteStillEvicts(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("rpc"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	// The first save answers 200 naming /list; the next one 422.
@@ -2628,6 +2679,7 @@ func TestSupersededWriteStillEvicts(t *testing.T) {
 
 // TestWriteDuringNavigationEvictsTheShownPage: a save sent while a navigation to /b is loading ran on /a, the page.
 func TestWriteDuringNavigationEvictsTheShownPage(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("rpc"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var inv string
@@ -2639,6 +2691,7 @@ func TestWriteDuringNavigationEvictsTheShownPage(t *testing.T) {
 
 // TestDeferredErrorClearSkipsTheNextPage: a 200 to a form showing the server's error clears it once formerrors loads.
 func TestDeferredErrorClearSkipsTheNextPage(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { deferredClearSkipped(t, kind) })
 	}
@@ -2676,6 +2729,7 @@ const refuseAnswer = `new Response('{"error":"validation failed","fields":{"emai
 
 // TestFailedRPCLoadSkipsTheNativeReplay: a plain SPA form submitted on /a while the RPC module loads.
 func TestFailedRPCLoadSkipsTheNativeReplay(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	const spyReplay = `window.__replays = []; HTMLFormElement.prototype.requestSubmit = function () { window.__replays.push(new FormData(this).get('email')); }`
@@ -2703,6 +2757,7 @@ const acceptConfirm = `document.querySelector('body > dialog [data-cui-confirm-p
 
 // TestConfirmStaysOnItsPage: a gated save asked on /a.
 func TestConfirmStaysOnItsPage(t *testing.T) {
+	t.Parallel()
 	for _, c := range confirmCarriers {
 		t.Run(c.name+" load", func(t *testing.T) { confirmDuringLoad(t, c.form+confirmTemplate, c.click) })
 		t.Run(c.name+" open", func(t *testing.T) { confirmWhileOpen(t, c.form+confirmTemplate, c.click) })
@@ -2732,6 +2787,7 @@ func confirmWhileOpen(t *testing.T, form, click string) {
 
 // TestNextPageSaveIsNotADoubleClick: a layout form's save is in flight from /a when the reader moves to /b and saves.
 func TestNextPageSaveIsNotADoubleClick(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { nextPageSaveSent(t, kind) })
 	}
@@ -2750,6 +2806,7 @@ func nextPageSaveSent(t *testing.T, kind string) {
 
 // TestSuccessEffectsSkipARemovedForm: a 200 whose success effect waits on a module (the toast before.
 func TestSuccessEffectsSkipARemovedForm(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, attrs, module, spy string }{
 		{"navigate after the toast", `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/b"`, "headless-feedback",
 			`const G = window.__gofastr, nav = G.navigate; window.__did = []; G.navigate = function (p, o) { window.__did.push(p); return nav.call(this, p, o); }`},
@@ -2773,6 +2830,7 @@ func removedFormSkipsEffect(t *testing.T, attrs, module, spy string) {
 
 // TestRedirectReadOnAnotherPageStaysThere: a plain form's save on /a answers with a redirect, and the page reads the.
 func TestRedirectReadOnAnotherPageStaysThere(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("plain"), true, false)
 	const redirected = `Object.defineProperties(new Response('<p>saved</p>'), { redirected: { value: true }, url: { value: location.origin + '/a?saved=1' } })`
 	for name, moves := range map[string]bool{"moved": true, "stayed": false} {
@@ -2804,6 +2862,7 @@ func TestRedirectReadOnAnotherPageStaysThere(t *testing.T) {
 
 // A data-cui-rpc form with two named submit buttons sends the one the user pressed, as a native submit would.
 func TestRPCFormSendsClickedSubmitter(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var bodies []map[string]any
 
@@ -2857,6 +2916,7 @@ func TestRPCFormSendsClickedSubmitter(t *testing.T) {
 
 // An RPC carrying data-cui-rpc-success-action puts that action on its success toast: a button labelled as the.
 func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -2916,6 +2976,7 @@ func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
 
 // TestRPCSuccessToastShowsTitleAndSurvivesNavigate: a form RPC carrying data-cui-rpc-success-toast toasts the.
 func TestRPCSuccessToastShowsTitleAndSurvivesNavigate(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	mountRuntimeJS(t, mux)
@@ -3030,6 +3091,7 @@ func planSetHandler(t *testing.T, mu *sync.Mutex, recorded *map[string]string, h
 
 // TestSegmentedControl_RPCPostsSelectedValue is the core proof for #194: a SegmentedControl radio inside a <form>.
 func TestSegmentedControl_RPCPostsSelectedValue(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	var recorded map[string]string
@@ -3066,6 +3128,7 @@ func TestSegmentedControl_RPCPostsSelectedValue(t *testing.T) {
 
 // TestSegmentedControl_RPCExplicitBodyWins pins the precedence contract: an explicit data-cui-rpc-body must still.
 func TestSegmentedControl_RPCExplicitBodyWins(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	var recorded map[string]string
@@ -3098,6 +3161,7 @@ func TestSegmentedControl_RPCExplicitBodyWins(t *testing.T) {
 
 // TestSegmentedControl_RPCNoFormDoesNotError pins requirement #3: a form control with NO enclosing form (node.form.
 func TestSegmentedControl_RPCNoFormDoesNotError(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	var recorded map[string]string
@@ -3148,6 +3212,7 @@ func TestSegmentedControl_RPCNoFormDoesNotError(t *testing.T) {
 
 // TestKiln_RPCFormControlCarriesValue covers the SIBLING dispatcher (_dispatchKiln) for the same class of bug: a.
 func TestKiln_RPCFormControlCarriesValue(t *testing.T) {
+	t.Parallel()
 
 	var mu sync.Mutex
 	var recorded map[string]string

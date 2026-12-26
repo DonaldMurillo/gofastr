@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,7 +230,9 @@ func latencyTable(area latencyArea, chosen []request) render.HTML {
 	if area.From.IsZero() {
 		return html.Paragraph(html.TextConfig{}, render.Text("Drag a box over the dots. The server lists the requests inside it."))
 	}
-	slices.SortFunc(chosen, func(a, b request) int { return cmp.Compare(b.Took, a.Took) })
+	sort.Slice(chosen, func(i, j int) bool {
+		return (func(a, b request) int { return cmp.Compare(b.Took, a.Took) })(chosen[i], chosen[j]) < 0
+	})
 	rows := make([]ui.Row, 0, latencyRows)
 	for _, r := range chosen[:min(len(chosen), latencyRows)] {
 		rows = append(rows, ui.Row{Cells: map[string]render.HTML{

@@ -23,6 +23,7 @@ func computedServer(t *testing.T, head, body, reducers string) string {
 }
 
 func TestComputedModule_NoEval(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("src/computed.js")
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,7 @@ func TestComputedModule_NoEval(t *testing.T) {
 }
 
 func TestComputed_RecomputesOnDepChange(t *testing.T) {
+	t.Parallel()
 	url := computedServer(t, `<script type="application/json" id="gofastr-signals">{"org.company":"Acme"}</script>`,
 		`<span id="company" data-cui-signal="org.company">Acme</span><h1 id="greeting" data-cui-signal="org.greeting" data-cui-computed="greet" data-cui-computed-deps="org.company"></h1><button id="rename" data-cui-signal-set="org.company:Globex">rename</button>`,
 		`R.greet = (v) => 'Hello ' + v['org.company'];`)
@@ -46,6 +48,7 @@ func TestComputed_RecomputesOnDepChange(t *testing.T) {
 }
 
 func TestComputed_CycleStops(t *testing.T) {
+	t.Parallel()
 	url := computedServer(t, `<script type="application/json" id="gofastr-signals">{"c.x":0}</script>`,
 		`<span id="a" data-cui-signal="c.a" data-cui-computed="ra" data-cui-computed-deps="c.x,c.b"></span><span id="b" data-cui-signal="c.b" data-cui-computed="rb" data-cui-computed-deps="c.a"></span><button id="bump" data-cui-signal-set="c.x:1">bump</button>`,
 		`window.__raCalls = 0; R.ra = (v) => { window.__raCalls++; return String(v['c.x']) + 'a'; }; R.rb = (v) => String(v['c.a']) + 'b';`)
@@ -64,6 +67,7 @@ func TestComputed_CycleStops(t *testing.T) {
 }
 
 func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
+	t.Parallel()
 	url := computedServer(t, ``,
 		`<div id="out" data-cui-signal="page.out" data-cui-signal-mode="html" data-cui-computed="echo" data-cui-computed-deps="page.q"></div>`,
 		`R.echo = (v) => v['page.q'] == null ? '' : String(v['page.q']);`)
@@ -80,6 +84,7 @@ func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
 }
 
 func TestBackRestoresFirstPageSignals(t *testing.T) {
+	t.Parallel()
 	base := newRuntimeSite(t,
 		route("/b", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Gofastr-Partial", "true")
@@ -111,6 +116,7 @@ func TestBackRestoresFirstPageSignals(t *testing.T) {
 }
 
 func TestFullDocNavAppliesPageSignals(t *testing.T) {
+	t.Parallel()
 	doc := func(seed, body string) string {
 		return htmlDoc(
 			`<title>t</title><script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/c","layouts":["l:site"]},{"path":"/d"}]</script><script type="application/json" id="gofastr-signals">`+seed+`</script><script type="application/json" id="gofastr-signals-page">["quantity"]</script>`,
@@ -280,6 +286,7 @@ func startSeedSite(t *testing.T, seedJSON string) string {
 }
 
 func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
+	t.Parallel()
 	tab := openTab(t, startSeedSite(t, `{"greeting":"hello","count":5,"open":true}`)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	if tab.evalStr(`window.__gofastr.getSignal('greeting')`) != "hello" || tab.evalInt(`window.__gofastr.getSignal('count')`) != 5 || !tab.evalBool(`window.__gofastr.getSignal('open')`) {
@@ -288,6 +295,7 @@ func TestSeed_GetSignalReturnsSeededValueBeforeInteraction(t *testing.T) {
 }
 
 func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
+	t.Parallel()
 	base := newRuntimeSite(t, pageRoute("/", `<span id="ready">ready</span>`))
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -297,6 +305,7 @@ func TestSeed_NoBlockLeavesSignalsEmpty(t *testing.T) {
 }
 
 func TestSeed_MalformedBlockIsIgnored(t *testing.T) {
+	t.Parallel()
 	tab := openTab(t, startSeedSite(t, `{not valid json`)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	if tab.evalStr(`document.getElementById('ready').textContent`) != "ready" {
@@ -305,6 +314,7 @@ func TestSeed_MalformedBlockIsIgnored(t *testing.T) {
 }
 
 func TestSignalAttrFalseRemovesBoolean(t *testing.T) {
+	t.Parallel()
 	bind := func(sig, attr string) string {
 		return fmt.Sprintf(`data-cui-signal="%s" data-cui-signal-mode="attr" data-cui-signal-attr="%s"`, sig, attr)
 	}
@@ -339,6 +349,7 @@ func assertMapEq(t *testing.T, label string, got, want map[string]any) {
 }
 
 func TestSignalSetBareNameSetsEmptyString(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := busyRig(t, `<span id="out" data-cui-signal="draft">typed</span><button id="fill" data-cui-signal-set="draft:kept">fill</button><button id="clear" data-cui-signal-set="draft">clear</button><button id="colon" data-cui-signal-set="draft:">colon</button><button id="noname" data-cui-signal-set=":x">noname</button>`)
 	tab := openTab(t, srv.URL)
 	tab.waitReady("#clear")
@@ -359,6 +370,7 @@ func TestSignalSetBareNameSetsEmptyString(t *testing.T) {
 }
 
 func TestSetSignal_EscapesSpecialCharName(t *testing.T) {
+	t.Parallel()
 	base := newRuntimeSite(t, pageRoute("/", `<span id="t" data-cui-signal='a"]b'>old</span><span id="ready">ready</span>`))
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -371,6 +383,7 @@ func TestSetSignal_EscapesSpecialCharName(t *testing.T) {
 }
 
 func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
+	t.Parallel()
 	base := newRuntimeSite(t, htmlRoute("/", htmlDoc(`<script type="application/json" id="gofastr-signals">{"toString":"seeded","valueOf":"v"}</script>`, `<span id="ready">ready</span>`)))
 	tab := openTab(t, base+"/", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#ready")
@@ -382,6 +395,7 @@ func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
 }
 
 func TestSwappedGlobalBindingShowsStore(t *testing.T) {
+	t.Parallel()
 	for _, arm := range []struct{ name, head string }{
 		{"page list", `<script type="application/json" id="gofastr-signals">{"quantity":1,"cart":0}</script><script type="application/json" id="gofastr-signals-page">["quantity"]</script>`},
 		{"globals only", `<script type="application/json" id="gofastr-signals">{"cart":0}</script>`},

@@ -105,6 +105,7 @@ func startStaticModeServerNav(t *testing.T, static bool) (base string, widgetHit
 }
 
 func TestStaticActionsSkipRequests(t *testing.T) {
+	t.Parallel()
 	for _, static := range []bool{true, false} {
 		t.Run(fmt.Sprint(static), func(t *testing.T) { staticActionsSkipRequests(t, static) })
 	}
@@ -194,6 +195,7 @@ func serveStaticCompCSS(t *testing.T, headTag, headScript, bodyScript string) (s
 }
 
 func TestStaticPage_MarkedSSRLinkIsNotLoadedTwice(t *testing.T) {
+	t.Parallel()
 	base, hits := serveStaticCompCSS(t, `<link rel="stylesheet" href="/css/static-probe.css?v=1" data-cui-style="static-probe" id="cui-css-static-probe">`, "", `<script src="/__gofastr/runtime.js"></script>`)
 	if links := countStaticProbeLinks(t, base); links != 1 {
 		t.Fatalf("marked SSR link loaded %d times, want 1", links)
@@ -204,6 +206,7 @@ func TestStaticPage_MarkedSSRLinkIsNotLoadedTwice(t *testing.T) {
 }
 
 func TestStaticPage_UnmarkedSSRLinkIsLoadedAgain(t *testing.T) {
+	t.Parallel()
 	base, _ := serveStaticCompCSS(t, `<link rel="stylesheet" href="/css/static-probe.css?v=1">`, "", `<script src="/__gofastr/runtime.js"></script>`)
 	if links := countStaticProbeLinks(t, base); links != 2 {
 		t.Fatalf("unmarked SSR link loaded %d times, want 2", links)
@@ -211,6 +214,7 @@ func TestStaticPage_UnmarkedSSRLinkIsLoadedAgain(t *testing.T) {
 }
 
 func TestInlineBundleLoadsNoLink(t *testing.T) {
+	t.Parallel()
 	const script = `<script src="/__gofastr/runtime.js"></script>`
 	for _, tc := range []struct{ name, head, body string }{
 		{"body", "", script},
@@ -229,6 +233,7 @@ func TestInlineBundleLoadsNoLink(t *testing.T) {
 }
 
 func TestStaticMode_SkipsServerBackedRequests(t *testing.T) {
+	t.Parallel()
 	base, widgetHits, moduleHits, rpcHits := startStaticModeServer(t, true)
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -253,6 +258,7 @@ func TestStaticMode_SkipsServerBackedRequests(t *testing.T) {
 }
 
 func TestStaticMode_LiveStillFiresRequests(t *testing.T) {
+	t.Parallel()
 	base, widgetHits, moduleHits, rpcHits, navHits := startStaticModeServerNav(t, false)
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -269,6 +275,7 @@ func TestStaticMode_LiveStillFiresRequests(t *testing.T) {
 }
 
 func TestStaticMode_RPCShowsNotice(t *testing.T) {
+	t.Parallel()
 	base, _, _, rpcHits := startStaticModeServer(t, true)
 	tab := openTab(t, base+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
@@ -283,6 +290,7 @@ func TestStaticMode_RPCShowsNotice(t *testing.T) {
 }
 
 func TestStaticMode_WidgetOpensFromStaticCatalog(t *testing.T) {
+	t.Parallel()
 	js := composeBundle(t, true)
 	const widgetCatalog = `[{"hidden":true,"cfg":{"name":"palette","position":"center","backdrop":true,"closeOnEscape":true,"closeOnClick":true,"chromePath":"/core-ui/widget/palette/chrome","stylePath":"/core-ui/widget/palette/style.css"}}]`
 	const chromeMarker = "palette-chrome-mounted-xyz789"
@@ -351,6 +359,7 @@ func runStaticPollAction(t *testing.T, static bool) (staticRun, int32, int32) {
 }
 
 func TestStaticPageStartsNoPollOrAction(t *testing.T) {
+	t.Parallel()
 	run, polls, acts := runStaticPollAction(t, true)
 	if run.wired || polls != 0 || acts != 0 || run.acted != "false" {
 		t.Errorf("static poll/action ran: wired=%v polls=%d acts=%d acted=%q", run.wired, polls, acts, run.acted)
@@ -364,6 +373,7 @@ func TestStaticPageStartsNoPollOrAction(t *testing.T) {
 }
 
 func TestLivePageStillPollsAndActs(t *testing.T) {
+	t.Parallel()
 	run, polls, acts := runStaticPollAction(t, false)
 	if !run.wired || polls == 0 {
 		t.Errorf("live page: wired=%v polls=%d; want armed and polled", run.wired, polls)
@@ -374,6 +384,7 @@ func TestLivePageStillPollsAndActs(t *testing.T) {
 }
 
 func TestStaticBootSyncedNamesBootPage(t *testing.T) {
+	t.Parallel()
 	js := composeBundle(t, true)
 	release := make(chan struct{})
 	base := newRuntimeSite(t,

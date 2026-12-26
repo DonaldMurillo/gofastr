@@ -324,8 +324,8 @@ func isHexColor(s string) bool {
 	return true
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_control_1() {
+	registerBuiltin(Spec{
 		Name: "Input", Anatomy: []Part{PartRoot},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
@@ -341,7 +341,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Textarea", Anatomy: []Part{PartRoot}, Hooks: []string{"data-hui-json"},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
@@ -357,14 +357,14 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Select", Anatomy: []Part{PartRoot, PartOption},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("options", "a real select, because the platform's own picker is the one thing that already works on a phone, with a keyboard, and under every screen reader",
 				Select(SelectProps{Name: "region", ID: "region", Options: []Option{{Value: "us-east", Label: "US East"}, {Value: "eu-west", Label: "EU West"}}, Selected: "eu-west"}, k.Classes))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Password", Anatomy: []Part{PartRoot, PartControl, PartAffixButton},
 		Hooks: []string{"data-hui-affix", "data-hui-affix-input", "data-hui-password", "data-hui-reveal", "data-hui-reveal-hide", "data-hui-reveal-hide-label"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -377,7 +377,7 @@ func init() {
 				}))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Color", Anatomy: []Part{PartRoot, PartControl, PartAffixSwatch},
 		Hooks: []string{"data-hui-affix", "data-hui-color", "data-hui-affix-input", "data-hui-affix-swatch"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

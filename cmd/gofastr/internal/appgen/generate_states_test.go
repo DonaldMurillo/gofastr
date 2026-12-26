@@ -40,6 +40,7 @@ func statesFixtureDecls() []framework.EntityDeclaration {
 }
 
 func TestCLIRendersTransitionCommands(t *testing.T) {
+	t.Parallel()
 	spec, err := buildCLISpec(statesFixtureDecls(), CliOptions{Binary: "myapp"}, "example.com/app/entities/client")
 	mustNoErr(t, err, "buildCLISpec")
 	files := RenderCLIFiles(spec)
@@ -62,6 +63,7 @@ func TestCLIRendersTransitionCommands(t *testing.T) {
 }
 
 func TestTypedClientRendersTransitionMethods(t *testing.T) {
+	t.Parallel()
 	out := renderClient(statesFixtureDecls())
 	assertContains(t, out,
 		"func (c *Client) PayInvoices(ctx context.Context, id string) (Invoices, error) {",
@@ -75,12 +77,14 @@ func TestTypedClientRendersTransitionMethods(t *testing.T) {
 }
 
 func TestTypedClientNoMovesNoMoveBody(t *testing.T) {
+	t.Parallel()
 	decls := statesFixtureDecls()
 	decls[0].States = nil
 	assertNotContains(t, renderClient(decls), "moveBody")
 }
 
 func TestJSSDKRendersTransitionBindings(t *testing.T) {
+	t.Parallel()
 	opts := SdkOptions{name: "myapp", sdkVersion: "1.2.3"}
 	spec, err := buildSDKSpec(statesFixtureDecls(), &opts)
 	mustNoErr(t, err, "buildSDKSpec")
@@ -100,6 +104,7 @@ func TestJSSDKRendersTransitionBindings(t *testing.T) {
 }
 
 func TestOpenAPICLIRendersMovesFromSpec(t *testing.T) {
+	t.Parallel()
 	ent := entity.Define("invoices", entity.EntityConfig{
 		Name:  "invoices",
 		Table: "invoices",
@@ -161,6 +166,7 @@ func (r staticRegistry) Get(name string) (*entity.Entity, error) {
 }
 
 func TestCLIMoveSummaryDropsControlBytes(t *testing.T) {
+	t.Parallel()
 	decls := statesFixtureDecls()
 	decls[0].Fields[2].Values = []string{"draft", "open\x1b[2J", "paid\u009b31m", "void\u202e\n"}
 	decls[0].States.Initial = []string{"draft"}
@@ -180,6 +186,7 @@ func TestCLIMoveSummaryDropsControlBytes(t *testing.T) {
 }
 
 func TestGeneratorsRefuseBadTransitionKeys(t *testing.T) {
+	t.Parallel()
 	cases := map[string][]framework.Transition{
 		"uppercase key":         {{Key: "Pay", From: []string{"draft"}, To: "paid"}},
 		"double underscore key": {{Key: "mark__paid", From: []string{"draft"}, To: "paid"}},
@@ -203,6 +210,7 @@ func TestGeneratorsRefuseBadTransitionKeys(t *testing.T) {
 }
 
 func TestRenderGeneratedProjectRefusesBadStates(t *testing.T) {
+	t.Parallel()
 	decls := statesFixtureDecls()
 	decls[0].States.Transitions[0].Key = "patch"
 	_, err := RenderGeneratedProject(decls)

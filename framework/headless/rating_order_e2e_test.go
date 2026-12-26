@@ -12,6 +12,7 @@ import (
 )
 
 func TestE2E_RatingArrowsFollowReadingOrder(t *testing.T) {
+	t.Parallel()
 	ltr := Rating(RatingProps{Name: "ltr", Label: "LTR", Value: 3}, nil)
 	rtl := Rating(RatingProps{Name: "rtl", Label: "RTL", Value: 3}, nil)
 	b := startBehaviorServer(t, string(ltr)+`<div dir="rtl">`+string(rtl)+`</div>`)

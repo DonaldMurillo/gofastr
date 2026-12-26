@@ -40,6 +40,7 @@ func drawing(class string) func(*router.Router) {
 
 // The tab's first look at a file can reach the build that replaced the file.
 func TestHotSwapDoesNotTakeANewFileForTheOldOne(t *testing.T) {
+	t.Parallel()
 	// late adds el to the page and holds the tab's own request for its file.
 	late := func(s *swapSite, el string) {
 		s.do("add "+el, chromedp.Evaluate[chromedp.Void](`(() => {
@@ -108,6 +109,7 @@ func top(id string) string {
 }
 
 func TestHotSwapSheets(t *testing.T) {
+	t.Parallel()
 	const site = `<link rel="stylesheet" href="/site.css?v=3">`
 	rule := func(sel, px string) string { return sel + ` { margin-top: ` + px + ` }` }
 	const greeting, clock = "#greeting", "#clock"
@@ -170,6 +172,7 @@ func TestHotSwapSheets(t *testing.T) {
 
 // Each swap links an edited file again, and the address it had is let go.
 func TestHotSwapEditsOneSheetTwice(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	file := func(px string) { b.files = map[string]string{"/site.css": `#greeting { margin-top: ` + px + ` }`} }
 	b.head = `<link rel="stylesheet" href="/site.css">`
@@ -206,6 +209,7 @@ func TestHotSwapEditsOneSheetTwice(t *testing.T) {
 }
 
 func TestHotSwapWithAScriptFromElsewhere(t *testing.T) {
+	t.Parallel()
 	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
 		_, _ = fmt.Fprint(w, `window.__away = 1;`)
@@ -222,6 +226,7 @@ func TestHotSwapWithAScriptFromElsewhere(t *testing.T) {
 
 // Markup that brings its own stylesheet is not shown before it.
 func TestHotSwapStylesNewMarkupFirst(t *testing.T) {
+	t.Parallel()
 	for _, fails := range []bool{false, true} {
 		t.Run(fmt.Sprintf("the sheet fails %v", fails), func(t *testing.T) {
 			b := firstBuild()
@@ -257,6 +262,7 @@ func TestHotSwapStylesNewMarkupFirst(t *testing.T) {
 // A stylesheet that fails says so, and one that never answers is not waited
 // for without end.
 func TestHotSwapDoesNotWaitForASheet(t *testing.T) {
+	t.Parallel()
 	for name, refuse := range map[string]func(http.ResponseWriter, *http.Request){
 		"refused":       func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
 		"never answers": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
@@ -301,6 +307,7 @@ func serveEdited(w http.ResponseWriter, r *http.Request, next http.Handler, oldN
 // An edit to one component's CSS changes its version alone. The registry keeps
 // a sheet for as long as the test runs, so the new one is written here.
 func TestHotSwapReplacesOneComponentsSheet(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	s.do("open the modal", chromedp.Click(chromedp.CSS("#open")), chromedp.WaitVisible(chromedp.CSS("#quick-in")))

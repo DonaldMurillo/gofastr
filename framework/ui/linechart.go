@@ -371,15 +371,4 @@ func writeLineLegend(sb *strings.Builder, series []LineSeries, slots []chartLege
 	}
 }
 
-var lineChartStyle = registerStaticStyle("ui-line-chart", `[data-cui-comp="ui-line-chart"] { display: block; max-inline-size: 100%; block-size: auto; }
-:where([data-cui-comp="ui-line-chart"].fui-line-chart--full) { inline-size: 100%; }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__line--dashed { stroke-dasharray: 4 3; stroke-width: 1.5; opacity: var(--opacity-muted, 0.6); }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__ref, [data-cui-comp="ui-line-chart"] .fui-line-chart__marker { stroke-width: 1.25; stroke-dasharray: 3 3; }
-`+cssChartPalette(`.fui-line-chart__ref--%s, .fui-line-chart__marker--%s`, "stroke")+`[data-cui-comp="ui-line-chart"] .fui-line-chart__ref-label, [data-cui-comp="ui-line-chart"] .fui-line-chart__marker-label, [data-cui-comp="ui-line-chart"] .fui-line-chart__axis-label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-subtle, #71717A); font-variant-numeric: tabular-nums; }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__ref-label { paint-order: stroke; stroke: var(--color-surface, #fff); stroke-width: 3px; stroke-linejoin: round; }
-`+cssChartPalette(`.fui-line-chart__line--%s`, "stroke")+`[data-cui-comp="ui-line-chart"] .fui-line-chart__grid { stroke: var(--color-border, #E4E4E7); stroke-width: 1; opacity: var(--opacity-muted, 0.6); }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__area { opacity: var(--opacity-faint, 0.2); stroke: none; }
-`+cssChartPalette(`.fui-line-chart__area--%s`, "fill")+`[data-cui-comp="ui-line-chart"] .fui-line-chart__label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-muted, #52525B); }
-[data-cui-comp="ui-line-chart"] .fui-line-chart__legend { font-size: var(--text-xs, 0.75rem); fill: var(--color-text, #09090B); font-weight: var(--font-weight-medium); }
-`+cssChartPalette(`.fui-line-chart__legend-swatch--%s`, "fill"))
+var lineChartStyle = registerStaticCSS("ui-line-chart", "lineChart.css")

@@ -1,0 +1,31 @@
+ {
+  :is(details[data-cui-comp="ui-menu"], [data-cui-comp="ui-menu"] > details[data-hui-menu]) > .fui-menu__panel {
+    max-block-size: calc(100dvh - var(--spacing-xl, 24px) * 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  :is(details[data-cui-comp="ui-menu"], [data-cui-comp="ui-menu"] > details[data-hui-menu]) > .fui-menu__panel[popover] {
+    max-block-size: calc(50dvh - var(--spacing-2xl, 32px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [data-cui-comp="ui-menu"] details.fui-menu__sub > .fui-menu__panel {
+    position: static;
+    inset: auto;
+    min-width: 0;
+    max-width: none;
+    margin-inline-start: var(--spacing-md, 8px);
+    margin-block-start: var(--spacing-xs, 2px);
+    padding-block: var(--spacing-xs, 2px);
+  padding-inline: var(--spacing-sm, 4px) 0;
+    border: 0;
+    border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    animation: none;
+  }
+  [data-cui-comp="ui-menu"] details.fui-menu__sub[open] > summary.fui-menu__item--hassub::after {
+    content: "▾";
+  }
+}

@@ -199,12 +199,12 @@ func TestSpecGoldenStrings(t *testing.T) {
 var allowedEnglish = map[string]string{}
 
 // TestHeadlessSaysNothingInEnglishOutsideStrings: the go/ast walk from
-// the inventory, now a gate. Outside init() (the fixtures, whose
-// English is chosen on purpose) and outside words.go (the defaults
-// themselves), no string literal that contains a space and a letter
-// may be passed to render.Text, orDefault, an aria-label, title,
-// placeholder or alt value, or fmt.Sprintf. A word that slips back in
-// is a word a French page will say in English with no test the wiser.
+// the inventory, now a gate. Outside init() and registerSpec_* (the
+// fixtures, whose English is chosen on purpose) and outside words.go (the
+// defaults themselves), no string literal that contains a space and a
+// letter may be passed to render.Text, orDefault, an aria-label, title,
+// placeholder or alt value, or fmt.Sprintf. A word that slips back in is
+// a word a French page will say in English with no test the wiser.
 func TestHeadlessSaysNothingInEnglishOutsideStrings(t *testing.T) {
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
@@ -213,69 +213,81 @@ func TestHeadlessSaysNothingInEnglishOutsideStrings(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") ||
-			name == "words.go" || strings.HasPrefix(name, ".") {
+		if !isCheckedHeadlessSource(e.Name()) {
 			continue
 		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		for _, decl := range f.Decls {
-			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Name.Name == "init" {
-				continue
-			}
-			ast.Inspect(decl, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				callee := exprNameOf(call.Fun)
-				var lits []string
-				offence := ""
-				switch callee {
-				case "orDefault":
-					if len(call.Args) == 2 {
-						lits, offence = literalOperands(call.Args[1]), "an orDefault default"
-					}
-				case "render.Text":
-					if len(call.Args) >= 1 {
-						lits, offence = literalOperands(call.Args[0]), "render.Text"
-					}
-				case "render.HTML":
-					if len(call.Args) >= 1 {
-						lits, offence = literalOperands(call.Args[0]), "a render.HTML literal"
-					}
-				case "fmt.Sprintf", "Sprintf":
-					if len(call.Args) >= 1 {
-						lits, offence = literalOperands(call.Args[0]), "a fmt.Sprintf format"
-					}
-				}
-				for _, l := range lits {
-					if isEnglishPhrase(l) {
-						report(t, fset, call.Pos(), l, offence, seen)
-					}
-				}
-				// Attribute values the reader can be told.
-				for _, a := range call.Args {
-					checkAttrs(t, fset, a, seen)
-				}
-				return true
-			})
-			ast.Inspect(decl, func(n ast.Node) bool {
-				if cl, ok := n.(*ast.CompositeLit); ok {
-					checkAttrs(t, fset, cl, seen)
-				}
-				return true
-			})
-		}
+		checkHeadlessFileForEnglish(t, fset, e.Name(), seen)
 	}
 	for lit := range allowedEnglish {
 		if !seen[lit] {
 			t.Errorf("allowlisted %q no longer appears in the source — remove it or its reason is stale", lit)
 		}
 	}
+}
+
+func isCheckedHeadlessSource(name string) bool {
+	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") &&
+		name != "words.go" && !strings.HasPrefix(name, ".")
+}
+
+func isFixtureRegistrationFunc(decl ast.Decl) bool {
+	fd, ok := decl.(*ast.FuncDecl)
+	return ok && (fd.Name.Name == "init" || strings.HasPrefix(fd.Name.Name, "registerSpec_"))
+}
+
+func checkHeadlessFileForEnglish(t *testing.T, fset *token.FileSet, name string, seen map[string]bool) {
+	f, err := parser.ParseFile(fset, name, nil, 0)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	for _, decl := range f.Decls {
+		if isFixtureRegistrationFunc(decl) {
+			continue
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				checkHeadlessCall(t, fset, call, seen)
+			}
+			if cl, ok := n.(*ast.CompositeLit); ok {
+				checkAttrs(t, fset, cl, seen)
+			}
+			return true
+		})
+	}
+}
+
+func checkHeadlessCall(t *testing.T, fset *token.FileSet, call *ast.CallExpr, seen map[string]bool) {
+	lits, offence := callEnglishOperands(call)
+	for _, l := range lits {
+		if isEnglishPhrase(l) {
+			report(t, fset, call.Pos(), l, offence, seen)
+		}
+	}
+	for _, a := range call.Args {
+		checkAttrs(t, fset, a, seen)
+	}
+}
+
+func callEnglishOperands(call *ast.CallExpr) ([]string, string) {
+	switch exprNameOf(call.Fun) {
+	case "orDefault":
+		if len(call.Args) == 2 {
+			return literalOperands(call.Args[1]), "an orDefault default"
+		}
+	case "render.Text":
+		if len(call.Args) >= 1 {
+			return literalOperands(call.Args[0]), "render.Text"
+		}
+	case "render.HTML":
+		if len(call.Args) >= 1 {
+			return literalOperands(call.Args[0]), "a render.HTML literal"
+		}
+	case "fmt.Sprintf", "Sprintf":
+		if len(call.Args) >= 1 {
+			return literalOperands(call.Args[0]), "a fmt.Sprintf format"
+		}
+	}
+	return nil, ""
 }
 
 func checkAttrs(t *testing.T, fset *token.FileSet, n ast.Node, seen map[string]bool) {

@@ -249,8 +249,8 @@ func actionLabel(b Box, label string, icon render.HTML) render.HTML {
 	return b.El("span", PartIcon, kv("aria-hidden", "true"), icon) + text
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_action_1() {
+	registerBuiltin(Spec{
 		Name:    "OptimisticAction",
 		Anatomy: []Part{PartRoot, PartIcon, PartActionIdle, PartActionDone, PartVisuallyHidden},
 		Hooks:   []string{"data-hui-action", "data-hui-action-endpoint", "data-hui-action-method", "data-hui-action-idle", "data-hui-action-done", "data-hui-action-failed", "data-hui-action-status"},
@@ -275,7 +275,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ToggleAction",
 		Anatomy: []Part{PartRoot, PartIcon, PartActionIdle, PartActionDone, PartVisuallyHidden},
 		Hooks:   []string{"data-hui-action", "data-hui-action-endpoint", "data-hui-action-method", "data-hui-action-group", "data-hui-action-untoggle", "data-hui-action-idle", "data-hui-action-done", "data-hui-action-failed", "data-hui-action-status"},

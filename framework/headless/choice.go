@@ -86,8 +86,8 @@ func Group(p GroupProps, s Classes, items ...render.HTML) render.HTML {
 	return El("fieldset", s, PartRoot, rootAttrs(p.Extra, p.ID), kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_choice_1() {
+	registerBuiltin(Spec{
 		Name: "Choice", Anatomy: []Part{PartRoot, PartControl, PartText, PartHint}, Hooks: []string{"data-hui-choice"},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
@@ -99,14 +99,14 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Switch", Anatomy: []Part{PartRoot, PartControl, PartText}, Hooks: []string{"data-hui-choice"},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("on", "a checkbox that says role=switch: it submits like a checkbox and is announced as on or off rather than checked or unchecked",
 				Switch(SwitchProps{Name: "auto", Label: "Restart automatically", Checked: true}, k.Classes))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Group", Anatomy: []Part{PartRoot, PartLabel},
 		Cases: func(k Kit) []Case {
 			s := k.Classes

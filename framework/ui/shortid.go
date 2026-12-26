@@ -70,7 +70,4 @@ func ShortID(cfg ShortIDConfig) render.HTML {
 	return shortIDStyle.WrapHTML(render.Tag("span", attrs, append(shown, copyBtn)...))
 }
 
-var shortIDStyle = registerStaticStyle("ui-short-id", `[data-cui-comp="ui-short-id"] { display: inline-flex; align-items: center; gap: var(--spacing-xs, 2px); white-space: nowrap; min-inline-size: 0; max-inline-size: 100%; }
-[data-cui-comp="ui-short-id"] .fui-short-id__code { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-sm, 0.875rem); }
-:where([data-cui-comp="ui-short-id"] .fui-copy-btn-wrap) { flex: none; }
-`+cssVisuallyHidden(`[data-cui-comp="ui-short-id"] .fui-visually-hidden`))
+var shortIDStyle = registerStaticCSS("ui-short-id", "shortID.css")

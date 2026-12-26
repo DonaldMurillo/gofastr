@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed ready.js
-var readyJS string
+var readyJS = behaviorsFS.MustString("ready.js")
 
 // ReadyBehaviorName is the module that fetches, while the page is idle, what its forms need.
 const ReadyBehaviorName = "headless-ready"

@@ -107,8 +107,8 @@ func applyGalleryLightbox(linkAttrs html.Attrs, it GalleryItem, alt string, lb G
 // deeplinkEscape encodes a deeplink key or value for the runtime's split on & and = and its decodeURIComponent.
 func deeplinkEscape(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 
-func init() {
-	Register(Spec{
+func registerSpec_gallery_1() {
+	registerBuiltin(Spec{
 		Name: "Gallery", Anatomy: []Part{PartRoot, PartControl, PartHeader, PartLabel, PartBody, PartText},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Gallery(GalleryProps{Label: "Screenshots", Items: []GalleryItem{{Src: "/a.png", Alt: "A"}}, Parts: parts}, s)

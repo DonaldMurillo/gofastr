@@ -1,0 +1,19 @@
+.fui-color {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm, 4px);
+  inline-size: 100%;
+}
+
+.fui-color__swatch {
+  flex: 0 0 auto;
+  /* Square, and at least a comfortable tap target. */
+  inline-size: var(--spacing-touch-target, 44px);
+  block-size: var(--spacing-touch-target, 44px);
+  padding: var(--spacing-xs, 2px);
+  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
+  border-radius: var(--fui-field-radius);
+  background-color: var(--color-surface, #fff);
+  cursor: pointer;
+}
+

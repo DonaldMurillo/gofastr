@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -720,7 +721,7 @@ func (t tokens) gradient(g *canvas.Gradient) (gradient, error) {
 			c[0], c[1], c[2] = csscolor.OKLab(s.color[0], s.color[1], s.color[2])
 		}
 	}
-	slices.SortStableFunc(out.stops, func(a, b stop) int { return cmp.Compare(a.at, b.at) })
+	sort.SliceStable(out.stops, func(i, j int) bool { return cmp.Compare(out.stops[i].at, out.stops[j].at) < 0 })
 	return out, nil
 }
 func (g gradient) under(m matrix) source {

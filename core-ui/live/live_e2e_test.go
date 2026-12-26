@@ -68,6 +68,7 @@ const watch = `window.__shown = []; new MutationObserver(() => {
 }).observe(document.body, {subtree: true, childList: true, characterData: true});`
 
 func TestLiveTwoSessionsConverge(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	// The write's answer waits until the pending state has been read, so
 	// a fast ack cannot clear it first.
@@ -109,6 +110,7 @@ func TestLiveTwoSessionsConverge(t *testing.T) {
 }
 
 func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gate := make(chan struct{})
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -150,6 +152,7 @@ func TestLiveSerializesWritesAndReplacesTheWaitingOne(t *testing.T) {
 
 // The same holds for "w" versions, which a version column gives.
 func TestLiveStaleSyncNeverRevertsAnAck(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"v", "w"} {
 		t.Run(prefix, func(t *testing.T) { staleSyncNeverRevertsAnAck(t, prefix) })
 	}
@@ -190,6 +193,7 @@ func staleSyncNeverRevertsAnAck(t *testing.T, prefix string) {
 }
 
 func TestLiveRejectShowsTheNextPendingWriteAndNeverRevertsANewerSuccess(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gates := map[int]chan struct{}{0: make(chan struct{}), 2: make(chan struct{})}
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -230,6 +234,7 @@ func TestLiveRejectShowsTheNextPendingWriteAndNeverRevertsANewerSuccess(t *testi
 }
 
 func TestLiveConflictAppliesTheAuthoritativeValue(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	// Another session moved priority; this page was not told.
@@ -248,6 +253,7 @@ func TestLiveConflictAppliesTheAuthoritativeValue(t *testing.T) {
 }
 
 func TestLiveRemoteChangeDuringAPendingWrite(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gate := make(chan struct{})
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -278,6 +284,7 @@ func TestLiveRemoteChangeDuringAPendingWrite(t *testing.T) {
 }
 
 func TestLiveDefersARegionWhileEditing(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	// Real clicks, so focus moves and focusout fires as it does for a reader.
@@ -306,6 +313,7 @@ func TestLiveDefersARegionWhileEditing(t *testing.T) {
 }
 
 func TestLiveDefersARegionDuringADragAndAnOpenMenu(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("list", "list") + `<ol><li data-hui-sortable-item id="card">card</li></ol>` +
 			`<details data-hui-menu id="menu"><summary>Menu</summary>items</details>`
@@ -337,6 +345,7 @@ func TestLiveDefersARegionDuringADragAndAnOpenMenu(t *testing.T) {
 }
 
 func TestLiveSwapKeepsFocusDetailsAndScroll(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('more').open = true; document.getElementById('scroller').scrollTop = 100; document.getElementById('focusme').focus(); window.__old = document.getElementById('focusme')`))
@@ -357,6 +366,7 @@ func TestLiveSwapKeepsFocusDetailsAndScroll(t *testing.T) {
 
 // A focused control nothing names is not looked for again, and the regions after its own still swap.
 func TestLiveSwapGoesOnWithoutANameForTheFocusedControl(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("list", "list") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`window.__failed = []; addEventListener('error', (e) => __failed.push(e.message)); addEventListener('unhandledrejection', (e) => __failed.push(String(e.reason)));
@@ -372,6 +382,7 @@ window.__old = document.getElementById('focusme'); __old.removeAttribute('id'); 
 const bumpIssues = `{"b":[{"k":"issues"}]}`
 
 func TestLiveIDGapAndResetFrameRereadEverything(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("list", "list") + f.region("count", "count-a") + f.region("c42", "card-42") + f.region("c43", "card-43")
 	})
@@ -420,6 +431,7 @@ func TestLiveIDGapAndResetFrameRereadEverything(t *testing.T) {
 }
 
 func TestLiveCoalescesFramesIntoOneSyncInFlight(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	open(t, f)
 	gate := make(chan struct{})
@@ -452,6 +464,7 @@ func TestLiveCoalescesFramesIntoOneSyncInFlight(t *testing.T) {
 // A new stream rereads everything the page shows: it may have missed a
 // commit while it was down.
 func TestLiveReconnectRereadsEverything(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("count", "count-a") })
 	a := open(t, f)
 	f.set("42", "priority", "urgent", false)
@@ -467,6 +480,7 @@ func TestLiveReconnectRereadsEverything(t *testing.T) {
 }
 
 func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return listPage(f) + `<section id="nope" data-cui-live="forbidden"><p>row the viewer may no longer read</p></section>`
 	})
@@ -494,6 +508,7 @@ func TestLiveLostRecordsLeaveAndGoneRegionsStop(t *testing.T) {
 // A region that left the page is not synced again; the sync holds no
 // state on the server to drop.
 func TestLiveRegionsThatLeaveAreNotSynced(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("count", "count-a") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('count').remove()`))
@@ -506,6 +521,7 @@ func TestLiveRegionsThatLeaveAreNotSynced(t *testing.T) {
 }
 
 func TestLiveBoundsRegionsAndRecordsPerSync(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		b := ""
 		for i := range 300 {
@@ -521,6 +537,7 @@ func TestLiveBoundsRegionsAndRecordsPerSync(t *testing.T) {
 }
 
 func TestLiveNavigationDropsUnsentWrites(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gate := make(chan struct{})
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -546,6 +563,7 @@ func TestLiveNavigationDropsUnsentWrites(t *testing.T) {
 }
 
 func TestLiveModulesStayOffPagesWithoutMarkers(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(*fakeLive) string { return `<p>plain</p>` })
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -566,6 +584,7 @@ func TestLiveModulesStayOffPagesWithoutMarkers(t *testing.T) {
 }
 
 func TestLiveWriteTriggerAloneLoadsWithoutAStream(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.option("42", "priority", "urgent") })
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(f.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID("ready")))
@@ -584,6 +603,7 @@ func TestLiveWriteTriggerAloneLoadsWithoutAStream(t *testing.T) {
 }
 
 func TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gate := make(chan struct{})
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -615,6 +635,7 @@ func TestLiveWaitingWriteIsNotRebasedOverAnotherSessionsChange(t *testing.T) {
 // along with status) reaches the writer's page through its answer, which
 // renders every field the page holds of the record, before any sync.
 func TestLiveAnswerRefreshesEveryHeldField(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("sum", "sum") + f.option("42", "priority", "urgent") + f.field("42", "priority") + f.field("42", "status")
 	})

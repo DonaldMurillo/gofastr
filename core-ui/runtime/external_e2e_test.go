@@ -95,6 +95,7 @@ var sumWASM = []byte{
 }
 
 func TestComputeMarkerPreloads(t *testing.T) {
+	t.Parallel()
 	got := runtime.NeededModules(`<div data-cui-compute></div>`)
 	if want := []string{"compute"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("NeededModules=%v want %v", got, want)
@@ -102,6 +103,7 @@ func TestComputeMarkerPreloads(t *testing.T) {
 }
 
 func TestComputeTaskRoundTrip(t *testing.T) {
+	t.Parallel()
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
@@ -140,6 +142,7 @@ func TestComputeTaskRoundTrip(t *testing.T) {
 }
 
 func TestComputeTaskRejects(t *testing.T) {
+	t.Parallel()
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
@@ -173,6 +176,7 @@ func TestComputeTaskRejects(t *testing.T) {
 }
 
 func TestComputeModuleProgressEventsTransferAndTimeouts(t *testing.T) {
+	t.Parallel()
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
@@ -487,6 +491,7 @@ func newEnvelopeApplyRig(t *testing.T, markers string) *envelopeApplyRig {
 
 // TestNestedTargetsFullLoads: an envelope whose fills address two NESTED regions — the outer area cell contains.
 func TestNestedTargetsFullLoads(t *testing.T) {
+	t.Parallel()
 	rig := newEnvelopeApplyRig(t, `<div data-cui-area="l:site~wrap" id="wrap"><div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div></div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site~wrap"><div data-cui-outlet="l:site#aside" id="aside">WRAP-OUTER</div></template>` +
@@ -511,6 +516,7 @@ func TestNestedTargetsFullLoads(t *testing.T) {
 
 // TestEnvelopeMissingTargetFullLoads: an envelope whose fills name an address no DOM holds (l:site#ghost) is a.
 func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
+	t.Parallel()
 	rig := newEnvelopeApplyRig(t, `<div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site#ghost">GHOST</template>`
@@ -531,6 +537,7 @@ func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
 
 // TestEnvelopeScriptsDoNotRun: a fill's bytes are markup, not code — parsed into the inert detached template and.
 func TestEnvelopeScriptsDoNotRun(t *testing.T) {
+	t.Parallel()
 	rig := newEnvelopeApplyRig(t, `<div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site#aside"><script>window.__pwned=1</script><img onerror="window.__imgPwned=1"><span id="fill-body">FILL</span></template>`
@@ -627,6 +634,7 @@ func leaveCaptureServer(t *testing.T, outlet ...bool) *httptest.Server {
 }
 
 func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
+	t.Parallel()
 	server := leaveCaptureServer(t, true)
 	ctx := chromedptest.Context(t)
 	var state string
@@ -638,6 +646,7 @@ func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
 
 // TestLeaveCaptureDropsInFlightState: leaving a page while an rpc is in flight captured the live markup with the.
 func TestLeaveCaptureDropsInFlightState(t *testing.T) {
+	t.Parallel()
 	srv := leaveCaptureServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
@@ -662,6 +671,7 @@ type addressAside struct{}
 func (*addressAside) Render() render.HTML { return render.Text("READY-ASIDE") }
 
 func TestDeferredParamUsesServerAddress(t *testing.T) {
+	t.Parallel()
 	for _, param := range []string{"{project}", ":project"} {
 		t.Run(param, func(t *testing.T) {
 			server, parts := addressServer(t, param)
@@ -832,6 +842,7 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 
 // A cache replay through the envelope navigator restores the page's page-scoped signals, not only its route.* keys.
 func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
+	t.Parallel()
 	srv := envelopeSeedServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	qty := func(dst *string) chromedp.Action[chromedp.Void] {
@@ -862,6 +873,7 @@ func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
 
 // A fill and a cache replay through the envelope navigator paint the stored global into the markup they bring.
 func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
+	t.Parallel()
 	srv := envelopeSeedServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var onA, back string
@@ -879,6 +891,7 @@ func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
 }
 
 func TestEnvelopeSeedsPrototypeNamedGlobals(t *testing.T) {
+	t.Parallel()
 	srv := envelopeSeedServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	type snapshot struct {
@@ -918,6 +931,7 @@ func TestEnvelopeSeedsPrototypeNamedGlobals(t *testing.T) {
 
 // A page whose cache entry was invalidated while it was live still leaves with its own page-scoped seed.
 func TestInvalidatedPageKeepsSeed(t *testing.T) {
+	t.Parallel()
 	srv := envelopeSeedServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var back, fwd string
@@ -936,6 +950,7 @@ func TestInvalidatedPageKeepsSeed(t *testing.T) {
 
 // A plain partial (no envelope) the envelope navigator applied keeps its seed when the page is re-captured on leave.
 func TestEnvelopePlainPartialKeepsSeed(t *testing.T) {
+	t.Parallel()
 	srv := plainPartialSeedServer(t)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -1012,6 +1027,7 @@ func plainPartialSeedServer(t *testing.T) *httptest.Server {
 
 // A whole document the envelope navigator swaps in applies its page-scoped seed: the cross-chain swap (/c) folded.
 func TestEnvelopeDocSwapAppliesPageSignals(t *testing.T) {
+	t.Parallel()
 	srv := envelopeSeedServer(t)
 	for _, tc := range []struct{ link, screen, want string }{
 		{"#goC", "#screen-c", "7"},
@@ -1044,6 +1060,7 @@ func docSwapAppliesSeed(t *testing.T, srv *httptest.Server, link, screen, want s
 
 // The entry a cross-chain swap caches holds the document's seed, so a Back inside the new chain replays it: /c's.
 func TestEnvelopeCrossChainEntryKeepsSeed(t *testing.T) {
+	t.Parallel()
 	srv := envelopeSeedServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var onC2, back string
@@ -1151,6 +1168,7 @@ func nestedBackServer(t *testing.T) *httptest.Server {
 
 // Back to the first page of a visit keeps a shared nested layout's DOM (2026-10-27 bug bash R17).
 func TestPlainBackKeepsSharedNestedLayout(t *testing.T) {
+	t.Parallel()
 	srv := nestedBackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var screen, typed, desc, qtyB, qtyBack string
@@ -1239,6 +1257,7 @@ func nonHTMLServer(t *testing.T, envelope bool) *httptest.Server {
 }
 
 func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) { navAcceptsMixedCaseHTML(t, envelope) })
 	}
@@ -1270,6 +1289,7 @@ func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
 
 // A 200 answer that is not HTML (2026-10-27 bug bash W4: a docs site's raw-markdown route under its catch-all) is.
 func TestNavRefusesNonHTMLAnswer(t *testing.T) {
+	t.Parallel()
 	cases := []nonHTMLCase{
 		{"", "#goRaw", "screen-home", "HOME", "/"},
 		{"", "#goRawX", "screen-home", "HOME", "/"},
@@ -1326,6 +1346,7 @@ func TestRegisteredBehaviourRowsAreServable(t *testing.T) {
 
 // The anchor store holds 50 pages.
 func TestScrollAnchorsEvictOldest(t *testing.T) {
+	t.Parallel()
 	srv := leaveCaptureServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	seed := `(() => { const o = {'/': {a: null, e: {}}}; for (let i = 0; i < 49; i++) o['/z' + String(i).padStart(2, '0')] = {a: null, e: {}};

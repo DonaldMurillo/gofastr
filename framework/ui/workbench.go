@@ -67,15 +67,4 @@ func Workbench(cfg WorkbenchConfig) render.HTML {
 	))
 }
 
-var workbenchStyle = registerStaticStyle("ui-workbench", `[data-cui-comp="ui-workbench"] { display: flex; align-items: stretch; block-size: 100dvh; inline-size: 100%; overflow: clip; box-sizing: border-box; }
-:where(.fui-box--bounded) > [data-cui-comp="ui-workbench"] { block-size: var(--ui-box-bounded-size, 20rem); }
-[data-cui-comp="ui-workbench"] .fui-workbench__rail { flex: 0 0 auto; inline-size: var(--ui-workbench-rail, 320px); min-inline-size: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; --ui-sticky-top: 0px; padding: var(--spacing-md, 8px); box-sizing: border-box; background-color: var(--color-surface, #fff); border-inline-end: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7); }
-[data-cui-comp="ui-workbench"].fui-workbench--rail-narrow { --ui-workbench-rail: var(--ui-workbench-rail-narrow, 240px); }
-[data-cui-comp="ui-workbench"].fui-workbench--rail-wide { --ui-workbench-rail: var(--ui-workbench-rail-wide, 480px); }
-[data-cui-comp="ui-workbench"] .fui-workbench__pane { flex: 1 1 auto; min-inline-size: 0; block-size: 100%; overflow: clip; background-color: var(--color-background, #FFFFFF); }
-[data-cui-comp="ui-workbench"] .fui-workbench__pane > iframe { display: block; inline-size: 100%; block-size: 100%; border: 0; }
-@media (max-width: 720px) {
-  [data-cui-comp="ui-workbench"] { display: block; block-size: auto; overflow: visible; }
-  [data-cui-comp="ui-workbench"] .fui-workbench__rail { inline-size: 100%; overflow-y: visible; border-inline-end: none; border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7); }
-  [data-cui-comp="ui-workbench"] .fui-workbench__pane { block-size: 70vh; block-size: 70dvh; }
-}`)
+var workbenchStyle = registerStaticCSS("ui-workbench", "workbench.css")

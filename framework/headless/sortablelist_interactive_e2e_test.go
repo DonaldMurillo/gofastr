@@ -37,6 +37,7 @@ const activeID = `document.activeElement && (document.activeElement.id || docume
 // presses: the row moves, each step announces, the drop commits, and
 // focus stays on the moved row's grip.
 func TestE2E_SortableInteractiveGripReordersByKeyboard(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, interactivePage(
 		interactiveCard("a", "Alpha"), interactiveCard("b", "Beta"), interactiveCard("c", "Gamma"),
 	), false)
@@ -79,6 +80,7 @@ func TestE2E_SortableInteractiveGripReordersByKeyboard(t *testing.T) {
 // the button's own: the button is pressed, nothing is grabbed, nothing
 // moves and nothing commits.
 func TestE2E_SortableInteractiveChildrenKeepTheirKeys(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, interactivePage(
 		interactiveCard("a", "Alpha"), interactiveCard("b", "Beta"),
 	), false)
@@ -124,6 +126,7 @@ func TestE2E_SortableInteractiveChildrenKeepTheirKeys(t *testing.T) {
 
 // Escape on a grabbed grip puts the row back and keeps focus on the grip.
 func TestE2E_SortableInteractiveEscapeKeepsTheGripFocused(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, interactivePage(
 		interactiveCard("a", "Alpha"), interactiveCard("b", "Beta"),
 	), false)
@@ -154,6 +157,7 @@ func TestE2E_SortableInteractiveEscapeKeepsTheGripFocused(t *testing.T) {
 // A pointer drag starts on the grip button and commits like a keyboard
 // drop; a press on the card's own button starts no drag.
 func TestE2E_SortableInteractivePointerDragFromGrip(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortableLayout+interactivePage(
 		interactiveCard("a", "Alpha"), interactiveCard("b", "Beta"), interactiveCard("c", "Gamma"),
 	), false)
@@ -187,6 +191,7 @@ func TestE2E_SortableInteractivePointerDragFromGrip(t *testing.T) {
 // the conflict endpoint's rows, rendered as interactive rows, replace
 // the destination's, and their grip buttons move rows again.
 func TestE2E_SortableInteractive409RefreshesTheRows(t *testing.T) {
+	t.Parallel()
 	column := func(label, container, key string) string {
 		return string(SortableList(SortableListProps{
 			Label: label, Group: "g1", Container: container, InteractiveItems: true,
@@ -240,6 +245,7 @@ const gripPressed = `document.querySelector('[data-hui-sort-key="a"] > button[da
 // grip says with aria-pressed whether it holds its row: true from the
 // grab, false again after the drop and after Escape.
 func TestE2E_SortableInteractiveGripTakesEnterAndSaysPressed(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, interactivePage(
 		interactiveCard("a", "Alpha"), interactiveCard("b", "Beta"), interactiveCard("c", "Gamma"),
 	), false)
@@ -281,6 +287,7 @@ func TestE2E_SortableInteractiveGripTakesEnterAndSaysPressed(t *testing.T) {
 // Enter is the grip button's key, not the listbox row's: on a default
 // list's option it grabs nothing, and the row carries no aria-pressed.
 func TestE2E_SortableListboxRowIgnoresEnter(t *testing.T) {
+	t.Parallel()
 	b, commits := sortableServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"}, SortableItem{Key: "b", Label: "Beta"},
 	), false)

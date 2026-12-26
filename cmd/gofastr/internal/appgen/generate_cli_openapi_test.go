@@ -131,6 +131,7 @@ func oaBuildErr(t *testing.T, doc string) error {
 }
 
 func TestOpenAPICLI_MissingOperationIDFails(t *testing.T) {
+	t.Parallel()
 	err := oaBuildErr(t, `{"openapi":"3.0.3","paths":{"/x":{"get":{"summary":"no id"}}}}`)
 	if err == nil || !strings.Contains(err.Error(), "operationId") {
 		t.Fatalf("missing operationId must fail, got %v", err)
@@ -138,6 +139,7 @@ func TestOpenAPICLI_MissingOperationIDFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_DuplicateCommandFails(t *testing.T) {
+	t.Parallel()
 	err := oaBuildErr(t, `{"openapi":"3.0.3","paths":{
   "/a":{"get":{"operationId":"doThing"}},
   "/b":{"get":{"operationId":"do_thing"}}}}`)
@@ -149,6 +151,7 @@ func TestOpenAPICLI_DuplicateCommandFails(t *testing.T) {
 // list_1 and list1 are two commands (list-1, list1) but one Go name,
 // List1: both would emit func runOpList1 and the CLI would not compile.
 func TestOpenAPICLI_DuplicateGoNameFails(t *testing.T) {
+	t.Parallel()
 	doc := `{"openapi":"3.0.3","paths":{
 	  "/a":{"get":{"operationId":"list_1"}},
 	  "/b":{"get":{"operationId":"list1"}}}}`
@@ -161,6 +164,7 @@ func TestOpenAPICLI_DuplicateGoNameFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_ReservedFlagFails(t *testing.T) {
+	t.Parallel()
 	err := oaBuildErr(t, `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"listA",
   "parameters":[{"name":"token","in":"query","schema":{"type":"string"}}]}}}}`)
 	if err == nil || !strings.Contains(err.Error(), "reserves") {
@@ -169,6 +173,7 @@ func TestOpenAPICLI_ReservedFlagFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_CommonQueryNamesAllowed(t *testing.T) {
+	t.Parallel()
 	// "limit"/"page"/"sort" are entity-CLI reserved words but ordinary
 	// OpenAPI parameter names; the spec's names ARE the wire contract.
 	doc := `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"listA",
@@ -185,6 +190,7 @@ func TestOpenAPICLI_CommonQueryNamesAllowed(t *testing.T) {
 }
 
 func TestOpenAPICLI_BadIdentifierFails(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"pets/list", "2fa", "___", "ver 🐱 sion"} {
 		doc := `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":` + string(mustJSON(id)) + `}}}}`
 		var m map[string]any
@@ -196,6 +202,7 @@ func TestOpenAPICLI_BadIdentifierFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_PathTemplateMismatchFails(t *testing.T) {
+	t.Parallel()
 	doc := `{"openapi":"3.0.3","paths":{"/lit/{id}":{"get":{"operationId":"getIt",
 	  "parameters":[{"name":"other","in":"path","required":true,"schema":{"type":"string"}}]}}}}`
 	var m map[string]any
@@ -211,6 +218,7 @@ func TestOpenAPICLI_PathTemplateMismatchFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_TypedArrayParamFails(t *testing.T) {
+	t.Parallel()
 	doc := `{"openapi":"3.0.3","paths":{"/a":{"get":{"operationId":"listA",
 	  "parameters":[{"name":"ids","in":"query","schema":{"type":"array","items":{"type":"integer"}}}]}}}}`
 	var m map[string]any
@@ -221,6 +229,7 @@ func TestOpenAPICLI_TypedArrayParamFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_RefCycleFails(t *testing.T) {
+	t.Parallel()
 	err := oaBuildErr(t, `{"openapi":"3.0.3",
   "components":{"schemas":{"A":{"$ref":"#/components/schemas/B"},"B":{"$ref":"#/components/schemas/A"}}},
   "paths":{"/a":{"post":{"operationId":"mk",
@@ -231,6 +240,7 @@ func TestOpenAPICLI_RefCycleFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_AllOfSelfRefFails(t *testing.T) {
+	t.Parallel()
 	err := oaBuildErr(t, `{"openapi":"3.0.3",
   "components":{"schemas":{"A":{"allOf":[{"$ref":"#/components/schemas/A"}]}}},
   "paths":{"/a":{"post":{"operationId":"mk",
@@ -241,6 +251,7 @@ func TestOpenAPICLI_AllOfSelfRefFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_AllOfDiamondResolves(t *testing.T) {
+	t.Parallel()
 	doc := `{"openapi":"3.0.3",
 	  "components":{"schemas":{
 	    "Base":{"type":"object","properties":{"id":{"type":"string"}}},
@@ -272,6 +283,7 @@ func mustJSON(v any) []byte {
 // like every other malformed value, not read as absent: a string "true"
 // made the body optional, a string content made the operation bodyless.
 func TestOpenAPICLI_MistypedBodyFails(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"required":"true","content":{"application/json":{"schema":{"type":"object"}}}}`,
 		`{"required":true,"content":"application/json"}`,
@@ -286,6 +298,7 @@ func TestOpenAPICLI_MistypedBodyFails(t *testing.T) {
 }
 
 func TestOpenAPICLI_ExternalRefFails(t *testing.T) {
+	t.Parallel()
 	err := oaBuildErr(t, `{"openapi":"3.0.3","paths":{"/a":{"post":{"operationId":"mk",
   "requestBody":{"content":{"application/json":{"schema":{"$ref":"other.json#/X"}}}}}}}}`)
 	if err == nil || !strings.Contains(err.Error(), "external $ref") {

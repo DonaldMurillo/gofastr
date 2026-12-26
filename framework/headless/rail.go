@@ -89,8 +89,8 @@ func Rail(p RailProps, s Classes) render.HTML {
 
 func fragmentHref(id string) string { return (&url.URL{Fragment: id}).String() }
 
-func init() {
-	Register(Spec{
+func registerSpec_rail_1() {
+	registerBuiltin(Spec{
 		Name:    "Rail",
 		Anatomy: []Part{PartRoot, PartLabel, PartRailList, PartRailItem, PartRailLink, PartRailEyebrow, PartRailCount},
 		Hooks:   []string{"data-hui-rail", "data-hui-rail-observe", "data-hui-rail-target"},

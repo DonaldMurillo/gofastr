@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -122,10 +124,8 @@ func Repeater(cfg RepeaterConfig) render.HTML {
 	}, resolveRepeaterClasses(cfg.AddIconOnly, cfg.RemoveIconOnly)))
 }
 
-var repeaterStyle = registerStaticStyle("ui-repeater", `[data-cui-comp="ui-repeater"] { display: flex; flex-direction: column; gap: var(--spacing-sm); }
-[data-cui-comp="ui-repeater"] .fui-repeater__label { font-size: var(--text-sm); font-weight: var(--font-weight-medium); color: var(--color-text); }
-[data-cui-comp="ui-repeater"] .fui-repeater__items { display: flex; flex-direction: column; gap: var(--spacing-md); list-style: none; margin: 0; padding: 0; }
-[data-cui-comp="ui-repeater"] .fui-repeater__item { display: flex; gap: var(--spacing-sm); align-items: flex-end; padding: var(--spacing-sm); border: var(--stroke-thin, 1px) solid var(--color-border); border-radius: var(--radii-md); }
-[data-cui-comp="ui-repeater"] .fui-repeater__item-fields { flex: 1; min-inline-size: 0; display: grid; gap: var(--spacing-sm); }
-[data-cui-comp="ui-repeater"] .fui-repeater__add { align-self: flex-start; }
-`+cssVisuallyHidden(`[data-cui-comp="ui-repeater"] .fui-visually-hidden`))
+var repeaterStyle = registry.RegisterStyle("ui-repeater", repeaterCSS)
+
+func repeaterCSS(t style.Theme) string {
+	return staticCSS("repeater.css")
+}

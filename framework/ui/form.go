@@ -290,12 +290,7 @@ func ValidationSummary(cfg ValidationSummaryConfig) render.HTML {
 	}, withRootClass(validationSummaryClasses, cfg.Class)))
 }
 
-var validationSummaryStyle = registerStaticStyle("ui-validation-summary", `.fui-validation-summary { display: grid; gap: var(--spacing-sm, 4px); padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px); border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--color-danger, #B91C1C) 35%, var(--color-border, #E4E4E7)); border-radius: var(--radii-lg, 10px); background: var(--color-surface, #FFFFFF); }
-.fui-validation-summary[hidden] { display: none; }
-`+cssFocusRing(`.fui-validation-summary:focus-visible`)+`.fui-validation-summary__title { font-size: var(--text-sm, 0.875rem); font-weight: var(--font-weight-semibold); margin: 0; color: var(--color-danger, #B91C1C); }
-.fui-validation-summary__list { margin: 0; padding-inline-start: var(--spacing-lg, 16px); list-style: disc; font-size: var(--text-sm, 0.875rem); color: var(--color-text, #09090B); }
-.fui-validation-summary__list a { display: inline-flex; align-items: center; min-block-size: var(--ui-validation-summary-link-min-height, 24px); color: var(--color-danger, #B91C1C); text-decoration: underline; }
-.fui-validation-summary__list a:hover { color: var(--color-text, #09090B); }`)
+var validationSummaryStyle = registerStaticCSS("ui-validation-summary", "validationSummary.css")
 
 // formErrorsSummary renders the ValidationSummary Form and StepWizard share
 // when they carry errors or a summary. It panics when id is empty: the

@@ -1,0 +1,18 @@
+.fui-select__control { position: relative; min-inline-size: 0; }
+.fui-select__control::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: calc(var(--spacing-sm, 4px) * 3);
+  inset-block: 0;
+  margin-block: auto;
+  inline-size: var(--ui-select-chevron-size, 12px);
+  block-size: var(--ui-select-chevron-size, 12px);
+  background: var(--color-text-muted, currentColor);
+  -webkit-mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  pointer-events: none;
+}
+.fui-select__control:has(> .fui-select:disabled)::after { opacity: var(--opacity-disabled, 0.5); }
+@media (forced-colors: active) {
+  .fui-select__control::after { forced-color-adjust: none; background: CanvasText; }
+}

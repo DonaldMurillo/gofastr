@@ -312,6 +312,7 @@ func TestGenStylesRefusesSymlinkEscape(t *testing.T) {
 }
 
 func TestStylePatternLinkedDirRefused(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	outside := t.TempDir()
 	mustNoErr(t, os.MkdirAll(filepath.Join(outside, "pkg"), 0o755))

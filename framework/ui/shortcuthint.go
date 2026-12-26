@@ -235,11 +235,4 @@ func humanizeChord(ctx context.Context, parts []chordPart) string {
 	return strings.Join(out, "-")
 }
 
-var shortcutHintStyle = registerStaticStyle("ui-shortcut-hint", `[data-cui-comp="ui-shortcut-hint"] { display: inline-flex; align-items: center; gap: var(--spacing-xs, 2px); font-family: var(--font-mono, ui-monospace, monospace); vertical-align: middle; }
-[data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__key { display: inline-flex; align-items: center; justify-content: center; min-inline-size: 1.5em; block-size: 1.5em; padding: 0 calc(var(--spacing-sm, 4px) * 1.5); border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-bottom-width: var(--stroke-thick, 2px); border-radius: var(--radii-sm, 6px); background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); font-size: var(--text-xs, 0.75rem); font-weight: var(--font-weight-semibold); line-height: 1; }
-html:not([data-cui-os="other"]) [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other, html[data-cui-os="other"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-mac { display: none; }
-[data-cui-comp="ui-button"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__key { border-color: color-mix(in oklab, currentColor 30%, transparent); border-bottom-width: var(--stroke-thin, 1px); background: color-mix(in oklab, currentColor 12%, transparent); color: inherit; }
-@media (pointer: coarse) and (hover: none) {
-  [data-cui-comp="ui-shortcut-hint"]:not(.fui-shortcut-hint--always) { display: none; }
-}
-`)
+var shortcutHintStyle = registerStaticCSS("ui-shortcut-hint", "shortcutHint.css")

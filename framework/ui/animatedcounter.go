@@ -71,6 +71,4 @@ func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
 		map[string]string{"class": "fui-animated-counter"}, kids...))
 }
 
-var animatedCounterStyle = registerStaticStyle("ui-animated-counter", `[data-cui-comp="ui-animated-counter"] { display: inline-flex; align-items: baseline; gap: var(--spacing-xs, 2px); font-variant-numeric: tabular-nums; font-weight: var(--font-weight-bold); }
-[data-cui-comp="ui-animated-counter"] .fui-animated-counter__value { color: var(--color-text, #09090B); }
-[data-cui-comp="ui-animated-counter"] .fui-animated-counter__prefix, [data-cui-comp="ui-animated-counter"] .fui-animated-counter__suffix { color: var(--color-text-muted, #52525B); font-weight: var(--font-weight-semibold); }`)
+var animatedCounterStyle = registerStaticCSS("ui-animated-counter", "animatedCounter.css")

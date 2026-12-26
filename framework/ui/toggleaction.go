@@ -95,17 +95,4 @@ var toggleActionClasses = headless.Classes{
 	headless.PartVisuallyHidden: "fui-visually-hidden",
 }
 
-var toggleActionStyle = registerStaticStyle("ui-toggle-action", `[data-cui-comp="ui-toggle-action"] { position: relative; min-inline-size: var(--cui-action-min-w, auto); transition: background-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
-[data-cui-comp="ui-toggle-action"] .fui-toggle-action__label:not([hidden]) { display: inline-flex; align-items: center; gap: var(--spacing-sm, 4px); }
-[data-cui-comp="ui-toggle-action"] .fui-toggle-action__icon { display: inline-flex; align-items: center; flex-shrink: 0; }
-[data-cui-comp="ui-toggle-action"][data-state="committed"], [data-cui-comp="ui-toggle-action"][data-state="committed"]:hover { background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); border-color: var(--color-border, #E4E4E7); }
-[data-cui-comp="ui-toggle-action"][data-state="pending"] { cursor: progress; background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B); border-color: var(--color-border, #E4E4E7); }
-[data-cui-comp="ui-toggle-action"][data-state="error"] { transition: none; animation: ui-toggle-action-shake var(--duration-slow, 400ms) var(--easing-ease-in-out, ease-in-out); }
-@keyframes ui-toggle-action-shake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-4px); }
-  40% { transform: translateX(4px); }
-  60% { transform: translateX(-3px); }
-  80% { transform: translateX(3px); }
-}
-`+cssReducedMotion(`[data-cui-comp="ui-toggle-action"][data-state="error"] { animation: none; }`))
+var toggleActionStyle = registerStaticCSS("ui-toggle-action", "ui_toggle_action.css")

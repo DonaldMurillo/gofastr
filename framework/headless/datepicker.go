@@ -428,9 +428,9 @@ func (p DatePickerProps) monthHref(key string) string {
 	return queryHref("DatePicker", p.Path, q)
 }
 
-func init() {
+func registerSpec_datepicker_1() {
 	nov, monday := Island{Endpoint: "/island/booking/calendar", Signal: "booking-calendar"}, time.Monday
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "DatePicker", Anatomy: []Part{PartRoot, PartLabel, PartDatePickerInputs, PartDatePickerInput, PartDatePickerCalendar, PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav, PartVisuallyHidden, PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday, PartDatePickerCell, PartDatePickerDay, PartDatePickerNote, PartDatePickerStatus},
 		Hooks: []string{"data-hui-datepicker", "data-hui-datepicker-input", "data-hui-datepicker-calendar", "data-hui-datepicker-nav", "data-hui-datepicker-calendar-id", "data-hui-datepicker-month-span", "data-hui-datepicker-caption", "data-hui-datepicker-grid", "data-hui-date", "data-hui-datepicker-range", "data-hui-datepicker-status", "data-hui-datepicker-range-mode", "data-hui-datepicker-chosen", "data-hui-datepicker-choose-end", "data-hui-datepicker-ranged"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -448,7 +448,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "DatePickerMonth", Anatomy: []Part{PartDatePickerMonth, PartDatePickerHeader, PartDatePickerNav, PartVisuallyHidden, PartDatePickerCaption, PartDatePickerGrid, PartDatePickerWeekday, PartDatePickerCell, PartDatePickerDay},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("a month an endpoint answers", "the swapped-in calendar carries the same ids and hooks as the page's, so the module's focus and selection survive the swap, and a month wholly after Max disables its anchors",

@@ -121,6 +121,7 @@ func TestEnvReadersSkipWhatDoesNotShip(t *testing.T) {
 }
 
 func TestLintRepoReportsASecondEnvReader(t *testing.T) {
+	t.Parallel()
 	root := writeRepo(t, "a/a.go", getenvX)
 	writeTestFile(t, root, filepath.FromSlash("b/b.go"), getenvX)
 	findings, err := lintRepo(root)

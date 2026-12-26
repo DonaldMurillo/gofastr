@@ -89,10 +89,66 @@ type swapBuild struct {
 // fixed is markup that every render repeats.
 func fixed(markup string) func() string { return func() string { return markup } }
 
+func (b swapBuild) usesDefaultRegistry() bool {
+	return b.pad == "11px" && b.panel == "" && !b.extra && !b.stuck && !b.shut && b.inModal == nil && b.modal == "first note"
+}
+
+var (
+	defaultQuickDef      *widget.Definition
+	registryModeMu       sync.Mutex
+	sharedRegistryOwners = map[string]int{}
+	customRegistryOwners = map[string]int{}
+)
+
 func (b swapBuild) handler(t *testing.T) http.Handler {
+	return b.handlerWith(t, false)
+}
+
+func findConflictingOwner(me string, owners ...map[string]int) string {
+	for _, m := range owners {
+		for other := range m {
+			if other != me && !strings.HasPrefix(me, other+"/") && !strings.HasPrefix(other, me+"/") {
+				return other
+			}
+		}
+	}
+	return ""
+}
+
+func claimRegistryMode(t *testing.T, custom bool) {
 	t.Helper()
-	widget.IsolateForTest(t)
-	swapPanelPad.Store(b.pad)
+	me := t.Name()
+	registryModeMu.Lock()
+	var conflict string
+	ours := sharedRegistryOwners
+	label := "shared widget registry"
+	if custom {
+		ours = customRegistryOwners
+		label = "custom widget registry"
+		conflict = findConflictingOwner(me, sharedRegistryOwners, customRegistryOwners)
+	} else {
+		conflict = findConflictingOwner(me, customRegistryOwners)
+	}
+	if conflict == "" {
+		ours[me]++
+	}
+	registryModeMu.Unlock()
+	if conflict != "" {
+		t.Fatalf("%s entered by %s while conflicting test %s is active; keep custom-widget tests serial", label, me, conflict)
+	}
+	t.Cleanup(func() {
+		registryModeMu.Lock()
+		if ours[me] <= 1 {
+			delete(ours, me)
+		} else {
+			ours[me]--
+		}
+		registryModeMu.Unlock()
+	})
+}
+
+func (b swapBuild) handlerWith(t *testing.T, forceCustom bool) http.Handler {
+	t.Helper()
 	rt := router.New()
 	dev.RegisterLiveReload(rt)
 	rt.Get("/extra.js", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -103,7 +159,17 @@ func (b swapBuild) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "text/css")
 		_, _ = fmt.Fprint(w, b.site)
 	}))
-	b.mountWidgets(rt)
+	if !forceCustom && b.usesDefaultRegistry() {
+		claimRegistryMode(t, false)
+		widget.MountShared(rt, defaultQuickDef)
+	} else {
+		claimRegistryMode(t, true)
+		widget.IsolateForTest(t)
+		prevPad := swapPanelPad.Load()
+		swapPanelPad.Store(b.pad)
+		t.Cleanup(func() { swapPanelPad.Store(prevPad) })
+		b.mountWidgets(rt)
+	}
 	if b.mount != nil {
 		b.mount(rt)
 	}
@@ -291,16 +357,42 @@ func (b swapBuild) quick() render.HTML {
 // swapSite serves one build at a time at one address, the way gofastr dev
 // does: a new one drops every connection of the last.
 type swapSite struct {
-	t   *testing.T
-	srv *httptest.Server
-	cur atomic.Pointer[http.Handler]
-	ctx context.Context
+	t              *testing.T
+	srv            *httptest.Server
+	cur            atomic.Pointer[http.Handler]
+	ctx            context.Context
+	customRegistry bool
 }
 
-// devEnv turns the dev build on. A test calls it before subtests that run in
-// parallel, which cannot set the environment themselves.
+func TestMain(m *testing.M) {
+	// Default the dev-mode environment and shared widget registry once so
+	// isolated hot-swap browser tests can run in parallel without calling
+	// t.Setenv or widget.IsolateForTest. Non-parallel tests that exercise
+	// opt-out flags or custom widgets run serially first and restore these
+	// defaults before parallel tests resume.
+	_ = os.Setenv("GOFASTR_DEV", "1")
+	_ = os.Setenv("GOFASTR_ENV", "")
+	_ = os.Setenv("GOFASTR_DEV_LIVERELOAD", "")
+	_ = os.Setenv("GOFASTR_DEV_SWAP", "")
+	_ = os.Setenv("GOFASTR_DEV_LAYOUT", "")
+	_ = os.Setenv("GOFASTR_DEV_MCP", "")
+	swapPanelPad.Store("11px")
+	q := preset.Modal("quick").Hidden().LabelledBy("quick-title").Pages("/").Slot("body", app.NewStaticComponent(firstBuild().quick())).Build()
+	defaultQuickDef = &q
+	widget.Mount(router.New(), defaultQuickDef)
+	os.Exit(m.Run())
+}
+
+// devEnv turns the dev build on. When TestMain already set the default dev
+// environment, this is a no-op so parallel tests can call it safely.
 func devEnv(t *testing.T) {
 	t.Helper()
+	if os.Getenv("GOFASTR_DEV") == "1" &&
+		os.Getenv("GOFASTR_ENV") == "" &&
+		os.Getenv("GOFASTR_DEV_LIVERELOAD") == "" &&
+		os.Getenv("GOFASTR_DEV_SWAP") == "" {
+		return
+	}
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_ENV", "")
 	t.Setenv("GOFASTR_DEV_LIVERELOAD", "")
@@ -309,15 +401,16 @@ func devEnv(t *testing.T) {
 func newSwapSite(t *testing.T, b swapBuild) *swapSite {
 	t.Helper()
 	path := chromedptest.BrowserPath(t)
-	if os.Getenv("GOFASTR_DEV") != "1" {
-		devEnv(t)
-	}
+	devEnv(t)
 	s := &swapSite{t: t}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*s.cur.Load()).ServeHTTP(w, r)
 	}))
 	t.Cleanup(func() { s.srv.CloseClientConnections(); s.srv.Close() })
-	s.serve(b.handler(t))
+	if !b.usesDefaultRegistry() {
+		s.customRegistry = true
+	}
+	s.serve(b.handlerWith(t, s.customRegistry))
 	s.ctx = chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
 	s.do("open the page", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
 	s.mark()
@@ -378,7 +471,10 @@ func (s *swapSite) mark() {
 func (s *swapSite) swapTo(b swapBuild) {
 	s.t.Helper()
 	was := s.eval(`window.__gofastrLiveReload.build`)
-	s.serve(b.handler(s.t))
+	if !b.usesDefaultRegistry() {
+		s.customRegistry = true
+	}
+	s.serve(b.handlerWith(s.t, s.customRegistry))
 	s.wait(`window.__gofastrLiveReload?.ready && window.__gofastrLiveReload.build !== '` + was + `'`)
 	if s.eval(`window.__kept`) != "true" {
 		s.t.Fatalf("the page was reloaded: %s", s.eval(`window.__gofastrLiveReload.reason`))
@@ -388,7 +484,10 @@ func (s *swapSite) swapTo(b swapBuild) {
 // reloadTo deploys b and waits for a full reload for the reason given.
 func (s *swapSite) reloadTo(b swapBuild, reason string) {
 	s.t.Helper()
-	s.serve(b.handler(s.t))
+	if !b.usesDefaultRegistry() {
+		s.customRegistry = true
+	}
+	s.serve(b.handlerWith(s.t, s.customRegistry))
 	s.wait(`document.readyState === 'complete' && !window.__kept`)
 	if got := s.eval(`window.__gofastrLiveReload.reason`); !strings.Contains(got, reason) {
 		s.t.Errorf("reloaded because %q, want %q", got, reason)
@@ -540,6 +639,7 @@ func TestHotSwapAfterAClientNavigation(t *testing.T) {
 // A navigation keeps the layout and fills its outlets, and the modules have
 // written in the new page before the client looks at it.
 func TestHotSwapAfterANavigationInALayout(t *testing.T) {
+	t.Parallel()
 	const fills = `document.querySelector('#aside').textContent + '/' + document.querySelector('#late')?.textContent`
 	const menu = `[...document.querySelectorAll('#menu details')].map((d) => d.open).join()`
 	more := func(v string) func() string {
@@ -547,6 +647,7 @@ func TestHotSwapAfterANavigationInALayout(t *testing.T) {
 	}
 	for name, late := range map[string]bool{"all at once": false, "a part that comes later": true} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			b.shell, b.late, b.raw = "first", late, more("x")
 			s := newSwapSite(t, b)
@@ -583,6 +684,7 @@ func TestHotSwapReplacesAComponentsSheet(t *testing.T) {
 }
 
 func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
+	t.Parallel()
 	setText := func(id, text string) string {
 		return fmt.Sprintf(`document.getElementById(%q).textContent = %q`, id, text)
 	}
@@ -611,6 +713,7 @@ func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
 		{"an error page", "", "", `document.querySelector('#failed') && sessionStorage.getItem('gofastr.dev.reload').includes('answers it with an error')`, func(b *swapBuild) { b.status = http.StatusInternalServerError }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			b.qty = 1
 			if strings.Contains(tc.name, "row") && strings.Contains(tc.name, "number") {
@@ -633,6 +736,7 @@ func TestHotSwapReloadsWhatItCannotProve(t *testing.T) {
 }
 
 func TestHotSwapLeavesWhatThePageChangedElsewhere(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.poll = "10 orders"
 	s := newSwapSite(t, b)
@@ -650,6 +754,7 @@ func TestHotSwapLeavesWhatThePageChangedElsewhere(t *testing.T) {
 // A page rendered on every request may hold a clock or a count. Its number is
 // not an edit the page made.
 func TestHotSwapTakesANumberEveryRenderChanges(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.renders = new(atomic.Int64)
 	s := newSwapSite(t, b)
@@ -671,6 +776,7 @@ func TestHotSwapTakesANumberEveryRenderChanges(t *testing.T) {
 
 // A region that shows something else in every render does not end the swaps.
 func TestHotSwapBesideARegionEveryRenderChanges(t *testing.T) {
+	t.Parallel()
 	var renders atomic.Int64
 	feed := func(n int64) string {
 		return fmt.Sprintf(`<div id="feed" data-cui-poll="60s" data-cui-poll-src="/feed">%s</div>`, strings.Repeat("<i>x</i>", 1+int(n%2)))
@@ -687,6 +793,7 @@ func TestHotSwapBesideARegionEveryRenderChanges(t *testing.T) {
 
 // A record may change on the server right after a navigation too.
 func TestHotSwapSeesDataThatChangedAfterANavigation(t *testing.T) {
+	t.Parallel()
 	var page atomic.Pointer[func() string]
 	show := func(f func() string) { page.Store(&f) }
 	who := func(n, more string) string {
@@ -711,6 +818,7 @@ func TestHotSwapSeesDataThatChangedAfterANavigation(t *testing.T) {
 // A second save can stop the new build while the page loads its CSS. The page
 // keeps the sheets it had until a build answers.
 func TestHotSwapSurvivesABuildThatGoesAway(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.site = "#greeting { padding-left: 3px }"
 	s := newSwapSite(t, b)
@@ -766,6 +874,7 @@ func (s *swapSite) cutOff(next, hold http.Handler, path string, nth int64) http.
 // An app that crashes can stop in the middle of an answer. The page waits for
 // the next build then, and keeps what was typed.
 func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		path string
 		nth  int64
@@ -779,6 +888,7 @@ func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
 		"a script that changed": {"/extra.js", 2, func(b *swapBuild) { b.js = "window.__extra = 2;" }},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := firstBuild()
 			b.raw = fixed(`<input id="memo" name="memo">`)
 			s := newSwapSite(t, b)
@@ -811,6 +921,7 @@ func TestHotSwapWaitsAfterAnAnswerThatWasCutOff(t *testing.T) {
 
 // The app's own script changes a number before the page is read a second time.
 func TestHotSwapKeepsANumberTheAppsScriptSet(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.qty = 1
 	b.js = `document.querySelector('#qty').textContent = 'Quantity: 12';`

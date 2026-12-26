@@ -30,11 +30,19 @@ type behaviorServer struct {
 
 func behaviorBrowserCtx(t *testing.T) context.Context {
 	t.Helper()
+	chromedptest.Parallel(t)
+	return chromedptest.Context(t, chromedptest.Reusable(), chromedptest.AllocatorOptions(chromedp.ExecPath(chromedptest.BrowserPath(t))))
+}
+
+func freshBehaviorBrowserCtx(t *testing.T) context.Context {
+	t.Helper()
+	chromedptest.Parallel(t)
 	return chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(chromedptest.BrowserPath(t))))
 }
 
 func startBehaviorServer(t *testing.T, body string, extra ...func(mux *http.ServeMux)) *behaviorServer {
 	t.Helper()
+	chromedptest.Parallel(t)
 	js, err := runtime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

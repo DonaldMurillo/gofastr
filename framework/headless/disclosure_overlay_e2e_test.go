@@ -272,7 +272,7 @@ func TestE2E_TrapHiddenByBreakpointLetsGo(t *testing.T) {
 func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 	menu := Disclosure(DisclosureProps{ID: "menu", Summary: render.Text("Menu"), Trap: true, Content: render.Raw(`<a id="in-menu" href="#x">Pricing</a>`)}, nil)
 	b := startBehaviorServer(t, `<style>@media (min-width: 700px) { #menu { display: none; } }</style>`+string(menu)+`<a id="desktop-link" href="#y">Pricing</a><button id="outside" type="button">Save</button>`)
-	ctx := behaviorBrowserCtx(t)
+	ctx := freshBehaviorBrowserCtx(t)
 	if !observer {
 		chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `Object.defineProperty(window, 'ResizeObserver', { value: undefined, configurable: true });`})

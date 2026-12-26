@@ -159,8 +159,8 @@ func otpCellPlaceholder(runes []rune, index, digits int) string {
 	return ""
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_otp_1() {
+	registerBuiltin(Spec{
 		Name: "OneTimeCode", Anatomy: []Part{PartRoot, PartOneTimeCodeCells, PartOneTimeCodeCell, PartOneTimeCodeSeparator, PartControl},
 		Hooks: []string{"data-hui-otp", "data-hui-otp-cells", "data-hui-otp-cell", "data-hui-otp-input"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

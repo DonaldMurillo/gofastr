@@ -238,13 +238,4 @@ func heatLevel(v, lo, hi float64) int {
 	return 1 + min(int((v/2-lo/2)/(hi/2-lo/2)*4), 3)
 }
 
-var heatmapStyle = registerStaticStyle("ui-heatmap", `[data-cui-comp="ui-heatmap"] { display: block; max-inline-size: 100%; block-size: auto; }
-:where([data-cui-comp="ui-heatmap"].fui-heatmap--full) { inline-size: 100%; }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__link { display: block; inline-size: 100%; block-size: 100%; border-radius: calc(var(--radii-sm, 6px) * 0.5); box-sizing: border-box; }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__link:hover, [data-cui-comp="ui-heatmap"] .fui-heatmap__link:focus-visible { outline: var(--stroke-focus, 2px) solid var(--color-text, #09090B); outline-offset: calc(-1 * var(--stroke-focus, 2px)); }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-muted, #52525B); }
-`+cssChartPalette(`.fui-heatmap--%s .fui-heatmap__cell`, "fill")+`[data-cui-comp="ui-heatmap"] .fui-heatmap__cell--1 { fill-opacity: 0.25; }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__cell--2 { fill-opacity: 0.5; }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__cell--3 { fill-opacity: 0.75; }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__cell--4 { fill-opacity: 1; }
-[data-cui-comp="ui-heatmap"] .fui-heatmap__cell.fui-heatmap__cell--empty { fill: var(--color-border, #E4E4E7); }`)
+var heatmapStyle = registerStaticCSS("ui-heatmap", "heatmap.css")

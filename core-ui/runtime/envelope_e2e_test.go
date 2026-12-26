@@ -93,6 +93,7 @@ const onPage = `document.getElementById('page')?.textContent === `
 
 // TestDeclinedLeaveDropsColdEnvelopeNav: a click to /b waits on the envelope module; the reader edits /a's guarded.
 func TestDeclinedLeaveDropsColdEnvelopeNav(t *testing.T) {
+	t.Parallel()
 	srv := coldEnvelopeSite(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var path, page, edit string
@@ -108,6 +109,7 @@ func TestDeclinedLeaveDropsColdEnvelopeNav(t *testing.T) {
 
 // TestSecondClickWinsColdEnvelopeNav: a second click while the envelope module loads supersedes the first: the reader ends on /c.
 func TestSecondClickWinsColdEnvelopeNav(t *testing.T) {
+	t.Parallel()
 	srv := coldEnvelopeSite(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var path, page string
@@ -126,6 +128,7 @@ const openDrawer = `(() => {
 
 // TestDrawerOpenedOnNavigateMarksTheDestination: a drawer that a gofastr:navigate listener opens marks the page the.
 func TestDrawerOpenedOnNavigateMarksTheDestination(t *testing.T) {
+	t.Parallel()
 	srv := coldEnvelopeSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var marks string
@@ -137,6 +140,7 @@ func TestDrawerOpenedOnNavigateMarksTheDestination(t *testing.T) {
 
 // TestDrawerDuringColdEnvelopeNavMarksTheShownPage: after a soft navigation to /b, the page gains an outlet, so a.
 func TestDrawerDuringColdEnvelopeNavMarksTheShownPage(t *testing.T) {
+	t.Parallel()
 	srv := coldEnvelopeSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var marks string
@@ -148,6 +152,7 @@ func TestDrawerDuringColdEnvelopeNavMarksTheShownPage(t *testing.T) {
 
 // TestForwardSupersedesColdEnvelopeBack: a Back that waits on the envelope module is pending like a click.
 func TestForwardSupersedesColdEnvelopeBack(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, setup string }{
 		// A click to /b waits on the module; Back and Forward follow.
 		{"click then back", `document.getElementById('to-b').click()`},
@@ -175,6 +180,7 @@ func forwardSupersedesColdBack(t *testing.T, setup string) {
 
 // TestColdEnvelopeLandsOnTheLatestBack: history /rail-a, /rail-a?pane=1 (a stateful pane param), /rail-b, on a page.
 func TestColdEnvelopeLandsOnTheLatestBack(t *testing.T) {
+	t.Parallel()
 	srv := railSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	const pane = `document.body.insertAdjacentHTML('beforeend', '<div data-hui-pane-deeplink="pane" hidden></div>')`
@@ -195,6 +201,7 @@ window.__navs = []; addEventListener('gofastr:navigate', (e) => window.__navs.pu
 
 // TestEnvelopeLeaveSkipsAnInvalidatedPage: on a page with an outlet, a save on /a answers 200 after a newer save.
 func TestEnvelopeLeaveSkipsAnInvalidatedPage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, warm string }{
 		{"module loaded before the save", `window.__gofastr.loadModule('envelope')`},
 		{"module loaded by the navigation", `0`},
@@ -222,6 +229,7 @@ func leaveSkipsInvalidated(t *testing.T, warm string) {
 }
 
 func TestEnvelopeRouteMatchesNav(t *testing.T) {
+	t.Parallel()
 	base := widgetHelpersServer(t, `<script type="application/json" id="gofastr-routes">[
 {"path":"/orders/:id:int"},{"path":"/orders/:slug"},
 {"path":"/letters/:id:alpha"},{"path":"/letters/:slug"},
@@ -259,6 +267,7 @@ func TestEnvelopeRouteMatchesNav(t *testing.T) {
 
 // TestSupersededLoadingWaitClearsItsMarks: the envelope navigator marks the regions it may change (aria-busy) and,.
 func TestSupersededLoadingWaitClearsItsMarks(t *testing.T) {
+	t.Parallel()
 
 	page := func(inner string) string {
 		return `<!doctype html><html><head><title>t</title>` +
@@ -469,6 +478,7 @@ func newChainSite(t *testing.T) *chainSite {
 
 // Sibling nav inside the docs group must swap only the innermost slot: site header AND docs sidebar keep DOM.
 func TestSiblingNavSwapsInnermostLayer(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -488,6 +498,7 @@ func TestSiblingNavSwapsInnermostLayer(t *testing.T) {
 // Navigating from a docs page to /account (shares only the site root)
 // must keep the site header, drop the docs layer, and swap at l:site.
 func TestMidChainNavRendersDelta(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -504,6 +515,7 @@ func TestMidChainNavRendersDelta(t *testing.T) {
 
 // Chains with no shared root swap the whole shell via a full fetch.
 func TestCrossChainNavSwapsShell(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -526,6 +538,7 @@ func TestCrossChainNavSwapsShell(t *testing.T) {
 
 // A concrete URL of a dynamic route must resolve to the route's chain, previously the literal-path manifest lookup.
 func TestDynamicRouteResolvesChain(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -544,6 +557,7 @@ func TestDynamicRouteResolvesChain(t *testing.T) {
 // Back-nav replay: a cached sibling entry swaps at its recorded layer
 // with no refetch and no duplicated chrome.
 func TestCachedRevisitReplaysAtLayer(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -570,6 +584,7 @@ func TestCachedRevisitReplaysAtLayer(t *testing.T) {
 
 // Leaving a layout chain for a layout-less page must drop the old shell, a partial swap into <main> would keep the.
 func TestChainToPlainPageDropsShell(t *testing.T) {
+	t.Parallel()
 	site := newChainSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -588,6 +603,7 @@ func TestChainToPlainPageDropsShell(t *testing.T) {
 // A server echoing a swap boundary the DOM does not have (deploy skew)
 // must trigger a full-page recovery, never a wrong-cell swap.
 func TestSwapEchoMismatchRecovers(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -741,6 +757,7 @@ func waitTextExact(t *testing.T, ctx context.Context, sel, want string) {
 
 // TestTransitionPickedByDestination: the pick follows the DESTINATION on a click, the entry being LEFT on Back (the.
 func TestTransitionPickedByDestination(t *testing.T) {
+	t.Parallel()
 	s := newResolveSite(t)
 	s.pickOf["/a"] = "slide"
 	s.pickOf["/b"] = "fade"
@@ -870,6 +887,7 @@ func newParamSite(t *testing.T) *paramSite {
 
 // TestParamGroupLayerKeyedByResolvedValue (the browser half): the client substitutes its matched path segments into.
 func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
+	t.Parallel()
 	s := newParamSite(t)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/projects/billing"))
@@ -930,6 +948,7 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 
 // TestTransitionVocabularyCopyIsModuleOwned pins the vocabulary copy's home (the transition module's.
 func TestTransitionVocabularyCopyIsModuleOwned(t *testing.T) {
+	t.Parallel()
 	s := newResolveSite(t)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/"), chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)), chromedp.Evaluate[chromedp.Void](`(() => {
@@ -1164,6 +1183,7 @@ func TestInvalidateJSAndRefresh(t *testing.T) {
 
 // TestGroupSlashlessIndexNavPreservesShell covers the trailing-slash matching half of #89: a group index registered.
 func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
+	t.Parallel()
 
 	shell := func(content string) string {
 		return `<!doctype html><html><head>` +
@@ -1207,6 +1227,7 @@ func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
 
 // TestCrossLayoutNavCopiesSSEMeta pins the #112 rollover-recovery half that lives on the cross-chain branch: a.
 func TestCrossLayoutNavCopiesSSEMeta(t *testing.T) {
+	t.Parallel()
 
 	routes := `<script type="application/json" id="gofastr-routes">` +
 		`[{"path":"/","layouts":["l:marketing"]},{"path":"/app","layouts":["l:app"]}]` +
@@ -1242,6 +1263,7 @@ func TestCrossLayoutNavCopiesSSEMeta(t *testing.T) {
 }
 
 func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
+	t.Parallel()
 
 	var hits7d, hits24h, hitsCached atomic.Int32
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/overview","noCache":true},{"path":"/static"}]</script>`
@@ -1281,10 +1303,12 @@ func TestNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPollSwapEvictsScreenCache(t *testing.T) {
+	t.Parallel()
 	runPollSwapEvictionTest(t, "", "", `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script>`)
 }
 
 func TestPollSwapEvictsLocalizedScreenCache(t *testing.T) {
+	t.Parallel()
 	runPollSwapEvictionTest(t, "/es", ` lang="es"`, `<script type="application/json" id="gofastr-routes">[{"path":"/live"},{"path":"/other"}]</script><script type="application/json" id="gofastr-locales">{"default":"en","prefixes":["es"],"base":""}</script>`)
 }
 
@@ -1351,6 +1375,7 @@ func runPollSwapEvictionTest(t *testing.T, prefix, htmlLang, routesJSON string) 
 }
 
 func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
+	t.Parallel()
 
 	envMod, ok := Module("envelope")
 	if !ok {
@@ -1397,6 +1422,7 @@ func TestEnvelopeNoCacheRouteAlwaysRefetches(t *testing.T) {
 }
 
 func TestPreloadSkipsNoCacheRoute(t *testing.T) {
+	t.Parallel()
 
 	preloadMod, ok := Module("preload")
 	if !ok {
@@ -1448,6 +1474,7 @@ func TestPreloadSkipsNoCacheRoute(t *testing.T) {
 }
 
 func TestLayoutOwnedPollEvictsActiveRoute(t *testing.T) {
+	t.Parallel()
 
 	pollMod, ok := Module("poll")
 	if !ok {
@@ -1514,6 +1541,7 @@ func registerPollListMux(t *testing.T, mux *http.ServeMux, routesJSON, extraLink
 }
 
 func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
+	t.Parallel()
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/items/1","intercept":{"from":"/list","as":"drawer"}},{"path":"/other"}]</script>`
 	mux := http.NewServeMux()
 	registerPollListMux(t, mux, routesJSON, `<a id="open-drawer" href="/items/1">open</a><a id="to-other" href="/other">other</a>`)
@@ -1536,6 +1564,7 @@ func TestPollSwapEvictsUnderlyingPageWithOpenDrawer(t *testing.T) {
 }
 
 func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
+	t.Parallel()
 
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/a"},{"path":"/b"}]</script>`
 	mux := http.NewServeMux()
@@ -1567,6 +1596,7 @@ func TestHeatmapForeignObjectAnchorNavigatesClientSide(t *testing.T) {
 }
 
 func TestPollSwapEvictsNavBaseDuringInFlightNavigation(t *testing.T) {
+	t.Parallel()
 	slowStarted := make(chan struct{}, 1)
 	releaseSlow := make(chan struct{})
 	const routesJSON = `<script type="application/json" id="gofastr-routes">[{"path":"/list"},{"path":"/slow"}]</script>`
@@ -1738,6 +1768,7 @@ func warmModule(t *testing.T, ctx context.Context, r *gapRig) {
 
 // TestDoubleClickCrossChainPlain pins the plain navigator's cross-chain resume pair: two layout-crossing.
 func TestDoubleClickCrossChainPlain(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(r.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goX`)))
@@ -1754,6 +1785,7 @@ func TestDoubleClickCrossChainPlain(t *testing.T) {
 
 // TestDoubleClickCrossChainEnvelope pins the envelope navigator's cross-chain resume pair on a marker page (the.
 func TestDoubleClickCrossChainEnvelope(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	warmModule(t, ctx, r)
@@ -1777,6 +1809,7 @@ func TestDoubleClickCrossChainEnvelope(t *testing.T) {
 
 // TestSupersededNavKeepsBusy pins the finally busy-clear guards of BOTH navigators: a navigation that stands down.
 func TestSupersededNavKeepsBusy(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(r.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goX`)))
@@ -1809,6 +1842,7 @@ func TestSupersededNavKeepsBusy(t *testing.T) {
 
 // TestDoubleClickDuringLoadingHold pins the envelope navigator's post-loading-wait resume: a navigation superseded.
 func TestDoubleClickDuringLoadingHold(t *testing.T) {
+	t.Parallel()
 	tpl := `<template data-cui-loading="l:x" data-cui-after="0" data-cui-min="600"><span id="skeleton">SKELETON</span></template>`
 	r := newGapRig(t, tpl, "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
@@ -1832,6 +1866,7 @@ func TestDoubleClickDuringLoadingHold(t *testing.T) {
 
 // TestSupersededLoadingTimerSleeps pins the loading module's after-timer guard: a superseded navigation's pending.
 func TestSupersededLoadingTimerSleeps(t *testing.T) {
+	t.Parallel()
 	tpl := `<template data-cui-loading="l:x" data-cui-after="500" data-cui-min="0"><span id="skeleton">SKELETON</span></template>`
 	r := newGapRig(t, tpl, "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
@@ -1851,6 +1886,7 @@ func TestSupersededLoadingTimerSleeps(t *testing.T) {
 
 // TestSupersededPartDoesNotShowLoading pins the parts module's claimed-entry show guard: a part whose navigation was.
 func TestSupersededPartDoesNotShowLoading(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, `<template data-cui-loading="l:x#aside" data-cui-after="0" data-cui-min="0"><span id="sk-part">PART-SKELETON</span></template>`, "/d", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	// Boot on the deferred page: its address is live in the document, so parts AND envelope boot-load and every.
@@ -1871,6 +1907,7 @@ func TestSupersededPartDoesNotShowLoading(t *testing.T) {
 
 // TestSupersededNavKeepsRegionBusy pins the region half of the busy rule: both navigations mark the same kept-layer.
 func TestSupersededNavKeepsRegionBusy(t *testing.T) {
+	t.Parallel()
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	warmModule(t, ctx, r)

@@ -74,6 +74,7 @@ func scrollAnchorSite(t *testing.T, delayMs int, padPx int) *httptest.Server {
 
 // TestScrollAnchoringDriftDoesNotCancelHashScroll pins the scroll settle's cancel test.
 func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
+	t.Parallel()
 	srv := scrollAnchorSite(t, 1200, 1500)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
 	var yDuringWait, deepEarly, yFinal, deepFinal float64
@@ -93,6 +94,7 @@ func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
 
 // TestHashNavLandsWithSheetWait: with the navigation's own sheet wait in place, the destination enters the DOM.
 func TestHashNavLandsWithSheetWait(t *testing.T) {
+	t.Parallel()
 	srv := scrollAnchorSite(t, 1200, 1500)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
 	var deepAtSwap, yFinal, deepFinal float64
@@ -153,6 +155,7 @@ func runHashNav(t *testing.T, srv *httptest.Server, link, target string) (y, wan
 
 // A percent-encoded fragment lands on its decoded id, through the core navigator and through the envelope module; a.
 func TestEncodedHashScrollsToTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, regions string }{
 		{"core", ""},
 		{"envelope", `<aside data-cui-area="side"></aside>`},
@@ -236,6 +239,7 @@ func querySite(t *testing.T, envelope bool) *httptest.Server {
 
 // A sort link changes only the query: the page swaps and the reader stays where they were.
 func TestQueryNavKeepsScroll(t *testing.T) {
+	t.Parallel()
 	t.Run("core", func(t *testing.T) { queryNavKeepsScroll(t, false) })
 	t.Run("envelope", func(t *testing.T) { queryNavKeepsScroll(t, true) })
 }
@@ -306,6 +310,7 @@ func scrollSite(t *testing.T) *httptest.Server {
 }
 
 func TestBackRestoresScrollOffset(t *testing.T) {
+	t.Parallel()
 	srv := scrollSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -321,6 +326,7 @@ func TestBackRestoresScrollOffset(t *testing.T) {
 }
 
 func TestForwardRestoresScrollOffset(t *testing.T) {
+	t.Parallel()
 	srv := scrollSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -337,6 +343,7 @@ func TestForwardRestoresScrollOffset(t *testing.T) {
 
 // Rapid back-then-forward: the back navigation's delayed settle write (scroll to top) must not land after, and.
 func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
+	t.Parallel()
 	srv := scrollSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -350,6 +357,7 @@ func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
 }
 
 func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
+	t.Parallel()
 	srv := scrollSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -362,6 +370,7 @@ func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
 
 // TestScrollPersistsOncePerGesture: where the browser has scrollend, a smooth scroll writes the stored position.
 func TestScrollPersistsOncePerGesture(t *testing.T) {
+	t.Parallel()
 	srv := scrollSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -392,6 +401,7 @@ func TestScrollPersistsOncePerGesture(t *testing.T) {
 
 // TestReloadRestoresScrollWithoutScrollEnd: a browser that never fires scrollend still keeps a reloaded page's.
 func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
+	t.Parallel()
 	srv := scrollSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -408,6 +418,7 @@ func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
 
 // TestReloadRestoresDisclosuresAndElementScrollBeforePaint proves that persistent disclosures, keyed scroll.
 func TestReloadRestoresDisclosuresAndElementScrollBeforePaint(t *testing.T) {
+	t.Parallel()
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
@@ -535,6 +546,7 @@ func leaveDocsScrolled(ctx context.Context, t *chromedp.Target) (chromedp.Void, 
 
 // A fresh load of a page (a link, a typed URL, location.assign) starts a new history entry: it restores none of the.
 func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
+	t.Parallel()
 	srv := restoreSite(t)
 	// Without the back/forward cache, Back loads the document again and
 	// the boot pass is what restores it.
@@ -573,6 +585,7 @@ func TestFreshLoadRestoresNoStaleRailOrTOC(t *testing.T) {
 
 // A URL fragment names the TOC anchor on any load, a fresh one too.
 func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
+	t.Parallel()
 	srv := restoreSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -586,6 +599,7 @@ func TestFreshLoadMarksTheFragmentAnchor(t *testing.T) {
 // The rail state rides the scroll store, so it shares its cap: past 50
 // entries the oldest go, and no separate, unbounded map is written.
 func TestScrollStoreCapsRailStateAt50(t *testing.T) {
+	t.Parallel()
 	srv := restoreSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -685,6 +699,7 @@ func railSite(t *testing.T, envelope bool) *httptest.Server {
 
 // TestBackForwardRestoresKeyedRail: a plain SPA Back or Forward that swaps in a fresh keyed container puts it back.
 func TestBackForwardRestoresKeyedRail(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -719,6 +734,7 @@ func backForwardRestoresKeyedRail(t *testing.T, envelope bool) {
 
 // TestFragmentBackRestoresKeyedRail: Back across an in-page #anchor jump stays on the page, and puts the keyed rail.
 func TestFragmentBackRestoresKeyedRail(t *testing.T) {
+	t.Parallel()
 	srv := railSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var backTop, forwardTop float64
@@ -737,6 +753,7 @@ func TestFragmentBackRestoresKeyedRail(t *testing.T) {
 
 // TestRapidFragmentBackForwardKeepsRail: Back and then Forward across an in-page #anchor jump while a component.
 func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
+	t.Parallel()
 	srv := railSite(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	const top = `document.getElementById('rail').scrollTop`
@@ -762,6 +779,7 @@ func TestRapidFragmentBackForwardKeepsRail(t *testing.T) {
 
 // TestInterruptedBackKeepsEachEntrysRail: a Back whose page is still loading leaves the page shown on screen, so a.
 func TestInterruptedBackKeepsEachEntrysRail(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -797,6 +815,7 @@ func interruptedBackKeepsRail(t *testing.T, envelope bool) {
 
 // TestTwoBacksAcrossAPendingFragment: Back from /rail-b to /rail-a#frag is still loading when a second Back reaches /rail-a.
 func TestTwoBacksAcrossAPendingFragment(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -827,6 +846,7 @@ func twoBacksAcrossPendingFragment(t *testing.T, envelope bool) {
 
 // TestStatefulBackKeepsThePendingRail: history /rail-a, /rail-a?pane=1 (a stateful pane param), /rail-b.
 func TestStatefulBackKeepsThePendingRail(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -856,6 +876,7 @@ func statefulBackKeepsRail(t *testing.T, envelope bool) {
 
 // TestStalledComponentCSSDoesNotBlockHashScroll pins the bound on the stylesheet wait.
 func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
+	t.Parallel()
 	var cssHits atomic.Int32
 
 	mux := http.NewServeMux()
@@ -925,6 +946,7 @@ func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
 
 // TestEnvelopeBackRestoresEarlierVisitScroll: the envelope navigator's scroll anchors are recorded per PATH and win.
 func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -365,14 +365,4 @@ func clampChartLine(s string, maxChars int) string {
 	return s
 }
 
-var barChartStyle = registerStaticStyle("ui-bar-chart", `[data-cui-comp="ui-bar-chart"] { display: block; max-inline-size: 100%; block-size: auto; }
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar { transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar:hover { opacity: var(--ui-bar-chart-bar-hover-opacity, 0.85); }
-`+cssChartPalette(`.fui-bar-chart__bar--%s`, "fill")+`[data-cui-comp="ui-bar-chart"] .fui-bar-chart__baseline { stroke: var(--color-border, #E4E4E7); stroke-width: 1; }
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__grid { stroke: var(--color-border, #E4E4E7); stroke-width: 1; opacity: var(--opacity-muted, 0.6); }
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__value { font-size: var(--text-xs, 0.75rem); font-weight: var(--font-weight-medium); fill: var(--color-text-muted, #52525B); font-variant-numeric: tabular-nums; }
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-muted, #52525B); }
-[data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label { font-size: var(--text-xs, 0.75rem); fill: var(--color-text-subtle, #71717A); font-variant-numeric: tabular-nums; }
-@media (max-width: 480px) {
-  [data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label { font-size: var(--text-base, 1rem); }
-}`)
+var barChartStyle = registerStaticCSS("ui-bar-chart", "barChart.css")

@@ -15,14 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
-	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -118,65 +116,6 @@ func TestFocusedControlClearsABottomBar(t *testing.T) {
 			t.Errorf("%s: button %dpx, toast %dpx (under bar)", css, gap, toast)
 		}
 	}
-}
-
-// --- Browser timezone detection ---
-
-type zonePage struct {
-	component.ContextOnly
-	drawn        *atomic.Int32
-	always, link string
-}
-
-func (p *zonePage) RenderCtx(ctx context.Context) render.HTML {
-	p.drawn.Add(1)
-	z := browserzone.From(ctx)
-	if z == nil || p.always != "" {
-		z, _ = time.LoadLocation("America/New_York")
-	}
-	at := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC).In(z).Format("15:04")
-	return render.Join(render.Tag("p", map[string]string{"id": "at"}, render.Text(at)),
-		render.Tag("a", map[string]string{"id": "next", "href": p.link}, render.Text("Next")), browserzone.Detect(z))
-}
-
-func setBrowserTZ(id string) chromedp.Action[chromedp.Void] {
-	return chromedptest.Send(emulation.SetTimezoneOverride, emulation.SetTimezoneOverrideParams{TimezoneID: id})
-}
-
-func TestBrowserZoneRedrawsThePageOnce(t *testing.T) {
-	for _, c := range []struct{ name, always, want string }{{"follows", "", "13:00"}, {"keeps its own", "yes", "07:00"}} {
-		t.Run(c.name, func(t *testing.T) {
-			drawn := &atomic.Int32{}
-			site := app.NewApp("zone")
-			site.RegisterScreen(app.NewScreen("/", &zonePage{drawn: drawn, always: c.always}).WithTitle("Zone"), nil)
-			srv := e2eServer(t, New(site))
-			before := drawn.Load()
-			var at, focused string
-			chromedptest.MustDo(t, chromedptest.Context(t),
-				setBrowserTZ("Europe/Berlin"), chromedp.Navigate(srv.URL+"/"),
-				chromedp.Poll[chromedp.Void](`document.cookie.includes('gofastr_tz=Europe%2FBerlin') && document.getElementById('at')?.textContent === '`+c.want+`'`),
-				chromedp.Sleep(500*time.Millisecond),
-				chromedptest.EvalInto(`document.getElementById('at').textContent`, &at),
-				chromedptest.EvalInto(`document.activeElement.tagName`, &focused))
-			wantEqual(t, at, c.want, "rendered time")
-			wantEqual(t, drawn.Load()-before, int32(2), "draw count")
-			wantEqual(t, focused, "BODY", "activeElement")
-		})
-	}
-}
-
-func TestBrowserZoneRedrawsAPageItNavigatesTo(t *testing.T) {
-	site := app.NewApp("zone")
-	for _, p := range []string{"/", "/next"} {
-		site.RegisterScreen(app.NewScreen(p, &zonePage{drawn: &atomic.Int32{}, link: "/next"}).WithTitle("Zone "+p), nil)
-	}
-	srv := e2eServer(t, New(site))
-	reads := func(p, at string) chromedp.Action[chromedp.Void] {
-		return e2ePoll(`location.pathname === '`+p+`' && document.getElementById('at')?.textContent === '`+at+`'`, 5*time.Second)
-	}
-	chromedptest.MustDo(t, chromedptest.Context(t),
-		setBrowserTZ("Europe/Berlin"), chromedp.Navigate(srv.URL+"/"), reads("/", "13:00"),
-		setBrowserTZ("America/New_York"), chromedp.Evaluate[chromedp.Void](`document.getElementById('next').click()`), reads("/next", "07:00"))
 }
 
 // --- CSS minifier parity in Chrome ---

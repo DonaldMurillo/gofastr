@@ -281,11 +281,5 @@ func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
 }
 
 func formRepeaterCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-form-repeater"] { display: grid; gap: var(--spacing-md); }
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__items { display: grid; gap: var(--spacing-md); list-style: none; margin: 0; padding: 0; }
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item { display: grid; gap: var(--spacing-sm); padding: var(--spacing-md); border: var(--stroke-thin, 1px) solid var(--color-border); border-radius: var(--radii-md); background: var(--color-surface); }
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-fields { display: grid; gap: var(--spacing-sm); }
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__item-actions { display: flex; justify-content: flex-end; }
-[data-cui-comp="ui-form-repeater"] .fui-form-repeater__add { justify-self: start; }
-` + cssVisuallyHidden(`[data-cui-comp="ui-form-repeater"] .fui-visually-hidden`)
+	return staticCSS("formRepeater.css")
 }

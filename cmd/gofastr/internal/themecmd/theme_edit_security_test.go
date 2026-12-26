@@ -13,6 +13,7 @@ import (
 // resolution would apply (and writeBack would persist) a value a
 // reviewer reading the first occurrence never saw.
 func TestThemeApplyRejectsDuplicateKeys(t *testing.T) {
+	t.Parallel()
 	// First occurrence says #00FF00, the smuggled last value says #FF0000.
 	rejectSmuggledApply(t,
 		`{"key":"color-primary","value":"#00FF00","key":"color-primary","value":"#FF0000"}`,
@@ -23,6 +24,7 @@ func TestThemeApplyRejectsDuplicateKeys(t *testing.T) {
 // bind the same fields case-insensitively under stdlib json — the
 // smuggled last value must not be applied either.
 func TestThemeApplyRejectsCaseFoldedKeys(t *testing.T) {
+	t.Parallel()
 	rejectSmuggledApply(t,
 		`{"key":"color-primary","value":"#00FF00","Key":"color-primary","Value":"#FF0000"}`,
 		"case-folded Key/Value keys", "the folded spelling still binds the field last-wins")

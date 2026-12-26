@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
@@ -159,11 +160,13 @@ func (r *registry) build() Manifest {
 				Output:      compactJSON(mm.Output),
 			})
 		}
-		slices.SortFunc(ci.Methods, func(a, b MethodInfo) int {
-			if a.Name < b.Name {
-				return -1
-			}
-			return 1
+		sort.Slice(ci.Methods, func(i, j int) bool {
+			return (func(a, b MethodInfo) int {
+				if a.Name < b.Name {
+					return -1
+				}
+				return 1
+			})(ci.Methods[i], ci.Methods[j]) < 0
 		})
 		m.Capabilities = append(m.Capabilities, ci)
 	}

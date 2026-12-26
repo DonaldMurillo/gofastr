@@ -103,8 +103,8 @@ func counterValueEl(b Box, w *Strings, p CounterProps, step int, label string) r
 	return b.El("span", PartCounterValue, Internal(live), render.Text(w.Number(p.Value)))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_counter_1() {
+	registerBuiltin(Spec{
 		Name: "Counter", Anatomy: []Part{PartRoot, PartCounterDecrement, PartCounterValue, PartCounterIncrement},
 		Hooks: []string{"data-hui-counter-value", "data-hui-counter-animate", "data-hui-counter-from", "data-hui-counter-to", "data-hui-counter-ms"},
 		WithParts: func(s Classes, parts Parts) render.HTML {

@@ -125,8 +125,8 @@ func alertDismissEl(b Box, p AlertProps) render.HTML {
 	return b.El("a", PartDismiss, Internal(Merge(kv("href", p.DismissHref, "aria-label", label), p.Island.attrs(p.DismissHref, "GET"))), render.Text("×"))
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_feedback_1() {
+	registerBuiltin(Spec{
 		Name: "Alert", Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartToneWord, PartTitle, PartDesc, PartBody, PartFooter, PartDismiss},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Alert(AlertProps{Title: "Deploy failed", Text: "Exit 1 in the test stage.", Tone: "danger", ToneWord: "Error", Icon: SpecimenGlyph, Actions: render.HTML(`<a href="/logs">View logs</a>`), DismissHref: "/apps?dismiss=1", Island: Island{Endpoint: "/island/alerts", Signal: "alerts"}, Parts: parts}, s)
@@ -147,7 +147,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Button", Anatomy: []Part{PartRoot, PartIcon},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Button(ButtonProps{AriaLabel: "Close", Icon: SpecimenGlyph, Variant: "ghost", Parts: parts}, s)

@@ -52,14 +52,14 @@ func (a *App) registerDevInspectTools() error {
 		return nil
 	}
 	tools := a.devRequestTools()
-	if a.DB != nil {
-		tools = append(tools, a.devDBTools()...)
+	if a.DB != nil && a.devDBToolsFn != nil {
+		tools = append(tools, a.devDBToolsFn()...)
 	}
-	if d.people != nil {
-		tools = append(tools, a.devPeopleTools()...)
+	if d.people != nil && a.devPeopleToolsFn != nil {
+		tools = append(tools, a.devPeopleToolsFn()...)
 	}
-	if len(a.crons) > 0 {
-		tools = append(tools, a.devCronTools()...)
+	if len(a.crons) > 0 && a.devCronToolsFn != nil {
+		tools = append(tools, a.devCronToolsFn()...)
 	}
 	for i := range tools {
 		tools[i].handler = devstate.Explained(tools[i].handler)

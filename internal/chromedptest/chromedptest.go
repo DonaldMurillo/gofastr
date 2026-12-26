@@ -5,14 +5,11 @@ package chromedptest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
 
@@ -30,6 +27,7 @@ type config struct {
 	timeout      time.Duration
 	noDeadline   bool
 	startTimeout time.Duration
+	reusable     bool
 	extra        []chromedp.ExecAllocatorOption
 }
 
@@ -110,51 +108,15 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 			return nil, err
 		}
 	}
-	opCtx, opCancel := b.command(context.Background(), cfg.startTimeout)
-	defer opCancel()
-	bc, err := cdp.Call(opCtx, b.session(), target.CreateBrowserContext, target.CreateBrowserContextParams{})
+	if cfg.reusable && !b.isRetired() {
+		return openReusableWindow(t, b, cfg)
+	}
+	slot, err := b.createSlot(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("create browser context: %w", err)
-	}
-	dispose := func() error {
-		ctx, cancel := b.command(context.Background(), disposeTimeout)
-		defer cancel()
-		_, err := cdp.Call(ctx, b.session(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: bc.BrowserContextID})
-		return err
-	}
-	created, err := cdp.Call(opCtx, b.session(), target.CreateTarget, target.CreateTargetParams{
-		URL:              "about:blank",
-		BrowserContextID: bc.BrowserContextID,
-		NewWindow:        new(true),
-		Focus:            new(false),
-		Width:            int64(cfg.windowW),
-		Height:           int64(cfg.windowH),
-	})
-	if err != nil {
-		_ = dispose()
-		return nil, fmt.Errorf("create window: %w", err)
-	}
-	tab, tabCancel := chromedp.NewContext(b.ctx, chromedp.WithTargetID(created.TargetID))
-	chromedp.FromContext(tab).BrowserContextID = bc.BrowserContextID
-	attached := make(chan error, 1)
-	go func() { attached <- chromedp.Do(tab) }()
-	select {
-	case err = <-attached:
-	case <-b.lost():
-		err = errors.New("chrome lost its DevTools connection")
-	case <-time.After(cfg.startTimeout):
-		err = fmt.Errorf("window did not attach within %v", cfg.startTimeout)
-	}
-	if err == nil {
-		err = fitViewport(tab, cfg)
-	}
-	if err != nil {
-		tabCancel()
-		_ = dispose()
-		return nil, fmt.Errorf("attach window: %w", err)
+		return nil, err
 	}
 	t.Cleanup(func() {
-		if err := dispose(); err != nil {
+		if err := b.disposeSlot(slot); err != nil {
 			if b.alive() {
 				t.Logf("chromedptest: dispose browser context: %v; replacing the shared Chrome", err)
 			}
@@ -162,11 +124,10 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 		}
 		b.release()
 	})
-	t.Cleanup(tabCancel)
 	if cfg.noDeadline {
-		return tab, nil
+		return slot.tab, nil
 	}
-	ctx, cancel := context.WithTimeout(tab, cfg.timeout)
+	ctx, cancel := context.WithTimeout(slot.tab, cfg.timeout)
 	t.Cleanup(cancel)
 	return ctx, nil
 }

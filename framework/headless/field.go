@@ -183,13 +183,13 @@ func ConditionalField(p ConditionalFieldProps, s Classes, children ...render.HTM
 	return El("div", s, PartRoot, own, children...)
 }
 
-func init() {
+func registerSpec_field_1() {
 	specFieldInput := func(k Kit, label, name string) render.HTML {
 		return Field(FieldProps{Label: label, For: name}, k.For("Field"), func(c FieldControl) render.HTML {
 			return Input(InputProps{Name: name, ID: c.ID}, k.For("Input"))
 		})
 	}
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Fieldset", Anatomy: []Part{PartRoot, PartLegend, PartGroupDesc, PartFields, PartGroupError},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Fieldset(FieldsetProps{Legend: "Access", Parts: parts}, s)
@@ -206,7 +206,7 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Field", Anatomy: []Part{PartRoot, PartLabel, PartHint, PartError},
 		Hooks: []string{"data-hui-field", "data-hui-field-error"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
@@ -231,14 +231,14 @@ func init() {
 			}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "FieldRow", Anatomy: []Part{PartFieldRow},
 		Cases: func(k Kit) []Case {
 			return []Case{specCase("pair", "two fields side by side are still two fields: the row adds layout and no semantics, so nothing here is announced",
 				FieldRow(k.Classes, specFieldInput(k, "From", "from"), specFieldInput(k, "To", "to")))}
 		},
 	})
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "ConditionalField", Anatomy: []Part{PartRoot},
 		Hooks: []string{"data-hui-when", "data-hui-when-value", "data-hui-when-in"},
 		Cases: func(k Kit) []Case {
