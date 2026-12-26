@@ -93,7 +93,7 @@ func startInterceptReturnServer(t *testing.T) *httptest.Server {
 func returnRig(t *testing.T) context.Context {
 	t.Helper()
 	srv := startInterceptReturnServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
 		chromedp.WaitVisible(chromedp.ID(`to-a`)),
@@ -126,7 +126,7 @@ func historyLen(t *testing.T, ctx context.Context) int {
 const textIs = `(document.getElementById('%s') || {}).textContent === '%s'`
 
 func TestCreateOverRecordReturnsToIt(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	h := historyLen(t, ctx)
@@ -150,7 +150,7 @@ func TestCreateOverRecordReturnsToIt(t *testing.T) {
 }
 
 func TestCreateOverListReturnsToIt(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	h := historyLen(t, ctx)
 	returnClick(t, ctx, "list-new", `!!document.getElementById('new-pane')`)
@@ -165,7 +165,7 @@ func TestCreateOverListReturnsToIt(t *testing.T) {
 }
 
 func TestSaveInPaneKeepsIt(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	h := historyLen(t, ctx)
@@ -182,7 +182,7 @@ func TestSaveInPaneKeepsIt(t *testing.T) {
 // A save that keeps its pane changed what the page under the stack
 // shows: closing the pane, by Escape or by Back, re-renders the list.
 func TestSaveInPaneRefreshesTheListOnClose(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name  string
 		close chromedp.Action[chromedp.Void]
@@ -210,7 +210,7 @@ func TestSaveInPaneRefreshesTheListOnClose(t *testing.T) {
 // re-renders the lower record when the upper one closes, and the list
 // when the lower one closes.
 func TestSaveInUpperPaneRefreshesTheLayersUnder(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-to-b", `!!document.getElementById('rec-b')`)
@@ -230,7 +230,7 @@ func TestSaveInUpperPaneRefreshesTheLayersUnder(t *testing.T) {
 }
 
 func TestUncoveredStalePageSurvivesStartingANewStack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-save", fmt.Sprintf(textIs, "rec-count", "REC 1"))
@@ -249,6 +249,7 @@ func TestUncoveredStalePageSurvivesStartingANewStack(t *testing.T) {
 }
 
 func TestUncoveredStaleLayerRetriesSupersededRefresh(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, history := range []bool{false, true} {
 		name := "escape"
 		if history {
@@ -292,7 +293,7 @@ func TestUncoveredStaleLayerRetriesSupersededRefresh(t *testing.T) {
 }
 
 func TestSaveElsewhereLeavesTheStack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "list-new-away", `!!document.getElementById('new-pane')`)
 	returnClick(t, ctx, "new-save", `location.pathname === '/away' && !!document.getElementById('away')`)
@@ -304,7 +305,7 @@ func TestSaveElsewhereLeavesTheStack(t *testing.T) {
 // Re-rendering an uncovered record discards its edits, so the leave
 // guard asks first; declined, the record keeps what it shows.
 func TestUncoveredStaleLayerAsksTheLeaveGuard(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-to-b", `!!document.getElementById('rec-b')`)
@@ -329,6 +330,7 @@ func TestUncoveredStaleLayerAsksTheLeaveGuard(t *testing.T) {
 }
 
 func TestUncoveredStaleContentAsksNavigationGuards(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, root, closed, count, before, after string
 		allow                                    bool
@@ -384,7 +386,7 @@ func TestUncoveredStaleContentAsksNavigationGuards(t *testing.T) {
 // An uncovered record whose refetch fails falls back to a plain
 // navigation to it rather than going on showing what it showed.
 func TestUncoveredStaleLayerFallsBackWhenItsRefetchFails(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	ctx := returnRig(t)
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-to-b", `!!document.getElementById('rec-b')`)

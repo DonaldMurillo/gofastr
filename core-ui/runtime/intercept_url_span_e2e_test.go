@@ -9,7 +9,7 @@ import (
 )
 
 func TestPaneURLWritesKeepQueryInPane(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, write := range []struct {
 		name string
 		url  string
@@ -28,7 +28,7 @@ func TestPaneURLWritesKeepQueryInPane(t *testing.T) {
 // the entry when replace, then follows a query link and closes the pane.
 func paneURLWriteKeepsQuery(t *testing.T, url string, replace bool) {
 	site := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	stackStep(t, ctx, 0)
 	if !interceptWait(ctx, `!!document.getElementById('a-sort')`) {
@@ -50,7 +50,7 @@ func paneURLWriteKeepsQuery(t *testing.T, url string, replace bool) {
 }
 
 func TestPaneURLWritesCloseToBase(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, nested := range []bool{false, true} {
 		t.Run(map[bool]string{false: "single", true: "nested"}[nested], func(t *testing.T) { paneURLWritesCloseToBase(t, nested) })
 	}
@@ -60,7 +60,7 @@ func TestPaneURLWritesCloseToBase(t *testing.T) {
 // over a second pane when nested, and closes it.
 func paneURLWritesCloseToBase(t *testing.T, nested bool) {
 	site := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	stackStep(t, ctx, 0)
 	if !interceptWait(ctx, `!!document.getElementById('rec-a')`) {
@@ -83,9 +83,9 @@ func paneURLWritesCloseToBase(t *testing.T, nested bool) {
 }
 
 func TestPaneURLWriteOutsideRouteNavigatesPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID("ready"))); err != nil {
 		t.Fatal(err)
 	}

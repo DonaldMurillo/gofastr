@@ -100,6 +100,7 @@ func fedServer(t *testing.T) string {
 // nothing and a client write never set it as markup, nor a computed that
 // reads it.
 func TestFedSignalIsUntrustedOnEverySeedPath(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := fedServer(t)
 	// The computed ran once its node shows the value, as text or markup.
 	computed := chromedp.Poll[chromedp.Void](`(() => { const o = document.getElementById('out'); return !!o && (o.textContent !== '' || o.childElementCount > 0); })()`, chromedp.WithPollingTimeout(10*time.Second))
@@ -120,7 +121,7 @@ func TestFedSignalIsUntrustedOnEverySeedPath(t *testing.T) {
 // when the computed showed nothing.
 func fedStepsShowText(t *testing.T, steps []chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var evil bool
 	var raw, out string
 	steps = append(steps,
@@ -206,6 +207,7 @@ func fedLayoutServer(t *testing.T) (string, *atomic.Int32) {
 // markup in an html binding or in a computed that reads it. A fill or
 // part that brings the feed with no seed registers it too.
 func TestFedTemplateInAFillOrPartIsText(t *testing.T) {
+	chromedptest.Parallel(t)
 	base, parts := fedLayoutServer(t)
 	computed := chromedp.Poll[chromedp.Void](`(() => { const o = document.getElementById('out'); return !!o && (o.textContent !== '' || o.childElementCount > 0); })()`, chromedp.WithPollingTimeout(10*time.Second))
 	landed := chromedp.Poll[chromedp.Void](`!!document.querySelector('#aside template[data-cui-live-feed]')`, chromedp.WithPollingTimeout(10*time.Second))

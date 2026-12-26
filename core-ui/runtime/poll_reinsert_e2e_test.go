@@ -16,7 +16,7 @@ import (
 // mark set, so re-inserting the same element (a region a layout moves,
 // a node a host stashes and restores) was skipped by wireOne forever.
 func TestPollRegionReinsertedPollsAgain(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="host"><div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div></div>
@@ -28,7 +28,7 @@ func TestPollRegionReinsertedPollsAgain(t *testing.T) {
 			fmt.Fprintf(w, "fresh %d", n)
 		},
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -51,7 +51,7 @@ func TestPollRegionReinsertedPollsAgain(t *testing.T) {
 // unmarked for re-wiring, so the reinsert fix above cannot restart a
 // terminal poll still on the page.
 func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -64,7 +64,7 @@ func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
 			fmt.Fprintf(w, "done %d", n)
 		},
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
