@@ -64,10 +64,3 @@ func QuoteKeywords(names []string) []string {
 	}
 	return out
 }
-
-func identSlot(s string) string {
-	if !identRe.MatchString(s) {
-		return s
-	}
-	return QuoteKeyword(s)
-}

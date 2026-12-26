@@ -286,14 +286,84 @@ func TestOrderIdentQuotingAndKeywords(t *testing.T) {
 }
 
 // Comment-marker stripping in column slots must preserve markers inside closed
-// double-quoted identifiers while still stripping unquoted markers beside them.
+// double-quoted identifiers while still scrubbing malformed inputs cleanly.
 func TestColumnScrubKeepsQuotedMarkers(t *testing.T) {
 	sql, _ := Select(`"a--b"`, `"c/*d"`, `"e*/f"`).From("users").Build()
 	if want := `SELECT "a--b", "c/*d", "e*/f" FROM users`; sql != want {
 		t.Errorf("quoted comment markers: got %q, want %q", sql, want)
 	}
 	sql, _ = Select(`"a--b" - - drop`, `"unclosed - - drop`).From("users").Build()
-	if want := `SELECT "a--b"drop, "uncloseddrop FROM users`; sql != want {
+	if want := `SELECT abdrop, uncloseddrop FROM users`; sql != want {
 		t.Errorf("unquoted markers beside/unclosed quote: got %q, want %q", sql, want)
+	}
+}
+
+func TestBuildersBlockSQLInjectionWithoutDelimiters(t *testing.T) {
+	db := postsDB(t)
+
+	// Happy paths must continue to execute cleanly on SQLite.
+	for _, tc := range []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"select_as_alias", first(Select("p.id").From("posts AS p").Order("p.id", "ASC").Build()), nil},
+		{"select_bare_alias", first(Select("p.id").From("posts p").Order("p.id", "ASC").Build()), nil},
+		{"select_const_1", first(Select("1").From("posts").Build()), nil},
+		{"select_table_star", first(Select("posts.*").From("posts").Build()), nil},
+		{"join_as_alias", first(Select("p.id").From("posts AS p").Join("posts AS q", "p.id = q.id").Build()), nil},
+	} {
+		rows, err := db.Query(tc.sql, tc.args...)
+		if err != nil {
+			t.Fatalf("%s failed on SQLite (%s): %v", tc.name, tc.sql, err)
+		}
+		rows.Close()
+	}
+
+	updOK, updArgs := Update(`"posts"`).Set("name", "ok").Where("id = $1", "a1").Build()
+	if _, err := db.Exec(updOK, updArgs...); err != nil {
+		t.Fatalf("quoted table update failed (%s): %v", updOK, err)
+	}
+
+	// Hostile SQL without semicolons, parentheses, or comment markers must fail on SQLite.
+	queryCases := []struct {
+		name string
+		sql  string
+	}{
+		{"from_where", first(Select("id").From("posts WHERE 1=1").Build())},
+		{"from_union", first(Select("id").From("posts UNION SELECT name FROM posts").Build())},
+		{"from_as_where", first(Select("id").From("posts AS p WHERE 1=1").Build())},
+		{"from_keyword_alias", first(Select("id").From("posts WHERE").Build())},
+		{"from_comma_table", first(Select("id").From("posts, posts").Build())},
+		{"join_where", first(Select("posts.id").From("posts").Join("posts WHERE 1=1", "1=1").Build())},
+		{"left_join_union", first(Select("posts.id").From("posts").LeftJoin("posts UNION SELECT 1", "1=1").Build())},
+		{"count_where", first(Count("posts WHERE 1=1").Build())},
+		{"select_comma", first(Select("id, name").From("posts").Build())},
+		{"select_quoted_or", first(Select(`"id"OR"name"`).From("posts").Build())},
+		{"select_concat", first(Select("id||name").From("posts").Build())},
+	}
+	for _, tc := range queryCases {
+		rows, err := db.Query(tc.sql)
+		if err == nil {
+			rows.Close()
+			t.Errorf("%s executed injected query on SQLite: %s", tc.name, tc.sql)
+		}
+	}
+
+	execCases := []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"update_set_multi", first(Update("posts").Set("status = 'pwned', name", "x").Where("id = $1", "a1").Build()), []any{"x", "a1"}},
+		{"update_table_where", first(Update("posts WHERE 1=1").Set("status", "pwned").Build()), []any{"pwned"}},
+		{"delete_table_where", first(Delete("posts WHERE 1=1").Build()), nil},
+		{"insert_col_comma", first(Insert("posts").Columns("id, status").Values("z1").Build()), []any{"z1"}},
+		{"insert_table_where", first(Insert("posts WHERE 1=1").Columns("id").Values("z1").Build()), []any{"z1"}},
+	}
+	for _, tc := range execCases {
+		if _, err := db.Exec(tc.sql, tc.args...); err == nil {
+			t.Errorf("%s executed injected write on SQLite: %s", tc.name, tc.sql)
+		}
 	}
 }

@@ -100,12 +100,19 @@ func resolverForServer(t *testing.T, srv *testTLSServer) *directoryResolver {
 		return d.DialContext(ctx, network, addr)
 	}
 	res := newDirectoryResolver(nil)
+	res.checkHost = nil // tests pass 127.0.0.1 httptest URLs directly
 	res.client = &http.Client{
 		Transport: tr,
 		// draft section 5.5: never follow redirects.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return res
+}
+
+// dummyEd25519SigHeader is a syntactically valid 64-byte Signature header value
+// for tests that want a request to reach the resolver.
+func dummyEd25519SigHeader(label string) string {
+	return label + "=:" + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)) + ":"
 }
 
 // freshWindow is a created/expires parameter pair inside the default

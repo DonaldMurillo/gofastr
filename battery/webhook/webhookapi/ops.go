@@ -75,21 +75,16 @@ func (a *API) Create(ctx context.Context, s webhook.Scope, url string, events []
 	if !a.checkURL(url) {
 		return webhook.Subscriber{}, "", ErrNeedHTTPS
 	}
-	mgr := a.cfg.Manager
-	have, err := mgr.SubscribersIn(ctx, s)
-	if err != nil {
-		return webhook.Subscriber{}, "", err
-	}
-	if len(have) >= a.Limit(s) {
-		return webhook.Subscriber{}, "", ErrLimit
-	}
 	secret, err := newSecret()
 	if err != nil {
 		return webhook.Subscriber{}, "", err
 	}
 	creator, _ := callerID(ctx)
-	sub, err := mgr.SubscribeIn(ctx, s, webhook.Subscriber{URL: url, Secret: secret, Events: events, Paused: paused,
-		CreatedBy: creator})
+	sub, err := a.cfg.Manager.SubscribeInCapped(ctx, s, webhook.Subscriber{URL: url, Secret: secret, Events: events, Paused: paused,
+		CreatedBy: creator}, a.Limit(s))
+	if errors.Is(err, webhook.ErrScopeLimit) {
+		return webhook.Subscriber{}, "", ErrLimit
+	}
 	if err != nil {
 		return webhook.Subscriber{}, "", err
 	}

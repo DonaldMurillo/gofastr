@@ -78,6 +78,8 @@ func (s *SQLInboundStore) ensureTable() error {
 		)`, s.table, blob, ts, ts),
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (source, dedupe_key)",
 			query.IndexOn(s.dialect == "sqlite", s.table+"_dedupe_idx", s.table)),
+		fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (source, dedupe_key) WHERE dedupe_key <> ''",
+			query.IndexOn(s.dialect == "sqlite", s.dedupeUniqueIdxName(), s.table)),
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (status)",
 			query.IndexOn(s.dialect == "sqlite", s.table+"_status_idx", s.table)),
 	}
@@ -106,15 +108,38 @@ func (s *SQLInboundStore) registerData() {
 	})
 }
 
-// AddEnvelope inserts e.
+// AddEnvelope inserts e. A duplicate non-empty (source, dedupe_key) returns
+// ErrDuplicateDedupeKey.
 func (s *SQLInboundStore) AddEnvelope(ctx context.Context, e InboundEnvelope) error {
 	headers, err := encodeHeaders(e.Headers)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, s.insert(), e.ID, e.Source, e.DedupeKey,
-		headers, e.Payload, e.Status, e.Attempts, e.LastError, e.ReceivedAt.UTC(), e.UpdatedAt.UTC(), e.Owner)
+	err = sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, execErr := s.db.ExecContext(ctx, s.insert(), e.ID, e.Source, e.DedupeKey,
+			headers, e.Payload, e.Status, e.Attempts, e.LastError, e.ReceivedAt.UTC(), e.UpdatedAt.UTC(), e.Owner)
+		return execErr
+	})
+	if err != nil && e.DedupeKey != "" && s.isDedupeUniqueViolation(err) {
+		return ErrDuplicateDedupeKey
+	}
 	return err
+}
+
+func (s *SQLInboundStore) dedupeUniqueIdxName() string {
+	return query.FitIdent(s.table + "_dedupe_uidx")
+}
+
+func (s *SQLInboundStore) isDedupeUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) && state.SQLState() == "23505" {
+		return strings.Contains(strings.ToLower(msg), strings.ToLower(s.dedupeUniqueIdxName()))
+	}
+	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "dedupe_key")
 }
 
 // GetEnvelope returns (nil, nil) for an unknown id.

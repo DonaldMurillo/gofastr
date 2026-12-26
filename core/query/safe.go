@@ -227,67 +227,130 @@ func fragmentIsClean(s string) bool {
 }
 
 func sanitizeColumn(s string) string {
-	if fragmentIsClean(s) && !strings.ContainsAny(s, " \t") {
-		return s
+	if parsed, ok := parseSelectColumn(s); ok {
+		return parsed
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := range len(s) {
-		c := s[i]
-		if c <= 0x20 || c == 0x7f || c == '(' || c == ')' || c == ';' {
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return stripCommentMarkers(b.String())
+	return scrubOrderIdent(s)
 }
 
-func stripCommentMarkers(out string) string {
-	for {
-		next := stripCommentPass(out)
-		if next == out {
-			return out
-		}
-		out = next
+func parseSelectColumn(s string) (string, bool) {
+	if s == "*" || isPositiveIntLiteral(s) {
+		return s, true
 	}
+	if prefix, ok := strings.CutSuffix(s, ".*"); ok {
+		parsed, ok := parseOrderIdent(prefix, false)
+		if !ok {
+			return "", false
+		}
+		if parsed == prefix {
+			return s, true
+		}
+		return parsed + ".*", true
+	}
+	return parseOrderIdent(s, false)
 }
 
-func stripCommentPass(s string) string {
-	var b strings.Builder
-	i, last := 0, 0
-	for i < len(s) {
-		if end, ok := quotedSpanEnd(s, i); ok {
-			i = end
-			continue
-		}
-		if isCommentMarkerAt(s, i) {
-			b.WriteString(s[last:i])
-			i += 2
-			last = i
-			continue
-		}
-		i++
-	}
-	if last == 0 {
-		return s
-	}
-	b.WriteString(s[last:])
-	return b.String()
-}
-
-func quotedSpanEnd(s string, i int) (int, bool) {
-	if s[i] != '"' {
-		return 0, false
-	}
-	return scanQuotedIdent(s, i)
-}
-
-func isCommentMarkerAt(s string, i int) bool {
-	if i+1 >= len(s) {
+func isPositiveIntLiteral(s string) bool {
+	if s == "" {
 		return false
 	}
-	c, next := s[i], s[i+1]
-	return (c == '-' && next == '-') || (c == '/' && next == '*') || (c == '*' && next == '/')
+	for i := range len(s) {
+		if !isASCIIDigit(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeSingleIdent(s string) string {
+	if part, end, _, ok := parseOrderPart(s, 0, false); ok && end == len(s) {
+		return part
+	}
+	return scrubOrderIdent(s)
+}
+
+func sanitizeTableRef(s string) string {
+	if parsed, ok := parseTableRef(s); ok {
+		return parsed
+	}
+	return scrubOrderIdent(s)
+}
+
+func parseTableRef(s string) (string, bool) {
+	table, end, tableChanged, ok := parseIdentPrefix(s)
+	if !ok {
+		return "", false
+	}
+	if end == len(s) {
+		return table, true
+	}
+	pos := skipSpaces(s, end)
+	if pos == end || pos == len(s) {
+		return "", false
+	}
+	aliasStart, explicitAS := consumeASKeyword(s, pos)
+	alias, aliasEnd, aliasChanged, ok := parseOrderPart(s, aliasStart, false)
+	if !ok || aliasEnd != len(s) {
+		return "", false
+	}
+	if !explicitAS && s[aliasStart] != '"' && IsKeyword(s[aliasStart:aliasEnd]) {
+		return "", false
+	}
+	if !tableChanged && !aliasChanged {
+		return s, true
+	}
+	if explicitAS {
+		return table + " AS " + alias, true
+	}
+	return table + " " + alias, true
+}
+
+func parseIdentPrefix(s string) (string, int, bool, bool) {
+	if s == "" {
+		return "", 0, false, false
+	}
+	var out strings.Builder
+	i, last := 0, 0
+	for {
+		part, end, changed, ok := parseOrderPart(s, i, false)
+		if !ok {
+			return "", 0, false, false
+		}
+		if changed {
+			out.WriteString(s[last:i])
+			out.WriteString(part)
+			last = end
+		}
+		if end == len(s) || s[end] != '.' {
+			if last == 0 {
+				return s[:end], end, false, true
+			}
+			out.WriteString(s[last:end])
+			return out.String(), end, true, true
+		}
+		i = end + 1
+	}
+}
+
+func skipSpaces(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+func consumeASKeyword(s string, pos int) (int, bool) {
+	if pos+2 >= len(s) {
+		return pos, false
+	}
+	if (s[pos] != 'a' && s[pos] != 'A') || (s[pos+1] != 's' && s[pos+1] != 'S') {
+		return pos, false
+	}
+	next := skipSpaces(s, pos+2)
+	if next == pos+2 || next == len(s) {
+		return pos, false
+	}
+	return next, true
 }
 
 func sanitizeOrderIdent(s string) string {

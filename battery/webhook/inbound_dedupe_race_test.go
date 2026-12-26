@@ -2,8 +2,11 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,5 +99,91 @@ func TestDedupeKeyRegistersAfterProcessed(t *testing.T) {
 		}}
 		ingestOnce(t, s, q)
 		assertKeyAndProcessed(t, s)
+	})
+}
+
+func TestIngestConcurrentDedupeRace(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		assertConcurrentDedupeRace(t, s)
+	})
+}
+
+func assertConcurrentDedupeRace(t *testing.T, s InboundStore) {
+	t.Helper()
+	q := &stubQueue{}
+	h, err := IngestHandler(IngestConfig{
+		Source: "github", Verifier: TimestampedVerifier("secret", 5*time.Minute),
+		Store: s, Queue: q, JobType: "webhook.inbound",
+		DedupeKeyFunc: func(*http.Request, []byte) string { return "race-evt-1" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 16
+	accepted, deduped, other := fireConcurrentIngest(h, workers, `{"race":true}`)
+	if accepted != 1 || deduped != workers-1 || other != 0 {
+		t.Fatalf("statuses: accepted=%d deduped=%d other=%d; want 1, %d, 0", accepted, deduped, other, workers-1)
+	}
+	if q.count() != 1 {
+		t.Fatalf("enqueued = %d, want 1", q.count())
+	}
+	all, err := s.ListEnvelopes(context.Background(), "", 0)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("envelopes = %d, err=%v; want 1", len(all), err)
+	}
+}
+
+func fireConcurrentIngest(h http.Handler, workers int, body string) (int32, int32, int32) {
+	start := make(chan struct{})
+	var accepted, deduped, other atomic.Int32
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+			switch rec.Code {
+			case http.StatusAccepted:
+				accepted.Add(1)
+			case http.StatusOK:
+				deduped.Add(1)
+			default:
+				other.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return accepted.Load(), deduped.Load(), other.Load()
+}
+
+func TestIngestEnqueueFailureReleasesDedupeKeyOnEveryStore(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		q := &stubQueue{err: errors.New("queue outage")}
+		h, err := IngestHandler(IngestConfig{
+			Source: "github", Verifier: TimestampedVerifier("secret", 5*time.Minute),
+			Store: s, Queue: q, JobType: "webhook.inbound",
+			DedupeKeyFunc: func(*http.Request, []byte) string { return "retry-evt-1" },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := `{"retry":true}`
+		rec1 := httptest.NewRecorder()
+		h.ServeHTTP(rec1, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+		if rec1.Code != http.StatusInternalServerError {
+			t.Fatalf("first status = %d, want 500", rec1.Code)
+		}
+		q.err = nil
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+		if rec2.Code != http.StatusAccepted {
+			t.Fatalf("retry status = %d, want 202", rec2.Code)
+		}
+		if q.count() != 1 {
+			t.Fatalf("enqueued = %d, want 1", q.count())
+		}
 	})
 }

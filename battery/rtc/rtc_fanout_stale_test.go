@@ -134,10 +134,10 @@ func TestLateJoinMirrorDoesNotKickTheMovedPeer(t *testing.T) {
 	base1, base2 := startSignaler(t, s1), startSignaler(t, s2)
 
 	lane2.hold() // R2 hears nothing from R1 until released
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	le := w.expectEnv(t, "leave")
@@ -212,11 +212,11 @@ func TestJoinMirrorPublishedLateIsStillStale(t *testing.T) {
 	lane2.hold()
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	defer old.close()
 	<-oldAtGate
 	lane1.hold()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	close(publishOld) // R1 announces the old seat now, after R2's seat joined
@@ -284,12 +284,12 @@ func TestLocalCloseUnderRemoteSeatPublishesNoLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 	base1 := startSignaler(t, s1)
-	p1, _ := join(t, base1, "room1", "p1")
+	p1, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
 
 	// Local wins while the socket lives: the beat changes nothing on the wire.
-	fakeReplica(t, bus, "ghost", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "p1"}}})
+	fakeReplica(t, bus, "ghost", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "p1", User: "u1"}}})
 	waitFor(t, 3*time.Second, func() bool { return s1.remoteHasPeer("room1", "p1") }, "remote seat recorded")
 	w.expectSilence(t, 200*time.Millisecond)
 

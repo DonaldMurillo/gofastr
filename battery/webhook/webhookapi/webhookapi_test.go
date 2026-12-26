@@ -2,11 +2,15 @@ package webhookapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 var catalog = []Event{
@@ -356,4 +361,80 @@ func TestOperationsApplyTheRouteRules(t *testing.T) {
 	if err := api.Replay(ctx, s, "another-webhook", d.ID); !errors.Is(err, webhook.ErrNotFound) {
 		t.Errorf("replay under another webhook's id = %v, want ErrNotFound", err)
 	}
+}
+
+func TestCreateConcurrentCapEnforced(t *testing.T) {
+	stores := []struct {
+		name  string
+		store func(t *testing.T) webhook.Store
+	}{
+		{"memory", func(*testing.T) webhook.Store { return webhook.NewMemoryStore() }},
+		{"sqlite", openConcurrentSQLiteWebhookStore},
+	}
+	for _, tc := range stores {
+		t.Run(tc.name, func(t *testing.T) {
+			assertConcurrentCap(t, tc.store(t))
+		})
+	}
+}
+
+func openConcurrentSQLiteWebhookStore(t *testing.T) webhook.Store {
+	t.Helper()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "webhooks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	s, err := webhook.NewSQLStore(db, webhook.WithSQLAllowPlaintext(), webhook.WithSQLScoping())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func assertConcurrentCap(t *testing.T, store webhook.Store) {
+	t.Helper()
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
+	api, err := New(Config{Manager: mgr, Events: catalog, MaxPerOwner: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := webhook.Scope{Owner: "alice", Tenant: "t1"}
+	const workers = 16
+	created, limited, other := fireConcurrentCreates(api, sc, workers)
+	if created != 2 || limited != workers-2 || other != 0 {
+		t.Fatalf("created=%d limited=%d other=%d; want 2, %d, 0", created, limited, other, workers-2)
+	}
+	subs, err := mgr.SubscribersIn(context.Background(), sc)
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("stored subscribers = %d, err=%v; want 2", len(subs), err)
+	}
+	if _, _, err := api.Create(context.Background(), sc, "https://127.0.0.1/hook", []string{"order.paid"}, false); !errors.Is(err, webhook.ErrRefused) {
+		t.Fatalf("internal URL at cap = %v, want webhook.ErrRefused", err)
+	}
+}
+
+func fireConcurrentCreates(api *API, sc webhook.Scope, workers int) (int32, int32, int32) {
+	start := make(chan struct{})
+	var created, limited, other atomic.Int32
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := api.Create(context.Background(), sc, "https://example.com/hook", []string{"order.paid"}, false)
+			switch {
+			case err == nil:
+				created.Add(1)
+			case errors.Is(err, ErrLimit):
+				limited.Add(1)
+			default:
+				other.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return created.Load(), limited.Load(), other.Load()
 }
