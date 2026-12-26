@@ -56,7 +56,11 @@ func WithA2A(cfg A2AConfig) AppOption {
 			return a.resolveA2AStore()
 		}
 		a.prepareA2AFn = func() (any, string, error) {
-			return a.prepareA2A()
+			srv, path, err := a.prepareA2A()
+			if srv == nil {
+				return nil, path, err
+			}
+			return srv, path, err
 		}
 		a.attachA2AFn = func(srv any, path string) {
 			a.attachA2A(srv.(*a2a.Server), path)

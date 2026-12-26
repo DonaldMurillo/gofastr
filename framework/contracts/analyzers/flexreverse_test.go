@@ -82,3 +82,14 @@ func TestFlexReverseAllowMarker(t *testing.T) {
 		t.Fatalf("allow marker did not silence GOFASTR1826: %v", found)
 	}
 }
+
+func TestFlexReverseInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFlexReverse,
+		rel:    "framework/ui/styles/rating.css",
+		css:    "/* flex-direction: row-reverse; */\n.a { flex-direction: row-reverse; }\n.b { flex-direction: row; }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "row-reverse"}},
+		devRel: "framework/dev/styles/panel.css",
+		devCSS: ".a { flex-direction: row-reverse; }\n",
+	})
+}

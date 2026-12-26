@@ -310,6 +310,7 @@ func Reset() {
 	dir = ""
 	dirty = false
 	enabled.Store(false)
+	screenObserver.Store(nil)
 }
 
 // CoveredRoute reports whether method was served through pattern.

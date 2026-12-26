@@ -981,7 +981,6 @@
 17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
-31 core-ui/check/behaviors.go embedDirectives
 28 core-ui/check/behaviors.go embedPatterns
 33 core-ui/check/clipboardawait.go writeDropped
 29 core-ui/check/dateutcyear.go LintDateUTCYear
@@ -1534,7 +1533,6 @@
 22 framework/contracts/analyzers/rendering.go checkHardcodedTokenValues
 17 framework/contracts/analyzers/rendering.go checkStyleTokens
 18 framework/contracts/analyzers/rendering.go collectDeclared
-88 framework/contracts/analyzers/rendering.go runRendering
 26 framework/contracts/analyzers/rendering.go stylesheetOnlyCustomProperties
 38 framework/contracts/analyzers/routes.go collectRouterIdents
 79 framework/contracts/analyzers/routing.go bodyScopedLits

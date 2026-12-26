@@ -131,11 +131,219 @@ func compile(opts buildOptions) bool {
 		return compiled != nil && writeWasm(compiled)
 	}
 	cli.Info("Compiling %s...", opts.pkg)
-	if !runGo("build", "-trimpath", "-ldflags=-s -w", "-o", opts.output, opts.pkg) {
+	if !runGo(buildArgs(opts, readGoFlags())...) {
 		cli.Fail("Build target %q failed", opts.pkg)
 		return false
 	}
 	return true
+}
+
+const defaultBuildLDFlags = "-s -w"
+
+type ldflagSpec struct {
+	pattern string
+	args    string
+}
+
+func buildArgs(opts buildOptions, goflags string) []string {
+	args := []string{"build", "-trimpath"}
+	args = append(args, buildLDFlagArgs(goflags, opts.ldflags)...)
+	return append(args, "-o", opts.output, opts.pkg)
+}
+
+func readGoFlags() string {
+	if v, ok := os.LookupEnv("GOFLAGS"); ok {
+		return v
+	}
+	cmd := exec.Command("go", "env", "GOFLAGS")
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func buildLDFlagArgs(goflags, extra string) []string {
+	specs := applyExtraLDFlags(collapseSamePattern(goflagsLDFlagSpecs(goflags)), splitLDFlagPattern(extra))
+	var out []string
+	if !coversDefaultPackage(specs) {
+		out = append(out, formatLDFlag("", defaultBuildLDFlags))
+	}
+	for _, s := range specs {
+		out = append(out, formatLDFlag(s.pattern, joinLDFlags(defaultBuildLDFlags, s.args)))
+	}
+	return out
+}
+
+func goflagsLDFlagSpecs(goflags string) []ldflagSpec {
+	var specs []ldflagSpec
+	for _, field := range splitGoFlags(goflags) {
+		flag, value, hasEq := strings.Cut(field, "=")
+		if hasEq && (flag == "-ldflags" || flag == "--ldflags") {
+			specs = append(specs, splitLDFlagPattern(value))
+		}
+	}
+	return specs
+}
+
+func splitLDFlagPattern(raw string) ldflagSpec {
+	s := strings.TrimSpace(raw)
+	if s == "" || s[0] == '-' || s[0] == '\'' || s[0] == '"' {
+		return ldflagSpec{args: s}
+	}
+	if i := strings.IndexAny(s, "= \t"); i > 0 && s[i] == '=' {
+		return ldflagSpec{pattern: s[:i], args: strings.TrimSpace(s[i+1:])}
+	}
+	return ldflagSpec{args: s}
+}
+
+func collapseSamePattern(specs []ldflagSpec) []ldflagSpec {
+	var out []ldflagSpec
+	for i, s := range specs {
+		if hasLaterPattern(specs[i+1:], s.pattern) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func hasLaterPattern(rest []ldflagSpec, pattern string) bool {
+	for _, s := range rest {
+		if s.pattern == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+func applyExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
+	if extra.pattern == "" && extra.args == "" {
+		return specs
+	}
+	switch extra.pattern {
+	case "":
+		out := make([]ldflagSpec, 0, len(specs)+1)
+		if !coversDefaultPackage(specs) {
+			out = append(out, extra)
+		}
+		for _, s := range specs {
+			out = append(out, ldflagSpec{pattern: s.pattern, args: joinLDFlags(s.args, extra.args)})
+		}
+		return out
+	case "all":
+		return applyAllExtraLDFlags(specs, extra.args)
+	default:
+		return applyScopedExtraLDFlags(specs, extra)
+	}
+}
+
+func applyAllExtraLDFlags(specs []ldflagSpec, extraArgs string) []ldflagSpec {
+	out := make([]ldflagSpec, 0, len(specs)+1)
+	hasAll := false
+	for _, s := range specs {
+		if s.pattern == "all" {
+			hasAll = true
+		}
+		out = append(out, ldflagSpec{pattern: s.pattern, args: joinLDFlags(s.args, extraArgs)})
+	}
+	if !hasAll {
+		out = append([]ldflagSpec{{pattern: "all", args: extraArgs}}, out...)
+	}
+	return out
+}
+
+func applyScopedExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec {
+	inherited := ""
+	out := make([]ldflagSpec, 0, len(specs)+1)
+	for _, s := range specs {
+		if s.pattern == "" || s.pattern == "all" || s.pattern == "main" || s.pattern == extra.pattern {
+			inherited = s.args
+		}
+		if s.pattern == extra.pattern {
+			continue
+		}
+		out = append(out, s)
+	}
+	return append(out, ldflagSpec{pattern: extra.pattern, args: joinLDFlags(inherited, extra.args)})
+}
+
+func coversDefaultPackage(specs []ldflagSpec) bool {
+	for _, s := range specs {
+		if s.pattern == "" || s.pattern == "all" {
+			return true
+		}
+	}
+	return false
+}
+
+func joinLDFlags(parts ...string) string {
+	var nonEmpty []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			nonEmpty = append(nonEmpty, p)
+		}
+	}
+	return strings.Join(nonEmpty, " ")
+}
+
+func formatLDFlag(pattern, args string) string {
+	if pattern == "" {
+		return "-ldflags=" + args
+	}
+	return "-ldflags=" + pattern + "=" + args
+}
+
+func splitGoFlags(s string) []string {
+	var fields []string
+	for i := 0; i < len(s); {
+		for i < len(s) && isGoFlagSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		field, next := nextGoFlagField(s, i)
+		fields = append(fields, field)
+		i = next
+	}
+	return fields
+}
+
+func isGoFlagSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func nextGoFlagField(s string, start int) (string, int) {
+	if q := s[start]; q == '"' || q == '\'' {
+		return consumeQuotedValue(s, start)
+	}
+	var b strings.Builder
+	sawEq := false
+	i := start
+	for i < len(s) && !isGoFlagSpace(s[i]) {
+		c := s[i]
+		b.WriteByte(c)
+		i++
+		if !sawEq && c == '=' {
+			sawEq = true
+			if i < len(s) && (s[i] == '"' || s[i] == '\'') {
+				val, next := consumeQuotedValue(s, i)
+				b.WriteString(val)
+				return b.String(), next
+			}
+		}
+	}
+	return b.String(), i
+}
+
+func consumeQuotedValue(s string, start int) (string, int) {
+	q := s[start]
+	if end := strings.IndexByte(s[start+1:], q); end >= 0 {
+		return s[start+1 : start+1+end], start + end + 2
+	}
+	return s[start+1:], len(s)
 }
 
 func vet(opts buildOptions) bool {

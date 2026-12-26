@@ -170,3 +170,71 @@ func TestSplicedColourFallbackIsQuiet(t *testing.T) {
 		t.Fatalf("a Go-spliced fallback is not a CSS value, got %v", found)
 	}
 }
+
+func TestFallbackDriftInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/card.css",
+		css: "/* .a { padding: var(--spacing-md, 12px); } */\n" +
+			".card { padding: var(--spacing-md, 12px); }\n" +
+			"[data-color-scheme=\"dark\"] .card { color: var(--color-danger, #F87171); }\n" +
+			"@media (prefers-color-scheme: dark) {\n" +
+			"  .card::after { content: \"}\"; }\n" +
+			"  .card { color: var(--color-danger, #B91C1C); }\n" +
+			"}\n",
+		want: []stylesheetFindingExpect{
+			{line: 2, sub: "--spacing-md"},
+			{line: 6, sub: "#F87171"},
+		},
+	})
+}
+
+func TestFallbackDriftStylesheetMultilineDarkPreludeAndDeclStrings(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/dark.css",
+		css: "@media (prefers-color-scheme: dark)\n" +
+			"{\n" +
+			"  .card { color: var(--color-danger, #F87171); }\n" +
+			"}\n" +
+			"@media (prefers-color-scheme: dark) { .same { color: var(--color-danger, #F87171); } }\n" +
+			"[data-theme=\"dark\"] .sel { color: var(--color-danger, #F87171); }\n" +
+			".note::after { content: \"data-theme=dark\"; } .light {\n" +
+			"  color: var(--color-danger, #B91C1C);\n" +
+			"}\n",
+	})
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/dark_bad.css",
+		css: "@media (prefers-color-scheme: dark)\n" +
+			"{\n" +
+			"  .card { color: var(--color-danger, #B91C1C); }\n" +
+			"}\n",
+		want: []stylesheetFindingExpect{{line: 3, sub: "#F87171"}},
+	})
+}
+
+func TestFallbackDriftGoLiteralsScopePendingDarkPreludes(t *testing.T) {
+	ds := designFixture(t, "framework/ui/card.go", "package ui\n\n"+
+		"const darkSelector = \"[data-theme=dark]\"\n"+
+		"const css = `.card { color: var(--color-danger, #B91C1C); }`\n"+
+		"var multiline = `\n"+
+		"@media (prefers-color-scheme: dark)\n"+
+		"{\n"+
+		"  .dark { color: var(--color-danger, #F87171); }\n"+
+		"}`\n"+
+		"var joined = \"@media (prefers-color-scheme: dark)\\n\" +\n"+
+		"\"{\\n  .dark2 { color: var(--color-danger, #F87171); }\\n}\"\n")
+	if found := countRule(t, ds, contracts.RuleFallbackDrift); len(found) != 0 {
+		t.Fatalf("separate dark selector literal must not leak pending dark state, and multiline literals must stay dark: %v", found)
+	}
+	bad := designFixture(t, "framework/ui/bad.go", "package ui\n\n"+
+		"var multiline = `\n"+
+		"@media (prefers-color-scheme: dark)\n"+
+		"{\n"+
+		"  .dark { color: var(--color-danger, #B91C1C); }\n"+
+		"}`\n")
+	if found := countRule(t, bad, contracts.RuleFallbackDrift); len(found) != 1 || !strings.Contains(found[0].Message, "#F87171") {
+		t.Fatalf("want 1 GOFASTR1808 naming #F87171 for light fallback in multiline Go dark block, got %v", found)
+	}
+}

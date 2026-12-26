@@ -179,3 +179,14 @@ func TestDevSurfaceSkipsScaleArms(t *testing.T) {
 		t.Errorf("want the stroke arm on a dev surface, got %d: %v", len(found), found)
 	}
 }
+
+func TestBareThemeLiteralInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleBareThemeLiteral,
+		rel:    "framework/ui/styles/card.css",
+		css:    "/* .a { border: 1px solid red; } */\n.a { border: 1px solid var(--color-border); }\n.b { padding: var(--spacing-md, 8px); }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "--stroke-thin"}},
+		devRel: "framework/dev/styles/panel.css",
+		devCSS: ".a { padding: 6px; color: #fff; }\n",
+	})
+}

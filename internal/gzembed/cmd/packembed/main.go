@@ -50,31 +50,49 @@ func expandPatterns(patterns []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(patterns))
 	var out []string
 	for _, pat := range patterns {
-		matches, err := filepath.Glob(filepath.FromSlash(pat))
+		var err error
+		out, err = expandPattern(pat, seen, out)
 		if err != nil {
-			return nil, fmt.Errorf("glob %q: %w", pat, err)
-		}
-		if len(matches) == 0 {
-			return nil, fmt.Errorf("pattern %q matched no files", pat)
-		}
-		for _, m := range matches {
-			rel, err := cleanRel(m)
-			if err != nil {
-				return nil, err
-			}
-			if _, ok := seen[rel]; !ok {
-				seen[rel] = struct{}{}
-				out = append(out, rel)
-			}
+			return nil, err
 		}
 	}
 	slices.Sort(out)
 	return out, nil
 }
 
+func expandPattern(pat string, seen map[string]struct{}, out []string) ([]string, error) {
+	matches, err := filepath.Glob(filepath.FromSlash(pat))
+	if err != nil {
+		return nil, fmt.Errorf("glob %q: %w", pat, err)
+	}
+	added := 0
+	for _, m := range matches {
+		rel, err := cleanRel(m)
+		if err != nil {
+			return nil, err
+		}
+		info, err := os.Stat(filepath.FromSlash(rel))
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			continue
+		}
+		added++
+		if _, ok := seen[rel]; !ok {
+			seen[rel] = struct{}{}
+			out = append(out, rel)
+		}
+	}
+	if added == 0 {
+		return nil, fmt.Errorf("pattern %q matched no files", pat)
+	}
+	return out, nil
+}
+
 func cleanRel(p string) (string, error) {
 	clean := filepath.ToSlash(filepath.Clean(p))
-	if filepath.IsAbs(p) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+	if !filepath.IsLocal(p) || clean == "." {
 		return "", fmt.Errorf("input path %q escapes working directory", p)
 	}
 	return clean, nil

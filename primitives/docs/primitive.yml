@@ -2,8 +2,13 @@ primitive: docs
 summary: The framework's user docs embedded in the binary - topic listing, page lookup and ranked search over framework/docs/content, read by gofastr docs and the docs MCP tools.
 code:
   - framework/docs/docs.go
+  - framework/docs/content.tar.gz
+  - framework/docs/content_archive_test.go
+  - framework/docs/content/*.md
 docs:
   - framework/docs/content/cli.md
+on_change:
+  - After adding, removing, or editing any markdown file in framework/docs/content/, run go generate ./framework/docs to repack content.tar.gz.
 invariants:
   - id: list-is-sorted-by-name
     rule: List returns every embedded topic sorted by Name.
@@ -50,6 +55,10 @@ invariants:
     enforced_by:
       - test: framework/docs.TestExcerptAround
       - test: framework/docs.TestExcerptAroundCutsWholeRunesAroundTheMatch
+  - id: content-archive-matches-disk
+    rule: content.tar.gz holds every markdown file in framework/docs/content byte-for-byte with no missing or extra entries.
+    enforced_by:
+      - test: framework/docs.TestContentArchiveMatchesDisk
 decisions:
   - id: framework-does-not-import-docs
     date: 2026-11-17
@@ -61,8 +70,17 @@ decisions:
     revisit_if: The affected-package walk stops widening on embedded assets.
   - id: edit-in-place
     date: 2026-11-17
-    status: accepted
+    status: superseded
+    superseded_by: compressed-content-archive
     decision: framework/docs/content is both the edit location and the embedded source, with no generation step.
     rejected:
       - option: Generate the embedded tree from docs written elsewhere.
         why: The binary's docs could lag the files a contributor edited.
+  - id: compressed-content-archive
+    date: 2026-12-25
+    status: accepted
+    decision: framework/docs/content stays the edit location and go generate ./framework/docs packs it into the embedded content.tar.gz archive, verified byte-for-byte against disk by TestContentArchiveMatchesDisk.
+    rejected:
+      - option: Embed raw uncompressed content/*.md files directly.
+        why: Embedding uncompressed markdown bloated every CLI binary and added static embed.FS init tables.
+    upholds: [content-archive-matches-disk]

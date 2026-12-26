@@ -60,6 +60,7 @@ func clearCoverageObservers() {
 	hook.SetObserver(nil)
 	event.SetObserver(nil)
 	uihost.SetObserver(nil)
+	semcov.SetScreenObserver(nil)
 }
 
 func assertRecordsEveryKind(t *testing.T, dir string) {

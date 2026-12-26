@@ -57,7 +57,7 @@ func TestSweepServeServingCoverageFlushesPerRoute(t *testing.T) {
 func TestServingCoverageFlushesPerScreen(t *testing.T) {
 	dir := t.TempDir()
 	semcov.Reset()
-	t.Cleanup(func() { semcov.Reset(); uihost.SetObserver(nil) })
+	t.Cleanup(func() { semcov.Reset(); uihost.SetObserver(nil); semcov.SetScreenObserver(nil) })
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
 	t.Setenv(semanticCoverageEnv, "1")
 	site := uiapp.NewApp("serving-flush")

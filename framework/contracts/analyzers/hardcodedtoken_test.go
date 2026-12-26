@@ -214,3 +214,12 @@ func TestHardcodedTokenValueAllowDirectiveSuppresses(t *testing.T) {
 		t.Fatal("absence of a directive must keep the finding")
 	}
 }
+
+func TestHardcodedTokenValueInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleHardcodedTokenValue,
+		rel:    "framework/ui/styles/card.css",
+		css:    "/* .comment { font-size: 0.75rem; } */\n.eyebrow { font-size: 0.75rem; }\n.ok { font-size: var(--text-xs, 0.75rem); }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "text-xs"}},
+	})
+}

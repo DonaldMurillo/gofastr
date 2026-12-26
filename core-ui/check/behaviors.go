@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,7 +71,7 @@ func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]stri
 	if err != nil {
 		return nil, fmt.Errorf("registered behaviour: %w", err)
 	}
-	embeds := embedDirectives(f)
+	embeds := embedDirectives(fset, f)
 	tarLookups := tarStringLookups(f)
 	pkgName, dot := registryImport(f)
 	if pkgName == "" && !dot {
@@ -146,8 +147,12 @@ func resolveTarBehaviorFile(pos token.Position, dir, ident, entry string) ([]str
 		return nil, fmt.Errorf("registered behaviour at %s: open %s: %w", pos, dir, err)
 	}
 	defer root.Close()
-	if _, err := root.Stat(entry); err != nil {
+	info, err := root.Stat(entry)
+	if err != nil {
 		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is not there", pos, ident, entry)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is a directory", pos, ident, entry)
 	}
 	return []string{filepath.Join(dir, filepath.FromSlash(entry))}, nil
 }
@@ -203,15 +208,36 @@ func dirHasTarGZEmbed(dir string) bool {
 	if err != nil {
 		return false
 	}
+	fset := token.NewFileSet()
 	for _, de := range entries {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".go") || strings.HasSuffix(de.Name(), "_test.go") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, de.Name()))
-		if err != nil {
-			continue
+		if fileHasTarGZEmbed(fset, filepath.Join(dir, de.Name())) {
+			return true
 		}
-		if strings.Contains(string(raw), "//go:embed") && strings.Contains(string(raw), ".tar.gz") {
+	}
+	return false
+}
+
+func fileHasTarGZEmbed(fset *token.FileSet, path string) bool {
+	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	if err != nil || !importsEmbed(f) {
+		return false
+	}
+	for _, patterns := range embedDirectives(fset, f) {
+		for _, pat := range patterns {
+			if strings.HasSuffix(strings.TrimPrefix(pat, "all:"), ".tar.gz") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func importsEmbed(f *ast.File) bool {
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p == "embed" {
 			return true
 		}
 	}
@@ -265,38 +291,70 @@ func sourceIdent(arg ast.Expr) string {
 	return ""
 }
 
-func embedDirectives(f *ast.File) map[string][]string {
+func embedDirectives(fset *token.FileSet, f *ast.File) map[string][]string {
 	out := map[string][]string{}
+	prevEnd := f.Name.End()
 	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
+		if gd, ok := decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+			collectVarEmbeds(fset, f.Comments, prevEnd, gd, out)
+		}
+		prevEnd = decl.End()
+	}
+	return out
+}
+
+func collectVarEmbeds(fset *token.FileSet, comments []*ast.CommentGroup, prevDeclEnd token.Pos, gd *ast.GenDecl, out map[string][]string) {
+	if !gd.Lparen.IsValid() {
+		patterns := embedPatternsInRange(fset, comments, prevDeclEnd, gd.Pos())
+		recordSpecEmbeds(gd.Specs, patterns, out)
+		return
+	}
+	groupPatterns := embedPatternsInRange(fset, comments, prevDeclEnd, gd.Pos())
+	after := gd.Lparen
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			after = spec.End()
 			continue
 		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
+		patterns := append(slices.Clone(groupPatterns), embedPatternsInRange(fset, comments, after, vs.Pos())...)
+		recordSpecEmbeds([]ast.Spec{vs}, patterns, out)
+		after = vs.End()
+	}
+}
+
+func embedPatternsInRange(fset *token.FileSet, comments []*ast.CommentGroup, start, end token.Pos) []string {
+	startLine := fset.PositionFor(start, false).Line
+	var patterns []string
+	for _, cg := range comments {
+		if cg.Pos() <= start || cg.End() >= end {
+			continue
+		}
+		for _, c := range cg.List {
+			if fset.PositionFor(c.Pos(), false).Line <= startLine {
 				continue
 			}
-			var patterns []string
-			for _, cg := range []*ast.CommentGroup{gd.Doc, vs.Doc} {
-				if cg == nil {
-					continue
-				}
-				for _, c := range cg.List {
-					if strings.HasPrefix(c.Text, "//go:embed ") {
-						patterns = append(patterns, embedPatterns(strings.TrimPrefix(c.Text, "//go:embed "))...)
-					}
-				}
-			}
-			if len(patterns) == 0 {
-				continue
-			}
-			for _, name := range vs.Names {
-				out[name.Name] = append(out[name.Name], patterns...)
+			if rest, ok := strings.CutPrefix(c.Text, "//go:embed "); ok {
+				patterns = append(patterns, embedPatterns(rest)...)
 			}
 		}
 	}
-	return out
+	return patterns
+}
+
+func recordSpecEmbeds(specs []ast.Spec, patterns []string, out map[string][]string) {
+	if len(patterns) == 0 {
+		return
+	}
+	for _, spec := range specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for _, name := range vs.Names {
+			out[name.Name] = append(out[name.Name], patterns...)
+		}
+	}
 }
 
 func embedPatterns(s string) []string {

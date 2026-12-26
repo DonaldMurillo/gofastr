@@ -117,6 +117,26 @@ func TestCloudflareFiles(t *testing.T) {
 	}
 }
 
+func TestCloudflareSQLiteWasmSliceIsolation(t *testing.T) {
+	first, err := Cloudflare(testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := slices.Clone(first["sqlite3.wasm"])
+	if len(orig) == 0 {
+		t.Fatal("sqlite3.wasm is empty")
+	}
+	first["sqlite3.wasm"][0] ^= 0xff
+
+	second, err := Cloudflare(testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(second["sqlite3.wasm"], orig) {
+		t.Fatal("mutating Cloudflare sqlite3.wasm corrupted subsequent calls")
+	}
+}
+
 func TestWorkerNameIsOneCloudflareTakes(t *testing.T) {
 	for name, want := range map[string]string{
 		"shop": "shop", "My_Shop.v2": "my-shop-v2", "-x-": "x", "ünï": "n", "!!": "gofastr-app",
