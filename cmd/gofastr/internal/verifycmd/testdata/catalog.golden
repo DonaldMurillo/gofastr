@@ -2154,9 +2154,9 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "title": "Hand-rolled HTML page bypassing Screens and Layout API",
       "capability": "ai",
       "severity": "info",
-      "summary": "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Layout`.",
+      "summary": "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Stack` and `framework/ui`.",
       "why": "Raw HTML handlers and `html/template` pages bypass the GoFastr theme token graph, CSP nonces, client-side navigation router, dark mode, dev hot-swap, and UI auditor introspection.",
-      "fix": "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Layout` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
+      "fix": "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Stack` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
       "examples": [
         {
           "bad": "w.Header().Set(\"Content-Type\", \"text/html\")\nfmt.Fprint(w, \"\u003c!doctype html\u003e\u003chtml\u003e\u003cbody\u003e\u003ch1\u003eOrders\u003c/h1\u003e\u003c/body\u003e\u003c/html\u003e\")",
@@ -8798,7 +8798,8 @@ ai · ai/handrolled-html-page · default severity: info
 
 What
   An HTTP handler renders a full HTML document or parses `html/template`
-  directly instead of registering a GoFastr Screen with `ui.Layout`.
+  directly instead of registering a GoFastr Screen with `ui.Stack` and
+  `framework/ui`.
 
 Why
   Raw HTML handlers and `html/template` pages bypass the GoFastr theme token
@@ -8807,7 +8808,7 @@ Why
 
 Fix
   Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`)
-  composing `ui.Layout` and `framework/ui` components. Promote to blocking via
+  composing `ui.Stack` and `framework/ui` components. Promote to blocking via
   `contracts.rules.GOFASTR2007: error`.
 
 Example
@@ -8837,9 +8838,9 @@ Relax project-wide
       "title": "Hand-rolled HTML page bypassing Screens and Layout API",
       "capability": "ai",
       "severity": "info",
-      "summary": "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Layout`.",
+      "summary": "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Stack` and `framework/ui`.",
       "why": "Raw HTML handlers and `html/template` pages bypass the GoFastr theme token graph, CSP nonces, client-side navigation router, dark mode, dev hot-swap, and UI auditor introspection.",
-      "fix": "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Layout` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
+      "fix": "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Stack` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
       "examples": [
         {
           "bad": "w.Header().Set(\"Content-Type\", \"text/html\")\nfmt.Fprint(w, \"\u003c!doctype html\u003e\u003chtml\u003e\u003cbody\u003e\u003ch1\u003eOrders\u003c/h1\u003e\u003c/body\u003e\u003c/html\u003e\")",

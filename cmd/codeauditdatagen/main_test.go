@@ -2,8 +2,39 @@ package main
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
 )
+
+func TestUIKitTargetsUseRealFrameworkUIComponents(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	checked := 0
+	for range 80 {
+		_, single, _ := sampleUIKitUnderUse(rng)
+		_, combo, _ := sampleMultiSlotCombo(rng)
+		for _, line := range append(single, combo...) {
+			if strings.Contains(line, "recipe=ui-components") {
+				assertUIKitTargetLine(t, line)
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one ui-components training target")
+	}
+}
+
+func assertUIKitTargetLine(t *testing.T, line string) {
+	t.Helper()
+	if strings.Contains(line, "ui.Layout") {
+		t.Fatalf("ui-components training target recommends nonexistent ui.Layout: %s", line)
+	}
+	for _, want := range []string{"ui.Stack", "ui.PageHeader", "ui.Card", "ui.DataTable", "ui.FilterToolbar", "ui.Form"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("ui-components training target missing %s: %s", want, line)
+		}
+	}
+}
 
 func TestGenerateSplitsHasZeroPromptLeakage(t *testing.T) {
 	if _, _, _, err := generateSplits(rand.New(rand.NewSource(1)), -1, 0, 0); err == nil {

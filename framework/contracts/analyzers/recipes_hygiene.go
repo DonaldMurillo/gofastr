@@ -525,15 +525,15 @@ func checkHandrolledRecipes(p *contracts.Pass) []contracts.Diagnostic {
 func checkHandrolledHTMLPage(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	if pos, ok := findDirectHTMLTemplateImport(file); ok {
 		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, pos,
-			"imports html/template directly instead of rendering through GoFastr Screens + ui.Layout")
-		d.Suggestion = "register a GoFastr screen (uihost.Screen / app.NewScreen) with ui.Layout and framework/ui components"
+			"imports html/template directly instead of rendering through GoFastr Screens + ui.Stack")
+		d.Suggestion = "register a GoFastr screen (uihost.Screen / app.NewScreen) with ui.Stack and framework/ui components"
 		d.Evidence = map[string]string{"pattern": "html/template"}
 		return []contracts.Diagnostic{d}
 	}
 	if pos, ok := findRawHTMLDocLiteral(file); ok {
 		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, pos,
-			"writes a raw HTML document string instead of using GoFastr Screens + ui.Layout")
-		d.Suggestion = "render pages via uihost.Screen + ui.Layout so theme tokens, CSP nonces, dark mode, and client routing apply automatically"
+			"writes a raw HTML document string instead of using GoFastr Screens + ui.Stack")
+		d.Suggestion = "render pages via uihost.Screen + ui.Stack so theme tokens, CSP nonces, dark mode, and client routing apply automatically"
 		d.Evidence = map[string]string{"pattern": "raw_html_document"}
 		return []contracts.Diagnostic{d}
 	}
