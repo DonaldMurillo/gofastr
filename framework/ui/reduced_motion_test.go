@@ -82,6 +82,7 @@ var motionProps = regexp.MustCompile(`\b(transform|translate|rotate|scale|backgr
 // The collapsible's chevron turns only for readers who have not asked
 // for reduced motion: its transition lives inside a no-preference block.
 func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
+	t.Parallel()
 	css := collapsibleStyle.Entry().CSSFor(style.DefaultTheme())
 	inside, outside := mediaBlocks(css, "prefers-reduced-motion: no-preference")
 	if strings.Contains(outside, "transition") {
@@ -95,6 +96,7 @@ func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
 // Reduced motion stops the spinner: every part swaps its spin, pulse or
 // ripple for a keyframe that only changes opacity.
 func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
+	t.Parallel()
 	css := spinnerCSS(style.DefaultTheme())
 	inside, _ := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if len(inside) != 1 {
@@ -117,6 +119,7 @@ func TestSpinnerHoldsStillUnderReducedMotion(t *testing.T) {
 // An indeterminate bar animates a sweep, and under reduced motion the
 // sweep becomes a still band whose keyframe touches only opacity.
 func TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion(t *testing.T) {
+	t.Parallel()
 	css := progressCSS(style.DefaultTheme())
 	_, outside := mediaBlocks(css, "prefers-reduced-motion: reduce")
 	if !strings.Contains(outside, ".fui-progress__bar:indeterminate {") ||
@@ -149,6 +152,7 @@ func TestProgressIndeterminateSweepsAndHoldsStillUnderReducedMotion(t *testing.T
 // A negative Value renders a <progress> with no value attribute, which
 // is what the :indeterminate rules match.
 func TestProgressNegativeValueIsIndeterminate(t *testing.T) {
+	t.Parallel()
 	h := string(Progress(ProgressConfig{Label: "Uploading", Value: -1}))
 	at := strings.Index(h, "<progress")
 	if at < 0 {

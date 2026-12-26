@@ -11,6 +11,7 @@ import (
 )
 
 func TestTabsRendersSignalSetOnButtons(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "activeTab",
 		Tabs: []TabItem{
@@ -30,6 +31,7 @@ func TestTabsRendersSignalSetOnButtons(t *testing.T) {
 }
 
 func TestTabsWrapperHasSignalAttr(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "tab",
 		Tabs:       []TabItem{{Label: "A"}},
@@ -52,6 +54,7 @@ func TestTabsWrapperHasSignalAttr(t *testing.T) {
 }
 
 func TestTabsRendersAllPanels(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "p",
 		Tabs: []TabItem{
@@ -68,6 +71,7 @@ func TestTabsRendersAllPanels(t *testing.T) {
 }
 
 func TestTabsFirstButtonActive(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "t",
 		Tabs: []TabItem{
@@ -99,6 +103,7 @@ func TestTabsFirstButtonActive(t *testing.T) {
 // highlight: the CSS must light up the active BUTTON (not just the
 // panel) for each tab index, keyed off the wrapper's data-active.
 func TestTabsActiveHighlightFollowsSignal(t *testing.T) {
+	t.Parallel()
 	css := tabsStyle.Entry().CSSFor(style.Theme{})
 	for i := range 3 {
 		btnRule := fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]`, i, i)
@@ -117,6 +122,7 @@ func TestTabsActiveHighlightFollowsSignal(t *testing.T) {
 // TestTabsPanelRuleCoversManyTabs pins the fix for the silent 6-tab cap:
 // the CSS must cover every supported index, not a hardcoded 0..5.
 func TestTabsPanelRuleCoversManyTabs(t *testing.T) {
+	t.Parallel()
 	css := tabsStyle.Entry().CSSFor(style.Theme{})
 	last := tabsMaxPanels - 1
 	rule := fmt.Sprintf(`[data-cui-comp="fui-tabs"][data-active="%d"]>.fui-tabs-nav>.fui-tab[data-cui-tab-index="%d"]`, last, last)
@@ -128,6 +134,7 @@ func TestTabsPanelRuleCoversManyTabs(t *testing.T) {
 // TestTabsStripScrollsRatherThanWraps: a long strip stays one row and
 // scrolls inside its box, as the tabs guide asks.
 func TestTabsStripScrollsRatherThanWraps(t *testing.T) {
+	t.Parallel()
 	css := tabsStyle.Entry().CSSFor(style.Theme{})
 	i := strings.Index(css, `.fui-tabs-nav{`)
 	if i < 0 {
@@ -144,6 +151,7 @@ func TestTabsStripScrollsRatherThanWraps(t *testing.T) {
 // TestTabsRejectsTooManyTabs guards the cap loudly instead of silently
 // hiding panels past the CSS rule count.
 func TestTabsRejectsTooManyTabs(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -161,6 +169,7 @@ func TestTabsRejectsTooManyTabs(t *testing.T) {
 }
 
 func TestTabsSecondButtonNotActive(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "t",
 		Tabs: []TabItem{
@@ -177,6 +186,7 @@ func TestTabsSecondButtonNotActive(t *testing.T) {
 }
 
 func TestTabsPanicMissingSignalName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -190,6 +200,7 @@ func TestTabsPanicMissingSignalName(t *testing.T) {
 }
 
 func TestTabsPanicEmptyTabs(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -203,6 +214,7 @@ func TestTabsPanicEmptyTabs(t *testing.T) {
 }
 
 func TestTabsCustomClass(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "t",
 		Tabs:       []TabItem{{Label: "A"}},
@@ -214,6 +226,7 @@ func TestTabsCustomClass(t *testing.T) {
 }
 
 func TestTabsHasCompMarker(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "t",
 		Tabs:       []TabItem{{Label: "A"}},
@@ -224,6 +237,7 @@ func TestTabsHasCompMarker(t *testing.T) {
 }
 
 func TestTabsRoleSemantics(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "t",
 		Tabs: []TabItem{
@@ -243,6 +257,7 @@ func TestTabsRoleSemantics(t *testing.T) {
 }
 
 func TestTabsSingleTab(t *testing.T) {
+	t.Parallel()
 	cfg := TabsConfig{
 		SignalName: "t",
 		Tabs:       []TabItem{{Label: "Only"}},
@@ -257,6 +272,7 @@ func TestTabsSingleTab(t *testing.T) {
 }
 
 func TestTabsExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	html := Tabs(TabsConfig{
 		SignalName: "t",
 		Tabs:       []TabItem{{Label: "A"}},

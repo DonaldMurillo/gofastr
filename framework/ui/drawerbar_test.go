@@ -13,6 +13,7 @@ var stepTagRe = regexp.MustCompile(`<(?:a|button)[^>]*aria-label="(?:Previous|Ne
 // end of the list the missing one is the same control disabled, so the
 // bar keeps its shape; with neither, the bar draws no step controls.
 func TestDrawerBarSteps(t *testing.T) {
+	t.Parallel()
 	both := string(DrawerBar(DrawerBarConfig{Path: "/r/2", Prev: "/r/1", Next: "/r/3", CopyURL: "http://x/r/2"}))
 	tags := stepTagRe.FindAllString(both, -1)
 	if len(tags) != 2 {
@@ -40,6 +41,7 @@ func TestDrawerBarSteps(t *testing.T) {
 }
 
 func TestDrawerBarOpenPageUsesExternalLinkIcon(t *testing.T) {
+	t.Parallel()
 	out := string(DrawerBar(DrawerBarConfig{Path: "/r/1", PageURL: "/r/1"}))
 	if !strings.Contains(out, `data-cui-intercept-page=""`) {
 		t.Fatalf("missing data-cui-intercept-page:\n%s", out)

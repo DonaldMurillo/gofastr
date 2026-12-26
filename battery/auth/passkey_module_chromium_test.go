@@ -53,6 +53,7 @@ window.__gofastr = {
     if (path.endsWith('/passkey/register')) {
       window.listIds = ['AQID'];
       if (window.gateRegister) return new Promise((r) => { window.releaseRegister = () => r(json({})); });
+      if (window.held) return Promise.resolve(json({redirect: '/work/7'}));
       if (window.slowRegister) return later(window.slowRegister, json({}));
     }
     if (path.endsWith('/passkey/login')) {
@@ -120,6 +121,7 @@ var passkeyModulePages = map[string]string{
 	"/submitter": `<form id="f" onsubmit="event.preventDefault(); window.submitted.push((event.submitter ? event.submitter.name + '=' + event.submitter.value + '@' + event.submitter.formAction : 'form') + '|' + new FormData(event.target).get('passkey_reauth'))"><button id="re" name="op" value="close" formaction="/close" data-passkey-reauth="/auth" hidden>Confirm</button></form>`,
 	"/nostorage": `<script>Object.defineProperty(window, 'sessionStorage', {get() { throw new Error('blocked'); }})</script><div data-passkey-upgrade="/auth"></div>`,
 	"/send":      ``,
+	"/held":      `<script>window.held = true</script><button id="add" data-passkey-register="/auth" data-passkey-next="/work/7" hidden>Add</button><button id="in" data-passkey-login="/auth" data-passkey-next="/work/7?a=1&amp;b=2" hidden>Sign in</button>`,
 }
 
 // passkeyModuleLab is the stub pages' origin and the one tab every
@@ -150,6 +152,7 @@ func TestPasskeyModuleRules(t *testing.T) {
 	m.securityKeyDeviceShowsAdd(t)
 	m.onlyUnknownReasonDrops(t)
 	m.guardedAddStepsUp(t)
+	m.firstPasskeyFinishesTheSignIn(t)
 	m.autofillAndCeremonyRules(t)
 	m.listDuringAddNeverSignals(t)
 	// The same overlap, but the user cancels the prompt. Either order of
@@ -316,6 +319,30 @@ func (m *passkeyModuleLab) guardedAddStepsUp(t *testing.T) {
 	want := []string{"/auth/passkey/register/options", "/auth/passkey/reauth/options", "/auth/passkey/reauth", "/auth/passkey/register/options+proof", "/auth/passkey/register+binding"}
 	if !slices.Equal(seq, want) {
 		t.Errorf("guarded add requests %v, want %v", seq, want)
+	}
+}
+
+// A passkey that finished a held sign-in goes where the server says, and
+// either button tells the server the page the reader was after.
+func (m *passkeyModuleLab) firstPasskeyFinishesTheSignIn(t *testing.T) {
+	var navs, sent []string
+	if err := chromedp.Do(m.ctx,
+		chromedp.Navigate(m.origin+"/held"),
+		passkeyWait(`!document.getElementById('add').hidden && !document.getElementById('in').hidden`),
+		chromedp.Click(chromedp.CSS(`#add`)),
+		passkeyWait(`window.navs.length === 1`),
+		chromedp.Click(chromedp.CSS(`#in`)),
+		passkeyWait(`window.navs.length === 2`),
+		chromedptest.EvalInto(`window.navs`, &navs),
+		chromedptest.EvalInto(`window.bodies.map(b => b.split(' ')[0]).filter(b => b.includes('?next='))`, &sent),
+	); err != nil {
+		t.Fatalf("first passkey: %v", err)
+	}
+	if want := []string{"/work/7", "/app"}; !slices.Equal(navs, want) {
+		t.Errorf("went to %v, want %v", navs, want)
+	}
+	if want := []string{"/auth/passkey/register?next=%2Fwork%2F7", "/auth/passkey/login?next=%2Fwork%2F7%3Fa%3D1%26b%3D2"}; !slices.Equal(sent, want) {
+		t.Errorf("sent %v, want %v", sent, want)
 	}
 }
 

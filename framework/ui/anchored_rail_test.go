@@ -8,6 +8,7 @@ import (
 )
 
 func TestAnchoredRailRendersThroughHeadlessRail(t *testing.T) {
+	t.Parallel()
 	h := string(AnchoredRail(AnchoredRailConfig{
 		Label:           "On this page",
 		Items:           []RailItem{{Anchor: "overview", Text: "Overview", Eyebrow: "01", Count: 9}},
@@ -29,6 +30,7 @@ func TestAnchoredRailRendersThroughHeadlessRail(t *testing.T) {
 }
 
 func TestAnchoredRailStaticWithoutObserver(t *testing.T) {
+	t.Parallel()
 	h := string(AnchoredRail(AnchoredRailConfig{
 		Label: "Sections",
 		Items: []RailItem{{Text: "A", Anchor: "a"}},
@@ -42,6 +44,7 @@ func TestAnchoredRailStaticWithoutObserver(t *testing.T) {
 }
 
 func TestAnchoredRailExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := string(AnchoredRail(AnchoredRailConfig{
 		Label:      "Sections",
 		Items:      []RailItem{{Text: "A", Anchor: "a"}},
@@ -61,6 +64,7 @@ func TestAnchoredRailExtraAttrsOnRoot(t *testing.T) {
 // PhoneSheet wraps the rail in a phone sheet titled by the rail's
 // label, its id from the rail's ID; without PhoneSheet there is none.
 func TestAnchoredRailPhoneSheet(t *testing.T) {
+	t.Parallel()
 	items := []RailItem{{Anchor: "a", Text: "A"}}
 	plain := string(AnchoredRail(AnchoredRailConfig{Label: "By intent", Items: items}))
 	if strings.Contains(plain, "cui-phone-sheet") {
@@ -81,6 +85,7 @@ func TestAnchoredRailPhoneSheet(t *testing.T) {
 }
 
 func TestAnchoredRailCSSFlexFocusCoarseTouchAndHoverGuard(t *testing.T) {
+	t.Parallel()
 	css := anchoredRailCSS(style.Theme{})
 	for _, want := range []string{
 		"display: flex;",

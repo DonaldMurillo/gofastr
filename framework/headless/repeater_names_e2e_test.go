@@ -9,6 +9,7 @@ import (
 )
 
 func TestRepeaterDefaultsSubmitNames(t *testing.T) {
+	t.Parallel()
 	body := `<form>` + string(Repeater(RepeaterProps{Name: "links", Label: "Links",
 		Items: []RepeaterItem{{Fields: []render.HTML{render.Text("")}}},
 	}, nil)) + `</form>`

@@ -163,6 +163,7 @@ func assertDesktopMouseSizes(t *testing.T, got textControlProbe) {
 // page into a focused control under 16px. A phone in landscape is wider
 // than md, so only the coarse-pointer floor holds it at 16px there.
 func TestTextControlsFloorAt16pxInChrome(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

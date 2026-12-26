@@ -17,6 +17,7 @@ import (
 // discovery URL. gofastr.dev serves the site at its root, so the origin is a
 // bare https domain.
 func TestSiteOriginIsTheBareDomain(t *testing.T) {
+	t.Parallel()
 	u, err := url.Parse(publicURL())
 	if err != nil {
 		t.Fatalf("publicURL() %q is not a URL: %v", publicURL(), err)
@@ -27,6 +28,7 @@ func TestSiteOriginIsTheBareDomain(t *testing.T) {
 }
 
 func TestSiteOriginHostMatchesTheDeployment(t *testing.T) {
+	t.Parallel()
 	u, err := url.Parse(publicURL())
 	if err != nil {
 		t.Fatalf("publicURL() %q is not a URL: %v", publicURL(), err)
@@ -44,6 +46,7 @@ func TestSiteOriginHostMatchesTheDeployment(t *testing.T) {
 
 // And it is never left as a placeholder nobody resolved.
 func TestSiteOriginIsNotAPlaceholder(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"example.com", "localhost", "127.0.0.1", "TODO", "changeme"} {
 		if strings.Contains(strings.ToLower(publicURL()), bad) {
 			t.Errorf("publicURL() %q contains placeholder %q", publicURL(), bad)

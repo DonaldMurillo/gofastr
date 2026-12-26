@@ -10,6 +10,7 @@ import (
 // so the browse page and its llm.md must link every detail page directly.
 
 func TestComponentIndexLinksEveryPage(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, group := range componentGroups {
 		for _, entry := range group.Entries {
@@ -20,6 +21,7 @@ func TestComponentIndexLinksEveryPage(t *testing.T) {
 }
 
 func TestHeadlessIndexLinksEveryPage(t *testing.T) {
+	t.Parallel()
 	var want []string
 	for _, group := range headlessGroups {
 		for _, spec := range group.Specs {

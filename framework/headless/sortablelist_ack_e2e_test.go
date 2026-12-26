@@ -63,6 +63,7 @@ func twoMoves(t *testing.T, b *behaviorServer) func() string {
 // an order holding the first move the server never saved. The list
 // must come back to a,b,c, the only order the server confirmed.
 func TestE2E_SortableOverlappingFailuresRestoreTheConfirmedOrder(t *testing.T) {
+	t.Parallel()
 	shown := twoMoves(t, overlapServer(t, http.StatusInternalServerError, http.StatusInternalServerError))
 	if got := shown(); got != "a,b,c" {
 		t.Fatalf("after both overlapping commits failed the list shows %q, want the server's a,b,c", got)
@@ -73,6 +74,7 @@ func TestE2E_SortableOverlappingFailuresRestoreTheConfirmedOrder(t *testing.T) {
 // the older one then succeeds. The server holds b,a,c, so the list
 // ends there, not at the a,b,c the newer rollback first painted.
 func TestE2E_SortableLateSaveAfterANewerFailureShowsTheSave(t *testing.T) {
+	t.Parallel()
 	shown := twoMoves(t, overlapServer(t, http.StatusNoContent, http.StatusInternalServerError))
 	if got := shown(); got != "b,a,c" {
 		t.Fatalf("the older commit saved b,a,c after the newer one failed, but the list shows %q", got)

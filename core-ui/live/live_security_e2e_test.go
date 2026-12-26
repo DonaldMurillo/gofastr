@@ -27,6 +27,7 @@ const field42 = `document.querySelector('[data-cui-live-field="issues.priority"]
 // sits in no region follows no address, so the clear reads every held
 // record again: one the viewer lost leaves the page.
 func TestLiveClearRereadsFieldsOutsideRegions(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, sideFieldPage)
 	a := open(t, f)
 	until(t, a, `!!window.__gofastr?.loadedModules?.['live-field'] && `+field42+`?.textContent === 'high'`)
@@ -43,6 +44,7 @@ func TestLiveClearRereadsFieldsOutsideRegions(t *testing.T) {
 // A sync answer read before a clear never shows the records it carries:
 // they are read again, and a record the viewer lost leaves the page.
 func TestLiveSyncAnswerAfterAClearShowsNoRecord(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, sideFieldPage)
 	a := open(t, f)
 	until(t, a, `!!window.__gofastr?.loadedModules?.['live-field'] && `+field42+`?.textContent === 'high'`)
@@ -89,6 +91,7 @@ func nested(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", 
 // refused patch reads the value again. An array of objects within the
 // bounds applies.
 func TestLiveValuesRefuseABadShapeAtAnyDepth(t *testing.T) {
+	t.Parallel()
 	f, c := openValues(t)
 	title := `String(window.__gofastr.getSignal('bench.title'))`
 

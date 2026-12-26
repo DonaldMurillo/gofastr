@@ -19,6 +19,7 @@ func callerLinks(href string) render.HTML {
 }
 
 func TestCallerLinksRefuseUnsafeURLs(t *testing.T) {
+	t.Parallel()
 	for _, href := range []string{"javascript:alert(1)", "JaVaScRiPt:alert(2)", "data:text/html,unsafe", "vbscript:unsafe", "//evil.example/x", "/\\evil.example/x", "/path\x00", "/path%0aunsafe"} {
 		t.Run(href, func(t *testing.T) {
 			markup := string(callerLinks(href))
@@ -38,6 +39,7 @@ func TestCallerLinksRefuseUnsafeURLs(t *testing.T) {
 }
 
 func TestCallerLinksDisableUnsafeInBrowser(t *testing.T) {
+	t.Parallel()
 	server := themeTestPageWithHead(t, "", string(callerLinks("javascript:alert(1)")))
 	ctx := moduleTestCtxURL(t, server.URL)
 	var valid bool

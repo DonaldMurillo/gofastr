@@ -10,6 +10,7 @@ import (
 // With End the root is a row holding the <nav> and the end control, and
 // the control sits outside the navigation landmark.
 func TestTabNavEndSitsBesideTheNav(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{
 		Label: "Views",
 		Items: []TabNavItem{{Text: "All", Href: "/orders", Current: true}},
@@ -35,6 +36,7 @@ func TestTabNavEndSitsBesideTheNav(t *testing.T) {
 
 // Without End the <nav> stays the root, as before.
 func TestTabNavWithoutEndIsTheNav(t *testing.T) {
+	t.Parallel()
 	h := string(TabNav(TabNavConfig{Label: "Views", Items: []TabNavItem{{Text: "All", Href: "/"}}}))
 	if !strings.HasPrefix(h, `<nav`) || strings.Contains(h, "fui-tab-nav-row") {
 		t.Errorf("a strip with no End grew a row:\n%s", h)

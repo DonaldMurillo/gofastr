@@ -16,6 +16,7 @@ import (
 // user sees one focus treatment across controls. Eighteen sheets still
 // drew it in the brand colour after the reskin; this pins the sweep.
 func TestFocusRingIsNeutral(t *testing.T) {
+	t.Parallel()
 	// The bridge spelling var(--fui-primary, var(--color-primary…)) and a
 	// thumb's focus halo hid three more from the first pattern, and a
 	// danger ring on the repeater's remove button one more.

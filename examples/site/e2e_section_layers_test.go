@@ -58,6 +58,7 @@ func jsString(s string) string {
 // Hub → hub: the hub layer (reading column + rail) is kept, the primary is
 // the new hub, and the toc outlet carries the new hub's concepts.
 func TestE2E_SectionLayers_HubKeepsFrameAndRefillsTOC(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -80,6 +81,7 @@ func TestE2E_SectionLayers_HubKeepsFrameAndRefillsTOC(t *testing.T) {
 
 // Plugins index → one plugin: the registry nav column is the same node.
 func TestE2E_SectionLayers_PluginNavColumnKept(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -100,6 +102,7 @@ func TestE2E_SectionLayers_PluginNavColumnKept(t *testing.T) {
 
 // Examples: the examples nav column survives a move between two demos.
 func TestE2E_SectionLayers_ExamplesNavColumnKept(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -119,6 +122,7 @@ func TestE2E_SectionLayers_ExamplesNavColumnKept(t *testing.T) {
 
 // Leaving a section is a different branch: the section layer goes away.
 func TestE2E_SectionLayers_LeavingSectionDropsLayer(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -139,6 +143,7 @@ func TestE2E_SectionLayers_LeavingSectionDropsLayer(t *testing.T) {
 // article, the crumbs and the pager follow the route as the primary and
 // the layer's outlet fills.
 func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -197,6 +202,7 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_GuideToComponent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -208,6 +214,7 @@ func TestE2E_SectionLayers_GuideToComponent(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_PagerKeepsCurrentTopicVisible(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

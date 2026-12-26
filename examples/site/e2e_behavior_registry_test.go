@@ -75,6 +75,7 @@ func listedURLs(urls *sync.Map) []string {
 // The home page carries no [data-site-ping] marker, so the site's
 // registered behaviour must not be fetched there.
 func TestE2E_BehaviorRegistry_NoMarkerNoFetch(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -101,6 +102,7 @@ func TestE2E_BehaviorRegistry_NoMarkerNoFetch(t *testing.T) {
 // fetched, the button gets data-site-pinged="1", and a click toggles
 // aria-pressed (the module contract's visible behaviour).
 func TestE2E_BehaviorRegistry_MarkerLoadsAndAttaches(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -141,6 +143,7 @@ func TestE2E_BehaviorRegistry_MarkerLoadsAndAttaches(t *testing.T) {
 // computes, and window.__gofastr_behaviors declares the marker the
 // kernel scanned.
 func TestE2E_BehaviorRegistry_ContentAddressed(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -188,6 +191,7 @@ func TestE2E_BehaviorRegistry_ContentAddressed(t *testing.T) {
 // fetch), then a client-side nav whose swapped-in document carries the
 // marker.
 func TestE2E_BehaviorRegistry_SPANavLoadsBehavior(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -231,6 +235,7 @@ func TestE2E_BehaviorRegistry_SPANavLoadsBehavior(t *testing.T) {
 // no such element, so a synthetic one proves the prefetch path works
 // for a registered name without waiting for the marker scan.
 func TestE2E_BehaviorRegistry_HoverPrefetch(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -264,6 +269,7 @@ func TestE2E_BehaviorRegistry_HoverPrefetch(t *testing.T) {
 // carries neither the marker nor the prefetch hint. A plain fetch, no
 // browser needed; without this the gate could be removed unnoticed.
 func TestE2E_BehaviorRegistry_OtherPagesCarryNoMarker(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

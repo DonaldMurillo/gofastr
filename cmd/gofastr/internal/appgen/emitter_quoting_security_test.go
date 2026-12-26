@@ -35,6 +35,7 @@ var irBreakers = []string{
 }
 
 func TestIRStringsStayInsideTheirLiteral(t *testing.T) {
+	t.Parallel()
 	for _, payload := range irBreakers {
 		label := strings.NewReplacer("\n", "N", "`", "BT", `"`, "Q", "*", "S", "/", "SL", " ", "_").Replace(payload)
 		for _, tc := range irQuotingSites(payload) {
@@ -369,6 +370,7 @@ func irQuotingSites(payload string) []irSite {
 // rather than per emitter. The escape payload below therefore has to survive
 // nothing; it must come out inert everywhere.
 func TestSDKHeaderCannotEscapeComment(t *testing.T) {
+	t.Parallel()
 	spec := func() sdkSpec {
 		decl := framework.EntityDeclaration{
 			Name:   "tickets",
@@ -458,6 +460,7 @@ func assertStampStayedInert(t *testing.T, site string, f GeneratedFile) {
 // the tree, and every downstream repo that builds the SDK compiles whatever is
 // there. Rejected at buildSDKSpec so no target can emit it.
 func TestSDKModulePathRejectsDirectives(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{
 		"local/app-sdk\n\nreplace golang.org/x/net => ./evil",
 		"local/app-sdk\nrequire evil.test v1.0.0",
@@ -496,6 +499,7 @@ func TestSDKModulePathRejectsDirectives(t *testing.T) {
 // every sibling name already has rather than a bet on that argument holding.
 // assertAppSpecGoParses in appspec.go is the backstop for the next such gap.
 func TestRelationNameMustBeAnIdentifier(t *testing.T) {
+	t.Parallel()
 	bp := func(name string) appspec.AppSpec {
 		return appspec.AppSpec{
 			App: appspec.AppSpecApp{Name: "app"},
@@ -544,6 +548,7 @@ func TestRelationNameMustBeAnIdentifier(t *testing.T) {
 // refusal belongs at buildSDKSpec so both targets (go + js) are covered
 // before any file is rendered.
 func TestSDKSpecRefusesHostileDeclarations(t *testing.T) {
+	t.Parallel()
 	hostile := map[string]framework.EntityDeclaration{
 		"table closes the path literal": {
 			Name: "events", Table: `x"+PWN()+"y`,
@@ -701,6 +706,7 @@ func TestSDKDerivedNamesMustNotCollide(t *testing.T) {
 // Surfaces: appspec_endpoints.go::renderAppSpecEndpoints (the stub, the
 // registration, the settings section) against settings.Endpoint.Validate.
 func TestAppSpecEndpointStubRefusesNonIdentifiers(t *testing.T) {
+	t.Parallel()
 	base := func() appspec.AppSpec {
 		return appspec.AppSpec{Entities: []framework.EntityDeclaration{{Name: "tickets", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}}}
 	}

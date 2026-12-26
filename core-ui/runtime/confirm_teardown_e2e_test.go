@@ -9,6 +9,7 @@ import (
 
 // Each close path is checked inside the task that closed the confirm.
 func TestConfirmTeardownRunsInTheClosingTask(t *testing.T) {
+	t.Parallel()
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <button id="b">b</button>
 `+confirmTemplate+`

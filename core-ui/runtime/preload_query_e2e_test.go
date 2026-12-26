@@ -16,6 +16,7 @@ import (
 // /detail?page=2 prefetched /detail, the click missed that entry, and
 // fetched again. The prefetch fetches the link's URL and serves its click.
 func TestHoverPrefetchKeepsQuery(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

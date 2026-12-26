@@ -329,6 +329,15 @@ func TestParseParallelLimit(t *testing.T) {
 	}
 }
 
+// TestParallelAfterTestingParallel proves Parallel tolerates a top-level test
+// that already called t.Parallel() and still acquires the concurrency gate
+// without panicking.
+func TestParallelAfterTestingParallel(t *testing.T) {
+	t.Parallel()
+	Parallel(t)
+	Parallel(t)
+}
+
 // TestAcquireGateBoundsConcurrency proves acquireGate caps concurrent
 // goroutines to the gate's capacity and releases on cleanup.
 func TestAcquireGateBoundsConcurrency(t *testing.T) {

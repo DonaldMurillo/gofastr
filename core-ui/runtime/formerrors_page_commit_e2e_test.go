@@ -105,6 +105,7 @@ func commitForm(kind string) string {
 // dropped on /b. Before the fix the epoch moved when the navigation
 // started, so the submit took /b's epoch and its refusal read on /b.
 func TestRefusalSentDuringNavigationIsDroppedAfterCommit(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, envelope := range []bool{false, true} {
 			name := kind + " plain navigator"
@@ -154,6 +155,7 @@ func runSentDuringNavigation(t *testing.T, kind string, envelope bool) {
 // Before the fix the failed navigation moved the epoch and the refusal
 // was dropped: Save did nothing the reader could see.
 func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, inLayout := range []bool{false, true} {
 			name := kind + " in main"
@@ -202,6 +204,7 @@ func runAfterFailedNavigation(t *testing.T, kind string, inLayout bool) {
 // never reported clean (a leave guard would drop its dirt). Before the
 // fix the older success cleared the newer refusal and reported ok.
 func TestPlainFormOlderSuccessKeepsNewerRefusal(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -288,6 +291,7 @@ addEventListener('gofastr:formresult', (e) => (window.__results ||= []).push(e.d
 // still refused, until it saves too. Before the fix the first save
 // emptied the whole region.
 func TestOneFormSuccessKeepsTheOthersRefusal(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

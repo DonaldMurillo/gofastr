@@ -17,6 +17,7 @@ import (
 // redirect answering the event stream is refused like any other call's,
 // never followed with the token on it.
 func TestJSWatchRefusesRedirects(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")

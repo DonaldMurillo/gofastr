@@ -23,6 +23,7 @@ func rpcPathControls(path string) map[string]func() render.HTML {
 }
 
 func TestRPCControlsRefuseUnsafePaths(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"javascript:alert(1)", "//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "relative", "/path\nnext", "/path%0Dnext"} {
 		for name, draw := range rpcPathControls(path) {
 			t.Run(name+path, func(t *testing.T) {
@@ -43,6 +44,7 @@ func TestRPCControlsRefuseUnsafePaths(t *testing.T) {
 }
 
 func TestRPCControlsKeepNativePaths(t *testing.T) {
+	t.Parallel()
 	body := rpcPathControls("/filters?state=open")["clear"]()
 	server := themeTestPageWithHead(t, "", string(body))
 	ctx := moduleTestCtxURL(t, server.URL)

@@ -21,6 +21,7 @@ func rtcVideoSent(t *testing.T, env *rtcEnv, direction string) {
 // comes first. alpha's connection would take it and then refuse the right
 // one, so the video would never be sent.
 func TestRTCAnswerToAnotherOfferIsDropped(t *testing.T) {
+	t.Parallel()
 	const pc = `window.__room.peers.get('bravo').pc`
 	for name, answer := range map[string]string{
 		"an earlier offer of the same connection":             `window.__answers[1]`,
@@ -62,6 +63,7 @@ func TestRTCAnswerToAnotherOfferIsDropped(t *testing.T) {
 // alpha gave up with the connection that made it. The answer to the second
 // has to say so, or alpha drops it and the call stays down.
 func TestRTCOnlyTheNewestOfferIsAnswered(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	for _, tab := range []context.Context{env.a, env.b} {
 		rtcPollTrue(t, tab, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
@@ -94,6 +96,7 @@ func TestRTCOnlyTheNewestOfferIsAnswered(t *testing.T) {
 // A page loaded before a deploy runs an older module, whose answers do not
 // say which offer they are for.
 func TestRTCAnswerFromAnOlderModuleIsTaken(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`(() => {
@@ -190,6 +193,7 @@ const (
 // the second. The first got no answer, so alpha has not negotiated with
 // that connection and opens a new one for the second.
 func TestRTCReplacesForTheNewestOffer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
@@ -213,6 +217,7 @@ func TestRTCReplacesForTheNewestOffer(t *testing.T) {
 // A second offer arrives while alpha makes the answer to the first. alpha
 // is the impolite side, but has no offer of its own out, so it takes it.
 func TestRTCNewerOfferIsNoCollision(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
@@ -238,6 +243,7 @@ func TestRTCNewerOfferIsNoCollision(t *testing.T) {
 // since arrive together. alpha's own offer is over with the answer, even
 // while it is still being applied, so alpha takes the second offer too.
 func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`WebSocket.prototype.send = () => {}`))
@@ -267,6 +273,7 @@ func TestRTCOffersBehindAnAnswerAreNoCollision(t *testing.T) {
 // alpha is the impolite side and waits for the answer to its second offer.
 // The answer to the first is applied, so it ends no collision any more.
 func TestRTCImpoliteSideIgnoresACollidingOffer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.length === 1`, 20*time.Second)
 	rtcAddVideo(t, env.a)
@@ -294,6 +301,7 @@ func TestRTCImpoliteSideIgnoresACollidingOffer(t *testing.T) {
 // for the five seconds to pass. It keeps the offer it waits with and the
 // candidates behind it, and a newer offer takes the place of that one.
 func TestRTCFourthReplacementWaits(t *testing.T) {
+	t.Parallel()
 	for name, meanwhile := range map[string]func(*testing.T, *rtcEnv, int){
 		"nothing else comes": func(*testing.T, *rtcEnv, int) {},
 		"alpha refuses a newer offer too": func(t *testing.T, env *rtcEnv, n int) {
@@ -328,6 +336,7 @@ func TestRTCFourthReplacementWaits(t *testing.T) {
 // The replacement that waits would end the call if alpha's connection has
 // agreed with the far side by the time its turn comes.
 func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
+	t.Parallel()
 	answered := func(call string) func(*testing.T, *rtcEnv, int) {
 		return func(t *testing.T, env *rtcEnv, _ int) {
 			rtcAddVideo(t, env.a)
@@ -372,6 +381,7 @@ func TestRTCWaitingReplacementIsNotMade(t *testing.T) {
 // A far side that leaves and joins again starts with new limits, so a
 // replacement that waits must not hold on to its offer until its turn.
 func TestRTCWaitingReplacementGoesWithThePeer(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&hold=5000", "")
 	rtcFillWindow(t, env)
 	rtcEval(t, env.b, `window.__room.close(), ''`)
@@ -404,6 +414,7 @@ func rtcOffersTooMany(t *testing.T, env *rtcEnv) {
 // offer over and over. The connections alpha opens to leave that loop
 // count towards the limits.
 func TestRTCTooManyOffersWaitTheirTurn(t *testing.T) {
+	t.Parallel()
 	env := rtcSetup(t, "&hold=5000", "")
 	rtcFillWindow(t, env)
 	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__had = window.__replaced; `+rtcOffers(13)))

@@ -20,6 +20,7 @@ func highlightJoined(code, lang string) string {
 }
 
 func TestHighlightGoClassifiesTokens(t *testing.T) {
+	t.Parallel()
 	src := "package main\n\ntype Pong struct {\n\tStatus string `json:\"status\"`\n}\n\n" +
 		"func h(req *http.Request, fs []schema.Field) error {\n" +
 		"\t// a comment with \"quotes\"\n" +
@@ -51,6 +52,7 @@ func TestHighlightGoClassifiesTokens(t *testing.T) {
 }
 
 func TestHighlightJSONAndYAMLKeys(t *testing.T) {
+	t.Parallel()
 	j := highlightJoined(`{"name": "gofastr", "ok": true, "n": 3}`, "json")
 	for _, want := range []string{
 		spanOf("tk-fn", "&quot;name&quot;"),
@@ -85,6 +87,7 @@ func TestHighlightJSONAndYAMLKeys(t *testing.T) {
 }
 
 func TestHighlightShellSQLAndJS(t *testing.T) {
+	t.Parallel()
 	sh := highlightJoined("$ go install ./cmd/gofastr # build\nmake test | tee out.log\n", "bash")
 	for _, want := range []string{
 		spanOf("tk-fn", "go"),
@@ -130,6 +133,7 @@ func TestHighlightShellSQLAndJS(t *testing.T) {
 }
 
 func TestHighlightPlainAndEscaping(t *testing.T) {
+	t.Parallel()
 	got := HighlightLines("<b>&\n", "text")
 	if len(got) != 1 || string(got[0]) != "&lt;b&gt;&amp;" {
 		t.Fatalf("plain text should be escaped and untokenized, got %q", got)

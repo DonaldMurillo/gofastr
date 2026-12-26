@@ -13,6 +13,7 @@ import (
 )
 
 func TestPaneCloseDismissesOwnedModals(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"back", "direct", "return", "refresh", "pending", "pending-refresh", "pending-nested-refresh", "pending-links-refresh"} {
 		t.Run(action, func(t *testing.T) { paneCloseDismissesOwnedModals(t, action) })
 	}

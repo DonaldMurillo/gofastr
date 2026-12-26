@@ -9,6 +9,7 @@ import (
 )
 
 func TestStandaloneDocumentIncludesOnlyRenderedComponentCSS(t *testing.T) {
+	t.Parallel()
 	doc := render.Join(render.Raw("<!doctype html><html><head></head><body>"), Button(ButtonConfig{Label: "Save"}), render.Raw("</body></html>"))
 	out := string(WithComponentCSS(doc, style.DefaultTheme()))
 	if !strings.Contains(out, "@layer gofastr-kit") || !strings.Contains(out, ".fui-button") || strings.Contains(out, ".fui-carousel") {

@@ -16,6 +16,7 @@ func iconMenu(cfg ui.MenuConfig) string {
 
 // Icon draws the glyph and then the label inside the summary trigger.
 func TestMenuIconDressesTheTrigger(t *testing.T) {
+	t.Parallel()
 	out := iconMenu(ui.MenuConfig{ID: "c", Icon: "columns"})
 	open := strings.Index(out, `<summary aria-controls="c-panel" aria-haspopup="menu" class="fui-menu__trigger"`)
 	end := strings.Index(out, "</summary>")
@@ -31,6 +32,7 @@ func TestMenuIconDressesTheTrigger(t *testing.T) {
 }
 
 func TestMenuIconRefusals(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]ui.MenuConfig{
 		"unknown icon":    {Icon: "no-such-icon"},
 		"trigger html":    {Icon: "columns", TriggerHTML: render.Text("x")},

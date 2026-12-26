@@ -13,6 +13,7 @@ import (
 // (crud.TestValidationErrorNamesItsFields), and callers of App.Start may
 // errors.As it.
 func TestSeedCreateErrorCarriesFieldDetail(t *testing.T) {
+	t.Parallel()
 	main := RenderAppSpecMain(seedDetailAppSpec())
 	for _, want := range []string{
 		"return seedCreateError(s.Entity, i+1, err)",
@@ -28,6 +29,7 @@ func TestSeedCreateErrorCarriesFieldDetail(t *testing.T) {
 // The message lands in application logs, and seed rows carry admin emails
 // and passwords: the row's VALUES must never appear; only its position.
 func TestSeedErrorOmitsRowValues(t *testing.T) {
+	t.Parallel()
 	main := RenderAppSpecMain(seedDetailAppSpec())
 	if strings.Contains(main, "seedRowLabel") {
 		t.Errorf("emitted main.go labels failing rows by value (seedRowLabel):\n%s", main)

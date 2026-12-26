@@ -20,6 +20,7 @@ import (
 // width, and stat cards wrapped in polled regions share their row's
 // height.
 func TestCardGroupsKeepTheirColumns(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

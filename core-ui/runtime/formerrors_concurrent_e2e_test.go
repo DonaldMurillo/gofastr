@@ -18,6 +18,7 @@ import (
 // held in the host transport and released the moment A's control is
 // marked invalid, so it lands inside the beat on every run.
 func TestOtherFormSuccessKeepsTheRefusalAnnouncement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, formB string }{
 		{"rpc", `<form id="b" data-cui-rpc="/rpc/ok" data-cui-rpc-method="POST">`},
 		{"plain form", `<form id="b" action="/rpc/ok" method="POST" data-cui-spa>`},

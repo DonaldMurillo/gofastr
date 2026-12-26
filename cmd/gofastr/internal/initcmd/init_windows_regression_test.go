@@ -55,6 +55,7 @@ func TestInitGoDirectives(t *testing.T) {
 }
 
 func TestProjectNameWindowsDevices(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"} {
 		if err := validateProjectName(name); err == nil || !strings.Contains(err.Error(), "reserved") {
 			t.Errorf("validateProjectName(%q) must explain Windows device name refusal, got %v", name, err)
@@ -161,6 +162,7 @@ func TestInitRaisesGoBelowFloor(t *testing.T) {
 }
 
 func TestScaffoldGoRequirementsToolchainMeetsHigherMinimum(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Parsing an existing future minimum must not download that toolchain.
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module local/future\n\ngo 1.99.0\n"), 0o644); err != nil {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestNotificationBellRequiresHref(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("NotificationBell without Href should panic — a popover-only bell is a dead link without script")
@@ -15,6 +16,7 @@ func TestNotificationBellRequiresHref(t *testing.T) {
 }
 
 func TestNotificationBellRefusesHashHref(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("NotificationBell with Href '#' should panic — '#' is not a destination")
@@ -24,6 +26,7 @@ func TestNotificationBellRefusesHashHref(t *testing.T) {
 }
 
 func TestNotificationBellRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("NotificationBell without Name should panic")
@@ -33,6 +36,7 @@ func TestNotificationBellRequiresName(t *testing.T) {
 }
 
 func TestNotificationBellRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("NotificationBell without Label should panic")
@@ -45,6 +49,7 @@ func TestNotificationBellRequiresLabel(t *testing.T) {
 // notification rows. Items are data-driven (live feeds), so a
 // javascript:/data: Href must degrade to "#", never a live link.
 func TestBellRowHrefDropsUnsafeScheme(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"javascript:alert(1)", "data:text/html,<x>"} {
 		h := string(renderBellRow(NotificationItem{Title: "T", Href: payload}))
 		low := strings.ToLower(h)
@@ -63,6 +68,7 @@ func TestBellRowHrefDropsUnsafeScheme(t *testing.T) {
 }
 
 func TestNotificationBellEmitsButtonWithAnchorTrigger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "bell", Label: "Notifications",
 		Href: "/notifications",
@@ -86,6 +92,7 @@ func TestNotificationBellEmitsButtonWithAnchorTrigger(t *testing.T) {
 }
 
 func TestNotificationBellBadgeHiddenAtZero(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "bell", Label: "x", UnreadCount: 0,
 		Href: "/notifications",
@@ -97,6 +104,7 @@ func TestNotificationBellBadgeHiddenAtZero(t *testing.T) {
 }
 
 func TestNotificationBellBadgeRendersCount(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "bell", Label: "x", UnreadCount: 7,
 		Href: "/notifications",
@@ -111,6 +119,7 @@ func TestNotificationBellBadgeRendersCount(t *testing.T) {
 }
 
 func TestNotificationBellBadgeOverflow(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "bell", Label: "x", UnreadCount: 250,
 		Href: "/notifications",
@@ -122,6 +131,7 @@ func TestNotificationBellBadgeOverflow(t *testing.T) {
 }
 
 func TestNotificationBellSignalBindings(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "bell", Label: "x",
 		SignalUnread: "unread-count",
@@ -135,6 +145,7 @@ func TestNotificationBellSignalBindings(t *testing.T) {
 }
 
 func TestNotificationBellReturnsPopoverBuilder(t *testing.T) {
+	t.Parallel()
 	_, pop := NotificationBell(NotificationBellConfig{
 		Name: "bell", Label: "x",
 		Href: "/notifications",
@@ -149,6 +160,7 @@ func TestNotificationBellReturnsPopoverBuilder(t *testing.T) {
 }
 
 func TestNotificationBellExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "nb", Label: "Notifications", UnreadCount: 3, Href: "/notifications",
 		ExtraAttrs: map[string]string{
@@ -174,6 +186,7 @@ func TestNotificationBellExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestNotificationBellZeroUnreadDropsDescribedbyVariant(t *testing.T) {
+	t.Parallel()
 	// With no unread count the component never re-asserts
 	// aria-describedby after the merge, so this state proves the
 	// sanitizer's case-insensitive drop alone keeps the attr out.

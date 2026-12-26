@@ -18,6 +18,7 @@ var reKnobDecl = regexp.MustCompile(`(?:^|[;{\s])(--ui-[a-z0-9-]+)\s*:`)
 // rating sizes shipped that way. A component resolves a knob into a
 // private --_x on its root instead, and a variant sets the private name.
 func TestComponentsDoNotShadowKnobs(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	entries := registry.All()
 	if len(entries) == 0 {

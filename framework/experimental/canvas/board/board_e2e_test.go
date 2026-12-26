@@ -322,6 +322,7 @@ const (
 
 // A wire goes from port to port, in the color Go gave it.
 func TestWiresMeetTheirPorts(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	got := ask(t, tab, `pixel(document.querySelector('#middle'))`)
 	if got != "255,0,0,255" {
@@ -342,6 +343,7 @@ func TestWiresMeetTheirPorts(t *testing.T) {
 // A node that grows takes its wires along, and a page read from right to left
 // keeps its nodes where Go put them.
 func TestWiresFollowTheLayout(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	red := func(when string) {
 		t.Helper()
@@ -369,6 +371,7 @@ func TestWiresFollowTheLayout(t *testing.T) {
 // A node that an update puts elsewhere moves there, at once for a reader who
 // asked for less motion.
 func TestAnUpdateMovesANode(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	move := func() string {
 		t.Helper()
@@ -388,6 +391,7 @@ func TestAnUpdateMovesANode(t *testing.T) {
 
 // A board in a hidden part of the page shows its nodes when that opens.
 func TestAHiddenBoardIsFittedWhenItShows(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	before := middleOf(t, tab, `el('a')`)
 	chromedptest.MustDo(t, tab, do(`document.querySelector('#region').hidden = true; swap((html) => html.replaceAll('id="board', 'id="late'))`),
@@ -413,6 +417,7 @@ func TestAHiddenBoardIsFittedWhenItShows(t *testing.T) {
 }
 
 func TestMovingANode(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(20, 20)), drag(from.by(43, 58)))
@@ -448,6 +453,7 @@ func TestMovingANode(t *testing.T) {
 // The server has the last word: a place it changed is the one that shows, and
 // one it answers without a board stays.
 func TestTheServerPutsTheNode(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus(); for (let i = 0; i < 6; i++) type('keydown', 'ArrowRight', { shiftKey: true })`))
 	if got := ask(t, tab, `(({ left, right }, v) => left >= v.left && right <= v.right)(el('b').getBoundingClientRect(), view().getBoundingClientRect())`); got != "true" {
@@ -465,6 +471,7 @@ func TestTheServerPutsTheNode(t *testing.T) {
 }
 
 func TestARefusedMoveGoesBack(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	from := middleOf(t, tab, `el('stuck', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(50, 50)), drop(from.by(50, 50)), poll(`at('stuck') === '400 240'`),
@@ -485,6 +492,7 @@ func TestARefusedMoveGoesBack(t *testing.T) {
 
 // Escape, and a board that comes without the node, end a drag. Nothing is sent.
 func TestADragThatEndsInNothing(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, do(`hold()`), press(from), drag(from.by(50, 50)), chromedp.KeyEvent(kb.Escape))
@@ -510,6 +518,7 @@ func TestADragThatEndsInNothing(t *testing.T) {
 // A press that shakes moves nothing, and neither does a drag whose end the page
 // did not see.
 func TestAShakyPressMovesNothing(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, do(`hold(); swap((html) => html.replace('data-fui-board-at="400 40"', 'data-fui-board-at="404 40"'))`),
@@ -529,6 +538,7 @@ func TestAShakyPressMovesNothing(t *testing.T) {
 
 // A drag goes on over an iframe, which gets the events of its own place.
 func TestADragCrossesAFrame(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, do(`const f = document.createElement('iframe'); f.style.cssText = 'position: fixed; inset: 0 0 0 740px; height: 800px'; document.body.append(f)`),
@@ -545,6 +555,7 @@ func TestADragCrossesAFrame(t *testing.T) {
 // A board without actions pans and does not load what it cannot use, and one
 // without nodes waits for them.
 func TestABoardThatIsOnlyShown(t *testing.T) {
+	t.Parallel()
 	_, base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1}),
@@ -576,6 +587,7 @@ func TestABoardThatIsOnlyShown(t *testing.T) {
 
 // An update leaves alone what the reader is in the middle of.
 func TestAnUpdateDuringADrag(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	from := middleOf(t, tab, `el('b', '`+grip+`')`)
 	chromedptest.MustDo(t, tab, press(from), drag(from.by(50, 50)), do(`swap()`))
@@ -590,6 +602,7 @@ func TestAnUpdateDuringADrag(t *testing.T) {
 
 // Moves go one after another, and only the last place of a node that waits.
 func TestMovesGoInOrder(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold()`), do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 1`),
 		do(`el('b', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.ArrowRight))
@@ -620,6 +633,7 @@ func TestMovesGoInOrder(t *testing.T) {
 // Where another page has a board of the same name, no answer to this one
 // changes it.
 func TestALateAnswerLeavesTheNextPageAlone(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold()`), do(`el('a', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown),
 		do(`el('b', '`+grip+`').focus()`), chromedp.KeyEvent(kb.ArrowDown), poll(`gates.length === 1`),
@@ -638,6 +652,7 @@ func TestALateAnswerLeavesTheNextPageAlone(t *testing.T) {
 }
 
 func TestMovingByKeyboard(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus()`),
 		do(`type('keydown', 'ArrowRight'); type('keydown', 'ArrowRight'); type('keydown', 'ArrowDown', { shiftKey: true });`))
@@ -681,6 +696,7 @@ func TestMovingByKeyboard(t *testing.T) {
 }
 
 func TestConnecting(t *testing.T) {
+	t.Parallel()
 	const out, in = `[data-fui-board-out]`, `[data-fui-board-in]`
 	h, tab := openBoard(t)
 	from, to := middleOf(t, tab, `el('b', '`+out+` > span')`), middleOf(t, tab, `el('stuck', '`+in+` > span')`)
@@ -735,6 +751,7 @@ func TestConnecting(t *testing.T) {
 }
 
 func TestPanAndZoom(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	node := `el('b', '` + grip + `')`
 	near := func(what string, a, b point) {
@@ -810,6 +827,7 @@ func TestPanAndZoom(t *testing.T) {
 // A finger on a node or beside it scrolls the board, and one on a title or a
 // port moves them.
 func TestTouch(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	if got := ask(t, tab, `(el('b', 'p:not(.board-title)').dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', isPrimary: true, bubbles: true })), window.__gofastr._board.drag)`); got != "null" {
 		t.Error("a finger beside the title takes hold of the node")
@@ -820,6 +838,7 @@ func TestTouch(t *testing.T) {
 }
 
 func TestAxe(t *testing.T) {
+	t.Parallel()
 	_, base := startHost(t)
 	tab, cancel := chromedp.NewContext(axetest.NewBrowser(t))
 	defer cancel()
@@ -834,6 +853,7 @@ func TestAxe(t *testing.T) {
 }
 
 func TestWithoutJavaScript(t *testing.T) {
+	t.Parallel()
 	_, base := startHost(t)
 	tab, cancel := nojstest.NewTab(t, axetest.NewBrowser(t))
 	defer cancel()
@@ -850,6 +870,7 @@ func TestWithoutJavaScript(t *testing.T) {
 // Two records on one path are two boards: a change goes to the one it was made
 // on, and shows only there.
 func TestARecordKeepsItsChanges(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	open := func(id string) chromedp.Action[chromedp.Void] {
 		return poll(`view()?.ariaLabel === 'Record ` + id + `' && !!el('a').style.left`)
@@ -885,6 +906,7 @@ func TestARecordKeepsItsChanges(t *testing.T) {
 
 // What cannot be sent goes back, and does not keep the next change waiting.
 func TestTheQueueGoesOn(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	down := func(id string) []chromedp.Action[chromedp.Void] {
 		return []chromedp.Action[chromedp.Void]{do(`el('` + id + `', '` + grip + `').focus()`), chromedp.KeyEvent(kb.ArrowDown)}
@@ -913,6 +935,7 @@ func TestTheQueueGoesOn(t *testing.T) {
 // An answer is a whole board, so the board and the page's other controls that
 // ask for it take turns. A page without a board that changes has no such answer.
 func TestTheOtherControlsWait(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	const other = `document.querySelector('#other')`
 	down := []chromedp.Action[chromedp.Void]{do(`el('b', '` + grip + `').focus()`), chromedp.KeyEvent(kb.ArrowDown)}
@@ -962,6 +985,7 @@ func TestTheOtherControlsWait(t *testing.T) {
 // A drag of a board that left the page, or of a node that left the board, ends
 // and sends nothing, also when it goes before the first move.
 func TestADragOfWhatIsGone(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold()`))
 	from, port := middleOf(t, tab, `el('b', '`+grip+`')`), middleOf(t, tab, `el('b', '[data-fui-board-out]')`)
@@ -996,6 +1020,7 @@ func TestADragOfWhatIsGone(t *testing.T) {
 // What the reader typed in a node stays when the board is replaced, with the
 // focus and the caret, unless the server sends something else.
 func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	fields := func(value string) string {
 		return `swap((html) => html.replace('Some text', 'Some text<input name="x" type="hidden" value="1"><input name="note" value="` + value + `"><input name="note" value="2"><input type="checkbox" name="on"><select name="pick"><option>1<option>2</select><textarea name="long"></textarea><input type="file" name="file">'))`
@@ -1023,6 +1048,7 @@ func TestAnUpdateKeepsWhatIsTyped(t *testing.T) {
 
 // Focus that the reader took away stays away.
 func TestAnUpdateLeavesTheFocusAlone(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus()`), do(`swap()`))
 	if got := ask(t, tab, `document.activeElement === el('b', '`+grip+`')`); got != "true" {
@@ -1038,6 +1064,7 @@ func TestAnUpdateLeavesTheFocusAlone(t *testing.T) {
 // button an app puts in a node. Show everything goes as far as it has to, also
 // when the view then changes.
 func TestShowEverything(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	far := func(x string) string {
 		return `swap((html) => html.replaceAll('id="board', 'id="late').replace('data-fui-board-at="400 240"', 'data-fui-board-at="` + x + ` 240"'))`
@@ -1064,6 +1091,7 @@ func TestShowEverything(t *testing.T) {
 
 // A node that comes with an update shows, unless the reader chose the place.
 func TestANewNodeShows(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	const none, more = `swap((html) => html.replace('data-fui-board-node="stuck" ', 'hidden '))`, `swap((html) => html.replace('data-fui-board-at="400 240"', 'data-fui-board-at="800 240"'))`
 	chromedptest.MustDo(t, tab, do(none), do(more))
@@ -1080,6 +1108,7 @@ func TestANewNodeShows(t *testing.T) {
 
 // The reader can look for the end of a wire, and hears what became of it.
 func TestAWireWaitsForItsEnd(t *testing.T) {
+	t.Parallel()
 	const out, in = `[data-fui-board-out]`, `[data-fui-board-in]`
 	h, tab := openBoard(t)
 	joining := func(when, want string) {
@@ -1119,6 +1148,7 @@ func TestAWireWaitsForItsEnd(t *testing.T) {
 
 // What is not the board's stays the page's.
 func TestWhatTheBoardLeavesAlone(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`el('b', '`+grip+`').focus()`))
 	for _, more := range []string{"{ altKey: true }", "{ metaKey: true }", "{ isComposing: true }", "{ keyCode: 229 }"} {
@@ -1166,6 +1196,7 @@ func TestWhatTheBoardLeavesAlone(t *testing.T) {
 
 // A finger gets larger ports.
 func TestPortsForAFinger(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	const size = `[matchMedia('(pointer: coarse)').matches, ...['[data-fui-board-in]', '[data-fui-board-out]'].map((side) => { const p = el('b', side).getBoundingClientRect(), n = el('b').getBoundingClientRect(); return [p.width, p.height, Math.abs(mid(el('b', side + ' > span')).x - (side.includes('in]') ? n.left : n.right)) <= 1].join(' '); })]`
 	if got := ask(t, tab, size); got != "false,32 32 true,32 32 true" {
@@ -1181,6 +1212,7 @@ func TestPortsForAFinger(t *testing.T) {
 // Nothing on the page holds on to a board that an update replaced, so a long
 // session of edits does not fill the memory.
 func TestAnOldBoardIsLetGo(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	port := middleOf(t, tab, `el('b', '[data-fui-board-out]')`)
 	chromedptest.MustDo(t, tab, do(`window.old = ['#board', '[data-fui-board-node]', 'canvas'].map((s) => new WeakRef(document.querySelector(s)))`),
@@ -1204,6 +1236,7 @@ func TestAnOldBoardIsLetGo(t *testing.T) {
 
 // A board in the layout is the same one on the next page.
 func TestABoardInTheLayout(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`swap((html) => html.replaceAll('id="board', 'id="late'))`), poll(`!!el('a').style.left`),
 		do(`window.kept = document.querySelector('#region'); kept.removeAttribute('data-cui-signal'); document.body.append(kept); document.querySelector('#late-zoom-in').click()`))
@@ -1218,6 +1251,7 @@ func TestABoardInTheLayout(t *testing.T) {
 
 // The browser keeps the view of the last 20 boards.
 func TestTheBoardsThatAreKept(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	visit := func(ids ...int) {
 		for _, id := range ids {

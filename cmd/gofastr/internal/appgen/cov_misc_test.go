@@ -10,6 +10,7 @@ import (
 )
 
 func TestRenderAppSpecBlockTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		block appspec.AppSpecBlock
 		want  string
@@ -34,6 +35,7 @@ func TestRenderAppSpecBlockTypes(t *testing.T) {
 }
 
 func TestAppSpecActionNameAndEvent(t *testing.T) {
+	t.Parallel()
 	if appSpecActionName(appspec.AppSpecAction{Name: "Save"}) != "Save" {
 		t.Fatal("explicit name")
 	}

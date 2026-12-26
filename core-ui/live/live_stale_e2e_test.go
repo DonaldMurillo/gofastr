@@ -14,6 +14,7 @@ const countStaleEvents = `document.addEventListener('gofastr:live-status', () =>
 // publishes them on liveStatus; fresh clears both. Each change fires
 // gofastr:live-status once.
 func TestLiveStaleFrameMarksTheRegion(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	addr := regionAddr("list")
@@ -33,6 +34,7 @@ func TestLiveStaleFrameMarksTheRegion(t *testing.T) {
 // the next sync that gets an answer clears them, and the region shows
 // the change it was waiting for.
 func TestLiveFailedSyncMarksTheRegionUntilOneAnswers(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -55,6 +57,7 @@ func TestLiveFailedSyncMarksTheRegionUntilOneAnswers(t *testing.T) {
 // A sync the server refuses for good (a 4xx other than 429, or a
 // redirect) is not retried, but what it carried is still stale.
 func TestLiveTerminalSyncFailureMarksTheRegion(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -68,6 +71,7 @@ func TestLiveTerminalSyncFailureMarksTheRegion(t *testing.T) {
 // is no longer stale, and once no failed work is left syncFailing goes
 // false.
 func TestLiveClearSettlesAFailedSync(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -85,6 +89,7 @@ func TestLiveClearSettlesAFailedSync(t *testing.T) {
 }
 
 func TestLiveClearSettlesAFailedValue(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("list", "count-x") + f.feed("doc/1", "title", "s.title")
 	})
@@ -106,6 +111,7 @@ func TestLiveClearSettlesAFailedValue(t *testing.T) {
 // A region that comes in while the address it follows is stale, as a
 // delayed region swap brings it, carries data-cui-live-stale at once.
 func TestLiveRegionAddedWhileStaleIsMarked(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -146,6 +152,7 @@ func (f *fakeLive) holdSyncPair() (int, chan struct{}, chan struct{}) {
 // records whose sync failed stay stale until the new stream's read
 // answers.
 func TestLiveDiscardedSyncKeepsTheFailure(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -178,6 +185,7 @@ func TestLiveDiscardedSyncKeepsTheFailure(t *testing.T) {
 }
 
 func TestLiveReplacedStreamCannotFailAChannelFreeRegion(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("other", "count-y") + `<section id="list" data-cui-live="count-x"></section>`
 	})
@@ -207,6 +215,7 @@ func TestLiveReplacedStreamCannotFailAChannelFreeRegion(t *testing.T) {
 }
 
 func TestLiveRecordFailureSurvivesClearDuringRetry(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return fieldPage(f) + f.region("card", "card-43")
 	})
@@ -235,6 +244,7 @@ func TestLiveRecordFailureSurvivesClearDuringRetry(t *testing.T) {
 }
 
 func TestLiveRemovingLastFailedFieldSettlesWithoutAnotherSync(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	a := openFields(t, f)
 	settled(t, f)
@@ -254,6 +264,7 @@ func TestLiveRemovingLastFailedFieldSettlesWithoutAnotherSync(t *testing.T) {
 // A sync split by kind settles only the kind it carried: regions that
 // answer leave syncFailing set while failed records still wait.
 func TestLiveSplitSyncKeepsAnotherKindFailing(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	never := make(chan struct{})
@@ -286,6 +297,7 @@ func TestLiveSplitSyncKeepsAnotherKindFailing(t *testing.T) {
 // A sync refused after a clear emptied its region does not mark that
 // region again: the clear settled it.
 func TestLiveFailureAfterAClearMarksNothing(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	gate, arrived := make(chan struct{}), make(chan struct{}, 4)
@@ -316,6 +328,7 @@ func TestLiveFailureAfterAClearMarksNothing(t *testing.T) {
 // A record whose sync was refused for good stays failing until a sync
 // reads it: a later sync of another record leaves syncFailing set.
 func TestLiveRefusedRecordStaysFailing(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -342,6 +355,7 @@ func TestLiveRefusedRecordStaysFailing(t *testing.T) {
 // A failed record that leaves the page stops counting: once the regions
 // sync again without it, syncFailing goes false though no sync read it.
 func TestLiveDepartedFailureStopsCounting(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()

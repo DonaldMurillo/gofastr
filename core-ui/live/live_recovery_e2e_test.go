@@ -21,6 +21,7 @@ func hashFake(t *testing.T, body func(f *fakeLive) string) *fakeLive {
 }
 
 func TestLiveHashVersionsMoveFields(t *testing.T) {
+	t.Parallel()
 	f := hashFake(t, listPage)
 	a := open(t, f)
 	f.set("42", "priority", "urgent", true)
@@ -36,6 +37,7 @@ func TestLiveHashVersionsMoveFields(t *testing.T) {
 // cannot be told apart from a newer one; the reread every write starts
 // puts the field back on the server's value.
 func TestLiveHashVersionLateSyncIsCorrected(t *testing.T) {
+	t.Parallel()
 	f := hashFake(t, listPage)
 	a := open(t, f)
 	gate := make(chan struct{})
@@ -64,6 +66,7 @@ func TestLiveHashVersionLateSyncIsCorrected(t *testing.T) {
 // A field element the page renders with a different unordered version
 // is painted over with the confirmed value, and a sync asks the server.
 func TestLiveOlderHashElementIsPaintedOver(t *testing.T) {
+	t.Parallel()
 	f := hashFake(t, listPage)
 	a := open(t, f)
 	f.set("42", "priority", "urgent", true)
@@ -83,6 +86,7 @@ func toasted(text string) string {
 // A failed write shows as an error toast, which is announced; a page
 // with no toast runtime reads it out in a hidden polite status region.
 func TestLiveFailedWriteIsShownAndAnnounced(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
 		if i == 0 || i == 2 {
@@ -113,6 +117,7 @@ func TestLiveFailedWriteIsShownAndAnnounced(t *testing.T) {
 }
 
 func TestLiveTooManyRegionsSyncInSmallerBatches(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		b := ""
 		for i := range 6 {
@@ -134,6 +139,7 @@ func TestLiveTooManyRegionsSyncInSmallerBatches(t *testing.T) {
 // arrives after its region left, the stream reconnected and another
 // region took its place never fills the newcomer.
 func TestLiveLateAnswerLandsOnlyOnItsOwnRegions(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	gate := make(chan struct{})
@@ -174,6 +180,7 @@ func TestLiveLateAnswerLandsOnlyOnItsOwnRegions(t *testing.T) {
 }
 
 func TestLiveDeferredRegionSettlesOnTheRevertedContent(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("summary", "sum") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Click(chromedp.ID(`note`)))
@@ -214,6 +221,7 @@ func openFields(t *testing.T, f *fakeLive) context.Context {
 }
 
 func TestLiveWriteWithoutAnAnswerRereads(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	f.mutHook = func(int, mutReq) (chan struct{}, int) { return nil, statusAbort }
 	a := openFields(t, f)
@@ -230,6 +238,7 @@ func TestLiveWriteWithoutAnAnswerRereads(t *testing.T) {
 // write still waits for its answer: the field ends as it would had the
 // reread brought that version, its error kept the same way.
 func TestLiveWriteWithoutAnAnswerSeenBySyncFirst(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	gate := make(chan struct{})
 	f.mutHook = func(int, mutReq) (chan struct{}, int) { return nil, statusAbort }
@@ -250,6 +259,7 @@ func TestLiveWriteWithoutAnAnswerSeenBySyncFirst(t *testing.T) {
 // write was in flight. Nothing that arrives names the write's commit, so
 // no version past the base clears it.
 func TestLiveLostWriteKeepsItsErrorOnAnotherSessionsChange(t *testing.T) {
+	t.Parallel()
 	for name, during := range map[string]bool{"after the failure": false, "while in flight": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t, fieldPage)
@@ -278,6 +288,7 @@ func TestLiveLostWriteKeepsItsErrorOnAnotherSessionsChange(t *testing.T) {
 }
 
 func TestLiveAckWithoutTheRecordRereads(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	f.bare = true
 	a := openFields(t, f)
@@ -287,6 +298,7 @@ func TestLiveAckWithoutTheRecordRereads(t *testing.T) {
 
 // A write that leaves the version where it was still shows its value.
 func TestLiveAckAtTheSameVersionApplies(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	f.keep = true
 	a := openFields(t, f)
@@ -303,6 +315,7 @@ func TestLiveAckAtTheSameVersionApplies(t *testing.T) {
 // not another session's change: the waiting write goes on the new
 // version and succeeds.
 func TestLiveOwnWriteSeenBySyncFirstIsNotRemote(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gate := make(chan struct{})
 	f.ackHook = func(i int) chan struct{} {
@@ -324,6 +337,7 @@ func TestLiveOwnWriteSeenBySyncFirstIsNotRemote(t *testing.T) {
 }
 
 func TestLiveAckKeepsAnotherSessionsChangeApart(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	gate := make(chan struct{})
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -361,6 +375,7 @@ func js(s string) string {
 // sortable list, an empty one included; a pointer drag that loses its
 // capture, or a key that drops a grabbed row, lets it in.
 func TestLiveSortableDropsLetAWaitingRegionIn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`document.getElementById('list').insertAdjacentHTML('beforeend', '<ol data-hui-sortable></ol>');
@@ -391,6 +406,7 @@ document.querySelector('main').insertAdjacentHTML('beforeend', '<ol data-hui-sor
 // A page that replaced a full set of regions syncs its new one: the
 // regions that left take no slot.
 func TestLiveNewRegionAfterAFullSetLeavesSyncs(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		b := `<div id="old">`
 		for i := range 256 {
@@ -413,6 +429,7 @@ func TestLiveNewRegionAfterAFullSetLeavesSyncs(t *testing.T) {
 // A lone region the server refuses stays as rendered and syncs again
 // when its address moves.
 func TestLiveRefusedLoneRegionStaysAndSyncsAgain(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("a", "count-a") })
 	a := open(t, f)
 	f.mu.Lock()
@@ -446,6 +463,7 @@ func syncWhere(f *fakeLive, from int, ok func(syncReq) bool) int {
 }
 
 func TestLiveRecordsPerSyncAreBoundedAcrossEntities(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(*fakeLive) string {
 		b := ""
 		for e := range 5 {
@@ -466,6 +484,7 @@ func TestLiveRecordsPerSyncAreBoundedAcrossEntities(t *testing.T) {
 }
 
 func TestLiveTriggerStatesFollowTheirOwnWrites(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	gates := map[int]chan struct{}{0: make(chan struct{}), 1: make(chan struct{})}
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) { return gates[i], 0 }
@@ -483,6 +502,7 @@ func TestLiveTriggerStatesFollowTheirOwnWrites(t *testing.T) {
 }
 
 func TestLiveSuccessClearsASiblingTriggersError(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
 		if i == 0 {
@@ -505,6 +525,7 @@ func TestLiveSuccessClearsASiblingTriggersError(t *testing.T) {
 // write's prediction, keeps the version the page showed: it conflicts
 // rather than overwrite a change nobody saw.
 func TestLiveWriteClickedDuringAFlightKeepsTheShownBase(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	gate := make(chan struct{})
 	f.mutHook = func(i int, _ mutReq) (chan struct{}, int) {
@@ -531,6 +552,7 @@ func TestLiveWriteClickedDuringAFlightKeepsTheShownBase(t *testing.T) {
 // before the write was in flight, rereads: that sync's answer lands
 // after the ack and, unordered, looks newer.
 func TestLiveUnorderedAckRereadsAfterASyncBesideIt(t *testing.T) {
+	t.Parallel()
 	f := hashFake(t, fieldPage)
 	a := openFields(t, f)
 	gate := make(chan struct{})
@@ -557,6 +579,7 @@ func TestLiveUnorderedAckRereadsAfterASyncBesideIt(t *testing.T) {
 // An ack with the record as it reads now but no version of its own
 // shows that record at once; the reread it starts only confirms it.
 func TestLiveAckWithCurAndNoOwnVersionShowsCur(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, fieldPage)
 	f.noOwn = true
 	a := openFields(t, f)
@@ -581,6 +604,7 @@ func TestLiveAckWithCurAndNoOwnVersionShowsCur(t *testing.T) {
 // row's key, and to a write trigger, found by what it writes; neither
 // has an id.
 func TestLiveRegionSwapKeepsFocusOnGripsAndTriggers(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("s", "sort") })
 	a := open(t, f)
 	grip := `document.querySelector('#s [data-hui-sort-key="43"] [data-hui-sortable-grip]')`

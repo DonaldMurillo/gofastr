@@ -16,6 +16,7 @@ import (
 // An outer strip's active index styles only its own tabs and panels:
 // a Tabs nested in its second panel keeps showing its own first panel.
 func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

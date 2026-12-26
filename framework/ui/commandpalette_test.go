@@ -9,6 +9,7 @@ import (
 )
 
 func TestCommandPaletteTrigger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{RPCPath: "/commands/search", FallbackHref: "/search"})
 	out := string(trigger)
 	wants := []string{
@@ -25,6 +26,7 @@ func TestCommandPaletteTrigger(t *testing.T) {
 }
 
 func TestCommandPaletteCustomShortcut(t *testing.T) {
+	t.Parallel()
 	trigger, _ := CommandPalette(CommandPaletteConfig{
 		RPCPath:      "/cmds",
 		Shortcut:     "Ctrl+/",
@@ -36,6 +38,7 @@ func TestCommandPaletteCustomShortcut(t *testing.T) {
 }
 
 func TestCommandPaletteSlotRendersCombobox(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{
 		Name:         "cp",
 		RPCPath:      "/commands/search",
@@ -82,6 +85,7 @@ func TestCommandPaletteSlotRendersCombobox(t *testing.T) {
 }
 
 func TestCommandPalettePanicsWithoutRPC(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r, _ := recover().(string); !strings.Contains(r, "requires RPCPath or Commands") {
 			t.Errorf("panic %q, want the missing RPCPath or Commands named", r)
@@ -91,6 +95,7 @@ func TestCommandPalettePanicsWithoutRPC(t *testing.T) {
 }
 
 func TestCommandPaletteExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{
 		RPCPath:      "/search",
 		ExtraAttrs:   map[string]string{"data-test": "hook"},
@@ -108,6 +113,7 @@ func TestCommandPaletteExtraAttrsOnRoot(t *testing.T) {
 // token on its slot root — the generic escape hatch, so the
 // always-shipped panel CSS names no framework/ui component.
 func TestCommandPaletteSlotRootIsBare(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/search", FallbackHref: "/search"})
 	h := string(b.Definition().Slots[0].Component.Render())
 	root := h[:strings.Index(h, ">")+1]
@@ -125,6 +131,7 @@ func TestCommandPaletteSlotRootIsBare(t *testing.T) {
 // section-menu drawer uses), named for assistive tech, decorative
 // icon — and not swallowed by an aria-hidden footer.
 func TestCommandPaletteCloseControl(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{Name: "cp", RPCPath: "/commands/search", FallbackHref: "/search"})
 	h := string(b.Definition().Slots[0].Component.Render())
 
@@ -178,6 +185,7 @@ func TestCommandPaletteCloseControl(t *testing.T) {
 }
 
 func TestCommandPaletteFallbackHrefRefusals(t *testing.T) {
+	t.Parallel()
 	for name, href := range map[string]string{
 		"#": "#",
 		// `/\evil.example` starts with / and so reads same-origin to a
@@ -200,6 +208,7 @@ func TestCommandPaletteFallbackHrefRefusals(t *testing.T) {
 }
 
 func TestCommandPaletteCSSPadsTheInputRow(t *testing.T) {
+	t.Parallel()
 	css := commandPaletteCSS(style.Theme{})
 	// Item 22's contract: the row that directly wraps the input (the
 	// carrier — the no-script FORM wears the same combobox class, so
@@ -222,6 +231,7 @@ func TestCommandPaletteCSSPadsTheInputRow(t *testing.T) {
 }
 
 func TestCommandPaletteSearchMarksListbox(t *testing.T) {
+	t.Parallel()
 	cmds := []PaletteCommand{{Label: "Docs", Href: "/docs"}}
 	_, b := CommandPalette(CommandPaletteConfig{Commands: cmds, Search: true, FallbackHref: "/docs"})
 	h := string(b.Definition().Slots[0].Component.Render())
@@ -243,6 +253,7 @@ func TestCommandPaletteSearchMarksListbox(t *testing.T) {
 }
 
 func TestCommandPaletteSearchNeedsCommands(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("Search without Commands did not panic")
@@ -253,6 +264,7 @@ func TestCommandPaletteSearchNeedsCommands(t *testing.T) {
 
 // SearchPage marks the listbox with the page the last row opens.
 func TestCommandPaletteSearchPageMarks(t *testing.T) {
+	t.Parallel()
 	cmds := []PaletteCommand{{Label: "Docs", Href: "/docs"}}
 	_, b := CommandPalette(CommandPaletteConfig{Commands: cmds, Search: true, SearchPage: "/search", FallbackHref: "/search"})
 	h := string(b.Definition().Slots[0].Component.Render())
@@ -268,6 +280,7 @@ func TestCommandPaletteSearchPageMarks(t *testing.T) {
 }
 
 func TestCommandPaletteSearchPageRefused(t *testing.T) {
+	t.Parallel()
 	cmds := []PaletteCommand{{Label: "Docs", Href: "/docs"}}
 	for _, c := range []struct {
 		search bool
@@ -285,6 +298,7 @@ func TestCommandPaletteSearchPageRefused(t *testing.T) {
 }
 
 func TestCommandPaletteSearchRefusesRPCPath(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("Search combined with RPCPath did not panic")
@@ -299,6 +313,7 @@ func TestCommandPaletteSearchRefusesRPCPath(t *testing.T) {
 }
 
 func TestCommandPaletteEmptyHTMLFallback(t *testing.T) {
+	t.Parallel()
 	emptyRow := `<li role="option" aria-disabled="true" class="fui-cmd-palette__option">Type to search…</li>`
 	_, b := CommandPalette(CommandPaletteConfig{
 		RPCPath:      "/api/search",
@@ -329,6 +344,7 @@ func TestCommandPaletteEmptyHTMLFallback(t *testing.T) {
 }
 
 func TestCommandPaletteFuncCommandsWithRPCPath(t *testing.T) {
+	t.Parallel()
 	type userKey struct{}
 	b := CommandPaletteFunc(func(ctx context.Context) CommandPaletteConfig {
 		who, _ := ctx.Value(userKey{}).(string)

@@ -20,6 +20,7 @@ import (
 // int entry's docScripts, sees no document boundary, and keeps the
 // scoped capability on an unscoped page through a partial swap.
 func TestTypedSegmentPicksServerRoute(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -57,6 +57,7 @@ func typedRefusalServer(t *testing.T, body string, names ...string) string {
 }
 
 func TestWireErrorsMatchNamesExactly(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"addressLine1", "address_line1"} {
 		t.Run(name, func(t *testing.T) {
 			body := fmt.Sprintf(`<form data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST"><div data-hui-field><label for="author">Author</label><input id="author" name="%s"></div><button id="save" type="submit">Save</button></form>`, name)
@@ -86,6 +87,7 @@ func TestWireErrorsMatchNamesExactly(t *testing.T) {
 // node, and the toast said "Request failed (400)" with the server's
 // message lost. Both now write the one flat envelope (issue #652).
 func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `
 <form id="f" data-cui-rpc="/rpc/fields" data-cui-rpc-method="POST">
   <div data-hui-field="">
@@ -125,6 +127,7 @@ func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
 // An opted-in RPC button (data-cui-rpc-error-toast) carries the
 // server's message in the toast body for the typed envelope too.
 func TestRPCErrorToastReadsTypedHandlerEnvelope(t *testing.T) {
+	t.Parallel()
 	url := typedRefusalServer(t, `<button id="b" data-cui-rpc="/rpc/plain" data-cui-rpc-error-toast="Could not save">Go</button>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var body string

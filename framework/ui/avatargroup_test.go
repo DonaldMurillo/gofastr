@@ -8,6 +8,7 @@ import (
 )
 
 func TestAvatarGroupRendersAll(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{
 		Avatars: []AvatarConfig{{Name: "Alice"}, {Name: "Bob"}, {Name: "Carol"}},
 	}))
@@ -28,6 +29,7 @@ func TestAvatarGroupRendersAll(t *testing.T) {
 }
 
 func TestAvatarGroupOverflow(t *testing.T) {
+	t.Parallel()
 	avatars := []AvatarConfig{
 		{Name: "Alice"}, {Name: "Bob"}, {Name: "Carol"},
 		{Name: "Dave"}, {Name: "Eve"}, {Name: "Frank"}, {Name: "Grace"},
@@ -52,6 +54,7 @@ func TestAvatarGroupOverflow(t *testing.T) {
 }
 
 func TestAvatarGroupDefaultMaxFive(t *testing.T) {
+	t.Parallel()
 	avatars := make([]AvatarConfig, 7)
 	for i := range avatars {
 		avatars[i] = AvatarConfig{Name: string(rune('A'+i)) + "Person"}
@@ -63,6 +66,7 @@ func TestAvatarGroupDefaultMaxFive(t *testing.T) {
 }
 
 func TestAvatarGroupSizePropagates(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{
 		Avatars: []AvatarConfig{{Name: "Alice"}, {Name: "Bob"}},
 		Size:    AvatarLg,
@@ -76,6 +80,7 @@ func TestAvatarGroupSizePropagates(t *testing.T) {
 }
 
 func TestAvatarGroupChildSizeOverrides(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{
 		Avatars: []AvatarConfig{
 			{Name: "Alice", Size: AvatarXl},
@@ -89,6 +94,7 @@ func TestAvatarGroupChildSizeOverrides(t *testing.T) {
 }
 
 func TestAvatarGroupPanicsOnEmpty(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("expected panic on empty Avatars")
@@ -98,6 +104,7 @@ func TestAvatarGroupPanicsOnEmpty(t *testing.T) {
 }
 
 func TestAvatarGroupCustomLabel(t *testing.T) {
+	t.Parallel()
 	out := string(AvatarGroup(AvatarGroupConfig{
 		Avatars: []AvatarConfig{{Name: "Alice"}},
 		Label:   "Project team",
@@ -108,6 +115,7 @@ func TestAvatarGroupCustomLabel(t *testing.T) {
 }
 
 func TestAvatarGroupOverflowUsesAdaptiveSurfaceToken(t *testing.T) {
+	t.Parallel()
 	css := avatarGroupCSS(style.Theme{})
 	for _, want := range []string{
 		`background: var(--color-surface-soft, #F4F4F5)`,
@@ -128,6 +136,7 @@ func TestAvatarGroupOverflowUsesAdaptiveSurfaceToken(t *testing.T) {
 }
 
 func TestAvatarPresenceDotIsInsetInsideCorner(t *testing.T) {
+	t.Parallel()
 	css := avatarCSS(style.Theme{})
 	for _, want := range []string{
 		`inset-block-end: 0.0625rem`,
@@ -143,6 +152,7 @@ func TestAvatarPresenceDotIsInsetInsideCorner(t *testing.T) {
 }
 
 func TestAvatarGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := AvatarGroup(AvatarGroupConfig{
 		Avatars:    []AvatarConfig{{Name: "A"}},
 		ExtraAttrs: map[string]string{"data-test": "hook"},

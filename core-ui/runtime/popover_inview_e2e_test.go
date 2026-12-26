@@ -100,17 +100,20 @@ func hidesWhileAway(t *testing.T, trigger, away, back, where string) {
 // A trigger clipped by a box that scrolls hides its popover, which stays
 // open, and scrolling the trigger back shows it again.
 func TestPopoverHidesWhileItsTriggerIsClippedOut(t *testing.T) {
+	t.Parallel()
 	hidesWhileAway(t, `#bell-box`, `document.getElementById('box').scrollTop = 300`, `document.getElementById('box').scrollTop = 0`, "out of its box")
 }
 
 // The same for a trigger the page scrolls out of the viewport.
 func TestPopoverHidesWhileItsTriggerIsScrolledOffThePage(t *testing.T) {
+	t.Parallel()
 	hidesWhileAway(t, `#bell-page`, `window.scrollTo(0, 1500)`, `window.scrollTo(0, 0)`, "off the page")
 }
 
 // A trigger taken off the page without a navigation or a scroll (an
 // island swap, a poll replacing its region) closes its popover at once.
 func TestPopoverClosesWhenItsTriggerIsRemoved(t *testing.T) {
+	t.Parallel()
 	ctx := openNotes(t, `#bell-box`)
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell-box').remove()`),
@@ -125,6 +128,7 @@ func TestPopoverClosesWhenItsTriggerIsRemoved(t *testing.T) {
 // A popover closed while its trigger was out of view opens drawn the
 // next time.
 func TestPopoverClosedWhileHiddenOpensDrawn(t *testing.T) {
+	t.Parallel()
 	ctx := openNotes(t, `#bell-box`)
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 300`),
@@ -145,6 +149,7 @@ func TestPopoverClosedWhileHiddenOpensDrawn(t *testing.T) {
 // came back before the callback ran) is read by its latest entry: the
 // popover is drawn, not left hidden behind a trigger in view.
 func TestPopoverReadsTheLatestTriggerChange(t *testing.T) {
+	t.Parallel()
 	shown := openStubbed(t, `window.IntersectionObserver = class {
 			constructor(cb) { this.cb = cb; }
 			observe(target) { this.cb([{ target, isIntersecting: false, intersectionRatio: 0 }, { target, isIntersecting: true, intersectionRatio: 1 }], this); }
@@ -180,6 +185,7 @@ func drawnAfterBoxScroll(t *testing.T, steps ...chromedp.Action[chromedp.Void]) 
 // away afterwards does not hide the closed root, so opening it again
 // with no trigger to anchor to draws it.
 func TestPopoverClosedStopsWatchingItsTrigger(t *testing.T) {
+	t.Parallel()
 	ctx := openNotes(t, `#bell-box`)
 	var vis string
 	if err := chromedp.Do(ctx,
@@ -200,6 +206,7 @@ func TestPopoverClosedStopsWatchingItsTrigger(t *testing.T) {
 
 // Anchoring a popover to another trigger stops watching the first one.
 func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
+	t.Parallel()
 	if !drawnAfterBoxScroll(t,
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._anchorPopover('notes', document.getElementById('bell-page'), 'bottom')`),
 		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-page') && `+notesDrawn),
@@ -214,6 +221,7 @@ func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
 // A popover holding focus stays drawn while its trigger is out of view,
 // so focus is not dropped to <body>; it hides once focus leaves it.
 func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
+	t.Parallel()
 	ctx := openNotes(t, `#bell-page`)
 	var state string
 	if err := chromedp.Do(ctx,
@@ -254,6 +262,7 @@ func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
 // A popover closed while hidden does not stay hidden: opened again with
 // no trigger to anchor to, it is drawn.
 func TestPopoverClosedWhileHiddenOpensDrawnUnanchored(t *testing.T) {
+	t.Parallel()
 	ctx := openNotes(t, `#bell-box`)
 	if err := chromedp.Do(ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('box').scrollTop = 300`),
@@ -278,6 +287,7 @@ func TestPopoverClosedWhileHiddenOpensDrawnUnanchored(t *testing.T) {
 // of view returns focus to the trigger without hiding the closed root
 // again: opened later with no anchor, it is drawn.
 func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
+	t.Parallel()
 	ctx := openNotes(t, `#bell-box`)
 	var vis string
 	if err := chromedp.Do(ctx,
@@ -304,6 +314,7 @@ func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
 // same size in its place, so nothing scrolls to run a placement. An
 // icon-only trigger, padded with no content, has an empty content box.
 func TestPopoverClosesWhenItsHiddenTriggerIsRemoved(t *testing.T) {
+	t.Parallel()
 	for name, prep := range map[string]string{
 		"text":  ``,
 		"empty": `(() => { const b = document.getElementById('bell-box'); b.textContent = ''; b.style.padding = '10px'; })()`,
@@ -347,6 +358,7 @@ func TestPopoverClosesWhenItsHiddenTriggerIsRemoved(t *testing.T) {
 // Closing a popover or anchoring it elsewhere stops watching the old
 // trigger's size: no ResizeObserver is left on it.
 func TestPopoverLeavesNoSizeWatchOnItsOldTrigger(t *testing.T) {
+	t.Parallel()
 	srv := inViewServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	const watching = `window.__ro.filter((o) => o.t.has(document.getElementById('bell-box'))).length`
@@ -384,6 +396,7 @@ func TestPopoverLeavesNoSizeWatchOnItsOldTrigger(t *testing.T) {
 // the browser counts the trigger as touching the view, with nothing of it
 // shown, and the popover is hidden.
 func TestPopoverHidesInAnEmptyClippingBox(t *testing.T) {
+	t.Parallel()
 	srv := inViewServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,

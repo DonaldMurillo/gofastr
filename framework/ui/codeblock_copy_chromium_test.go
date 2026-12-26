@@ -25,6 +25,7 @@ import (
 // (the no-script path) dropped every blank line of the sample. Both
 // per-line paths are covered: Lines, and Code with a per-line feature.
 func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
+	t.Parallel()
 	page := string(CodeBlock(CodeBlockConfig{
 		ExtraAttrs:  html.Attrs{"data-cb": "lines"},
 		Filename:    "main.go",

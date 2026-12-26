@@ -11,6 +11,7 @@ import (
 )
 
 func TestDataTableMatchesPrebuiltRows(t *testing.T) {
+	t.Parallel()
 	type invoice struct{ customer, amount string }
 	items := []invoice{{"North & Pier", "$85"}, {"<Juniper>", "$500"}}
 	cfg := DataTableConfig{
@@ -41,6 +42,7 @@ func TestDataTableMatchesPrebuiltRows(t *testing.T) {
 }
 
 func TestDataTableReservesExplicitKeys(t *testing.T) {
+	t.Parallel()
 	text := func(value string) string { return value }
 	columns := []ColumnOf[string]{
 		TextColumn(Column{Header: "Name"}, text),
@@ -54,6 +56,7 @@ func TestDataTableReservesExplicitKeys(t *testing.T) {
 }
 
 func TestDataTableChecksColumnsBeforeFirstRow(t *testing.T) {
+	t.Parallel()
 	var empty []string
 	text := func(value string) string { return value }
 	wantPanicNaming(t, "Key", func() {
@@ -66,18 +69,21 @@ func TestDataTableChecksColumnsBeforeFirstRow(t *testing.T) {
 }
 
 func TestDataTableRequiresColumns(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	DataTableRows(DataTableConfig{}, nil, []Row{{}})
 	t.Fatal("expected panic on empty Columns")
 }
 
 func TestDataTableColumnRequiresKey(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	DataTableRows(DataTableConfig{}, []Column{{Header: "x"}}, nil)
 	t.Fatal("expected panic on Column without Key")
 }
 
 func TestSortableEmptyHeaderAriaLabel(t *testing.T) {
+	t.Parallel()
 	// A sortable column with an empty Header (icon-only / key-only
 	// columns) must still expose an accessible label on its sort
 	// anchor, derived from the column Key, otherwise screen readers
@@ -90,6 +96,7 @@ func TestSortableEmptyHeaderAriaLabel(t *testing.T) {
 }
 
 func TestDataTableActionsColumnEmptyHeaderOK(t *testing.T) {
+	t.Parallel()
 	// Empty Header is allowed on non-sortable columns (actions / icons).
 	h := string(DataTableRows(DataTableConfig{}, []Column{
 		{Key: "name", Header: "Name"},
@@ -104,6 +111,7 @@ func TestDataTableActionsColumnEmptyHeaderOK(t *testing.T) {
 }
 
 func TestDataTableRowHeader(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "price", Header: "Price"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "price": render.Text("9")}}}))
 	for _, want := range []string{
 		`role="columnheader" scope="col"`,
@@ -117,6 +125,7 @@ func TestDataTableRowHeader(t *testing.T) {
 }
 
 func TestDataTableSortableDefaultsSortParams(t *testing.T) {
+	t.Parallel()
 	// A sortable column with no custom parameter names renders the
 	// default sort and dir parameters, with no pattern required.
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
@@ -130,6 +139,7 @@ func TestDataTableSortableDefaultsSortParams(t *testing.T) {
 }
 
 func TestDataTableEmptyStateRenders(t *testing.T) {
+	t.Parallel()
 	// The empty branch keeps the head: named columns and their sort
 	// controls stay usable on a zero-result screen, and the styled
 	// EmptyState renders in the spanning empty cell.
@@ -149,6 +159,7 @@ func TestDataTableEmptyStateRenders(t *testing.T) {
 }
 
 func TestDataTableEmptyStateUsesProvidedConfig(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Empty: EmptyStateConfig{
 			Title:       "No customers yet",
@@ -163,6 +174,7 @@ func TestDataTableEmptyStateUsesProvidedConfig(t *testing.T) {
 }
 
 func TestDataTableRendersHeadersAndRows(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{
 		{Key: "name", Header: "Name"},
 		{Key: "email", Header: "Email"},
@@ -191,6 +203,7 @@ func TestDataTableRendersHeadersAndRows(t *testing.T) {
 }
 
 func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{
 		{Key: "name", Header: "Name", Sortable: true},
 	}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
@@ -207,6 +220,7 @@ func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
 }
 
 func TestDataTableActiveSortFlipsDirection(t *testing.T) {
+	t.Parallel()
 	hAsc := string(DataTableRows(DataTableConfig{
 		SortBy:  "name",
 		SortDir: SortAsc,
@@ -247,6 +261,7 @@ func TestDataTableActiveSortFlipsDirection(t *testing.T) {
 }
 
 func TestDataTablePaginationFooterRenders(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Pagination: &PaginationConfig{
 			Pages: 5, Page: 2,
@@ -277,6 +292,7 @@ func TestDataTablePaginationFooterRenders(t *testing.T) {
 }
 
 func TestDataTableMissingCellRendersEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{
 		{Key: "name", Header: "Name"},
 		{Key: "email", Header: "Email"},
@@ -293,6 +309,7 @@ func TestDataTableMissingCellRendersEmpty(t *testing.T) {
 }
 
 func TestDataTableAlignmentClassesRender(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{
 		{Key: "amt", Header: "Amount", Align: "end"},
 	}, []Row{{Cells: map[string]render.HTML{"amt": render.Text("$5")}}}))
@@ -309,6 +326,7 @@ func TestDataTableAlignmentClassesRender(t *testing.T) {
 }
 
 func TestDataTableCaptionRenders(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Caption: "Recent customers",
 	}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
@@ -325,6 +343,7 @@ func TestDataTableCaptionRenders(t *testing.T) {
 }
 
 func TestDataTableCaptionHidden(t *testing.T) {
+	t.Parallel()
 	// A hidden caption is still a caption: the element, its id and its
 	// text stay in the markup and the scroll region's aria-labelledby
 	// still resolves to it — the caption is what names the region for
@@ -357,6 +376,7 @@ func TestDataTableCaptionHidden(t *testing.T) {
 }
 
 func TestDataTableCaptionHiddenRequiresCaption(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	DataTableRows(DataTableConfig{
 		CaptionHidden: true,
@@ -367,6 +387,7 @@ func TestDataTableCaptionHiddenRequiresCaption(t *testing.T) {
 // ─── Responsive cards mode ────────────────────────────────────────
 
 func TestDataTable_ResponsiveCards_AddsModifierClass(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
 	}, []Column{{Key: "name", Header: "Name"}}, []Row{
@@ -378,6 +399,7 @@ func TestDataTable_ResponsiveCards_AddsModifierClass(t *testing.T) {
 }
 
 func TestDataTable_ResponsiveCards_AddsDataLabelOnCells(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveCards,
 	}, []Column{
@@ -398,6 +420,7 @@ func TestDataTable_ResponsiveCards_AddsDataLabelOnCells(t *testing.T) {
 }
 
 func TestDataTable_ResponsiveScrollAddsDataLabel(t *testing.T) {
+	t.Parallel()
 	// The label is content, not a mode flag: the primitive emits it
 	// for every headered column, and the scroll class map simply
 	// does not read it. A cards-collapse stylesheet can then adopt
@@ -414,6 +437,7 @@ func TestDataTable_ResponsiveScrollAddsDataLabel(t *testing.T) {
 }
 
 func TestDataTable_ResponsiveCards_EmptyHeaderHasNoDataLabel(t *testing.T) {
+	t.Parallel()
 	// Columns with empty Header (e.g. icon-only / actions column)
 	// shouldn't get data-label="": the CSS hides the ::before pseudo
 	// for cells without the attribute. Keep the attribute absent so
@@ -435,6 +459,7 @@ func TestDataTable_ResponsiveCards_EmptyHeaderHasNoDataLabel(t *testing.T) {
 }
 
 func TestDataTableExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"populated": DataTableRows(DataTableConfig{
@@ -454,6 +479,7 @@ func TestDataTableExtraAttrsOnEveryRootShape(t *testing.T) {
 // ─── Island posture ───────────────────────────────────────────────
 
 func TestDataTableIslandSortAnchorCarriesContract(t *testing.T) {
+	t.Parallel()
 	// An embedded table's sort anchors carry the RPC contract BESIDE
 	// their hrefs on the same element: the href is the page without
 	// script, the island update with it. The control is an anchor in
@@ -516,6 +542,7 @@ func sortAnchorQuery(t *testing.T, h string) url.Values {
 // the root with the modifier; a column with no slot carries none. A
 // slot keeps the column's alignment.
 func TestDataTable_ResponsiveRows_SlotsCells(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Responsive: ResponsiveRows,
 	}, []Column{
@@ -546,6 +573,7 @@ func TestDataTable_ResponsiveRows_SlotsCells(t *testing.T) {
 
 // A slot outside rows mode is inert: no attribute, no modifier.
 func TestDataTable_PhoneSlotNeedsRowsMode(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Phone: PhoneTitle}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada")}}}))
 	if strings.Contains(h, "is-phone-") || strings.Contains(h, "responsive-rows") {
 		t.Errorf("a scroll table carries phone slots: %s", h)
@@ -555,6 +583,7 @@ func TestDataTable_PhoneSlotNeedsRowsMode(t *testing.T) {
 // Rows mode with no title slot is a programming error: the phone row
 // would have no line that names the record.
 func TestDataTable_ResponsiveRowsNeedsTitle(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("rows mode without a PhoneTitle column did not panic")
@@ -567,6 +596,7 @@ func TestDataTable_ResponsiveRowsNeedsTitle(t *testing.T) {
 
 // Flush drops the table's frame, for rows that sit inside a card.
 func TestDataTableFlush(t *testing.T) {
+	t.Parallel()
 	cfg := DataTableConfig{}
 	columns := []Column{{Key: "a", Header: "A"}}
 	rows := []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}
@@ -587,6 +617,7 @@ func TestDataTableFlush(t *testing.T) {
 // The footer carries the summary on the left and the caller's tools
 // before the pager; with neither and no pager there is no footer.
 func TestDataTableFooterSummaryAndTools(t *testing.T) {
+	t.Parallel()
 	cfg := DataTableConfig{}
 	columns := []Column{{Key: "a", Header: "A"}}
 	rows := []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}

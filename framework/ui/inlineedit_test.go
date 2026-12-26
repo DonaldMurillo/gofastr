@@ -10,6 +10,7 @@ import (
 // The value is the trigger of a popup holding a one-field form that PUTs
 // the field and, saved, returns to the page.
 func TestInlineEdit(t *testing.T) {
+	t.Parallel()
 	h := string(InlineEdit(InlineEditConfig{
 		Display: render.Text("Open"),
 		Label:   "Edit Status of INV-1",

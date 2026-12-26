@@ -24,6 +24,7 @@ import (
 const big = "9007199254740993"
 
 func TestClientKeepsBigIntegers(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		row := ` + "`" + `{"id":"p1","authorId":"a1","meta":{"n":` + "`" + ` + big + ` + "`" + `}}` + "`" + `
@@ -73,6 +74,7 @@ func TestClientKeepsBigIntegers(t *testing.T) {
 // 2^53+1, number_wire_test.go) as the same number: decoded into any it
 // became a float64 and the client re-sent 9007199254740992.
 func TestClientKeepsBigIntegers(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{
 		{Name: "authors", Fields: []framework.FieldDeclaration{{Name: "email", Type: "string"}}},
 		{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "meta", Type: "json"}}},

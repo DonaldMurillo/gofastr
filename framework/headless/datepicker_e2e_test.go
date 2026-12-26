@@ -18,6 +18,7 @@ import (
 const datepickerLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-datepicker'])`
 
 func TestDateRangeUsesGridCalendar(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ tag, calendar string }{{"th-TH", "buddhist"}, {"fa-IR", "persian"}, {"th-TH-u-ca-gregory", "gregory"}, {"", "gregory"}} {
 		t.Run(tc.tag, func(t *testing.T) {
 			locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: tc.tag})
@@ -40,6 +41,7 @@ func TestDateRangeUsesGridCalendar(t *testing.T) {
 }
 
 func TestE2E_DatePickerLocaleCalendarsPostISO(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ tag, calendar, month, year, first, firstDay, dayLabel, picked string }{
 		{"th-TH", "buddhist", "มีนาคม", "2569", "2026-03-01", "1", "1 มีนาคม", "2026-03-21"},
 		{"fa-IR", "persian", "فروردین", "۱۴۰۵", "2026-03-21", "۱", "۱۴۰۵ فروردین ۱, شنبه", "2026-04-02"},
@@ -72,6 +74,7 @@ func TestE2E_DatePickerLocaleCalendarsPostISO(t *testing.T) {
 }
 
 func TestE2E_DatePickerNavigatesPersianMonths(t *testing.T) {
+	t.Parallel()
 	locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: "fa-IR"})
 	ctx := datePickerServerWith(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: month, Today: "2026-03-21",
@@ -89,6 +92,7 @@ func TestE2E_DatePickerNavigatesPersianMonths(t *testing.T) {
 }
 
 func TestE2E_DatePickerPageKeysUseTheUnclippedMonth(t *testing.T) {
+	t.Parallel()
 	locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: "fa-IR"})
 	ctx := datePickerServer(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: orDefault(month, "0001-01-21"),
@@ -105,6 +109,7 @@ func TestE2E_DatePickerPageKeysUseTheUnclippedMonth(t *testing.T) {
 }
 
 func TestE2E_DatePickerPreservesKeyOrderAfterTimeout(t *testing.T) {
+	t.Parallel()
 	ctx := datePickerServerWith(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: orDefault(month, "2026-11"),
 			Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
@@ -183,6 +188,7 @@ func dpShiftKey(key string) chromedp.Action[chromedp.Void] {
 // the key named; Enter picks; and the host form posts the picked date
 // to the server, exactly as a typed one would.
 func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := datePickerServer(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
 			Month: orDefault(month, "2026-11"), Today: "2026-11-02",
@@ -285,6 +291,7 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 // second is the end and the cells between are marked; a pick before
 // the start restarts the range; both inputs post.
 func TestE2E_DatePickerPicksARange(t *testing.T) {
+	t.Parallel()
 	ctx := datePickerServer(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "stay", Label: "Stay",
 			Range:  &DateRange{StartName: "check_in", EndName: "check_out"},
@@ -330,6 +337,7 @@ func TestE2E_DatePickerPicksARange(t *testing.T) {
 // one before, the way the grid is read; Home and End are the week's
 // first and last drawn days, whatever the direction.
 func TestE2E_DatePickerKeysFollowTheDirection(t *testing.T) {
+	t.Parallel()
 	box := DatePicker(DatePickerProps{ID: "rtl", Label: "Date", Name: "d", Month: "2026-11",
 		Island: Island{Endpoint: "/island/none", Signal: "rtl-cal"}}, nil)
 	b := startBehaviorServer(t, `<div dir="rtl">`+string(box)+`</div>`)
@@ -364,6 +372,7 @@ func TestE2E_DatePickerKeysFollowTheDirection(t *testing.T) {
 // month's edge crosses it; and a reader who has moved to another field
 // by the time the month lands keeps their place.
 func TestE2E_DatePickerKeepsUpWithTheReader(t *testing.T) {
+	t.Parallel()
 	ctx := datePickerServerWith(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
 			Month: orDefault(month, "2026-11"), Max: "2027-03-31",
@@ -413,6 +422,7 @@ func TestE2E_DatePickerKeepsUpWithTheReader(t *testing.T) {
 // anchor), the calendar stays on the month it had, and the keys still
 // work afterwards.
 func TestE2E_DatePickerSaysAFailedMonth(t *testing.T) {
+	t.Parallel()
 	ctx := datePickerServerWith(t, func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
 			Month:  orDefault(month, "2026-11"),
@@ -435,6 +445,7 @@ func TestE2E_DatePickerSaysAFailedMonth(t *testing.T) {
 // the page reads the month from its query and renders that month, and
 // the native input still submits.
 func TestE2E_DatePickerChangesMonthWithoutScript(t *testing.T) {
+	t.Parallel()
 	props := func(month string) DatePickerProps {
 		return DatePickerProps{ID: "due", Label: "Due date", Name: "due_on",
 			Month: orDefault(month, "2026-11"), Path: "/book",

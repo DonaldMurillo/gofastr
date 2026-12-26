@@ -8,6 +8,7 @@ import (
 )
 
 func TestBellKeepsLabelWithLiveCount(t *testing.T) {
+	t.Parallel()
 	words := DefaultStrings()
 	words.NotificationCount = "{{n}} pendientes"
 	body := NotificationBell(NotificationBellProps{ID: "inbox", Href: "/inbox", Label: "Inbox",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strings"
@@ -72,7 +73,7 @@ func scrubDeepLink(raw string) string {
 
 type deepLinkQueue struct {
 	mu       sync.Mutex
-	queued   []queuedDeepLink
+	queued   []deepLinkDelivery
 	pending  []deepLinkDelivery
 	draining bool
 	flushed  bool
@@ -81,13 +82,16 @@ type deepLinkQueue struct {
 var deepLinkRouteHook atomic.Pointer[func()]
 
 type deepLinkDelivery struct {
-	w         Window
+	w         Window // nil until the window is up
 	raw, path string
+	click     *Notification
 }
 
-type queuedDeepLink struct {
-	raw  string
-	path string
+func (d deepLinkDelivery) logAttr() slog.Attr {
+	if d.click != nil {
+		return slog.String("notification_path", scrubDeepLink(d.click.Path))
+	}
+	return slog.String("url", scrubDeepLink(d.raw))
 }
 
 func (b *Battery) deepLinkQueueState() *deepLinkQueue {
@@ -99,6 +103,10 @@ func (b *Battery) handleDeepLink(rawURL string) {
 	if !ok {
 		return
 	}
+	b.queueDelivery(deepLinkDelivery{raw: rawURL, path: path})
+}
+
+func (b *Battery) queueDelivery(d deepLinkDelivery) {
 	q := b.deepLinkQueueState()
 	q.mu.Lock()
 	w, up := b.Window()
@@ -106,22 +114,22 @@ func (b *Battery) handleDeepLink(rawURL string) {
 		(*hook)()
 	}
 	if up && q.flushed {
-		start, dropped := q.pushLocked(deepLinkDelivery{w: w, raw: rawURL, path: path})
+		d.w = w
+		start, dropped := q.pushLocked(d)
 		q.mu.Unlock()
 		b.startDeepLinkDrain(start, dropped)
 		return
 	}
-	q.queued = append(q.queued, queuedDeepLink{raw: rawURL, path: path})
+	q.queued = append(q.queued, d)
 	over := len(q.queued) > maxQueuedDeepLinks
-	var dropped string
+	var dropped deepLinkDelivery
 	if over {
-		dropped = q.queued[0].raw
+		dropped = q.queued[0]
 		q.queued = q.queued[1:]
 	}
 	q.mu.Unlock()
 	if over {
-		b.logger.Warn("desktop: deep-link queue is full; dropping the oldest link",
-			"url", scrubDeepLink(dropped))
+		b.logger.Warn("desktop: deep-link queue is full; dropping the oldest link", dropped.logAttr())
 	}
 }
 
@@ -183,10 +191,10 @@ func (b *Battery) enqueueDeepLink(d deepLinkDelivery) {
 	b.startDeepLinkDrain(start, dropped)
 }
 
-func (q *deepLinkQueue) pushLocked(d deepLinkDelivery) (start bool, dropped []string) {
+func (q *deepLinkQueue) pushLocked(d deepLinkDelivery) (start bool, dropped []deepLinkDelivery) {
 	q.pending = append(q.pending, d)
 	if len(q.pending) > maxQueuedDeepLinks {
-		dropped = append(dropped, q.pending[0].raw)
+		dropped = append(dropped, q.pending[0])
 		q.pending = q.pending[1:]
 	}
 	start = !q.draining
@@ -194,10 +202,9 @@ func (q *deepLinkQueue) pushLocked(d deepLinkDelivery) (start bool, dropped []st
 	return start, dropped
 }
 
-func (b *Battery) startDeepLinkDrain(start bool, dropped []string) {
-	for _, raw := range dropped {
-		b.logger.Warn("desktop: deep-link delivery queue is full; dropping the oldest pending link",
-			"url", scrubDeepLink(raw))
+func (b *Battery) startDeepLinkDrain(start bool, dropped []deepLinkDelivery) {
+	for _, d := range dropped {
+		b.logger.Warn("desktop: deep-link delivery queue is full; dropping the oldest pending link", d.logAttr())
 	}
 	if start {
 		go b.drainDeepLinks()
@@ -216,7 +223,11 @@ func (b *Battery) drainDeepLinks() {
 		d := q.pending[0]
 		q.pending = q.pending[1:]
 		q.mu.Unlock()
-		b.deliverDeepLink(d.w, d.raw, d.path)
+		if d.click != nil {
+			b.deliverNotificationClick(d.w, *d.click)
+		} else {
+			b.deliverDeepLink(d.w, d.raw, d.path)
+		}
 	}
 }
 
@@ -228,7 +239,7 @@ const deepLinkPageWait = 15 * time.Second
 const pageRuntimeReady = "return typeof (window.__gofastr && window.__gofastr.navigate) === 'function' && " +
 	"typeof (window.__gofastr.desktop && window.__gofastr.desktop._dispatch) === 'function'"
 
-func (b *Battery) awaitPageRuntime(w Window) {
+func (b *Battery) awaitPageRuntime(w Window, lost string) {
 	pe, ok := w.(PageEvaluator)
 	if !ok {
 		return
@@ -248,7 +259,7 @@ func (b *Battery) awaitPageRuntime(w Window) {
 				missing = "the page's desktop module"
 			}
 			cancel()
-			b.logger.Warn("desktop: "+missing+" did not load before the deep link was delivered, so its deep_link event may be lost",
+			b.logger.Warn("desktop: "+missing+" did not load in time, so "+lost+" may be lost",
 				"waited", deepLinkPageWait.String())
 			return
 		}
@@ -265,18 +276,22 @@ func (b *Battery) deliverDeepLink(w Window, rawURL, path string) {
 	if err := w.Focus(); err != nil {
 		b.logger.Warn("desktop: focusing the main window for a deep link failed", "error", err.Error())
 	}
-	b.awaitPageRuntime(w)
+	b.awaitPageRuntime(w, "the deep_link event")
+	b.navigatePage(w, path)
+	if err := b.Emit("deep_link", deepLinkPayload{URL: rawURL, Path: path}); err != nil {
+		b.logger.Warn("desktop: emitting the deep_link event failed", "error", err.Error())
+	}
+}
+
+func (b *Battery) navigatePage(w Window, path string) {
 	pathJSON, err := json.Marshal(path)
 	if err != nil {
-		b.logger.Error("desktop: deep-link path marshal failed", "error", err.Error())
+		b.logger.Error("desktop: navigate path marshal failed", "error", err.Error())
 		return
 	}
 	js := "window.__gofastr.navigate(" + string(pathJSON) + ")"
 	if err := w.Eval(b.inAppJS(js)); err != nil {
-		b.logger.Error("desktop: deep-link navigate eval failed", "error", err.Error())
-	}
-	if err := b.Emit("deep_link", deepLinkPayload{URL: rawURL, Path: path}); err != nil {
-		b.logger.Warn("desktop: emitting the deep_link event failed", "error", err.Error())
+		b.logger.Error("desktop: navigate eval failed", "path", scrubDeepLink(path), "error", err.Error())
 	}
 }
 
@@ -287,11 +302,12 @@ func (b *Battery) flushDeepLinks(w Window) {
 	q.queued = nil
 	q.flushed = true
 	start := false
-	var dropped []string
-	for _, l := range queued {
-		s, d := q.pushLocked(deepLinkDelivery{w: w, raw: l.raw, path: l.path})
+	var dropped []deepLinkDelivery
+	for _, d := range queued {
+		d.w = w
+		s, over := q.pushLocked(d)
 		start = start || s
-		dropped = append(dropped, d...)
+		dropped = append(dropped, over...)
 	}
 	q.mu.Unlock()
 	b.startDeepLinkDrain(start, dropped)

@@ -21,6 +21,7 @@ import (
 // (b) the only dynamic request the click triggered was the single
 // producer RPC, every other path counter stays zero.
 func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

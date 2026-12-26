@@ -21,6 +21,7 @@ import (
 // empty draft removes the last chip; the × removes its own chip and
 // returns focus to the field.
 func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -81,6 +82,7 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 // Island the same buttons fire the RPC, the region is replaced, and
 // focus lands on the add control after an addition.
 func TestE2E_RepeaterIslandSwapRestoresFocus(t *testing.T) {
+	t.Parallel()
 	// The signal region is the caller's, exactly as the DataTable
 	// documents it: wrap the island's markup in the signal the
 	// response replaces.
@@ -147,6 +149,7 @@ func TestE2E_RepeaterIslandSwapRestoresFocus(t *testing.T) {
 // dict, which Chrome honours, and a compositionstart is dispatched
 // first so the field is observably mid-composition.
 func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -202,6 +205,7 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 // keydown's own preventDefault is the whole guard (a real, trusted
 // Enter — the browser's implicit-submission path included).
 func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
+	t.Parallel()
 	body := `<form id="tagsform" action="/nowhere" method="post">` +
 		string(TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)) +
 		`</form>`
@@ -243,6 +247,7 @@ func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
 // filled with a function, so String.prototype.replace never expands
 // the user's text against the template.
 func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -281,6 +286,7 @@ func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
 // text and stripped the first ×, so the tag "3×5" (text "3×5×") was
 // announced as "35× removed" (2026-10-27 bug bash U40).
 func TestE2E_TagInputRemovalSaysTheValue(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"3×5"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -303,6 +309,7 @@ func TestE2E_TagInputRemovalSaysTheValue(t *testing.T) {
 // chip "abc", typing "abcdef" is the same tag again and adds nothing,
 // where it used to add a second "abc" the form submitted twice.
 func TestE2E_TagInputCapsBeforeDedup(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", MaxLength: 3, Values: []string{"abc"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)

@@ -38,32 +38,82 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build ./...
-      - name: Init and shell regressions
-        run: >-
-          go test ./cmd/gofastr ./cmd/gofastr/internal/initcmd
-          -run '^(TestInitFreshDirectory|TestInitWindowsShells|TestInitGoDirectives|TestProjectNameWindowsDevices|TestInitKeepsHigherExistingGoRequirements|TestInitKeepsGoAboveFloor|TestInitRaisesGoBelowFloor|TestScaffoldGoRequirementsToolchainMeetsHigherMinimum)$'
-          -count=1 -v
-      - name: Starter screen generation
-        env:
-          GOFASTR_TEST_ALL: "1"
-        run: >-
-          go test ./cmd/gofastr ./cmd/gofastr/internal/appgen
-          -run '^(TestGenerateScreenInInitBuilds|TestStarterScreen.*)$'
-          -count=1 -v
-      # The generated install.ps1, run for real: download over HTTPS,
-      # checksum, install, an in-place upgrade, the user Path edit (the
-      # test puts the old value back), and a tampered archive refused.
-      - name: Release install script
-        run: go test ./cmd/gofastr/internal/releasecmd -run '^TestInstallPs1InstallsVerifiedBuild$' -count=1 -v
-      # The Windows-only tests the cli.desktop.windows rules name:
-      # signtool arguments and lookup, the --zip archive and the
-      # version resource's length limit.
-      - name: Desktop build
-        run: go test ./cmd/gofastr/internal/desktopcmd -run '^(TestSigntoolArgs|TestSignWindowsExecutableRunsSigntool|TestCompareSDKPathsIsNumeric|TestWindowsZipIsAFeedArchive|TestZipWindowsBundleRefusesAPathName|TestZipWindowsBundleKeepsTheOldArchiveOnFailure|TestWindowsVersionParts|TestWindowsBuildReplacesItsResources|TestWindowsBuildFailureKeepsTheEarlierBuild|TestWindowsBuildKeepsARunningBuild|TestWindowsZipHoldsItsResources|TestUnsignedPEKeepsAPublishersSignature)$' -count=1
-      # The desktop updater on Windows: the executable-and-loader layout,
-      # the Authenticode policy, the relaunch environment and the
-      # cross-process install lock, which no Linux runner can exercise.
-      - name: Desktop updater
-        run: >-
-          go test ./battery/desktop/internal/update ./internal/filelock -count=1 &&
-          go test ./battery/desktop -run '^(TestInstall|TestFileLayout|TestUpdate|TestCheck|TestScheduled)' -count=1
+      - name: Run Windows regressions in parallel
+        shell: pwsh
+        run: |
+          $wd = (Get-Location).Path
+          $suites = @(
+            @{
+              Name = "Init and shell regressions"
+              Script = {
+                param($d)
+                Set-Location $d
+                go test ./cmd/gofastr ./cmd/gofastr/internal/initcmd `
+                  -run '^(TestInitFreshDirectory|TestInitWindowsShells|TestInitGoDirectives|TestProjectNameWindowsDevices|TestInitKeepsHigherExistingGoRequirements|TestInitKeepsGoAboveFloor|TestInitRaisesGoBelowFloor|TestScaffoldGoRequirementsToolchainMeetsHigherMinimum)$' `
+                  -count=1 -v
+                if ($LASTEXITCODE -ne 0) { throw "go test exited with code $LASTEXITCODE" }
+              }
+            },
+            @{
+              Name = "Starter screen generation"
+              Script = {
+                param($d)
+                Set-Location $d
+                $env:GOFASTR_TEST_ALL = "1"
+                go test ./cmd/gofastr ./cmd/gofastr/internal/appgen `
+                  -run '^(TestGenerateScreenInInitBuilds|TestStarterScreen.*)$' `
+                  -count=1 -v
+                if ($LASTEXITCODE -ne 0) { throw "go test exited with code $LASTEXITCODE" }
+              }
+            },
+            @{
+              Name = "Release install script"
+              Script = {
+                param($d)
+                Set-Location $d
+                go test ./cmd/gofastr/internal/releasecmd -run '^TestInstallPs1InstallsVerifiedBuild$' -count=1 -v
+                if ($LASTEXITCODE -ne 0) { throw "go test exited with code $LASTEXITCODE" }
+              }
+            },
+            @{
+              Name = "Desktop build"
+              Script = {
+                param($d)
+                Set-Location $d
+                go test ./cmd/gofastr/internal/desktopcmd `
+                  -run '^(TestSigntoolArgs|TestSignWindowsExecutableRunsSigntool|TestCompareSDKPathsIsNumeric|TestWindowsZipIsAFeedArchive|TestZipWindowsBundleRefusesAPathName|TestZipWindowsBundleKeepsTheOldArchiveOnFailure|TestWindowsVersionParts|TestWindowsBuildReplacesItsResources|TestWindowsBuildFailureKeepsTheEarlierBuild|TestWindowsBuildKeepsARunningBuild|TestWindowsZipHoldsItsResources|TestUnsignedPEKeepsAPublishersSignature)$' `
+                  -count=1
+                if ($LASTEXITCODE -ne 0) { throw "go test exited with code $LASTEXITCODE" }
+              }
+            },
+            @{
+              Name = "Desktop updater"
+              Script = {
+                param($d)
+                Set-Location $d
+                go test ./battery/desktop/internal/update ./internal/filelock -count=1
+                if ($LASTEXITCODE -ne 0) { throw "go test exited with code $LASTEXITCODE" }
+                go test ./battery/desktop -run '^(TestInstall|TestFileLayout|TestUpdate|TestCheck|TestScheduled)' -count=1
+                if ($LASTEXITCODE -ne 0) { throw "go test exited with code $LASTEXITCODE" }
+              }
+            }
+          )
+          $jobs = foreach ($s in $suites) {
+            [pscustomobject]@{
+              Name = $s.Name
+              Job  = Start-Job -Name $s.Name -ScriptBlock $s.Script -ArgumentList $wd
+            }
+          }
+          $failed = $false
+          foreach ($entry in $jobs) {
+            Wait-Job $entry.Job | Out-Null
+            Write-Host "=== $($entry.Name) ==="
+            Receive-Job $entry.Job -ErrorAction Continue | ForEach-Object { Write-Host $_ }
+            if ($entry.Job.State -ne 'Completed') {
+              $reason = $entry.Job.ChildJobs[0].JobStateInfo.Reason
+              Write-Host "::error::$($entry.Name) failed ($($entry.Job.State)): $reason"
+              $failed = $true
+            }
+            Remove-Job $entry.Job -Force
+          }
+          if ($failed) { exit 1 }

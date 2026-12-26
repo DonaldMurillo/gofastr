@@ -46,6 +46,7 @@ import (
 // Retargeted to /components/passwordinput.
 
 func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -135,6 +136,7 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 // Retargeted to /components/searchinput.
 
 func TestE2E_SearchInput_ClearButton(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -192,6 +194,7 @@ func TestE2E_SearchInput_ClearButton(t *testing.T) {
 // The site demo: Prepend="$", input, Append="USD".
 
 func TestE2E_InputGroup_Renders(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -221,6 +224,7 @@ func TestE2E_InputGroup_Renders(t *testing.T) {
 // Site demo has 2 errors: email + password. FieldOrder: ["email","password"].
 
 func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -274,6 +278,7 @@ func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
 // Softened from website: we only assert field order is deterministic and
 // anchors start with "#"; we do NOT assert a custom title (site uses default).
 func TestE2EFieldOrderAndTitle(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -340,6 +345,7 @@ func TestE2EFieldOrderAndTitle(t *testing.T) {
 // Retargeted to /components/checkbox and /components/radio individually.
 
 func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -377,6 +383,7 @@ func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
 // Retargeted to /components/passwordinput as a representative form component.
 
 func TestE2E_FormsPage_LoadsQuickly(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

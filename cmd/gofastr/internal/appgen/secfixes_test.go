@@ -9,6 +9,7 @@ import (
 
 // F1: OwnerField must be emitted by the codegen text emitter.
 func TestEmitOwnerField(t *testing.T) {
+	t.Parallel()
 	reg, err := RenderEntityRegistration(framework.EntityDeclaration{Pagination: &framework.PaginationDeclaration{}, Exposure: &framework.ExposureDeclaration{}, Name: "notes", Scope: &framework.ScopeDeclaration{OwnerField: "user_id"}, Fields: []framework.FieldDeclaration{
 		{Name: "title", Type: "string"},
 	},

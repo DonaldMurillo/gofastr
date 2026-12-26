@@ -34,6 +34,7 @@ const raOrder = `Array.from(document.querySelectorAll('[data-hui-sortable-item]'
 // the rows go back and the reverted copy is announced, never the saved
 // one.
 func TestE2E_SortableRedirectedCommitNotSaved(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, sortablePage(
 		SortableItem{Key: "a", Label: "Alpha"},
 		SortableItem{Key: "b", Label: "Beta"},
@@ -65,6 +66,7 @@ func TestE2E_SortableRedirectedCommitNotSaved(t *testing.T) {
 // A 409's conflict refresh that redirects mounts nothing: the redirect
 // target's markup never replaces the column, and the move rolls back.
 func TestE2E_SortableRedirectedConflictRefreshMountsNothing(t *testing.T) {
+	t.Parallel()
 	var stolen atomic.Int32
 	b := startBehaviorServer(t, sortableConflictPage(), func(mux *http.ServeMux) {
 		mux.HandleFunc("/rpc", func(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +113,7 @@ func TestE2E_SortableRedirectedConflictRefreshMountsNothing(t *testing.T) {
 // A selection's Copy whose export redirects copies nothing and says the
 // copy failed: the redirect target's HTML never reaches the clipboard.
 func TestE2E_SelectionCopyRedirectedFails(t *testing.T) {
+	t.Parallel()
 	body := `<div data-hui-selection><label><input type="checkbox" name="ids" value="r2" checked> two</label>` +
 		`<span data-hui-selection-copy="/export.csv" data-hui-selection-copied="Copied {{n}} rows" ` +
 		`data-hui-selection-copy-failed="The rows could not be copied."><button id="copy" type="button">Copy</button></span></div>`

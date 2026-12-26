@@ -8,6 +8,7 @@ import (
 )
 
 func TestCodeTabsRendersTabPerSample(t *testing.T) {
+	t.Parallel()
 	out := string(CodeTabs(CodeTabsConfig{Name: "install", Label: "Install"},
 		CodeSample{Label: "Go", Language: "go", Code: "package main"},
 		CodeSample{Label: "TypeScript", Language: "ts", Code: "const x = 1;"},
@@ -31,6 +32,7 @@ func TestCodeTabsRendersTabPerSample(t *testing.T) {
 }
 
 func TestCodeTabsEscapesSource(t *testing.T) {
+	t.Parallel()
 	out := string(CodeTabs(CodeTabsConfig{Name: "x"},
 		CodeSample{Label: "JS", Language: "js", Code: `alert("<script>")`}))
 	if strings.Contains(out, "<script>") {
@@ -39,6 +41,7 @@ func TestCodeTabsEscapesSource(t *testing.T) {
 }
 
 func TestCodeTabsPanics(t *testing.T) {
+	t.Parallel()
 	for name, fn := range map[string]func(){
 		"no name":    func() { CodeTabs(CodeTabsConfig{}, CodeSample{Label: "a", Code: "b"}) },
 		"no samples": func() { CodeTabs(CodeTabsConfig{Name: "x"}) },
@@ -56,6 +59,7 @@ func TestCodeTabsPanics(t *testing.T) {
 }
 
 func TestCodeTabsExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := CodeTabs(CodeTabsConfig{
 		Name:       "install",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -67,6 +71,7 @@ func TestCodeTabsExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCodeTabsCSSLeavesPanelsToHiddenAndUnderlinesTheActiveTab(t *testing.T) {
+	t.Parallel()
 	css := codeTabsCSS(style.Theme{})
 	// The strip is ruled and scrolls rather than wraps, the active tab
 	// is underlined. Panel visibility is headless.Tabs' hidden
@@ -89,6 +94,7 @@ func TestCodeTabsCSSLeavesPanelsToHiddenAndUnderlinesTheActiveTab(t *testing.T) 
 }
 
 func TestCodeTabsLabelNamesTablist(t *testing.T) {
+	t.Parallel()
 	out := string(CodeTabs(CodeTabsConfig{Name: "install", Label: "Install snippets"},
 		CodeSample{Label: "Go", Code: "go get x"}))
 	i := strings.Index(out, `role="tablist"`)

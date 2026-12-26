@@ -6,6 +6,7 @@ import (
 )
 
 func TestGlobalSearchRequiresAllCoreFields(t *testing.T) {
+	t.Parallel()
 	cases := []GlobalSearchConfig{
 		{Name: "q", Label: "Search", RPCPath: "/s", SignalName: "search", NoScriptAction: "/search"}, // no ID
 		{ID: "s", Label: "Search", RPCPath: "/s", SignalName: "search", NoScriptAction: "/search"},   // no Name
@@ -27,6 +28,7 @@ func TestGlobalSearchRequiresAllCoreFields(t *testing.T) {
 }
 
 func TestGlobalSearchEmitsCombobox(t *testing.T) {
+	t.Parallel()
 	h := string(GlobalSearch(GlobalSearchConfig{
 		ID: "global-search", Name: "q",
 		Label: "Search the site", RPCPath: "/api/search",
@@ -44,6 +46,7 @@ func TestGlobalSearchEmitsCombobox(t *testing.T) {
 }
 
 func TestGlobalSearchShortcutDefaultsToSlash(t *testing.T) {
+	t.Parallel()
 	h := string(GlobalSearch(GlobalSearchConfig{
 		ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s",
 	}))
@@ -56,6 +59,7 @@ func TestGlobalSearchShortcutDefaultsToSlash(t *testing.T) {
 }
 
 func TestGlobalSearchShortcutDisabled(t *testing.T) {
+	t.Parallel()
 	// Pass a sentinel space to disable.
 	h := string(GlobalSearch(GlobalSearchConfig{
 		ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s",
@@ -67,6 +71,7 @@ func TestGlobalSearchShortcutDisabled(t *testing.T) {
 }
 
 func TestGlobalSearchShortcutChordCustom(t *testing.T) {
+	t.Parallel()
 	h := string(GlobalSearch(GlobalSearchConfig{
 		ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s",
 		Shortcut: "k",
@@ -77,6 +82,7 @@ func TestGlobalSearchShortcutChordCustom(t *testing.T) {
 }
 
 func TestGlobalSearchStickyClass(t *testing.T) {
+	t.Parallel()
 	on := string(GlobalSearch(GlobalSearchConfig{
 		ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "x", NoScriptAction: "/s",
 		Sticky: true,
@@ -87,6 +93,7 @@ func TestGlobalSearchStickyClass(t *testing.T) {
 }
 
 func TestGlobalSearchExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := GlobalSearch(GlobalSearchConfig{
 		ID: "s", Name: "q", Label: "Search", RPCPath: "/s", SignalName: "sig", NoScriptAction: "/s",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -98,6 +105,7 @@ func TestGlobalSearchExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestGlobalSearchRowsFollowsIDAndClasses(t *testing.T) {
+	t.Parallel()
 	cfg := GlobalSearchConfig{
 		ID: "catalog-lookup", Name: "q", Label: "Search",
 		RPCPath: "/s", SignalName: "sig", NoScriptAction: "/search",
@@ -125,6 +133,7 @@ func TestGlobalSearchRowsFollowsIDAndClasses(t *testing.T) {
 }
 
 func TestGlobalSearchRowsRequiresID(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("expected panic on empty id")

@@ -18,6 +18,7 @@ import (
 const gsGoFastrModule = "github.com/DonaldMurillo/gofastr"
 
 func TestGetStartedGoBlocksCompile(t *testing.T) {
+	t.Parallel()
 	page := string((&GetStartedScreen{}).Render())
 	plain := html.UnescapeString(gsStripTags(page))
 	for _, commands := range []string{

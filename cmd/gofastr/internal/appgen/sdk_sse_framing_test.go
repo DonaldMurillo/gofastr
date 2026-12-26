@@ -13,6 +13,7 @@ import (
 )
 
 func TestSDKWatchPreservesSSEData(t *testing.T) {
+	t.Parallel()
 	const stream = "\ufeffevent: bom\ndata: first\n\n" +
 		": heartbeat\n\n" +
 		"event: no-data\n\n" +
@@ -91,6 +92,7 @@ import (
 )
 
 func TestWatchPreservesSSEData(t *testing.T) {
+	t.Parallel()
 	var want, got [][2]string
 	if err := json.Unmarshal([]byte(os.Getenv("SSE_WANT")), &want); err != nil {
 		t.Fatal(err)
@@ -117,6 +119,7 @@ func (body sseResponse) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 func TestWatchDiscardsIncompleteSSEEvent(t *testing.T) {
+	t.Parallel()
 	const complete = "event: done\ndata: complete\n\n"
 	for _, tc := range []struct {
 		name, stream string

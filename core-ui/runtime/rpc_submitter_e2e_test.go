@@ -17,6 +17,7 @@ import (
 // user pressed, as a native submit would. The body was built from the
 // form alone, so intent=publish never reached the handler.
 func TestRPCFormSendsClickedSubmitter(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var bodies []map[string]any
 

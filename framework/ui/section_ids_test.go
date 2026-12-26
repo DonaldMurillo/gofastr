@@ -12,6 +12,7 @@ import (
 // Two same-titled sections on one render get distinct ids, and each
 // region's aria-labelledby names its own heading.
 func TestSameHeadingSectionsGetUniqueIDs(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	a := string(Section(SectionConfig{Heading: "Features", Ctx: ctx}))
 	b := string(Section(SectionConfig{Heading: "Features", Ctx: ctx}))
@@ -40,6 +41,7 @@ func TestSameHeadingSectionsGetUniqueIDs(t *testing.T) {
 
 // Two tab strips on one signal name get distinct tab and panel ids.
 func TestSameSignalTabsGetUniqueIDs(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	cfg := TabsConfig{SignalName: "view", Tabs: []TabItem{{Label: "One"}, {Label: "Two"}}, Ctx: ctx}
 	a, b := string(Tabs(cfg)), string(Tabs(cfg))
@@ -67,6 +69,7 @@ func noDuplicateIDs(t *testing.T, html string) {
 // A heading slug that equals another section's heading id moves aside:
 // "Features" owns features and features-title.
 func TestTitleSlugSkipsHeadingID(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	out := string(Section(SectionConfig{Heading: "Features", Ctx: ctx})) +
 		string(Section(SectionConfig{Heading: "Features title", Ctx: ctx}))
@@ -87,6 +90,7 @@ func TestTitleSlugSkipsHeadingID(t *testing.T) {
 
 // An explicit id wins on the page even when a derived one asked first.
 func TestExplicitSectionIDWins(t *testing.T) {
+	t.Parallel()
 	ids := render.NewRegionBatch(render.WithIDScope(context.Background()), 1)
 	ctx := ids.Context(0)
 	auto := Section(SectionConfig{Heading: "Features", Ctx: ctx})

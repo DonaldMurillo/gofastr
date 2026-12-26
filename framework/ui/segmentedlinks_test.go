@@ -8,6 +8,7 @@ import (
 )
 
 func TestSegmentedLinks(t *testing.T) {
+	t.Parallel()
 	h := string(SegmentedLinks(SegmentedLinksConfig{Label: "Layout", IconOnly: true, Items: []SegmentLink{
 		{Text: "Table", Icon: "list", Href: "/x?as=table", Current: true},
 		{Text: "Cards", Icon: "grid", Href: "/x?as=cards"},
@@ -23,6 +24,7 @@ func TestSegmentedLinks(t *testing.T) {
 }
 
 func TestSegmentedLinksCSSFocusHoverDisabledAndTouchTargets(t *testing.T) {
+	t.Parallel()
 	css := segmentedLinksCSS(style.Theme{})
 	for _, want := range []string{
 		`@media (hover: hover)`,

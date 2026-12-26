@@ -19,6 +19,7 @@ var testFieldControl = headless.FieldControl{
 // component — and a value the picker cannot show marks the shell
 // rather than degrading (headless.Color's own handling).
 func TestColorFieldTextInputHoldsTheRawValue(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"#4F46E5", "transparent", "var(--brand)", "rgb(1 2 3 / 50%)"} {
 		out := string(ColorField(ColorFieldConfig{
 			Name:        "brand",
@@ -44,6 +45,7 @@ func TestColorFieldTextInputHoldsTheRawValue(t *testing.T) {
 // The swatch never overwrites the text input's value, and a non-hex
 // value falls the swatch back to black while the text keeps the truth.
 func TestColorFieldSwatchAndTextAreSeparateValues(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name:        "brand",
 		Value:       "var(--brand)",
@@ -58,6 +60,7 @@ func TestColorFieldSwatchAndTextAreSeparateValues(t *testing.T) {
 }
 
 func TestColorFieldRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("ColorField accepted an empty Name — the hex field is what submits")
@@ -67,6 +70,7 @@ func TestColorFieldRequiresName(t *testing.T) {
 }
 
 func TestColorFieldRequiresAnAccessibleSwatchName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("ColorField accepted an empty SwatchLabel — a control would be announced as nothing")
@@ -81,6 +85,7 @@ func TestColorFieldRequiresAnAccessibleSwatchName(t *testing.T) {
 // one to miss, because a caller wrapping this in its own label sees a
 // labelled control.
 func TestColorFieldNamesBothInputs(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name: "accent", Value: "#fff", SwatchLabel: "Brand colour",
 	}))
@@ -101,6 +106,7 @@ func TestColorFieldNamesBothInputs(t *testing.T) {
 
 // A caller-supplied name on the text input always wins.
 func TestColorFieldDoesNotOverrideACallerSuppliedName(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name: "accent", Value: "#fff", SwatchLabel: "swatch", TextLabel: "ignored",
 		TextAttrs: map[string]string{"aria-labelledby": "my-label"},
@@ -116,6 +122,7 @@ func TestColorFieldDoesNotOverrideACallerSuppliedName(t *testing.T) {
 // Caller attributes survive on both inputs (the theme editor's
 // data-token wiring depends on it), except what the component owns.
 func TestColorFieldPassesAttrsToBothInputs(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name:        "accent",
 		Value:       "#fff",
@@ -139,6 +146,7 @@ func TestColorFieldPassesAttrsToBothInputs(t *testing.T) {
 // data-hui-color, the swatch's tab-order exclusion, the text input's
 // data-hui-affix-input.
 func TestColorFieldShipsTheHeadlessHooks(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name: "accent", Value: "#4F46E5", SwatchLabel: "x",
 	}))
@@ -162,6 +170,7 @@ func TestColorFieldShipsTheHeadlessHooks(t *testing.T) {
 // The field's wiring reaches the text input: the id the outer label
 // points at, the described-by chain, and the invalid and required states.
 func TestColorFieldCarriesTheFieldsWiring(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name:        "accent",
 		Value:       "#fff",
@@ -186,6 +195,7 @@ func TestColorFieldCarriesTheFieldsWiring(t *testing.T) {
 }
 
 func TestColorFieldStandaloneRequired(t *testing.T) {
+	t.Parallel()
 	for _, required := range []bool{false, true} {
 		out := string(ColorField(ColorFieldConfig{Name: "accent", SwatchLabel: "Accent", Required: required}))
 		_, afterHook, _ := strings.Cut(out, "data-hui-affix-input")
@@ -200,6 +210,7 @@ func TestColorFieldStandaloneRequired(t *testing.T) {
 // intrinsic width from pushing the row wider than its container —
 // which is how the theme editor's rail became 2300px tall.
 func TestColorFieldLaysOutAsARow(t *testing.T) {
+	t.Parallel()
 	css := colorFieldCSS(style.Theme{})
 	root := sectionOf(t, css, ".fui-color {")
 	if !strings.Contains(root, "display: flex") {
@@ -212,6 +223,7 @@ func TestColorFieldLaysOutAsARow(t *testing.T) {
 }
 
 func TestColorFieldExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ColorField(ColorFieldConfig{
 		Name:        "n",
 		SwatchLabel: "Colour",
@@ -221,6 +233,7 @@ func TestColorFieldExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestColorFieldDisabled(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name:        "brand",
 		Value:       "#2563EB",

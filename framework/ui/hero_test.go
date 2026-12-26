@@ -12,6 +12,7 @@ import (
 // track grows to its content, so an unbreakable line in Media widens
 // the page past a 390px viewport.
 func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
+	t.Parallel()
 	css := heroCSS(style.Theme{})
 	_, narrow, ok := strings.Cut(css, "@container fui-hero (inline-size <= 980px)")
 	if !ok || !strings.Contains(narrow, "fui-hero__grid { grid-template-columns: minmax(0, 1fr);") {
@@ -20,6 +21,7 @@ func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
 }
 
 func TestHeroExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"single":   Hero(HeroConfig{Title: "T", ExtraAttrs: extra}),
@@ -37,6 +39,7 @@ func TestHeroExtraAttrsOnRoot(t *testing.T) {
 // Footer renders under the actions. Both are caller slots, so neither
 // sits inside a node marked data-cui-internal.
 func TestHeroLedeAndFooterSlots(t *testing.T) {
+	t.Parallel()
 	h := string(Hero(HeroConfig{
 		Title:    "T",
 		Subtitle: "plain lede",
@@ -65,6 +68,7 @@ func TestHeroLedeAndFooterSlots(t *testing.T) {
 }
 
 func TestHeroHeadingLevel(t *testing.T) {
+	t.Parallel()
 	def := string(Hero(HeroConfig{Title: "Default"}))
 	if !strings.Contains(def, `<h1 class="fui-hero__title"`) {
 		t.Errorf("default Hero must render <h1>:\n%s", def)

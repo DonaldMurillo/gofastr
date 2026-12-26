@@ -20,6 +20,7 @@ import (
 // hover prefetch is about to become a click and keeps the default.
 // Chrome reports the hint as the request's scheduler priority.
 func TestPrefetchPriorityFollowsIntent(t *testing.T) {
+	t.Parallel()
 	srv, _ := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	prio := listenPrefetchPriorities(ctx)
@@ -96,6 +97,7 @@ func (p *prefetchPriorities) seen(path string) chromedp.Action[chromedp.Void] {
 // A poll is background freshness: its fetch asks for a low priority so
 // it never contends with what the user is waiting on.
 func TestPollFetchIsLowPriority(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
 <script src="/__gofastr/runtime.js"></script></body></html>`
@@ -134,6 +136,7 @@ func TestPollFetchIsLowPriority(t *testing.T) {
 // the refresh after the user's own write, keeps the default. The first
 // state request is the mount hydration, so only the ticks after it count.
 func TestWidgetPollFetchIsLowPriority(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head></head><body>
 <div class="cui-widget cui-pos-bottom-right" data-cui-widget="poller" role="status"><span data-cui-signal="count">0</span></div>
 <script src="/__gofastr/runtime.js"></script></body></html>`

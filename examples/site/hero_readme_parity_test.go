@@ -13,6 +13,7 @@ import (
 //
 //gofastr:test-reads /README.md
 func TestHeroTabsMatchReadmeQuickstart(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)

@@ -95,6 +95,7 @@ func TestSeedComplexValueEmittedNotNulled(t *testing.T) {
 // check above exists for exactly this fail-late shape; a seed with no
 // database to seed into is the same class one step earlier.
 func TestSeedRequiresDatabase(t *testing.T) {
+	t.Parallel()
 	// A seeded app spec with no app.db is NOT a database-less app: the
 	// generator defaults any entity-bearing app spec to SQLite
 	// (renderAppSpecMain: driver "sqlite", DSN "file:gofastr.db"),
@@ -140,6 +141,7 @@ func TestSeedRequiresDatabase(t *testing.T) {
 // family pins — aborts startup. The doc comment tells the author to use
 // explicit rows; nothing enforces it before the app ships.
 func TestCountSeedRefusesUnfillableRequired(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "CntRel", Module: "example.com/cnt", DBDriver: "sqlite", DBURL: "file:cnt.db"},
 		Entities: []framework.EntityDeclaration{

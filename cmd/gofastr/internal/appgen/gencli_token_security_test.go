@@ -36,6 +36,7 @@ import (
 // window), and login --with-token stdin remains the mint path.
 
 func TestGenCLIRedNoTokenFlag(t *testing.T) {
+	t.Parallel()
 	spec, err := buildCLISpec(cliFixtureDecls(), defaultCLIOptions(), "example.com/app/entities/client")
 	if err != nil {
 		t.Fatalf("setup broken: buildCLISpec: %v", err)

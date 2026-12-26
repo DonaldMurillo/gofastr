@@ -11,18 +11,21 @@ import (
 )
 
 func TestStepWizardRequiresAtLeastOneStep(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	StepWizard(StepWizardConfig{Action: "/wiz"})
 	t.Fatal("expected panic without Steps")
 }
 
 func TestStepWizardRequiresAction(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}}})
 	t.Fatal("expected panic without Action")
 }
 
 func TestStepWizardRejectsOutOfRangeCurrentStep(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	StepWizard(StepWizardConfig{
 		Steps:       []StepWizardStep{{Heading: "A"}},
@@ -33,6 +36,7 @@ func TestStepWizardRejectsOutOfRangeCurrentStep(t *testing.T) {
 }
 
 func TestStepWizardRendersSingleStep(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "name", ID: "name"})
 	h := string(StepWizard(StepWizardConfig{
 		Steps: []StepWizardStep{
@@ -64,6 +68,7 @@ func TestStepWizardRendersSingleStep(t *testing.T) {
 }
 
 func TestStepWizardRendersMultiStepWithNavigation(t *testing.T) {
+	t.Parallel()
 	in1 := html.Input(html.InputConfig{Type: "text", Name: "n1", ID: "n1"})
 	in2 := html.Input(html.InputConfig{Type: "text", Name: "n2", ID: "n2"})
 	in3 := html.Input(html.InputConfig{Type: "text", Name: "n3", ID: "n3"})
@@ -106,6 +111,7 @@ func TestStepWizardRendersMultiStepWithNavigation(t *testing.T) {
 }
 
 func TestStepWizardSecondStepShowsBackAndSubmit(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "n", ID: "n"})
 	h := string(StepWizard(StepWizardConfig{
 		Steps: []StepWizardStep{
@@ -124,6 +130,7 @@ func TestStepWizardSecondStepShowsBackAndSubmit(t *testing.T) {
 }
 
 func TestStepWizardCustomMethod(t *testing.T) {
+	t.Parallel()
 	h := string(StepWizard(StepWizardConfig{
 		Steps:  []StepWizardStep{{Heading: "A"}},
 		Action: "/wiz",
@@ -135,6 +142,7 @@ func TestStepWizardCustomMethod(t *testing.T) {
 }
 
 func TestStepWizardHiddenFields(t *testing.T) {
+	t.Parallel()
 	h := string(StepWizard(StepWizardConfig{
 		Steps:        []StepWizardStep{{Heading: "A"}},
 		Action:       "/wiz",
@@ -146,6 +154,7 @@ func TestStepWizardHiddenFields(t *testing.T) {
 }
 
 func TestStepWizardCustomClass(t *testing.T) {
+	t.Parallel()
 	h := string(StepWizard(StepWizardConfig{
 		Steps:  []StepWizardStep{{Heading: "A"}},
 		Action: "/wiz",
@@ -157,6 +166,7 @@ func TestStepWizardCustomClass(t *testing.T) {
 }
 
 func TestStepWizardCurrentStepHasAriaCurrent(t *testing.T) {
+	t.Parallel()
 	in1 := html.Input(html.InputConfig{Type: "text", Name: "n1", ID: "n1"})
 	in2 := html.Input(html.InputConfig{Type: "text", Name: "n2", ID: "n2"})
 	h := string(StepWizard(StepWizardConfig{
@@ -180,6 +190,7 @@ func TestStepWizardCurrentStepHasAriaCurrent(t *testing.T) {
 
 // StepWizard must validate Method: rejects non-GET/POST.
 func TestStepWizardPanicOnInvalidMethod(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("StepWizard with invalid Method should panic")
@@ -194,6 +205,7 @@ func TestStepWizardPanicOnInvalidMethod(t *testing.T) {
 }
 
 func TestStepWizardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StepWizard(StepWizardConfig{
 		Steps:      []StepWizardStep{{Heading: "A"}},
 		Action:     "/wizard",
@@ -215,6 +227,7 @@ func TestStepWizardExtraAttrsOnRoot(t *testing.T) {
 // the indicator and the step's fields, and marks the form so the
 // behaviour module moves focus to the summary after a failed submit.
 func TestStepWizardRendersValidationSummaryForErrors(t *testing.T) {
+	t.Parallel()
 	h := StepWizard(StepWizardConfig{
 		Action:      "/wiz",
 		CurrentStep: 0,
@@ -262,6 +275,7 @@ func TestStepWizardRendersValidationSummaryForErrors(t *testing.T) {
 // would let two general-only wizards on a page share a title id, and
 // a test that only exercises Errors would stay green through it.
 func TestStepWizardErrorsRequireID(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  StepWizardConfig
@@ -296,6 +310,7 @@ func TestStepWizardErrorsRequireID(t *testing.T) {
 }
 
 func TestStepWizardSPADefaultsAndCSRF(t *testing.T) {
+	t.Parallel()
 	steps := []StepWizardStep{{Heading: "Step 1"}}
 	getHTML := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", Method: "GET"}))
 	if !strings.Contains(getHTML, "data-cui-spa") {

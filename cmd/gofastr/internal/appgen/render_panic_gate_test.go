@@ -12,6 +12,7 @@ import (
 )
 
 func TestGeneratedE2ERejectsRecoveredRenderPanic(t *testing.T) {
+	t.Parallel()
 	root := clitest.RepoRootDir(t)
 	dir := t.TempDir()
 	version, err := clitest.RepoGoVersion(root)

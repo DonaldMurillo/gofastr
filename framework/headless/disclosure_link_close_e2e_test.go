@@ -16,6 +16,7 @@ import (
 // A tab strip inside an open accordion: clicking a tab is in-page
 // selection, not navigation, and the accordion stays open.
 func TestE2E_TabClickInsideDisclosureKeepsItOpen(t *testing.T) {
+	t.Parallel()
 	strip := tabsStrip("inner", "One", "Two")
 	d := Disclosure(DisclosureProps{ID: "acc", Summary: render.Text("Details"), Open: true, Content: strip}, nil)
 	b := startBehaviorServer(t, string(d))
@@ -38,6 +39,7 @@ func TestE2E_TabClickInsideDisclosureKeepsItOpen(t *testing.T) {
 // same-page link closes it. In a reading section (no Dismiss, no
 // Trap) even the plain link leaves it open.
 func TestE2E_DisclosureClosesOnlyForAFollowedLink(t *testing.T) {
+	t.Parallel()
 	links := `<a id="taken" href="#taken-x">Taken</a>` +
 		`<a id="blank" href="#blank-x" target="_blank">Blank</a>` +
 		`<a id="plain" href="#plain-x">Plain</a>`
@@ -88,6 +90,7 @@ func TestE2E_DisclosureClosesOnlyForAFollowedLink(t *testing.T) {
 // A trapped drawer (a site header's phone menu) is a popup too: its
 // same-page link closes it, or the page under it stays inert.
 func TestE2E_DrawerClosesOnAFollowedLink(t *testing.T) {
+	t.Parallel()
 	d := Disclosure(DisclosureProps{ID: "drawer", Summary: render.Text("Menu"), Trap: true,
 		Content: render.Raw(`<a id="pricing" href="#pricing-x">Pricing</a>`)}, nil)
 	b := startBehaviorServer(t, string(d))
@@ -116,6 +119,7 @@ func TestE2E_DrawerClosesOnAFollowedLink(t *testing.T) {
 // scan (the kernel runs one after a swap) must not arm it twice, or
 // closing it would leave the page inert.
 func TestE2E_DrawerOpenAtLoadIsTrapped(t *testing.T) {
+	t.Parallel()
 	d := Disclosure(DisclosureProps{ID: "drawer", Summary: render.Text("Menu"), Trap: true, Open: true,
 		Content: render.Raw(`<a id="pricing" href="#pricing-x">Pricing</a>`)}, nil)
 	b := startBehaviorServer(t, string(d))
@@ -140,6 +144,7 @@ func TestE2E_DrawerOpenAtLoadIsTrapped(t *testing.T) {
 // A checkbox in the summary changes when it is clicked and leaves the
 // section as it was; the summary's button still toggles it.
 func TestE2E_CheckboxInASummaryChanges(t *testing.T) {
+	t.Parallel()
 	d := Disclosure(DisclosureProps{ID: "acc", Content: render.Text("Body"),
 		Summary: render.Raw(`<input type="checkbox" id="pick"><input type="radio" id="only"><button type="button" id="more">More</button>`)}, nil)
 	ctx := behaviorPage(t, startBehaviorServer(t, string(d)))

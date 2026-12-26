@@ -10,6 +10,7 @@ import (
 )
 
 func TestCardRendersHeadingAndBody(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "Recent activity"}, render.Text("BODY"))
 	for _, want := range []string{
 		`data-cui-comp="ui-card"`,
@@ -22,6 +23,7 @@ func TestCardRendersHeadingAndBody(t *testing.T) {
 }
 
 func TestCardVariantsEmitClasses(t *testing.T) {
+	t.Parallel()
 	cases := map[CardVariant]string{
 		CardOutlined: "fui-card--outlined",
 		CardFlat:     "fui-card--flat",
@@ -33,6 +35,7 @@ func TestCardVariantsEmitClasses(t *testing.T) {
 }
 
 func TestCardElevatedHasNoModifier(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "x"})
 	if strings.Contains(string(h), "fui-card--outlined") || strings.Contains(string(h), "fui-card--flat") {
 		t.Fatalf("default elevated variant must emit no modifier:\n%s", h)
@@ -40,12 +43,14 @@ func TestCardElevatedHasNoModifier(t *testing.T) {
 }
 
 func TestCardInteractiveBecomesAnchor(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "Click me", Href: "/x"})
 	mustContain(t, h, `href="/x"`)
 	mustContain(t, h, "fui-card--interactive")
 }
 
 func TestCardCustomHeaderReplacesAutoBlock(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Header: render.Text("CUSTOM_HEADER")}, render.Text("body"))
 	mustContain(t, h, "CUSTOM_HEADER")
 	if strings.Contains(string(h), "fui-card__heading") {
@@ -54,12 +59,14 @@ func TestCardCustomHeaderReplacesAutoBlock(t *testing.T) {
 }
 
 func TestCardFooterRendersWhenSet(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Heading: "x", Footer: render.Text("FOOTER")}, render.Text("body"))
 	mustContain(t, h, "fui-card__footer")
 	mustContain(t, h, "FOOTER")
 }
 
 func TestCardWithoutHeadingFallsBackToDiv(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{}, render.Text("body"))
 	if strings.Contains(string(h), "aria-labelledby") {
 		t.Fatalf("no Heading must not emit aria-labelledby:\n%s", h)
@@ -70,6 +77,7 @@ func TestCardWithoutHeadingFallsBackToDiv(t *testing.T) {
 }
 
 func TestCardExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"div":     Card(CardConfig{ExtraAttrs: extra}),
@@ -84,6 +92,7 @@ func TestCardExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestCardExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Href: "/real", Class: "mine", ExtraAttrs: map[string]string{
 		"Class": "evil", "href": "javascript:alert(1)", "data-cui-comp": "spoof",
 	}})
@@ -100,6 +109,7 @@ func TestCardExtraAttrsCannotOverrideOwned(t *testing.T) {
 // element, so a heading filled in the browser keeps the heading's
 // class and level instead of arriving through a filled header.
 func TestCardHeadingContentRendersInTheHeadingElement(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{HeadingLevel: 2, HeadingContent: render.HTML(`<span data-slot="x"></span>`)}, render.Text("BODY")))
 	want := `<h2 class="fui-card__heading"><span data-slot="x"></span></h2>`
 	if !strings.Contains(h, want) {
@@ -116,6 +126,7 @@ func TestCardHeadingContentRendersInTheHeadingElement(t *testing.T) {
 // the wrapper must not be marked internal (an owned sheet's @scope
 // stops at an internal mark).
 func TestCardLinkWithHeadingContentIsNotInternal(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{Href: "/x", HeadingContent: render.HTML(`<span class="mine">x</span>`)}))
 	if strings.Contains(h, "data-cui-internal") {
 		t.Fatalf("the inner wrapper of a card holding caller heading content is marked internal: %s", h)
@@ -128,6 +139,7 @@ func TestCardLinkWithHeadingContentIsNotInternal(t *testing.T) {
 // A card heading or description holding one long unbreakable token (a
 // query string, a URL) wraps instead of overflowing the card.
 func TestCardTextWrapsLongTokens(t *testing.T) {
+	t.Parallel()
 	css := cardCSS(style.Theme{})
 	for _, sel := range []string{".fui-card__heading {", ".fui-card__description {"} {
 		i := strings.Index(css, sel)
@@ -144,6 +156,7 @@ func TestCardTextWrapsLongTokens(t *testing.T) {
 // TestCardHeadingIDFollowsID: a card with an ID gives its heading
 // "<ID>-title", so a chart inside can name itself with LabelledBy.
 func TestCardHeadingIDFollowsID(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{ID: "pay", Heading: "Payments", HeadingLevel: 2}))
 	if !strings.Contains(h, `id="pay-title"`) || !strings.Contains(h, ">Payments</h2>") {
 		t.Errorf("heading not named pay-title: %s", h)

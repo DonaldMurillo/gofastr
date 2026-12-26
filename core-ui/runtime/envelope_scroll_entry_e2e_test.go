@@ -19,6 +19,7 @@ import (
 // reaches the FIRST /list entry, whose own position is 2000, but the
 // anchor recorded by the later visit put it at 500.
 func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

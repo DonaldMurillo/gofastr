@@ -11,6 +11,7 @@ import (
 )
 
 func TestSiteServesApprovedBrandIcon(t *testing.T) {
+	t.Parallel()
 	baseURL := siteE2EServer(t)
 	source, err := png.Decode(bytes.NewReader(brand.IconPNG()))
 	if err != nil {

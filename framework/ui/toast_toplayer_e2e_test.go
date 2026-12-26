@@ -53,6 +53,7 @@ func rowCount(t *testing.T, ctx context.Context) int {
 // A toast shows above a popover that was already open over its corner,
 // with the stack still at the bottom right.
 func TestToastStackRisesIntoTheTopLayer(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `document.getElementById('cover').showPopover()`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -73,6 +74,7 @@ func TestToastStackRisesIntoTheTopLayer(t *testing.T) {
 
 // The stack leaves the top layer once its last toast goes.
 func TestToastStackLeavesTheTopLayerWhenEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__toastID = window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
 	if !pollJS(ctx, stackHost+`.matches(':popover-open')`) {
@@ -87,6 +89,7 @@ func TestToastStackLeavesTheTopLayerWhenEmpty(t *testing.T) {
 // A toast raised while a modal dialog is open is held, and shows once
 // the dialog closes.
 func TestToastHeldWhileAModalIsOpen(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `document.getElementById('dlg').showModal()`, nil)
 	var id string
@@ -107,6 +110,7 @@ func TestToastHeldWhileAModalIsOpen(t *testing.T) {
 // A stack made inert (a focus trap that inerts the page's other
 // children) holds its toasts the same way until it is live again.
 func TestToastHeldWhileTheStackIsInert(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, stackHost+`.setAttribute('inert', '')`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -124,6 +128,7 @@ func TestToastHeldWhileTheStackIsInert(t *testing.T) {
 // backdrop) holds toasts too: widgets.js lists it on _modalStack while it
 // is open and dispatches fui:widget-close when it closes.
 func TestToastHeldWhileAWidgetModalIsOpen(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `(window.__gofastr._modalStack = window.__gofastr._modalStack || []).push('custom')`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -140,6 +145,7 @@ func TestToastHeldWhileAWidgetModalIsOpen(t *testing.T) {
 // A toast raised after a popover opened over an already-raised stack
 // shows above that popover, and focus on the first toast stays put.
 func TestToastRisesAgainOverALaterPopover(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'First', ttl: 0})`, nil)
 	if !pollJS(ctx, stackHost+`.matches(':popover-open')`) {
@@ -171,6 +177,7 @@ func TestToastRisesAgainOverALaterPopover(t *testing.T) {
 // A row a signal swap puts inside a closed stack opens the stack's
 // widget, as a toast() row does.
 func TestToastRowSwappedIntoAStackOpensIt(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `document.querySelector('[data-cui-toast-stack="toasts"]').insertAdjacentHTML('beforeend', '<div id="slot"></div>')`, nil)
 	settle()
@@ -188,6 +195,7 @@ func TestToastRowSwappedIntoAStackOpensIt(t *testing.T) {
 // Dismissing a row a signal swap put in a slot inside the stack keeps
 // the widget up while another row remains.
 func TestToastDismissInASlotKeepsTheStackUp(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Kept', ttl: 0})`, nil)
 	evalJS(t, ctx, `document.querySelector('[data-cui-toast-stack="toasts"]').insertAdjacentHTML('beforeend', '<div id="slot"><div data-hui-toast data-hui-toast-id="swapped" role="status">Swapped</div></div>')`, nil)
@@ -210,6 +218,7 @@ func TestToastDismissInASlotKeepsTheStackUp(t *testing.T) {
 // live, and leaving fullscreen fires nothing the hold watches: a toast
 // raised over it shows at once, above it.
 func TestToastShowsOverAFullscreenElement(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `(() => { const b = document.createElement('button'); b.id = 'fs'; b.textContent = 'Fullscreen'; b.addEventListener('click', () => document.getElementById('cover').requestFullscreen()); document.body.prepend(b); })()`, nil)
 	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`fs`))); err != nil {
@@ -228,6 +237,7 @@ func TestToastShowsOverAFullscreenElement(t *testing.T) {
 // popover attribute, so its toast still draws instead of being hidden by
 // the browser's rule for a [popover] out of the top layer.
 func TestToastStackTheBrowserWillNotRaiseStillDraws(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `HTMLElement.prototype.showPopover = function () { throw new DOMException('refused', 'InvalidStateError'); }`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -245,6 +255,7 @@ func TestToastStackTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 // closing dialog handing it back to <body>) rises again when the arrival
 // scan sees it.
 func TestMovedToastStackRisesAgain(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
 	if !pollJS(ctx, stackHost+`.matches(':popover-open')`) {
@@ -261,6 +272,7 @@ func TestMovedToastStackRisesAgain(t *testing.T) {
 // headless-feedback does not wait on widgets.js for the step. The page
 // never loads widgets.js here.
 func TestToastStackRisesBeforeTheWidgetRuntimeLoads(t *testing.T) {
+	t.Parallel()
 	ctx := toastPage(t, chromedptest.Send(network.Enable, network.EnableParams{}), chromedptest.Send(network.SetBlockedURLs, network.SetBlockedURLsParams{URLPatterns: []*network.BlockPattern{
 		{URLPattern: "*://*:*/__gofastr/runtime/widgets.js*", Block: true},
 	}}))

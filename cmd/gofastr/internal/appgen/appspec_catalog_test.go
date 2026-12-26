@@ -47,6 +47,7 @@ import (
 )
 
 func TestCatalogProbe(t *testing.T) {
+	t.Parallel()
 	c, err := i18n.LoadJSONCatalog(localeFS, "locales")
 	if err != nil {
 		t.Fatal(err)

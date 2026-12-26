@@ -12,6 +12,7 @@ import (
 // spreads that link over the card and lifts the card's own controls
 // above it, and Article makes the root an <article>.
 func TestCardHeadingHrefStretchesTheHeadingLink(t *testing.T) {
+	t.Parallel()
 	h := string(Card(CardConfig{
 		Heading: "Release", HeadingHref: "/blog/r", Article: true,
 		Footer: render.HTML(`<button type="button">Share</button>`),
@@ -44,6 +45,7 @@ func TestCardHeadingHrefStretchesTheHeadingLink(t *testing.T) {
 // Header replaces the heading block, so with HeadingHref it would drop
 // the card's one link while the card still looks clickable.
 func TestCardHeadingHrefRefusesHeader(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("Card with HeadingHref and Header did not panic")
