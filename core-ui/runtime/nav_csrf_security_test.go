@@ -16,6 +16,7 @@ import (
 )
 
 func TestNavigationRefreshesCSRFToken(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, options := range []csrfNavOptions{
 		{}, {partial: true}, {missing: true}, {partial: true, missing: true},
 		{marked: true}, {partial: true, marked: true},
@@ -34,7 +35,7 @@ type csrfNavOptions struct{ partial, missing, marked, cached, envelope bool }
 func navigationRefreshesCSRF(t *testing.T, options csrfNavOptions) {
 	var rotated atomic.Bool
 	base := csrfNavPage(t, options, &rotated)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(base), chromedp.WaitVisible(`#go`),
 		chromedp.Evaluate[chromedp.Void](`window.stamp=1;window.naved='';
 window.addEventListener('gofastr:navigate',event=>{
@@ -175,6 +176,7 @@ func csrfNavStep(t *testing.T, ctx context.Context, link string) {
 }
 
 func TestPrefetchReplayKeepsRotatedCSRFToken(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, navigator := range []string{"frag", "envelope"} {
 		t.Run(navigator, func(t *testing.T) { prefetchReplayKeepsCSRF(t, navigator) })
 	}
@@ -194,7 +196,7 @@ func prefetchReplayKeepsCSRF(t *testing.T, navigator string) {
 	base := plainFormPage(t, head, body, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}), prefetchCSRFAnswer(navigator, &requests, &prefetches))
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(base), chromedp.WaitVisible(`#next`),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope')`),

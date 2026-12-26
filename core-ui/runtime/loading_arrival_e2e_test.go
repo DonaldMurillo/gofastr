@@ -12,7 +12,7 @@ import (
 )
 
 func TestLoadingArrivesWithNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>Late loading layout</title>
 <script type="application/json" id="gofastr-routes">[{"path":"/","layouts":["l:x"]},{"path":"/warm","layouts":["l:x"]},{"path":"/introduced","layouts":["l:x","l:y"]},{"path":"/slow","layouts":["l:x","l:y"]}]</script>
 </head><body><nav><a id="warm" href="/warm">Warm</a><a id="introduce" href="/introduced">Introduce</a><a id="slow" href="/slow">Slow</a></nav>
@@ -43,7 +43,7 @@ func TestLoadingArrivesWithNavigation(t *testing.T) {
 		},
 	})
 	t.Cleanup(release)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
 		chromedp.Click(chromedp.ID(`warm`)),

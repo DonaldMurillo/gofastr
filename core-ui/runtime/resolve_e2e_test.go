@@ -158,12 +158,12 @@ func waitTextExact(t *testing.T, ctx context.Context, sel, want string) {
 // document's vocabulary is ignored. All asserted through the
 // gofastr:transition event's types.
 func TestTransitionPickedByDestination(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newResolveSite(t)
 	s.pickOf["/a"] = "slide"
 	s.pickOf["/b"] = "fade"
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
@@ -312,9 +312,9 @@ func newParamSite(t *testing.T) *paramSite {
 // under the shell), and the same project's deeper pages keep it (the
 // typed filter survives, and Back replays the layer).
 func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newParamSite(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/projects/billing"))
 	waitTextContent(t, ctx, `#page`, "/projects/billing")
 
@@ -395,9 +395,9 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 // Mutation it catches: removing the listener's setAttribute leaves the
 // origin chain's vocabulary gating every pick.
 func TestTransitionVocabularyCopyIsModuleOwned(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newResolveSite(t)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),

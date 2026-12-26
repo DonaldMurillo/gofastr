@@ -20,7 +20,7 @@ import (
 // a key repeats and a scalar when it occurs once, matching the
 // repeated-key shape the GET + urlencoded paths already produce.
 func TestDispatchRPC_MultiValueFormKeys(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var got map[string]any
 	hits := 0
@@ -62,7 +62,7 @@ func TestDispatchRPC_MultiValueFormKeys(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),

@@ -22,7 +22,7 @@ import (
 // next hover/focus retries — to click a tab the pointer must cross the
 // strip, which fires pointerover again.
 func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	var loaded bool
 	if err := chromedp.Do(ctx,
