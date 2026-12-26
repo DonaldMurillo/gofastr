@@ -330,11 +330,12 @@ in `.claude/settings.json`).
 
 ## What lint refuses
 
-- A separate `primitives/config.yml`, a `gofastr.settings.yml` that is
-  miscapitalized, invalid or not a regular file at the registry root,
-  an unknown key under `primitives`, an invalid `strict` boolean,
-  a missing configured source, or a path that is not a clean, project-relative
-  path. `analyzers` requires both `dir` and `suite`. `contracts` requires `catalog`.
+- A separate `primitives/config.yml`, a `gofastr.settings.yml` or `primitives.yml` that is
+  miscapitalized, invalid or not a regular file at the registry root, both `gofastr.settings.yml`
+  and `primitives.yml` present together, an unknown key under `primitives`, an invalid `strict` boolean,
+  an unsafe `tool_command`, an overly broad `directive_prefixes` entry, an invalid `import_check_pkg`,
+  invalid `concepts` or `path_aliases` entries, a missing configured source, or a path that is not a
+  clean, project-relative path. `analyzers` requires both `dir` and `suite`. `contracts` requires `catalog`.
 - An empty `owned_go` list, overlapping roots or a root with no non-test Go
   source. Each non-test Go file below those roots must have a `code` owner.
   Use `[.]` for the whole project, including nested modules. The scan skips
@@ -382,10 +383,7 @@ in `.claude/settings.json`).
   on `call_order`, or a live violation against the checked tree.
 - A `where` selector on an invariant without `judge`, or whose value is not a valid
   regular expression.
-- An `obligations` entry with an unknown `kind`, an `extra_tests` target that is not
-  a Go package directory, a `co_change` entry with an unknown `when` trigger or
-  nonexistent target, a `run_gen` entry missing `command` or a valid `verified_by`
-  test, or a `manual_gate` entry with an unknown `surface` or empty `instruction`.
+- An `obligations` entry with an unknown `kind`, an `extra_tests` entry missing both `targets` and `command` or naming a target that is not a Go package/test directory (or, when `command:` is set, matches no file), a `co_change` entry with an unknown `when` trigger or nonexistent target, a `run_gen` entry missing `command` or a valid `verified_by` Go test (`<pkg>.<TestName>`) or non-Go test file, or a `manual_gate` entry with an unknown `surface` or empty `instruction`.
 - A project-wide `enforced_by` limit exceeded or set to an invalid value.
   `max_markdown_files` takes a non-negative integer and counts `.md` files
   case-insensitively. `max_go_comment_percent` takes an integer from 0 to
@@ -434,9 +432,10 @@ output and orphan is a regular file with the primitives generator header.
 Move any unrelated file or symlink with that name before running `gen`.
 
 In every external module, `gofastr primitives gen` and `Registry.Generate` emit tests
-that import `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck`.
-Its `Run` function checks each `Ban` against the app package's dependencies,
-listed with no build tags whatever `GOFLAGS` sets.
+that import `github.com/DonaldMurillo/gofastr/cmd/primitives/importcheck` (or the
+configured `import_check_pkg` override, aliased as `importcheck` when its last path
+segment differs). Its `Run` function checks each `Ban` against the app package's
+dependencies, listed with no build tags whatever `GOFLAGS` sets.
 
 ## Judged invariants
 
@@ -445,9 +444,9 @@ Prefer `enforced_by`. Use `judge` alone only for a rule no test, declarative
 only specific code sites can violate it. `go run ./cmd/primitives judge --json`
 lists the questions that apply to the files changed against the default base,
 or to the paths you name instead (`judge <path>...`), each with its rule,
-files, and matched `sites` (skipping Go comments), for a reviewer model to
-answer. It asks nothing itself and costs nothing: questions are limited to
-changed files on judged invariants.
+files, and matched `sites` (skipping language comments via `LanguageAdapter`),
+for a reviewer model to answer. It asks nothing itself and costs nothing:
+questions are limited to changed files on judged invariants.
 
 ## Proving the named tests
 

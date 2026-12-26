@@ -36,6 +36,9 @@ func parsePlanArgs(args []string) (asJSON bool, words []string, ok bool) {
 			return asJSON, append(words, args[i+1:]...), true
 		}
 		if a == "--json" {
+			if asJSON {
+				return false, nil, false
+			}
 			asJSON = true
 			continue
 		}
@@ -178,15 +181,18 @@ func parseCompileRuleArgs(args []string) (asJSON bool, primID string, words []st
 		case args[i] == "--":
 			return asJSON, primID, append(words, args[i+1:]...), true
 		case args[i] == "--json":
+			if asJSON {
+				return false, "", nil, false
+			}
 			asJSON = true
 		case strings.HasPrefix(args[i], "--primitive="):
 			val := strings.TrimPrefix(args[i], "--primitive=")
-			if val == "" || strings.HasPrefix(val, "-") {
+			if primID != "" || val == "" || strings.HasPrefix(val, "-") {
 				return false, "", nil, false
 			}
 			primID = val
 		case args[i] == "--primitive":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+			if primID != "" || i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
 				return false, "", nil, false
 			}
 			i++

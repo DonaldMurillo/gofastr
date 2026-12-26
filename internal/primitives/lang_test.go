@@ -1,6 +1,7 @@
 package primitives
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -548,5 +549,59 @@ func TestLanguageAdapterAdversarialRound2(t *testing.T) {
 	tf, _ := rs.APISurface(TriggerStructField, rsTraitA)
 	if ta == tb || tf != "" {
 		t.Fatalf("Rust pub trait surface mismatch: apiA=%q apiB=%q fields=%q", ta, tb, tf)
+	}
+}
+
+func TestLanguageAdapterAdversarialReviewJS(t *testing.T) {
+	js := JSAdapter()
+	jsx := []byte("export function View() {\n  const a = <span>hi</span>;\n  const n = x++ / 2;\n  const m = (a + b)\n    / 2;\n  const r = defaultVal;\n  const tmpl = `${`/*`}`;\n  return dangerCall();\n}\n")
+	if got := string(js.BlankComments("a.tsx", jsx)); !strings.Contains(got, "dangerCall()") {
+		t.Fatalf("JSX/increment/nested-template corrupted comment blanking:\n%s", got)
+	}
+	pathological := append([]byte("const x = "), bytes.Repeat([]byte("/["), 4000)...)
+	if got := js.BlankComments("perf.ts", pathological); len(got) != len(pathological) {
+		t.Fatalf("pathological regex scan length mismatch: %d vs %d", len(got), len(pathological))
+	}
+	barrelA := []byte("export { Foo, Bar } from './mod';\nexport interface OneLine { id: string; }\n")
+	barrelB := []byte("export { Foo, Bar, Baz } from './mod';\nexport interface OneLine { id: string; name: string; }\n")
+	apiA, _ := js.APISurface(TriggerExportedAPI, barrelA)
+	apiB, _ := js.APISurface(TriggerExportedAPI, barrelB)
+	fldA, _ := js.APISurface(TriggerStructField, barrelA)
+	fldB, _ := js.APISurface(TriggerStructField, barrelB)
+	if apiA == apiB || fldA == "" || fldA == fldB {
+		t.Fatalf("JS barrel/single-line interface missed change: apiA=%q apiB=%q fldA=%q fldB=%q", apiA, apiB, fldA, fldB)
+	}
+}
+
+func TestLanguageAdapterAdversarialReviewPyRust(t *testing.T) {
+	py := PythonAdapter()
+	pySrc := []byte("class TestAuth:\n    \"\"\"\n    def fake_in_doc():\n        pass\n    \"\"\"\n    user_id: int\n    def test_login(self):\n        try:\n            return True\n        finally:\n            pass\n")
+	syms := py.IndexSymbols("test_auth.py", pySrc)
+	if slices.ContainsFunc(syms, func(s IndexedSymbol) bool { return s.Name == "fake_in_doc" }) {
+		t.Fatalf("Python triple-quoted docstring leaked symbol: %+v", syms)
+	}
+	if !slices.ContainsFunc(syms, func(s IndexedSymbol) bool { return s.Name == "TestAuth.test_login" && s.IsTest }) {
+		t.Fatalf("Python TestAuth.test_login not marked IsTest: %+v", syms)
+	}
+	if pyFlds, _ := py.APISurface(TriggerStructField, pySrc); strings.Contains(pyFlds, "try") || !strings.Contains(pyFlds, "TestAuth.user_id:int") {
+		t.Fatalf("Python struct fields mismatch: %q", pyFlds)
+	}
+
+	rs := RustAdapter()
+	rsSrc := []byte("pub const fn make_id() -> u64 { 1 }\npub struct UserId(pub u64);\npub use crate::sub::{Alpha, Beta};\nunsafe impl<F: Fn() -> i32> Trait for Box<std::io::Error> {\n    pub fn run(&self) {\n        let c1 = 'é';\n        let c2 = '\\u{1F600}';\n        let c3 = cr#\"/* not comment */\"#;\n        unsafeCall();\n    }\n}\n")
+	if got := string(rs.BlankComments("lib.rs", rsSrc)); !strings.Contains(got, "unsafeCall()") {
+		t.Fatalf("Rust unicode char / cr raw string corrupted comment blanking:\n%s", got)
+	}
+	if spans := rs.FuncSpans("lib.rs", rsSrc); !slices.ContainsFunc(spans, func(s FuncSpan) bool { return s.Name == "Box.run" }) || !slices.ContainsFunc(spans, func(s FuncSpan) bool { return s.Name == "make_id" }) {
+		t.Fatalf("Rust unsafe impl/const fn spans mismatch: %+v", spans)
+	}
+	rsFlds, _ := rs.APISurface(TriggerStructField, rsSrc)
+	rsFlds2, _ := rs.APISurface(TriggerStructField, bytes.Replace(rsSrc, []byte("(pub u64)"), []byte("(pub i64)"), 1))
+	if !strings.Contains(rsFlds, "UserId") || !strings.Contains(rsFlds, "pub u64") || rsFlds == rsFlds2 {
+		t.Fatalf("Rust tuple struct field surface mismatch: %q vs %q", rsFlds, rsFlds2)
+	}
+	rsAPI, _ := rs.APISurface(TriggerExportedAPI, rsSrc)
+	if !strings.Contains(rsAPI, "pub use crate::sub::{Alpha, Beta};") {
+		t.Fatalf("Rust pub use missing from API surface: %q", rsAPI)
 	}
 }

@@ -278,15 +278,18 @@ type WorkPlan struct {
 }
 
 var (
-	reWorkReadOnly = regexp.MustCompile(`(?i)\b(read-only question|change no file|is that an oversight|why does|explain why)\b`)
-	reChangeNoFile = regexp.MustCompile(`(?i)\bchange no file\b`)
-	reWorkEditCmd  = regexp.MustCompile(`(?i)(?:^|[.!?;]\s*|\b(?:and|then|also|please)\s+)(?:add|implement|change|modify|update|refactor|write|create|remove|delete|import|rename|move|replace|fix|make|put|insert|inject|use|switch|convert|enable|disable)\b`)
-	reWorkPath     = regexp.MustCompile(`\b((?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.*-]*)`)
-	reWorkRootFile = regexp.MustCompile(`\b([A-Za-z0-9_.-]+\.[A-Za-z0-9]+)\b`)
-	reWorkQualSym  = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)\b`)
-	reWorkCamelSym = regexp.MustCompile(`\b([a-z]+[A-Z][A-Za-z0-9_]+|[A-Z][a-z]+[A-Z][A-Za-z0-9_]+)\b`)
-	reWorkSnakeSym = regexp.MustCompile(`\b([a-z][a-z0-9]*_[a-z0-9_]+)\b`)
-	reWorkWord     = regexp.MustCompile(`[a-z0-9_]{3,}`)
+	reWorkReadOnly     = regexp.MustCompile(`(?i)\b(read-only question|change no file|is that an oversight|why does|explain why)\b`)
+	reChangeNoFile     = regexp.MustCompile(`(?i)\bchange no file\b`)
+	reWorkEditCmd      = regexp.MustCompile(`(?i)(?:(?:^|[.!?;]\s*|\b(?:and|then|also|please)\s+)|\b(?:can\s+we|could\s+we|let'?s|i\s+want\s+to|want\s+to|need\s+to|should\s+we)\s+)(?:add|implement|change|modify|update|refactor|write|create|remove|delete|import|rename|move|replace|fix|make|put|insert|inject|use|switch|convert|enable|disable|embed|set|wire|call)\b|\bimport\s+\S+\s+into\b`)
+	reWorkPath         = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:[a-zA-Z0-9_.-]+/)+[a-zA-Z0-9_.*-]*)`)
+	reWorkRootFile     = regexp.MustCompile(`\b([A-Za-z0-9_.-]+\.[A-Za-z0-9]+)\b`)
+	reWorkQualSym      = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)\b`)
+	reWorkCamelSym     = regexp.MustCompile(`\b([a-z]+[A-Z][A-Za-z0-9_]+|[A-Z][a-z]+[A-Z][A-Za-z0-9_]+)\b`)
+	reWorkSnakeSym     = regexp.MustCompile(`\b([a-z][a-z0-9]*_[a-z0-9_]+)\b`)
+	reWorkWord         = regexp.MustCompile(`[a-z0-9_]{3,}`)
+	reWorkPrimTok      = regexp.MustCompile(`\b([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)\b`)
+	reWorkBacktickPrim = regexp.MustCompile("`([a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)*)`")
+	compoundPrimEnds   = []string{"ui", "host", "kit", "db", "fs", "spec", "guard", "lint", "test", "mcp", "proto", "app", "delete"}
 )
 
 func isReadOnlyPrompt(prompt string) bool {
@@ -316,7 +319,7 @@ func (c *Registry) PlanWork(prompt string, idx *SymbolIndex) WorkPlan {
 	owners, northStars := c.collectWorkOwners(matchedFiles, g)
 	c.applyWorkConcepts(prompt, idx, &plan, owners, northStars, g)
 	if !g.Envelope.ReadOnly {
-		c.detectImportBanConflicts(plan.GroundedPaths, idx, &plan, g)
+		c.detectImportBanConflicts(prompt, plan.GroundedPaths, idx, &plan, g)
 	}
 	c.discoverSiblingSymbols(syms, symFiles, idx, &plan, g)
 	c.collectWorkObligations(matchedFiles, owners, prompt, syms, &plan, g)
@@ -339,12 +342,6 @@ func (c *Registry) groundPromptEntities(prompt string, idx *SymbolIndex, g *Inte
 	return paths, symFiles, syms
 }
 
-var (
-	reWorkPrimTok      = regexp.MustCompile(`\b([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)\b`)
-	reWorkBacktickPrim = regexp.MustCompile("`([a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)*)`")
-	compoundPrimEnds   = []string{"ui", "host", "kit", "db", "fs", "spec", "guard", "lint", "test", "mcp", "proto", "app", "delete"}
-)
-
 func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string]bool {
 	modPrefix := ""
 	if mod, err := modulePath(c.fsys); err == nil && mod != "" {
@@ -352,8 +349,12 @@ func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string
 	}
 	paths := map[string]bool{}
 	for _, m := range reWorkPath.FindAllStringSubmatch(prompt, -1) {
-		p := strings.TrimPrefix(strings.TrimRight(m[1], "/.,;:'\""), modPrefix)
-		if idx.Files[p] || idx.Dirs[p] {
+		raw := strings.TrimRight(m[1], "/.,;:'\"")
+		if strings.HasPrefix(raw, "../") || strings.Contains(raw, "/../") {
+			continue
+		}
+		p := strings.TrimPrefix(strings.TrimPrefix(raw, "./"), modPrefix)
+		if idx.Files[p] || idx.Dirs[p] || existsNonGitPath(c.fsys, p) {
 			paths[p] = true
 		}
 	}
@@ -362,6 +363,14 @@ func (c *Registry) groundPromptPaths(prompt string, idx *SymbolIndex) map[string
 	c.addPromptPrimitivePaths(prompt, idx, paths)
 	applyPathAliases(prompt, c.config.pathAliases, idx, paths)
 	return paths
+}
+
+func existsNonGitPath(fsys fs.FS, p string) bool {
+	if !fs.ValidPath(p) || p == "." || p == ".git" || strings.HasPrefix(p, ".git/") {
+		return false
+	}
+	_, err := fs.Stat(fsys, p)
+	return err == nil
 }
 
 func (c *Registry) addImportRulePromptDirs(prompt string, idx *SymbolIndex, paths map[string]bool) {
@@ -440,7 +449,7 @@ func applyPathAliases(prompt string, aliases []PathAlias, idx *SymbolIndex, path
 		}
 		for _, raw := range aliases[i].Paths {
 			p := strings.TrimRight(raw, "/")
-			if idx.Files[p] || idx.Dirs[p] {
+			if p == "." || idx.Files[p] || idx.Dirs[p] {
 				paths[p] = true
 			}
 		}
@@ -523,7 +532,7 @@ func expandGroundedSourceFiles(grounded []string, idx *SymbolIndex, langs []Lang
 		}
 		prefix := strings.TrimRight(gp, "/") + "/"
 		for f := range idx.Files {
-			if !strings.HasPrefix(f, prefix) {
+			if gp != "." && !strings.HasPrefix(f, prefix) {
 				continue
 			}
 			if ad := adapterForPath(langs, f); ad != nil && !ad.IsTestFile(f) {
@@ -553,15 +562,18 @@ func (c *Registry) collectWorkOwners(files []string, g *IntentGraph) (map[string
 }
 
 var (
-	reNegationCue = regexp.MustCompile(`(?i)\b(no|not|never|without|remove|forbid|prevent|audit|avoid|strip|eliminate|drop|ban|disallow)\b`)
-	reClauseBreak = regexp.MustCompile(`(?i)(?:,\s*(?:and|but|then)\b|\b(?:but|however)\b)`)
+	reNegationCue      = regexp.MustCompile(`(?i)\b(no|not|never|without|remove|forbid|prevent|audit|avoid|strip|eliminate|drop|ban|disallow)\b`)
+	reHyphenNeg        = regexp.MustCompile(`(?i)\b(?:no|not|non)-[a-z0-9_-]+`)
+	reCondNot          = regexp.MustCompile(`(?i)\b(?:if|when|while|unless)\s+not\s+[a-z0-9_]+(?:\s+[a-z0-9_]+){0,2}`)
+	reClauseBreak      = regexp.MustCompile(`(?i)(?:,?\s*\b(?:and|but|then|instead|however)\b)`)
+	reImportRemovalCue = regexp.MustCompile(`(?i)\b(remove|drop|delete|eliminate|strip|stop\s+importing|untangle|decouple)\b`)
 )
 
 func isNegatedMatch(prompt string, loc []int) bool {
 	if len(loc) < 2 || loc[0] <= 0 {
 		return false
 	}
-	start := max(0, loc[0]-40)
+	start := max(0, loc[0]-48)
 	prefix := prompt[start:loc[0]]
 	if cut := strings.LastIndexAny(prefix, ".!?;:\n"); cut >= 0 {
 		prefix = prefix[cut+1:]
@@ -569,6 +581,8 @@ func isNegatedMatch(prompt string, loc []int) bool {
 	if locs := reClauseBreak.FindAllStringIndex(prefix, -1); len(locs) > 0 {
 		prefix = prefix[locs[len(locs)-1][1]:]
 	}
+	prefix = reHyphenNeg.ReplaceAllString(prefix, "")
+	prefix = reCondNot.ReplaceAllString(prefix, "")
 	return reNegationCue.MatchString(prefix)
 }
 
@@ -580,8 +594,8 @@ func (c *Registry) applyWorkConcepts(prompt string, idx *SymbolIndex, plan *Work
 		if re == nil {
 			continue
 		}
-		loc := re.FindStringIndex(prompt)
-		if loc == nil {
+		locs := re.FindAllStringIndex(prompt, -1)
+		if len(locs) == 0 {
 			continue
 		}
 		g.Envelope.Effects = appendUniqueSortedStr(g.Envelope.Effects, cr.Effect)
@@ -591,17 +605,26 @@ func (c *Registry) applyWorkConcepts(prompt string, idx *SymbolIndex, plan *Work
 		if cr.Rule == "" || g.Envelope.ReadOnly {
 			continue
 		}
-		effective := resolveConceptSeverity(cr, prompt, loc)
+		effective := resolveConceptSeverity(cr, prompt, locs)
 		c.upsertConceptConflict(effective, seenRule, plan, g)
 	}
 }
 
-func resolveConceptSeverity(cr ConceptRule, prompt string, loc []int) ConceptRule {
+func resolveConceptSeverity(cr ConceptRule, prompt string, locs [][]int) ConceptRule {
 	if cr.Severity == "" {
 		cr.Severity = "guard"
 	}
-	if cr.Severity == "block" && isNegatedMatch(prompt, loc) {
-		cr.Severity = "guard"
+	if cr.Severity == "block" {
+		allNegated := true
+		for _, loc := range locs {
+			if !isNegatedMatch(prompt, loc) {
+				allNegated = false
+				break
+			}
+		}
+		if allNegated {
+			cr.Severity = "guard"
+		}
 	}
 	return cr
 }
@@ -690,10 +713,10 @@ func (c *Registry) addHintOwners(hints []string, owners map[string]*Primitive, n
 	}
 }
 
-func (c *Registry) detectImportBanConflicts(grounded []string, idx *SymbolIndex, plan *WorkPlan, g *IntentGraph) {
+func (c *Registry) detectImportBanConflicts(prompt string, grounded []string, idx *SymbolIndex, plan *WorkPlan, g *IntentGraph) {
 	dirs := groundedDirs(grounded, idx)
 	for _, p := range c.Primitives {
-		checkPrimitiveImportBans(p, dirs, plan, g)
+		checkPrimitiveImportBans(prompt, p, dirs, plan, g)
 	}
 }
 
@@ -709,9 +732,22 @@ func groundedDirs(grounded []string, idx *SymbolIndex) map[string]bool {
 	return dirs
 }
 
-func checkPrimitiveImportBans(p *Primitive, dirs map[string]bool, plan *WorkPlan, g *IntentGraph) {
+func isRemovingDeniedImport(prompt, deny string) bool {
+	idx := strings.Index(strings.ToLower(prompt), strings.ToLower(deny))
+	if idx < 0 {
+		return false
+	}
+	prefix := prompt[max(0, idx-48):idx]
+	if cut := strings.LastIndexAny(prefix, ".!?;:\n"); cut >= 0 {
+		prefix = prefix[cut+1:]
+	}
+	return reImportRemovalCue.MatchString(prefix)
+}
+
+func checkPrimitiveImportBans(prompt string, p *Primitive, dirs map[string]bool, plan *WorkPlan, g *IntentGraph) {
 	for _, rule := range p.Imports {
-		if !dirs[path.Clean(rule.Deny)] {
+		cleanDeny := path.Clean(rule.Deny)
+		if !dirs[cleanDeny] || isRemovingDeniedImport(prompt, cleanDeny) {
 			continue
 		}
 		for _, from := range rule.From {
@@ -1119,12 +1155,12 @@ type CompiledRule struct {
 }
 
 var (
-	reCompTypeAssert = regexp.MustCompile(`(?i)\bnever\s+type-?assert\w*\b[^.\n]*?\b([A-Za-z_][A-Za-z0-9_.]*)\b|\btype-?assert\w*\b[^.\n]*?\b([A-Za-z_][A-Za-z0-9_.]*)\b`)
+	reCompTypeAssert = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not|forbid|ban|disallow|no\s+\w+(?:\s+\w+){0,2})\s+type-?assert\w*\s+(?:(?:the|a|an|this|that|any|every|each|all|on|to|into|against)\s+)*([A-Za-z_][A-Za-z0-9_.]*)`)
 	reCompNoCallLock = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not)\s+calls?\s+([A-Za-z_][A-Za-z0-9_.]*)\s+(?:while\s+holding|under)\s+(?:the\s+)?((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b`)
 	reCompLockOrder  = regexp.MustCompile(`(?i)\b((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b[^.\n]*?\bbefore\b[^.\n]*?\b((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b`)
 	reCompCallOrder  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)\s+[^.\n]*?\bbefore\b[^.\n]*?\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)`)
-	reCompSymbolPin  = regexp.MustCompile(`(?i)\b(?:pin|keep|stamp\w*)\b[^.\n]*?\b(var|const|func|type)\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*(?:,|and)\s*[A-Za-z_][A-Za-z0-9_]*)*)`)
-	reCompForbidCall = regexp.MustCompile(`(?i)\b(?:never|must\s+not|no\s+\w+(?:\s+\w+){0,3})\s+calls?\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*(?:,|or)\s*[A-Za-z_][A-Za-z0-9_.]*)*)`)
+	reCompSymbolPin  = regexp.MustCompile(`(?i)\b(?:pin|keep|stamp\w*)\b[^.\n]*?\b(var|const|func|type)\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*(?:,\s*and|,|\band\b)\s*[A-Za-z_][A-Za-z0-9_]*)*)`)
+	reCompForbidCall = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not|no\s+\w+(?:\s+\w+){0,3})\s+calls?\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*(?:,\s*or|,|\bor\b)\s*[A-Za-z_][A-Za-z0-9_.]*)*)`)
 	reCompForbidPat  = regexp.MustCompile(`(?i)\b(?:never|must\s+not|forbid|ban|disallow)\s+(?:use|using|pattern|emit|write|contain|include)\s+(?:pattern\s+)?("[^"]+"|'[^']+'|` + "`[^`]+`" + `|[A-Za-z_\\][A-Za-z0-9_.*\\(\)|:-]+)`)
 	reCompReqCall    = regexp.MustCompile(`(?i)\b(?:always|must|only\s+through|calls?)\s+(?:calls?\s+)?([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+)`)
 	reCompFileParity = regexp.MustCompile(`(?i)\b(?:byte\s+for\s+byte|copy\s+it\s+over|identical\s+to)\b`)
@@ -1136,6 +1172,7 @@ var (
 	reCompStructFld  = regexp.MustCompile(`(?i)\b(struct|field|spec\s+type|key)\b`)
 	reCompTestName   = regexp.MustCompile(`\b(Test[A-Z][A-Za-z0-9_]*)\b`)
 	reCompPathTok    = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:\.?[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]*|[A-Za-z0-9_.-]+\.(?:go|md|yml|yaml|json|js|ts|tsx|jsx|py|rs|toml))`)
+	reCompOrderNeg   = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not|cannot|can't)\b`)
 )
 
 // CompileRule lowers an English invariant or on_change sentence into a locked
@@ -1158,7 +1195,7 @@ func (c *Registry) CompileRule(english, primID string, idx *SymbolIndex) Compile
 		lowered.GroundedTests = res.GroundedTests
 		return lowered
 	}
-	if lowered, ok := c.tryCompileObligation(english, prim, res.GroundedPaths, res.GroundedTests); ok {
+	if lowered, ok := c.tryCompileObligation(english, prim, res.GroundedPaths, res.GroundedTests, idx); ok {
 		lowered.Primitive = primID
 		lowered.GroundedPaths = res.GroundedPaths
 		lowered.GroundedTests = res.GroundedTests
@@ -1170,26 +1207,25 @@ func (c *Registry) CompileRule(english, primID string, idx *SymbolIndex) Compile
 }
 
 func (c *Registry) tryCompileCheck(english string, prim *Primitive, paths []string, idx *SymbolIndex) (CompiledRule, bool) {
-	scope := checkScopePaths(prim, paths, idx)
-	inClause := formatInClause(paths, idx)
 	if reCompFileParity.MatchString(english) && len(paths) >= 2 {
+		scope := checkScopePaths(prim, paths, idx)
 		expr := fmt.Sprintf("file_parity(%s == %s)", paths[0], paths[1])
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered file parity check"), true
 	}
+	codePaths := c.filterCheckPaths(prim, paths, idx)
+	scope := checkScopePaths(prim, codePaths, idx)
+	inClause := formatInClause(codePaths, idx)
 	if m := reCompNoCallLock.FindStringSubmatch(english); m != nil {
-		funcClause := formatFuncClause(english, prim, idx, m[1], m[2])
-		expr := fmt.Sprintf("no_call_under_lock(%s -> %s)%s%s", m[2], m[1], inClause, funcClause)
+		callee, lock := trimCompiledSym(m[1]), trimCompiledSym(m[2])
+		funcClause := formatFuncClause(english, prim, idx, callee, lock)
+		expr := fmt.Sprintf("no_call_under_lock(%s -> %s)%s%s", lock, callee, inClause, funcClause)
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered no-call-under-lock check"), true
 	}
-	if m := reCompLockOrder.FindStringSubmatch(english); m != nil {
-		funcClause := formatFuncClause(english, prim, idx, m[1], m[2])
-		expr := fmt.Sprintf("lock_order(%s < %s)%s%s", m[1], m[2], inClause, funcClause)
-		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered mutex lock ordering check"), true
+	if res, ok := c.compileOrderCheck(english, "lock_order", "lowered mutex lock ordering check", reCompLockOrder, prim, inClause, scope, idx); ok {
+		return res, true
 	}
-	if m := reCompCallOrder.FindStringSubmatch(english); m != nil {
-		funcClause := formatFuncClause(english, prim, idx, m[1], m[2])
-		expr := fmt.Sprintf("call_order(%s < %s)%s%s", m[1], m[2], inClause, funcClause)
-		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered call ordering check"), true
+	if res, ok := c.compileOrderCheck(english, "call_order", "lowered call ordering check", reCompCallOrder, prim, inClause, scope, idx); ok {
+		return res, true
 	}
 	if m := reCompSymbolPin.FindStringSubmatch(english); m != nil {
 		names := normalizeCompiledSymbols(m[2])
@@ -1197,7 +1233,7 @@ func (c *Registry) tryCompileCheck(english string, prim *Primitive, paths []stri
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered symbol pin check"), true
 	}
 	if m := reCompTypeAssert.FindStringSubmatch(english); m != nil {
-		return c.compileTypeAssertCheck(english, prim, m, inClause, scope, idx), true
+		return c.compileTypeAssertCheck(english, prim, trimCompiledSym(m[1]), inClause, scope, idx), true
 	}
 	if m := reCompForbidCall.FindStringSubmatch(english); m != nil {
 		return c.compileForbidCallOrPattern(english, prim, m[1], inClause, scope, idx), true
@@ -1205,34 +1241,77 @@ func (c *Registry) tryCompileCheck(english string, prim *Primitive, paths []stri
 	if m := reCompForbidPat.FindStringSubmatch(english); m != nil {
 		return c.compileForbidPatternCheck(english, prim, m[1], inClause, scope), true
 	}
-	if m := reCompReqCall.FindStringSubmatch(english); m != nil {
-		funcClause := formatFuncClause(english, prim, idx, m[1])
-		expr := fmt.Sprintf("require_call(%s)%s%s", m[1], inClause, funcClause)
-		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered required call check"), true
-	}
-	return CompiledRule{}, false
+	return c.tryCompileRequireCall(english, prim, inClause, scope, idx)
 }
 
-func (c *Registry) compileTypeAssertCheck(english string, prim *Primitive, m []string, inClause string, scope []string, idx *SymbolIndex) CompiledRule {
-	target := m[1]
-	if target == "" {
-		target = m[2]
+func (c *Registry) compileOrderCheck(english, op, reason string, re *regexp.Regexp, prim *Primitive, inClause string, scope []string, idx *SymbolIndex) (CompiledRule, bool) {
+	m := re.FindStringSubmatchIndex(english)
+	if m == nil {
+		return CompiledRule{}, false
 	}
+	first, second := trimCompiledSym(english[m[2]:m[3]]), trimCompiledSym(english[m[4]:m[5]])
+	if reCompOrderNeg.MatchString(english[:m[2]]) {
+		first, second = second, first
+	}
+	funcClause := formatFuncClause(english, prim, idx, first, second)
+	expr := fmt.Sprintf("%s(%s < %s)%s%s", op, first, second, inClause, funcClause)
+	return c.verifyCompiledCheck(english, prim, expr, scope, reason), true
+}
+
+func (c *Registry) tryCompileRequireCall(english string, prim *Primitive, inClause string, scope []string, idx *SymbolIndex) (CompiledRule, bool) {
+	if reCompCoChange.MatchString(english) {
+		return CompiledRule{}, false
+	}
+	m := reCompReqCall.FindStringSubmatch(english)
+	if m == nil {
+		return CompiledRule{}, false
+	}
+	callee := trimCompiledSym(m[1])
+	funcClause := formatFuncClause(english, prim, idx, callee)
+	expr := fmt.Sprintf("require_call(%s)%s%s", callee, inClause, funcClause)
+	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered required call check"), true
+}
+
+func trimCompiledSym(s string) string {
+	return strings.TrimRight(strings.TrimSpace(s), ".,;:")
+}
+
+func (c *Registry) filterCheckPaths(prim *Primitive, paths []string, idx *SymbolIndex) []string {
+	if len(paths) == 0 || prim == nil || len(prim.Code) == 0 {
+		return paths
+	}
+	var kept []string
+	for _, p := range paths {
+		if isDocOnlyPath(p) && !prim.Owns(p) {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return kept
+}
+
+func isDocOnlyPath(p string) bool {
+	low := strings.ToLower(p)
+	return strings.HasSuffix(low, ".md") || strings.HasSuffix(low, ".txt") || strings.HasSuffix(low, ".rst")
+}
+
+func (c *Registry) compileTypeAssertCheck(english string, prim *Primitive, target, inClause string, scope []string, idx *SymbolIndex) CompiledRule {
 	funcClause := formatFuncClause(english, prim, idx, target)
 	expr := fmt.Sprintf("forbid_type_assert(%s)%s%s", target, inClause, funcClause)
 	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden type assertion check")
 }
 
 func (c *Registry) compileForbidCallOrPattern(english string, prim *Primitive, raw, inClause string, scope []string, idx *SymbolIndex) CompiledRule {
-	callees := normalizeCompiledCallees(raw)
 	if len(scope) > 0 && scopeHasOnlyNonGoFiles(c.fsys, scope) {
+		rawCallees := splitCompiledList(raw, "or")
 		var alts []string
-		for _, callee := range callees {
-			alts = append(alts, `\b`+regexp.QuoteMeta(strings.TrimPrefix(callee, "."))+`\(`)
+		for _, callee := range rawCallees {
+			alts = append(alts, `\b`+regexp.QuoteMeta(strings.TrimPrefix(callee, "."))+`\s*(?:\?\.)?\(`)
 		}
 		expr := fmt.Sprintf("forbid_pattern(%q)%s", strings.Join(alts, "|"), inClause)
 		return c.verifyCompiledCheck(english, prim, expr, scope, "lowered polyglot forbidden call pattern check")
 	}
+	callees := normalizeCompiledCallees(raw)
 	funcClause := formatFuncClause(english, prim, idx, callees...)
 	expr := fmt.Sprintf("forbid_call(%s)%s%s", strings.Join(callees, ", "), inClause, funcClause)
 	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden call check")
@@ -1243,6 +1322,7 @@ func (c *Registry) compileForbidPatternCheck(english string, prim *Primitive, ra
 	if err != nil {
 		pat = raw
 	}
+	pat = strings.TrimRight(pat, ".,;:")
 	expr := fmt.Sprintf("forbid_pattern(%q)%s", pat, inClause)
 	return c.verifyCompiledCheck(english, prim, expr, scope, "lowered forbidden pattern check")
 }
@@ -1297,9 +1377,20 @@ func symbolOwnedByPrim(sym string, prim *Primitive, idx *SymbolIndex) bool {
 	return false
 }
 
+func splitCompiledList(raw, conj string) []string {
+	sepRe := regexp.MustCompile(`(?i)(?:,\s*` + conj + `\b|\s+` + conj + `\b)`)
+	replaced := sepRe.ReplaceAllString(raw, ",")
+	var out []string
+	for _, tok := range splitTrimmed(replaced, ",") {
+		if clean := trimCompiledSym(tok); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
 func normalizeCompiledSymbols(raw string) []string {
-	replaced := strings.ReplaceAll(raw, " and ", ",")
-	return splitTrimmed(replaced, ",")
+	return splitCompiledList(raw, "and")
 }
 
 func (c *Registry) verifyCompiledCheck(english string, prim *Primitive, expr string, scope []string, reason string) CompiledRule {
@@ -1340,7 +1431,7 @@ func (c *Registry) verifyCompiledCheck(english string, prim *Primitive, expr str
 	return res
 }
 
-func (c *Registry) tryCompileObligation(english string, prim *Primitive, paths, tests []string) (CompiledRule, bool) {
+func (c *Registry) tryCompileObligation(english string, prim *Primitive, paths, tests []string, idx *SymbolIndex) (CompiledRule, bool) {
 	if reCompManual.MatchString(english) {
 		surf := SurfaceVisualBrowser
 		if strings.Contains(strings.ToLower(english), "windows") || strings.Contains(strings.ToLower(english), "darwin") {
@@ -1350,18 +1441,44 @@ func (c *Registry) tryCompileObligation(english string, prim *Primitive, paths, 
 		return CompiledRule{Input: english, Status: StatusSubjective, Kind: "obligation", SuggestedYAML: yaml, Reason: "classified as an explicit subjective manual gate"}, true
 	}
 	if m := reCompRunGen.FindStringSubmatch(english); m != nil {
-		return compileRunGenObligation(english, m[1], tests), true
+		return c.compileRunGenObligation(english, m[1], tests), true
 	}
 	if reCompCoChange.MatchString(english) {
-		return c.compileCoChangeObligation(english, prim, paths), true
+		return c.compileCoChangeObligation(english, prim, paths, idx), true
 	}
 	if reCompRunTests.MatchString(english) {
-		return compileExtraTestsObligation(english, paths), true
+		return c.compileExtraTestsObligation(english, paths), true
 	}
 	return CompiledRule{}, false
 }
 
-func compileRunGenObligation(english, cmd string, tests []string) CompiledRule {
+func (c *Registry) validateCompiledObligation(ob Obligation) []string {
+	l := c.newLinter()
+	l.file = "compile-rule"
+	switch ob.Kind {
+	case ObligRunGen:
+		l.lintRunGenOblig(ob)
+	case ObligCoChange:
+		l.lintCoChangeOblig(ob)
+	case ObligExtraTests:
+		l.lintExtraTestsOblig(ob)
+	}
+	var out []string
+	for _, f := range l.out {
+		out = append(out, f.Msg)
+	}
+	return out
+}
+
+func makeObligRefs(vals []string) []Ref {
+	out := make([]Ref, len(vals))
+	for i, v := range vals {
+		out[i] = Ref{Value: v, Line: 1}
+	}
+	return out
+}
+
+func (c *Registry) compileRunGenObligation(english, cmd string, tests []string) CompiledRule {
 	if len(tests) == 0 {
 		return CompiledRule{
 			Input:  english,
@@ -1375,11 +1492,15 @@ func compileRunGenObligation(english, cmd string, tests []string) CompiledRule {
 			}},
 		}
 	}
+	ob := Obligation{Kind: ObligRunGen, Command: cmd, VerifiedBy: Ref{Value: tests[0], Line: 1}, Line: 1}
 	yaml := fmt.Sprintf("obligations:\n  - kind: run_gen\n    command: %q\n    verified_by: %s", cmd, tests[0])
+	if errs := c.validateCompiledObligation(ob); len(errs) > 0 {
+		return CompiledRule{Input: english, Status: StatusAmbiguous, Kind: "obligation", LiveFindings: errs, SuggestedYAML: yaml, Reason: "lowered run_gen obligation failed live validation"}
+	}
 	return CompiledRule{Input: english, Status: StatusSettled, Kind: "obligation", VerifiedOnLive: true, SuggestedYAML: yaml, Reason: "lowered deterministic run_gen obligation"}
 }
 
-func (c *Registry) compileCoChangeObligation(english string, prim *Primitive, paths []string) CompiledRule {
+func (c *Registry) compileCoChangeObligation(english string, prim *Primitive, paths []string, idx *SymbolIndex) CompiledRule {
 	var targets []string
 	for _, p := range paths {
 		if prim != nil && prim.Owns(p) && c.IsSourceFile(p) {
@@ -1387,6 +1508,7 @@ func (c *Registry) compileCoChangeObligation(english string, prim *Primitive, pa
 		}
 		targets = append(targets, p)
 	}
+	targets = withDirSlashes(targets, idx)
 	if len(targets) == 0 {
 		return CompiledRule{
 			Input:  english,
@@ -1419,14 +1541,22 @@ func (c *Registry) compileCoChangeObligation(english string, prim *Primitive, pa
 		}}
 	}
 	yaml := fmt.Sprintf("obligations:\n  - kind: co_change\n    when: %s\n    targets: [%s]\n    why: %q", when, strings.Join(targets, ", "), english)
+	ob := Obligation{Kind: ObligCoChange, When: when, Targets: makeObligRefs(targets), Line: 1}
+	if errs := c.validateCompiledObligation(ob); len(errs) > 0 {
+		return CompiledRule{Input: english, Status: StatusAmbiguous, Kind: "obligation", LiveFindings: errs, SuggestedYAML: yaml, Questions: qs, Reason: "lowered co_change obligation failed live validation"}
+	}
 	return CompiledRule{Input: english, Status: status, Kind: "obligation", VerifiedOnLive: status == StatusSettled, SuggestedYAML: yaml, Questions: qs, Reason: "lowered diff-triggered co_change obligation"}
 }
 
-func compileExtraTestsObligation(english string, paths []string) CompiledRule {
+func (c *Registry) compileExtraTestsObligation(english string, paths []string) CompiledRule {
 	var dirs []string
 	for _, p := range paths {
-		if !strings.HasSuffix(p, ".md") {
-			dirs = append(dirs, p)
+		if strings.HasSuffix(p, ".md") {
+			continue
+		}
+		clean := strings.TrimSuffix(p, "/")
+		if _, _, err := resolveGoPackage(c.fsys, clean); err == nil || hasGoTestFiles(c.fsys, clean) {
+			dirs = append(dirs, clean)
 		}
 	}
 	if len(dirs) == 0 {
@@ -1434,15 +1564,19 @@ func compileExtraTestsObligation(english string, paths []string) CompiledRule {
 			Input:  english,
 			Status: StatusNeedsInfo,
 			Kind:   "obligation",
-			Reason: "extra_tests requires at least one test directory or command",
+			Reason: "extra_tests requires at least one Go test package directory or explicit command",
 			Questions: []PlanQuestion{{
 				ID:        "where.extra_tests",
 				Dimension: "where",
-				Prompt:    "Which test directory or command must run when this primitive changes?",
+				Prompt:    "Which Go package directory or test command must run when this primitive changes?",
 			}},
 		}
 	}
 	yaml := fmt.Sprintf("obligations:\n  - kind: extra_tests\n    targets: [%s]\n    why: %q", strings.Join(dirs, ", "), english)
+	ob := Obligation{Kind: ObligExtraTests, Targets: makeObligRefs(dirs), Line: 1}
+	if errs := c.validateCompiledObligation(ob); len(errs) > 0 {
+		return CompiledRule{Input: english, Status: StatusAmbiguous, Kind: "obligation", LiveFindings: errs, SuggestedYAML: yaml, Reason: "lowered extra_tests obligation failed live validation"}
+	}
 	return CompiledRule{Input: english, Status: StatusSettled, Kind: "obligation", VerifiedOnLive: true, SuggestedYAML: yaml, Reason: "lowered deterministic extra_tests obligation"}
 }
 
@@ -1557,9 +1691,8 @@ func withDirSlashes(paths []string, idx *SymbolIndex) []string {
 }
 
 func normalizeCompiledCallees(raw string) []string {
-	replaced := strings.ReplaceAll(raw, " or ", ",")
 	var out []string
-	for _, tok := range splitTrimmed(replaced, ",") {
+	for _, tok := range splitCompiledList(raw, "or") {
 		if _, after, ok := strings.Cut(tok, "."); ok {
 			if tok[0] >= 'A' && tok[0] <= 'Z' {
 				out = append(out, "."+after)

@@ -626,12 +626,7 @@ func (s *S) Do() { s.write(); s.mu.Lock(); s.mu.Unlock() }`,
 
 func TestCheckDSLAdversarialRound2(t *testing.T) {
 	scope := []string{"pkg/a/"}
-	cases := []struct {
-		name     string
-		expr     string
-		files    map[string]string
-		wantFail bool
-	}{
+	cases := []checkDSLCase{
 		{
 			name: "type-switch-case-pointer-target",
 			expr: "forbid_type_assert(Secret)",
@@ -790,6 +785,18 @@ func Good(cond bool) {
 			wantFail: true,
 		},
 	}
+	runCheckDSLCases(t, cases, scope)
+}
+
+type checkDSLCase struct {
+	name     string
+	expr     string
+	files    map[string]string
+	wantFail bool
+}
+
+func runCheckDSLCases(t *testing.T, cases []checkDSLCase, scope []string) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := evalSpecOnMap(t, tc.files, tc.expr, scope)
@@ -800,5 +807,180 @@ func Good(cond bool) {
 				t.Fatalf("%s unexpectedly failed %q: %v", tc.name, tc.expr, got)
 			}
 		})
+	}
+}
+
+func TestCheckDSLAdversarialReview(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "symbol-pin-ignores-underscore-file-no-panic",
+			expr: "symbol_pin(func: Pinned) in pkg/a/",
+			files: map[string]string{
+				"pkg/a/a.go":        "package a\nfunc Pinned() {}\n",
+				"pkg/a/_scratch.go": "package a\nfunc Scratch() {}\n",
+			},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-recursive-closure-no-stackoverflow",
+			expr: "no_call_under_lock(mu -> ioCall) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) Ok() {
+	var rec func(int)
+	rec = func(n int) {
+		if n > 0 { rec(n - 1) }
+	}
+	s.mu.Lock()
+	rec(1)
+	s.mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-catches-labeled-and-trylock-and-helper",
+			expr: "no_call_under_lock(mu -> ioCall) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) Bad() {
+	if s.mu.TryLock() {
+		defer s.mu.Unlock()
+	L:
+		ioCall()
+		_ = func() { goto L }
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-catches-helper-acquiring-lock",
+			expr: "no_call_under_lock(mu -> ioCall) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) lockHelper() { s.mu.Lock() }
+func (s *S) Bad() {
+	s.lockHelper()
+	defer s.mu.Unlock()
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-rejects-conditional-helper-and-switch-break",
+			expr: "call_order(first < second) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func maybeFirst(ok bool) { if ok { first() } }
+func Bad(x int) {
+	switch x {
+	case 1:
+		break
+	default:
+		maybeFirst(false)
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-accepts-unconditional-helper",
+			expr: "call_order(first < second) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func mustFirst() { first() }
+func Good() {
+	mustFirst()
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-catches-dead-false-if-init",
+			expr: "forbid_call(os.Stat) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+func Bad() {
+	if _, err := os.Stat("x"); false {
+		_ = err
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-blank-closure-not-counted-for-require",
+			expr: "require_call(mustRun) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func mustRun() {}
+func Bad() {
+	_ = func() { mustRun() }
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-type-assert-catches-interface-conv-and-composite",
+			expr: "forbid_type_assert(Conn) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Conn struct{}
+type BadIface interface{ Close() }
+func Bad(c *Conn) {
+	items := []any{c}
+	_ = items[0].(BadIface)
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-type-assert-per-func-scope-no-cross-func-leak",
+			expr: "forbid_type_assert(Conn) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Conn struct{}
+type Other struct{}
+type BadIface interface{ Close() }
+func F1(c *Conn) { x := any(c); _ = x }
+func F2(o *Other) { x := any(o); _ = x.(BadIface) }`},
+			wantFail: false,
+		},
+		{
+			name:     "forbid-pattern-func-scoped",
+			expr:     `forbid_pattern("danger") in pkg/a/ func=Target`,
+			files:    map[string]string{"pkg/a/app.ts": "export function Other() { danger(); }\nexport function Target() { safe(); }\n"},
+			wantFail: false,
+		},
+		{
+			name:     "forbid-pattern-func-scoped-catches-inside",
+			expr:     `forbid_pattern("danger") in pkg/a/ func=Target`,
+			files:    map[string]string{"pkg/a/app.ts": "export function Other() { safe(); }\nexport function Target() { danger(); }\n"},
+			wantFail: true,
+		},
+		{
+			name:     "forbid-pattern-url-scheme-ignores-comment",
+			expr:     `forbid_pattern("https://bad.example") in pkg/a/`,
+			files:    map[string]string{"pkg/a/app.ts": "// https://bad.example\nexport const ok = 1;\n"},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
+
+func TestParseCheckSpecAdversarial(t *testing.T) {
+	bad := []string{
+		"forbid_call(os.Stat()) in pkg/a/",
+		"forbid_type_assert(*Conn) in pkg/a/",
+		"lock_order(a.Lock < b.Lock) in pkg/a/",
+		"forbid_call(os.Stat) func=A func=B",
+		"symbol_pin(func: Foo) func=Bar",
+	}
+	for _, raw := range bad {
+		if _, err := ParseCheckSpec(raw); err == nil {
+			t.Errorf("ParseCheckSpec(%q) succeeded, want error", raw)
+		}
 	}
 }

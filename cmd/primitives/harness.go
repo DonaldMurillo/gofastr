@@ -113,7 +113,8 @@ func resolveStopScope(c *primitives.Registry) (stopScope, bool) {
 		return stopScope{gitErr: err}, false
 	}
 	all := changed
-	changed = slices.DeleteFunc(slices.Clone(all), func(file string) bool { return commentOnly(c.Root, base, file) })
+	directives := c.DirectivePrefixes()
+	changed = slices.DeleteFunc(slices.Clone(all), func(file string) bool { return commentOnly(c.Root, base, file, directives...) })
 	groups := changedPackageGroups(c.Root, changed)
 	groups = addExtraTestGroups(c.Root, groups, c.ExtraTestPackages(changed))
 	modules := changedModules(c.Root, changed)
@@ -515,7 +516,7 @@ func docsNotices(c *primitives.Registry, changed, told []string) []docsNotice {
 	return out
 }
 
-func commentOnly(root, base, file string) bool {
+func commentOnly(root, base, file string, extraDirectives ...string) bool {
 	if !strings.HasSuffix(file, ".go") {
 		return false
 	}
@@ -532,12 +533,12 @@ func commentOnly(root, base, file string) bool {
 	if err != nil {
 		return false
 	}
-	a, okA := codeTokens(before)
-	b, okB := codeTokens(after)
+	a, okA := codeTokens(before, extraDirectives...)
+	b, okB := codeTokens(after, extraDirectives...)
 	return okA && okB && slices.Equal(a, b)
 }
 
-func codeTokens(src []byte) ([]string, bool) {
+func codeTokens(src []byte, extraDirectives ...string) ([]string, bool) {
 	var s scanner.Scanner
 	fset := token.NewFileSet()
 	ok := true
@@ -548,16 +549,26 @@ func codeTokens(src []byte) ([]string, bool) {
 		if tok == token.EOF {
 			return out, ok
 		}
-		if tok == token.COMMENT {
-			if !strings.HasPrefix(lit, "//go:") && !strings.HasPrefix(lit, "//gofastr:") && !strings.HasPrefix(lit, "// +build") {
-				continue
-			}
+		if tok == token.COMMENT && !isCodeDirective(lit, extraDirectives) {
+			continue
 		}
 		if tok == token.SEMICOLON && lit == "\n" {
 			lit = ";"
 		}
 		out = append(out, tok.String()+" "+lit)
 	}
+}
+
+func isCodeDirective(lit string, extra []string) bool {
+	if strings.HasPrefix(lit, "//go:") || strings.HasPrefix(lit, "//gofastr:") || strings.HasPrefix(lit, "// +build") {
+		return true
+	}
+	for _, p := range extra {
+		if p != "" && strings.HasPrefix(lit, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // packageGroup is one go vet or go test invocation: the module directory

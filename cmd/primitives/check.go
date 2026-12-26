@@ -61,7 +61,7 @@ func checkCmd(c *primitives.Registry, findings []primitives.Finding, args []stri
 	scope := checkScope(c.Root, opts)
 	report := checkReport{Scope: scope, Changed: []string{}, Problems: findingMessages(findings)}
 	if !primitives.HasRegistryErrors(findings) {
-		changed, err := resolveCheckFiles(c.Root, opts, scope)
+		changed, err := resolveCheckFiles(c.Root, opts, scope, c.DirectivePrefixes())
 		if err != nil {
 			fmt.Fprintf(stderr, "primitives: %v\n", err)
 			return 2
@@ -91,7 +91,7 @@ func checkScope(root string, opts primitives.CheckOptions) string {
 	return defaultBaseRef(root)
 }
 
-func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string) ([]string, error) {
+func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string, directivePrefixes []string) ([]string, error) {
 	if opts.Staged {
 		return gitNameOnly(root, "diff", "--relative", "--no-renames", "--cached", "--name-only", "-z")
 	}
@@ -102,7 +102,7 @@ func resolveCheckFiles(root string, opts primitives.CheckOptions, scope string) 
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, base, file) }), nil
+	return slices.DeleteFunc(files, func(file string) bool { return commentOnly(root, base, file, directivePrefixes...) }), nil
 }
 
 func defaultBaseRef(root string) string {

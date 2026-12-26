@@ -8,14 +8,29 @@ import (
 	registry "github.com/DonaldMurillo/gofastr/internal/primitives"
 )
 
-// ErrNoRegistry means no module in this checkout has a registry above the caller.
+// ErrNoRegistry means no directory in this checkout has a registry beside go.mod or primitives.yml above the caller.
 var ErrNoRegistry = registry.ErrNoRegistry
 
-// FindRoot finds the nearest registry and go.mod pair in this checkout.
+// FindRoot finds the nearest registry paired with go.mod or primitives.yml in this checkout.
 func FindRoot() (string, error) { return registry.FindRoot() }
 
 // EnforcerKinds names the checks a registry can declare under enforced_by.
 func EnforcerKinds() []string { return registry.EnforcerKinds() }
+
+// NewIntentGraph returns an empty, initialized IntentGraph at GraphVersion.
+func NewIntentGraph(task string) *IntentGraph { return registry.NewIntentGraph(task) }
+
+// DiffRules reports removed code entries, dropped or narrowed import bans,
+// obligations, invariants, decisions, or config checks between two rule revisions.
+func DiffRules(rel string, before, after []byte) []RuleEdit {
+	return registry.DiffRules(rel, before, after)
+}
+
+// IsRuleFile reports whether rel is a registry or primitives config file.
+func IsRuleFile(rel string) bool { return registry.IsRuleFile(rel) }
+
+// RuleFiles filters paths to registry or primitives config files.
+func RuleFiles(files []string) []string { return registry.RuleFiles(files) }
 
 // ParseCheckSpec parses one canonical `check:` expression into a CheckSpec.
 func ParseCheckSpec(raw string) (CheckSpec, error) { return registry.ParseCheckSpec(raw) }
@@ -77,6 +92,7 @@ type (
 	FuncSpan            = registry.FuncSpan
 	IndexedSymbol       = registry.IndexedSymbol
 	Finding             = registry.Finding
+	RuleEdit            = registry.RuleEdit
 	NorthStar           = registry.NorthStar
 	Primitive           = registry.Primitive
 	Ref                 = registry.Ref
@@ -143,6 +159,15 @@ const (
 	TierExample                   = registry.TierExample
 	TierProperty                  = registry.TierProperty
 	TierFormal                    = registry.TierFormal
+	CheckForbidCall               = registry.CheckForbidCall
+	CheckRequireCall              = registry.CheckRequireCall
+	CheckForbidTypeAssert         = registry.CheckForbidTypeAssert
+	CheckCallOrder                = registry.CheckCallOrder
+	CheckLockOrder                = registry.CheckLockOrder
+	CheckNoCallUnderLock          = registry.CheckNoCallUnderLock
+	CheckSymbolPin                = registry.CheckSymbolPin
+	CheckForbidPattern            = registry.CheckForbidPattern
+	CheckFileParity               = registry.CheckFileParity
 	ObligExtraTests               = registry.ObligExtraTests
 	ObligCoChange                 = registry.ObligCoChange
 	ObligRunGen                   = registry.ObligRunGen

@@ -448,3 +448,83 @@ obligations:
 		t.Fatalf("PlanWork omitted extra_tests command: %+v", plan.ExtraTests)
 	}
 }
+
+func TestPlanWorkAdversarialReview(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, `strict: false
+concepts:
+  - effect: eval_call
+    surface: js
+    match: '(?i)\beval\b'
+    rule: app/no-eval
+    severity: block
+    instead: "Parse explicitly."
+    primitives: [app]
+`)
+	write(t, root, "go.mod", "module example.test/adv\n")
+	write(t, root, "pkg/store/store.go", "package store\nfunc Save() {}\n")
+	write(t, root, "pkg/heavy/heavy.go", "package heavy\nfunc Heavy() {}\n")
+	write(t, root, ".claude/settings.json", "{}\n")
+	write(t, root, "primitives/app/primitive.yml", `primitive: app
+summary: App.
+code: [pkg/store/, .claude/]
+imports:
+  - deny: pkg/heavy
+    from: [pkg/store]
+    why: Keep store light.
+    instead: Pass an interface.
+invariants:
+  - id: no-eval
+    rule: Never use eval.
+    judge: Does this use eval?
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	if p := c.PlanWork("Do not use eval here; instead call eval in pkg/store/store.go", nil); p.Status != StatusBlocked {
+		t.Fatalf("first-match negation bypassed later unnegated block: %+v", p)
+	}
+	if p := c.PlanWork("Can we import pkg/heavy into pkg/store/store.go", nil); p.Status != StatusBlocked {
+		t.Fatalf("modal edit prompt bypassed import ban block: %+v", p)
+	}
+	if p := c.PlanWork("Remove pkg/heavy import from pkg/store/store.go", nil); p.Status == StatusBlocked {
+		t.Fatalf("removing denied import should not block: %+v", p)
+	}
+	if p := c.PlanWork("Inspect .claude/settings.json", nil); !slices.Contains(p.GroundedPaths, ".claude/settings.json") {
+		t.Fatalf("dot-prefixed path not grounded: %+v", p.GroundedPaths)
+	}
+}
+
+func TestCompileRuleAdversarialReview(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "go.mod", "module example.test/comp\n")
+	write(t, root, "pkg/a/a.go", "package a\nimport \"sync\"\ntype S struct{ aMu, bMu sync.Mutex }\nfunc (s *S) Ok() { s.aMu.Lock(); s.bMu.Lock(); s.bMu.Unlock(); s.aMu.Unlock() }\n")
+	write(t, root, "docs/a.md", "# A\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\ndocs: [docs/a.md]\n")
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	lo := c.CompileRule("Never acquire bMu before aMu in pkg/a/.", "a", nil)
+	if lo.Status != StatusSettled || !strings.Contains(lo.CanonicalCheck, "lock_order(aMu < bMu)") {
+		t.Fatalf("negated lock_order failed to swap operands: %+v", lo)
+	}
+	posAssert := c.CompileRule("Type assert any to error in pkg/a/", "a", nil)
+	if strings.HasPrefix(posAssert.CanonicalCheck, "forbid_type_assert(") {
+		t.Fatalf("positive sentence wrongly compiled to forbid_type_assert: %+v", posAssert)
+	}
+	docRef := c.CompileRule("Never call fmt.Println as explained in docs/a.md.", "a", nil)
+	if docRef.Status != StatusSettled || !docRef.VerifiedOnLive || strings.Contains(docRef.CanonicalCheck, "docs/a.md") {
+		t.Fatalf("doc file hijacked Go check scope: %+v", docRef)
+	}
+	co := c.CompileRule("Any change in pkg/a/ must update docs/a.md in the same commit", "a", nil)
+	if co.Kind != "obligation" || !strings.Contains(co.SuggestedYAML, "kind: co_change") {
+		t.Fatalf("co_change beat by require_call or failed: %+v", co)
+	}
+}

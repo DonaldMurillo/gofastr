@@ -58,7 +58,10 @@ type Options struct {
 
 func HasRegistryErrors(findings []Finding) bool {
 	for _, f := range findings {
-		if f.File != ConfigFile && f.File != NeutralConfigFile && f.File != retiredConfigFile {
+		if f.File == retiredConfigFile {
+			continue
+		}
+		if strings.HasPrefix(f.File, Dir+"/") {
 			return true
 		}
 	}
@@ -67,6 +70,9 @@ func HasRegistryErrors(findings []Finding) bool {
 
 // Strict reports whether lint runs strict checks. Only primitives.strict: false opts out.
 func (c *Registry) Strict() bool { return c.config.strict }
+
+// DirectivePrefixes returns the extra Go directive prefixes configured for this registry.
+func (c *Registry) DirectivePrefixes() []string { return slices.Clone(c.config.directivePrefixes) }
 
 type projectConfig struct {
 	file                string
@@ -98,8 +104,7 @@ func (c *Registry) loadConfig(opts Options, findings *[]Finding) error {
 		return err
 	}
 	if opts.ConfigFile != "" {
-		c.config.file = opts.ConfigFile
-		if err := c.loadStandaloneConfigFile(opts.ConfigFile, findings); err != nil {
+		if err := c.loadExplicitConfigFile(opts.ConfigFile, findings); err != nil {
 			return err
 		}
 		c.config.applyOptions(opts, findings)
@@ -110,6 +115,26 @@ func (c *Registry) loadConfig(opts Options, findings *[]Finding) error {
 	}
 	c.config.applyOptions(opts, findings)
 	return nil
+}
+
+func (c *Registry) loadExplicitConfigFile(rel string, findings *[]Finding) error {
+	c.config.file = rel
+	info, err := c.dir.Lstat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		*findings = append(*findings, Finding{rel, 1, "config file not found"})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		*findings = append(*findings, Finding{rel, 1, "expected a regular file"})
+		return nil
+	}
+	if rel == ConfigFile {
+		return c.loadSettingsFile(findings)
+	}
+	return c.loadStandaloneConfigFile(rel, findings)
 }
 
 func (c *Registry) checkRetiredConfig(findings *[]Finding) error {
@@ -196,9 +221,6 @@ func (c *Registry) loadNeutralFallback(findings *[]Finding) error {
 func (c *Registry) loadStandaloneConfigFile(rel string, findings *[]Finding) error {
 	data, err := fs.ReadFile(c.fsys, rel)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
 	cfg, _, ok := decodeStandaloneConfigBytes(rel, data, findings)
@@ -227,6 +249,10 @@ func decodeStandaloneConfigBytes(rel string, data []byte, findings *[]Finding) (
 		if !d.mapping(root, rel, "version", "primitives") {
 			return cfg, false, false
 		}
+		if v := root.Map["version"]; v != nil && (v.Kind != coreyaml.Scalar || (v.Value != 1 && v.Value != "1")) {
+			d.errf(v.Line, "version must be 1")
+			return cfg, false, false
+		}
 		root = root.Map["primitives"]
 	}
 	if !d.mapping(root, "primitives", configAllowedKeys...) {
@@ -251,19 +277,12 @@ func (cfg *projectConfig) decode(file settings.File, findings *[]Finding) {
 }
 
 func (cfg *projectConfig) applyOptions(opts Options, findings *[]Finding) {
-	if opts.ToolCommand != "" {
-		cfg.toolCommand = opts.ToolCommand
-	}
-	if opts.ImportCheckPkg != "" {
-		cfg.importCheckPkg = opts.ImportCheckPkg
-	}
+	d := decoder{file: cfg.file, findings: findings}
+	d.applyToolAndImportOpts(cfg, opts)
 	if len(opts.DocsPrefixes) > 0 {
 		cfg.docsPrefixes = slices.Clone(opts.DocsPrefixes)
 	}
-	if len(opts.DirectivePrefixes) > 0 {
-		cfg.directivePrefixes = append(cfg.directivePrefixes, opts.DirectivePrefixes...)
-	}
-	d := decoder{file: cfg.file, findings: findings}
+	d.applyDirectiveOpts(cfg, opts.DirectivePrefixes)
 	for _, cr := range opts.Concepts {
 		if d.validateConcept(&cr, true) {
 			cfg.concepts = append(cfg.concepts, cr)
@@ -274,6 +293,41 @@ func (cfg *projectConfig) applyOptions(opts Options, findings *[]Finding) {
 			cfg.pathAliases = append(cfg.pathAliases, pa)
 		}
 	}
+}
+
+func (d decoder) applyToolAndImportOpts(cfg *projectConfig, opts Options) {
+	if opts.ToolCommand != "" {
+		d.setValidatedToolCommand(cfg, 1, opts.ToolCommand)
+	}
+	if opts.ImportCheckPkg != "" {
+		d.setValidatedImportCheckPkg(cfg, 1, opts.ImportCheckPkg)
+	}
+}
+
+func (d decoder) applyDirectiveOpts(cfg *projectConfig, prefixes []string) {
+	for _, p := range prefixes {
+		if !validDirectivePrefix(p) {
+			d.errf(1, "directive_prefixes entry %q is too broad or empty; include a directive tag such as //mytool:", p)
+			continue
+		}
+		cfg.directivePrefixes = append(cfg.directivePrefixes, p)
+	}
+}
+
+func (d decoder) setValidatedToolCommand(cfg *projectConfig, line int, raw string) {
+	if _, err := parseSafeToolCommand(raw); err != nil {
+		d.errf(line, "tool_command: %v", err)
+		return
+	}
+	cfg.toolCommand = raw
+}
+
+func (d decoder) setValidatedImportCheckPkg(cfg *projectConfig, line int, raw string) {
+	if !validImportCheckPkg(raw) {
+		d.errf(line, "import_check_pkg %q must be a valid Go import path", raw)
+		return
+	}
+	cfg.importCheckPkg = raw
 }
 
 func (cr *ConceptRule) compiledRegex() *regexp.Regexp {
@@ -313,17 +367,21 @@ func (d decoder) config(root *coreyaml.Node, cfg *projectConfig) {
 }
 
 func (d decoder) decodeExtendedConfig(root *coreyaml.Node, cfg *projectConfig) {
-	if root.Map["tool_command"] != nil {
-		cfg.toolCommand = d.str(root, "tool_command", true)
+	if n := root.Map["tool_command"]; n != nil {
+		if raw := d.str(root, "tool_command", true); raw != "" {
+			d.setValidatedToolCommand(cfg, n.Line, raw)
+		}
 	}
-	if root.Map["import_check_pkg"] != nil {
-		cfg.importCheckPkg = d.str(root, "import_check_pkg", true)
+	if n := root.Map["import_check_pkg"]; n != nil {
+		if raw := d.str(root, "import_check_pkg", true); raw != "" {
+			d.setValidatedImportCheckPkg(cfg, n.Line, raw)
+		}
 	}
 	if root.Map["docs_prefixes"] != nil {
 		cfg.docsPrefixes = d.strSlice(root, "docs_prefixes")
 	}
 	if root.Map["directive_prefixes"] != nil {
-		cfg.directivePrefixes = d.strSlice(root, "directive_prefixes")
+		cfg.directivePrefixes = d.decodeDirectivePrefixes(root)
 	}
 	if root.Map["concepts"] != nil {
 		cfg.concepts = d.decodeConcepts(root.Map["concepts"])
@@ -331,6 +389,63 @@ func (d decoder) decodeExtendedConfig(root *coreyaml.Node, cfg *projectConfig) {
 	if root.Map["path_aliases"] != nil {
 		cfg.pathAliases = d.decodePathAliases(root.Map["path_aliases"])
 	}
+}
+
+func (d decoder) decodeDirectivePrefixes(root *coreyaml.Node) []string {
+	refs := d.refs(root, "directive_prefixes")
+	var out []string
+	for _, r := range refs {
+		if !validDirectivePrefix(r.Value) {
+			d.errf(r.Line, "directive_prefixes entry %q is too broad or empty; include a directive tag such as //mytool:", r.Value)
+			continue
+		}
+		out = append(out, r.Value)
+	}
+	return out
+}
+
+func parseSafeToolCommand(raw string) ([]string, error) {
+	if strings.ContainsAny(raw, ";|&$`()<>'\"\\*?[]~#{}\n\r\t") {
+		return nil, errors.New("must not contain shell metacharacters or control characters")
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return nil, errors.New("must not contain control characters")
+		}
+	}
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return nil, errors.New("cannot be empty")
+	}
+	return fields, nil
+}
+
+func validDirectivePrefix(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" || trimmed != p {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "//") {
+		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "//"))
+		return len(rest) >= 2
+	}
+	if strings.HasPrefix(trimmed, "/*") {
+		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "/*"))
+		return len(rest) >= 2
+	}
+	return false
+}
+
+func validImportCheckPkg(pkg string) bool {
+	if pkg == "" || strings.ContainsAny(pkg, " \t\r\n\"'\\`") {
+		return false
+	}
+	for i := 0; i < len(pkg); i++ {
+		if pkg[i] < 0x20 || pkg[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (d decoder) strSlice(parent *coreyaml.Node, key string) []string {

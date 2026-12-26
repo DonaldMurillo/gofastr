@@ -2,14 +2,17 @@ package primitives
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/format"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -93,10 +96,28 @@ func (l *linter) lintExtraTestsOblig(ob Obligation) {
 		l.errf(ob.Line, "extra_tests obligation requires at least one target directory or command")
 	}
 	for _, ref := range ob.Targets {
-		if _, _, err := resolveGoPackage(l.c.fsys, strings.TrimSuffix(ref.Value, "/")); err != nil {
+		dir := strings.TrimSuffix(ref.Value, "/")
+		if _, _, err := resolveGoPackage(l.c.fsys, dir); err != nil && !hasGoTestFiles(l.c.fsys, dir) {
 			l.errf(ref.Line, "extra_tests target %v", err)
 		}
 	}
+}
+
+func hasGoTestFiles(fsys fs.FS, entry string) bool {
+	if strings.ContainsAny(entry, "*?[]") {
+		return false
+	}
+	files, err := fs.ReadDir(fsys, path.Clean(entry))
+	if err != nil {
+		return false
+	}
+	for _, f := range files {
+		base := f.Name()
+		if !f.IsDir() && strings.HasSuffix(base, "_test.go") && !strings.HasPrefix(base, ".") && !strings.HasPrefix(base, "_") {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *linter) lintCoChangeOblig(ob Obligation) {
@@ -127,6 +148,8 @@ func (l *linter) lintRunGenOblig(ob Obligation) {
 	if isNonGoAdapterFile(l.c.languages, ob.VerifiedBy.Value) {
 		if !l.isFile(ob.VerifiedBy.Value) {
 			l.errf(ob.VerifiedBy.Line, "run_gen verified_by %q is not a file", ob.VerifiedBy.Value)
+		} else if !isTestSourcePath(l.c.languages, ob.VerifiedBy.Value) {
+			l.errf(ob.VerifiedBy.Line, "run_gen verified_by %q must name a test file", ob.VerifiedBy.Value)
 		}
 		return
 	}
@@ -213,7 +236,7 @@ func (c *Registry) ManualGates(changed []string) []ManualGateNotice {
 func (c *Registry) EvaluateCoChange(changed []string, readBefore, readAfter func(string) ([]byte, error)) []ObligationViolation {
 	var violations []ObligationViolation
 	for _, p := range c.changedCodePrimitives(changed) {
-		owned := ownedChangedCode(c.languages, p, changed)
+		owned := ownedChangedCode(c, p, changed)
 		for _, ob := range p.Obligations {
 			if ob.Kind != ObligCoChange || coChangeSatisfied(ob.Targets, changed) {
 				continue
@@ -253,10 +276,10 @@ func (c *Registry) changedCodePrimitives(changed []string) []*Primitive {
 	return out
 }
 
-func ownedChangedCode(langs []LanguageAdapter, p *Primitive, changed []string) []string {
+func ownedChangedCode(c *Registry, p *Primitive, changed []string) []string {
 	var out []string
 	for _, f := range changed {
-		if !isTestSourcePath(langs, f) && p.Owns(f) {
+		if !isTestSourcePath(c.languages, f) && slices.Contains(c.Chain(f), p) {
 			out = append(out, f)
 		}
 	}
@@ -290,15 +313,30 @@ func matchingTriggerFiles(langs []LanguageAdapter, when string, files []string, 
 		if ad == nil {
 			continue
 		}
-		before, _ := readBefore(f)
-		after, _ := readAfter(f)
+		before, err1 := safeReadFile(readBefore, f)
+		after, err2 := safeReadFile(readAfter, f)
+		if err1 != nil || err2 != nil {
+			out = append(out, f)
+			continue
+		}
 		beforeSurf, ok1 := ad.APISurface(when, before)
 		afterSurf, ok2 := ad.APISurface(when, after)
-		if ok1 && ok2 && beforeSurf != afterSurf {
+		if (ok1 != ok2) || (ok1 && ok2 && beforeSurf != afterSurf) {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+func safeReadFile(fn func(string) ([]byte, error), file string) ([]byte, error) {
+	if fn == nil {
+		return nil, nil
+	}
+	data, err := fn(file)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return data, nil
 }
 
 func exportedAPISignature(src []byte) string {
@@ -311,40 +349,64 @@ func exportedAPISignature(src []byte) string {
 		return string(src)
 	}
 	var items []string
+	var nodes []ast.Node
 	for _, decl := range f.Decls {
-		items = append(items, exportedDeclLines(fset, decl)...)
+		ls, ns := exportedDeclItems(fset, decl)
+		items = append(items, ls...)
+		nodes = append(nodes, ns...)
 	}
+	embedLines, embedNodes := exportedEmbeddedStructFields(fset, f)
+	items = append(items, embedLines...)
+	nodes = append(nodes, embedNodes...)
+	items = append(items, referencedExportImports(f, nodes)...)
 	slices.Sort(items)
 	return strings.Join(items, "\n")
 }
 
-func exportedDeclLines(fset *token.FileSet, decl ast.Decl) []string {
+func exportedDeclItems(fset *token.FileSet, decl ast.Decl) ([]string, []ast.Node) {
 	switch d := decl.(type) {
 	case *ast.FuncDecl:
 		if !d.Name.IsExported() {
-			return nil
+			return nil, nil
 		}
 		stub := &ast.FuncDecl{Recv: d.Recv, Name: d.Name, Type: d.Type}
-		return []string{"func:" + formatASTNode(fset, stub)}
+		return []string{"func:" + formatASTNode(fset, stub)}, []ast.Node{stub}
 	case *ast.GenDecl:
-		return exportedGenDeclLines(fset, d)
+		return exportedGenDeclItems(fset, d)
 	}
-	return nil
+	return nil, nil
 }
 
-func exportedGenDeclLines(fset *token.FileSet, d *ast.GenDecl) []string {
+func exportedGenDeclItems(fset *token.FileSet, d *ast.GenDecl) ([]string, []ast.Node) {
 	var out []string
-	for _, sp := range d.Specs {
+	var nodes []ast.Node
+	var prevType ast.Expr
+	var prevVals []ast.Expr
+	for idx, sp := range d.Specs {
 		switch s := sp.(type) {
 		case *ast.TypeSpec:
 			if s.Name.IsExported() {
 				out = append(out, exportedTypeSpecLine(fset, s))
+				nodes = append(nodes, s)
 			}
 		case *ast.ValueSpec:
-			out = append(out, exportedValueSpecLines(fset, d.Tok, s)...)
+			effType, effVals := effectiveConstSpec(d.Tok, s, prevType, prevVals)
+			if d.Tok == token.CONST && len(s.Values) > 0 {
+				prevType, prevVals = s.Type, s.Values
+			}
+			ls, ns := exportedValueSpecItems(fset, d.Tok, idx, s, effType, effVals)
+			out = append(out, ls...)
+			nodes = append(nodes, ns...)
 		}
 	}
-	return out
+	return out, nodes
+}
+
+func effectiveConstSpec(tok token.Token, s *ast.ValueSpec, prevType ast.Expr, prevVals []ast.Expr) (ast.Expr, []ast.Expr) {
+	if tok == token.CONST && len(s.Values) == 0 && s.Type == nil {
+		return prevType, prevVals
+	}
+	return s.Type, s.Values
 }
 
 func exportedTypeSpecLine(fset *token.FileSet, s *ast.TypeSpec) string {
@@ -352,19 +414,248 @@ func exportedTypeSpecLine(fset *token.FileSet, s *ast.TypeSpec) string {
 	return "type:" + formatASTNode(fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{clean}})
 }
 
-func exportedValueSpecLines(fset *token.FileSet, tok token.Token, s *ast.ValueSpec) []string {
+func exportedValueSpecItems(fset *token.FileSet, tok token.Token, specIdx int, s *ast.ValueSpec, effType ast.Expr, effVals []ast.Expr) ([]string, []ast.Node) {
 	var out []string
+	var nodes []ast.Node
+	if effType != nil {
+		nodes = append(nodes, effType)
+	}
 	for i, nm := range s.Names {
 		if !nm.IsExported() {
 			continue
 		}
-		val := ""
-		if tok == token.CONST && i < len(s.Values) {
-			val = "=" + formatASTNode(fset, s.Values[i])
+		val, valNode := exportedValueRHS(fset, tok, specIdx, effType, effVals, i)
+		if valNode != nil {
+			nodes = append(nodes, valNode)
 		}
-		out = append(out, fmt.Sprintf("%s:%s:%s%s", tok, nm.Name, formatASTNode(fset, s.Type), val))
+		out = append(out, fmt.Sprintf("%s:%s:%s%s", tok, nm.Name, formatASTNode(fset, effType), val))
+	}
+	return out, nodes
+}
+
+func exportedValueRHS(fset *token.FileSet, tok token.Token, specIdx int, effType ast.Expr, effVals []ast.Expr, idx int) (string, ast.Node) {
+	if idx >= len(effVals) {
+		return "", nil
+	}
+	if tok == token.CONST {
+		val := "=" + formatASTNode(fset, effVals[idx])
+		if exprUsesIdent(effVals[idx], "iota") {
+			val += fmt.Sprintf("@iota:%d", specIdx)
+		}
+		return val, effVals[idx]
+	}
+	if tok == token.VAR && effType == nil {
+		return "=" + formatASTNode(fset, effVals[idx]), effVals[idx]
+	}
+	return "", nil
+}
+
+func exprUsesIdent(expr ast.Expr, name string) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok && id.Name == name {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func exportedEmbeddedStructFields(fset *token.FileSet, f *ast.File) ([]string, []ast.Node) {
+	unexported, queue := collectUnexportedEmbeddedStructs(f)
+	visited := map[string]bool{}
+	var out []string
+	var nodes []ast.Node
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if visited[name] {
+			continue
+		}
+		visited[name] = true
+		st := unexported[name]
+		if st == nil || st.Fields == nil {
+			continue
+		}
+		ls, ns, more := promotedFieldsFromStruct(fset, name, st, unexported)
+		out = append(out, ls...)
+		nodes = append(nodes, ns...)
+		queue = append(queue, more...)
+	}
+	return out, nodes
+}
+
+func collectUnexportedEmbeddedStructs(f *ast.File) (map[string]*ast.StructType, []string) {
+	unexported, exported := indexFileStructTypes(f)
+	return unexported, findEmbeddedUnexported(exported, unexported)
+}
+
+func indexFileStructTypes(f *ast.File) (map[string]*ast.StructType, []*ast.StructType) {
+	unexported := map[string]*ast.StructType{}
+	var exported []*ast.StructType
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			ts, st := asStructTypeSpec(sp)
+			if st == nil {
+				continue
+			}
+			if ts.Name.IsExported() {
+				exported = append(exported, st)
+			} else {
+				unexported[ts.Name.Name] = st
+			}
+		}
+	}
+	return unexported, exported
+}
+
+func asStructTypeSpec(sp ast.Spec) (*ast.TypeSpec, *ast.StructType) {
+	ts, ok := sp.(*ast.TypeSpec)
+	if !ok {
+		return nil, nil
+	}
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok || st.Fields == nil {
+		return nil, nil
+	}
+	return ts, st
+}
+
+func findEmbeddedUnexported(exported []*ast.StructType, unexported map[string]*ast.StructType) []string {
+	var queue []string
+	for _, st := range exported {
+		for _, fld := range st.Fields.List {
+			if len(fld.Names) != 0 {
+				continue
+			}
+			if name := embeddedStructIdent(fld.Type); name != "" && unexported[name] != nil {
+				queue = append(queue, name)
+			}
+		}
+	}
+	return queue
+}
+
+func promotedFieldsFromStruct(fset *token.FileSet, owner string, st *ast.StructType, unexported map[string]*ast.StructType) ([]string, []ast.Node, []string) {
+	var out []string
+	var nodes []ast.Node
+	var more []string
+	for _, fld := range st.Fields.List {
+		ls, ns, next := promotedFieldLines(fset, owner, fld, unexported)
+		out = append(out, ls...)
+		nodes = append(nodes, ns...)
+		more = append(more, next...)
+	}
+	return out, nodes, more
+}
+
+func promotedFieldLines(fset *token.FileSet, owner string, fld *ast.Field, unexported map[string]*ast.StructType) ([]string, []ast.Node, []string) {
+	tag := ""
+	if fld.Tag != nil {
+		tag = fld.Tag.Value
+	}
+	if len(fld.Names) == 0 {
+		name := embeddedStructIdent(fld.Type)
+		if name != "" && unexported[name] != nil {
+			return nil, nil, []string{name}
+		}
+		if name != "" && ast.IsExported(name) {
+			return []string{fmt.Sprintf("embed:%s.<embed>:%s:%s", owner, formatASTNode(fset, fld.Type), tag)}, []ast.Node{fld.Type}, nil
+		}
+		return nil, nil, nil
+	}
+	var out []string
+	var nodes []ast.Node
+	for _, nm := range fld.Names {
+		if nm.IsExported() {
+			out = append(out, fmt.Sprintf("embed:%s.%s:%s:%s", owner, nm.Name, formatASTNode(fset, fld.Type), tag))
+			nodes = append(nodes, fld.Type)
+		}
+	}
+	return out, nodes, nil
+}
+
+func embeddedStructIdent(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.StarExpr:
+		return embeddedStructIdent(e.X)
+	case *ast.IndexExpr:
+		return embeddedStructIdent(e.X)
+	case *ast.IndexListExpr:
+		return embeddedStructIdent(e.X)
+	}
+	return ""
+}
+
+func referencedExportImports(f *ast.File, nodes []ast.Node) []string {
+	byName, out := fileImportMap(f)
+	for name := range usedSelectorIdents(nodes) {
+		if impPath, ok := byName[name]; ok {
+			out = append(out, "import:"+name+"="+impPath)
+		}
 	}
 	return out
+}
+
+func fileImportMap(f *ast.File) (map[string]string, []string) {
+	byName := map[string]string{}
+	var dotImports []string
+	for _, imp := range f.Imports {
+		impPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if imp.Name == nil {
+			byName[defaultImportName(impPath)] = impPath
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+		case ".":
+			dotImports = append(dotImports, "import:.="+impPath)
+		default:
+			byName[imp.Name.Name] = impPath
+		}
+	}
+	return byName, dotImports
+}
+
+func usedSelectorIdents(nodes []ast.Node) map[string]bool {
+	used := map[string]bool{}
+	for _, node := range nodes {
+		ast.Inspect(node, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok {
+					used[id.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	return used
+}
+
+func defaultImportName(impPath string) string {
+	base := path.Base(impPath)
+	if len(base) >= 2 && base[0] == 'v' {
+		if _, err := strconv.Atoi(base[1:]); err == nil {
+			parent := path.Dir(impPath)
+			if parent != "." && parent != "/" {
+				return path.Base(parent)
+			}
+		}
+	}
+	return base
 }
 
 func structFieldsSignature(src []byte) string {

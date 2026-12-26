@@ -102,7 +102,11 @@ func renderImportTest(name, checker string, bans []ban) ([]byte, error) {
 	slices.SortFunc(bans, func(a, b ban) int { return strings.Compare(a.deny+a.primitive, b.deny+b.primitive) })
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%s\n\npackage %s_test\n\n", importsHeader, name)
-	fmt.Fprintf(&b, "import (\n\t\"testing\"\n\n\t%s\n)\n\n", strconv.Quote(checker))
+	importLine := strconv.Quote(checker)
+	if path.Base(checker) != "importcheck" {
+		importLine = "importcheck " + importLine
+	}
+	fmt.Fprintf(&b, "import (\n\t\"testing\"\n\n\t%s\n)\n\n", importLine)
 	b.WriteString("func TestPrimitiveImports(t *testing.T) {\n\timportcheck.Run(t,\n")
 	for _, x := range bans {
 		fmt.Fprintf(&b, "\t\timportcheck.Ban{Deny: %s, Primitive: %s, Why: %s, Instead: %s},\n", strconv.Quote(x.deny), strconv.Quote(x.primitive), strconv.Quote(x.why), strconv.Quote(x.instead))

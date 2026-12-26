@@ -192,7 +192,7 @@ func isDirectiveComment(text string, extra []string) bool {
 		return true
 	}
 	for _, p := range extra {
-		if strings.HasPrefix(text, p) {
+		if validDirectivePrefix(p) && strings.HasPrefix(text, p) {
 			return true
 		}
 	}
