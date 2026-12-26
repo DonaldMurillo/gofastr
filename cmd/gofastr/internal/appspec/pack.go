@@ -396,6 +396,9 @@ func packEntityKeys(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) 
 	if v, ok := cfg["SearchFields"]; ok {
 		decl.SearchFields = AstStringSlice(v)
 	}
+	if v, ok := cfg["StrictInput"]; ok {
+		decl.StrictInput = AstBool(v)
+	}
 }
 
 func packEntityExtras(decl *framework.EntityDeclaration, cfg map[string]ast.Expr) {
