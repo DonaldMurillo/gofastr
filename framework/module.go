@@ -14,7 +14,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 // ModuleManifest is a Module's metadata. DependsOn is also its battery
@@ -96,17 +95,15 @@ func (s *InMemoryModuleStore) SetEnabled(_ context.Context, name string, enabled
 
 // SQLModuleStore persists module state in the gofastr_modules table.
 type SQLModuleStore struct {
-	db      *sql.DB
-	dialect migrate.Dialect
-	now     func() time.Time
+	db  *sql.DB
+	now func() time.Time
 }
 
 // NewSQLModuleStore creates the store, creating its table if missing.
 func NewSQLModuleStore(db *sql.DB) (*SQLModuleStore, error) {
 	s := &SQLModuleStore{
-		db:      db,
-		dialect: migrate.DetectDialect(db),
-		now:     time.Now,
+		db:  db,
+		now: time.Now,
 	}
 	if err := s.ensureTable(); err != nil {
 		return nil, fmt.Errorf("module store: ensure table: %w", err)
