@@ -1,9 +1,11 @@
 primitive: i18n.cldr
-summary: The CLDR 47 locale data generated into cldr_tables.gen.go by internal/cldrgen, and the formatters that read it - plural categories, numbers, percents, currencies, dates, times, weekdays, lists and language names.
+summary: The CLDR 47 locale, calendar and language-name tables generated into cldr_*.bin.gz by internal/cldrgen, decoded lazily by cldr_codec.go and langname.go, and the formatters that read them - plural categories, numbers, percents, currencies, dates, times, weekdays, lists and language names.
 code:
   - core/i18n/cldr.go
+  - core/i18n/cldr_codec.go
   - core/i18n/cldr_tables.gen.go
   - core/i18n/cldr_calendars.gen.go
+  - core/i18n/cldr_*.bin.gz
   - core/i18n/plural.go
   - core/i18n/number.go
   - core/i18n/date.go
@@ -12,11 +14,12 @@ code:
   - core/i18n/locale_calendar_test.go
   - core/i18n/list.go
   - core/i18n/langname.go
+  - core/i18n/langname_parity_test.go
   - core/i18n/internal/cldrgen/
 docs:
   - framework/docs/content/i18n.md
 on_change:
-  - A CLDR upgrade bumps cldrVersion in core/i18n/internal/cldrgen and reruns go run ./core/i18n/internal/cldrgen from the repository root, which rewrites the locale and calendar tables and the plural samples test.
+  - A CLDR upgrade bumps cldrVersion in core/i18n/internal/cldrgen and reruns go run ./core/i18n/internal/cldrgen from the repository root, which rewrites cldr_tables.gen.go, cldr_calendars.gen.go, the cldr_*.bin.gz archives, and the plural samples test.
 invariants:
   - id: plural-rules-match-cldr
     rule: Every plural rule in the table puts each of CLDR's samples in its category, and a count is an integer, a finite float or a plain decimal string, anything else being no count.
@@ -79,6 +82,11 @@ invariants:
       - test: core/i18n.TestNegotiateRetainsLocaleCalendarWithCatalogFallback
       - test: core/i18n.TestDateTimeUsesCalendarJoin
       - test: core/i18n.TestCalendarYearMonthLongUsesWideMonth
+  - id: langnames-binary-matches-display
+    rule: cldr_langnames.bin.gz reproduces golang.org/x/text/language/display's self and regional language names exhaustively and matches encodeLangNamesBin's decompressed payload.
+    enforced_by:
+      - test: core/i18n.TestLanguageNameMatchesDisplayExhaustively
+      - test: core/i18n/internal/cldrgen.TestEncodeLangNamesBinMatchesCheckedInFile
 decisions:
   - id: own-cldr-table
     date: 2026-11-19
