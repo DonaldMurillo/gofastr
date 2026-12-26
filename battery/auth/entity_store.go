@@ -374,15 +374,35 @@ func ensurePostgresBoolColumns(ctx context.Context, db *sql.DB, d migrate.Dialec
 	return nil
 }
 
-func (s *EntityUserStore) q(stmt string) string {
-	return fmt.Sprintf(stmt,
+func (s *EntityUserStore) findWithHash(ctx context.Context, whereCol, arg string) (User, string, error) {
+	q := fmt.Sprintf("SELECT %s, %s, %s, %s FROM %s WHERE %s = $1",
 		query.QuoteFolded(s.fieldMap.ID),
 		query.QuoteFolded(s.fieldMap.Email),
 		query.QuoteFolded(s.fieldMap.PasswordHash),
 		query.QuoteFolded(s.fieldMap.Roles),
 		query.QuoteFolded(s.table),
-		query.QuoteFolded(s.fieldMap.Email),
+		query.QuoteFolded(whereCol),
 	)
+	live, err := s.liveRows(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if live != "" {
+		q += " AND " + live
+	}
+	var id, emailOut, hash, rolesStr string
+	err = s.db.QueryRowContext(ctx, q, arg).Scan(&id, &emailOut, &hash, &rolesStr)
+	if err == sql.ErrNoRows {
+		return nil, "", ErrUserNotFound
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return &BasicUser{
+		ID:    id,
+		Email: emailOut,
+		Roles: parseRoles(rolesStr),
+	}, hash, nil
 }
 
 func (s *EntityUserStore) qByID(stmt string) string {
@@ -397,27 +417,15 @@ func (s *EntityUserStore) qByID(stmt string) string {
 
 // FindByEmail returns the user and hash, ErrUserNotFound, or the store's error.
 func (s *EntityUserStore) FindByEmail(ctx context.Context, email string) (User, string, error) {
-	q := s.q("SELECT %s, %s, %s, %s FROM %s WHERE %s = $1")
-	live, err := s.liveRows(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	if live != "" {
-		q += " AND " + live
-	}
-	var id, emailOut, hash, rolesStr string
-	err = s.db.QueryRowContext(ctx, q, email).Scan(&id, &emailOut, &hash, &rolesStr)
-	if err == sql.ErrNoRows {
+	return s.findWithHash(ctx, s.fieldMap.Email, email)
+}
+
+// findByIDWithHash fetches the user and stored credential hash in one query.
+func (s *EntityUserStore) findByIDWithHash(ctx context.Context, id string) (User, string, error) {
+	if !textsafe.Storable(id) {
 		return nil, "", ErrUserNotFound
 	}
-	if err != nil {
-		return nil, "", err
-	}
-	return &BasicUser{
-		ID:    id,
-		Email: emailOut,
-		Roles: parseRoles(rolesStr),
-	}, hash, nil
+	return s.findWithHash(ctx, s.fieldMap.ID, id)
 }
 
 // FindByID returns the user, ErrUserNotFound, or the store's error.
