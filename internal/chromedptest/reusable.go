@@ -207,6 +207,37 @@ func (b *browser) drainSlots() {
 	}
 }
 
+type originTracker struct {
+	mu      sync.Mutex
+	origins map[string]struct{}
+}
+
+func (o *originTracker) add(raw string) {
+	origin := httpOrigin(raw)
+	if origin == "" {
+		return
+	}
+	o.mu.Lock()
+	if o.origins == nil {
+		o.origins = make(map[string]struct{}, 2)
+	}
+	o.origins[origin] = struct{}{}
+	o.mu.Unlock()
+}
+
+func (o *originTracker) snapshot() []string {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make([]string, 0, len(o.origins))
+	for origin := range o.origins {
+		out = append(out, origin)
+	}
+	return out
+}
+
 func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 	slot := b.popSlot()
 	var err error
@@ -220,8 +251,9 @@ func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, 
 		return nil, err
 	}
 	slot.uses++
+	tracked := &originTracker{}
 	// Release slot after child context cancel (LIFO) so listeners detach first.
-	t.Cleanup(func() { b.releaseReusableSlot(t, slot) })
+	t.Cleanup(func() { b.releaseReusableSlot(t, slot, tracked) })
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -232,13 +264,18 @@ func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, 
 		ctx, cancel = context.WithTimeout(slot.tab, cfg.timeout)
 	}
 	t.Cleanup(cancel)
+	_ = chromedp.Listen(ctx, func(ev any) {
+		if nav, ok := ev.(*page.EventFrameNavigated); ok && nav.Frame != nil {
+			tracked.add(nav.Frame.URL)
+		}
+	})
 	return ctx, nil
 }
 
-func (b *browser) releaseReusableSlot(t testing.TB, slot *windowSlot) {
+func (b *browser) releaseReusableSlot(t testing.TB, slot *windowSlot, tracked *originTracker) {
 	defer b.release()
 	if !t.Failed() && b.alive() && !b.isRetired() && slot.uses < maxSlotUses {
-		recycle, err := b.resetSlot(slot)
+		recycle, err := b.resetSlot(slot, tracked)
 		if err == nil && recycle && b.pushSlot(slot) {
 			return
 		}
@@ -259,7 +296,7 @@ func (b *browser) releaseReusableSlot(t testing.TB, slot *windowSlot) {
 	}
 }
 
-func (b *browser) resetSlot(slot *windowSlot) (bool, error) {
+func (b *browser) resetSlot(slot *windowSlot, tracked *originTracker) (bool, error) {
 	opCtx, opCancel := b.command(context.Background(), disposeTimeout)
 	defer opCancel()
 	extra, err := hasExtraTargets(opCtx, b.session(), slot.bcID, slot.targetID)
@@ -268,7 +305,7 @@ func (b *browser) resetSlot(slot *windowSlot) (bool, error) {
 	}
 	rctx, rcancel := context.WithTimeout(slot.tab, disposeTimeout)
 	defer rcancel()
-	origins, currentOrigin, err := visitedOrigins(rctx)
+	origins, currentOrigin, err := visitedOrigins(rctx, tracked)
 	if err != nil {
 		return false, err
 	}
@@ -309,12 +346,16 @@ func isInternalTargetURL(raw string) bool {
 		strings.HasPrefix(raw, "chrome-untrusted://")
 }
 
-func visitedOrigins(ctx context.Context) (origins []string, currentOrigin string, err error) {
+func visitedOrigins(ctx context.Context, tracked *originTracker) (origins []string, currentOrigin string, err error) {
 	hist, err := chromedp.Call(ctx, page.GetNavigationHistory, cdp.Empty{})
 	if err != nil {
 		return nil, "", err
 	}
 	seen := make(map[string]struct{}, 2)
+	for _, origin := range tracked.snapshot() {
+		seen[origin] = struct{}{}
+		origins = append(origins, origin)
+	}
 	for i, entry := range hist.Entries {
 		origin := httpOrigin(entry.URL)
 		if int64(i) == hist.CurrentIndex {
@@ -341,12 +382,32 @@ func httpOrigin(raw string) string {
 
 func clearSlotState(ctx context.Context, origins []string) error {
 	actions := []chromedp.Action[chromedp.Void]{
-		// Re-enable JS first so sessionStorage.clear can execute.
+		// Re-enable JS first so sessionStorage cleanup can run.
 		Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: false}),
 	}
 	if len(origins) == 1 {
 		actions = append(actions,
-			chromedp.Evaluate[chromedp.Void](`try { sessionStorage.clear(); } catch (_) {}`),
+			chromedp.Evaluate[chromedp.Void](`try {
+				sessionStorage.clear();
+				const noop = () => {};
+				Storage.prototype.setItem = noop;
+				Storage.prototype.removeItem = noop;
+				Object.defineProperty(window, "sessionStorage", { value: { setItem: noop, removeItem: noop, clear: noop, getItem: () => null }, configurable: true });
+			} catch (_) {} void 0;`),
+		)
+	}
+	actions = append(actions,
+		Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}),
+		chromedp.Navigate("about:blank"),
+		Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: false}),
+		Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{}),
+		Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: false}),
+		Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: false}),
+		Send(emulation.SetTimezoneOverride, emulation.SetTimezoneOverrideParams{}),
+		Send(emulation.ClearDeviceMetricsOverride, cdp.Empty{}),
+	)
+	if len(origins) == 1 {
+		actions = append(actions,
 			Send(storage.ClearDataForOrigin, storage.ClearDataForOriginParams{
 				Origin:       origins[0],
 				StorageTypes: "all",
@@ -354,14 +415,8 @@ func clearSlotState(ctx context.Context, origins []string) error {
 		)
 	}
 	actions = append(actions,
-		Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{}),
-		Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: false}),
-		Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: false}),
-		Send(emulation.SetTimezoneOverride, emulation.SetTimezoneOverrideParams{}),
-		Send(emulation.ClearDeviceMetricsOverride, cdp.Empty{}),
 		Send(network.ClearBrowserCookies, cdp.Empty{}),
 		Send(network.ClearBrowserCache, cdp.Empty{}),
-		chromedp.Navigate("about:blank"),
 		Send(page.ResetNavigationHistory, cdp.Empty{}),
 	)
 	return chromedp.Do(ctx, actions...)
