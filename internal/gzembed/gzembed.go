@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -42,9 +43,10 @@ type TarFS struct {
 	Data    []byte
 	DataPtr *[]byte
 
-	once  sync.Once
-	files map[string][]byte
-	dirs  map[string][]string
+	once    sync.Once
+	files   map[string][]byte
+	dirs    map[string][]string
+	loadErr error
 }
 
 func (t *TarFS) load() {
@@ -53,47 +55,66 @@ func (t *TarFS) load() {
 		if len(raw) == 0 && t.DataPtr != nil {
 			raw = *t.DataPtr
 		}
-		zr, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			panic("gzembed: tar.gz header: " + err.Error())
-		}
-		defer zr.Close()
-		files, dirSet := readTarEntries(tar.NewReader(zr))
-		t.files = files
-		t.dirs = sortDirIndex(dirSet)
+		t.files, t.dirs, t.loadErr = loadTarGZ(raw)
 	})
+	if t.loadErr != nil {
+		panic(t.loadErr.Error())
+	}
 }
 
-func readTarEntries(tr *tar.Reader) (map[string][]byte, map[string]map[string]struct{}) {
+func loadTarGZ(raw []byte) (map[string][]byte, map[string][]string, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, nil, fmt.Errorf("gzembed: tar.gz header: %w", err)
+	}
+	files, dirSet, err := readTarEntries(tar.NewReader(zr))
+	if err != nil {
+		_ = zr.Close()
+		return nil, nil, err
+	}
+	if _, err := io.Copy(io.Discard, zr); err != nil {
+		_ = zr.Close()
+		return nil, nil, fmt.Errorf("gzembed: tar.gz trailer: %w", err)
+	}
+	if err := zr.Close(); err != nil {
+		return nil, nil, fmt.Errorf("gzembed: tar.gz close: %w", err)
+	}
+	return files, sortDirIndex(dirSet), nil
+}
+
+func readTarEntries(tr *tar.Reader) (map[string][]byte, map[string]map[string]struct{}, error) {
 	files := map[string][]byte{}
 	dirSet := map[string]map[string]struct{}{".": {}}
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return files, dirSet
+			return files, dirSet, nil
 		}
 		if err != nil {
-			panic("gzembed: tar entry: " + err.Error())
+			return nil, nil, fmt.Errorf("gzembed: tar entry: %w", err)
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
-		name := cleanTarPath(hdr.Name)
+		name, err := cleanTarPath(hdr.Name)
+		if err != nil {
+			return nil, nil, err
+		}
 		data, err := io.ReadAll(tr)
 		if err != nil {
-			panic("gzembed: read tar entry " + name + ": " + err.Error())
+			return nil, nil, fmt.Errorf("gzembed: read tar entry %s: %w", name, err)
 		}
 		files[name] = data
 		recordAncestors(dirSet, name)
 	}
 }
 
-func cleanTarPath(raw string) string {
+func cleanTarPath(raw string) (string, error) {
 	name := strings.TrimPrefix(path.Clean(raw), "./")
 	if name == "" || name == "." || !fs.ValidPath(name) {
-		panic("gzembed: invalid tar entry path: " + raw)
+		return "", fmt.Errorf("gzembed: invalid tar entry path: %s", raw)
 	}
-	return name
+	return name, nil
 }
 
 func sortDirIndex(dirSet map[string]map[string]struct{}) map[string][]string {
@@ -140,28 +161,36 @@ func (t *TarFS) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// ReadFile implements fs.ReadFileFS.
-func (t *TarFS) ReadFile(name string) ([]byte, error) {
+func (t *TarFS) lookupFile(op, name string) ([]byte, error) {
 	if !fs.ValidPath(name) {
-		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
+		return nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
 	t.load()
 	if data, ok := t.files[name]; ok {
-		return slices.Clone(data), nil
+		return data, nil
 	}
 	if _, ok := t.dirs[name]; ok {
-		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
+		return nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
-	return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	return nil, &fs.PathError{Op: op, Path: name, Err: fs.ErrNotExist}
+}
+
+// ReadFile implements fs.ReadFileFS.
+func (t *TarFS) ReadFile(name string) ([]byte, error) {
+	data, err := t.lookupFile("read", name)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(data), nil
 }
 
 // MustString returns the contents of name as a string, panicking if missing or invalid.
 func (t *TarFS) MustString(name string) string {
-	b, err := t.ReadFile(name)
+	data, err := t.lookupFile("read", name)
 	if err != nil {
 		panic("gzembed: read " + name + ": " + err.Error())
 	}
-	return string(b)
+	return string(data)
 }
 
 // ReadDir implements fs.ReadDirFS.

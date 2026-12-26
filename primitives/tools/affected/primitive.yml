@@ -125,6 +125,11 @@ invariants:
     rule: "With a command after --, an empty set skips the command, exits 0 and starts its stderr note with \"affected: no packages affected\", the line CI's replay gate greps."
     enforced_by:
       - test: cmd/affected.TestEmptySelectionSkipsTheCommand
+  - id: long-list-goes-as-directories
+    rule: "A wrapped command line longer than -max-line names the same packages as directories relative to the working directory instead of import paths, in one run of the command; the default is 24,000 characters on Windows and no limit elsewhere."
+    enforced_by:
+      - test: cmd/affected.TestLongPackageListIsSpelledAsDirectories
+      - test: cmd/affected.TestWrappedCommandTakesALongPackageList
   - id: exit-status
     rule: The tool exits with the wrapped command's status when it ran one, and with 2 on an infrastructure error.
     enforced_by:
@@ -234,3 +239,14 @@ decisions:
         why: The rest hold the same source the first pass read, three times over.
     revisit_if: A cross-OS vet finding shows up in a package whose own files are the same on every OS, through another package's OS-specific types.
     upholds: [files-differ-from]
+  - id: long-list-stays-one-run
+    date: 2026-12-26
+    status: accepted
+    decision: A package list too long for a Windows command line is shortened by its spelling, not split over several runs.
+    rejected:
+      - option: Split the list as scripts/run-chunked.sh does.
+        why: The hooks wrap go test -coverprofile, and each run overwrites the profile of the one before, so the coverage floors would read part of the tree.
+      - option: Pass ./... on a full run.
+        why: The hooks' sweep excludes packages, which ./... would bring back.
+    revisit_if: The directory spelling passes the 32,767 characters CreateProcess accepts.
+    upholds: [long-list-goes-as-directories]

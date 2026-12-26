@@ -144,7 +144,7 @@ func TestPrepareNumbersTheDiff(t *testing.T) {
 		t.Errorf("printed %q, want %q", out, want)
 	}
 	dir := filepath.Join(clone, "pr-review")
-	if got, want := read(t, filepath.Join(dir, "lines.tsv")), "CLAUDE.md\t1\na.txt\t1\na.txt\t2\na.txt\t3\n"; got != want {
+	if got, want := read(t, filepath.Join(dir, "lines.tsv")), "CLAUDE.md\t1\t7\na.txt\t1\t13\na.txt\t2\t15\na.txt\t3\t16\n"; got != want {
 		t.Errorf("lines.tsv = %q, want %q", got, want)
 	}
 	diff := read(t, filepath.Join(dir, "diff.patch"))
@@ -255,6 +255,16 @@ func TestLongLinesAreWrapped(t *testing.T) {
 			t.Errorf("files.txt puts %s on line %s", name, at)
 		}
 	}
+
+	// Every row of the long line leads back to it.
+	first := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "     1 +é") })
+	var want strings.Builder
+	for row := first; row == first || strings.HasPrefix(lines[row], "     ~ "); row++ {
+		fmt.Fprintf(&want, "wide.txt\t1\t%d\n", row+1)
+	}
+	if got := read(t, filepath.Join(dir, "lines.tsv")); strings.Count(want.String(), "\n") < 2 || !strings.Contains(got, want.String()+"wide.txt\t2\t") {
+		t.Errorf("lines.tsv = %q, want it to hold %q", got, want.String())
+	}
 }
 
 // Git calls a file with no NUL byte text, so stray bytes that are inside a
@@ -321,7 +331,7 @@ func send(t *testing.T, half string, github map[string]string, parts []string, e
 	t.Helper()
 	dir, bin := t.TempDir(), t.TempDir()
 	writeAnswers(t, dir, parts)
-	write(t, filepath.Join(dir, "pr-review", "lines.tsv"), "a.go\t3\n")
+	write(t, filepath.Join(dir, "pr-review", "lines.tsv"), "a.go\t3\t40\nb.go\t3\t50\n")
 	write(t, filepath.Join(dir, "pr-review", "earlier.txt"), "88 a.go:3 b[bot]: seen\n")
 	answers := map[string]string{
 		"repos/o/r/pulls/7": `{"head":{"sha":"abc"}}`,
@@ -499,6 +509,27 @@ S.
 	calls = post(t, made, "", "false", map[string]string{"repos/o/r/pulls/7/comments": "fail"})
 	if len(calls[0].Body.Comments) != 1 || !strings.Contains(calls[1].Body.Body, "\n1. **On**: `a.go:3`\n") {
 		t.Errorf("comments = %+v, summary:\n%s", calls[0].Body.Comments, calls[1].Body.Body)
+	}
+}
+
+// The Read tool numbers the lines of diff.patch too, and a session may answer
+// with that number.
+func TestARowOfTheDiffIsItsLine(t *testing.T) {
+	row := func(finding, n string) string { return strings.Replace(finding, `"line":3`, `"line":`+n, 1) }
+	calls := post(t, row(mustFix, "40")+`,`+row(nit, "40"), "", "true", nil)
+	if got := calls[0].Body.Comments; len(got) != 1 || got[0].Path != "a.go" || got[0].Line != 3 {
+		t.Errorf("comments = %+v, want one on a.go:3", got)
+	}
+	for _, want := range []string{"1. **On**: [`a.go:3`](https://thread)\n", "- **Small**: `a.go:3` small thing"} {
+		if got := calls[1].Body.Body; !strings.Contains(got, want) {
+			t.Errorf("the summary lacks %q:\n%s", want, got)
+		}
+	}
+
+	// A row of another file is no line of this one.
+	calls = post(t, row(mustFix, "50"), "", "true", nil)
+	if got := calls[0].Body.Comments; len(got) != 0 || !strings.Contains(calls[1].Body.Body, "1. **On**: `a.go:50`\n") {
+		t.Errorf("comments = %+v, summary:\n%s", got, calls[1].Body.Body)
 	}
 }
 
