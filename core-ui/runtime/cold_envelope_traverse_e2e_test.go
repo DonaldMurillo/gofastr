@@ -15,7 +15,7 @@ import (
 // the page before the Back, so the Forward read as a same-page move,
 // and the module's arrival swapped /a in under the URL /b.
 func TestForwardSupersedesColdEnvelopeBack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, setup string }{
 		// A click to /b waits on the module; Back and Forward follow.
 		{"click then back", `document.getElementById('to-b').click()`},
@@ -29,7 +29,7 @@ func TestForwardSupersedesColdEnvelopeBack(t *testing.T) {
 
 func forwardSupersedesColdBack(t *testing.T, setup string) {
 	srv := coldEnvelopeSite(t, true)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var path, page string
 	var soft bool
 	if err := chromedp.Do(ctx,

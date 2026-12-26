@@ -25,7 +25,7 @@ import (
 // A checkbox GROUP (two checkboxes, no hidden) still serializes as an
 // array: TestDispatchRPC_MultiValueFormKeys holds that side.
 func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var bodies []map[string]any
 
@@ -66,7 +66,7 @@ func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),
