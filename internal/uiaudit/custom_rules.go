@@ -1020,16 +1020,23 @@ type customPromptAuditor interface {
 	AuditCustomRule(context.Context, DeclarativeRule, string, *PageSnapshot) (NeuralAuditResult, error)
 }
 
+func requestCustomRule(ctx context.Context, byo NeuralAuditor, rule DeclarativeRule, prompt string, snap *PageSnapshot) (NeuralAuditResult, error) {
+	if provider, ok := byo.(customPromptAuditor); ok {
+		return provider.AuditCustomRule(ctx, rule, prompt, snap)
+	}
+	system, user := customRulePrompts(rule, prompt)
+	return byo.AuditLayout(ctx, system+"\n\n"+user, snap)
+}
+
 func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt string, byo NeuralAuditor) ([]AuditFinding, []AuditTrace) {
 	var findings []AuditFinding
 	var traces []AuditTrace
 	hash := snap.LayoutHash()
-	provider, _ := byo.(customPromptAuditor)
 	for _, r := range rules {
 		if r.Prompt == "" || !r.matchesScope(snap.Context.Path, snap.Viewport.Name, snap.Scheme) {
 			continue
 		}
-		finding, trace := evaluateSinglePromptRule(ctx, r, snap, mask, basePrompt, hash, provider)
+		finding, trace := evaluateSinglePromptRule(ctx, r, snap, mask, basePrompt, hash, byo)
 		traces = append(traces, trace)
 		if finding != nil {
 			findings = append(findings, *finding)
@@ -1038,7 +1045,7 @@ func evaluateCustomPromptRules(ctx context.Context, rules []DeclarativeRule, sna
 	return findings, traces
 }
 
-func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt, hash string, byo customPromptAuditor) (*AuditFinding, AuditTrace) {
+func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *PageSnapshot, mask *NodeMask, basePrompt, hash string, byo NeuralAuditor) (*AuditFinding, AuditTrace) {
 	if byo == nil {
 		return nil, AuditTrace{
 			Stage:    StageCustomRule,
@@ -1048,7 +1055,7 @@ func evaluateSinglePromptRule(ctx context.Context, r DeclarativeRule, snap *Page
 		}
 	}
 	t0 := time.Now()
-	res, err := byo.AuditCustomRule(ctx, r, basePrompt, snap)
+	res, err := requestCustomRule(ctx, byo, r, basePrompt, snap)
 	if err != nil {
 		return nil, AuditTrace{
 			Stage:     StageBYOLLM,

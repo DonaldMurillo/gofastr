@@ -150,7 +150,14 @@ func wrap(e *entity.Entity) { ten.WithMultiTenant(e, ten.DefaultTenantConfig()) 
 			e, _ := app.Registry.Get("projects")
 			ten.WithMultiTenant(e, ten.DefaultTenantConfig())
 		}`, "other.go", true},
-		{"separate registration function", "", helper, "scope.go", false},
+		{"separate registration function", "", helper + `func start(a *fw.App) { setup(a,nil); scopeProject(a) }`, "scope.go", false},
+		{"different caller apps", "", helper + `func start(a,b *fw.App) { setup(a,nil); scopeProject(b) }`, "scope.go", true},
+		{"unused helper", "", helper, "scope.go", true},
+		{"unused method", "", scopeImports + `type host struct{}
+		func (host) wrap(app *fw.App) {
+			e, _ := app.Registry.Get("projects")
+			ten.WithMultiTenant(e, ten.DefaultTenantConfig())
+		}`, "scope.go", true},
 		{"different name", "scopeProject(app)", strings.ReplaceAll(helper, "projects", "users"), "scope.go", true},
 		{"different package", "", helper, "other/scope.go", true},
 		{"shadowed app", "{ app := other; " + dynamic + " }", "", "", true},
