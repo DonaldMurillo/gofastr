@@ -283,7 +283,7 @@ func collectEntities(p *contracts.Pass) []EntityInfo {
 
 func (s configSite) entities() []EntityInfo {
 	var out []EntityInfo
-	ast.Inspect(s.decl, func(n ast.Node) bool {
+	ast.PreorderStack(s.decl, nil, func(n ast.Node, stack []ast.Node) bool {
 		call, nameArg, configArg := entityCall(n)
 		if call == nil {
 			return true
@@ -295,6 +295,7 @@ func (s configSite) entities() []EntityInfo {
 		}
 		info := EntityInfo{Name: name, Package: s.pkg, File: s.file, Line: s.pass.Position(call.Pos()).Line, Pos: call.Pos()}
 		readEntityConfig(lit, &info, s)
+		info.MultiTenant = info.MultiTenant || s.tenantWrapped(call, name, stack)
 		out = append(out, info)
 		return true
 	})

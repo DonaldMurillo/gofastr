@@ -30,8 +30,9 @@ func (s configSite) scopeLit(e ast.Expr) (*ast.CompositeLit, bool) {
 	if !ok {
 		return nil, true
 	}
-	if lit, resolved := findUniqueCompositeBinding(s.decl, id.Name); resolved {
-		return lit, false
+	if value, bound := localEntityValue(s.decl, id); bound {
+		lit := compositeOf(value)
+		return lit, lit == nil
 	}
 	if s.fileAST != nil {
 		if lit, resolved := findUniqueFileCompositeBinding(s.fileAST, id.Name); resolved {
@@ -39,33 +40,6 @@ func (s configSite) scopeLit(e ast.Expr) (*ast.CompositeLit, bool) {
 		}
 	}
 	return nil, true
-}
-
-func findUniqueCompositeBinding(root ast.Node, name string) (*ast.CompositeLit, bool) {
-	var found *ast.CompositeLit
-	count := 0
-	unread := false
-	ast.Inspect(root, func(n ast.Node) bool {
-		if unread {
-			return false
-		}
-		switch v := n.(type) {
-		case *ast.AssignStmt:
-			if lit, hit, bad := matchAssignComposite(v, name); hit {
-				count++
-				found = lit
-				unread = bad
-			}
-		case *ast.ValueSpec:
-			if lit, hit, bad := matchValueSpecComposite(v, name); hit {
-				count++
-				found = lit
-				unread = bad
-			}
-		}
-		return true
-	})
-	return found, !unread && count == 1 && found != nil
 }
 
 func findUniqueFileCompositeBinding(file *ast.File, name string) (*ast.CompositeLit, bool) {
@@ -90,20 +64,6 @@ func findUniqueFileCompositeBinding(file *ast.File, name string) (*ast.Composite
 		}
 	}
 	return found, !unread && count == 1 && found != nil && !ast.IsExported(name)
-}
-
-func matchAssignComposite(a *ast.AssignStmt, name string) (*ast.CompositeLit, bool, bool) {
-	for i, lhs := range a.Lhs {
-		if !isIdentNamed(lhs, name) {
-			continue
-		}
-		if i >= len(a.Rhs) {
-			return nil, true, true
-		}
-		lit := compositeOf(a.Rhs[i])
-		return lit, true, lit == nil
-	}
-	return nil, false, false
 }
 
 func matchValueSpecComposite(vs *ast.ValueSpec, name string) (*ast.CompositeLit, bool, bool) {

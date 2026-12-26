@@ -561,10 +561,3 @@
     padding-block-start: var(--spacing-xs, 2px);
   }
 }
-/* Small row-action buttons stay compact on fine-pointer desktops but restore
-   the touch-target floor on coarse-pointer phones (WCAG 2.5.5). */
-@media (pointer: coarse) {
-  :where([data-cui-comp="ui-data-table"]) .fui-button--small {
-    min-block-size: var(--spacing-touch-target, 44px);
-  }
-}
