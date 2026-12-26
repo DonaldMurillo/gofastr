@@ -16,7 +16,7 @@ import (
 // navigated page does. The mount must fire for it, once, or the inserted
 // form never fetches its options.
 func TestActionMountFiresForInsertedComponent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestActionMountFiresForInsertedComponent(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var fires int
 	err = chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

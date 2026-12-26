@@ -12,7 +12,7 @@ import (
 )
 
 func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -27,7 +27,7 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatalf("chromedp navigate: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 // its click, and so does a right or middle press, because the native
 // host takes the mouse the moment a drag starts.
 func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -67,7 +67,7 @@ func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatalf("chromedp navigate: %v", err)
 	}

@@ -89,7 +89,7 @@ window.__gofastr_transport = (input, init) => {
 // order), and core marked neither the page shown nor the busy root
 // before requesting it, so activelink swept the pushed /settings.
 func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name            string
 		envelope, eager bool
@@ -111,7 +111,7 @@ func runFailedNavigationActiveLink(t *testing.T, envelope, eager bool) {
 	if envelope && !eager {
 		pending = `location.pathname === '/settings'`
 	}
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var soft, loaded, envelopeRan bool
 	var orders, settings, path string
 	if err := chromedp.Do(ctx,

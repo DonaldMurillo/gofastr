@@ -19,7 +19,7 @@ import (
 // reaches the FIRST /list entry, whose own position is 2000, but the
 // anchor recorded by the later visit put it at 500.
 func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	settle := chromedp.Sleep(400 * time.Millisecond)
 	var second, first float64
 	if err := chromedp.Do(ctx,

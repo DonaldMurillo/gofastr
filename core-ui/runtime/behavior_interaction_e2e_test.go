@@ -187,7 +187,7 @@ func TestBehaviorInteractionClickRetainedAndReplayed(t *testing.T) {
 	s := startIAServer(t, inlineBehaviorsBlock(t), `
 <p data-ia>probe target</p>
 <button id="go" type="button" data-ia-go="first">Go</button>`, iaClickObserver)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 	iaWaitRequested(t, s)
 
@@ -285,7 +285,7 @@ func TestBehaviorInteractionKeydownScopeGatesRetention(t *testing.T) {
 func iaPressEnter(t *testing.T, head, body, init, what string) (*iaServer, context.Context, bool) {
 	t.Helper()
 	s := startIAServer(t, head, body, iaKeyObserver)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 	iaWaitRequested(t, s)
 
@@ -315,7 +315,7 @@ func TestBehaviorWithoutInteractionsGetsNoBridgeListener(t *testing.T) {
 	s := startIAServer(t, inlineBehaviorsBlock(t), `
 <p data-ia>probe target</p>
 <button id="go" type="button" data-ia-go="first">Go</button>`, iaClickObserver)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 	iaWaitRequested(t, s)
 
@@ -354,7 +354,7 @@ func TestBehaviorMalformedInteractionsLeaveKernelStanding(t *testing.T) {
 	s := startIAServer(t, head, `
 <p data-ia>probe target</p>
 <p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 
 	// The kernel booted far enough to run its own module table.
@@ -391,7 +391,7 @@ func TestBehaviorUnresolvableSelectorLeavesThePageWorking(t *testing.T) {
 <button id="go" data-ia-go>go</button>
 <input id="k">
 <p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 
 	// The kernel boots and its own table still works.
