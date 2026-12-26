@@ -141,11 +141,7 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("Accept-Signature", `wba=("@authority" "signature-agent");created;expires;keyid;tag="web-bot-auth";alg="ed25519"`)
-			detail := "request signature required"
-			if res.Outcome == OutcomeInvalid {
-				detail = "request signature invalid"
-			}
-			writeProblem(w, http.StatusForbidden, "Web Bot Auth signature required", detail)
+			writeProblem(w, http.StatusForbidden, "Web Bot Auth signature required", "request signature required")
 			return
 		}
 		next.ServeHTTP(w, r)

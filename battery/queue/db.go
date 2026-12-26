@@ -325,7 +325,10 @@ func (q *DBQueue) ensureIndexes() error {
 		{"_sequence_claim_idx", "(sequence_key) WHERE sequence_key <> '' AND status = 'claimed'", true},
 	}
 	for _, ix := range specs {
-		name := q.indexName(ix.suffix)
+		name, err := q.indexNameFor(ix.suffix)
+		if err != nil {
+			return fmt.Errorf("queue: probe index %s: %w", ix.suffix, err)
+		}
 		safeIdx, err := query.SafeIdent(name)
 		if err != nil {
 			return fmt.Errorf("queue: invalid index name %q: %w", name, err)
@@ -344,6 +347,34 @@ func (q *DBQueue) ensureIndexes() error {
 }
 
 const maxIdentLen = 63
+
+// indexNameFor is the name ensureIndexes creates: the pre-upgrade name when a
+// schema-qualified Postgres queue already has that index and not the current
+// one, so an upgrade never builds a second copy of it beside the first.
+func (q *DBQueue) indexNameFor(suffix string) (string, error) {
+	name := q.indexName(suffix)
+	schema, _ := splitSchemaTable(q.table)
+	legacy := legacyIndexName(q.table, suffix)
+	_, legacyBase := splitSchemaTable(legacy)
+	if q.dialect != dialectPostgres || schema == "" || legacyBase == "" ||
+		query.QuoteIndexName(legacy) == query.QuoteIndexName(name) {
+		return name, nil
+	}
+	if has, err := q.pgIndexExists(schema, legacy); err != nil || !has {
+		return name, err
+	}
+	if has, err := q.pgIndexExists(schema, name); err != nil || has {
+		return name, err
+	}
+	return legacy, nil
+}
+
+func (q *DBQueue) pgIndexExists(schema, name string) (bool, error) {
+	var ok bool
+	err := q.db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`,
+		query.QuoteFolded(schema)+"."+query.QuoteIndexName(name)).Scan(&ok)
+	return ok, err
+}
 
 func splitSchemaTable(name string) (schema, base string) {
 	if i := strings.LastIndexByte(name, '.'); i >= 0 {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 )
 
@@ -56,6 +57,47 @@ func TestPG_SchedulerKeepsLegacySchemaQualifiedTables(t *testing.T) {
 	}
 	if jobs := pendingJobs(t, upgraded); len(jobs) != 1 {
 		t.Fatalf("pending jobs = %d, want the schedule registered before the upgrade to fire once", len(jobs))
+	}
+}
+
+// A schema-qualified queue whose indexes an earlier release named from the
+// whole schema.table+suffix string keeps them after the upgrade instead of
+// building a second copy of each.
+func TestPG_QueueKeepsLegacySchemaQualifiedIndexes(t *testing.T) {
+	db := pgtest.DB(t)
+	schema := fmt.Sprintf("lgy%d", time.Now().UnixNano()%1_000_000_000)
+	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	base := strings.Repeat("q", 45)
+	table := schema + "." + base
+	old, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	countIndexes := func() int {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname = $1 AND tablename = $2`, schema, base).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := countIndexes()
+	for _, suffix := range []string{"_dequeue_idx", "_lane_idx", "_sequence_idx", "_unique_idx", "_sequence_claim_idx"} {
+		cur, legacy := query.QuoteIndexName(old.indexName(suffix)), query.QuoteIndexName(legacyIndexName(table, suffix))
+		if cur == legacy {
+			t.Fatalf("fixture does not reach a renamed index for %s", suffix)
+		}
+		if _, err := db.Exec(fmt.Sprintf("ALTER INDEX %s.%s RENAME TO %s", query.QuoteFolded(schema), cur, legacy)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewDBQueue(db, WithTable(table)); err != nil {
+		t.Fatal(err)
+	}
+	if after := countIndexes(); after != before {
+		t.Fatalf("indexes on the queue table went from %d to %d after the upgrade, want no copies", before, after)
 	}
 }
 
