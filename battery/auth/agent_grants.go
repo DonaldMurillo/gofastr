@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	coremigrate "github.com/DonaldMurillo/gofastr/core/migrate"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
@@ -33,7 +35,7 @@ func (p *AgentPlugin) initGrants() error {
 		return err
 	}
 	p.sqlite = dialect == migrate.DialectSQLite
-	return coremigrate.WithAdvisoryLock(ctx, p.DB, dialect, func(conn *sql.Conn) error {
+	err = coremigrate.WithAdvisoryLock(ctx, p.DB, dialect, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS auth_agent_grants (
    grant_id TEXT PRIMARY KEY NOT NULL, user_hash TEXT UNIQUE, request_data TEXT NOT NULL,
    expires_at BIGINT NOT NULL, status TEXT NOT NULL, delivery TEXT NOT NULL DEFAULT '',
@@ -47,6 +49,111 @@ func (p *AgentPlugin) initGrants() error {
 		}
 		return conn.QueryRowContext(ctx, `SELECT file = '' FROM pragma_database_list WHERE name = 'main'`).Scan(&p.inMemory)
 	})
+	if err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(ctx, p.DB, dialect, "auth_agent_grants", "resource", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(ctx, p.DB, dialect, "auth_agent_grants", "token_expires_at", "BIGINT NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	return p.cleanupGrants(ctx, time.Now().Unix())
+}
+
+// agentIssuance journals the token digest before the store can commit it.
+// A stopped process leaves enough information to revoke just that token.
+type agentIssuance struct {
+	APITokenStore
+	db    *sql.DB
+	grant string
+}
+
+func (s *agentIssuance) Create(ctx context.Context, rec APIToken, hash string) error {
+	var expires int64
+	err := s.db.QueryRowContext(ctx, `UPDATE auth_agent_grants SET delivery=$1, token_expires_at=$4
+		WHERE grant_id=$2 AND status='issuing' AND expires_at>$3 RETURNING expires_at`,
+		hash, s.grant, time.Now().Unix(), rec.ExpiresAt.Unix()+1).Scan(&expires)
+	if err != nil {
+		return err
+	}
+	// Stop the write before a cleanup worker can claim the grant.
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(expires, 0))
+	defer cancel()
+	return s.APITokenStore.Create(ctx, rec, hash)
+}
+
+func (p *AgentPlugin) abortIssuance(ctx context.Context, id string) error {
+	if _, err := p.DB.ExecContext(ctx, "UPDATE auth_agent_grants SET status='aborted', expires_at=0 WHERE grant_id=$1 AND status='issuing'", id); err != nil {
+		return err
+	}
+	return p.revokeAborted(ctx, time.Now().Unix())
+}
+
+func (p *AgentPlugin) cleanupGrants(ctx context.Context, now int64) error {
+	// Claim interrupted approvals before any deletion. Never delete a journal
+	// entry until the matching token is absent or successfully revoked.
+	if _, err := p.DB.ExecContext(ctx, "UPDATE auth_agent_grants SET status='aborted' WHERE status='issuing' AND expires_at<=$1 AND resource IN ('',$2)", now, p.Resource); err != nil {
+		return err
+	}
+	if err := p.revokeAborted(ctx, now); err != nil {
+		return err
+	}
+	_, err := p.DB.ExecContext(ctx, "DELETE FROM auth_agent_grants WHERE expires_at <= $1 AND resource IN ('',$2) AND status NOT IN ('issuing','aborted')", now, p.Resource)
+	return err
+}
+
+func (p *AgentPlugin) revokeAborted(ctx context.Context, now int64) error {
+	for {
+		var id, hash string
+		var expiry int64
+		err := p.DB.QueryRowContext(ctx, `SELECT grant_id, delivery, token_expires_at FROM auth_agent_grants
+			WHERE status='aborted' AND resource IN ('',$1) AND expires_at<=$2 LIMIT 1`, p.Resource, now).Scan(&id, &hash, &expiry)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		done, err := p.revokeDigest(ctx, hash)
+		if err != nil {
+			return err
+		}
+		if done || now >= expiry {
+			_, err = p.DB.ExecContext(ctx, "DELETE FROM auth_agent_grants WHERE grant_id=$1 AND status='aborted'", id)
+		} else {
+			// An interrupted store write can commit after its caller timed out.
+			// Keep checking until it becomes visible or the token expires.
+			_, err = p.DB.ExecContext(ctx, "UPDATE auth_agent_grants SET expires_at=$1 WHERE grant_id=$2 AND status='aborted'", now+30, id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (p *AgentPlugin) revokeDigest(ctx context.Context, hash string) (done bool, err error) {
+	if hash == "" {
+		return true, nil
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("auth: recovering interrupted approval: %s", textsafe.Recovered(v))
+			err = errors.New("auth: token store failed during grant cleanup")
+		}
+	}()
+	rec, err := p.tokens.tokens.FindByHash(ctx, hash)
+	if err != nil || rec == nil {
+		return false, err
+	}
+	if rec.RevokedAt != nil {
+		return true, nil
+	}
+	err = p.tokens.tokens.Revoke(ctx, rec.ID, rec.OwnerKind, rec.OwnerID)
+	if errors.Is(err, ErrTokenNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (p *AgentPlugin) beginGrant(ctx context.Context, q url.Values, userCode string) (agentGrant, string, error) {
@@ -64,11 +171,11 @@ func (p *AgentPlugin) beginGrant(ctx context.Context, q url.Values, userCode str
 	if err != nil {
 		return g, "", err
 	}
-	if _, err = p.DB.ExecContext(ctx, "DELETE FROM auth_agent_grants WHERE expires_at <= $1", now); err != nil {
+	if err = p.cleanupGrants(ctx, now); err != nil {
 		return g, "", err
 	}
-	_, err = p.DB.ExecContext(ctx, `INSERT INTO auth_agent_grants (grant_id,user_hash,request_data,expires_at,status)
- VALUES ($1,$2,$3,$4,'pending')`, g.ID, lookup, string(data), g.Expires)
+	_, err = p.DB.ExecContext(ctx, `INSERT INTO auth_agent_grants (grant_id,user_hash,request_data,expires_at,status,resource)
+ VALUES ($1,$2,$3,$4,'pending',$5)`, g.ID, lookup, string(data), g.Expires, p.Resource)
 	return g, code, err
 }
 
@@ -138,7 +245,7 @@ func (p *AgentPlugin) exchangeGrant(w http.ResponseWriter, r *http.Request, id s
 	q := r.PostForm
 	var data, status, delivery string
 	var expires int64
-	err := p.DB.QueryRowContext(ctx, `SELECT request_data,status,delivery,expires_at FROM auth_agent_grants WHERE grant_id=$1`, id).Scan(&data, &status, &delivery, &expires)
+	err := p.DB.QueryRowContext(ctx, `SELECT request_data,status,delivery,expires_at FROM auth_agent_grants WHERE grant_id=$1 AND status<>'aborted'`, id).Scan(&data, &status, &delivery, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		agentError(w, r, "invalid_grant")
 		return
@@ -153,6 +260,12 @@ func (p *AgentPlugin) exchangeGrant(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	g.Expires = expires
+	if status == "issuing" && expires <= time.Now().Unix() {
+		if err := p.cleanupGrants(ctx, time.Now().Unix()); err != nil {
+			agentError(w, r, "server_error")
+			return
+		}
+	}
 	if g.device() && g.Expires <= time.Now().Unix() {
 		agentError(w, r, "expired_token")
 		return
@@ -161,17 +274,27 @@ func (p *AgentPlugin) exchangeGrant(w http.ResponseWriter, r *http.Request, id s
 		agentError(w, r, "invalid_grant")
 		return
 	}
+	p.exchangeStatus(w, r, g, status, delivery)
+}
+
+func (p *AgentPlugin) exchangeStatus(w http.ResponseWriter, r *http.Request, g agentGrant, status, delivery string) {
+	if g.device() && (status == "pending" || status == "issuing" || status == "ready") {
+		if code := p.poll(r.Context(), g.ID); code != "" {
+			agentError(w, r, code)
+			return
+		}
+	}
 	switch status {
 	case "denied":
 		agentError(w, r, "access_denied")
-	case "pending", "issuing":
-		if g.device() {
-			agentError(w, r, p.poll(ctx, id))
-		} else {
-			agentError(w, r, "invalid_grant")
-		}
 	case "ready":
 		p.deliver(w, r, g, delivery)
+	case "pending", "issuing":
+		if g.device() {
+			agentError(w, r, "authorization_pending")
+			return
+		}
+		agentError(w, r, "invalid_grant")
 	default:
 		agentError(w, r, "invalid_grant")
 	}
@@ -189,9 +312,9 @@ func (p *AgentPlugin) poll(ctx context.Context, id string) string {
   poll_interval=poll_interval+CASE WHEN poll_after>$1 THEN 5 ELSE 0 END,
   slow=CASE WHEN poll_after>$1 THEN 1 ELSE 0 END,
   poll_after=$1+poll_interval+CASE WHEN poll_after>$1 THEN 5 ELSE 0 END
-  WHERE grant_id=$2 AND status IN ('pending','issuing') RETURNING slow`, now, id).Scan(&slow)
+  WHERE grant_id=$2 AND (status IN ('pending','issuing') OR (status='ready' AND poll_after>$1)) RETURNING slow`, now, id).Scan(&slow)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "authorization_pending"
+		return ""
 	}
 	if err != nil {
 		return "server_error"

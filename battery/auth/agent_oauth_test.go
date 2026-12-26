@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
@@ -271,6 +272,10 @@ func testDeviceChoice(t *testing.T, choice string) {
 		poll("access_denied")
 		return
 	}
+	poll("slow_down")
+	if _, err := a.p.DB.Exec("UPDATE auth_agent_grants SET poll_after=0"); err != nil {
+		t.Fatal(err)
+	}
 	if tok := poll("")["access_token"]; tok == nil {
 		t.Fatal("missing token")
 	}
@@ -352,5 +357,124 @@ func TestAgentOAuthSettings(t *testing.T) {
 	file := AgentPlugin{sqlite: true}
 	if got := file.CheckDeployShape(framework.DeployShape{Disk: framework.DiskEphemeral}); len(got) != 1 || !got[0].Refuse {
 		t.Fatalf("ephemeral SQLite grants: %+v", got)
+	}
+}
+
+func TestAgentOAuthResourceBoundary(t *testing.T) {
+	a := newAgentRig(t)
+	tok, _, err := IssueToken(t.Context(), a.p.tokens.tokens, TokenSpec{Name: "reader", OwnerKind: OwnerKindUser, OwnerID: a.uid, TTL: time.Minute, Prefix: a.p.prefix, Scopes: []string{"posts:read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(path, token string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, agentOrigin+path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		return r
+	}
+	dispatch := func(path, original string) *http.Request {
+		r := request("/api/posts", tok)
+		return r.WithContext(mcp.WithRequest(r.Context(), request(path, original)))
+	}
+	wrongHost := request("/mcp", tok)
+	wrongHost.Host = "other.example"
+	repeated := request("/mcp", tok)
+	repeated.Header.Add("Authorization", "Bearer "+tok)
+	h := a.p.Protect("posts:read")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+		want int
+	}{
+		{"resource", request("/mcp", tok), 204},
+		{"host", wrongHost, 401},
+		{"multiple headers", repeated, 401},
+		{"dispatch", dispatch("/mcp", tok), 204},
+		{"other path", dispatch("/different", tok), 401},
+		{"other bearer", dispatch("/mcp", "other"), 401},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, tc.req)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, w.Code, tc.want)
+		}
+	}
+}
+
+func TestAgentOAuthInterruptedApproval(t *testing.T) {
+	a := newAgentRig(t)
+	spec := TokenSpec{Name: "approved", OwnerKind: OwnerKindUser, OwnerID: a.uid, Scopes: []string{"posts:read"}, TTL: time.Hour, Prefix: a.p.prefix}
+	_, keep, err := IssueToken(t.Context(), a.p.tokens.tokens, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := a.p.tokens.tokens
+	a.p.tokens.tokens = &interruptedAgentStore{APITokenStore: store}
+	page := readAgentPage(t, a.do(agentAuthorizeURL(), nil, true, ""))
+	simulateStoppedApproval(t, a, page)
+	a.p.tokens.tokens = store
+	if _, err := a.p.DB.Exec("UPDATE auth_agent_grants SET expires_at=0 WHERE status='issuing'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.p.initGrants(); err != nil {
+		t.Fatal(err)
+	}
+	list, err := store.List(t.Context(), OwnerKindUser, a.uid)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("inventory after recovery: %d, %v", len(list), err)
+	}
+	for _, rec := range list {
+		if (rec.ID == keep.ID) != (rec.RevokedAt == nil) {
+			t.Fatalf("wrong revocation for %s", rec.Name)
+		}
+	}
+}
+
+type interruptedAgentStore struct{ APITokenStore }
+
+func (s *interruptedAgentStore) Create(ctx context.Context, t APIToken, hash string) error {
+	if err := s.APITokenStore.Create(ctx, t, hash); err != nil {
+		return err
+	}
+	panic("simulated stop after token commit")
+}
+
+func simulateStoppedApproval(t *testing.T, a *agentRig, page AgentPage) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != "simulated stop after token commit" {
+			t.Fatalf("expected simulated process stop, got %v", r)
+		}
+	}()
+	a.decide(page, "allow")
+}
+
+type delayedAgentStore struct {
+	APITokenStore
+	rec  APIToken
+	hash string
+}
+
+func (s *delayedAgentStore) Create(_ context.Context, rec APIToken, hash string) error {
+	s.rec, s.hash = rec, hash
+	return context.DeadlineExceeded
+}
+
+func TestAgentOAuthLateCommit(t *testing.T) {
+	a := newAgentRig(t)
+	store := &delayedAgentStore{APITokenStore: a.p.tokens.tokens}
+	a.p.tokens.tokens = store
+	page := readAgentPage(t, a.do(agentAuthorizeURL(), nil, true, ""))
+	if w := a.decide(page, "allow"); w.Code != http.StatusInternalServerError {
+		t.Fatalf("approval status %d", w.Code)
+	}
+	if err := store.APITokenStore.Create(t.Context(), store.rec, store.hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.p.cleanupGrants(t.Context(), time.Now().Add(time.Minute).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.FindByHash(t.Context(), store.hash)
+	if err != nil || rec == nil || rec.RevokedAt == nil {
+		t.Fatalf("late commit was not revoked: %v", err)
 	}
 }
