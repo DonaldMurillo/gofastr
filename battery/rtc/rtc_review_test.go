@@ -57,7 +57,7 @@ func TestReconnectSnapshotOutrunsAppliedEvents(t *testing.T) {
 	s := newTestSignaler(t, Config{})
 	base := startSignaler(t, s)
 
-	a, _ := join(t, base, "room1", "pA")
+	a, _ := joinAs(t, base, "room1", "pA", "uA")
 	b, _ := join(t, base, "room1", "pB")
 	defer b.close()
 
@@ -66,7 +66,7 @@ func TestReconnectSnapshotOutrunsAppliedEvents(t *testing.T) {
 	last := a.expectEnv(t, "status")
 
 	a.close()
-	re, snap2 := join(t, base, "room1", "pA")
+	re, snap2 := joinAs(t, base, "room1", "pA", "uA")
 	defer re.close()
 	if snap2.Sequence <= last.Sequence {
 		t.Fatalf("reconnect snapshot sequence %d must exceed the last applied event %d", snap2.Sequence, last.Sequence)
