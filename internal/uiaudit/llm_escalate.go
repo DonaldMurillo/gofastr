@@ -260,6 +260,14 @@ func (a *BYOLLMAuditor) AuditTasteContactSheet(ctx context.Context, sheetPNG []b
 	if !a.cfg.Enabled() {
 		return nil, nil, AuditTrace{}, errors.New("byo-llm not configured")
 	}
+	if !a.cfg.IncludeImage {
+		return nil, nil, AuditTrace{
+			Stage:    StageBYOLLM,
+			Model:    "byo:" + a.cfg.Model,
+			Decision: "SKIPPED(images_disabled)",
+			Reason:   "pass --llm-images to upload taste contact-sheet screenshots",
+		}, nil
+	}
 	if profile == nil {
 		profile, _ = BuiltinTasteProfile("default-product")
 	}

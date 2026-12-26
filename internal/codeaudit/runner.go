@@ -88,7 +88,7 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		runS1AndEscalation(ctx, cfg, pass, mask, usage, alreadyFlagged, graph)
 	}
 
-	graph.HygieneScore, graph.RecipeScore = computeScores(graph)
+	graph.HygieneScore, graph.RecipeScore = ComputeScores(graph)
 	graph.DurationMs = time.Since(t0).Milliseconds()
 	return graph, nil
 }
@@ -253,15 +253,32 @@ func runS1AndEscalation(ctx context.Context, cfg RunConfig, pass *contracts.Pass
 	}
 	if !fullySettled {
 		s1Findings, s1Esc, s1Traces := evaluateCodeLocalS1(pass, mask, usage, alreadyFlagged, settledSlots)
-		graph.AuditFindings = append(graph.AuditFindings, s1Findings...)
+		appendUniqueAuditFindings(graph, s1Findings)
 		graph.Escalations = append(graph.Escalations, s1Esc...)
 		graph.Traces = append(graph.Traces, s1Traces...)
+	} else {
+		appendUniqueAuditFindings(graph, evalDeterministicSQL(pass, mask, usage.Entities.TenantScoped > 0))
 	}
 	if len(graph.Escalations) > 0 && cfg.BYOLLM.Enabled() {
 		llmFindings, remEsc, llmTrace := EscalateBorderlineToBYOLLM(ctx, cfg.BYOLLM, graph.Escalations, mask)
-		graph.AuditFindings = append(graph.AuditFindings, llmFindings...)
+		appendUniqueAuditFindings(graph, llmFindings)
 		graph.Escalations = remEsc
 		graph.Traces = append(graph.Traces, llmTrace)
+	}
+}
+
+func appendUniqueAuditFindings(graph *CodeGraph, incoming []CodeFinding) {
+	seen := make(map[string]bool, len(graph.AuditFindings))
+	for _, f := range graph.AuditFindings {
+		seen[f.RuleID+"|"+f.File] = true
+	}
+	for _, f := range incoming {
+		key := f.RuleID + "|" + f.File
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		graph.AuditFindings = append(graph.AuditFindings, f)
 	}
 }
 
@@ -459,7 +476,8 @@ func buildCustomRuleFinding(r CustomCodeRule, rel string, hitLine int, evidence 
 	}
 }
 
-func computeScores(g *CodeGraph) (hygiene, recipe float64) {
+// ComputeScores returns the 0–100 hygiene and recipe scores for a CodeGraph's findings.
+func ComputeScores(g *CodeGraph) (hygiene, recipe float64) {
 	hygiene = 100.0
 	recipe = 100.0
 	for _, f := range g.VerifyFindings {

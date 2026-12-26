@@ -345,10 +345,17 @@ func TestContactSheetBuilderAndTier2CriticVerifierSplit(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	noImgCritic := NewBYOLLMAuditor(LLMConfig{
+		Endpoint:     srv.URL,
+		Model:        "mock-vision",
+		Provider:     "openai",
+		IncludeImage: false,
+	})
 	critic := NewBYOLLMAuditor(LLMConfig{
-		Endpoint: srv.URL,
-		Model:    "mock-vision",
-		Provider: "openai",
+		Endpoint:     srv.URL,
+		Model:        "mock-vision",
+		Provider:     "openai",
+		IncludeImage: true,
 	})
 	snap := &PageSnapshot{
 		Context:  PageContext{Path: "/", PageKind: "custom"},
@@ -365,6 +372,10 @@ func TestContactSheetBuilderAndTier2CriticVerifierSplit(t *testing.T) {
 	}
 	_, mask := MaskLayoutSnapshot(snap)
 	prof, _ := BuiltinTasteProfile("default-product")
+	skipF, skipN, skipTr, skipErr := noImgCritic.AuditTasteContactSheet(context.Background(), sheetPNG, []string{"DESKTOP-LIGHT"}, prof, snap, mask)
+	if skipErr != nil || len(skipF) != 0 || len(skipN) != 0 || !strings.Contains(skipTr.Decision, "SKIPPED") {
+		t.Fatalf("expected contact sheet critic to skip when IncludeImage=false, got f=%+v n=%+v tr=%+v err=%v", skipF, skipN, skipTr, skipErr)
+	}
 	findings, notes, trace, err := critic.AuditTasteContactSheet(context.Background(), sheetPNG, []string{"DESKTOP-LIGHT", "DESKTOP-DARK", "MOBILE-LIGHT"}, prof, snap, mask)
 	if err != nil {
 		t.Fatalf("AuditTasteContactSheet: %v", err)

@@ -658,9 +658,19 @@ func TestProbeMutationsDefaultDoesNotSubmitPostForms(t *testing.T) {
 			<form method="get" action="/delete-item">
 				<button type="submit" formmethod="post">Formmethod Override</button>
 			</form>
-			<form method="get" data-cui-rpc="/delete-item" action="/delete-item">
-				<button type="submit">RPC Default Post</button>
-			</form>
+		</main></body></html>`))
+	})
+	mux.HandleFunc("/delete-spa", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			postHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main>
+			<h1>SPA Danger</h1>
+			<form action="/delete-spa" data-cui-spa><button type="submit">Delete SPA</button></form>
+			<form action="/delete-spa" enctype="application/json"><button type="submit">Delete JSON</button></form>
 		</main></body></html>`))
 	})
 	srv := httptest.NewServer(mux)
@@ -669,7 +679,7 @@ func TestProbeMutationsDefaultDoesNotSubmitPostForms(t *testing.T) {
 	graph, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
 		Introspection: uiaudit.IntrospectionOptions{
 			BaseURL: srv.URL,
-			Pages:   []string{"/delete-item"},
+			Pages:   []string{"/delete-item", "/delete-spa"},
 		},
 		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
 		Schemes:   []string{"light"},
@@ -678,8 +688,59 @@ func TestProbeMutationsDefaultDoesNotSubmitPostForms(t *testing.T) {
 		t.Fatalf("uiaudit.Run: %v", err)
 	}
 	assertRouteCaptured(t, graph, "/delete-item", "desktop")
+	assertRouteCaptured(t, graph, "/delete-spa", "desktop")
 	if got := postHits.Load(); got != 0 {
 		t.Fatalf("ProbeMutations=false submitted POST form %d time(s); read-only audit must never mutate data", got)
+	}
+}
+
+func TestBrokenCalibrationWeightsErrorsAndS1ScoresHierarchyAfterTier0Shift(t *testing.T) {
+	prof, ok := uiaudit.BuiltinTasteProfile("default-product")
+	if !ok {
+		t.Fatal("default-product profile missing")
+	}
+	prof.CalibrationWeights = filepath.Join(t.TempDir(), "missing-weights.json")
+	if _, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{BaseURL: "http://127.0.0.1:1", Pages: []string{"/"}},
+		TasteProfile:  prof,
+	}); err == nil || !strings.Contains(err.Error(), "calibration_weights") {
+		t.Fatalf("expected error for missing calibration_weights, got %v", err)
+	}
+
+	snap := &uiaudit.PageSnapshot{
+		Context:  uiaudit.PageContext{Path: "/orders", PageKind: "entity_list"},
+		Viewport: uiaudit.ViewportSpec{Name: "desktop", Width: 1280, Height: 900},
+		Scheme:   "light",
+		Nodes: []uiaudit.LayoutNode{
+			{Selector: "div.filter-bar", Tag: "div", Kind: "filter", Rect: uiaudit.DOMRect{X: 16, Y: 80, Width: 1200, Height: 260}},
+			{Selector: "main > table", Tag: "table", Kind: "table", Rect: uiaudit.DOMRect{X: 16, Y: 360, Width: 1200, Height: 400}},
+		},
+		Shifts: []uiaudit.ShiftMeasurement{{
+			TriggerSelector:  "form",
+			ShiftedSelector:  "main > table",
+			MaxShiftPx:       16,
+			CLSScore:         0.08,
+			FeedbackAppeared: true,
+		}},
+		Hierarchy: uiaudit.HierarchyMeasurement{
+			ViewportHeight:     900,
+			ControlBandsAbove:  3,
+			ControlsHeightPx:   260,
+			ControlsFoldRatio:  0.29,
+			FilterContainerIdx: 0,
+			PrimaryContentIdx:  1,
+			HasDataDisplay:     true,
+		},
+	}
+	node := uiaudit.EvaluateSnapshot(context.Background(), snap, nil, uiaudit.RunConfig{})
+	hasHierarchy := false
+	for _, f := range node.Findings {
+		if f.RuleID == uiaudit.RuleFilterChromeBloat || f.RuleID == uiaudit.RuleBrokenHierarchy {
+			hasHierarchy = true
+		}
+	}
+	if !hasHierarchy && node.Status != uiaudit.AuditEscalate {
+		t.Fatalf("expected S1 to evaluate borderline hierarchy despite Tier 0 shift, got status=%s findings=%+v traces=%+v", node.Status, node.Findings, node.Traces)
 	}
 }
 

@@ -187,10 +187,7 @@ func evaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usag
 	if f := evalUIKitUnderuse(p, mask, usage, settledSlots); f != nil {
 		findings = append(findings, *f)
 	}
-	if hasTenant {
-		findings = append(findings, evalUnscopedTenantQueries(p, mask, settledSlots)...)
-	}
-	findings = append(findings, evalInterpolatedSQL(p, mask, settledSlots)...)
+	findings = append(findings, evalDeterministicSQL(p, mask, hasTenant)...)
 
 	traces := []CodeTrace{{
 		Stage:      StageCalibratedS1,
@@ -201,6 +198,15 @@ func evaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usag
 		Reason:     fmt.Sprintf("routes=%d entities=%d auth=%t tenant=%t", len(mask.Routes), len(mask.Entities), hasAuth, hasTenant),
 	}}
 	return findings, escalations, traces
+}
+
+func evalDeterministicSQL(p *contracts.Pass, mask *CodeMask, hasTenant bool) []CodeFinding {
+	var out []CodeFinding
+	if hasTenant {
+		out = append(out, evalUnscopedTenantQueries(p, mask, nil)...)
+	}
+	out = append(out, evalInterpolatedSQL(p, mask, nil)...)
+	return out
 }
 
 func evalBorderlineRoutes(mask *CodeMask, hasAuth, hasTenant bool, alreadyFlagged, settledSlots map[string]bool) ([]CodeFinding, []CodeEscalation) {

@@ -1,9 +1,7 @@
 package verifycmd
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	goversion "go/version"
@@ -172,7 +170,7 @@ func (v *verifyRun) narrowCodeAudit(g *codeaudit.CodeGraph) {
 	g.VerifyFindings = v.filterCodeFindings(g.VerifyFindings)
 	g.AuditFindings = v.filterCodeFindings(g.AuditFindings)
 	g.Escalations = v.filterCodeEscalations(g.Escalations)
-	g.HygieneScore, g.RecipeScore = recomputeAuditScores(g)
+	g.HygieneScore, g.RecipeScore = codeaudit.ComputeScores(g)
 }
 
 func (v *verifyRun) filterCodeFindings(in []codeaudit.CodeFinding) []codeaudit.CodeFinding {
@@ -216,25 +214,6 @@ func (v *verifyRun) filterCodeEscalations(in []codeaudit.CodeEscalation) []codea
 		}
 	}
 	return out
-}
-
-func recomputeAuditScores(g *codeaudit.CodeGraph) (hygiene, recipe float64) {
-	hygiene, recipe = 100.0, 100.0
-	for _, f := range g.VerifyFindings {
-		if f.Kind == "recipe" {
-			recipe -= 14.0
-		} else {
-			hygiene -= 15.0
-		}
-	}
-	for _, f := range g.AuditFindings {
-		if f.Kind == "recipe" {
-			recipe -= 8.0
-		} else {
-			hygiene -= 6.0
-		}
-	}
-	return max(0, hygiene), max(0, recipe)
 }
 
 func (o verifyOptions) conflict() error {
@@ -523,22 +502,13 @@ func (v *verifyRun) printJSON() error {
 		data, err = withReport(data, newChoiceReport(v.pass, v.report, v.waivers))
 	}
 	if err == nil && v.codeAudit != nil {
-		data, err = withCodeAudit(data, v.codeAudit)
+		data, err = withJSONField(data, "code_audit", v.codeAudit)
 	}
 	if err != nil {
 		return err
 	}
 	emitVerifyJSON(data)
 	return nil
-}
-
-func withCodeAudit(doc []byte, g *codeaudit.CodeGraph) ([]byte, error) {
-	field, err := json.MarshalIndent(g, "  ", "  ")
-	if err != nil {
-		return nil, err
-	}
-	head := bytes.TrimSuffix(bytes.TrimSpace(doc), []byte("\n}"))
-	return slices.Concat(head, []byte(",\n  \"code_audit\": "), field, []byte("\n}")), nil
 }
 
 func printVerdict(report *contracts.Report) {
