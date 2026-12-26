@@ -62,6 +62,11 @@ func h(w http.ResponseWriter, r *http.Request) {
 	if got := runExit([]string{"--dir", dir, "--promote", "GOFASTR2007", "--fail-on-verify"}); got != 1 {
 		t.Fatalf("promoted GOFASTR2007 with --fail-on-verify exited %d, want 1", got)
 	}
+	// Explicit missing --model fails closed with exit 2 instead of silently falling back.
+	missingModel := filepath.Join(dir, "missing.gguf")
+	if got := runExit([]string{"--dir", dir, "--model", missingModel}); got != 2 {
+		t.Fatalf("audit code with nonexistent explicit --model exited %d, want 2", got)
+	}
 }
 
 func TestParseCodeArgsSpaceAndEqualsForms(t *testing.T) {

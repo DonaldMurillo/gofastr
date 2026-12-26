@@ -76,6 +76,9 @@ func resolveCodeNeuralAuditor(opts codeArgs) codeaudit.NeuralCodeAuditor {
 	if modelPath := auditgguf.ResolveCodeModelPath(opts.model); modelPath != "" {
 		return auditgguf.NewLazyCodeAuditor(modelPath)
 	}
+	if isExplicitModelPath(opts.model) {
+		auditFail(2, "audit code: --model %q not found or unreadable", opts.model)
+	}
 	return nil
 }
 

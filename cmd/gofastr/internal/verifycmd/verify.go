@@ -224,6 +224,8 @@ func (o verifyOptions) conflict() error {
 		return errors.New("--baseline-write and --sarif cannot be combined; record the baseline and export SARIF in separate runs")
 	case o.report:
 		return errors.New("--baseline-write and --report cannot be combined; record the baseline and read the report in separate runs")
+	case o.audit:
+		return errors.New("--baseline-write and --audit cannot be combined; record the baseline and run the code audit in separate runs")
 	case len(o.rules) > 0 || len(o.capabilities) > 0 || len(o.analyzers) > 0:
 		return errors.New("--baseline-write records the whole tree's accepted debt; combined with --rule or a capability filter it would erase every other rule's entries. Run it without filters")
 	}

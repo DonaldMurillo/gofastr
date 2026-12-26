@@ -126,60 +126,95 @@ func main() {
 	}
 
 	rng := rand.New(rand.NewSource(*seed))
-	writeChatSplit := func(filename string, n int) error {
-		f, err := os.Create(filepath.Join(*outDir, filename))
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		enc := json.NewEncoder(f)
-		for i := 0; i < n; i++ {
-			prompt, expected, _ := sampleExample(rng, i)
-			row := chatRow{
-				Messages: []chatMessage{
-					{Role: "system", Content: codeaudit.CodeSystemPrompt},
-					{Role: "user", Content: prompt},
-					{Role: "assistant", Content: strings.Join(expected, "\n")},
-				},
-			}
-			if err := enc.Encode(row); err != nil {
-				return err
-			}
-		}
-		return nil
+	trainRows, valRows, evalRows, err := generateSplits(rng, *nTrain, *nVal, *nEval)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "generate splits: %v\n", err)
+		os.Exit(1)
 	}
-
-	if err := writeChatSplit("train.jsonl", *nTrain); err != nil {
+	if err := writeJSONLFile(filepath.Join(*outDir, "train.jsonl"), trainRows); err != nil {
 		fmt.Fprintf(os.Stderr, "write train.jsonl: %v\n", err)
 		os.Exit(1)
 	}
-	if err := writeChatSplit("val.jsonl", *nVal); err != nil {
+	if err := writeJSONLFile(filepath.Join(*outDir, "val.jsonl"), valRows); err != nil {
 		fmt.Fprintf(os.Stderr, "write val.jsonl: %v\n", err)
 		os.Exit(1)
 	}
-
-	evalFile, err := os.Create(filepath.Join(*outDir, "eval_prompts.jsonl"))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "create eval_prompts.jsonl: %v\n", err)
+	if err := writeJSONLFile(filepath.Join(*outDir, "eval_prompts.jsonl"), evalRows); err != nil {
+		fmt.Fprintf(os.Stderr, "write eval_prompts.jsonl: %v\n", err)
 		os.Exit(1)
 	}
-	defer evalFile.Close()
-	enc := json.NewEncoder(evalFile)
-	for i := 0; i < *nEval; i++ {
-		prompt, expected, cat := sampleExample(rng, i)
-		ep := evalPrompt{
+	fmt.Printf("Generated train=%d val=%d eval=%d in %s\n", len(trainRows), len(valRows), len(evalRows), *outDir)
+}
+
+func writeJSONLFile[T any](path string, rows []T) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	for _, r := range rows {
+		if err := enc.Encode(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func generateSplits(rng *rand.Rand, nTrain, nVal, nEval int) ([]chatRow, []chatRow, []evalPrompt, error) {
+	seen := map[string]bool{}
+	evalRows := make([]evalPrompt, 0, nEval)
+	for i := 0; i < nEval; i++ {
+		prompt, expected, cat, err := sampleUniqueExample(rng, i, seen)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("eval[%d]: %w", i, err)
+		}
+		evalRows = append(evalRows, evalPrompt{
 			ID:       fmt.Sprintf("code-eval-%03d", i+1),
 			Category: cat,
 			System:   codeaudit.CodeSystemPrompt,
 			Prompt:   prompt,
 			Expected: expected,
+		})
+	}
+	valRows, err := sampleChatSplit(rng, nVal, seen)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("val: %w", err)
+	}
+	trainRows, err := sampleChatSplit(rng, nTrain, seen)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("train: %w", err)
+	}
+	return trainRows, valRows, evalRows, nil
+}
+
+func sampleChatSplit(rng *rand.Rand, n int, seen map[string]bool) ([]chatRow, error) {
+	rows := make([]chatRow, 0, n)
+	for i := 0; i < n; i++ {
+		prompt, expected, _, err := sampleUniqueExample(rng, i, seen)
+		if err != nil {
+			return nil, err
 		}
-		if err := enc.Encode(ep); err != nil {
-			fmt.Fprintf(os.Stderr, "write eval prompt: %v\n", err)
-			os.Exit(1)
+		rows = append(rows, chatRow{
+			Messages: []chatMessage{
+				{Role: "system", Content: codeaudit.CodeSystemPrompt},
+				{Role: "user", Content: prompt},
+				{Role: "assistant", Content: strings.Join(expected, "\n")},
+			},
+		})
+	}
+	return rows, nil
+}
+
+func sampleUniqueExample(rng *rand.Rand, idx int, seen map[string]bool) (string, []string, string, error) {
+	for attempt := 0; attempt < 256; attempt++ {
+		prompt, expected, cat := sampleExample(rng, idx)
+		if !seen[prompt] {
+			seen[prompt] = true
+			return prompt, expected, cat, nil
 		}
 	}
-	fmt.Printf("Generated train=%d val=%d eval=%d in %s\n", *nTrain, *nVal, *nEval, *outDir)
+	return "", nil, "", fmt.Errorf("unable to sample unique prompt for category index %d", idx%8)
 }
 
 func sampleExample(rng *rand.Rand, idx int) (prompt string, expected []string, category string) {
@@ -289,9 +324,13 @@ func sampleInterpolatedSQL(rng *rand.Rand) (string, []string, string) {
 	slot := fmt.Sprintf("$FILE%d", rng.Intn(5))
 	tenantEnt := 0
 	if hasTenant {
-		tenantEnt = 2
+		tenantEnt = 1 + rng.Intn(4)
 	}
-	hdr := appHeader(hasAuth, hasTenant, 3, tenantEnt, 0, 4, 2, 20, 4)
+	ownerEnt := rng.Intn(3)
+	entities := tenantEnt + ownerEnt + 1 + rng.Intn(4)
+	routes := 3 + rng.Intn(10)
+	guarded := 1 + rng.Intn(routes)
+	hdr := appHeader(hasAuth, hasTenant, entities, tenantEnt, ownerEnt, routes, guarded, 10+rng.Intn(50), 2+rng.Intn(12))
 	line := fmt.Sprintf("SLOT %s kind=file html_calls=0 kit_calls=0 sql=interpolated", slot)
 	return hdr + "\n" + line, []string{
 		fmt.Sprintf("HYGIENE: slot=%s rule=code.s1.raw_sql_interpolation reason=Direct SQL query is constructed with string concatenation or fmt.Sprintf fix=Use parameterized query placeholders (?, $1) or the typed entity repository.", slot),
@@ -310,7 +349,9 @@ func sampleMultiSlotCombo(rng *rand.Rand) (string, []string, string) {
 	var expected []string
 
 	if rng.Intn(2) == 0 {
-		hdr := appHeader(true, true, 4, 3, 0, 6, 3, 0, htmlCalls+5)
+		tenantEnt := 1 + rng.Intn(4)
+		routes := 4 + rng.Intn(8)
+		hdr := appHeader(true, true, tenantEnt+1+rng.Intn(3), tenantEnt, rng.Intn(2), routes, 1+rng.Intn(routes), 0, htmlCalls+2+rng.Intn(10))
 		lines = append(lines,
 			hdr,
 			fmt.Sprintf("SLOT %s kind=route method=GET pattern=%s guarded=false signals=%s", rSlot0, priv.pattern, priv.signal),
@@ -322,7 +363,8 @@ func sampleMultiSlotCombo(rng *rand.Rand) (string, []string, string) {
 			fmt.Sprintf("HYGIENE: slot=%s rule=code.s1.unscoped_tenant_query reason=Direct SQL SELECT in a multi-tenant app omits tenant_id filtering fix=Use app.Reader or the entity typed repository, or filter explicitly by tenant.GetTenantID(ctx).", fSlot),
 		)
 	} else {
-		hdr := appHeader(true, false, 3, 0, 1, 5, 2, 24, 5)
+		routes := 4 + rng.Intn(8)
+		hdr := appHeader(true, false, 2+rng.Intn(4), 0, 1+rng.Intn(3), routes, 1+rng.Intn(routes), 12+rng.Intn(40), 2+rng.Intn(10))
 		lines = append(lines,
 			hdr,
 			fmt.Sprintf("SLOT %s kind=route method=GET pattern=%s guarded=false signals=%s", rSlot0, priv.pattern, priv.signal),
@@ -341,7 +383,9 @@ func sampleMultiSlotCombo(rng *rand.Rand) (string, []string, string) {
 func sampleMixedPassAndIssue(rng *rand.Rand) (string, []string, string) {
 	pub := publicRoutes[rng.Intn(len(publicRoutes))]
 	priv := privateRoutes[rng.Intn(len(privateRoutes))]
-	hdr := appHeader(true, true, 3, 2, 0, 5, 3, 30, 4)
+	tenantEnt := 1 + rng.Intn(4)
+	routes := 4 + rng.Intn(8)
+	hdr := appHeader(true, true, tenantEnt+1+rng.Intn(3), tenantEnt, rng.Intn(2), routes, 1+rng.Intn(routes), 15+rng.Intn(45), 2+rng.Intn(10))
 	lines := []string{
 		hdr,
 		fmt.Sprintf("SLOT $ROUTE0 kind=route method=GET pattern=%s guarded=false signals=%s", pub.pattern, pub.signal),

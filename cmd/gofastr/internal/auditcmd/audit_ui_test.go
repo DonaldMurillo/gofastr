@@ -1,6 +1,7 @@
 package auditcmd
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
@@ -69,5 +70,11 @@ func TestRunAuditUIHelpAndValidationExits(t *testing.T) {
 	}
 	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"model"}) }); code != 2 {
 		t.Fatalf("bare audit model exit = %d, want 2", code)
+	}
+	missingModel := filepath.Join(t.TempDir(), "missing.gguf")
+	if code := clitest.CovT_capExit(t, func() {
+		RunAudit([]string{"ui", "--url", "http://127.0.0.1:8080", "--model", missingModel})
+	}); code != 2 {
+		t.Fatalf("audit ui with nonexistent explicit --model exit = %d, want 2", code)
 	}
 }

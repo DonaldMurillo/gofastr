@@ -54,7 +54,9 @@
   min-inline-size: 0;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-block: var(--spacing-xs);
+  padding: calc(var(--stroke-focus) + var(--stroke-focus-offset));
+  margin: calc(-1 * (var(--stroke-focus) + var(--stroke-focus-offset)));
+  scroll-padding-inline: calc(var(--stroke-focus) + var(--stroke-focus-offset));
 }
 .links a {
   color: var(--color-text-muted);
@@ -81,6 +83,9 @@
   overflow-x: auto;
   scrollbar-width: none;
   white-space: nowrap;
+  padding: calc(var(--stroke-focus) + var(--stroke-focus-offset));
+  margin: calc(-1 * (var(--stroke-focus) + var(--stroke-focus-offset)));
+  scroll-padding-inline: calc(var(--stroke-focus) + var(--stroke-focus-offset));
 }
 
 /* The phone menu: hidden on wide screens. */
