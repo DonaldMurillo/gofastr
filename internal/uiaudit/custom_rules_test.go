@@ -357,3 +357,68 @@ rules:
 		}
 	}
 }
+
+func TestDefaultAuditThresholds(t *testing.T) {
+	hasRule := func(findings []uiaudit.AuditFinding, ruleID string) bool {
+		for _, f := range findings {
+			if f.RuleID == ruleID {
+				return true
+			}
+		}
+		return false
+	}
+
+	tableSnap := func(width int) *uiaudit.PageSnapshot {
+		return &uiaudit.PageSnapshot{
+			Context:  uiaudit.PageContext{Path: "/orders", PageKind: "list"},
+			Viewport: uiaudit.ViewportSpec{Name: "desktop", Width: width, Height: 900},
+			Scheme:   "light",
+			Nodes: []uiaudit.LayoutNode{
+				{Selector: "table.orders", Tag: "table", Kind: "table", Rect: uiaudit.DOMRect{X: 16, Y: 120, Width: 960, Height: 300}},
+			},
+			Hierarchy: uiaudit.HierarchyMeasurement{
+				DesktopTableClipPx:   64,
+				DesktopTableClipActs: true,
+				DesktopTableClipIdx:  0,
+			},
+		}
+	}
+	eval := func(snap *uiaudit.PageSnapshot) []uiaudit.AuditFinding {
+		_, mask := uiaudit.MaskLayoutSnapshot(snap)
+		return uiaudit.EvaluateTier0Invariants(snap, mask)
+	}
+	for _, w := range []int{768, 1023} {
+		if got := eval(tableSnap(w)); hasRule(got, uiaudit.RuleDesktopTableClip) {
+			t.Fatalf("width=%d should not trigger %s under default 1024px threshold; got=%+v", w, uiaudit.RuleDesktopTableClip, got)
+		}
+	}
+	if got := eval(tableSnap(1024)); !hasRule(got, uiaudit.RuleDesktopTableClip) {
+		t.Fatalf("width=1024 should trigger %s under default 1024px threshold; got=%+v", uiaudit.RuleDesktopTableClip, got)
+	}
+
+	foldSnap := func(ratio float64) *uiaudit.PageSnapshot {
+		return &uiaudit.PageSnapshot{
+			Context:  uiaudit.PageContext{Path: "/orders", PageKind: "list"},
+			Viewport: uiaudit.ViewportSpec{Name: "desktop", Width: 1280, Height: 900},
+			Scheme:   "light",
+			Nodes: []uiaudit.LayoutNode{
+				{Selector: "form.filters", Tag: "form", Kind: "form", Rect: uiaudit.DOMRect{X: 16, Y: 80, Width: 1200, Height: 380}},
+			},
+			Hierarchy: uiaudit.HierarchyMeasurement{
+				HasDataDisplay:     true,
+				ControlBandsAbove:  3,
+				ControlsFoldRatio:  ratio,
+				ControlsHeightPx:   ratio * 900,
+				ViewportHeight:     900,
+				PrimaryContentTop:  ratio*900 + 40,
+				FilterContainerIdx: 0,
+			},
+		}
+	}
+	if got := eval(foldSnap(0.41)); hasRule(got, uiaudit.RuleFilterChromeBloat) {
+		t.Fatalf("controls_fold_ratio=0.41 should not trigger %s under default 0.42 threshold; got=%+v", uiaudit.RuleFilterChromeBloat, got)
+	}
+	if got := eval(foldSnap(0.42)); !hasRule(got, uiaudit.RuleFilterChromeBloat) {
+		t.Fatalf("controls_fold_ratio=0.42 should trigger %s under default 0.42 threshold; got=%+v", uiaudit.RuleFilterChromeBloat, got)
+	}
+}

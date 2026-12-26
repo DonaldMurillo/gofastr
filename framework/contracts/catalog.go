@@ -1448,9 +1448,9 @@ func aiRules() []Rule {
 	}, {
 		ID: RuleHandrolledHTMLPage, Slug: "ai/handrolled-html-page",
 		Title: "Hand-rolled HTML page bypassing Screens and Layout API", Severity: SeverityInfo,
-		Summary: "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Layout`.",
+		Summary: "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Stack` and `framework/ui`.",
 		Why:     "Raw HTML handlers and `html/template` pages bypass the GoFastr theme token graph, CSP nonces, client-side navigation router, dark mode, dev hot-swap, and UI auditor introspection.",
-		Fix:     "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Layout` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
+		Fix:     "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Stack` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
 		Doc:     "ui-capability-map",
 		Examples: example(`w.Header().Set("Content-Type", "text/html")`+"\n"+`fmt.Fprint(w, "<!doctype html><html><body><h1>Orders</h1></body></html>")`,
 			`_ = ui.PageHeader(ui.PageHeaderConfig{Title: "Orders"})`),

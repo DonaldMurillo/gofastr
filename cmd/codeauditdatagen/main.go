@@ -307,7 +307,7 @@ func sampleUIKitUnderUse(rng *rand.Rand) (string, []string, string) {
 	hdr := appHeader(hasAuth, false, 1+rng.Intn(3), 0, 0, 3+rng.Intn(4), 1, 0, htmlCalls+4)
 	line := fmt.Sprintf("SLOT %s kind=file html_calls=%d kit_calls=0 sql=none", slot, htmlCalls)
 	return hdr + "\n" + line, []string{
-		fmt.Sprintf("RECIPE: slot=%s recipe=ui-components reason=File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components fix=Compose ui.Layout, ui.PageHeader, ui.DataTable, ui.FilterToolbar, and ui.Form from framework/ui.", slot, htmlCalls),
+		fmt.Sprintf("RECIPE: slot=%s recipe=ui-components reason=File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components fix=Compose ui.Stack, ui.PageHeader, ui.Card, ui.DataTable, ui.FilterToolbar, and ui.Form from framework/ui.", slot, htmlCalls),
 	}, "ui_kit_recipe"
 }
 
@@ -362,7 +362,7 @@ func sampleMultiSlotCombo(rng *rand.Rand) (string, []string, string) {
 		)
 		expected = append(expected,
 			fmt.Sprintf("HYGIENE: slot=%s rule=code.s1.unguarded_private_get reason=Unguarded internal or customer GET route in authenticated app fix=Mount %s inside a guarded route group with routegroup.WithAccess or auth.RequireAuth.", rSlot0, rSlot0),
-			fmt.Sprintf("RECIPE: slot=%s recipe=ui-components reason=File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components fix=Compose ui.Layout, ui.PageHeader, ui.DataTable, ui.FilterToolbar, and ui.Form from framework/ui.", fSlot, htmlCalls),
+			fmt.Sprintf("RECIPE: slot=%s recipe=ui-components reason=File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components fix=Compose ui.Stack, ui.PageHeader, ui.Card, ui.DataTable, ui.FilterToolbar, and ui.Form from framework/ui.", fSlot, htmlCalls),
 			fmt.Sprintf("HYGIENE: slot=%s rule=code.s1.unscoped_tenant_query reason=Direct SQL SELECT in a multi-tenant app omits tenant_id filtering fix=Use app.Reader or the entity typed repository, or filter explicitly by tenant.GetTenantID(ctx).", fSlot),
 		)
 	} else {
