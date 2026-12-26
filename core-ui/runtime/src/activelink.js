@@ -180,8 +180,13 @@
         const nav = link.closest('nav');
         for (let group = link.parentElement; nav && group && group !== nav; group = group.parentElement) {
           // The open is this sweep's, not the reader's: the mark keeps
-          // a persistent disclosure from storing it.
-          if (group.tagName === 'DETAILS') { if (!group.open) { group._huiTransientOpen = true; group.open = true; } }
+          // a persistent disclosure from storing it. Skip light-dismiss
+          // popovers, dropdown menus, and modal traps: a FilterToolbar
+          // dropdown or action menu inside a <nav> (e.g. ListDetail's
+          // list pane) is an overlay popover, not a collapsed nav group.
+          if (group.tagName === 'DETAILS' && !group.hasAttribute('data-hui-disclosure-dismiss') && !group.hasAttribute('data-hui-menu') && !group.hasAttribute('data-hui-disclosure-trap')) {
+            if (!group.open) { group._huiTransientOpen = true; group.open = true; }
+          }
           else if (group.hasAttribute('data-hui-sidebar-group')) group.setAttribute('open', '');
           // The button dialect uses a sibling panel, not <details>. Open
           // every controlling ancestor, keeping its ARIA and hidden in sync.
