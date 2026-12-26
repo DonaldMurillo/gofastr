@@ -70,6 +70,7 @@ var waitOnB = chromedp.Poll[chromedp.Void](`document.getElementById('page')?.tex
 // posted /b's unsaved edit. The form is free again (not busy, a new
 // submit goes out). Before the fix the release sent the queue on /b.
 func TestQueuedSaveIsDroppedOnTheNextPage(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { queuedSaveDropped(t, kind) })
 	}
@@ -126,6 +127,7 @@ func queuedSaveDropped(t *testing.T, kind string) {
 // the same page: before its fix the page check needed a form, so the
 // button's late success navigated or opened on /b.
 func TestSuccessEffectsStayOnTheirPage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, attrs, module, spy, read string }{
 		{"navigate after the toast", `data-cui-rpc-success-toast="Saved" data-cui-rpc-navigate="/a"`, "headless-feedback",
 			`const G = window.__gofastr, nav = G.navigate; window.__did = []; G.navigate = function (p, o) { window.__did.push(p); return nav.call(this, p, o); }`, `JSON.stringify(window.__did)`},
@@ -173,6 +175,7 @@ func successEffectStays(t *testing.T, carrier, attrs, module, spy, read string) 
 // not land in the signal while the newer save is pending. Before the
 // fix the check after the body read was the page's only.
 func TestSupersededBodyLeavesTheSignal(t *testing.T) {
+	t.Parallel()
 	form := strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-signal="save-result"`, 1)
 	srv := commitSite(t, form, true, false)
@@ -209,6 +212,7 @@ func TestSupersededBodyLeavesTheSignal(t *testing.T) {
 // superseded answer returned first and the cache kept the pre-write
 // screens; the newer save's 422 evicted nothing.
 func TestSupersededWriteStillEvicts(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("rpc"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	// The first save answers 200 naming /list; the next one 422.
@@ -242,6 +246,7 @@ func TestSupersededWriteStillEvicts(t *testing.T) {
 // Before the fix the page was read off the URL: /b was evicted and /a's
 // pre-write screen stayed cached for Back.
 func TestWriteDuringNavigationEvictsTheShownPage(t *testing.T) {
+	t.Parallel()
 	srv := commitSite(t, commitForm("rpc"), true, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var inv string
@@ -273,6 +278,7 @@ func TestWriteDuringNavigationEvictsTheShownPage(t *testing.T) {
 // only the newer-dispatch one (stale): with stale the late clear ran
 // on /b.
 func TestDeferredErrorClearSkipsTheNextPage(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { deferredClearSkipped(t, kind) })
 	}

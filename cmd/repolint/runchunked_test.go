@@ -23,6 +23,7 @@ const (
 
 //gofastr:test-reads /scripts/run-chunked.sh
 func TestRunChunkedRecorder(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(runChunkedRecorderEnv) != "1" {
 		t.Skip("started by runChunked as the command")
 	}
@@ -127,6 +128,7 @@ const runChunkedLimit = 24000
 
 //gofastr:test-reads /scripts/run-chunked.sh
 func TestRunChunkedPassesEveryPathOnceWithinTheCommandLineLimit(t *testing.T) {
+	t.Parallel()
 	paths := make([]string, 0, 1500)
 	for i := range 1500 {
 		paths = append(paths, filepath.Join("internal", "pkg"+strconv.Itoa(i%97), strings.Repeat("d/", i%5)+"file"+strconv.Itoa(i)+".go"))
@@ -163,6 +165,7 @@ func TestRunChunkedPassesEveryPathOnceWithinTheCommandLineLimit(t *testing.T) {
 
 //gofastr:test-reads /scripts/run-chunked.sh
 func TestRunChunkedReportsXargsStatuses(t *testing.T) {
+	t.Parallel()
 	long := make([]string, 900)
 	for i := range long {
 		long[i] = filepath.Join("internal", "pkg", strings.Repeat("x", 60)+strconv.Itoa(i)+".go")
@@ -192,6 +195,7 @@ func TestRunChunkedReportsXargsStatuses(t *testing.T) {
 
 //gofastr:test-reads /scripts/run-chunked.sh
 func TestRunChunkedRunsNothingOnNoPath(t *testing.T) {
+	t.Parallel()
 	status, written := runChunked(t, nil, "")
 	if status != 0 || written != "" {
 		t.Fatalf("status %d and output %q with no path; the command ran", status, written)
@@ -200,6 +204,7 @@ func TestRunChunkedRunsNothingOnNoPath(t *testing.T) {
 
 //gofastr:test-reads /scripts/run-chunked.sh
 func TestRunChunkedReadsALastLineWithoutNewline(t *testing.T) {
+	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

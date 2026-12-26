@@ -12,6 +12,7 @@ import (
 )
 
 func TestE2E_ToolbarOverflowCollapsesPreservesStateAndRestores(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -100,6 +101,7 @@ func TestE2E_ToolbarOverflowCollapsesPreservesStateAndRestores(t *testing.T) {
 }
 
 func TestE2E_ToolbarPinnedOrderAndFocus(t *testing.T) {
+	t.Parallel()
 	group := func(id string, pin bool) render.HTML {
 		attrs := html.Attrs{"id": id}
 		if pin {
@@ -148,6 +150,7 @@ func TestE2E_ToolbarPinnedOrderAndFocus(t *testing.T) {
 }
 
 func TestE2E_ToolbarSwapReplacesItemsCleanly(t *testing.T) {
+	t.Parallel()
 	item := func(id string, pin bool) render.HTML {
 		attrs := html.Attrs{"id": id}
 		if pin {
@@ -211,6 +214,7 @@ func TestE2E_ToolbarSwapReplacesItemsCleanly(t *testing.T) {
 }
 
 func TestE2E_ToolbarCollapsedPanelReplaceAndCachedWire(t *testing.T) {
+	t.Parallel()
 	item := func(id string, pin bool) render.HTML {
 		attrs := html.Attrs{"id": id}
 		if pin {
@@ -284,6 +288,7 @@ func TestE2E_ToolbarCollapsedPanelReplaceAndCachedWire(t *testing.T) {
 }
 
 func TestE2E_ToolbarPanelMultiAppendAndFullReplaceFocus(t *testing.T) {
+	t.Parallel()
 	item := func(id string, pin bool) render.HTML {
 		attrs := html.Attrs{"id": id}
 		if pin {

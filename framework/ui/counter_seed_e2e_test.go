@@ -21,6 +21,7 @@ var counterSeedQty = store.New("seedtest").Int("qty", 0)
 // value wins across the swap, as it did before the headless counter
 // learned to seed itself.
 func TestE2E_CounterSliceSeedWinsOverTheMarkup(t *testing.T) {
+	t.Parallel()
 	c := string(ui.Counter(ui.CounterConfig{Slice: counterSeedQty}))
 	body := `<script type="application/json" id="gofastr-signals">{"seedtest.qty":7}</script>` +
 		`<div id="isl">` + c + `</div>` +

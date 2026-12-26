@@ -14,6 +14,7 @@ import (
 // lost all styling. The shell must key on the .fui-search class,
 // which the label carries in both variants.
 func TestSearchInputActionVariantKeepsBoxStyle(t *testing.T) {
+	t.Parallel()
 	h := SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search"})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, "<search") || !strings.Contains(root, `data-cui-comp="ui-search-input"`) {
@@ -32,6 +33,7 @@ func TestSearchInputActionVariantKeepsBoxStyle(t *testing.T) {
 }
 
 func TestSearchInputSubmitButton(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search", SubmitLabel: "Find <it>"}))
 	if !strings.Contains(h, `type="submit"`) || !strings.Contains(h, "Find &lt;it&gt;") || strings.Index(h, "</label>") > strings.Index(h, `type="submit"`) {
 		t.Errorf("the submit button should follow the field's label, inside the form:\n%s", h)
@@ -48,6 +50,7 @@ func TestSearchInputSubmitButton(t *testing.T) {
 }
 
 func TestSearchInputRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("SearchInput without Name should panic")
@@ -57,6 +60,7 @@ func TestSearchInputRequiresName(t *testing.T) {
 }
 
 func TestSearchInputRequiresID(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("SearchInput without ID should panic")
@@ -66,6 +70,7 @@ func TestSearchInputRequiresID(t *testing.T) {
 }
 
 func TestSearchInputEmitsTypeSearch(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if !strings.Contains(h, `type="search"`) {
 		t.Errorf("expected type=search:\n%s", h)
@@ -79,6 +84,7 @@ func TestSearchInputEmitsTypeSearch(t *testing.T) {
 }
 
 func TestSearchInputDefaultPlaceholder(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if !strings.Contains(h, `placeholder="Search..."`) {
 		t.Errorf("expected default placeholder:\n%s", h)
@@ -86,6 +92,7 @@ func TestSearchInputDefaultPlaceholder(t *testing.T) {
 }
 
 func TestSearchInputCustomPlaceholder(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Placeholder: "Find users...",
 	}))
@@ -95,6 +102,7 @@ func TestSearchInputCustomPlaceholder(t *testing.T) {
 }
 
 func TestSearchInputHasAriaLabel(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if !strings.Contains(h, `aria-label="Search"`) {
 		t.Errorf("expected aria-label=Search:\n%s", h)
@@ -102,6 +110,7 @@ func TestSearchInputHasAriaLabel(t *testing.T) {
 }
 
 func TestSearchInputEmitsSearchIcon(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if !strings.Contains(h, "fui-search__icon") {
 		t.Errorf("expected search icon:\n%s", h)
@@ -109,6 +118,7 @@ func TestSearchInputEmitsSearchIcon(t *testing.T) {
 }
 
 func TestSearchInputEmitsClearButton(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if !strings.Contains(h, "fui-search__clear") {
 		t.Errorf("expected clear button:\n%s", h)
@@ -119,6 +129,7 @@ func TestSearchInputEmitsClearButton(t *testing.T) {
 }
 
 func TestSearchInputWithoutActionNoForm(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if strings.Contains(h, `<form`) {
 		t.Errorf("no Action should not wrap in form:\n%s", h)
@@ -126,6 +137,7 @@ func TestSearchInputWithoutActionNoForm(t *testing.T) {
 }
 
 func TestSearchInputWithActionWrapsForm(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Action: "/search",
 	}))
@@ -149,6 +161,7 @@ func TestSearchInputWithActionWrapsForm(t *testing.T) {
 // A-1: Clear button must be keyboard-reachable (WCAG 2.1.1).
 // tabindex="-1" removes it from tab order. Keyboard users can never activate it.
 func TestSearchInputClearButtonKeyboardReachable(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q"}))
 	if strings.Contains(h, `tabindex="-1"`) {
 		t.Errorf("clear button must not have tabindex=-1 (keyboard unreachable):\n%s", h)
@@ -156,6 +169,7 @@ func TestSearchInputClearButtonKeyboardReachable(t *testing.T) {
 }
 
 func TestSearchInputCustomMethod(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Action: "/search", Method: "POST",
 	}))
@@ -166,6 +180,7 @@ func TestSearchInputCustomMethod(t *testing.T) {
 
 // K-1: SearchInput must validate Method, same as D-1 for Form.
 func TestSearchInputPanicOnInvalidMethod(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("SearchInput with invalid Method should panic")
@@ -178,6 +193,7 @@ func TestSearchInputPanicOnInvalidMethod(t *testing.T) {
 // framework values, but "value" must stay caller-settable — the
 // resource UI prefills the current search term through it.
 func TestSearchInputExtraAttrsSanitizedValuePasses(t *testing.T) {
+	t.Parallel()
 	h := SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Class: "mine",
 		ExtraAttrs: map[string]string{
@@ -200,6 +216,7 @@ func TestSearchInputExtraAttrsSanitizedValuePasses(t *testing.T) {
 }
 
 func TestSearchInputTypedValueAndLabel(t *testing.T) {
+	t.Parallel()
 	h := SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Value: "invoice", Label: "Filter invoices",
 		ExtraAttrs: map[string]string{"value": "ignored", "aria-label": "ignored-label"},
@@ -220,6 +237,7 @@ func TestSearchInputTypedValueAndLabel(t *testing.T) {
 // TestSearchInputKeepsThePagesWords: the browser would refill the field on
 // Back with the next search's words, beside this page's results.
 func TestSearchInputKeepsThePagesWords(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		cfg  SearchInputConfig
 		want string

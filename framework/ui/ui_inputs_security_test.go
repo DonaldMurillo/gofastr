@@ -18,6 +18,7 @@ import (
 // an EMPTY valid range, every value invalid. NumberField (pointer
 // bounds) is the correct contrast and is pinned green below.
 func TestNumberInputOneSidedBoundBadRange(t *testing.T) {
+	t.Parallel()
 	t.Run("min-only-fabricates-empty-range", func(t *testing.T) {
 		h := string(ui.NumberInput(ui.NumberInputConfig{
 			Name: "n", Label: "N", Min: 1, Value: 5,
@@ -54,6 +55,7 @@ func TestNumberInputOneSidedBoundBadRange(t *testing.T) {
 // distinguishes an explicit zero from an omitted bound with *float64
 // pointers, so a one-sided bound renders exactly one attribute.
 func TestNumberFieldPointerBoundsOneSided(t *testing.T) {
+	t.Parallel()
 	min := 1.5
 	hMin := string(ui.NumberField(ui.NumberFieldConfig{
 		Name: "n", Label: "N", Min: &min,
@@ -79,6 +81,7 @@ func TestNumberFieldPointerBoundsOneSided(t *testing.T) {
 // r.Form["tags"] re-renders attacker-supplied oversized tags as hidden
 // inputs that resubmit verbatim. This is the red for that gap.
 func TestTagInputMaxLengthSkipsSSRValues(t *testing.T) {
+	t.Parallel()
 	h := string(ui.TagInput(ui.TagInputConfig{
 		Name: "tags", Label: "Tags", MaxLength: 5,
 		Values: []string{"aaaaaaaaaa", "ok"},

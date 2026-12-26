@@ -17,6 +17,7 @@ import (
 // WriteHostSkill after a refactor, or starts writing DESIGN.md or
 // .agents/ again.
 func TestInitDropsAIAgentFiles(t *testing.T) {
+	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

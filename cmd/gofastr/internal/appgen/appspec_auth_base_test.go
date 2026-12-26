@@ -30,6 +30,7 @@ func authBaseSpec(base string) appspec.AppSpec {
 // under it, and the generated app kept posting to /auth: Sign out
 // answered 404 and the session stayed.
 func TestAuthPathsFollowBasePath(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("/account")
 	login := renderAppSpecLoginFormExpr(bp, bp.Screens[0].Body[0])
 	signup := renderAppSpecSignupFormExpr(bp, bp.Screens[1].Body[0])
@@ -57,6 +58,7 @@ func TestAuthPathsFollowBasePath(t *testing.T) {
 // and the axe test signs in before it audits the gated screens: both
 // follow base_path.
 func TestAuthBaseReachesPWAAndAxe(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("/account")
 	bp.App.PWA.Enabled = true
 	if got := appSpecPWAOptionLiteral(bp); !strings.Contains(got, `DenyPaths: []string{"/account"}`) {
@@ -74,6 +76,7 @@ func TestAuthBaseReachesPWAAndAxe(t *testing.T) {
 // The default base keeps the output it had: SignOut's own default is
 // /auth/logout, so it names no Action.
 func TestAuthPathsDefaultBase(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("")
 	if got := renderAppSpecLoginFormExpr(bp, bp.Screens[0].Body[0]); !strings.Contains(got, `"/auth/login"`) {
 		t.Errorf("login form: %s", got)

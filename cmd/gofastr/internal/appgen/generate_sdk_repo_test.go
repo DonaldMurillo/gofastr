@@ -13,6 +13,7 @@ import (
 
 //gofastr:test-reads internal/analyzers/ cmd/vettool/
 func TestSDKRepoParity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and tests a generated SDK module; skipped under -short")
 	}
@@ -134,6 +135,7 @@ func sdkRepoGo(directory string, arguments ...string) ([]byte, error) {
 }
 
 func TestSDKRepoNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"notes_repo", "notes_remote", "new_notes_remote"} {
 		declarations := []framework.EntityDeclaration{{Name: "notes"}, {Name: name}}
 		spec, err := buildSDKSpec(declarations, &SdkOptions{})

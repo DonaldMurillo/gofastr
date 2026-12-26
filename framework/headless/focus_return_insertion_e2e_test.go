@@ -20,6 +20,7 @@ const insertToastSoon = `setTimeout(() => { const n = document.createElement('di
 // The wizard's submit record survives an unrelated insertion: focus
 // lands on the new step's heading when the answer arrives.
 func TestE2E_WizardFocusSurvivesAnUnrelatedInsertion(t *testing.T) {
+	t.Parallel()
 	answer := wizardIslandPage(t, 1, "")
 	b := startBehaviorServer(t, wizardIslandPage(t, 0, ""), func(mux *http.ServeMux) {
 		mux.HandleFunc("/__hui/setup", func(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +48,7 @@ func TestE2E_WizardFocusSurvivesAnUnrelatedInsertion(t *testing.T) {
 // The repeater's click record survives an unrelated insertion the same
 // way: focus lands back on the add control.
 func TestE2E_RepeaterFocusSurvivesAnUnrelatedInsertion(t *testing.T) {
+	t.Parallel()
 	region := func(rows int, status string) string {
 		items := make([]RepeaterItem, rows)
 		for i := range items {

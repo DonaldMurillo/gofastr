@@ -13,6 +13,7 @@ import (
 )
 
 func TestSweepChartsBarThicknessIsCapped(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 3}}}))
 	if !strings.Contains(h, `width="56"`) {
 		t.Errorf("a lone bar in 320px must be drawn 56px thick, not fill its slot:\n%s", h)
@@ -20,6 +21,7 @@ func TestSweepChartsBarThicknessIsCapped(t *testing.T) {
 }
 
 func TestSweepChartsTinyBarKeepsANub(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 100000}, {Label: "b", Value: 1}}}))
 	heights := regexp.MustCompile(`<rect [^>]*height="([0-9.]+)"`).FindAllStringSubmatch(h, -1)
 	if len(heights) != 2 {
@@ -31,6 +33,7 @@ func TestSweepChartsTinyBarKeepsANub(t *testing.T) {
 }
 
 func TestSweepChartsDonutHoleIsClamped(t *testing.T) {
+	t.Parallel()
 	slices := []PieSlice{{Label: "a", Value: 1}, {Label: "b", Value: 2}}
 	big := string(PieChart(PieChartConfig{Slices: slices, InnerRadius: 3}))
 	if !strings.Contains(big, " A74.1,74.1 ") {
@@ -43,6 +46,7 @@ func TestSweepChartsDonutHoleIsClamped(t *testing.T) {
 }
 
 func TestSweepChartsSparklineKeepsStrokeInside(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{0, 10, 0}}))
 	for _, m := range regexp.MustCompile(`[ML][0-9.]+,([0-9.]+)`).FindAllStringSubmatch(h, -1) {
 		if y, _ := strconv.ParseFloat(m[1], 64); y < 1 || y > 31 {
@@ -52,6 +56,7 @@ func TestSweepChartsSparklineKeepsStrokeInside(t *testing.T) {
 }
 
 func TestSweepChartsCounterHandsNoSecondSeed(t *testing.T) {
+	t.Parallel()
 	h := string(Counter(CounterConfig{SignalName: "qty"}))
 	if strings.Contains(h, "data-hui-counter-value") {
 		t.Errorf("Counter must leave the signal's seed to the page, not hand the runtime its own:\n%s", h)
@@ -59,6 +64,7 @@ func TestSweepChartsCounterHandsNoSecondSeed(t *testing.T) {
 }
 
 func TestSweepChartsAgoFutureIsNowAndDatesAreUTC(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	if got, want := Ago(ctx, now, now.Add(3*time.Hour)), Ago(ctx, now, now); got != want {
@@ -72,6 +78,7 @@ func TestSweepChartsAgoFutureIsNowAndDatesAreUTC(t *testing.T) {
 }
 
 func TestSweepChartsWriteNoStyleAttribute(t *testing.T) {
+	t.Parallel()
 	raw := "#123456"
 	out := map[string]string{
 		"bar":     string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 1, Color: raw}}, ShowAxis: true, ShowLabels: true})),
@@ -134,6 +141,7 @@ func TestSweepChartsSVGRootParity(t *testing.T) {
 }
 
 func TestSweepChartsSeriesColorParity(t *testing.T) {
+	t.Parallel()
 	marks := func(color string) map[string]string {
 		return map[string]string{
 			"bar":     string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 1, Color: color}}})),
@@ -165,6 +173,7 @@ func TestSweepChartsSeriesColorParity(t *testing.T) {
 }
 
 func TestSweepChartsAxisGutterFitsPhoneText(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 1500}}, ShowAxis: true}))
 	m := regexp.MustCompile(`<line x1="([0-9.]+)"[^>]*class="fui-bar-chart__grid"`).FindStringSubmatch(h)
 	if m == nil {
@@ -176,18 +185,21 @@ func TestSweepChartsAxisGutterFitsPhoneText(t *testing.T) {
 }
 
 func TestSweepChartsLabelFloorIsOneRune(t *testing.T) {
+	t.Parallel()
 	if got := wrapChartLabel("abcdef", 0); len(got) != 1 || got[0] != "…" {
 		t.Errorf("a slot too narrow for a rune gets the ellipsis alone, got %q", got)
 	}
 }
 
 func TestSweepChartsLabelWrapsToTwoLines(t *testing.T) {
+	t.Parallel()
 	if got := wrapChartLabel("aa bb cc", 2); len(got) != 2 || got[1] != "b…" {
 		t.Errorf("a label wraps to two lines, the second ellipsized, got %q", got)
 	}
 }
 
 func TestSweepChartsScatterSameLargeValuesHaveTwoEnds(t *testing.T) {
+	t.Parallel()
 	ticks, _ := axisTicks([]float64{1e18, 1e18})
 	if len(ticks) < 2 || ticks[0] >= ticks[len(ticks)-1] {
 		t.Errorf("an axis of equal large values must still have two ends, got %v", ticks)
@@ -195,6 +207,7 @@ func TestSweepChartsScatterSameLargeValuesHaveTwoEnds(t *testing.T) {
 }
 
 func TestSweepChartsLineAreaClosesUnderDrawnPoints(t *testing.T) {
+	t.Parallel()
 	nan := math.NaN()
 	h := string(LineChart(LineChartConfig{Series: []LineSeries{{Name: "s", Values: []float64{nan, 1, 2, nan}, Area: true}}}))
 	if !strings.Contains(h, ` L240,200 L120,200 Z"`) {

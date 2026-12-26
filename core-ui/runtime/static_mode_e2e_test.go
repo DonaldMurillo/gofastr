@@ -118,6 +118,7 @@ func startStaticModeServerNav(t *testing.T, static bool) (base string, widgetHit
 // notice. The live widget endpoint stays at zero hits; the RPC endpoint
 // stays at zero hits.
 func TestStaticMode_SkipsServerBackedRequests(t *testing.T) {
+	t.Parallel()
 	base, widgetHits, moduleHits, rpcHits := startStaticModeServer(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -160,6 +161,7 @@ func TestStaticMode_SkipsServerBackedRequests(t *testing.T) {
 // guard must be a no-op on a live page (no marker), the catalog fetch
 // fires on boot and an RPC click still reaches the server.
 func TestStaticMode_LiveStillFiresRequests(t *testing.T) {
+	t.Parallel()
 	base, widgetHits, moduleHits, rpcHits, navHits := startStaticModeServerNav(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -196,6 +198,7 @@ func TestStaticMode_LiveStillFiresRequests(t *testing.T) {
 // so the user understands why the demo is dead and how to run it live. The
 // notice renders synchronously into #cui-nav-toast (the CSP-clean mini toast).
 func TestStaticMode_RPCShowsNotice(t *testing.T) {
+	t.Parallel()
 	base, _, _, rpcHits := startStaticModeServer(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -233,6 +236,7 @@ func TestStaticMode_RPCShowsNotice(t *testing.T) {
 // fails on the chromedp.WaitVisible (no widget ever mounts), exactly the
 // silent-failure mode the composition safety rule exists to prevent.
 func TestStaticMode_WidgetOpensFromStaticCatalog(t *testing.T) {
+	t.Parallel()
 	js, err := StaticJS()
 	if err != nil {
 		t.Fatal(err)

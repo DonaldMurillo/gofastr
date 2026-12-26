@@ -32,6 +32,7 @@ import (
 // this one was asked for on the page it lands on (whether it survived
 // used to depend on which of the two answers came first).
 func TestOpenDuringNavigationSurvivesCommit(t *testing.T) {
+	t.Parallel()
 	t.Run("chrome held", func(t *testing.T) { midNavOpenCase(t, "/chrome/late", false) })
 	t.Run("widgetlinks held", func(t *testing.T) { midNavOpenCase(t, "/__gofastr/runtime/widgetlinks.js", false) })
 	t.Run("modal lands before commit", func(t *testing.T) { midNavOpenCase(t, "", true) })

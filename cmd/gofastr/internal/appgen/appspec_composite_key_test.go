@@ -152,6 +152,7 @@ func TestEditSavesToRecord(t *testing.T) {
 // leaves the record with no id: the entity is no create target, whether
 // the relation is required or not.
 func TestE2ESkipsRelationKey(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gofastr.yml")
 	clitest.WriteTestFile(t, path, clitest.CompositeScreensSpec)
 	bp, err := appspec.LoadAppSpec(path)
@@ -180,6 +181,7 @@ func TestE2ESkipsRelationKey(t *testing.T) {
 }
 
 func TestE2EReadsDeclaredKey(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gofastr.yml")
 	clitest.WriteTestFile(t, path, strings.Replace(clitest.CompositeScreensSpec, "primary_key: [student_id, course_id]", "primary_key: [student_id]", 1))
 	bp, err := appspec.LoadAppSpec(path)
@@ -372,6 +374,7 @@ func TestSeedCountKeysDistinct(t *testing.T) {
 // An edit screen whose record param opens the route bases at the root,
 // or the record page would take /abc as its base and save to /abc/abc.
 func TestRecordBaseAtRoot(t *testing.T) {
+	t.Parallel()
 	edit := []appspec.AppSpecBlock{{Kind: "entity_form", Entity: "posts", Mode: "edit"}}
 	for route, want := range map[string]string{
 		"/{id}/edit":       `"/"`,

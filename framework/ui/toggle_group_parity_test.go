@@ -10,6 +10,7 @@ import (
 // RadioGroup and CheckboxGroup map every config field the same way through
 // toggleGroupConfig: given the same fields they differ only in input type.
 func TestRadioAndCheckboxGroupsMapEveryField(t *testing.T) {
+	t.Parallel()
 	extra := html.Attrs{"data-x": "1", "role": "dropped"}
 	radio := string(RadioGroup(RadioGroupConfig{
 		Name: "n", Legend: "L", Help: "h", Error: "e", Required: true, ID: "g", Class: "c", ExtraAttrs: extra,

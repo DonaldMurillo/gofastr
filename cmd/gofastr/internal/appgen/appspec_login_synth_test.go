@@ -108,6 +108,7 @@ screens:
 // app spec with a signup_form screen now also sets the battery's register
 // error path to that screen; one without a signup form sets none.
 func TestAppSpecSetsRegisterErrorPath(t *testing.T) {
+	t.Parallel()
 	const base = `
 app:
   name: Shop

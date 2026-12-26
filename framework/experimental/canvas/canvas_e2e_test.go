@@ -146,6 +146,7 @@ func styled() render.HTML {
 }
 
 func TestTheHostStylesWhatIsItsOwn(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab, chromedp.Navigate(base+"/"), poll(`!!window.__gofastr?.navigate`), run(`window.__gofastr.navigate('/styled')`), poll(`!!document.querySelector('.narrow canvas')?.style.width`))
@@ -238,6 +239,7 @@ var marks = map[string]string{
 const drawn = `typeof pixel === 'function' && !!document.querySelector('canvas')?.style.width && pixel(140, 20) === '255,255,0,255'`
 
 func TestReplay(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab,
@@ -256,6 +258,7 @@ func TestReplay(t *testing.T) {
 }
 
 func TestRedraws(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab,
@@ -275,6 +278,7 @@ func TestRedraws(t *testing.T) {
 }
 
 func TestForcedColorsKeepTheDrawing(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab,
@@ -284,6 +288,7 @@ func TestForcedColorsKeepTheDrawing(t *testing.T) {
 }
 
 func TestReplayFollowsThePixelRatio(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	// Chrome reports a later emulated ratio only when the size changes too.
@@ -311,6 +316,7 @@ func TestReplayFollowsThePixelRatio(t *testing.T) {
 }
 
 func TestReplayOfSwappedMarkup(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	chromedptest.MustDo(t, tab,
@@ -326,6 +332,7 @@ func TestReplayOfSwappedMarkup(t *testing.T) {
 }
 
 func TestEveryMethodReplays(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile("canvas_e2e_test.go")
 	if err != nil {
 		t.Fatal(err)
@@ -360,6 +367,7 @@ func TestEveryMethodReplays(t *testing.T) {
 }
 
 func TestWideDrawingFitsThePage(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got struct{ Page, View, W, H, Pixels float64 }
@@ -379,6 +387,7 @@ func TestWideDrawingFitsThePage(t *testing.T) {
 }
 
 func TestWithoutJavaScript(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab, cancel := nojstest.NewTab(t, axetest.NewBrowser(t))
 	defer cancel()
@@ -398,6 +407,7 @@ func TestWithoutJavaScript(t *testing.T) {
 }
 
 func TestDrawingHasNoAxeViolations(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab, cancel := chromedp.NewContext(axetest.NewBrowser(t))
 	defer cancel()

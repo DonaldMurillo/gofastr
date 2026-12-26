@@ -21,6 +21,7 @@ import (
 // the header is sticky once and no component takes a flag for it. A
 // strip above the header scrolls away; the header pins at the top.
 func TestStackStickyHeaderOffsetsStickyParts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

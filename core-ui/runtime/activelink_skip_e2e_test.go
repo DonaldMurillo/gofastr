@@ -78,6 +78,7 @@ func activelinkSkipServer(t *testing.T) *httptest.Server {
 // class — so the sweep must leave it alone instead of stripping the
 // attribute.
 func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
+	t.Parallel()
 	srv := activelinkSkipServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -102,6 +103,7 @@ func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
 // still holds (aria-current="page" + .active move to the new path's
 // link).
 func TestActiveLinkSkipKeepsAuthorState(t *testing.T) {
+	t.Parallel()
 	srv := activelinkSkipServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 

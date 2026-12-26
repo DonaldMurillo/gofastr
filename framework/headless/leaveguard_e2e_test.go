@@ -51,6 +51,7 @@ func leaveGuardBody(form string) string {
 // the guard; the away link asks and, declined, the URL stays; a reset
 // cleans the form and the same link navigates with no further ask.
 func TestLeaveGuardDirtyLinkAsksAndStays(t *testing.T) {
+	t.Parallel()
 	body := leaveGuardBody(`<form id="gf" data-hui-leave-guard data-hui-leave-guard-message="Custom guard words">
 		<input id="gf-name" name="name"><input id="gf-reset" type="reset"></form>`)
 	b := startBehaviorServer(t, body)
@@ -92,6 +93,7 @@ func TestLeaveGuardDirtyLinkAsksAndStays(t *testing.T) {
 // cleans the form (the save IS the change), a refused one puts it back
 // dirty — the 422 means the words never reached the server.
 func TestLeaveGuardSubmitClearsFailedRPCRedirties(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/away"}]</script>` +
 		`<form id="gf" data-hui-leave-guard data-cui-rpc="/__hui/ok" data-cui-rpc-method="POST">` +
 		`<input id="gf-name" name="name"><button id="gf-save" type="submit">Save</button></form>` +
@@ -141,6 +143,7 @@ func TestLeaveGuardSubmitClearsFailedRPCRedirties(t *testing.T) {
 // header Save can look idle until there is something to save; a save
 // clears both.
 func TestLeaveGuardReflectsDirty(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-routes">[{"path":"/"}]</script>` +
 		`<button id="out-save" type="submit" form="gf">Save</button>` +
 		`<form id="gf" data-hui-leave-guard data-cui-rpc="/__hui/ok" data-cui-rpc-method="POST">` +
@@ -178,6 +181,7 @@ func TestLeaveGuardReflectsDirty(t *testing.T) {
 // dirty, a beforeunload is cancelled (the browser's own reload prompt);
 // clean, it is not.
 func TestLeaveGuardBeforeunloadFollowsDirty(t *testing.T) {
+	t.Parallel()
 	body := leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`)
 	b := startBehaviorServer(t, body)
 	ctx := behaviorPage(t, b)
@@ -236,6 +240,7 @@ func leaveGuardLayerServer(t *testing.T, extra ...string) *behaviorServer {
 // while the layer's form is dirty; declined, the layer stays; accepted,
 // it closes through the same history path as ever.
 func TestLeaveGuardInterceptCloseAsksFirst(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardLayerServer(t)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -273,6 +278,7 @@ func TestLeaveGuardInterceptCloseAsksFirst(t *testing.T) {
 // a declined guard re-pushes the layer's entry — the URL, the layer and
 // history.length all come back to where they were.
 func TestLeaveGuardBackDeclineRepairsHistory(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardLayerServer(t)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -305,6 +311,7 @@ func TestLeaveGuardBackDeclineRepairsHistory(t *testing.T) {
 // pane's content, so a dirty guarded form in it asks before the pane
 // moves on — the click path guards through gofastr:beforenavigate.
 func TestLeaveGuardQueryChangeInPaneAsks(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-routes">` +
 		`[{"path":"/"},{"path":"/rec/:id","intercept":{"from":"/","as":"drawer"}}]</script>` +
 		`<a id="open" href="/rec/1">open</a>`
@@ -386,6 +393,7 @@ func leaveGuardStackServer(t *testing.T, page string) *behaviorServer {
 // dirty one discards nothing (the lower layer keeps its DOM), so it
 // opens without asking and the edit is still there underneath.
 func TestLeaveGuardStackOpenKeepsEdits(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardStackServer(t, "")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -428,6 +436,7 @@ func TestLeaveGuardStackOpenKeepsEdits(t *testing.T) {
 // TestLeaveGuardPaneQueryIgnoresPageDirt: a query move re-renders only
 // the top pane, so dirt on the page under the stack does not ask.
 func TestLeaveGuardPaneQueryIgnoresPageDirt(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardStackServer(t, `<form id="pf" data-hui-leave-guard><input id="pf-name" name="name"></form>`)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -462,6 +471,7 @@ func TestLeaveGuardPaneQueryIgnoresPageDirt(t *testing.T) {
 // dirty asks first; declined, the URL and the edit stay, and the page
 // is not reloaded.
 func TestLeaveGuardPageBackAsks(t *testing.T) {
+	t.Parallel()
 	body := leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`)
 	b := startBehaviorServer(t, body)
 	ctx := behaviorPage(t, b)
@@ -503,6 +513,7 @@ func TestLeaveGuardPageBackAsks(t *testing.T) {
 // stack to a page other than the one under it replaces that page too,
 // so dirt on the page under the stack asks; declined, the stack stays.
 func TestLeaveGuardStackBackPastPageAsks(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-routes">` +
 		`[{"path":"/"},{"path":"/away"},{"path":"/rec/:id","intercept":{"from":"/away","as":"drawer"}}]</script>` +
 		`<form id="pf" data-hui-leave-guard><input id="pf-name" name="name"></form>` +
@@ -564,6 +575,7 @@ const unloadPrevented = `(function(){var e=new Event('beforeunload',{cancelable:
 // TestLeaveGuardConfirmCancelKeepsDirty: a submit the user cancels at
 // its data-cui-confirm prompt commits nothing, so the form stays dirty.
 func TestLeaveGuardConfirmCancelKeepsDirty(t *testing.T) {
+	t.Parallel()
 	body := leaveGuardBody(`<form id="gf" data-hui-leave-guard data-cui-confirm="Save it?" data-cui-rpc="/__hui/ok" data-cui-rpc-method="POST">` +
 		`<input id="gf-name" name="name"><button id="gf-save" type="submit">Save</button></form>`)
 	b := startBehaviorServer(t, body)
@@ -594,6 +606,7 @@ func TestLeaveGuardConfirmCancelKeepsDirty(t *testing.T) {
 // TestLeaveGuardClosedLayerReleasesUnload: once a dirty layer closes
 // (the user accepted the loss), a reload no longer prompts.
 func TestLeaveGuardClosedLayerReleasesUnload(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardLayerServer(t)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -635,6 +648,7 @@ func TestLeaveGuardClosedLayerReleasesUnload(t *testing.T) {
 // navigation (an RPC's X-Gofastr-Push-State) is the page Back leaves,
 // so Back from it with a dirty form asks.
 func TestLeaveGuardBackAfterPushURLAsks(t *testing.T) {
+	t.Parallel()
 	body := leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`)
 	b := startBehaviorServer(t, body)
 	ctx := behaviorPage(t, b)
@@ -668,6 +682,7 @@ func TestLeaveGuardBackAfterPushURLAsks(t *testing.T) {
 // returns to the entry it left instead of pushing a copy of it, so the
 // entries ahead survive and Forward still reaches them.
 func TestLeaveGuardDeclinedBackKeepsForward(t *testing.T) {
+	t.Parallel()
 	body := leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`)
 	b := startBehaviorServer(t, body)
 	ctx := behaviorPage(t, b)
@@ -713,6 +728,7 @@ func TestLeaveGuardDeclinedBackKeepsForward(t *testing.T) {
 // that would replace a dirty form asks; declined, the move is undone
 // without adding or dropping a history entry.
 func TestLeaveGuardDeclinedForwardKeepsHistory(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardStackServer(t, "")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -769,6 +785,7 @@ func TestLeaveGuardDeclinedForwardKeepsHistory(t *testing.T) {
 // whole stack, with a dirty lower layer asks; declined, the stack and
 // every history entry stay, and Back still walks the stack afterwards.
 func TestLeaveGuardDeclinedBackTwoKeepsStack(t *testing.T) {
+	t.Parallel()
 	b := leaveGuardStackServer(t, "")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
@@ -824,6 +841,7 @@ func TestLeaveGuardDeclinedBackTwoKeepsStack(t *testing.T) {
 }
 
 func TestLeaveGuardUsesRuntimePhrase(t *testing.T) {
+	t.Parallel()
 	cat := i18n.NewMapCatalog()
 	cat.Set("es", "headless.leave_guard", i18n.Message{Text: "Cambios sin guardar."})
 	reader := i18n.WithTranslator(i18n.WithContext(context.Background(), i18n.Locale{Tag: "es"}), i18n.NewTranslator(cat, "en"))
@@ -844,6 +862,7 @@ func TestLeaveGuardUsesRuntimePhrase(t *testing.T) {
 }
 
 func TestLeaveDialogUsesRuntimePhrase(t *testing.T) {
+	t.Parallel()
 	body := `<script type="application/json" id="gofastr-strings">{"headless.leave_guard":"Cambios sin guardar."}</script>` +
 		leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`) + leaveDialogTemplate
 	ctx := behaviorPage(t, startBehaviorServer(t, body))

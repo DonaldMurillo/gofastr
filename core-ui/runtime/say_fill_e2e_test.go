@@ -27,6 +27,7 @@ var (
 // {{ name }} and {{user-name}} stayed literal after a client update.
 // The last phrase has no translation: say() fills its English.
 func TestRuntimeSayFillsLikeGo(t *testing.T) {
+	t.Parallel()
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", sayFillCanonical.Key(), i18n.Message{Text: "Bonjour, {{name}} !"})
 	catalog.Set("fr", sayFillSpaced.Key(), i18n.Message{Text: "Bonjour, {{ name }} !"})

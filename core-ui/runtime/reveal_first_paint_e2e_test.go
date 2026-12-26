@@ -16,6 +16,7 @@ import (
 // (a navigation, an island swap) is hidden before it paints, so it keeps
 // the entrance.
 func TestRevealDoesNotHidePaintedContent(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><script>
 window.__hid = [];
 // A record whose OLD class list held cui-hidden proves the element was

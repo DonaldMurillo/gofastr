@@ -65,6 +65,7 @@ func settled(t *testing.T, f *fakeLive) int {
 // with the receipt first or the stream first, and neither path applies
 // an effect twice.
 func TestLiveEachEffectOfACommitAppliesOnce(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, cardsPage)
 	a := open(t, f)
 	move := []map[string]any{entry("card/42", "m1", []string{"t42"}), entry("card/43", "m1", []string{"t43"})}
@@ -120,6 +121,7 @@ func patch(addr, x string, pv, v int, p map[string]any) map[string]any {
 // patches apply, whichever path brings them first, and a path that
 // brings one the other already applied leaves the value as it is.
 func TestLiveTwoPatchesOfOneCommitBothApply(t *testing.T) {
+	t.Parallel()
 	f, c := openValues(t)
 	title := `String(window.__gofastr.getSignal('bench.title'))`
 	set := func(rev uint64, title string) {
@@ -187,6 +189,7 @@ func addCard(t *testing.T, ctx context.Context, f *fakeLive, id, rid string) {
 // A change to an address the page keeps, whose bump the old stream never
 // sent before the rejoin replaced it, shows: the rejoin reads everything.
 func TestLiveRejoinRereadsWhatTheOldStreamStillHeld(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	gate := holdAdmission(f, 1)
@@ -202,6 +205,7 @@ func TestLiveRejoinRereadsWhatTheOldStreamStillHeld(t *testing.T) {
 // empties what follows it at once, while an answer read as the old viewer
 // is still in flight, and that answer applies nothing when it lands.
 func TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("c42", "card-42") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`window.__cards = []; new MutationObserver(() => window.__cards.push(`+card("c42")+`)).observe(document.body, {subtree: true, childList: true, characterData: true});`))
@@ -240,6 +244,7 @@ func TestLiveRejoinRefusalEmptiesAtOnceAndDropsTheOldAnswer(t *testing.T) {
 // leaves one stream: the rejoin takes over, and the page reads what
 // changed meanwhile.
 func TestLiveOldStreamFailingDuringARejoinConverges(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	chromedptest.MustDo(t, a, chromedp.Evaluate[chromedp.Void](`window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message)));`))
@@ -269,6 +274,7 @@ func TestLiveOldStreamFailingDuringARejoinConverges(t *testing.T) {
 // stream refused: a grant whose recheck was lost still reaches the page,
 // and later bumps of the address arrive.
 func TestLiveResetAndGapJoinRefusedAddressesAgain(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"reset", "gap"} {
 		t.Run(how, func(t *testing.T) {
 			f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("c42", "card-42") })
@@ -327,6 +333,7 @@ func recordReads(f *fakeLive, n int) map[string]int {
 // A full reconcile reads every held record exactly once, over as many
 // syncs as the bounds take, and then the page goes idle.
 func TestLiveFullReconcileReadsEveryRecordOnce(t *testing.T) {
+	t.Parallel()
 	short := func(i int) string { return fmt.Sprintf("r%d", i) }
 	for _, c := range []struct {
 		name    string
@@ -361,6 +368,7 @@ func TestLiveFullReconcileReadsEveryRecordOnce(t *testing.T) {
 // already brought, at an address the stream holds, is read once, and no
 // new stream opens for it.
 func TestLiveReinsertedRegionIsReadAgain(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return `<div id="box">` + f.region("c42", "card-42") + `</div>` })
 	a := open(t, f)
 	old := eval[string](t, a, `document.getElementById('box').innerHTML`)
@@ -379,6 +387,7 @@ func TestLiveReinsertedRegionIsReadAgain(t *testing.T) {
 // Removing the only region that follows an address shrinks the join: a
 // new stream joins the rest.
 func TestLiveRemovalAloneShrinksTheJoin(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") + f.region("c42", "card-42") })
 	a := open(t, f)
 	if got := f.joinedBy(0); !slices.Equal(got, []string{issues, "card/42"}) {
@@ -412,6 +421,7 @@ func valuesRead(f *fakeLive, from int) []string {
 // one, and the page goes idle. The 65th address is past the join bounds,
 // so no stream carries it: a write reads it again, a sync does not.
 func TestLiveEveryValueFeedIsReadPast64(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, manyFeeds(65))
 	for i := range 65 {
 		f.vals[fmt.Sprintf("doc/%d", i)] = &fakeVal{rev: 1, obj: map[string]any{"title": "one"}}

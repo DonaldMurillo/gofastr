@@ -25,6 +25,7 @@ import (
 // (already rejected) would; not all emulators interpret it, but the
 // guard exists precisely to be complete about it.
 func TestOASummaryRefusesC1Controls(t *testing.T) {
+	t.Parallel()
 	doc := clitest.CliGateSpecDoc("list things\u009b31;31m EVIL — title\u009b]0;pwned")
 	_, err := BuildOpenAPICLISpec(doc, cliGateOptions(), "example.com/m/cli/internal/client")
 	if err == nil {

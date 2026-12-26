@@ -9,6 +9,7 @@ import (
 )
 
 func TestBackToTopExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := BackToTop(BackToTopConfig{
 		ExtraAttrs: map[string]string{"data-test": "hook"},
 	})
@@ -22,6 +23,7 @@ func TestBackToTopExtraAttrsOnRoot(t *testing.T) {
 // rode the button, so position: fixed with no offsets left it where it
 // fell in the flow: over a section heading mid-page.
 func TestBackToTopDefaultsToBottomRight(t *testing.T) {
+	t.Parallel()
 	out := string(BackToTop(BackToTopConfig{}))
 	if !strings.Contains(out, "fui-back-to-top--br") {
 		t.Fatalf("zero Position must anchor bottom-right:\n%s", out)
@@ -29,6 +31,7 @@ func TestBackToTopDefaultsToBottomRight(t *testing.T) {
 }
 
 func TestBackToTopCSSCoarseTouchAndHoverGuard(t *testing.T) {
+	t.Parallel()
 	css := backToTopCSS(style.Theme{})
 	for _, want := range []string{
 		"@media (hover: hover)",
@@ -51,6 +54,7 @@ func TestBackToTopCSSCoarseTouchAndHoverGuard(t *testing.T) {
 }
 
 func TestBackToTopBottomCenterShowLabelAndCustomIcon(t *testing.T) {
+	t.Parallel()
 	customSVG := render.Raw(`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4l6 8h-4v8h-4v-8H6z"/></svg>`)
 	out := string(BackToTop(BackToTopConfig{
 		Position:  BackToTopBottomCenter,

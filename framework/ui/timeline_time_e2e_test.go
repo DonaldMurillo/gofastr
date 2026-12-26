@@ -24,6 +24,7 @@ func timelineTime(t *testing.T, display, machine string) ui.TimelineEvent {
 }
 
 func TestTimelinePreservesTimestamps(t *testing.T) {
+	t.Parallel()
 	for _, machine := range []string{"2026-11-05T10:22:00Z", "2026-04-02T15:42:10-04:00", ""} {
 		markup := ui.Timeline(ui.TimelineConfig{Events: []ui.TimelineEvent{timelineTime(t, "3 hours ago", machine)}})
 		server := themeTestPageWithHead(t, "", string(markup))

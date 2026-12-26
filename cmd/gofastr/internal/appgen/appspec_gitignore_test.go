@@ -8,6 +8,7 @@ import (
 // An app with no secret still writes local state (.gofastr/, the SQLite
 // file) that must stay out of git.
 func TestGitignoreShipsWithoutSecrets(t *testing.T) {
+	t.Parallel()
 	files := renderSpecYAML(t, `app:
   name: Plain
   module: example.com/plain

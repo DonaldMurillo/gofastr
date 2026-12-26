@@ -15,6 +15,6 @@ func TestSQLiteWasmGzipParity(t *testing.T) {
 	}
 	got := sqliteWasmBytes()
 	if !bytes.Equal(got, want) {
-		t.Fatalf("vendor/sqlite3.wasm.gz differs from vendor/sqlite3.wasm (got %d B, want %d B)", len(got), len(want))
+		t.Fatalf("vendor/sqlite3.wasm.gz differs from vendor/sqlite3.wasm (got %d B, want %d B); run `go generate ./internal/wasmhost`", len(got), len(want))
 	}
 }

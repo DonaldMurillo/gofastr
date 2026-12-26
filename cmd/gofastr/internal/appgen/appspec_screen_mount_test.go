@@ -16,6 +16,7 @@ import (
 // exactly how the meridian app spec rotted: it generated, it compiled,
 // it died.
 func TestAuthScreensMountWithDescription(t *testing.T) {
+	t.Parallel()
 	login := appspec.AppSpecScreen{Name: "login", Route: "/login", Title: "Sign in",
 		Description: "Sign in to your account.",
 		Body:        []appspec.AppSpecBlock{{Kind: "login_form"}}}

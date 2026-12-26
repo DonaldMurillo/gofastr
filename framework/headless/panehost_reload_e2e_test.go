@@ -23,6 +23,7 @@ import (
 // One key can label a trigger for each pane, so the replay clicks the one
 // that opens the pane the URL names.
 func TestE2E_PaneHostDeepLinkReload(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(sharedKeyPaneHost()))
 	ctx := behaviorPage(t, b)
 	for _, c := range []paneDeepLinkCase{
@@ -113,6 +114,7 @@ func sharedKeyPaneHost() render.HTML {
 // first trigger carrying the key: "dup" labels a tertiary trigger ahead
 // of the secondary one that wrote ?pane=secondary:dup.
 func TestE2E_PaneHostPopstateMatchesPane(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(sharedKeyPaneHost()))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, paneHostLoaded) {

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSweepNavigationSidebarMatchPathSegmentBoundary(t *testing.T) {
+	t.Parallel()
 	draw := func(current string) string {
 		return string(Sidebar(SidebarConfig{CurrentPath: current, Items: []SidebarItem{
 			{Label: "Customers", Href: "/customers", MatchPath: "/customers"},
@@ -26,6 +27,7 @@ func TestSweepNavigationSidebarMatchPathSegmentBoundary(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarActivePrecedence(t *testing.T) {
+	t.Parallel()
 	lit := func(current string, it SidebarItem) bool {
 		out := string(Sidebar(SidebarConfig{CurrentPath: current, Items: []SidebarItem{it}}).Render())
 		return strings.Contains(out, `aria-current="page"`)
@@ -48,6 +50,7 @@ func TestSweepNavigationSidebarActivePrecedence(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarBadBreakpointPanics(t *testing.T) {
+	t.Parallel()
 	items := []SidebarItem{{Label: "Home", Href: "/"}}
 	wantPanic(t, "Sidebar unknown StackBreakpoint", func() {
 		_ = Sidebar(SidebarConfig{Items: items, DrawerBreakpoint: "lge"}).Render()
@@ -58,6 +61,7 @@ func TestSweepNavigationSidebarBadBreakpointPanics(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarCollapseOnlyOnCollapsible(t *testing.T) {
+	t.Parallel()
 	items := []SidebarItem{{Label: "Home", Href: "/"}}
 	for _, v := range []SidebarVariant{SidebarPersistent, SidebarOffCanvas, SidebarAutoHide} {
 		out := string(Sidebar(SidebarConfig{Variant: v, Items: items, Collapse: SidebarCollapseCollapsed}).Render())
@@ -72,6 +76,7 @@ func TestSweepNavigationSidebarCollapseOnlyOnCollapsible(t *testing.T) {
 }
 
 func TestSweepNavigationMountSidebarFuncKeepsMountIdentity(t *testing.T) {
+	t.Parallel()
 	func() {
 		defer func() {
 			if r := recover(); !strings.Contains(fmt.Sprint(r), "build is nil") {
@@ -98,6 +103,7 @@ func TestSweepNavigationMountSidebarFuncKeepsMountIdentity(t *testing.T) {
 }
 
 func TestSweepNavigationSignOutRefusesScriptAction(t *testing.T) {
+	t.Parallel()
 	out := string(SignOut(SignOutConfig{Action: "javascript:alert(1)"}))
 	if strings.Contains(out, "javascript:") || !strings.Contains(out, `action="/auth/logout"`) {
 		t.Errorf("a script action must fall back to the logout endpoint:\n%s", out)
@@ -105,6 +111,7 @@ func TestSweepNavigationSignOutRefusesScriptAction(t *testing.T) {
 }
 
 func TestSweepNavigationDrawerBarCopyTargetPerPath(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "DrawerBar without Path", func() { DrawerBar(DrawerBarConfig{}) })
 	id := func(path string) string {
 		out := string(DrawerBar(DrawerBarConfig{Path: path, CopyURL: "https://x" + path}))
@@ -121,6 +128,7 @@ func TestSweepNavigationDrawerBarCopyTargetPerPath(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarDrawerHeaderCarriesMarker(t *testing.T) {
+	t.Parallel()
 	out := string(sidebarDrawerHeader{title: "Acme", labelID: "nav-label"}.Render())
 	if !strings.Contains(out, `data-cui-comp="ui-sidebar"`) {
 		t.Errorf("the drawer header must link the sidebar sheet on its own:\n%s", out)
@@ -128,6 +136,7 @@ func TestSweepNavigationSidebarDrawerHeaderCarriesMarker(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarDrawerBreakpointReachesEverySite(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{DrawerBreakpoint: StackBelowLG, NativeMobile: true, Items: []SidebarItem{{Label: "Home", Href: "/"}}}
 	out := string(Sidebar(cfg).Render())
 	for _, want := range []string{"fui-sidebar--drawer-below-lg", "fui-sidebar__hamburger--drawer-below-lg", "fui-sidebar-native--drawer-below-lg"} {
@@ -141,6 +150,7 @@ func TestSweepNavigationSidebarDrawerBreakpointReachesEverySite(t *testing.T) {
 }
 
 func TestSweepNavigationBackToTopDefaults(t *testing.T) {
+	t.Parallel()
 	out := string(BackToTop(BackToTopConfig{}))
 	if !strings.Contains(out, `data-hui-back-to-top-threshold="400"`) || !strings.Contains(out, "data-hui-back-to-top-smooth") {
 		t.Errorf("BackToTop defaults to a 400px threshold and smooth scrolling:\n%s", out)
@@ -151,6 +161,7 @@ func TestSweepNavigationBackToTopDefaults(t *testing.T) {
 }
 
 func TestSweepNavigationDrawerBarHistoryHooks(t *testing.T) {
+	t.Parallel()
 	out := string(DrawerBar(DrawerBarConfig{Path: "/r/1", PageURL: "/r/1", Actions: []render.HTML{render.HTML(`<b id="act">x</b>`)}}))
 	closeAt, pageAt := strings.Index(out, `data-cui-intercept-close`), strings.Index(out, `data-cui-intercept-page`)
 	if closeAt < 0 || pageAt < 0 {
@@ -162,12 +173,14 @@ func TestSweepNavigationDrawerBarHistoryHooks(t *testing.T) {
 }
 
 func TestSweepNavigationLanguageMenuNilCtxRendersNothing(t *testing.T) {
+	t.Parallel()
 	if out := LanguageMenu(LanguageMenuConfig{}); out != "" {
 		t.Errorf("a LanguageMenu with no Ctx rendered %q", out)
 	}
 }
 
 func TestSweepNavigationStepRailTitleIsNotAHeading(t *testing.T) {
+	t.Parallel()
 	out := string(StepRail(StepRailConfig{Title: "The path", ActiveIndex: -1, Items: []StepRailItem{{Number: "01", Anchor: "a", Label: "A"}}}))
 	if strings.Contains(out, "<h") || !strings.Contains(out, `aria-label="The path"`) {
 		t.Errorf("the rail is named by Title and adds no heading to the outline:\n%s", out)
@@ -175,6 +188,7 @@ func TestSweepNavigationStepRailTitleIsNotAHeading(t *testing.T) {
 }
 
 func TestSweepNavigationMenuAvatarRefusesOtherTriggers(t *testing.T) {
+	t.Parallel()
 	items := []MenuItem{{Label: "Profile", Href: "/me"}}
 	av := &AvatarConfig{Name: "Ada"}
 	for name, cfg := range map[string]MenuConfig{
@@ -194,6 +208,7 @@ func TestSweepNavigationMenuAvatarRefusesOtherTriggers(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarSheetIsPrewarmed(t *testing.T) {
+	t.Parallel()
 	e, ok := registry.Lookup("ui-sidebar")
 	if !ok || e.Load != registry.LoadPrewarm {
 		t.Errorf("ui-sidebar must load on demand with an idle prewarm, got %+v", e)
@@ -201,6 +216,7 @@ func TestSweepNavigationSidebarSheetIsPrewarmed(t *testing.T) {
 }
 
 func TestSweepNavigationSidebarNativeMobileGroupIDs(t *testing.T) {
+	t.Parallel()
 	out := string(Sidebar(SidebarConfig{NativeMobile: true, GroupMarkup: SidebarGroupButton, Items: []SidebarItem{
 		{Label: "G", Children: []SidebarItem{{Label: "C", Href: "/c"}}},
 	}}).Render())
@@ -210,6 +226,7 @@ func TestSweepNavigationSidebarNativeMobileGroupIDs(t *testing.T) {
 }
 
 func TestSweepNavigationCompactTriggerShowsNavLabel(t *testing.T) {
+	t.Parallel()
 	cfg := SidebarConfig{Compact: true, NavLabel: "Docs", Items: []SidebarItem{{Label: "Home", Href: "/"}}}
 	for name, out := range map[string]string{"shell": string(Sidebar(cfg).Render()), "standalone": string(SidebarDrawerTrigger(cfg))} {
 		_, button, _ := strings.Cut(out, "<button")

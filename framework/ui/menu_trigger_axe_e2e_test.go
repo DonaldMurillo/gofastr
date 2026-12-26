@@ -163,6 +163,7 @@ var menuTriggerAxeAllowlist = map[string]string{
 // for host buttons), in BOTH the closed and the open state, under both
 // color schemes, with the real component CSS applied.
 func TestMenuTriggerAxeClean(t *testing.T) {
+	t.Parallel()
 	srv := menuTriggerAxeServer(t, renderTriggerMenu())
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {
@@ -215,6 +216,7 @@ func menuAxeScan(t *testing.T, browser context.Context, srvURL, scheme, label st
 // its button are always visible). Without this control, a scanner
 // silently skipping the rule would make the clean scan above vacuous.
 func TestMenuTriggerAxeNestingControl(t *testing.T) {
+	t.Parallel()
 	body := string(ui.Menu(ui.MenuConfig{
 		ID:          "sm",
 		TriggerHTML: render.HTML(`<button type="button" class="rounded-full">Open user menu</button>`),
@@ -251,6 +253,7 @@ func TestMenuTriggerAxeNestingControl(t *testing.T) {
 // once opened the rows are ordinary menu markup. Moved from the
 // retired core-ui/runtime lazy suite.
 func TestMenuLazyAxeClean(t *testing.T) {
+	t.Parallel()
 	srv := menuTriggerAxeServer(t, renderLazyMenu())
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {
@@ -295,6 +298,7 @@ func renderCarousel() string {
 // a ul/li track tripped aria-allowed-role (group on li) and the list
 // rule (a ul of role=group children); the div track trips neither.
 func TestCarouselAxeClean(t *testing.T) {
+	t.Parallel()
 	srv := menuTriggerAxeServer(t, renderCarousel())
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {

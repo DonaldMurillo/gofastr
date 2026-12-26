@@ -8,6 +8,7 @@ import "testing"
 // letter or digit starts a word, and so does the last capital of a run
 // when a lowercase letter follows it (HTTPServer is http-server).
 func TestOAKebabKeepsAcronymsWhole(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"getUserByID":  "get-user-by-id",
 		"HTTPCode":     "http-code",

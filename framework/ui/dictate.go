@@ -14,6 +14,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/gzembed"
 )
 
+//go:generate go run ../../internal/gzembed/cmd/packembed -out dictate_assets.tar.gz dictate.js dictate-audio.js dictate-ui.js
+
 //go:embed dictate_assets.tar.gz
 var dictateAssetsTarGZ []byte
 

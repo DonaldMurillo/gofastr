@@ -35,10 +35,10 @@ func checkRuntimeAssetFile(t *testing.T, rel string) {
 	}
 	got, err := fs.ReadFile(runtimeAssetsFS, rel)
 	if err != nil {
-		t.Fatalf("archive missing %s: %v", rel, err)
+		t.Fatalf("archive missing %s: %v (run `go generate ./core-ui/runtime`)", rel, err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Errorf("%s differs from assets.tar.gz (got %d B, want %d B)", rel, len(got), len(want))
+		t.Errorf("%s differs from assets.tar.gz (got %d B, want %d B); run `go generate ./core-ui/runtime`", rel, len(got), len(want))
 	}
 }
 
@@ -62,7 +62,7 @@ func checkRuntimeAssetDir(t *testing.T, dir string) {
 	}
 	for _, e := range arcEntries {
 		if !wantFiles[e.Name()] {
-			t.Errorf("assets.tar.gz has extra entry %s/%s not on disk", dir, e.Name())
+			t.Errorf("assets.tar.gz has extra entry %s/%s not on disk; run `go generate ./core-ui/runtime`", dir, e.Name())
 		}
 	}
 }

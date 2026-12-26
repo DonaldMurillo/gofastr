@@ -44,6 +44,7 @@ func statesFixtureDecls() []framework.EntityDeclaration {
 // shared body that POSTs the move's route with the empty JSON body the
 // content-type gate requires. System moves appear nowhere.
 func TestCLIRendersTransitionCommands(t *testing.T) {
+	t.Parallel()
 	spec, err := buildCLISpec(statesFixtureDecls(), CliOptions{Binary: "myapp"}, "example.com/app/entities/client")
 	if err != nil {
 		t.Fatalf("buildCLISpec: %v", err)
@@ -95,6 +96,7 @@ func TestCLIRendersTransitionCommands(t *testing.T) {
 // move's route with the shared empty body (doJSON only sets the content
 // type on a non-nil body).
 func TestTypedClientRendersTransitionMethods(t *testing.T) {
+	t.Parallel()
 	out := renderClient(statesFixtureDecls())
 	for _, want := range []string{
 		"func (c *Client) PayInvoices(ctx context.Context, id string) (Invoices, error) {",
@@ -117,6 +119,7 @@ func TestTypedClientRendersTransitionMethods(t *testing.T) {
 
 // A client with no routable move carries no moveBody: nothing would use it.
 func TestTypedClientNoMovesNoMoveBody(t *testing.T) {
+	t.Parallel()
 	decls := statesFixtureDecls()
 	decls[0].States = nil
 	if out := renderClient(decls); strings.Contains(out, "moveBody") {
@@ -128,6 +131,7 @@ func TestTypedClientNoMovesNoMoveBody(t *testing.T) {
 // transition method, and the d.ts types it. Quoted slots only: the key
 // never becomes an identifier in the executable artifact.
 func TestJSSDKRendersTransitionBindings(t *testing.T) {
+	t.Parallel()
 	opts := SdkOptions{name: "myapp", sdkVersion: "1.2.3"}
 	spec, err := buildSDKSpec(statesFixtureDecls(), &opts)
 	if err != nil {
@@ -176,6 +180,7 @@ func TestJSSDKRendersTransitionBindings(t *testing.T) {
 // work: the document built from the live entity yields a pay command
 // over the transition path.
 func TestOpenAPICLIRendersMovesFromSpec(t *testing.T) {
+	t.Parallel()
 	ent := entity.Define("invoices", entity.EntityConfig{
 		Name:  "invoices",
 		Table: "invoices",
@@ -249,6 +254,7 @@ func (r staticRegistry) Get(name string) (*entity.Entity, error) {
 // carry terminal escapes (ESC, a C1 CSI, a bidi override, a newline)
 // reach it with those bytes dropped.
 func TestCLIMoveSummaryDropsControlBytes(t *testing.T) {
+	t.Parallel()
 	decls := statesFixtureDecls()
 	decls[0].Fields[2].Values = []string{"draft", "open\x1b[2J", "paid\u009b31m", "void\u202e\n"}
 	decls[0].States.Initial = []string{"draft"}
@@ -274,6 +280,7 @@ func TestCLIMoveSummaryDropsControlBytes(t *testing.T) {
 // any generated surface's own name (hand-written declarations never passed
 // entity.Define; validateDeclarationStates re-runs the one boot check).
 func TestGeneratorsRefuseBadTransitionKeys(t *testing.T) {
+	t.Parallel()
 	cases := map[string][]framework.Transition{
 		"uppercase key":         {{Key: "Pay", From: []string{"draft"}, To: "paid"}},
 		"double underscore key": {{Key: "mark__paid", From: []string{"draft"}, To: "paid"}},
@@ -301,6 +308,7 @@ func TestGeneratorsRefuseBadTransitionKeys(t *testing.T) {
 // registration refuses never reaches renderClient, whatever declared it
 // (the app spec path validates shape, not states).
 func TestRenderGeneratedProjectRefusesBadStates(t *testing.T) {
+	t.Parallel()
 	decls := statesFixtureDecls()
 	decls[0].States.Transitions[0].Key = "patch"
 	if _, err := RenderGeneratedProject(decls); err == nil || !strings.Contains(err.Error(), `key "patch" is reserved`) {

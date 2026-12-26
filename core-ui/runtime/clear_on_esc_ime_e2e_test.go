@@ -12,6 +12,7 @@ import (
 // belongs to the candidate window, so data-cui-clear-on-esc leaves the
 // field alone. A plain Escape afterwards still clears it.
 func TestClearOnEscSkipsComposing(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <input id="clr" data-cui-clear-on-esc value="きょう">
 <script src="/__gofastr/runtime.js"></script></body></html>`

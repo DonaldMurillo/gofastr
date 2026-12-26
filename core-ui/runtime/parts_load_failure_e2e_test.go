@@ -13,6 +13,7 @@ import (
 )
 
 func TestPartsHandlesEnvelopeLoadFailure(t *testing.T) {
+	t.Parallel()
 	kernel, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

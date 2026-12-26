@@ -38,6 +38,7 @@ var goLiteralBreakers = []string{
 }
 
 func TestAppSpecEmittersRejectOrNeutralizeLiteralBreakers(t *testing.T) {
+	t.Parallel()
 	for _, payload := range goLiteralBreakers {
 		label := strings.NewReplacer("\n", "N", "\r", "R", "`", "BT", `"`, "Q").Replace(payload)
 		for _, tc := range appSpecPayloadSites(payload) {

@@ -12,6 +12,7 @@ import (
 // was meant to serve. It asserts the home page only when a screen sits
 // there.
 func TestE2EHomeCheckNeedsHomeScreen(t *testing.T) {
+	t.Parallel()
 	const home = `e2eDo(t, e2eClient, "GET", base+"/", "")`
 	screen := func(name, route string) appspec.AppSpecScreen {
 		return appspec.AppSpecScreen{Name: name, Route: route, Title: name, Body: []appspec.AppSpecBlock{{Type: "heading", Text: name}}}
@@ -28,6 +29,7 @@ func TestE2EHomeCheckNeedsHomeScreen(t *testing.T) {
 }
 
 func TestE2EHomeCheckLooksForTheEscapedBrand(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: `Ben & Jerry's "Best"`, Module: "example.com/ben", DBDriver: "sqlite", DBURL: "ben.db"}}
 	bp.Screens = []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home", Body: []appspec.AppSpecBlock{{Type: "heading", Text: "Home"}}}}
 	const want = `strings.Contains(body, "Ben &amp; Jerry&#39;s &quot;Best&quot;")`

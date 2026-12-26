@@ -10,7 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 
@@ -95,33 +97,6 @@ func axeScanOptsFor(path string) []axetest.ScanOption {
 // axe can't measure (focus traps move the active element). Empty by default.
 var axePageAllowlist = map[string]string{}
 
-// runAxeIn opens a FRESH tab (so the previous page's SSE socket is torn
-// down), emulates the viewport when one is given (0×0 keeps the shared
-// browser's 1280×800 desktop window), loads the page ONCE, waits for it to
-// settle, then scans it under every axetest.Schemes entry by flipping the
-// scheme in place (axetest.ScanSchemes). The freeze/force + scan details
-// live in framework/testkit/axetest; this wrapper owns only the per-page
-// navigation + error tagging the gate's failure output depends on.
-func runAxeIn(t *testing.T, browser context.Context, base, path, viewport string, w, h int64) []axetest.Violation {
-	t.Helper()
-	ctx, cancel := axetest.NewTab(t, browser)
-	defer cancel()
-	var actions []chromedp.Action[chromedp.Void]
-	if w > 0 {
-		actions = append(actions, chromedp.EmulateViewport(w, h))
-	}
-	actions = append(actions, chromedp.Navigate(base+path), axetest.WaitReady())
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Errorf("axe setup on %s (%s): %v", path, viewport, err)
-		return nil
-	}
-	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(path), axeScanOptsFor(path)...)
-	if err != nil {
-		t.Errorf("axe on %s (%s): %v", path, viewport, err)
-	}
-	return vs
-}
-
 // axePages returns every /components/<slug> route (from the catalog) plus the
 // key static surfaces and EVERY registered /docs/<slug> page. Docs routes are
 // generated from flatDocs() in docs_catalog.go, the same source registerScreens
@@ -184,6 +159,64 @@ type pageResult struct {
 	path       string
 	viewport   string // "desktop" (1280) or "mobile" (390)
 	violations []axetest.Violation
+	err        string
+}
+
+func scanAxeItems(t *testing.T, base string, selected []pageResult) []pageResult {
+	t.Helper()
+	results := make([]pageResult, len(selected))
+	n := min(2, len(selected))
+	// Give each worker its own headless Chrome process (separate profile and
+	// localStorage) so concurrent ScanSchemes calls toggling gofastr.colorScheme
+	// never cross-talk via the runtime's storage listener.
+	browsers := make([]context.Context, n)
+	for i := range browsers {
+		b := axetest.NewBrowser(t)
+		// Warm Chrome on the long-lived browser context (a short-lived timeout
+		// child would kill the browser when it expires → later pages cancel).
+		if err := chromedp.Do(b, chromedp.Navigate("about:blank")); err != nil {
+			t.Fatalf("chrome warm-up failed: %v", err)
+		}
+		browsers[i] = b
+	}
+	jobs := make(chan int, len(selected))
+	for i := range selected {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for _, b := range browsers {
+		wg.Add(1)
+		go func(browser context.Context) {
+			defer wg.Done()
+			for idx := range jobs {
+				it := selected[idx]
+				it.violations, it.err = runAxeItem(t, browser, base, it.path, it.viewport)
+				results[idx] = it
+			}
+		}(b)
+	}
+	wg.Wait()
+	return results
+}
+
+func runAxeItem(t *testing.T, browser context.Context, base, path, viewport string) ([]axetest.Violation, string) {
+	t.Helper()
+	ctx, cancel := axetest.NewTabContext(browser, 60*time.Second)
+	defer cancel()
+	var actions []chromedp.Action[chromedp.Void]
+	if viewport != "desktop" {
+		actions = append(actions, chromedp.EmulateViewport(390, 844))
+	}
+	actions = append(actions, chromedp.Navigate(base+path), axetest.WaitReady())
+	if err := chromedp.Do(ctx, actions...); err != nil {
+		return nil, fmt.Sprintf("axe setup on %s (%s): %v", path, viewport, err)
+	}
+	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(path), axeScanOptsFor(path)...)
+	if err != nil {
+		return vs, fmt.Sprintf("axe on %s (%s): %v", path, viewport, err)
+	}
+	return vs, ""
 }
 
 // shardItems returns the items shard k of n scans: every index with
@@ -239,12 +272,6 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	if len(pages) == 0 {
 		t.Fatal("no pages discovered — axe gate is misconfigured")
 	}
-	browser := axetest.NewBrowser(t)
-	// Start Chrome on the LONG-LIVED browser context (a short-lived timeout
-	// child would kill the browser when it expires → later pages cancel).
-	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up failed: %v", err)
-	}
 	// The work list is built in full, in a deterministic order, before any
 	// page is scanned. GOFASTR_AXE_SHARD=k/n then keeps every n-th item from
 	// k on, so the gate can split across runners and the union of the
@@ -279,18 +306,13 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("axe: %v", err)
 	}
-	var results []pageResult
-	for _, it := range selected {
-		if it.viewport == "desktop" {
-			it.violations = runAxeIn(t, browser, base, it.path, it.viewport, 0, 0)
-		} else {
-			it.violations = runAxeIn(t, browser, base, it.path, it.viewport, 390, 844)
-		}
-		results = append(results, it)
-	}
+	results := scanAxeItems(t, base, selected)
 	t.Logf("axe: shard %d/%d scanned %d of %d items", shard, shards, len(results), len(items))
 	any := false
 	for _, r := range results {
+		if r.err != "" {
+			t.Errorf("%s", r.err)
+		}
 		if len(r.violations) == 0 {
 			continue
 		}

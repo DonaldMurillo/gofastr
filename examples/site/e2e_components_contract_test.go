@@ -21,6 +21,7 @@ import (
 // --- Modal ---------------------------------------------------------
 
 func TestE2E_Modal_OpensWithCorrectARIA(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -59,6 +60,7 @@ func TestE2E_Modal_OpensWithCorrectARIA(t *testing.T) {
 }
 
 func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -112,6 +114,7 @@ func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
 }
 
 func TestE2E_Modal_DeepLinkOpensFromURL(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -138,6 +141,7 @@ func TestE2E_Modal_DeepLinkOpensFromURL(t *testing.T) {
 // --- Drawer --------------------------------------------------------
 
 func TestE2E_Drawer_OpensWithBackdropAndScrollLock(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -176,6 +180,7 @@ func TestE2E_Drawer_OpensWithBackdropAndScrollLock(t *testing.T) {
 // --- Toast ---------------------------------------------------------
 
 func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -199,6 +204,7 @@ func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
 }
 
 func TestE2E_Toast_ClientJSAPIFiresToast(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -235,6 +241,7 @@ func TestE2E_Toast_ClientJSAPIFiresToast(t *testing.T) {
 // --- Menu ----------------------------------------------------------
 
 func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -300,6 +307,7 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
 // exact same destinations and current-page state as the inline rail.
 
 func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -371,6 +379,7 @@ func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
 }
 
 func TestE2E_SidebarVariantsAdaptAndPersist(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

@@ -76,8 +76,8 @@ All plugins mount under `AuthConfig.BasePath` (default `/auth`). Built-in auth r
 | `TwoFAPlugin` | `POST /auth/2fa/{enroll,verify,challenge,disable,backup-codes}` | TOTP (6 digits, 30s default `Period`) + 8-char backup codes + `RequireTwoFA` middleware. |
 | `AccountsPlugin` | `GET /auth/accounts`, `DELETE /auth/unlink/{provider}` | Lists and unlinks OAuth providers for an interactive browser session (refuses API tokens and embed grants with `401`, requires completed 2FA when enrolled, and refuses to remove the user's last login method). |
 | `EmailVerificationPlugin` | `POST /auth/send-verification`, `GET /auth/verify-email` | Mails a verification token; redemption requires an active session of the requesting account. |
-| `PasswordResetPlugin` | `POST /auth/forgot-password`, `POST /auth/reset-password` | Anti-enumeration async mail queue (200 for any address). Reset revokes all sessions, passkeys, OAuth links/tokens, API tokens, magic links, and email codes, then emails a security notice. |
-| `PasskeyPlugin` | `POST /auth/passkey/{login,register,reauth}/options`, `POST /auth/passkey/{login,register,rename,delete,reauth}`, `GET /auth/passkey/list` | WebAuthn passkeys, conditional autofill, silent upgrade, and step-up reauth. |
+| `PasswordResetPlugin` | `POST /auth/forgot-password`, `POST /auth/reset-password` | Anti-enumeration async mail queue (200 for any address). Reset revokes all sessions, passkeys (unless [required](#requiring-a-passkey)), OAuth links/tokens, API tokens, magic links, and email codes, then emails a security notice. |
+| `PasskeyPlugin` | `POST /auth/passkey/{login,register,reauth}/options`, `POST /auth/passkey/{login,register,rename,delete,reauth}`, `GET /auth/passkey/list` | WebAuthn passkeys, conditional autofill, silent upgrade, step-up reauth, and [accounts that must use one](#requiring-a-passkey). |
 | `TokensPlugin` | `POST/GET /auth/tokens`, `DELETE /auth/tokens/{id}` | Self-service scoped personal API tokens (`gfsk_...`) for logged-in browser sessions. |
 
 Link-minting plugins (`MagicLinkPlugin`, `EmailVerificationPlugin`, `PasswordResetPlugin`) validate `BaseURL` at `Init` (must be absolute `http`/`https` or empty). Their `BodyTemplate` callbacks and `EmailSender.Send` receive the requester's locale context.
@@ -446,7 +446,7 @@ mgr.Use(auth.NewPasskeyPlugin(auth.PasskeyConfig{
 }))
 ```
 
-Key options: `RPName`, `ChallengeTTL` (5m), `MaxPerUser` (20, enforced atomically), `ReauthTTL` (5m), `ReauthMinAge` (1h), `RateLimit` (30/min).
+Key options: `RPName`, `ChallengeTTL` (5m), `MaxPerUser` (20, enforced atomically), `ReauthTTL` (5m), `ReauthMinAge` (1h), `RateLimit` (30/min), `RequiredFor` ([below](#requiring-a-passkey)).
 
 - **Buttons & attributes:** Add `ExtraAttrs` from `PasskeyLoginAttrs(base)`, `PasskeyRegisterAttrs(base)`, `PasskeyRenameAttrs(base, id)`, `PasskeyDeleteAttrs(base, id)`, `PasskeyReauthAttrs(base)`, `PasskeyNameAttrs()`, `PasskeyListAttrs(base)` (syncs removals to password managers via the WebAuthn Signal API), or `PasskeyUpgradeAttrs(base)` (silent conditional create after password login). Buttons render `hidden` and appear only when WebAuthn is available; include `<meta name="csrf-token">` behind `auth.CSRF`.
 - **Autofill sign-in:** Combine `auth.PasskeyAutocomplete` (`"username webauthn"`) and `auth.PasskeyAutofillAttrs`:
@@ -484,7 +484,26 @@ if err := passkeys.RedeemReauthProof(r, r.FormValue(auth.PasskeyReauthField)); e
 }
 ```
 
-Only passkeys registered *before* the current session began and at least `ReauthMinAge` old qualify for step-up. Once an account has a qualifying passkey, adding or deleting passkeys requires a step-up proof too. Password resets delete all passkeys; password changes keep them.
+Only passkeys registered *before* the current session began and at least `ReauthMinAge` old qualify for step-up. Once an account has a qualifying passkey, adding or deleting passkeys requires a step-up proof too. Password resets delete all passkeys, except on an account `RequiredFor` names; password changes keep them.
+
+### Requiring a passkey
+
+`RequiredFor` names the accounts whose every sign-in includes a passkey, such as your staff:
+
+```go
+RequiredFor: func(ctx context.Context, userID string) (bool, error) {
+    return people.IsStaff(ctx, userID)
+},
+TwoFactorURL: "/sign-in/passkey",
+```
+
+- A password, magic link, emailed code or OAuth sign-in of such an account is pending, so the app still treats the request as signed out, and goes to `TwoFactorURL`. Magic links and emailed codes add the page the reader was after as `?next=`. Set the same page on every sign-in plugin; `Init` refuses a missing one.
+- That page shows a `PasskeyLoginAttrs(base)` button and, while the account has no passkey, a `PasskeyRegisterAttrs(base)` one. `auth.PasskeyNextAttrs(path)` on either sets where it goes afterwards. `(*PasskeyPlugin).Waiting(r)` says whose sign-in waits and whether it is the first; a screen reads `r` with `app.RequestFromContext(ctx)`.
+- A sign-in held back this way may add the account's first passkey, and nothing more. Whoever reaches the mailbox first can do that, so have people set theirs up as soon as you turn this on.
+- The last passkey cannot be removed (`409`, `passkey_last`), and a password reset keeps them. For a lost device, let an administrator call `DeletePasskeysForUser` and end that person's sessions.
+- Sessions from before `RequiredFor` named the account keep working. End them, or refuse them with `auth.SessionManager(ctx)`, whose second result says whether the session passed its second step.
+- It cannot run beside `TwoFAPlugin`: a session records that a second step passed, not which. An error from `RequiredFor` refuses the sign-in.
+- A passkey store of your own also needs `PasskeyLastKeeper`: a delete that counts and refuses the last one.
 
 ## OAuth 2.0, OIDC & Sign in with Apple
 

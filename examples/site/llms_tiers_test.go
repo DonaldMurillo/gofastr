@@ -39,6 +39,7 @@ func corpusTopics(t *testing.T) []docs.Topic {
 }
 
 func TestLLMsTxtIndexesEveryDoc(t *testing.T) {
+	t.Parallel()
 	index := body(t, "/llms.txt")
 	for _, tp := range corpusTopics(t) {
 		if !strings.Contains(index, "(/docs/"+tp.Name+".md)") {
@@ -51,6 +52,7 @@ func TestLLMsTxtIndexesEveryDoc(t *testing.T) {
 }
 
 func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, tp := range corpusTopics(t) {
 		rec := httptest.NewRecorder()
@@ -78,6 +80,7 @@ func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {
 }
 
 func TestLLMsFullTxtCarriesTheCorpus(t *testing.T) {
+	t.Parallel()
 	full := body(t, "/llms-full.txt")
 	for _, tp := range corpusTopics(t) {
 		if !strings.Contains(full, "<!-- /docs/"+tp.Name+".md -->") {
@@ -109,6 +112,7 @@ func assertFullTierLinks(t *testing.T, full string) {
 }
 
 func TestDocMarkdownUnknownTopic404(t *testing.T) {
+	t.Parallel()
 	rec := serve(t, http.MethodGet, "/docs/no-such-doc.md")
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("GET /docs/no-such-doc.md = %d, want 404", rec.Code)
@@ -119,6 +123,7 @@ func TestDocMarkdownUnknownTopic404(t *testing.T) {
 // site adds to it: the llms.txt tiers, each doc's raw markdown, and the
 // catalog detail pages the catalog list links to.
 func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
+	t.Parallel()
 	fwApp := newTestApp(t)
 	dir := t.TempDir()
 	if err := fwApp.ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
@@ -193,6 +198,7 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 }
 
 func TestRewriteOutsideFencesSkipsCodeBlocks(t *testing.T) {
+	t.Parallel()
 	in := "See [Start](/get-started) and [Arch](../../../core-ui/ARCHITECTURE.md).\n\n" +
 		"```markdown\n[Example](/get-started) and [Repo](../../../core-ui/ARCHITECTURE.md)\n```\n\n" +
 		"~~~\n[Tilde](/#anchor)\n~~~\n\n" +

@@ -125,6 +125,7 @@ func TestGenerateWarnsOwnerScopedUnique(t *testing.T) {
 //
 //gofastr:test-reads examples/*/gofastr.yml internal/testapps/*/gofastr.yml
 func TestShippedAppSpecsScopeUnique(t *testing.T) {
+	t.Parallel()
 	paths := clitest.ExampleAppSpecPaths(t)
 	if len(paths) == 0 {
 		t.Fatal("no shipped app specs found")

@@ -134,6 +134,8 @@ A page does the same with `__gofastr.desktop.notifications.show({title, body, pa
 - `Path` follows the rules for deep links: a path inside the app, at most 2048 bytes. Another origin, a script address or a `..` segment answers `invalid_input`.
 - Clicks wait until the page has loaded, in order with deep links. At most 16 wait; past that the oldest is dropped.
 
+macOS asks the person once whether the app may show notifications. The first `Notify` waits for the answer, for at most ten minutes, and later ones wait behind it. So call it with a context you can cancel, or from a goroutine of its own. If the person refuses, `Notify` answers `unsupported`.
+
 To decide yourself, set `Config.OnNotificationClick`. Return a path to open, `""` to only show the window, or `false` to leave the window alone. Return quickly: later clicks and deep links wait.
 
 ```go

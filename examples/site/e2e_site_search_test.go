@@ -15,6 +15,7 @@ import (
 // rendered page text, not its starter commands; Enter lands on the
 // page and the section row carries the heading's anchor.
 func TestE2E_PaletteSearchFindsSection(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

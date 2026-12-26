@@ -13,6 +13,7 @@ import (
 // through a background vanishes (#702). Each such component carries a
 // forced-colors block that redraws it in system colours.
 func TestForcedColorsFallbacks(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
 		name  string

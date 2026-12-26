@@ -34,6 +34,7 @@ func uploadDecl() framework.EntityDeclaration {
 }
 
 func TestClientUploadCalls(t *testing.T) {
+	t.Parallel()
 	src := renderClient([]framework.EntityDeclaration{uploadDecl()})
 	formatted, err := format.Source([]byte(src))
 	if err != nil {
@@ -63,6 +64,7 @@ func TestClientUploadCalls(t *testing.T) {
 }
 
 func TestClientWithoutUploadsHasNoMultipart(t *testing.T) {
+	t.Parallel()
 	decl := uploadDecl()
 	decl.Fields = slices.DeleteFunc(decl.Fields, func(f framework.FieldDeclaration) bool { return f.Type == "image" || f.Type == "file" })
 	out := renderClient([]framework.EntityDeclaration{decl})
@@ -77,6 +79,7 @@ func TestClientWithoutUploadsHasNoMultipart(t *testing.T) {
 // and runs uploadGuardSource against it: every refusal fires before a
 // request leaves, and a good write sends each part under its column.
 func TestClientUploadGuards(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("compiles the generated client")
 	}
@@ -134,6 +137,7 @@ func png(n int64) *FilePart {
 }
 
 func TestGuards(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	parts := map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

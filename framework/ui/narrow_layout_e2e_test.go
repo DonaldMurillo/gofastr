@@ -23,6 +23,7 @@ import (
 )
 
 func TestE2E_ComponentsFitAPhone(t *testing.T) {
+	t.Parallel()
 	long := "/tenants/acme/projects/web/environments/production/deployments/42/artifacts/7"
 	// The harness page carries no component styles of its own: without
 	// them every check below passes on unstyled boxes.

@@ -203,6 +203,7 @@ func raRead(t *testing.T, ctx context.Context) raState {
 // toast, gofastr:formresult reports ok:false (a leave guard puts the dirt
 // back), and the reader is told; the form stays on the page with its input.
 func TestRedirectedRPCFormKeepsInput(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<form id="f" data-cui-rpc="/api/save" data-cui-rpc-reset data-cui-rpc-success-toast="Saved">`+
 		`<input id="note" name="note"><button id="go" type="submit">Save</button></form>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/save": raSeeOther("/login")})
@@ -245,6 +246,7 @@ document.getElementById('go').click();`),
 // page's HTML; the reader is handed to the redirect target through the
 // client navigator (no document load: __marker survives).
 func TestRedirectedRPCButtonHandsOffToNavigator(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<button id="b" type="button" data-cui-rpc="/api/act" data-cui-rpc-signal="out" data-cui-rpc-success-toast="Done">Act</button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/act": raSeeOther("/login")})
 	ctx := raOpen(t, s)
@@ -275,6 +277,7 @@ func TestRedirectedRPCButtonHandsOffToNavigator(t *testing.T) {
 // whose endpoint redirects rolls back, never commits, and hands the reader
 // to the redirect target.
 func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<button id="t" type="button"><span id="idle">Follow</span><span id="done" hidden>Following</span></button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/toggle": raSeeOther("/login")})
 	ctx := raOpen(t, s)
@@ -307,6 +310,7 @@ func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
 // A data-cui-poll region whose source redirects keeps its content: the
 // redirect target's body is never swapped in.
 func TestRedirectedPollSwapsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/fresh":     raSeeOther("/elsewhere"),
@@ -338,6 +342,7 @@ const raCountExpr = `String(window.__gofastr._signals && window.__gofastr._signa
 // A widget's mount hydration whose state endpoint redirects sets no
 // signal from the redirect target's JSON.
 func TestRedirectedWidgetStateSetsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", raWidgetMarkup)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/__gofastr/widgets": raJSON(raWidgetCatalog(0)),
@@ -359,6 +364,7 @@ func TestRedirectedWidgetStateSetsNothing(t *testing.T) {
 // A widget poll (Builder.Poll) whose state endpoint starts redirecting
 // keeps the last real state: the redirect target's JSON never overwrites.
 func TestRedirectedWidgetPollSetsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", raWidgetMarkup)
 	var mu sync.Mutex
 	first := true
@@ -393,6 +399,7 @@ func TestRedirectedWidgetPollSetsNothing(t *testing.T) {
 // redirect target's markup; the open fails the way a failed chrome fetch
 // does (the panel_failed toast).
 func TestRedirectedWidgetChromeMountsNothing(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", "", `<button id="open" type="button" data-cui-open="panel">Open</button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/__gofastr/widgets": raJSON(`[{"hidden":true,"cfg":{"name":"panel","position":"center","stylePath":"/w/panel.css","chromePath":"/w/chrome"}}]`),
@@ -444,6 +451,7 @@ func raDiscoveryRoutes(catalogPath string) map[string]http.HandlerFunc {
 // Widget discovery (widgets-boot) at boot and on gofastr:navigate: a
 // redirected catalog mounts none of the widgets the redirect target lists.
 func TestRedirectedWidgetDiscoveryMountsNothing(t *testing.T) {
+	t.Parallel()
 	s := newRASite(t, raFullJS(t), raDoc("Home", "", ""), raDiscoveryRoutes("/__gofastr/widgets"))
 	ctx := raOpen(t, s)
 	s.waitHits(t, "/w/catalog", 1)
@@ -465,6 +473,7 @@ func TestRedirectedWidgetDiscoveryMountsNothing(t *testing.T) {
 // The static composition's discovery (widgets-boot-static) reads the
 // dumped catalog; a redirected one mounts nothing either.
 func TestRedirectedStaticWidgetDiscoveryMountsNothing(t *testing.T) {
+	t.Parallel()
 	js, err := StaticJS()
 	if err != nil {
 		t.Fatal(err)
@@ -481,6 +490,7 @@ func TestRedirectedStaticWidgetDiscoveryMountsNothing(t *testing.T) {
 
 // Kernel fetchPage: a redirected partial is not injected and not returned.
 func TestRedirectedFetchPageInjectsNothing(t *testing.T) {
+	t.Parallel()
 	s := newRASite(t, raFullJS(t), raDoc("Home", "", `<div id="slot">original</div>`), map[string]http.HandlerFunc{
 		"/frag": raSeeOther("/login"),
 	})
@@ -500,6 +510,7 @@ func TestRedirectedFetchPageInjectsNothing(t *testing.T) {
 // Kernel server actions: a redirected /__gofastr/action answer is a
 // failed action (null), never the redirect target's JSON.
 func TestRedirectedServerActionIsNull(t *testing.T) {
+	t.Parallel()
 	s := newRASite(t, raFullJS(t), raDoc("Home", "", ""), map[string]http.HandlerFunc{
 		"/__gofastr/action": raSeeOther("/w/action2"),
 		"/w/action2":        raJSON(`{"ok":true,"data":"STOLEN"}`),
@@ -518,6 +529,7 @@ func TestRedirectedServerActionIsNull(t *testing.T) {
 // and is not cached: the redirect target here (/c, answering the same
 // part header) renders a valid fill for the same address.
 func TestRedirectedPartAppliesNothing(t *testing.T) {
+	t.Parallel()
 	s := newPartsSite(t, 10000)
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/c", http.StatusSeeOther)
@@ -559,6 +571,7 @@ func TestRedirectedPartAppliesNothing(t *testing.T) {
 // bootstrap of a fresh stream id) ignores a redirected answer: the
 // target's JSON never becomes the stream id.
 func TestRedirectedSessionRemintIgnored(t *testing.T) {
+	t.Parallel()
 	mux := map[string]http.HandlerFunc{
 		"/__gofastr/sse": func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "unknown session", http.StatusUnauthorized)
@@ -590,6 +603,7 @@ func TestRedirectedSessionRemintIgnored(t *testing.T) {
 // The desktop bridge's call rejects a redirected answer instead of
 // resolving with the redirect target's result.
 func TestRedirectedDesktopCallRejects(t *testing.T) {
+	t.Parallel()
 	page := raDoc("Home", `<script>window.__gofastr_desktop = {};</script>`, "")
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{
 		"/__gofastr/desktop/call/clip/read": raSeeOther("/w/desk2"),
@@ -610,6 +624,7 @@ func TestRedirectedDesktopCallRejects(t *testing.T) {
 // The embed frame's handshake: a redirected exchange grants nothing and a
 // redirected content request injects nothing; both fail the panel.
 func TestRedirectedEmbedHandshakeFails(t *testing.T) {
+	t.Parallel()
 	embedJS, err := EmbedJS()
 	if err != nil {
 		t.Fatal(err)

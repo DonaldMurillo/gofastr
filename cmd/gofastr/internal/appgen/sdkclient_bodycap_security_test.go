@@ -27,6 +27,7 @@ import (
 // TestEmittedClientBoundsEveryBodyDecode renders the client and asserts
 // no line touches resp.Body without a size bound.
 func TestEmittedClientBoundsEveryBodyDecode(t *testing.T) {
+	t.Parallel()
 	out := renderClient(bodyCapFixtureDecls())
 	for i, line := range strings.Split(out, "\n") {
 		if !strings.Contains(line, "resp.Body") {
@@ -53,6 +54,7 @@ func TestEmittedClientBoundsEveryBodyDecode(t *testing.T) {
 // default does not follow redirects (the bearer token rides every
 // request when Token is set).
 func TestEmittedClientDefaultRefusesRedirect(t *testing.T) {
+	t.Parallel()
 	out := renderClient(bodyCapFixtureDecls())
 	if !strings.Contains(out, "http.ErrUseLastResponse") {
 		t.Error("emitted NewClient default follows redirects; requests carry Authorization: Bearer <Token> and a 3xx would re-send the token to whatever origin the response names")

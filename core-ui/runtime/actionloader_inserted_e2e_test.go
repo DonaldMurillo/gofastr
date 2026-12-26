@@ -19,6 +19,7 @@ import (
 // for again the next time the component appears, and an id that names a
 // prototype member (constructor) is never treated as a manifest entry.
 func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 // ordinary navigation, and that navigation must fetch the 404 page,
 // never replay the record page the screen cache still holds.
 func TestInterceptMissingRecordSkipsCache(t *testing.T) {
+	t.Parallel()
 	s, ctx := cachedRecordRig(t)
 	s.gone.Store(true)
 	stackStep(t, ctx, 0)
@@ -25,6 +26,7 @@ func TestInterceptMissingRecordSkipsCache(t *testing.T) {
 // cache keys never do, so the drop must strip it to reach the cached
 // page.
 func TestInterceptGoneRefetchWithHash(t *testing.T) {
+	t.Parallel()
 	s, ctx := cachedRecordRig(t)
 	stackStep(t, ctx, 0)
 	if !interceptWait(ctx, `!!document.getElementById('rec-a')`) {

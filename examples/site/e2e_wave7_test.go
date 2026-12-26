@@ -23,6 +23,7 @@ import (
 // ─── Select ─────────────────────────────────────────────────────────
 
 func TestE2E_Select_BasicRenders(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
@@ -45,6 +46,7 @@ func TestE2E_Select_BasicRenders(t *testing.T) {
 }
 
 func TestE2E_Select_HasOptions(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var optCount int
@@ -62,6 +64,7 @@ func TestE2E_Select_HasOptions(t *testing.T) {
 }
 
 func TestE2E_Select_CustomArrow(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var maskImage string
@@ -84,6 +87,7 @@ func TestE2E_Select_CustomArrow(t *testing.T) {
 // ─── AspectRatio ────────────────────────────────────────────────────
 
 func TestE2E_AspectRatio_RendersBoxes(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
@@ -101,6 +105,7 @@ func TestE2E_AspectRatio_RendersBoxes(t *testing.T) {
 }
 
 func TestE2E_AspectRatio_CSSAppliesAspectRatio(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var ar string
@@ -123,6 +128,7 @@ func TestE2E_AspectRatio_CSSAppliesAspectRatio(t *testing.T) {
 // ─── SkipLink ───────────────────────────────────────────────────────
 
 func TestE2E_SkipLink_Renders(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var href, text string
@@ -144,6 +150,7 @@ func TestE2E_SkipLink_Renders(t *testing.T) {
 }
 
 func TestE2E_SkipLink_HiddenByDefault(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var offScreen bool
@@ -168,6 +175,7 @@ func TestE2E_SkipLink_HiddenByDefault(t *testing.T) {
 // ─── ThemeToggle ────────────────────────────────────────────────────
 
 func TestE2E_ThemeToggle_Renders(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var iconPresent bool
@@ -185,6 +193,7 @@ func TestE2E_ThemeToggle_Renders(t *testing.T) {
 }
 
 func TestE2E_ThemeToggle_ClickCyclesScheme(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var schemeBefore, schemeAfter string
@@ -210,6 +219,7 @@ func TestE2E_ThemeToggle_ClickCyclesScheme(t *testing.T) {
 // ─── Sticky ─────────────────────────────────────────────────────────
 
 func TestE2E_Sticky_Renders(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
@@ -227,6 +237,7 @@ func TestE2E_Sticky_Renders(t *testing.T) {
 }
 
 func TestE2E_Sticky_TopHasStickyCSS(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var pos string
@@ -249,6 +260,7 @@ func TestE2E_Sticky_TopHasStickyCSS(t *testing.T) {
 // ─── BackToTop ──────────────────────────────────────────────────────
 
 func TestE2E_BackToTop_Renders(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var exists bool
@@ -277,6 +289,7 @@ func TestE2E_BackToTop_Renders(t *testing.T) {
 }
 
 func TestE2E_BackToTop_HiddenByDefault(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var visible bool
@@ -294,6 +307,7 @@ func TestE2E_BackToTop_HiddenByDefault(t *testing.T) {
 }
 
 func TestE2E_BackToTop_RuntimeModuleLoads(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var loaded bool
@@ -312,6 +326,7 @@ func TestE2E_BackToTop_RuntimeModuleLoads(t *testing.T) {
 }
 
 func TestE2E_BackToTop_ScrollShowsButton(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var visible bool
@@ -334,6 +349,7 @@ func TestE2E_BackToTop_ScrollShowsButton(t *testing.T) {
 }
 
 func TestE2E_BackToTop_ClickScrollsToTop(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var scrollY int64

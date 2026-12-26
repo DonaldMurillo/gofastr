@@ -8,6 +8,7 @@ import (
 )
 
 func TestSDKHashMatchesVersionedRuntime(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:  "posts",
 		Table: "posts",

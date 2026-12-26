@@ -21,7 +21,7 @@ func TestDictateAssetsArchiveMatchesDisk(t *testing.T) {
 			t.Fatalf("read %s: %v", tc.file, err)
 		}
 		if tc.got != string(want) {
-			t.Errorf("%s differs from dictate_assets.tar.gz (got %d B, want %d B)", tc.file, len(tc.got), len(want))
+			t.Errorf("%s differs from dictate_assets.tar.gz (got %d B, want %d B); run `go generate ./framework/ui`", tc.file, len(tc.got), len(want))
 		}
 	}
 }

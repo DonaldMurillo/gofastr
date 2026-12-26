@@ -9,6 +9,7 @@ import (
 )
 
 func TestSegmentLabelsChooseOwnValue(t *testing.T) {
+	t.Parallel()
 	body := `<form>` + string(ui.SegmentedControl(ui.SegmentedControlConfig{
 		Name: "language", Label: "Language", Options: []ui.SegmentedOption{{Label: "C++", Value: "C++"}, {Label: "C#", Value: "C#"}},
 	})) + `</form>`

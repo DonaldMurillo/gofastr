@@ -60,6 +60,7 @@ func urgent(t *testing.T, c context.Context, f *fakeLive, id string) {
 }
 
 func TestLiveSwapReadsAgainWhatABumpPassed(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, nestPage)
 	c := open(t, f)
 	until(t, c, `!!window.__gofastr.loadedModules['live-value']`)
@@ -86,6 +87,7 @@ func TestLiveSwapReadsAgainWhatABumpPassed(t *testing.T) {
 }
 
 func TestLiveSwapHeldByAnEditReadsAgainWhatABumpPassed(t *testing.T) {
+	t.Parallel()
 	t.Run("few bumps", func(t *testing.T) { heldSwap(t, 0) })
 	// More tags than the page remembers push the record's own out.
 	t.Run("past the bound", func(t *testing.T) { heldSwap(t, 5000) })
@@ -122,6 +124,7 @@ func heldSwap(t *testing.T, others int) {
 }
 
 func TestLiveSwapDoesNotBringBackWhatAClearEmptied(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, nestPage)
 	c := open(t, f)
 	settled(t, f)

@@ -82,6 +82,7 @@ func stringsNavPartial(lang, strs, id, next string) string {
 }
 
 func TestNavSwapsRuntimeStrings(t *testing.T) {
+	t.Parallel()
 	srv := stringsNavServer(t)
 	for _, base := range []string{"/s", "/k", "/e", "/f"} {
 		stringsNavFlips(t, srv, base)

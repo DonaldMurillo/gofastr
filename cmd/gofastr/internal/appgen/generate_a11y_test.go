@@ -15,6 +15,7 @@ import (
 )
 
 func TestAriaParseEntryShapes(t *testing.T) {
+	t.Parallel()
 	src := `
 - heading "Create account" [level=1]
 - link "Docs: API":
@@ -59,6 +60,7 @@ func TestAriaParseEntryShapes(t *testing.T) {
 }
 
 func TestAriaParseStripsControlBytes(t *testing.T) {
+	t.Parallel()
 	nodes, err := parseAriaSnapshot("- button \"Pay\\u202enow\\u001b[2J\"")
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +71,7 @@ func TestAriaParseStripsControlBytes(t *testing.T) {
 }
 
 func TestAriaParseRejectsBadInput(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"not a list":     "heading \"x\"",
 		"child of value": "- paragraph: hi\n  - text: nested",
@@ -92,6 +95,7 @@ func TestAriaParseRejectsBadInput(t *testing.T) {
 }
 
 func TestA11yMapsSignupToForm(t *testing.T) {
+	t.Parallel()
 	nodes, err := parseAriaSnapshot(`
 - banner:
   - link "Acme":
@@ -134,6 +138,7 @@ func TestA11yMapsSignupToForm(t *testing.T) {
 }
 
 func TestA11yMapsTableListNav(t *testing.T) {
+	t.Parallel()
 	nodes, err := parseAriaSnapshot(`
 - navigation "Sections":
   - list:
@@ -296,6 +301,7 @@ func TestA11yFormsNeverNest(t *testing.T) {
 }
 
 func TestA11yFieldsetJoinsImplicitForm(t *testing.T) {
+	t.Parallel()
 	blocks, _ := a11yMap(t, `- textbox "Name"
 - group "Size":
   - text: Size
@@ -339,6 +345,7 @@ func TestA11yDuplicateRadioValues(t *testing.T) {
 }
 
 func TestA11yAlertKeepsBody(t *testing.T) {
+	t.Parallel()
 	blocks, _ := a11yMap(t, `- alert "Note": Trial ends in 14 days.
 - alert: Saved.
 `)
@@ -430,6 +437,7 @@ func TestA11yOptionsWithOneLabelGetDistinctValues(t *testing.T) {
 }
 
 func TestA11yLossyMappingsWarn(t *testing.T) {
+	t.Parallel()
 	_, warnings := a11yMap(t, `- navigation "Pager":
   - button "Previous page"
   - text: Page 2 of 9
@@ -453,6 +461,7 @@ func TestA11yLossyMappingsWarn(t *testing.T) {
 }
 
 func TestA11yHeadingLevels(t *testing.T) {
+	t.Parallel()
 	blocks, warnings := a11yMap(t, `- region "Intro":
   - heading "Welcome" [level=1]
   - paragraph: Hi.
@@ -475,6 +484,7 @@ func TestA11yHeadingLevels(t *testing.T) {
 }
 
 func TestA11yNestedListStacks(t *testing.T) {
+	t.Parallel()
 	blocks, _ := a11yMap(t, `- list:
   - listitem:
     - text: Fruit
@@ -488,6 +498,7 @@ func TestA11yNestedListStacks(t *testing.T) {
 }
 
 func TestAriaErrorsQuoteInput(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"- button \"\x1b]0;pwned\x07 \u202e x",
 		"- button \"a\\q\"",
@@ -505,6 +516,7 @@ func TestAriaErrorsQuoteInput(t *testing.T) {
 }
 
 func TestAriaParseBOMAndBareCR(t *testing.T) {
+	t.Parallel()
 	nodes, err := parseAriaSnapshot("\uFEFF- heading \"A\" [level=1]\r- paragraph: b\r")
 	if err != nil || len(nodes) != 2 {
 		t.Fatalf("nodes = %+v, err = %v", nodes, err)
@@ -512,6 +524,7 @@ func TestAriaParseBOMAndBareCR(t *testing.T) {
 }
 
 func TestAriaParseNodeCap(t *testing.T) {
+	t.Parallel()
 	src := strings.Repeat("- text: x\n", ariaSnapshotMaxNodes+1)
 	if _, err := parseAriaSnapshot(src); err == nil || !strings.Contains(err.Error(), "entries") {
 		t.Errorf("err = %v, want the node cap", err)
@@ -519,6 +532,7 @@ func TestAriaParseNodeCap(t *testing.T) {
 }
 
 func TestA11ySnapshotSizeCap(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "big.yml")
 	big := strings.Repeat("- text: x\n", a11ySnapshotMaxBytes/10+1)
 	if err := os.WriteFile(path, []byte(big), 0o600); err != nil {
@@ -547,12 +561,14 @@ func TestA11yJSONModeKeepsWarningsOffStdout(t *testing.T) {
 }
 
 func TestA11ySnapshotLimitsAreTheStatedNumbers(t *testing.T) {
+	t.Parallel()
 	if a11ySnapshotMaxBytes != 4<<20 || ariaSnapshotMaxDepth != 128 || ariaSnapshotMaxNodes != 50000 {
 		t.Errorf("limits are %d bytes, depth %d, %d entries; the rule states 4 MiB, 128 and 50,000", a11ySnapshotMaxBytes, ariaSnapshotMaxDepth, ariaSnapshotMaxNodes)
 	}
 }
 
 func TestAriaErrorQuoteIsCutToSixtyRunes(t *testing.T) {
+	t.Parallel()
 	_, err := parseAriaSnapshot("- heading /" + strings.Repeat("é", 100))
 	if err == nil {
 		t.Fatal("parsed an unterminated regex name")

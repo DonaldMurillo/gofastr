@@ -31,7 +31,7 @@ func TestUIStylesArchiveMatchesDisk(t *testing.T) {
 	}
 	slices.Sort(archivePaths)
 	if !slices.Equal(diskPaths, archivePaths) {
-		t.Fatalf("styles.tar.gz entries mismatch disk styles/*.css:\ndisk:    %d\narchive: %d", len(diskPaths), len(archivePaths))
+		t.Fatalf("styles.tar.gz entries mismatch disk styles/*.css (run `go generate ./framework/ui`):\ndisk:    %d\narchive: %d", len(diskPaths), len(archivePaths))
 	}
 
 	for _, rel := range diskPaths {
@@ -44,7 +44,7 @@ func TestUIStylesArchiveMatchesDisk(t *testing.T) {
 			t.Fatalf("styles.tar.gz missing %s: %v", rel, err)
 		}
 		if !bytes.Equal(got, want) {
-			t.Fatalf("styles.tar.gz entry %s differs from disk; regenerate styles.tar.gz", rel)
+			t.Fatalf("styles.tar.gz entry %s differs from disk; run `go generate ./framework/ui`", rel)
 		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 // value, so it follows the first. A PUT form replaces, so each submit
 // still reaches the server.
 func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
+	t.Parallel()
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		name, attrs string

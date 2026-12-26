@@ -26,6 +26,7 @@ func currentSlide(id string) string {
 // text, and a Shift chord selects — none of them moves the carousel.
 // The track itself still steps.
 func TestE2E_CarouselArrowsInAFieldInsideASlide(t *testing.T) {
+	t.Parallel()
 	c := Carousel(CarouselProps{Label: "Promos", ID: "pc", Slides: []CarouselSlide{
 		{Content: render.HTML(`<input id="ci" type="text" value="abc">`)},
 		{Content: render.Text("two")}, {Content: render.Text("three")},
@@ -71,6 +72,7 @@ func TestE2E_CarouselArrowsInAFieldInsideASlide(t *testing.T) {
 // A rotating carousel in layout chrome survives a client navigation (it
 // is not in the swapped region): it keeps rotating afterwards.
 func TestE2E_CarouselInKeptChromeKeepsRotating(t *testing.T) {
+	t.Parallel()
 	c := string(Carousel(CarouselProps{Label: "News", ID: "rc", AutoRotateMS: 250, Loop: true, Slides: []CarouselSlide{
 		{Content: render.Text("a")}, {Content: render.Text("b")}, {Content: render.Text("c")},
 	}}, nil))

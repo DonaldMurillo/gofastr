@@ -138,6 +138,7 @@ func slideTab(t *testing.T, before ...chromedp.Action[chromedp.Void]) context.Co
 const leftJS = `parseFloat(document.querySelector('[data-fui-canvas-box]').style.left)`
 
 func TestTransitionMovesMarksAndLinks(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	var lefts []float64
 	chromedptest.MustDo(t, tab, swapSlide(slide(180, "", canvas.Rect{})),
@@ -166,6 +167,7 @@ func TestTransitionMovesMarksAndLinks(t *testing.T) {
 }
 
 func TestTransitionStartsFromWhatIsShown(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	var lefts []float64
 	chromedptest.MustDo(t, tab, swapSlide(slide(180, "", canvas.Rect{})), poll(leftJS+` > 30`),
@@ -177,6 +179,7 @@ func TestTransitionStartsFromWhatIsShown(t *testing.T) {
 }
 
 func TestTransitionStartsFromADrawingWithNone(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	var left float64
 	chromedptest.MustDo(t, tab, swapSlide(slide(180, "at once", canvas.Rect{})),
@@ -189,6 +192,7 @@ func TestTransitionStartsFromADrawingWithNone(t *testing.T) {
 // The page lets go of a drawing that left it, so one with a new ID for each
 // update does not fill the memory.
 func TestADrawingThatLeftIsFreed(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(`window.left = new WeakRef(document.querySelector('#slide canvas'))`),
 		swapSlide(canvas.Render(canvas.Config{Width: 20, Height: 20, Label: "Another", ID: "another", Draw: func(*canvas.Context) {}})),
@@ -200,6 +204,7 @@ func TestADrawingThatLeftIsFreed(t *testing.T) {
 
 // The points, the gap and the placed box of one drawing, by their pixels.
 func TestColumnsReplay(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	var got string
 	chromedptest.MustDo(t, tab, swapSlide(canvas.Render(canvas.Config{
@@ -246,6 +251,7 @@ func TestColumnsReplay(t *testing.T) {
 }
 
 func TestTransitionJumps(t *testing.T) {
+	t.Parallel()
 	reduce := chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}})
 	for name, tc := range map[string]struct {
 		before []chromedp.Action[chromedp.Void]
@@ -285,6 +291,7 @@ func origin(t *testing.T, tab context.Context) (x, y float64) {
 const rowsJS = `document.querySelector('#rows').innerText.trim()`
 
 func TestDragSelectsAcrossAnUpdate(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	chromedptest.MustDo(t, tab,
@@ -305,6 +312,7 @@ func TestDragSelectsAcrossAnUpdate(t *testing.T) {
 // A page's iframe would take the pointer from a drag that crosses it, after an
 // update too.
 func TestDragCrossesAFrame(t *testing.T) {
+	t.Parallel()
 	for name, between := range map[string]chromedp.Action[chromedp.Void]{
 		"with an update": swapSlide(slide(0, "", canvas.Rect{})),
 		"with none":      chromedp.Sleep(0),
@@ -325,6 +333,7 @@ func TestDragCrossesAFrame(t *testing.T) {
 // The click that a drag ends in does nothing to what holds the drawing, and
 // the one of a press does.
 func TestADragIsNotAClick(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab, run(`(() => {
 		const region = document.querySelector('#region'), holder = document.createElement('details');
@@ -346,6 +355,7 @@ func TestADragIsNotAClick(t *testing.T) {
 }
 
 func TestAPressIsNotASelection(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	x, y := origin(t, tab)
 	var hidden bool
@@ -360,6 +370,7 @@ func TestAPressIsNotASelection(t *testing.T) {
 }
 
 func TestKeysSelect(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.canvas-area').focus()`),
@@ -377,6 +388,7 @@ func TestKeysSelect(t *testing.T) {
 }
 
 func TestTheServersAreaIsShown(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	const mark = `(() => { const s = document.querySelector('.canvas-area > span'); return s.hidden ? '' : s.style.left + ' ' + s.style.width; })()`
 	chromedptest.MustDo(t, tab, swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), poll(mark+` === '10% 20%'`))
@@ -389,6 +401,7 @@ func TestTheServersAreaIsShown(t *testing.T) {
 
 // The keys move the server's box on, not the one the reader sent before it.
 func TestKeysMoveTheServersArea(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	chromedptest.MustDo(t, tab,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('.canvas-area').focus()`),
@@ -398,6 +411,7 @@ func TestKeysMoveTheServersArea(t *testing.T) {
 }
 
 func TestLinksAreReachable(t *testing.T) {
+	t.Parallel()
 	tab := slideTab(t)
 	var got struct {
 		Tag, Text string
@@ -421,6 +435,7 @@ func TestLinksAreReachable(t *testing.T) {
 }
 
 func TestLinksWithoutJavaScript(t *testing.T) {
+	t.Parallel()
 	base := startHost(t)
 	tab, cancel := nojstest.NewTab(t, axetest.NewBrowser(t))
 	defer cancel()

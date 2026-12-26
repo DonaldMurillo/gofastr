@@ -23,6 +23,7 @@ import (
 // where each part had been its own flex item, spread across the card;
 // a label-less cell's controls keep their gap.
 func TestDataTableCardsCellsFitContent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

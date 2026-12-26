@@ -19,10 +19,10 @@ func TestRegistryArchiveMatchesDisk(t *testing.T) {
 		}
 		got, err := fs.ReadFile(registryFS, rel)
 		if err != nil {
-			t.Fatalf("archive missing %s: %v", rel, err)
+			t.Fatalf("archive missing %s: %v (run `go generate ./internal/upgrade`)", rel, err)
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("%s differs from registry.tar.gz (got %d B, want %d B)", rel, len(got), len(want))
+			t.Errorf("%s differs from registry.tar.gz (got %d B, want %d B); run `go generate ./internal/upgrade`", rel, len(got), len(want))
 		}
 	}
 	checkFile("registry.yml")
@@ -45,7 +45,7 @@ func TestRegistryArchiveMatchesDisk(t *testing.T) {
 	}
 	for _, e := range arcEntries {
 		if !wantFiles[e.Name()] {
-			t.Errorf("registry.tar.gz has extra entry releases/%s not on disk", e.Name())
+			t.Errorf("registry.tar.gz has extra entry releases/%s not on disk; run `go generate ./internal/upgrade`", e.Name())
 		}
 	}
 }

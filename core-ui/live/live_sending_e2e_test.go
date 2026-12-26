@@ -6,6 +6,7 @@ import "testing"
 // the save itself changed, such as the time it just took, would
 // otherwise read as an edit, and the page would not go on to the answer.
 func TestLiveRegionInAFormWaitsForItsAnswer(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return `<form id="book" method="post" action="/save" data-cui-spa>` + f.region("list", "list") + `<button id="go">Go</button></form>`
 	})

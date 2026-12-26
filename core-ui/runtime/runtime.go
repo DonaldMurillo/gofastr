@@ -15,6 +15,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/mediatype"
 )
 
+//go:generate go run ../../internal/gzembed/cmd/packembed -out assets.tar.gz colorscheme.js embed-loader.js frag/*.js src/*.js
+
 //go:embed assets.tar.gz
 var runtimeAssetsTarGZ []byte
 

@@ -47,6 +47,12 @@ invariants:
     rule: Each notification response runs its completion handler exactly once, also when it is a dismissal, when no shell runs or when the host callback panics, reports only the default action as a click, reads the path from the notification's own userInfo, and may arrive on any thread, so it only queues; the delegate is set before the run loop starts, or macOS drops the click that launched the app.
     enforced_by:
       - test: battery/desktop/macos.TestNotificationResponseReportsOneClick
+  - id: notification-permission-waits-for-the-person
+    rule: A notification waits up to modalTimeout, not a machine's ten seconds, for the person to answer the system's permission question, later ones wait their turn behind it, and either wait ends at once when the caller's context does.
+    enforced_by:
+      - test: battery/desktop/macos.TestNotificationPermissionWaitsForThePerson
+      - test: battery/desktop/macos.TestNotificationPermissionWaitEnds
+      - test: battery/desktop/macos.TestNotificationsWaitTheirTurnUntilCancelled
   - id: dock-click-shows-an-absent-main-window
     rule: A Dock click shows a hidden main window and restores a minimised one, changes nothing while the main window or any other window but a panel is visible, and is left to AppKit for a HideDock app.
     enforced_by:

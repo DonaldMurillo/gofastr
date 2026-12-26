@@ -24,6 +24,7 @@ func counterDecl() framework.EntityDeclaration {
 // The server answers a declared integer id as a JSON number: a client
 // typing it string fails every decode after the row is saved.
 func TestClientTypesIntID(t *testing.T) {
+	t.Parallel()
 	src, err := format.Source([]byte(renderClient([]framework.EntityDeclaration{counterDecl()})))
 	if err != nil {
 		t.Fatal(err)

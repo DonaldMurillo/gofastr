@@ -50,6 +50,7 @@ func mustContain(t *testing.T, h render.HTML, sub string) {
 // That contract flipped: scheme validation lives in framework/ui/safety.go
 // so component-level callers can't accidentally ship an XSS vector.
 func TestLink_DropsDangerousHrefs(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"javascript:alert(document.cookie)",
 		"JAVASCRIPT:alert(1)",
@@ -72,6 +73,7 @@ func TestLink_DropsDangerousHrefs(t *testing.T) {
 // TestLink_AllowsSafeHrefs sanity-checks that http(s), relative, and
 // fragment hrefs round-trip unchanged.
 func TestLink_AllowsSafeHrefs(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"https://example.com", "/about", "#section", "mailto:user@example.com", "tel:+15551234"} {
 		t.Run(payload, func(t *testing.T) {
 			h := ui.Link(ui.LinkConfig{Href: payload, Text: "Click"})
@@ -88,6 +90,7 @@ func TestLink_AllowsSafeHrefs(t *testing.T) {
 // framework documented "ExtraAttrs is an escape hatch: callers must
 // not pass event handlers"; the contract is now enforced.
 func TestLink_StripsEventHandlerExtraAttrs(t *testing.T) {
+	t.Parallel()
 	for _, attr := range []string{"onclick", "onmouseover", "onfocus", "onkeydown"} {
 		t.Run(attr, func(t *testing.T) {
 			h := ui.Link(ui.LinkConfig{
@@ -187,6 +190,7 @@ func TestLink_EmptyTextPanics(t *testing.T) {
 // the URL before resolving the scheme, so "java\tscript:" executes as
 // javascript:. The deny-list must normalize the same way and panic.
 func TestLinkButtonRejectsControlByteScheme(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"javascript:alert(1)", // leading-safe baseline
 		"java\tscript:alert(1)",
@@ -206,6 +210,7 @@ func TestLinkButtonRejectsControlByteScheme(t *testing.T) {
 // ui.Menu items: an interior-control-byte javascript: href is reduced
 // to "#" rather than rendered verbatim.
 func TestMenuNeutralisesControlByteScheme(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"java\tscript:alert(1)",
 		"java\nscript:alert(1)",
@@ -232,6 +237,7 @@ func TestMenuNeutralisesControlByteScheme(t *testing.T) {
 // developer's mistake, the same refusal Alert.DismissHref and
 // Form.Action meet — and never reaches the rendered <a>.
 func TestCardHrefRefusesUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"javascript:alert(document.cookie)",
 		"data:text/html,<script>alert(1)</script>",
@@ -261,6 +267,7 @@ func TestCardHrefRefusesUnsafeSchemes(t *testing.T) {
 // TestTagHrefDropsUnsafeSchemes pins the same property on the linked
 // Tag/chip variant.
 func TestTagHrefDropsUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"javascript:alert(document.cookie)",
 		"data:text/html,<script>alert(1)</script>",
@@ -288,6 +295,7 @@ func TestTagHrefDropsUnsafeSchemes(t *testing.T) {
 // configured href the anchor policy rejects (see
 // TestProgressStepsHrefIsRefusedNotDegraded).
 func TestNavHrefSinksDropUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	h := ui.SidebarBody(ui.SidebarConfig{
 		Items: []ui.SidebarItem{{Label: "Home", Href: "javascript:alert(1)"}},
 	})
@@ -302,6 +310,7 @@ func TestNavHrefSinksDropUnsafeSchemes(t *testing.T) {
 // A breadcrumb Href the anchor policy refuses degrades the step to
 // plain text: no anchor at all, and not a second current page.
 func TestCrumbUnsafeHrefIsPlainText(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Breadcrumbs(ui.BreadcrumbsConfig{},
 		ui.Crumb{Text: "Docs", Href: "javascript:alert(1)"},
 		ui.Crumb{Text: "Here"},
@@ -321,6 +330,7 @@ func TestCrumbUnsafeHrefIsPlainText(t *testing.T) {
 // render naming the prop: the configured href is the developer's
 // mistake, the posture the primitive shares with Card and Form.
 func TestProgressStepsHrefIsRefusedNotDegraded(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -342,6 +352,7 @@ func TestProgressStepsHrefIsRefusedNotDegraded(t *testing.T) {
 // drops protocol-relative URLs (//evil.com), file:, and blob:, which
 // schemes sanitizeHref let through verbatim. Each degrades to href="#".
 func TestHrefSinksDropProtocolRelative(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"//evil.example/x",
 		"file:///etc/passwd",
@@ -858,6 +869,7 @@ func assertFormActionSink(t *testing.T, name string, expectPanic bool, unsafe []
 }
 
 func TestFormActionSinksRejectUnsafeURL(t *testing.T) {
+	t.Parallel()
 	unsafe := []string{
 		"javascript:alert(1)",
 		"vbscript:msgbox(1)",
@@ -921,6 +933,7 @@ func schemeOf(u string) string {
 // live form action, silently reversing the sanitizer. Property × key-case:
 // the sanitized action must be the ONLY attribute that folds to "action".
 func TestFilterToolbarExtraAttrsCannotOverrideAction(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"action", "Action", "ACTION", "AcTiOn"} {
 		t.Run(key, func(t *testing.T) {
 			out := string(ui.FilterToolbar(ui.FilterToolbarConfig{
@@ -947,6 +960,7 @@ func TestFilterToolbarExtraAttrsCannotOverrideAction(t *testing.T) {
 // and folds back onto the protected one in the parser (e.g. "Type" can flip a
 // search box to a hidden/submit input, "Name" can clobber the submitted field).
 func TestSearchInputExtraAttrsCaseInsensitiveProtected(t *testing.T) {
+	t.Parallel()
 	// Every case-variant of each re-asserted key; "PWNED" must never render.
 	cases := []string{
 		"type", "Type", "TYPE", "tYpE",
@@ -976,6 +990,7 @@ func TestSearchInputExtraAttrsCaseInsensitiveProtected(t *testing.T) {
 // must go through the html.Link scheme allow-list and be dropped, not
 // rendered, when dangerous.
 func TestRailAnchorsStayFragmentReferences(t *testing.T) {
+	t.Parallel()
 	anchors := []string{"javascript:alert(1)", "https://evil.example/x", "//evil.example/x"}
 
 	for _, a := range anchors {
@@ -1024,6 +1039,7 @@ func TestRailAnchorsStayFragmentReferences(t *testing.T) {
 // successRedirect/isSafeRelativePath (same-origin relative path or
 // fallback), so this test only owns the markup-safety surface.
 func TestSignOutNextFieldEscapesBreakout(t *testing.T) {
+	t.Parallel()
 	payload := `"><script>alert(1)</script>`
 	h := string(ui.SignOut(ui.SignOutConfig{Next: payload}))
 	if strings.Contains(h, payload) || strings.Contains(h, "<script>") {

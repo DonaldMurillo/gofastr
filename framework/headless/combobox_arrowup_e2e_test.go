@@ -9,6 +9,7 @@ import (
 )
 
 func TestComboboxUpStartsAtLast(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{1, 2, 4} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			options := make([]ComboboxOption, count)

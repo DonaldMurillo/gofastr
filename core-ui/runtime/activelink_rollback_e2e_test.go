@@ -89,6 +89,7 @@ window.__gofastr_transport = (input, init) => {
 // order), and core marked neither the page shown nor the busy root
 // before requesting it, so activelink swept the pushed /settings.
 func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		envelope, eager bool

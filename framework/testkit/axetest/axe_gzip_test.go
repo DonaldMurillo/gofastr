@@ -14,6 +14,6 @@ func TestAxeMinJSGzipParity(t *testing.T) {
 	}
 	got := axeMinJS()
 	if got != string(want) {
-		t.Fatalf("testdata/axe.min.js.gz differs from testdata/axe.min.js (got %d B, want %d B)", len(got), len(want))
+		t.Fatalf("testdata/axe.min.js.gz differs from testdata/axe.min.js (got %d B, want %d B); run `go generate ./framework/testkit/axetest`", len(got), len(want))
 	}
 }

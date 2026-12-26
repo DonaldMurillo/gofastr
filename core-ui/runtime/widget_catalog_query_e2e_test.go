@@ -18,6 +18,7 @@ import (
 // and the catalog's ?page= used to send it whole, so the server matched
 // "/b?x=1" against the widget's routes and left it out.
 func TestNavCatalogDropsTheQuery(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

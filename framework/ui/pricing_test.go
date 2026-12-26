@@ -6,6 +6,7 @@ import (
 )
 
 func TestPricingCardRendersPlan(t *testing.T) {
+	t.Parallel()
 	h := string(PricingCard(PricingCardConfig{
 		Name:     "Pro",
 		Price:    "$99",
@@ -26,6 +27,7 @@ func TestPricingCardRendersPlan(t *testing.T) {
 }
 
 func TestPricingCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PricingCard(PricingCardConfig{
 		Name: "Pro", Price: "$99",
 		ExtraAttrs: map[string]string{"data-test": "hook"},

@@ -17,6 +17,7 @@ import (
 // TestRenderPerEntityFileLayout asserts the per-piece property: each entity
 // lands in its own file, the file self-registers, and the seam stays clean.
 func TestRenderPerEntityFileLayout(t *testing.T) {
+	t.Parallel()
 	files, err := RenderGeneratedProject([]framework.EntityDeclaration{
 		{Name: "alpha", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
 		{Name: "beta", Fields: []framework.FieldDeclaration{{Name: "qty", Type: "int"}}},
@@ -65,6 +66,7 @@ func TestRenderPerEntityFileLayout(t *testing.T) {
 // property: register.go is byte-identical whether the project declares one
 // entity or many. Adding an entity is a new file, never an edit to the seam.
 func TestRenderRegisterSeamIdenticalForAnyEntityCount(t *testing.T) {
+	t.Parallel()
 	one, err := RenderGeneratedProject([]framework.EntityDeclaration{
 		{Name: "solo", Fields: []framework.FieldDeclaration{{Name: "n", Type: "string"}}},
 	})
@@ -184,6 +186,7 @@ func TestRenderEventHelpersSeamIdenticalForAnyEntityCount(t *testing.T) {
 // collides with a fixed package file (register/events/shared/doc) is
 // prefixed so it never shadows the seams or shared helpers.
 func TestRenderEntityFileNameCollisionGuard(t *testing.T) {
+	t.Parallel()
 	for _, n := range []string{"register", "events", "shared", "doc"} {
 		if got := entityFileName(n); got != "entity_"+n+".go" {
 			t.Errorf("entityFileName(%q) = %q, want entity_%s.go", n, got, n)
@@ -219,6 +222,7 @@ func TestRenderEntityFileNameCollisionGuard(t *testing.T) {
 // multi-entity project (with a relation + soft-delete + owner scope) to confirm
 // the per-entity files compile and their init() self-registrations are valid.
 func TestRenderPerEntityFilesCompile(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {
@@ -270,6 +274,7 @@ func TestRenderPerEntityFilesCompile(t *testing.T) {
 // set in authored order, even when file-name (lexical) order differs from
 // declaration order.
 func TestPackRoundTripPerEntityFiles(t *testing.T) {
+	t.Parallel()
 	crud := true
 	decls := []framework.EntityDeclaration{
 		{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "zebra", Table: "zebra", Exposure: &framework.ExposureDeclaration{CRUD: &crud}, Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},

@@ -87,6 +87,7 @@ const hideRealImage = `(() => {
 // present in the markup, which stayed green for as long as the feature was
 // entirely inert.
 func TestE2EPlaceholderPaints(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 

@@ -17,6 +17,7 @@ import (
 )
 
 func TestE2E_SelectionCountUsesPageDigits(t *testing.T) {
+	t.Parallel()
 	sel := Selection(SelectionProps{Floating: true, Form: "bulk",
 		Bar:  render.HTML(`<form id="bulk"></form>`),
 		Body: render.HTML(`<input type="checkbox" id="r1" name="ids" value="1" form="bulk">`)}, nil)
@@ -37,6 +38,7 @@ func TestE2E_SelectionCountUsesPageDigits(t *testing.T) {
 
 // The server's first "0" is the reader's zero too.
 func TestSelectionInitialCountUsesTheReadersDigits(t *testing.T) {
+	t.Parallel()
 	ctx := i18n.WithContext(context.Background(), i18n.Locale{Tag: "ar-EG"})
 	w := (*Strings)(nil).ForRequest(ctx)
 	html := string(Selection(SelectionProps{Floating: true, Strings: w,

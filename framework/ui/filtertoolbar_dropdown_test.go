@@ -28,6 +28,7 @@ func dropdownToolbar(extra ...func(*FilterToolbarConfig)) string {
 // tools; the facets, the extra field and the one Apply/Reset pair are
 // in the panel, all inside the one form.
 func TestFilterToolbarDropdownLayout(t *testing.T) {
+	t.Parallel()
 	out := dropdownToolbar()
 	if strings.Contains(out, `data-cui-spa`) || !strings.Contains(out, `method="GET"`) {
 		t.Fatal("default filter form must preserve native GET navigation")
@@ -61,6 +62,7 @@ func TestFilterToolbarDropdownLayout(t *testing.T) {
 }
 
 func TestFilterToolbarClientNavigationIsOptIn(t *testing.T) {
+	t.Parallel()
 	out := dropdownToolbar(func(cfg *FilterToolbarConfig) { cfg.ClientNavigation = true })
 	if !strings.Contains(out, `data-cui-spa=""`) || !strings.Contains(out, `method="GET"`) {
 		t.Fatal("explicit client navigation lost its progressive GET contract")
@@ -72,6 +74,7 @@ func TestFilterToolbarClientNavigationIsOptIn(t *testing.T) {
 // the client router, so the layout reloads too; with ClientNavigation
 // the router takes it like the submit.
 func TestFilterToolbarResetFollowsClientNavigation(t *testing.T) {
+	t.Parallel()
 	reset := func(out string) string {
 		i := strings.Index(out, "fui-filter-toolbar__reset")
 		if i < 0 {
@@ -91,6 +94,7 @@ func TestFilterToolbarResetFollowsClientNavigation(t *testing.T) {
 
 // Nothing to put in the panel: no Filters button, and no Apply either.
 func TestFilterToolbarDropdownSearchOnly(t *testing.T) {
+	t.Parallel()
 	out := dropdownToolbar(func(c *FilterToolbarConfig) {
 		c.Facets, c.Extra, c.Applied = nil, nil, 0
 	})
@@ -103,6 +107,7 @@ func TestFilterToolbarDropdownSearchOnly(t *testing.T) {
 }
 
 func TestFilterToolbarToolsRefuseAForm(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("a tool holding a <form> did not panic")
