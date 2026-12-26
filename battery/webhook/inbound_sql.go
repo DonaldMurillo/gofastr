@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,10 +106,8 @@ func (s *SQLInboundStore) ensureTable() error {
 	); err != nil {
 		return err
 	}
-	if err := s.reconcileDuplicateDedupeKeys(); err != nil {
-		return err
-	}
-	for _, q := range s.inboundIndexStmts() {
+	// After the lookup index, before the unique one.
+	for _, q := range slices.Insert(s.inboundIndexStmts(), 1, s.clearDuplicateDedupeKeysStmt()) {
 		if _, err := s.db.Exec(q); err != nil {
 			return err
 		}
@@ -139,16 +138,16 @@ func (s *SQLInboundStore) tableBaseName() string {
 	return s.table
 }
 
-// reconcileDuplicateDedupeKeys keeps every pre-upgrade row but clears dedupe_key
-// on all but one per (source, dedupe_key), so the unique index can be created.
-func (s *SQLInboundStore) reconcileDuplicateDedupeKeys() error {
-	q := fmt.Sprintf(`UPDATE %s SET dedupe_key = ''
-		WHERE dedupe_key <> ''
-		  AND id NOT IN (
-		    SELECT MIN(id) FROM %s WHERE dedupe_key <> '' GROUP BY source, dedupe_key
+// clearDuplicateDedupeKeysStmt keeps every pre-upgrade row but clears dedupe_key
+// on all but one per (source, dedupe_key), so the unique index can be created. It
+// runs at every start, and Postgres rescans a NOT IN list too big for work_mem.
+func (s *SQLInboundStore) clearDuplicateDedupeKeysStmt() string {
+	return fmt.Sprintf(`UPDATE %s AS cur SET dedupe_key = ''
+		WHERE cur.dedupe_key <> ''
+		  AND EXISTS (
+		    SELECT 1 FROM %s AS d
+		    WHERE d.source = cur.source AND d.dedupe_key = cur.dedupe_key AND d.id < cur.id
 		  )`, s.table, s.table)
-	_, err := s.db.Exec(q)
-	return err
 }
 
 func (s *SQLInboundStore) registerData() {
