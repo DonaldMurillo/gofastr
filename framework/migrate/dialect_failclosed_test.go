@@ -187,17 +187,42 @@ func TestProbeClassifier_QuotedPhraseIsNotDeterministic(t *testing.T) {
 		`pq: password authentication failed for user "syntax error"`,
 		`pq: role "no such function" does not exist`,
 	} {
-		if !isTransientProbeErr(errors.New(msg)) {
-			t.Errorf("classified as deterministic-SQLite: %q", msg)
-		}
+		t.Run("quoted/"+msg, func(t *testing.T) { assertQuotedProbeFailsClosed(t, msg) })
 	}
 	// The genuine SQLite parse error still short-circuits (no retries).
 	for _, msg := range []string{
 		"no such function: version",
 		"near \"version\": syntax error",
 	} {
-		if isTransientProbeErr(errors.New(msg)) {
-			t.Errorf("genuine SQLite parse error treated as transient: %q", msg)
+		t.Run("sqlite/"+msg, func(t *testing.T) { assertSQLiteProbeShortCircuits(t, msg) })
+	}
+}
+
+func assertQuotedProbeFailsClosed(t *testing.T, msg string) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		db, m := mock(t)
+		for range 3 {
+			m.ExpectQuery("SELECT version").WillReturnError(errors.New(msg))
 		}
+		if _, err := DetectDialectStrictContext(t.Context(), db); err == nil {
+			t.Errorf("classified as deterministic-SQLite: %q", msg)
+		}
+		if err := m.ExpectationsWereMet(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func assertSQLiteProbeShortCircuits(t *testing.T, msg string) {
+	t.Helper()
+	db, m := mock(t)
+	m.ExpectQuery("SELECT version").WillReturnError(errors.New(msg))
+	d, err := DetectDialectStrictContext(t.Context(), db)
+	if err != nil || d != DialectSQLite {
+		t.Errorf("genuine SQLite parse error %q = (%q, %v), want (%q, nil)", msg, d, err, DialectSQLite)
+	}
+	if err := m.ExpectationsWereMet(); err != nil {
+		t.Error(err)
 	}
 }
