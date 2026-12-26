@@ -306,7 +306,7 @@ func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
 		t.Skip("e2e: -short")
 	}
 	base := startE2EServer(t)
-	ctx := newE2EBrowserCtx(t)
+	ctx := freshSiteBrowserCtx(t)
 	var afterURL, firstRow string
 	err := chromedp.Do(ctx,
 		chromedptest.Send(cdnetwork.Enable, cdnetwork.EnableParams{}),
