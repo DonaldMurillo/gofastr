@@ -69,7 +69,6 @@ func registerMigrations(register func(*coremig.Migrator), m *coremig.Migrator) (
 
 var mainExit = os.Exit
 
-// migrateSignals delivers SIGINT and SIGTERM during a migrate run.
 var migrateSignals = func() (<-chan os.Signal, func()) {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
@@ -98,7 +97,6 @@ func MainFunc(build func() (*App, string, error)) {
 	mainExit(runMainFunc(build, os.Args, os.Stdout, os.Stderr))
 }
 
-// mainCommand is what a command line asks Main to do.
 type mainCommand struct {
 	name, usage string
 	migrate     bool
@@ -106,7 +104,6 @@ type mainCommand struct {
 	gen         generateArgs
 }
 
-// generateArgs are the options of "migrate generate".
 type generateArgs struct {
 	name, migrationsDir, snapshotPath, group string
 	byHand                                   []string
@@ -114,8 +111,6 @@ type generateArgs struct {
 	dialectSet                               bool
 }
 
-// parseMain reads argv. done reports that the command was answered (help
-// or a malformed command), with code as the exit status.
 func parseMain(argv []string, stdout, stderr io.Writer) (cmd mainCommand, code int, done bool) {
 	cmd.name = "app"
 	if len(argv) > 0 {
@@ -138,7 +133,6 @@ func parseMain(argv []string, stdout, stderr io.Writer) (cmd mainCommand, code i
 	return cmd, 0, false
 }
 
-// parseMigrate reads the arguments after "migrate".
 func parseMigrate(cmd mainCommand, args []string, stdout, stderr io.Writer) (mainCommand, int, bool) {
 	if len(args) == 1 && isHelpArg(args[0]) {
 		fmt.Fprint(stdout, cmd.usage)
@@ -155,12 +149,10 @@ func parseMigrate(cmd mainCommand, args []string, stdout, stderr io.Writer) (mai
 	return cmd, 0, false
 }
 
-// isHelpArg reports whether arg asks for the usage text.
 func isHelpArg(arg string) bool {
 	return arg == "-h" || arg == "--help" || arg == "help"
 }
 
-// parseGenerate reads the arguments after "migrate generate".
 func parseGenerate(cmd mainCommand, args []string, stdout, stderr io.Writer) (mainCommand, int, bool) {
 	refuse := func(format string, a ...any) (mainCommand, int, bool) {
 		fmt.Fprintf(stderr, "%s migrate generate: %s\n%s", cmd.name, fmt.Sprintf(format, a...), cmd.usage)
@@ -200,8 +192,6 @@ func parseGenerate(cmd mainCommand, args []string, stdout, stderr io.Writer) (ma
 	return cmd, 0, false
 }
 
-// setFlag records one --key=value flag of "migrate generate" and returns
-// why it is refused, or "" when it is accepted.
 func (g *generateArgs) setFlag(arg string) string {
 	name, ok := strings.CutPrefix(arg, "--")
 	if !ok {
@@ -236,7 +226,6 @@ func (g *generateArgs) setFlag(arg string) string {
 	return ""
 }
 
-// generateFlags are the flag names "migrate generate" accepts.
 var generateFlags = []string{"migrations", "snapshot", "driver", "db", "group", "by-hand"}
 
 func runMain(app *App, argv []string, addr string, stdout, stderr io.Writer) int {
@@ -261,8 +250,6 @@ func runMainFunc(build func() (*App, string, error), argv []string, stdout, stde
 	return cmd.run(app, addr, stdout, stderr)
 }
 
-// buildSafe calls build, turning a panic, or a nil App, into an error.
-// A panic also returns its stack, so the failing line is not lost.
 func buildSafe(build func() (*App, string, error)) (app *App, addr string, stack []byte, err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -311,17 +298,8 @@ func runMigrate(app *App, addr, name string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// errStoppedBeforeWritten is the answer to a stop that lands before the
-// migration file is written.
 var errStoppedBeforeWritten = errors.New("stopped before the migration was written")
 
-// runMigrateGenerate writes the next migration from the app's migration
-// plan. It runs as a boot phase of the services host: an App already
-// stopped is refused, and a stop or a signal during the run tears the
-// app down (OnStop included) only after the phase in flight returns. It
-// initializes plugins and batteries for their schema and skips versioned
-// migrations, auto-migrate, seeds, start hooks and binding; DB-writing
-// setup or battery Init (e.g. admin SavedViews, auth Init) still runs.
 func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (code int) {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "%s migrate generate: %v\n", cmd.name, dsnredact.Error(err))
@@ -364,8 +342,6 @@ func runMigrateGenerate(app *App, cmd mainCommand, stdout, stderr io.Writer) (co
 	return 0
 }
 
-// generateMigration resolves the dialect, initializes the plugins and
-// writes the migration file, refusing to go on once a stop was requested.
 func (a *App) generateMigration(g generateArgs) (migrate.MigrationReport, error) {
 	dialect, err := a.generateDialect(g)
 	if err != nil {
@@ -396,7 +372,6 @@ func (a *App) generateMigration(g generateArgs) (migrate.MigrationReport, error)
 	return rep, nil
 }
 
-// generateDialect is the --driver dialect, else the app database's.
 func (a *App) generateDialect(g generateArgs) (migrate.Dialect, error) {
 	if g.dialectSet {
 		return g.dialect, nil
@@ -407,10 +382,6 @@ func (a *App) generateDialect(g generateArgs) (migrate.Dialect, error) {
 	return migrate.DetectDialectStrictContext(a.appCtx, a.DB)
 }
 
-// shutdownOnSignal shuts the app down on SIGINT or SIGTERM, which cancels
-// the migration in flight. It stops listening at the first signal, so a
-// second one kills the process if the shutdown hangs. The returned func
-// stops listening.
 func (a *App) shutdownOnSignal() func() {
 	sigs, stop := migrateSignals()
 	var once sync.Once
