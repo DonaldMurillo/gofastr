@@ -933,3 +933,51 @@ func override(noop func(http.Handler) http.Handler) {
 		t.Fatalf("expected GOFASTR1905 when package var tenantMW is overwritten with a non-tenant handler: %+v", overwritten.Diagnostics)
 	}
 }
+
+func TestHelperBuiltScreensRegisteredOnPolicyGroupAreNotFlagged(t *testing.T) {
+	rep := runTreeContracts(t, map[string]string{
+		"admin_screens.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func usersScreen(comp app.Component) *app.Screen {
+	return app.NewScreen("/admin/users", comp)
+}
+
+var billingScreen = app.NewScreen("/admin/billing", nil)
+`,
+		"wire.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+func wire(site *app.App, layout app.LayoutFunc, comp app.Component) {
+	admin := site.NewScreenGroup("/admin", layout, access.RequireRole("admin"))
+	admin.Screen(usersScreen(comp), nil)
+	admin.Screen(billingScreen, nil)
+}
+`,
+		"wire_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	}, nil)
+	if hasDiagRule(rep, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("unexpected GOFASTR1906 on helper-built/package-var screens registered on policy group: %+v", rep.Diagnostics)
+	}
+
+	directUnguarded := runTreeContracts(t, map[string]string{
+		"wire.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core-ui/app"
+
+func wire(site *app.App, comp app.Component) {
+	s := app.NewScreen("/admin/secrets", comp)
+	site.RegisterScreen(s, nil)
+}
+`,
+		"wire_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	}, nil)
+	if !hasDiagRule(directUnguarded, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("expected GOFASTR1906 on directly registered unguarded screen var: %+v", directUnguarded.Diagnostics)
+	}
+}
