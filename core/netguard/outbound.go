@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/idna"
@@ -77,11 +78,21 @@ func IsInternalName(host string) bool {
 	return lower == "localhost" || strings.HasSuffix(lower, ".localhost") || strings.HasSuffix(lower, ".internal")
 }
 
-var idnaMapper = idna.New(idna.MapForLookup())
+var (
+	idnaMapperOnce sync.Once
+	idnaMapper     *idna.Profile
+)
+
+func getIDNAMapper() *idna.Profile {
+	idnaMapperOnce.Do(func() {
+		idnaMapper = idna.New(idna.MapForLookup())
+	})
+	return idnaMapper
+}
 
 func normalizeHost(host string) string {
 	if hasNonASCII(host) {
-		if ascii, err := idnaMapper.ToASCII(host); err == nil && ascii != "" {
+		if ascii, err := getIDNAMapper().ToASCII(host); err == nil && ascii != "" {
 			host = ascii
 		}
 	}

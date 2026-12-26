@@ -11,6 +11,7 @@ code:
   - framework/localrun_app.go
   - framework/export.go
   - framework/main.go
+  - framework/prodmem.go
 docs:
   - framework/docs/content/application-hosts.md
   - framework/docs/content/deploy.md
