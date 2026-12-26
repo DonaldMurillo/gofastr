@@ -27,31 +27,23 @@ var agentShutdownWait = agentTurnWaitDelay + 3*time.Second
 
 const maxAgentStdout = 4 << 20
 
-func lastChatEntryID(l *live.Live) string {
-	var id string
+func chatEntryIDs(l *live.Live) map[string]struct{} {
+	var ids map[string]struct{}
 	l.ReadSession(func(sess *journal.Session) {
-		if n := len(sess.Chat); n > 0 {
-			id = sess.Chat[n-1].EntryID
+		ids = make(map[string]struct{}, len(sess.Chat))
+		for _, e := range sess.Chat {
+			ids[e.EntryID] = struct{}{}
 		}
 	})
-	return id
+	return ids
 }
 
-func chatTailStart(sess *journal.Session, afterID string) int {
-	if afterID == "" {
-		return 0
-	}
-	for i, e := range sess.Chat {
-		if e.EntryID == afterID {
-			return i + 1
-		}
-	}
-	return 0
-}
-
-func countToolsAndErrors(l *live.Live, afterID string) (calls, errors int) {
+func countToolsAndErrors(l *live.Live, priorIDs map[string]struct{}) (calls, errors int) {
 	l.ReadSession(func(sess *journal.Session) {
-		for _, e := range sess.Chat[chatTailStart(sess, afterID):] {
+		for _, e := range sess.Chat {
+			if _, prior := priorIDs[e.EntryID]; prior {
+				continue
+			}
 			if e.Kind == journal.KindToolCall {
 				calls++
 			}
@@ -139,11 +131,11 @@ func runAgentWatcher(ctx context.Context, logger *log.Logger, l *live.Live, tool
 				defer turns.Done()
 				defer cancel(nil)
 				l.Notify("agent_turn_started", adapter.Name)
-				afterID := lastChatEntryID(l)
+				priorIDs := chatEntryIDs(l)
 				start := time.Now()
 				runOneAgentTurn(turnCtx, logger, tools, adapter, kilnURL, text)
 				store.ClearTurnCancel(reg)
-				calls, errors := countToolsAndErrors(l, afterID)
+				calls, errors := countToolsAndErrors(l, priorIDs)
 				_ = tools.Chat(context.Background(), protocol.ChatArgs{
 					Role: "assistant",
 					Text: turnSummary(calls, errors, time.Since(start)),

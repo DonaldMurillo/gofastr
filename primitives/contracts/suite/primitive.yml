@@ -30,8 +30,6 @@ decisions:
     rejected:
       - option: register them with suppressions on day one
         why: A blocking gate on a heuristic with a backlog teaches people to ignore the gate.
-    revisit_if: Either backlog is cleared over ./....
-    upholds: [every-analyzer-registered-or-held-back]
   - id: fmtformat-promoted-testgap-held-back
     date: 2026-12-25
     status: accepted
