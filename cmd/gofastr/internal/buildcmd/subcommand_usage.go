@@ -21,7 +21,7 @@ go build -trimpath -ldflags="-s -w".
 --allow-unverified-embeds keep proven violations fatal but downgrade a surface the analyzer cannot follow
 --pkg=<path>              package to compile (default .); e.g. --pkg ./cmd/server
 -o=<output>               binary output path (default bin/server); --output=<output> also works
---ldflags=<flags>         extra linker flags appended to -s -w (merged with any -ldflags in GOFLAGS)
+--ldflags=<flags>         extra linker flags for native builds, appended to -s -w (merged with any -ldflags in GOFLAGS; incompatible with --target and --check)
 --target=browser          compile to WebAssembly and write the static files that run the
                           app in the browser alone, to dist/browser or the -o directory
                           (experimental, not supported yet)

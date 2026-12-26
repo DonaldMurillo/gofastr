@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
@@ -135,21 +136,32 @@ func registerLiveItemsChannel(l *live.Live) {
 	}).From("items")
 }
 
-func TestBuildLiveDuringShutdownStopsFanoutImmediately(t *testing.T) {
+func TestBuildLiveDuringShutdownSkipsFanoutStart(t *testing.T) {
 	stoppedFO := &trackingFanout{}
 	stoppedApp := NewApp(WithFanout(stoppedFO))
 	if err := stoppedApp.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	registerLiveItemsChannel(stoppedApp.Live())
-	afterLive := stoppedFO.livePublishes.Load()
-	if afterLive != 1 {
-		t.Fatalf("live fanout publishes during shutdown Live() = %d, want 1 (immediate stop lastBeat)", afterLive)
-	}
 	stoppedApp.live.hub.Changed(context.Background(), "items", "1", nil)
 	time.Sleep(25 * time.Millisecond)
-	if afterChanged := stoppedFO.livePublishes.Load(); afterChanged != afterLive {
-		t.Fatalf("stopped app Live() hub published %d additional messages after stop, want 0", afterChanged-afterLive)
+	if n := stoppedFO.livePublishes.Load(); n != 0 {
+		t.Fatalf("stopped app Live() published %d live fanout messages, want 0", n)
+	}
+
+	activeFO := &trackingFanout{}
+	activeApp := NewApp(WithFanout(activeFO))
+	registerLiveItemsChannel(activeApp.Live())
+	activeApp.live.hub.Changed(context.Background(), "items", "1", nil)
+	deadline := time.Now().Add(time.Second)
+	for activeFO.livePublishes.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if activeFO.livePublishes.Load() == 0 {
+		t.Fatal("expected active app Live() hub to publish changes on fanout")
+	}
+	if err := activeApp.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -161,5 +173,16 @@ func TestPrepareA2AFnReturnsUntypedNilOnError(t *testing.T) {
 	}
 	if srv != nil {
 		t.Fatalf("prepareA2AFn returned non-nil any (%T) on error", srv)
+	}
+}
+
+func TestRejectedTryEntityDoesNotWireHooks(t *testing.T) {
+	app := NewApp()
+	err := app.TryEntity("bad", entity.EntityConfig{SeedFS: fstest.MapFS{}})
+	if err == nil {
+		t.Fatal("expected TryEntity to reject SeedFS with empty SeedPath")
+	}
+	if app.Registry.handlerFor != nil || app.migrateAndSeedFn != nil || app.mountOpenAPIFn != nil {
+		t.Fatal("rejected TryEntity wired entity hooks")
 	}
 }

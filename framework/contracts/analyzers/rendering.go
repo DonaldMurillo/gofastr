@@ -359,12 +359,19 @@ func checkOwnerlessStyleFile(rel, clean string) []contracts.Diagnostic {
 func cssForDarkScheme(src string) string {
 	trimmed := strings.TrimPrefix(src, "\ufeff")
 	buf := []byte(trimmed)
+	brackets := 0
 	for _, tok := range ownstyle.Tokenize(trimmed) {
 		switch tok.Type {
+		case ownstyle.TokenOpenSquare:
+			brackets++
+		case ownstyle.TokenCloseSquare:
+			brackets = max(brackets-1, 0)
 		case ownstyle.TokenComment:
 			blankNonNewlines(buf[tok.Start:tok.End])
 		case ownstyle.TokenString, ownstyle.TokenBadString:
-			blankBraces(buf[tok.Start:tok.End])
+			if brackets == 0 || !isDarkStringToken(tok.Text) {
+				blankNonNewlines(buf[tok.Start:tok.End])
+			}
 		}
 	}
 	if len(trimmed) < len(src) {
@@ -373,17 +380,13 @@ func cssForDarkScheme(src string) string {
 	return string(buf)
 }
 
+func isDarkStringToken(s string) bool {
+	return s == `"dark"` || s == `'dark'`
+}
+
 func blankNonNewlines(b []byte) {
 	for i, c := range b {
 		if c != '\n' {
-			b[i] = ' '
-		}
-	}
-}
-
-func blankBraces(b []byte) {
-	for i, c := range b {
-		if c == '{' || c == '}' {
 			b[i] = ' '
 		}
 	}
@@ -884,36 +887,46 @@ func colourFallback(name, fallback string, dark bool) (want string, fine bool) {
 	return want, got != "" && got == normHex(want)
 }
 
-type darkScheme struct{ depth int }
+type darkScheme struct {
+	depth   int
+	pending bool
+}
 
 var reDarkPrelude = regexp.MustCompile(`prefers-color-scheme:\s*dark|data-color-scheme=["']?dark|data-theme=["']?dark`)
 
 func (d *darkScheme) line(s string) []bool {
-	if d.depth == 0 && !strings.Contains(s, "dark") {
+	if d.depth == 0 && !d.pending && !strings.Contains(s, "dark") {
 		return nil // the common line: nothing dark to open or close
 	}
 	dark := make([]bool, len(s))
 	preludes := reDarkPrelude.FindAllStringIndex(s, -1)
-	pending := false
 	for i := 0; i < len(s); i++ {
 		if d.depth == 0 && len(preludes) > 0 && i == preludes[0][0] {
-			pending = true
+			d.pending = true
 		}
 		for len(preludes) > 0 && i >= preludes[0][1]-1 {
 			preludes = preludes[1:]
 		}
-		switch s[i] {
-		case '{':
-			if d.depth > 0 || pending {
-				d.depth++
-				pending = false
-			}
-		case '}':
-			d.depth = max(d.depth-1, 0)
-		}
+		d.step(s[i])
 		dark[i] = d.depth > 0
 	}
 	return dark
+}
+
+func (d *darkScheme) step(c byte) {
+	switch c {
+	case '{':
+		if d.depth > 0 || d.pending {
+			d.depth++
+			d.pending = false
+		}
+	case '}':
+		d.depth = max(d.depth-1, 0)
+	case ';':
+		if d.depth == 0 {
+			d.pending = false
+		}
+	}
 }
 
 var reVarFallback = regexp.MustCompile(`var\(\s*--([A-Za-z0-9_-]+)\s*,\s*([^(),]+?)\s*\)`)

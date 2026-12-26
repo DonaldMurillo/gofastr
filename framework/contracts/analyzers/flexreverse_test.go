@@ -84,14 +84,12 @@ func TestFlexReverseAllowMarker(t *testing.T) {
 }
 
 func TestFlexReverseInDesignSystemStylesheetIsReported(t *testing.T) {
-	ds := designFixture(t, "framework/ui/styles/rating.css",
-		"/* flex-direction: row-reverse; */\n.a { flex-direction: row-reverse; }\n.b { flex-direction: row; }\n")
-	found := countRule(t, ds, contracts.RuleFlexReverse)
-	if len(found) != 1 || found[0].Line != 2 || !strings.Contains(found[0].Message, "row-reverse") {
-		t.Fatalf("want 1 GOFASTR1826 at line 2 naming row-reverse, got %v", found)
-	}
-	devDS := designFixture(t, "framework/dev/styles/panel.css", ".a { flex-direction: row-reverse; }\n")
-	if found := countRule(t, devDS, contracts.RuleFlexReverse); len(found) != 0 {
-		t.Errorf("GOFASTR1826 fires on a dev stylesheet: %v", found)
-	}
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFlexReverse,
+		rel:    "framework/ui/styles/rating.css",
+		css:    "/* flex-direction: row-reverse; */\n.a { flex-direction: row-reverse; }\n.b { flex-direction: row; }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "row-reverse"}},
+		devRel: "framework/dev/styles/panel.css",
+		devCSS: ".a { flex-direction: row-reverse; }\n",
+	})
 }
