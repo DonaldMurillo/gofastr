@@ -7,7 +7,58 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
+
+// runCreate runs fn inside inTx unless canSkipCreateTx allows a standalone
+// single-statement create directly on the pool.
+func (ch *CrudHandler) runCreate(ctx context.Context, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if ch.canSkipCreateTx(ctx, body) {
+		return fn(withoutAuditOperation(ctx), ch)
+	}
+	return ch.inTx(ctx, fn)
+}
+
+// canSkipCreateTx reports whether a single-row create needs no enclosing
+// transaction: no ambient tx, no BeforeCreate/AfterCreate hooks (audit logs
+// register AfterCreate), no cascade writes, no belongs_to reference lookups,
+// no transactional outbox or live change sink, no owner/tenant row-stamping
+// or read-scope re-query after INSERT, and every key column is Go-generated
+// (non-AutoIncrement) so refuseNullKey cannot roll back after INSERT.
+func (ch *CrudHandler) canSkipCreateTx(ctx context.Context, body map[string]any) bool {
+	if ch.inTransaction(ctx) || ch.hasTxCreateExtras() || ch.hasCreateHooks() {
+		return false
+	}
+	if ch.hasCascadeWrites(body) || !ch.snapshot().autoKeys {
+		return false
+	}
+	return !ch.needsCreateScopeReads(ctx)
+}
+
+func (ch *CrudHandler) hasTxCreateExtras() bool {
+	if ch.Outbox != nil || ch.changes != nil || ch.Entity == nil {
+		return true
+	}
+	sc := ch.Entity.Config.Scope
+	return sc != nil && (sc.OwnerField != "" || sc.MultiTenant)
+}
+
+func (ch *CrudHandler) hasCreateHooks() bool {
+	if ch.Hooks == nil {
+		return false
+	}
+	return len(ch.Hooks.HooksFor(hook.BeforeCreate)) > 0 || len(ch.Hooks.HooksFor(hook.AfterCreate)) > 0
+}
+
+func (ch *CrudHandler) needsCreateScopeReads(ctx context.Context) bool {
+	if serverWrites(ctx) {
+		return false
+	}
+	if ch.Registry != nil && len(ch.referenceRelations()) > 0 {
+		return true
+	}
+	return len(readScopeFilters(ctx, ch.Entity, ch.Registry)) > 0
+}
 
 // conn is the transaction ctx carries, else ch.DB, through the cache.
 func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {

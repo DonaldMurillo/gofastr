@@ -289,6 +289,13 @@ invariants:
     rule: List's pooled page and every other read scan rows through scanEntityRows, which keys each column by its wire name and types bool columns; the two callers differ only in where the row maps come from and go back to.
     enforced_by:
       - test: framework/crud.TestPooledAndBufferedScannersAgree
+  - id: strict-input-is-opt-in
+    rule: Unknown write-body fields and malformed pagination parameters are ignored or defaulted unless StrictInput is opted into via AppConfig, EntityConfig, or CrudHandler.WithStrictInput, in which case they return 400 (with Hidden columns and hidden CascadeWrite relations refused identically to unknown fields).
+    enforced_by:
+      - test: framework/crud.TestStrictInputOffKeepsLenientBehavior
+      - test: framework/crud.TestStrictInputRejectsUnknownBodyFields
+      - test: framework/crud.TestStrictInputRejectsMalformedPagination
+      - test: framework.TestAppWithStrictInput
 decisions:
   - id: copy-on-write-field-snapshot
     date: 2026-11-15

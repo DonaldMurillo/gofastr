@@ -211,6 +211,14 @@ Offset pagination is bounded to prevent deep-scan DoS: requests whose `?offset=`
 
 Direct calls to `ServeStreamingList` use its `page` and `limit` arguments for this check. A valid request `?offset=` takes precedence.
 
+## Strict input mode (`StrictInput`)
+
+By default, CRUD routes ignore unknown keys in write bodies and fall back to default pagination values when `?page=`, `?limit=`, `?per_page=`, or `?offset=` are malformed. Opt in to strict input validation with `framework.WithStrictInput()` (`AppConfig.StrictInput`) for every entity on the app, `EntityConfig.StrictInput: true` (`strict_input: true` in JSON/YAML declarations) for one entity, or `(*crud.CrudHandler).WithStrictInput()` on a standalone handler. Strict input applies to HTTP and MCP routes; in-process Go methods (`CreateOne`, `UpdateOne`, `UpsertOne`, `BatchCreateMany`, `BatchUpdateMany`) stay lenient.
+
+- **Write bodies (`POST`, `PUT`, `PATCH`, `_batch`, multipart, and cascade children):** any top-level key that is not a declared visible field (exact wire name, or column name when `WireName` is unset), a visible `CascadeWrite` relation, or the top-level `_csrf` form token is rejected with `400`. Single writes and multipart forms answer `reason: "unknown_field"`; `_batch` answers `reason: "batch_item"` naming the offending item; nested cascade children answer `reason: "validation_failed"` with `field_reasons.<relation>: ["unknown_field"]`. `Hidden` columns and hidden `CascadeWrite` relations are refused identically to unknown fields so callers cannot probe for them. When enabled on an entity without visible `CascadeWrite` relations, MCP create/update schemas also set `additionalProperties: false`.
+- **Pagination parameters (`GET` list and `ServeStreamingList`):** malformed or non-positive `?page=`, `?limit=`, or `?per_page=` returns `400 invalid_pagination`, and a malformed or negative `?offset=` returns `400 invalid_offset`. Very large positive integers that reach the offset ceiling still return `400 offset_too_large`; overflowing `?page=` alongside `?offset=` or `?cursor=` returns `400 invalid_pagination`.
+- **Filter parameters:** unknown filter keys are already refused by default unless `EntityConfig.LenientFilters` is set.
+
 ## Screen hints (`display`)
 
 `Display` (`*framework.DisplayConfig`) tells `framework/entityui`, `battery/admin`, and generated screens how to render an entity without coupling schema to HTML:

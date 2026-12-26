@@ -62,8 +62,8 @@ func RegisterEntityMCPTools(server *mcp.Server, crud *CrudHandler, router http.H
 	defs := []toolDef{
 		{toolName("list"), "List " + ent + " records", listToolSchema(crud.Entity, reg), crud.listTool(router), opRead, false, false, "", readHints},
 		{toolName("get"), "Get one " + ent + " record by id", idToolSchema(crud.Entity, reg, keyArgs), crud.getTool(router), opRead, true, false, "", readHints},
-		{toolName("create"), "Create a " + ent + " record", writeToolSchema(crud.Entity, reg), crud.createTool(router), opCreate, false, true, "", createHints},
-		{toolName("update"), "Update a " + ent + " record", updateToolSchema(crud.Entity, reg, keyArgs), crud.updateTool(router), opUpdate, true, true, "", updateHints},
+		{toolName("create"), "Create a " + ent + " record", applyStrictToolSchema(writeToolSchema(crud.Entity, reg), crud.Entity, crud.strictInput()), crud.createTool(router), opCreate, false, true, "", createHints},
+		{toolName("update"), "Update a " + ent + " record", applyStrictToolSchema(updateToolSchema(crud.Entity, reg, keyArgs), crud.Entity, crud.strictInput()), crud.updateTool(router), opUpdate, true, true, "", updateHints},
 		{toolName("delete"), "Delete a " + ent + " record by id", idToolSchema(crud.Entity, reg, keyArgs), crud.deleteTool(router), opDelete, true, true, "", deleteHints},
 	}
 	for _, t := range RoutableTransitions(crud.Entity.Config.States) {
@@ -612,11 +612,11 @@ func filterOpLabel(op filter.FilterOp) string {
 }
 
 func writeToolSchema(ent *entity.Entity, reg entity.Registry) map[string]any {
-	return bodyToolSchema(ent, reg, false)
+	return applyStrictToolSchema(bodyToolSchema(ent, reg, false), ent, ent.Config.StrictInput)
 }
 
 func updateToolSchema(ent *entity.Entity, reg entity.Registry, args []string) map[string]any {
-	out := bodyToolSchema(ent, reg, true)
+	out := applyStrictToolSchema(bodyToolSchema(ent, reg, true), ent, ent.Config.StrictInput)
 	props := out["properties"].(map[string]any)
 	tf := toolFieldsOf(reg, ent)
 	for _, a := range args {
@@ -624,6 +624,25 @@ func updateToolSchema(ent *entity.Entity, reg entity.Registry, args []string) ma
 	}
 	out["required"] = slices.Clone(args)
 	return out
+}
+
+func applyStrictToolSchema(schema map[string]any, ent *entity.Entity, strict bool) map[string]any {
+	if strict && !hasVisibleCascadeWrite(ent) {
+		schema["additionalProperties"] = false
+	}
+	return schema
+}
+
+func hasVisibleCascadeWrite(ent *entity.Entity) bool {
+	if ent == nil {
+		return false
+	}
+	for _, rel := range ent.Config.Relations {
+		if rel.CascadeWrite && !ent.HidesRelation(rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // bodyToolSchema is the create (update=false) or update tool body: every
