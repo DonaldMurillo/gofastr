@@ -145,6 +145,7 @@ func printCodeRecipes(recipes []codeaudit.Recipe) {
 
 type auditHookPayload struct {
 	primitives.HookEvent
+	Cwd       string `json:"cwd"`
 	ToolInput struct {
 		FilePath   string `json:"file_path"`
 		TargetFile string `json:"TargetFile"`
@@ -199,18 +200,17 @@ func resolveHookTargets(payload auditHookPayload, fallbackRoot string) (string, 
 	if len(rawPaths) == 0 {
 		return "", nil
 	}
-	root := fallbackRoot
-	if root == "" {
-		root = "."
-	}
-	absRoot, err := filepath.Abs(root)
+	baseDir := firstNonEmptyTrimmed(payload.Cwd, fallbackRoot, ".")
+	absBase, err := filepath.Abs(baseDir)
 	if err != nil {
 		return "", nil
 	}
+	absBase = canonicalHookPath(absBase)
+	absRoot := findGoModuleRoot(absBase)
 	seen := make(map[string]bool, len(rawPaths))
 	var targets []string
 	for _, edited := range rawPaths {
-		rel, ok := normalizeHookGoPath(absRoot, edited)
+		rel, ok := normalizeHookGoPath(absRoot, absBase, edited)
 		if !ok || seen[rel] {
 			continue
 		}
@@ -247,19 +247,48 @@ func parseApplyPatchPaths(command string) []string {
 	return paths
 }
 
-func normalizeHookGoPath(absRoot, edited string) (string, bool) {
+func normalizeHookGoPath(absRoot, absBase, edited string) (string, bool) {
 	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
 		return "", false
 	}
 	absEdited := edited
 	if !filepath.IsAbs(absEdited) {
-		absEdited = filepath.Join(absRoot, absEdited)
+		absEdited = filepath.Join(absBase, absEdited)
 	}
+	absEdited = canonicalHookPath(absEdited)
 	relEdited, err := filepath.Rel(absRoot, absEdited)
-	if err != nil || strings.HasPrefix(relEdited, "..") {
+	if err != nil || relEdited == ".." || strings.HasPrefix(relEdited, ".."+string(filepath.Separator)) {
 		return "", false
 	}
 	return filepath.ToSlash(relEdited), true
+}
+
+func canonicalHookPath(p string) string {
+	cleaned := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	dir := filepath.Dir(cleaned)
+	if dir != cleaned {
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(filepath.Clean(resolvedDir), filepath.Base(cleaned))
+		}
+	}
+	return cleaned
+}
+
+func findGoModuleRoot(startDir string) string {
+	cur := startDir
+	for {
+		if _, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return startDir
+		}
+		cur = parent
+	}
 }
 
 func firstNonEmptyTrimmed(values ...string) string {

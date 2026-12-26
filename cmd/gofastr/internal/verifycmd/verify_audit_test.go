@@ -254,3 +254,47 @@ func TestVerifyAuditPreservesFailOnInfo(t *testing.T) {
 	}
 	t.Fatalf("expected GOFASTR2007 in code_audit.verify_findings under fail_on: info, got %+v", parsed.CodeAudit)
 }
+
+func TestVerifyAuditHonorsBaselineAndAnalyzerFilter(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	ciCfg := filepath.Join(dir, "ci.yml")
+	basePath := filepath.Join(dir, "baseline.json")
+
+	if out, code := captureVerify(t, []string{"--no-vet", "--config", ciCfg, "--baseline-write", "--baseline", basePath, "--root", dir}); code != 0 {
+		t.Fatalf("baseline-write exited %d, want 0:\n%s", code, out)
+	}
+
+	assertNoRule := func(label, raw string, ruleID string) {
+		t.Helper()
+		var parsed struct {
+			CodeAudit struct {
+				VerifyFindings []struct {
+					RuleID string `json:"rule_id"`
+				} `json:"verify_findings"`
+				AuditFindings []struct {
+					RuleID string `json:"rule_id"`
+				} `json:"audit_findings"`
+			} `json:"code_audit"`
+		}
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			t.Fatalf("%s: invalid JSON: %v\n%s", label, err, raw)
+		}
+		for _, f := range append(parsed.CodeAudit.VerifyFindings, parsed.CodeAudit.AuditFindings...) {
+			if f.RuleID == ruleID {
+				t.Fatalf("%s: unexpected %s in code_audit findings: %+v", label, ruleID, parsed.CodeAudit)
+			}
+		}
+	}
+
+	baseOut, baseCode := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--config", ciCfg, "--baseline", basePath, "--root", dir})
+	if baseCode != 0 {
+		t.Fatalf("verify --audit with baseline exited %d, want 0:\n%s", baseCode, baseOut)
+	}
+	assertNoRule("baseline", baseOut, "GOFASTR2007")
+
+	anOut, anCode := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--analyzer", "security", "--root", dir})
+	if anCode != 0 {
+		t.Fatalf("verify --audit --analyzer security exited %d, want 0:\n%s", anCode, anOut)
+	}
+	assertNoRule("analyzer=security", anOut, "GOFASTR2007")
+}

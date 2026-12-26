@@ -52,6 +52,11 @@ func TestAuditTasteHelpAndValidationExits(t *testing.T) {
 			t.Fatalf("audit taste train --lambda %s exited %d, want 2", badLambda, got)
 		}
 	}
+	for _, badFolds := range []string{"0", "-1", "26", "abc"} {
+		if got := runExit([]string{"train", "--folds", badFolds}); got != 2 {
+			t.Fatalf("audit taste train --folds %s exited %d, want 2", badFolds, got)
+		}
+	}
 }
 
 func TestExtractTasteVectorRejectsAuditGraphJSON(t *testing.T) {

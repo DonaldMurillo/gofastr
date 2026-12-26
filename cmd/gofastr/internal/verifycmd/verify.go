@@ -121,6 +121,8 @@ func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
 	cfg := codeaudit.RunConfig{
 		Root:            v.opts.root,
 		ContractsConfig: v.cfg,
+		Analyzers:       v.opts.analyzers,
+		BaselinePath:    v.baselineFile(),
 	}
 	if v.opts.configPath == "" {
 		return cfg, nil

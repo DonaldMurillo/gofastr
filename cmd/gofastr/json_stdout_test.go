@@ -446,6 +446,16 @@ func TestJSONModeDecisions(t *testing.T) {
 		{"plugin", []string{"doctor", "--json"}, true},
 		{"plugin", []string{"list"}, false},
 		{"plugin", []string{"add", "tool", "/bin/tool", "--", "--json"}, false},
+		{"audit", []string{"code", "--json"}, true},
+		{"audit", []string{"code", "recipes", "--json"}, true},
+		{"audit", []string{"code", "hook", "--json"}, false},
+		{"audit", []string{"ui", "--json"}, true},
+		{"audit", []string{"taste", "profile", "--json"}, true},
+		{"audit", []string{"taste", "train", "--json"}, true},
+		{"audit", []string{"taste", "label", "--json"}, false},
+		{"audit", []string{"deps", "--json"}, false},
+		{"audit", []string{"a11y", "--json"}, false},
+		{"audit", []string{"model", "status", "--json"}, false},
 	} {
 		command := findCommand(fixture.command)
 		if got := command.json(fixture.args); got != fixture.want {
