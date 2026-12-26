@@ -6,6 +6,9 @@ import (
 )
 
 func TestGenerateSplitsHasZeroPromptLeakage(t *testing.T) {
+	if _, _, _, err := generateSplits(rand.New(rand.NewSource(1)), -1, 0, 0); err == nil {
+		t.Fatal("expected error for negative split size")
+	}
 	train, val, evals, err := generateSplits(rand.New(rand.NewSource(42)), 160, 40, 24)
 	if err != nil {
 		t.Fatalf("generateSplits: %v", err)

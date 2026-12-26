@@ -162,6 +162,9 @@ func writeJSONLFile[T any](path string, rows []T) error {
 }
 
 func generateSplits(rng *rand.Rand, nTrain, nVal, nEval int) ([]chatRow, []chatRow, []evalPrompt, error) {
+	if nTrain < 0 || nVal < 0 || nEval < 0 {
+		return nil, nil, nil, fmt.Errorf("split counts must be >= 0 (got train=%d val=%d eval=%d)", nTrain, nVal, nEval)
+	}
 	seen := map[string]bool{}
 	evalRows := make([]evalPrompt, 0, nEval)
 	for i := 0; i < nEval; i++ {
