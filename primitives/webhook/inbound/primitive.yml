@@ -43,12 +43,14 @@ invariants:
       - test: battery/webhook.TestIngest_Dedupe_SecondGets200
       - test: battery/webhook.TestIngest_QueueNil_Dedupes
   - id: dedupe-key-registers-after-enqueue
-    rule: With a Queue, stores implementing RegisterDedupeKey claim (source, dedupe_key) atomically on AddEnvelope and release dedupe_key on enqueue failure so an envelope that never reached the queue cannot ack the sender's retry, while stores without RegisterDedupeKey register the key only after enqueue succeeds.
+    rule: With a Queue, stores implementing inboundDedupeClaimer reserve (source, dedupe_key) as an in-flight claim on ingest (answering concurrent duplicates 503 until committed), commit the claim after enqueue succeeds, and release or expire it on failure so a never-enqueued delivery never acks 200; stores without inboundDedupeClaimer register the key only after enqueue succeeds.
     enforced_by:
       - test: battery/webhook.TestIngest_RedeliveryAfterEnqueueFailure
       - test: battery/webhook.TestRedeliverySurvivesFailedCleanup
       - test: battery/webhook.TestDedupeKeyRegistersAfterProcessed
       - test: battery/webhook.TestIngestConcurrentDedupeRace
+      - test: battery/webhook.TestIngestInFlightDuplicateDoesNotAckBeforeEnqueueFailure
+      - test: battery/webhook.TestIngestStaleInFlightClaimExpiresForRetry
       - test: battery/webhook.TestIngestEnqueueFailureReleasesDedupeKeyOnEveryStore
   - id: only-allowlisted-headers-persist
     rule: An envelope stores only the headers KeepHeaders names.
@@ -91,7 +93,7 @@ decisions:
   - id: partial-unique-dedupe-index
     date: 2026-12-25
     status: accepted
-    decision: SQLInboundStore enforces a partial unique index on (source, dedupe_key) WHERE dedupe_key <> '' and MemoryInboundStore checks uniqueness under its mutex, mapping conflicts to ErrDuplicateDedupeKey and releasing dedupe_key on enqueue failure.
+    decision: SQLInboundStore reconciles pre-upgrade duplicate (source, dedupe_key) rows while keeping envelope history, then enforces a partial unique index on (source, dedupe_key) WHERE dedupe_key <> '' alongside a dedupe_claimed_until deadline separating in-flight enqueue claims from committed deliveries; MemoryInboundStore enforces the same state machine under its mutex.
     rejected:
       - option: Leave (source, dedupe_key) non-unique and check SeenDedupeKey before AddEnvelope.
         why: Concurrent deliveries with the same dedupe key raced past SeenDedupeKey and both persisted and enqueued.

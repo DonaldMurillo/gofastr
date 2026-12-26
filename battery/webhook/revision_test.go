@@ -392,3 +392,58 @@ func TestPreviousSecretExpiresByTheManagerClock(t *testing.T) {
 		}
 	})
 }
+
+func TestAddSubscriberCappedHonorsRevision(t *testing.T) {
+	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
+		capped, ok := s.(cappedSubscriberAdder)
+		if !ok {
+			t.Fatalf("%T does not implement cappedSubscriberAdder", s)
+		}
+		assertCappedRevisionGuards(t, s, capped)
+	})
+}
+
+func assertCappedRevisionGuards(t *testing.T, s ScopedStore, capped cappedSubscriberAdder) {
+	t.Helper()
+	ctx := context.Background()
+	sub := Subscriber{
+		ID: "cap-rev-1", URL: "https://example.com/v1", Secret: "s1",
+		Events: []string{"*"}, Active: true, Owner: "a", Tenant: "t1", Created: time.Now().UTC(),
+	}
+	stored, err := capped.AddSubscriberCapped(ctx, sub, 1)
+	if err != nil || stored.Revision != 1 {
+		t.Fatalf("initial AddSubscriberCapped = rev %d, err %v; want rev 1", stored.Revision, err)
+	}
+	stale := stored
+
+	stored.URL = "https://example.com/v2"
+	updated, err := capped.AddSubscriberCapped(ctx, stored, 1)
+	if err != nil || updated.Revision != 2 {
+		t.Fatalf("valid revision update at cap = rev %d, err %v; want rev 2", updated.Revision, err)
+	}
+
+	stale.URL = "https://example.com/stale"
+	if _, err := capped.AddSubscriberCapped(ctx, stale, 1); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale revision update = %v, want ErrConflict", err)
+	}
+	if cur, _ := s.GetSubscriber(ctx, sub.ID); cur == nil || cur.URL != "https://example.com/v2" || cur.Revision != 2 {
+		t.Fatalf("stale update mutated subscriber: %+v", cur)
+	}
+
+	moved := updated
+	moved.Owner = "other"
+	if _, err := capped.AddSubscriberCapped(ctx, moved, 1); !errors.Is(err, ErrScopeChange) {
+		t.Fatalf("cross-scope revision update = %v, want ErrScopeChange", err)
+	}
+
+	if err := s.DeleteSubscriber(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	updated.URL = "https://example.com/resurrect"
+	if _, err := capped.AddSubscriberCapped(ctx, updated, 1); !errors.Is(err, ErrConflict) {
+		t.Fatalf("deleted subscriber revision update = %v, want ErrConflict", err)
+	}
+	if cur, _ := s.GetSubscriber(ctx, sub.ID); cur != nil {
+		t.Fatalf("deleted subscriber was resurrected: %+v", cur)
+	}
+}

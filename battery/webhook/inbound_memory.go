@@ -10,16 +10,37 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
+type memoryInboundRecord struct {
+	env        InboundEnvelope
+	claimUntil int64 // UnixNano deadline while enqueue is in-flight; 0 means committed
+}
+
 // MemoryInboundStore is the in-process InboundStore, for single-instance apps
 // and tests.
 type MemoryInboundStore struct {
 	mu        sync.RWMutex
-	envelopes map[string]InboundEnvelope
+	envelopes map[string]memoryInboundRecord
+	nowFn     func() time.Time
+	claimTTL  time.Duration
 }
 
 // NewMemoryInboundStore creates an empty store.
 func NewMemoryInboundStore() *MemoryInboundStore {
-	return &MemoryInboundStore{envelopes: map[string]InboundEnvelope{}}
+	return &MemoryInboundStore{envelopes: map[string]memoryInboundRecord{}}
+}
+
+func (m *MemoryInboundStore) now() time.Time {
+	if m.nowFn != nil {
+		return m.nowFn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (m *MemoryInboundStore) ttl() time.Duration {
+	if m.claimTTL > 0 {
+		return m.claimTTL
+	}
+	return defaultInboundClaimTTL
 }
 
 // AddEnvelope stores e, replacing a record with the same ID. A different ID
@@ -30,12 +51,86 @@ func (m *MemoryInboundStore) AddEnvelope(_ context.Context, e InboundEnvelope) e
 	defer m.mu.Unlock()
 	if e.DedupeKey != "" {
 		for id, cur := range m.envelopes {
-			if id != e.ID && cur.Source == e.Source && cur.DedupeKey == e.DedupeKey {
+			if id != e.ID && cur.env.Source == e.Source && cur.env.DedupeKey == e.DedupeKey {
 				return ErrDuplicateDedupeKey
 			}
 		}
 	}
-	m.envelopes[e.ID] = cloneEnvelope(e)
+	m.envelopes[e.ID] = memoryInboundRecord{env: cloneEnvelope(e)}
+	return nil
+}
+
+// ClaimEnvelope atomically reserves (e.Source, e.DedupeKey) as an in-flight
+// claim until CommitDedupeKey or ReleaseDedupeKey is called.
+func (m *MemoryInboundStore) ClaimEnvelope(ctx context.Context, e InboundEnvelope) error {
+	if e.DedupeKey == "" {
+		return m.AddEnvelope(ctx, e)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	if err := m.resolveExistingClaimLocked(e, now); err != nil {
+		return err
+	}
+	m.envelopes[e.ID] = memoryInboundRecord{
+		env:        cloneEnvelope(e),
+		claimUntil: now.Add(m.ttl()).UnixNano(),
+	}
+	return nil
+}
+
+func (m *MemoryInboundStore) resolveExistingClaimLocked(e InboundEnvelope, now time.Time) error {
+	nowNano := now.UnixNano()
+	for id, cur := range m.envelopes {
+		if id == e.ID || cur.env.Source != e.Source || cur.env.DedupeKey != e.DedupeKey {
+			continue
+		}
+		return m.classifyOrExpireClaimLocked(id, cur, now, nowNano)
+	}
+	return nil
+}
+
+func (m *MemoryInboundStore) classifyOrExpireClaimLocked(id string, cur memoryInboundRecord, now time.Time, nowNano int64) error {
+	if cur.claimUntil == 0 {
+		return ErrDuplicateDedupeKey
+	}
+	if cur.env.Status == InboundStatusProcessing || cur.env.Status == InboundStatusProcessed {
+		cur.claimUntil = 0
+		m.envelopes[id] = cur
+		return ErrDuplicateDedupeKey
+	}
+	if cur.claimUntil > nowNano {
+		return errDedupeInFlight
+	}
+	cur.env.DedupeKey = ""
+	cur.claimUntil = 0
+	cur.env.Status = InboundStatusFailed
+	cur.env.LastError = "ingest claim expired"
+	cur.env.UpdatedAt = now
+	m.envelopes[id] = cur
+	return nil
+}
+
+// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue succeeds.
+func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.envelopes[id]; ok {
+		rec.claimUntil = 0
+		m.envelopes[id] = rec
+	}
+	return nil
+}
+
+// ReleaseDedupeKey clears an uncommitted in-flight claim after Queue.Enqueue fails.
+func (m *MemoryInboundStore) ReleaseDedupeKey(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.envelopes[id]; ok && rec.claimUntil > 0 {
+		rec.env.DedupeKey = ""
+		rec.claimUntil = 0
+		m.envelopes[id] = rec
+	}
 	return nil
 }
 
@@ -43,11 +138,11 @@ func (m *MemoryInboundStore) AddEnvelope(_ context.Context, e InboundEnvelope) e
 func (m *MemoryInboundStore) GetEnvelope(_ context.Context, id string) (*InboundEnvelope, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	e, ok := m.envelopes[id]
+	rec, ok := m.envelopes[id]
 	if !ok {
 		return nil, nil
 	}
-	cp := cloneEnvelope(e)
+	cp := cloneEnvelope(rec.env)
 	return &cp, nil
 }
 
@@ -56,18 +151,22 @@ func (m *MemoryInboundStore) GetEnvelope(_ context.Context, id string) (*Inbound
 func (m *MemoryInboundStore) UpdateEnvelope(_ context.Context, e InboundEnvelope) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cur, ok := m.envelopes[e.ID]
+	rec, ok := m.envelopes[e.ID]
 	if !ok {
 		return nil
 	}
-	e.Attempts = cur.Attempts
+	e.Attempts = rec.env.Attempts
 	if e.DedupeKey == "" {
-		e.DedupeKey = cur.DedupeKey
+		e.DedupeKey = rec.env.DedupeKey
 	}
-	if isTerminalInboundStatus(cur.Status) && e.Status != InboundStatusProcessed {
+	if isTerminalInboundStatus(rec.env.Status) && e.Status != InboundStatusProcessed {
 		return nil
 	}
-	m.envelopes[e.ID] = cloneEnvelope(e)
+	claimUntil := rec.claimUntil
+	if e.Status == InboundStatusProcessed {
+		claimUntil = 0
+	}
+	m.envelopes[e.ID] = memoryInboundRecord{env: cloneEnvelope(e), claimUntil: claimUntil}
 	return nil
 }
 
@@ -76,9 +175,10 @@ func (m *MemoryInboundStore) UpdateEnvelope(_ context.Context, e InboundEnvelope
 func (m *MemoryInboundStore) RegisterDedupeKey(_ context.Context, id, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e, ok := m.envelopes[id]; ok {
-		e.DedupeKey = key
-		m.envelopes[id] = e
+	if rec, ok := m.envelopes[id]; ok {
+		rec.env.DedupeKey = key
+		rec.claimUntil = 0
+		m.envelopes[id] = rec
 	}
 	return nil
 }
@@ -88,18 +188,19 @@ func (m *MemoryInboundStore) RegisterDedupeKey(_ context.Context, id, key string
 func (m *MemoryInboundStore) MarkEnvelopeProcessing(_ context.Context, id string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e, ok := m.envelopes[id]
+	rec, ok := m.envelopes[id]
 	if !ok {
 		return false, nil
 	}
-	if isTerminalInboundStatus(e.Status) {
+	if isTerminalInboundStatus(rec.env.Status) {
 		return false, nil
 	}
-	e.Status = InboundStatusProcessing
-	e.Attempts++
-	e.LastError = ""
-	e.UpdatedAt = time.Now().UTC()
-	m.envelopes[id] = e
+	rec.env.Status = InboundStatusProcessing
+	rec.env.Attempts++
+	rec.env.LastError = ""
+	rec.env.UpdatedAt = time.Now().UTC()
+	rec.claimUntil = 0
+	m.envelopes[id] = rec
 	return true, nil
 }
 
@@ -109,11 +210,11 @@ func (m *MemoryInboundStore) ListEnvelopes(_ context.Context, status string, lim
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]InboundEnvelope, 0)
-	for _, e := range m.envelopes {
-		if status != "" && e.Status != status {
+	for _, rec := range m.envelopes {
+		if status != "" && rec.env.Status != status {
 			continue
 		}
-		out = append(out, cloneEnvelope(e))
+		out = append(out, cloneEnvelope(rec.env))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ReceivedAt.After(out[j].ReceivedAt) })
 	if limit > 0 && len(out) > limit {
@@ -122,15 +223,15 @@ func (m *MemoryInboundStore) ListEnvelopes(_ context.Context, status string, lim
 	return out, nil
 }
 
-// SeenDedupeKey reports whether key was already persisted for source.
+// SeenDedupeKey reports whether a committed key was already persisted for source.
 func (m *MemoryInboundStore) SeenDedupeKey(_ context.Context, source, key string) (bool, error) {
 	if key == "" {
 		return false, nil
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for _, e := range m.envelopes {
-		if e.Source == source && e.DedupeKey == key {
+	for _, rec := range m.envelopes {
+		if rec.env.Source == source && rec.env.DedupeKey == key && rec.claimUntil == 0 {
 			return true, nil
 		}
 	}
@@ -141,8 +242,8 @@ func (m *MemoryInboundStore) SeenDedupeKey(_ context.Context, source, key string
 func (m *MemoryInboundStore) ReapTerminalBefore(_ context.Context, cutoff time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return reapMatching(m.envelopes, func(e InboundEnvelope) bool {
-		return e.Status == InboundStatusProcessed && e.UpdatedAt.Before(cutoff)
+	return reapMatching(m.envelopes, func(rec memoryInboundRecord) bool {
+		return rec.env.Status == InboundStatusProcessed && rec.env.UpdatedAt.Before(cutoff)
 	}), nil
 }
 

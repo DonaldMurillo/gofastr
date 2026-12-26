@@ -196,3 +196,147 @@ func TestPostgresSchemaQualifiedQueueNamesStayInSchema(t *testing.T) {
 		}
 	}
 }
+
+type lostRaceTrackPopRedis struct {
+	*mockRedis
+	noScripts
+	hsetPopped bool
+	pushedMain bool
+}
+
+func (r *lostRaceTrackPopRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	if key == "jobs:delayed" {
+		return 0, nil
+	}
+	return r.mockRedis.LRem(ctx, key, count, value)
+}
+
+func (r *lostRaceTrackPopRedis) HSet(ctx context.Context, key string, values ...any) error {
+	if key == "jobs:popped" {
+		r.hsetPopped = true
+	}
+	return r.mockRedis.HSet(ctx, key, values...)
+}
+
+func (r *lostRaceTrackPopRedis) LPush(ctx context.Context, key string, values ...any) error {
+	if key == "jobs" {
+		r.pushedMain = true
+	}
+	return r.mockRedis.LPush(ctx, key, values...)
+}
+
+func TestRedisPromoteDueScriptlessLostRaceSkipsPoppedQueue(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &lostRaceTrackPopRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "d1", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("Dequeue = %v, want ErrNoJob", err)
+	}
+	if r.hsetPopped || r.pushedMain || len(r.hashes["jobs:popped"]) != 0 {
+		t.Fatalf("lost race touched poppedQueue or main queue: hset=%v lpush=%v popped=%d",
+			r.hsetPopped, r.pushedMain, len(r.hashes["jobs:popped"]))
+	}
+}
+
+type cancelAfterPushPromoteRedis struct {
+	*mockRedis
+	noScripts
+	cancel context.CancelFunc
+}
+
+func (r *cancelAfterPushPromoteRedis) LPush(ctx context.Context, key string, values ...any) error {
+	err := r.mockRedis.LPush(ctx, key, values...)
+	if err == nil && key == "jobs" && r.cancel != nil {
+		r.cancel()
+	}
+	return err
+}
+
+func (r *cancelAfterPushPromoteRedis) HDel(ctx context.Context, key string, fields ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return r.mockRedis.HDel(ctx, key, fields...)
+}
+
+func TestRedisPromoteDueScriptlessCanceledCtxStillSettlesPopped(t *testing.T) {
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &cancelAfterPushPromoteRedis{mockRedis: newMockRedis(), cancel: cancel}
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(context.Background(), Job{ID: "d2", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); err != nil {
+		t.Fatalf("promoteDue with ctx canceled after LPush = %v, want nil", err)
+	}
+	if len(r.hashes["jobs:popped"]) != 0 {
+		t.Fatalf("poppedQueue retained %d entries after canceled-ctx settle, want 0", len(r.hashes["jobs:popped"]))
+	}
+	clock.Advance(5 * time.Minute)
+	n, err := q.Reclaim(context.Background())
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0, nil (no duplicate)", n, err)
+	}
+}
+
+type failOncePoppedHDelRedis struct {
+	*mockRedis
+	noScripts
+	failed bool
+}
+
+func (r *failOncePoppedHDelRedis) HDel(ctx context.Context, key string, fields ...string) error {
+	if key == "jobs:popped" && !r.failed {
+		r.failed = true
+		return errors.New("hdel failed")
+	}
+	return r.mockRedis.HDel(ctx, key, fields...)
+}
+
+func TestRedisPromoteDueScriptlessSurfacesHDelErrorAndReclaimSkipsClaimed(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &failOncePoppedHDelRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Hour)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "d3", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); err == nil {
+		t.Fatal("promoteDue silently ignored HDel failure")
+	}
+	// Another worker dequeues the already-pushed job before the stale promote record ages out.
+	clock.Advance(30 * time.Minute)
+	if _, err := q.Dequeue(ctx); err != nil {
+		t.Fatalf("Dequeue promoted job: %v", err)
+	}
+	// Promote record is now past visibility timeout while processing entry is still live.
+	clock.Advance(45 * time.Minute)
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0 (already in processingQueue)", n, err)
+	}
+	if len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs"]) != 0 {
+		t.Fatalf("stale promote record not cleaned cleanly: popped=%d main=%d",
+			len(r.hashes["jobs:popped"]), len(r.lists["jobs"]))
+	}
+}
