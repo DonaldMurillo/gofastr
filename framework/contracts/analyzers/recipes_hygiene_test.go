@@ -675,3 +675,261 @@ func wire(r *router.Router) {
 		t.Fatalf("expected GOFASTR1907 on custom myIngestHandler without signature verification, got: %+v", rep.Diagnostics)
 	}
 }
+
+func TestTenantMiddlewareInstalledInAnotherFileSatisfiesMultiTenant(t *testing.T) {
+	entityFile := `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Use(tenantMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`
+	testFile := "package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"
+
+	// 1. Package var initialized at declaration in middleware.go, installed in main.go.
+	crossFile := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go":      entityFile,
+		"main_test.go": testFile,
+	}, nil)
+	if hasDiagRule(crossFile, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when package var tenantMW is installed in another file: %+v", crossFile.Diagnostics)
+	}
+
+	// 2. Package var assigned in init() in middleware.go, installed in main.go.
+	initAssigned := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW func(http.Handler) http.Handler
+
+func init() {
+	tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+}
+`,
+		"main.go":      entityFile,
+		"main_test.go": testFile,
+	}, nil)
+	if hasDiagRule(initAssigned, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when package var tenantMW assigned in init is installed in another file: %+v", initAssigned.Diagnostics)
+	}
+
+	// 3. Unused package var in middleware.go still fails GOFASTR1905.
+	unused := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(unused, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when package var tenantMW is never installed: %+v", unused.Diagnostics)
+	}
+
+	// 4. Function-local discarded variable in dead.go does not match unrelated local mw in main.go.
+	localShadow := runTreeContracts(t, map[string]string{
+		"dead.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+func dead() {
+	mw := tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+	_ = mw
+}
+`,
+		"main.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, mw func(http.Handler) http.Handler) {
+	app.Use(mw)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(localShadow, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when function-local discarded mw is shadowed by unrelated parameter in another file: %+v", localShadow.Diagnostics)
+	}
+
+	// 5. Package var tenantMW shadowed by parameter in another file still fails GOFASTR1905.
+	paramShadow := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, tenantMW func(http.Handler) http.Handler) {
+	app.Use(tenantMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(paramShadow, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when package var tenantMW is shadowed by a parameter in another file: %+v", paramShadow.Diagnostics)
+	}
+
+	// 6. Local := variable sharing name with unrelated package var still fails GOFASTR1905.
+	pkgNameCollision := runTreeContracts(t, map[string]string{
+		"dead.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var mw func(http.Handler) http.Handler
+
+func dead() {
+	mw := tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+	_ = mw
+}
+`,
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App) {
+	app.Use(mw)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(pkgNameCollision, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when local := shares name with unrelated package var mw: %+v", pkgNameCollision.Diagnostics)
+	}
+
+	// 7. Block-local shadow in an earlier nested block does not hide package var tenantMW later in the function.
+	blockScopedShadow := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+`,
+		"main.go": `package main
+
+import (
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+)
+
+func setup(app *framework.App, debug bool, other func(http.Handler) http.Handler) {
+	if debug {
+		tenantMW := other
+		_ = tenantMW
+	}
+	app.Use(tenantMW)
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}, {Name: "title"}},
+		Scope:  &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+		"main_test.go": testFile,
+	}, nil)
+	if hasDiagRule(blockScopedShadow, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("unexpected GOFASTR1905 when nested block-local shadow precedes app.Use(tenantMW): %+v", blockScopedShadow.Diagnostics)
+	}
+
+	// 8. Package var overwritten with a non-tenant handler still triggers GOFASTR1905.
+	overwritten := runTreeContracts(t, map[string]string{
+		"middleware.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+var tenantMW = tenant.ResolveMiddleware(func(ctx context.Context) string { return "t1" })
+
+func override(noop func(http.Handler) http.Handler) {
+	tenantMW = noop
+}
+`,
+		"main.go":      entityFile,
+		"main_test.go": testFile,
+	}, nil)
+	if !hasDiagRule(overwritten, contracts.RuleTenantMisconfigured) {
+		t.Fatalf("expected GOFASTR1905 when package var tenantMW is overwritten with a non-tenant handler: %+v", overwritten.Diagnostics)
+	}
+}
