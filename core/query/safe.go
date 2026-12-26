@@ -238,16 +238,23 @@ func parseSelectColumn(s string) (string, bool) {
 		return s, true
 	}
 	if prefix, ok := strings.CutSuffix(s, ".*"); ok {
-		parsed, ok := parseOrderIdent(prefix, false)
-		if !ok {
-			return "", false
-		}
-		if parsed == prefix {
-			return s, true
-		}
-		return parsed + ".*", true
+		return parseSuffixedSelectIdent(s, prefix, ".*")
+	}
+	if prefix, ok := strings.CutSuffix(s, "||''"); ok {
+		return parseSuffixedSelectIdent(s, prefix, "||''")
 	}
 	return parseOrderIdent(s, false)
+}
+
+func parseSuffixedSelectIdent(raw, prefix, suffix string) (string, bool) {
+	parsed, ok := parseOrderIdent(prefix, false)
+	if !ok {
+		return "", false
+	}
+	if parsed == prefix {
+		return raw, true
+	}
+	return parsed + suffix, true
 }
 
 func isPositiveIntLiteral(s string) bool {

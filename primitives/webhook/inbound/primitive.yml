@@ -43,7 +43,7 @@ invariants:
       - test: battery/webhook.TestIngest_Dedupe_SecondGets200
       - test: battery/webhook.TestIngest_QueueNil_Dedupes
   - id: dedupe-key-registers-after-enqueue
-    rule: With a Queue, stores implementing inboundDedupeClaimer reserve (source, dedupe_key) as an in-flight claim on ingest (answering concurrent duplicates 503 until committed), commit the claim after enqueue succeeds, and release or expire it on failure so a never-enqueued delivery never acks 200; stores without inboundDedupeClaimer register the key only after enqueue succeeds.
+    rule: With a Queue, stores implementing inboundDedupeClaimer reserve (source, dedupe_key) as an in-flight claim on ingest (answering concurrent duplicates 503 until committed), commit the claim after enqueue succeeds, and release or expire-and-fence it on failure so a never-enqueued delivery never acks 200 and an expired claim cannot be double-processed by a late worker; stores without inboundDedupeClaimer register the key only after enqueue succeeds.
     enforced_by:
       - test: battery/webhook.TestIngest_RedeliveryAfterEnqueueFailure
       - test: battery/webhook.TestRedeliverySurvivesFailedCleanup

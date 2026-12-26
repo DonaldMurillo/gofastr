@@ -607,22 +607,28 @@ func (q *RedisQueue) promoteDelayedEntry(ctx context.Context, raw string, now ti
 }
 
 // promoteDelayedScriptless moves one due job when the Redis client does not
-// implement ScriptRunner. It claims ownership with LRem before touching
-// poppedQueue so losing racers never write recovery records or push duplicates,
-// then holds a recovery record across LPush. Without Lua scripts, a hard crash
-// between LPush and HDel preserves at-least-once delivery via Reclaim.
+// implement ScriptRunner. It records a unique per-attempt :promote: entry in
+// poppedQueue before calling LRem so neither a crash nor a canceled LRem that
+// Redis already applied can lose the job. Losing racers (LRem == 0) clear only
+// their own entry and skip LPush; Reclaim deduplicates stale :promote: entries
+// against both processingQueue and delayedQueue before re-enqueueing.
 func (q *RedisQueue) promoteDelayedScriptless(ctx context.Context, raw string, now time.Time) error {
+	rec := strconv.FormatInt(now.UnixNano(), 10) + ":promote:" + randomID()
+	if err := q.recordPop(ctx, rec, raw); err != nil {
+		return fmt.Errorf("dequeue: record delayed promote: %w", err)
+	}
 	n, err := q.client.LRem(ctx, q.delayedQueue, 1, raw)
 	if err != nil {
+		// Do not settle rec here: Redis may have applied LRem before the error
+		// (e.g. context canceled in flight). Reclaim deduplicates against
+		// delayedQueue before moving rec to queueName.
 		return fmt.Errorf("dequeue: take due delayed job: %w", err)
 	}
 	if n != 1 {
+		if derr := q.settleErr(ctx, rec); derr != nil {
+			return fmt.Errorf("dequeue: clear lost delayed promote: %w", derr)
+		}
 		return nil
-	}
-	rec := strconv.FormatInt(now.UnixNano(), 10) + ":promote:" + randomID()
-	if err := q.recordPop(ctx, rec, raw); err != nil {
-		_ = q.recoveryPush(ctx, q.delayedQueue, raw)
-		return fmt.Errorf("dequeue: record delayed promote: %w", err)
 	}
 	if err := q.client.LPush(ctx, q.queueName, raw); err != nil {
 		return q.rollbackDelayedPromote(ctx, rec, raw, err)
@@ -854,19 +860,15 @@ func (q *RedisQueue) reclaimPops(ctx context.Context) (int, error) {
 }
 
 func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string) (bool, error) {
-	var job Job
-	if json.Unmarshal([]byte(raw), &job) == nil {
-		cur, _, found, err := q.currentClaim(ctx, job.ID)
-		if err != nil {
-			return false, nil
-		}
-		alreadyClaimed := found && (strings.HasPrefix(token, "promote:") ||
-			subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) == 1)
-		if alreadyClaimed {
-			if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
-				return false, fmt.Errorf("reclaim: drop pop record: %w", err)
-			}
-			return false, nil
+	isPromote := strings.HasPrefix(token, "promote:")
+	if dropped, err := q.dropClaimedPop(ctx, field, raw, token, isPromote); err != nil || dropped {
+		return false, err
+	}
+	if isPromote {
+		// Remove any still-delayed copy (e.g. crash between recordPop and LRem)
+		// so Reclaim moves the job onto queueName once instead of duplicating it.
+		if _, err := q.client.LRem(ctx, q.delayedQueue, 1, raw); err != nil {
+			return false, fmt.Errorf("reclaim: remove delayed copy: %w", err)
 		}
 	}
 	moved, _, err := q.moveField(ctx, q.poppedQueue, field, raw, q.queueName, raw)
@@ -874,6 +876,27 @@ func (q *RedisQueue) reclaimPop(ctx context.Context, field, raw, token string) (
 		return false, fmt.Errorf("reclaim: put back a popped job: %w", err)
 	}
 	return moved, nil
+}
+
+func (q *RedisQueue) dropClaimedPop(ctx context.Context, field, raw, token string, isPromote bool) (bool, error) {
+	var job Job
+	if json.Unmarshal([]byte(raw), &job) != nil {
+		return false, nil
+	}
+	cur, _, found, err := q.currentClaim(ctx, job.ID)
+	if err != nil {
+		return true, nil
+	}
+	if !found {
+		return false, nil
+	}
+	if !isPromote && subtle.ConstantTimeCompare([]byte(cur.ClaimToken), []byte(token)) != 1 {
+		return false, nil
+	}
+	if _, err := q.releaseField(ctx, q.poppedQueue, field, raw); err != nil {
+		return false, fmt.Errorf("reclaim: drop pop record: %w", err)
+	}
+	return true, nil
 }
 
 // Replay implements Replayable.

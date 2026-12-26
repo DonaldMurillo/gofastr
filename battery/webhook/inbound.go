@@ -83,7 +83,14 @@ type inboundDedupeClaimer interface {
 	ReleaseDedupeKey(ctx context.Context, id string) error
 }
 
-const defaultInboundClaimTTL = 30 * time.Second
+const (
+	defaultInboundClaimTTL = 30 * time.Second
+	inboundEnqueueTimeout  = defaultInboundClaimTTL / 2
+	// inboundClaimExpired fences an envelope whose in-flight ingest claim
+	// timed out and was reclaimed by a retry, so any late-arriving worker or
+	// commit for the abandoned attempt is refused.
+	inboundClaimExpired int64 = -1
+)
 
 // InboundVerifier verifies an inbound request's authenticity.
 type InboundVerifier func(r *http.Request, body []byte) error
@@ -311,7 +318,9 @@ func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 		"envelope_id": env.ID,
 		"source":      cfg.Source,
 	})
-	qerr := cfg.Queue.Enqueue(r.Context(), queue.Job{
+	enqueueCtx, enqueueCancel := context.WithTimeout(r.Context(), inboundEnqueueTimeout)
+	defer enqueueCancel()
+	qerr := cfg.Queue.Enqueue(enqueueCtx, queue.Job{
 		Type:    cfg.JobType,
 		Payload: payload,
 	})

@@ -103,7 +103,7 @@ func (m *MemoryInboundStore) classifyOrExpireClaimLocked(id string, cur memoryIn
 		return errDedupeInFlight
 	}
 	cur.env.DedupeKey = ""
-	cur.claimUntil = 0
+	cur.claimUntil = inboundClaimExpired
 	cur.env.Status = InboundStatusFailed
 	cur.env.LastError = "ingest claim expired"
 	cur.env.UpdatedAt = now
@@ -111,11 +111,12 @@ func (m *MemoryInboundStore) classifyOrExpireClaimLocked(id string, cur memoryIn
 	return nil
 }
 
-// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue succeeds.
+// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
+// succeeds; an already-expired fenced claim is never un-fenced.
 func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if rec, ok := m.envelopes[id]; ok {
+	if rec, ok := m.envelopes[id]; ok && rec.claimUntil > 0 {
 		rec.claimUntil = 0
 		m.envelopes[id] = rec
 	}
@@ -159,6 +160,9 @@ func (m *MemoryInboundStore) UpdateEnvelope(_ context.Context, e InboundEnvelope
 	if e.DedupeKey == "" {
 		e.DedupeKey = rec.env.DedupeKey
 	}
+	if rec.claimUntil < 0 {
+		return nil
+	}
 	if isTerminalInboundStatus(rec.env.Status) && e.Status != InboundStatusProcessed {
 		return nil
 	}
@@ -192,7 +196,7 @@ func (m *MemoryInboundStore) MarkEnvelopeProcessing(_ context.Context, id string
 	if !ok {
 		return false, nil
 	}
-	if isTerminalInboundStatus(rec.env.Status) {
+	if rec.claimUntil < 0 || isTerminalInboundStatus(rec.env.Status) {
 		return false, nil
 	}
 	rec.env.Status = InboundStatusProcessing
