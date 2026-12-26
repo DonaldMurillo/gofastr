@@ -159,7 +159,7 @@
         Allows http(s), mailto, tel, relative paths, anchors, and data:image/*; rejects
         javascript:, vbscript:, and other data: payloads (stripping all whitespace/C0 controls). */
     _isUnsafeSignalUrl(attr, value) {
-      if (!/^(href|src|action|xlink:href|formaction)$/i.test(attr || '')) return false;
+      if (!['href', 'src', 'action', 'xlink:href', 'formaction'].includes(String(attr || '').toLowerCase())) return false;
       const trimmed = String(value || '').replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
       if (trimmed.startsWith('javascript:') || trimmed.startsWith('vbscript:')) return true;
       return trimmed.startsWith('data:') && !trimmed.startsWith('data:image/');
