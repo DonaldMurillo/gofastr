@@ -103,6 +103,7 @@ func hasRuleFinding(findings []AuditFinding, ruleID string) bool {
 func testCleanTasteVec(hbr, ws, gini float64) *TasteVector {
 	return &TasteVector{
 		HasDOMTelemetry:          true,
+		HasSurfaceSamples:        true,
 		HasPixelTelemetry:        true,
 		HeadingBodyRatio:         hbr,
 		HeadingWeightDelta:       300,
@@ -121,6 +122,7 @@ func testCleanTasteVec(hbr, ws, gini float64) *TasteVector {
 func testSlopTasteVec(hbr, ws float64, ctas int) *TasteVector {
 	return &TasteVector{
 		HasDOMTelemetry:          true,
+		HasSurfaceSamples:        true,
 		HasPixelTelemetry:        true,
 		HeadingBodyRatio:         hbr,
 		HeadingWeightDelta:       0,
@@ -858,5 +860,20 @@ func TestMissingH1WeightUsesNeutralBradleyTerryFeature(t *testing.T) {
 	boldH1 := buildTasteVector(`{"h1_font_size_px":28,"body_font_size_px":14,"h1_font_weight":700,"body_font_weight":400}`, nil, 0, 0, "light")
 	if got := ExtractTasteFeatures(boldH1)[1]; got != 300 {
 		t.Fatalf("measured bold h1 heading_weight_delta feature = %v, want 300", got)
+	}
+}
+
+func TestMissingSurfaceFeature(t *testing.T) {
+	vec := &TasteVector{HasDOMTelemetry: true}
+	evaluateSurfaceSeparations(vec, nil, "light", false)
+	if got := ExtractTasteFeatures(vec)[15]; got != 0.08 {
+		t.Errorf("missing separation = %v, want neutral 0.08", got)
+	}
+	if got := DefaultBradleyTerryModel().Score(vec, nil).Attributions["min_effective_surface_sep"]; got != 0 {
+		t.Errorf("missing separation contributed %v to the score", got)
+	}
+	evaluateSurfaceSeparations(vec, []tasteSurfaceSample{{BG: "#ffffff", ParentBG: "#ffffff"}}, "light", false)
+	if !vec.HasSurfaceSamples || ExtractTasteFeatures(vec)[15] != 0 {
+		t.Error("measured zero separation must be preserved")
 	}
 }

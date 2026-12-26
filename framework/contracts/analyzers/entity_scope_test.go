@@ -117,3 +117,61 @@ func wire(app adapter) {
 		t.Fatalf("unexpected GOFASTR1905 on wrapped adapter results: %+v", report.Diagnostics)
 	}
 }
+
+func TestIndirectTenantWrapperScope(t *testing.T) {
+	const setup = scopeImports + `
+func setup(app *fw.App, names []string) {
+	app.Entity("projects",fw.EntityConfig{Fields:[]schema.Field{{Name:"org_id"},{Name:"email"}}})
+`
+	const dynamic = `for _, n := range names { e, _ := app.Registry.Get(n); ten.WithMultiTenant(e, ten.DefaultTenantConfig()) }`
+	const helper = `package main
+import fw "github.com/DonaldMurillo/gofastr/framework"
+import ten "github.com/DonaldMurillo/gofastr/framework/tenant"
+func scopeProject(a *fw.App) { e, _ := a.Registry.Get("projects"); fw.WithMultiTenant(e, ten.DefaultTenantConfig()) }
+`
+	const byPointer = `package main
+import ten "github.com/DonaldMurillo/gofastr/framework/tenant"
+import "github.com/DonaldMurillo/gofastr/framework/entity"
+func wrap(e *entity.Entity) { ten.WithMultiTenant(e, ten.DefaultTenantConfig()) }
+`
+	for _, tc := range []struct {
+		name, body, extra, file string
+		wantMissing             bool
+	}{
+		{"loop", dynamic, "", "", false},
+		{"pointer helper", `e, _ := app.Registry.Get("projects"); wrap(e)`, byPointer, "scope.go", false},
+		{"other pointer", `e, _ := app.Registry.Get("users"); wrap(e)`, byPointer, "scope.go", true},
+		{"shadowed helper", `wrap := other; e, _ := app.Registry.Get("projects"); wrap(e)`, byPointer, "scope.go", true},
+		{"other app helper", "scopeProject(other)", helper, "scope.go", true},
+		{"dynamic helper", "scopeProject(app)", strings.ReplaceAll(helper, `Get("projects")`, `Get(name)`), "scope.go", false},
+		{"helper", "scopeProject(app)", helper, "scope.go", false},
+		{"independent helper app", "", scopeImports + `func otherSetup() {
+			app := fw.NewApp()
+			e, _ := app.Registry.Get("projects")
+			ten.WithMultiTenant(e, ten.DefaultTenantConfig())
+		}`, "other.go", true},
+		{"separate registration function", "", helper, "scope.go", false},
+		{"different name", "scopeProject(app)", strings.ReplaceAll(helper, "projects", "users"), "scope.go", true},
+		{"different package", "", helper, "other/scope.go", true},
+		{"shadowed app", "{ app := other; " + dynamic + " }", "", "", true},
+		{"replaced app", "app = other; " + dynamic, "", "", true},
+		{"replaced registry", "app.Registry = other.Registry; " + dynamic, "", "", true},
+		{"shadowed app helper", "{ app := other; scopeProject(app) }", helper, "scope.go", true},
+		{"other app", strings.ReplaceAll(dynamic, "app.Registry", "other.Registry"), "", "", true},
+		{"unrelated wrapper", strings.ReplaceAll(dynamic, "ten.WithMultiTenant", "other.WithMultiTenant"), "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{"main.go": setup + tc.body + "\n}"}
+			if tc.file != "" {
+				files[tc.file] = tc.extra
+			}
+			report := runTreeContracts(t, files, nil)
+			if hasDiagRule(report, contracts.RuleTenantMisconfigured) != tc.wantMissing {
+				t.Errorf("GOFASTR1905 should report missing scope = %v", tc.wantMissing)
+			}
+			if !hasDiagRule(report, contracts.RuleUnscopedPII) {
+				t.Error("uncertain wrapper credited as proven PII isolation")
+			}
+		})
+	}
+}

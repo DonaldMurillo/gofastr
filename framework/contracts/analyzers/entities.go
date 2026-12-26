@@ -296,6 +296,9 @@ func (s configSite) entities() []EntityInfo {
 		info := EntityInfo{Name: name, Package: s.pkg, File: s.file, Line: s.pass.Position(call.Pos()).Line, Pos: call.Pos()}
 		readEntityConfig(lit, &info, s)
 		info.MultiTenant = info.MultiTenant || s.tenantWrapped(call, name, stack)
+		if !info.MultiTenant && !info.ScopeUnread {
+			info.ScopeUnread = s.indirectTenantWrapper(call, name)
+		}
 		out = append(out, info)
 		return true
 	})

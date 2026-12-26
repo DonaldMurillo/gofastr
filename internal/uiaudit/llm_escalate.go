@@ -77,10 +77,6 @@ func NewBYOLLMAuditor(cfg LLMConfig) *BYOLLMAuditor {
 
 // AuditLayout sends the masked layout prompt to the configured LLM for strict audit-output-v1 output.
 func (a *BYOLLMAuditor) AuditLayout(ctx context.Context, prompt string, snap *PageSnapshot) (NeuralAuditResult, error) {
-	if !a.cfg.Enabled() {
-		return NeuralAuditResult{}, errors.New("byo-llm not configured")
-	}
-	t0 := time.Now()
 	userPrompt := "Review this GoFastr page layout snapshot and reply ONLY in strict audit-output-v1 format:\n" +
 		"  PASS: <short reason>\n" +
 		"  or\n" +
@@ -88,7 +84,21 @@ func (a *BYOLLMAuditor) AuditLayout(ctx context.Context, prompt string, snap *Pa
 		"  rule=<" + strings.Join(CanonicalRuleIDs(), "|") + "> node=<$NODEk|none> severity=<high|medium|low> reason=<short reason>\n\n" +
 		prompt
 
-	text, err := a.callProvider(ctx, SystemPrompt, userPrompt, 220, a.cfg.IncludeImage, snap)
+	return a.auditPrompt(ctx, SystemPrompt, userPrompt, snap)
+}
+
+// AuditCustomRule asks for a single decision using only the project's rule ID.
+func (a *BYOLLMAuditor) AuditCustomRule(ctx context.Context, rule DeclarativeRule, prompt string, snap *PageSnapshot) (NeuralAuditResult, error) {
+	system := fmt.Sprintf("Evaluate only the supplied project rule against the masked layout. Reply with exactly one of:\nPASS: <short reason>\nISSUE: rule=%s node=<$NODEk|none> severity=%s reason=<short reason>\nUse only provided node slots or none.", rule.ID, rule.Severity)
+	return a.auditPrompt(ctx, system, rule.Prompt+"\n\n"+prompt, snap)
+}
+
+func (a *BYOLLMAuditor) auditPrompt(ctx context.Context, system, userPrompt string, snap *PageSnapshot) (NeuralAuditResult, error) {
+	if !a.cfg.Enabled() {
+		return NeuralAuditResult{}, errors.New("byo-llm not configured")
+	}
+	t0 := time.Now()
+	text, err := a.callProvider(ctx, system, userPrompt, 220, a.cfg.IncludeImage, snap)
 	if err != nil {
 		return NeuralAuditResult{}, err
 	}
