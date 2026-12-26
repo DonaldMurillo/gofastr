@@ -690,7 +690,6 @@
 18 cmd/gofastr/internal/appspec/decode.go decodeappTheme
 18 cmd/gofastr/internal/appspec/decode.go normalizeStatFilters
 16 cmd/gofastr/internal/appspec/decode.go rejectUnknownKeys
-120 cmd/gofastr/internal/appspec/decode_entity.go decodeAppSpecEntities
 49 cmd/gofastr/internal/appspec/decode_entity.go decodeEntityReadScope
 24 cmd/gofastr/internal/appspec/decode_entity.go decodeRelations
 27 cmd/gofastr/internal/appspec/decode_entity.go mergeEntityExposureDeclaration
