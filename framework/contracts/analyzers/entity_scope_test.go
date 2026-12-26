@@ -199,3 +199,88 @@ func wrap(e *entity.Entity) { ten.WithMultiTenant(e, ten.DefaultTenantConfig()) 
 		})
 	}
 }
+
+func TestTenantWrapperSetupTargets(t *testing.T) {
+	const register = `app.Entity("projects", fw.EntityConfig{Fields: []schema.Field{{Name:"org_id"}, {Name:"email"}}})`
+	const wrapper = `{ e, _ := app.Registry.Get("projects"); ten.WithMultiTenant(e, ten.DefaultTenantConfig()) }`
+	const module = `package tenancy
+import fw "github.com/DonaldMurillo/gofastr/framework"
+import ten "github.com/DonaldMurillo/gofastr/framework/tenant"
+type Module struct{}
+func Scope(app *fw.App) ` + wrapper + `
+func (*Module) Register(app *fw.App) ` + wrapper + `
+`
+	const entities = `func (Module) Entities(app *fw.App) { ` + register + ` }`
+	const main = scopeImports + `
+import "example.com/testapp/internal/scope"
+import alias "example.com/testapp/internal/other"
+import . "example.com/testapp/internal/extra"
+type local struct{}
+func (local) Register(app *fw.App) ` + wrapper + `
+type unrelated struct{}
+func (unrelated) Register(app *fw.App) {}
+func (unrelated) Scope(app *fw.App) {}
+func setup(app, other *fw.App, m *tenancy.Module) {
+`
+	for _, tc := range []struct {
+		name, setup string
+		missing     bool
+	}{
+		{"import by declared package name", register + "; tenancy.Scope(app)", false},
+		{"same function name in aliased package", register + "; alias.Scope(app)", true},
+		{"same method and type in aliased package", register + "; alias.Module{}.Register(app)", true},
+		{"aliased wrapper", register + "; alias.Wrap(app)", false},
+		{"dot import", register + "; Apply(app)", false},
+		{"shadowed dot import", register + "; Apply := ignore; Apply(app)", true},
+		{"dot imported type", register + "; Extra{}.Register(app)", false},
+		{"nested local", register + "; { var mod local; mod.Register(app) }", false},
+		{"nested receiver shadow", register + "; { m := unrelated{}; m.Register(app) }", true},
+		{"nested typed receiver shadow", register + "; { var m unrelated; m.Register(app) }", true},
+		{"nested registration shadow", "{ app := other; " + register + " }; tenancy.Scope(app)", true},
+		{"completed receiver shadow", register + "; { var m unrelated; use(m) }; m.Register(app)", false},
+		{"typed method parameter", register + "; m.Register(app)", false},
+		{"method on pointer literal", register + "; mod := &tenancy.Module{}; mod.Register(app)", false},
+		{"method on new pointer", register + "; new(tenancy.Module).Register(app)", false},
+		{"parenthesized helper", register + "; (tenancy.Scope)(app)", false},
+		{"method on declared local", register + "; var mod local; mod.Register(app)", false},
+		{"method on literal", register + "; local{}.Register(app)", false},
+		{"unrelated receiver", register + "; unrelated{}.Register(app)", true},
+		{"shadowed package", register + "; tenancy := unrelated{}; tenancy.Scope(app)", true},
+		{"other app", register + "; m.Register(other)", true},
+		{"conditional import call", register + "; if enabled { tenancy.Scope(app) }", true},
+		{"method registration and imported wrapper", "m.Entities(app); tenancy.Scope(app)", false},
+		{"two methods", "m.Entities(app); m.Register(app)", false},
+		{"other app after method registration", "m.Entities(app); m.Register(other)", true},
+		{"wrong order", "tenancy.Scope(app); m.Entities(app)", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := module
+			if !strings.Contains(tc.setup, register) {
+				src += entities
+			}
+			report := runTreeContracts(t, map[string]string{
+				"main.go":                  main + tc.setup + "\n}",
+				"internal/scope/module.go": src,
+				"internal/extra/extra.go": `package extra
+import fw "github.com/DonaldMurillo/gofastr/framework"
+import ten "github.com/DonaldMurillo/gofastr/framework/tenant"
+type Extra struct{}
+func (Extra) Register(app *fw.App) ` + wrapper + `
+func Apply(app *fw.App) ` + wrapper,
+				"internal/other/module.go": `package other
+import fw "github.com/DonaldMurillo/gofastr/framework"
+import ten "github.com/DonaldMurillo/gofastr/framework/tenant"
+type Module struct{}
+func Scope(app *fw.App) {}
+func (Module) Register(app *fw.App) {}
+func Wrap(app *fw.App) ` + wrapper,
+			}, nil)
+			if hasDiagRule(report, contracts.RuleTenantMisconfigured) != tc.missing {
+				t.Errorf("want missing scope = %v, got %+v", tc.missing, report.Diagnostics)
+			}
+			if !hasDiagRule(report, contracts.RuleUnscopedPII) {
+				t.Error("indirect wrapper established PII isolation")
+			}
+		})
+	}
+}
