@@ -65,6 +65,20 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Two copies of one inbound webhook that arrive together run once, not twice.**
+  With a `Queue` and a `DedupeKeyFunc`, a second delivery that arrives while the
+  first is still being queued now gets a 503 with `Retry-After`, and
+  so does a first delivery whose dedupe claim could not be committed. Senders
+  that retry on 5xx need no change. Older replicas do not know these claims, so
+  replace them all in one deploy, and pause the sender or drain the inbound queue
+  before a downgrade.
+
+- **A Postgres queue in a named schema keeps its scheduler tables on upgrade.**
+  Long `schema.table` names were cut differently before. Existing schedules,
+  occurrences, leases and indexes stay under the names they have. A new install
+  uses the new names, so rolling it back to an older release starts that
+  release's scheduler on empty tables.
+
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
   minimised one. It did nothing while the window was hidden, which is where
   `Tray.CloseHidesWindow` puts it.

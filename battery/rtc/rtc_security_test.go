@@ -743,6 +743,14 @@ func TestRemoteRosterRefusesPeerIDHijack(t *testing.T) {
 			t.Fatalf("evRoster swapped remote peer-carol owner to %q", p.User)
 		}
 	}
+	// Peers hides a remote entry behind the local peer of the same id, so look
+	// at what was stored: it would surface once alice leaves.
+	s1.mu.Lock()
+	stored, kept := s1.remoteViewLocked("room1", time.Now())["peer-alice"]
+	s1.mu.Unlock()
+	if kept {
+		t.Fatalf("evRoster stored a remote peer-alice owned by %q behind the local one", stored.User)
+	}
 }
 
 func TestRTCRefusesCrossSiteFetchMetadata(t *testing.T) {

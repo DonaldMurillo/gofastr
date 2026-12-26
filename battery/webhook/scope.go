@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -189,7 +190,8 @@ func (m *Manager) SubscribeInCapped(ctx context.Context, s Scope, sub Subscriber
 		if err != nil {
 			return Subscriber{}, err
 		}
-		if len(have) >= limit {
+		update := slices.ContainsFunc(have, func(h Subscriber) bool { return h.ID == prepared.ID })
+		if !update && len(have) >= limit {
 			return Subscriber{}, ErrScopeLimit
 		}
 	}

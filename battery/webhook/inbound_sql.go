@@ -253,14 +253,24 @@ func (s *SQLInboundStore) classifyDedupeConflict(ctx context.Context, source, ke
 }
 
 // CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
-// succeeds; an already-expired fenced claim is never un-fenced.
+// succeeds. An expired, fenced claim stays fenced and returns
+// errDedupeClaimLost, as does a missing envelope.
 func (s *SQLInboundStore) CommitDedupeKey(ctx context.Context, id string) error {
-	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until > 0",
+	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until >= 0",
 		s.table, s.placeholder(1))
-	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, q, id)
+	var n int64
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		res, err := s.db.ExecContext(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
 		return err
 	})
+	if err == nil && n == 0 {
+		return errDedupeClaimLost
+	}
+	return err
 }
 
 // ReleaseDedupeKey atomically releases and fences an uncommitted in-flight

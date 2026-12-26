@@ -311,8 +311,8 @@ func assertStaleClaimExpires(t *testing.T, s InboundStore, base time.Time, setNo
 
 	// Late CommitDedupeKey cannot un-fence the expired envelope, and a late worker
 	// must be refused by MarkEnvelopeProcessing so the event cannot run twice.
-	if err := claimer.CommitDedupeKey(context.Background(), "crashed-1"); err != nil {
-		t.Fatalf("late CommitDedupeKey: %v", err)
+	if err := claimer.CommitDedupeKey(context.Background(), "crashed-1"); !errors.Is(err, errDedupeClaimLost) {
+		t.Fatalf("late CommitDedupeKey = %v, want errDedupeClaimLost", err)
 	}
 	procClaimer := s.(envelopeProcessingClaimer)
 	admitted, err := procClaimer.MarkEnvelopeProcessing(context.Background(), "crashed-1")

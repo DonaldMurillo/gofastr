@@ -101,6 +101,10 @@ var ErrDuplicateDedupeKey = errors.New("webhook: duplicate inbound dedupe key")
 
 var errDedupeInFlight = errors.New("webhook: inbound dedupe key in flight")
 
+// errDedupeClaimLost reports a commit for an envelope whose claim a retry
+// already took over, or whose row is gone: its queued job will not run.
+var errDedupeClaimLost = errors.New("webhook: inbound dedupe claim lost")
+
 var errVerifyFailed = i18n.NewError(reasonVerifyFailed)
 
 var reasonVerifyFailed = i18n.Define("webhook.verify_failed", "signature verification failed")
@@ -241,8 +245,7 @@ func persistInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 		return false
 	}
 	if errors.Is(perr, errDedupeInFlight) {
-		w.Header().Set("Retry-After", "1")
-		i18n.HTTPError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
+		writeInboundRetry(w, r)
 		return false
 	}
 	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
@@ -331,8 +334,16 @@ func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return false
 	}
-	commitOrRegisterInboundDedupe(ctx, cfg.Store, env, dedupeKey, logf)
+	if !commitOrRegisterInboundDedupe(ctx, cfg.Store, env, dedupeKey, logf) {
+		writeInboundRetry(w, r)
+		return false
+	}
 	return true
+}
+
+func writeInboundRetry(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "1")
+	i18n.HTTPError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
 }
 
 func recordInboundEnqueueFailure(ctx context.Context, store InboundStore, env InboundEnvelope, qerr error, logf func(string, ...any)) {
@@ -352,19 +363,24 @@ func recordInboundEnqueueFailure(ctx context.Context, store InboundStore, env In
 	}
 }
 
-func commitOrRegisterInboundDedupe(ctx context.Context, store InboundStore, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) {
+// commitOrRegisterInboundDedupe settles the dedupe key of a queued envelope.
+// It reports false when the claim was not committed: a later retry can still
+// fence this envelope, so the sender must not be told it was accepted.
+func commitOrRegisterInboundDedupe(ctx context.Context, store InboundStore, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) bool {
 	if dedupeKey == "" {
-		return
+		return true
 	}
 	if claimer, ok := store.(inboundDedupeClaimer); ok && env.DedupeKey != "" {
 		if err := claimer.CommitDedupeKey(ctx, env.ID); err != nil {
 			logf("webhook: envelope %s: committing dedupe key after enqueue failed: %v", env.ID, err)
+			return false
 		}
-		return
+		return true
 	}
 	if env.DedupeKey == "" {
 		registerInboundDedupeKey(ctx, store, env, dedupeKey, logf)
 	}
+	return true
 }
 
 func registerInboundDedupeKey(ctx context.Context, store InboundStore, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) {

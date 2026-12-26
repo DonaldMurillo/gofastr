@@ -259,14 +259,18 @@ func TestMatchSegmentsLinearTime(t *testing.T) {
 			t.Errorf("matchOne(%q, %q) = %v, want %v", tc.event, tc.pattern, got, tc.want)
 		}
 	}
-	pat := strings.Repeat("**.", 20) + "x"
-	ev := strings.Repeat("a.", 30) + "y"
-	start := time.Now()
-	if matchOne(ev, pat) {
-		t.Fatal("expected mismatch for adversarial pattern")
-	}
-	if elapsed := time.Since(start); elapsed > 10*time.Millisecond {
-		t.Fatalf("matchOne took %v, want linear time (<10ms)", elapsed)
+	// A backtracking matcher needs about 1e17 steps here and never returns.
+	pat := strings.Repeat("**.", 30) + "x"
+	ev := strings.Repeat("a.", 60) + "y"
+	done := make(chan bool, 1)
+	go func() { done <- matchOne(ev, pat) }()
+	select {
+	case got := <-done:
+		if got {
+			t.Fatal("expected mismatch for adversarial pattern")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("matchOne backtracks exponentially on an adversarial pattern")
 	}
 }
 

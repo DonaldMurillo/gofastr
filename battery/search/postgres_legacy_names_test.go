@@ -17,7 +17,7 @@ import (
 func TestPostgresSchemaQualifiedUpgradeKeepsOneIndexPairAndTrigger(t *testing.T) {
 	db := openSearchPG(t)
 	ctx := context.Background()
-	schema := fmt.Sprintf("lgy%d", time.Now().UnixNano()%1_000_000_000)
+	schema := fmt.Sprintf("lgy%09d", time.Now().UnixNano()%1_000_000_000)
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
@@ -78,5 +78,19 @@ func renameSearchObjectsToLegacy(t *testing.T, db *sql.DB, old *PostgresSearch, 
 	if _, err := db.Exec(fmt.Sprintf("ALTER TRIGGER %s ON %s RENAME TO %s",
 		query.QuoteIndexName(old.prefixTrg), old.quotedTable, query.QuoteIndexName(legacyTrg))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Postgres stores a table under the first 63 bytes of its name, and CREATE
+// INDEX IF NOT EXISTS skips an index whose name any relation already has.
+func TestTsvIndexNameNeverEqualsTheStoredTableName(t *testing.T) {
+	for n := 50; n <= 80; n++ {
+		base := strings.Repeat("x", n)
+		for _, table := range []string{base, "tenant." + base} {
+			_, index := splitPGIdent(pgTsvIndexName(table))
+			if index == base[:min(n, 63)] || len(index) > 63 {
+				t.Errorf("%d-byte table %q: index name %q collides or is too long", n, table, index)
+			}
+		}
 	}
 }

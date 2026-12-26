@@ -699,23 +699,34 @@ func (s *DurableScheduler) keepLegacySchedulerTables() error {
 		return nil
 	}
 	legacy := make(map[string]bool, len(schedulerSuffixes))
-	for _, suffix := range schedulerSuffixes {
-		keep, err := q.keepLegacySchedulerName(schema, suffix)
+	indexSchema := schema
+	for _, suffix := range schedulerSuffixes { // tables come before their indexes
+		keep, err := q.keepLegacySchedulerName(schema, indexSchema, suffix)
 		if err != nil {
 			return err
 		}
 		legacy[suffix] = keep
+		if keep && suffix == "_scheduler_occurrences" {
+			indexSchema, _ = splitSchemaTable(q.legacySchedulerName(suffix))
+		}
 	}
 	q.schedulerLegacy = legacy
 	return nil
 }
 
-func (q *DBQueue) keepLegacySchedulerName(schema, suffix string) (bool, error) {
+// keepLegacySchedulerName reports whether only the pre-upgrade name exists. The
+// old cut could drop the schema from a name: such a table was created through
+// the search path, while an index always sits in its table's schema.
+func (q *DBQueue) keepLegacySchedulerName(schema, indexSchema, suffix string) (bool, error) {
 	current, old := q.schedulerName(suffix), q.legacySchedulerName(suffix)
-	if oldSchema, base := splitSchemaTable(old); current == old || oldSchema != schema || base == "" {
+	oldSchema, base := splitSchemaTable(old)
+	if current == old || base == "" {
 		return false, nil
 	}
-	if has, err := q.pgRelExists(schema, old); err != nil || !has {
+	if strings.HasSuffix(suffix, "_idx") {
+		schema, oldSchema = indexSchema, indexSchema
+	}
+	if has, err := q.pgRelExists(oldSchema, old); err != nil || !has {
 		return false, err
 	}
 	has, err := q.pgRelExists(schema, current)

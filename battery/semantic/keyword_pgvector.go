@@ -20,7 +20,7 @@ func (k pgKeyword) Search(ctx context.Context, text string, top int) ([]KeywordH
 	top = defaultTop(top)
 	q := tsqueryAny(keywordTokens(text))
 	if q == "" {
-		return nil, nil
+		return nil, ctx.Err()
 	}
 	rows, err := k.s.db.QueryContext(ctx, fmt.Sprintf(
 		`SELECT id, ts_rank(to_tsvector('simple', text), q) AS score

@@ -15,8 +15,16 @@ import (
 // by cutting the whole schema.table+suffix string keeps using them after the
 // upgrade, so its schedules still fire from the same rows.
 func TestPG_SchedulerKeepsLegacySchemaQualifiedTables(t *testing.T) {
+	t.Run("old name kept the schema", func(t *testing.T) { assertSchedulerKeepsLegacyTables(t, "lgy%09d") })
+	// 40 bytes of schema push the old cut to a hash fallback with no dot in it,
+	// so the old release created its tables through the search path.
+	t.Run("old name lost the schema", func(t *testing.T) { assertSchedulerKeepsLegacyTables(t, "lgy%037d") })
+}
+
+func assertSchedulerKeepsLegacyTables(t *testing.T, schemaFormat string) {
+	t.Helper()
 	db := pgtest.DB(t)
-	schema := fmt.Sprintf("lgy%d", time.Now().UnixNano()%1_000_000_000)
+	schema := fmt.Sprintf(schemaFormat, time.Now().UnixNano()%1_000_000_000)
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +81,14 @@ func allLegacySchedulerNames() map[string]bool {
 // the whole schema.table+suffix string, keeps those indexes after the upgrade
 // instead of building a second pair on the occurrence table.
 func TestPG_SchedulerKeepsLegacyIndexNamesWhenTablesMatch(t *testing.T) {
+	t.Run("old name kept the schema", func(t *testing.T) { assertSchedulerCopiesNoIndex(t, "lgy%09d") })
+	t.Run("old name lost the schema", func(t *testing.T) { assertSchedulerCopiesNoIndex(t, "lgy%017d") })
+}
+
+func assertSchedulerCopiesNoIndex(t *testing.T, schemaFormat string) {
+	t.Helper()
 	db := pgtest.DB(t)
-	schema := fmt.Sprintf("lgy%d", time.Now().UnixNano()%1_000_000_000)
+	schema := fmt.Sprintf(schemaFormat, time.Now().UnixNano()%1_000_000_000)
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +135,7 @@ func TestPG_SchedulerKeepsLegacyIndexNamesWhenTablesMatch(t *testing.T) {
 // building a second copy of each.
 func TestPG_QueueKeepsLegacySchemaQualifiedIndexes(t *testing.T) {
 	db := pgtest.DB(t)
-	schema := fmt.Sprintf("lgy%d", time.Now().UnixNano()%1_000_000_000)
+	schema := fmt.Sprintf("lgy%09d", time.Now().UnixNano()%1_000_000_000)
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}

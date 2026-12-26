@@ -370,11 +370,15 @@ func (q *DBQueue) indexNameFor(suffix string) (string, error) {
 }
 
 // pgRelExists reports whether schema holds a table or index named by name's
-// last segment, as CREATE INDEX and CREATE TABLE would name it.
+// last segment, as CREATE INDEX and CREATE TABLE would name it. An empty
+// schema looks along the search path.
 func (q *DBQueue) pgRelExists(schema, name string) (bool, error) {
+	rel := query.QuoteIndexName(name)
+	if schema != "" {
+		rel = query.QuoteFolded(schema) + "." + rel
+	}
 	var ok bool
-	err := q.db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`,
-		query.QuoteFolded(schema)+"."+query.QuoteIndexName(name)).Scan(&ok)
+	err := q.db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, rel).Scan(&ok)
 	return ok, err
 }
 
