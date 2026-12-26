@@ -19,7 +19,7 @@ import (
 // bug bash R1). Inside a widget a node carrying both a signal mutation
 // and data-cui-rpc mutates the signal and sends nothing, as outside one.
 func TestSignalControlsWorkInWidget(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	shown := `!document.querySelector('[data-cui-widget="dlg"]').hidden`
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var count, tab string
 	var on bool
 	if err := chromedp.Do(ctx,

@@ -36,10 +36,10 @@ type formRequest struct {
 // native-shaped query, rather than asking fetch to send a GET body. The site
 // icon catalog test exercises the real navigator and asserts document reuse.
 func TestFormIntercept_GETUsesClientNavigation(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var destination string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?spa=1"),
@@ -160,10 +160,10 @@ func startFormE2EServer(t *testing.T, recv *atomic.Pointer[formRequest]) string 
 }
 
 func TestFormIntercept_FormEnctypeSendsFormEncoded(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	var finalURL string
 	err := chromedp.Do(ctx,
@@ -200,7 +200,7 @@ func submitFormE2E(t *testing.T, query string) *formRequest {
 	t.Helper()
 	var recv atomic.Pointer[formRequest]
 	base := startFormE2EServer(t, &recv)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"+query),
@@ -223,7 +223,7 @@ func submitFormE2E(t *testing.T, query string) *formRequest {
 // browser submits it natively as urlencoded (the HTML default). This
 // is what auth/login forms want, cookies set, Location followed.
 func TestFormIntercept_NativeByDefaultForNoEnctype(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := submitFormE2E(t, "")
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/x-www-form-urlencoded") {
 		t.Errorf("expected native urlencoded for default-enctype form; Content-Type=%q (got intercepted?)", got.contentType)
@@ -237,7 +237,7 @@ func TestFormIntercept_NativeByDefaultForNoEnctype(t *testing.T) {
 // enctype="application/json" still opts INTO the SPA interceptor,
 // the runtime sends JSON body + follows Location via the SPA router.
 func TestFormIntercept_JSONEnctypeIsIntercepted(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := submitFormE2E(t, "?enctype=application/json")
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/json") {
 		t.Errorf("enctype=application/json should produce JSON; Content-Type=%q", got.contentType)
@@ -251,7 +251,7 @@ func TestFormIntercept_JSONEnctypeIsIntercepted(t *testing.T) {
 // urlencoded form opts INTO interception with urlencoded body, for
 // hosts that explicitly want SPA-style nav on a non-JSON form.
 func TestFormIntercept_DataFuiSPAOptsIn(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := submitFormE2E(t, "?spa=1")
 	// data-cui-spa + no enctype → urlencoded body via the interceptor.
 	if !strings.HasPrefix(strings.ToLower(got.contentType), "application/x-www-form-urlencoded") {

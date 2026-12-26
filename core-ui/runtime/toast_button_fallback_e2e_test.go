@@ -18,7 +18,7 @@ import (
 // takes. The click delegator called NS.toast directly and dropped its
 // null, so the button did nothing.
 func TestToastButtonFallsBackWithoutStack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestToastButtonFallsBackWithoutStack(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var text string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

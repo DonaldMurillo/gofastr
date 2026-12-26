@@ -1,0 +1,78 @@
+package codeaudit
+
+import (
+	"fmt"
+	"strings"
+)
+
+// FormatReport renders a concise 4-axis (WHERE / WHAT / EVIDENCE / HOW) report
+// clearly separating blocking `gofastr verify` errors from optional `gofastr audit code`
+// best-practice and recipe nudges.
+func FormatReport(g *CodeGraph) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "GoFastr Code & Recipe Audit (%s, %dms)\n", g.Root, g.DurationMs)
+	fmt.Fprintf(&b, "Verify errors: %d | Audit best-practices: %d | Escalated: %d | Scores: hygiene=%.0f/100 recipe=%.0f/100\n",
+		len(g.VerifyFindings), len(g.AuditFindings), len(g.Escalations), g.HygieneScore, g.RecipeScore)
+	fmt.Fprintf(&b, "Surface: %d entity(s) (%d tenant-scoped, %d owner-scoped) | %d screen(s), %d handler(s) | UI kit=%d, html=%d | auth(configured=%t, mounted=%t)\n",
+		g.Usage.Entities.Declared, g.Usage.Entities.TenantScoped, g.Usage.Entities.OwnerScoped,
+		g.Usage.Routes.Screens, g.Usage.Routes.Handler,
+		g.Usage.UI.Kit, g.Usage.UI.Elements,
+		g.Usage.Auth.Configured, g.Usage.Auth.Mounted)
+
+	if len(g.VerifyFindings) == 0 && len(g.AuditFindings) == 0 && len(g.Escalations) == 0 {
+		b.WriteString("\nClean: zero verify errors and zero recipe/hygiene nudges.\n")
+		return b.String()
+	}
+
+	if len(g.VerifyFindings) > 0 {
+		b.WriteString("\nBlocking Contract Errors (`gofastr verify` lane):\n")
+		for _, f := range g.VerifyFindings {
+			writeFinding(&b, f)
+		}
+	}
+
+	if len(g.AuditFindings) > 0 {
+		b.WriteString("\nOptional Best Practices & Recipe Nudges (`gofastr audit code` advisory lane):\n")
+		for _, f := range g.AuditFindings {
+			writeFinding(&b, f)
+		}
+	}
+
+	if len(g.Escalations) > 0 {
+		b.WriteString("\nNeeds Architectural Review (ESCALATE — re-run with --llm-url/--llm-model or annotate explicitly):\n")
+		for _, e := range g.Escalations {
+			fmt.Fprintf(&b, "  - %s:%d (%s): %s\n", e.File, e.Line, e.Target, e.Reason)
+		}
+	}
+
+	b.WriteString("\nTip: Move any rule between `gofastr audit code` (advisory) and `gofastr verify` (error) in gofastr.settings.yml:\n")
+	b.WriteString("  contracts:\n    rules:\n      GOFASTR2007: error      # promote recipe nudge into blocking verify error\n      GOFASTR1906: advisory   # demote verify rule into optional audit nudge\n")
+	return b.String()
+}
+
+func writeFinding(b *strings.Builder, f CodeFinding) {
+	tag := strings.ToUpper(f.Severity)
+	if f.Advisory {
+		tag += "|ADVISORY"
+	}
+	fmt.Fprintf(b, "\n[%s] %s", tag, f.RuleID)
+	if f.RecipeID != "" {
+		fmt.Fprintf(b, " (recipe=%s)", f.RecipeID)
+	}
+	b.WriteString("\n")
+	where := f.File
+	if f.Line > 0 {
+		where = fmt.Sprintf("%s:%d", f.File, f.Line)
+	}
+	fmt.Fprintf(b, "  WHERE:    %s\n", where)
+	fmt.Fprintf(b, "  WHAT:     %s\n", f.Summary)
+	if f.Evidence != "" {
+		fmt.Fprintf(b, "  EVIDENCE: %s (tier=%s, conf=%.2f)\n", f.Evidence, f.Stage, f.Confidence)
+	} else {
+		fmt.Fprintf(b, "  EVIDENCE: tier=%s, conf=%.2f\n", f.Stage, f.Confidence)
+	}
+	fmt.Fprintf(b, "  HOW:      %s\n", f.FixHint)
+	if f.LaneHint != "" {
+		fmt.Fprintf(b, "  LANE:     %s\n", f.LaneHint)
+	}
+}

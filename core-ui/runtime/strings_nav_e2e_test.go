@@ -82,7 +82,7 @@ func stringsNavPartial(lang, strs, id, next string) string {
 }
 
 func TestNavSwapsRuntimeStrings(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := stringsNavServer(t)
 	for _, base := range []string{"/s", "/k", "/e", "/f"} {
 		stringsNavFlips(t, srv, base)
@@ -145,7 +145,7 @@ func stringsNavServer(t *testing.T) *httptest.Server {
 // stringsNavFlips follows links en → es → en, then Back, under base and
 // checks the runtime strings follow each page's language.
 func stringsNavFlips(t *testing.T, srv *httptest.Server, base string) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var en1, es, en2, esBack, errEN, errES string
 	id := base[1:]
 	if err := chromedp.Do(ctx,
@@ -177,7 +177,7 @@ func stringsNavFlips(t *testing.T, srv *httptest.Server, base string) {
 // stringsNavChain navigates en → es → en → en2 → es under base and checks
 // the runtime strings follow each page's language.
 func stringsNavChain(t *testing.T, srv *httptest.Server, base string) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	id := base[1:]
 	step := func(path, want string, out *string) chromedp.Action[chromedp.Void] {
 		return chromedp.Steps(

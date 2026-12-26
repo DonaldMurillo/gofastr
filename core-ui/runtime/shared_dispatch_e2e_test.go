@@ -40,7 +40,7 @@ func widgetConfirmerCatalog() string {
 // shared-dispatch fix the widget's local dispatchRPC ignored the
 // attribute entirely, so a destructive RPC fired unconfirmed.
 func TestWidgetRPC_ConfirmHonored(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	delHits := 0
 
@@ -66,7 +66,7 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var confirmCalls int
 
 	// --- cancel: confirm returns false → RPC MUST NOT fire ---
@@ -113,7 +113,7 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 // method, and fetch(GET, body) throws "Request with GET/HEAD method
 // cannot have body", so the server was never reached.
 func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var gotMethod, gotQuery string
 	var gotBodyLen int
@@ -154,7 +154,7 @@ func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),

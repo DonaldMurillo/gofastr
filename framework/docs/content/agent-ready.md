@@ -189,6 +189,8 @@ framework.NewApp(
 
 ## Well-known & OAuth discovery endpoints
 
+For a hosted MCP server with user consent, [delegated agent access](auth.md#delegated-agent-access) pairs `auth.AgentPlugin.Discovery()` with `Protect` and the authorization routes. For an external issuer, supply the metadata directly. `OAuthAuthorizationServerConfig.DeviceAuthorizationEndpoint` and `CodeChallengeMethodsSupported` advertise device authorization and PKCE methods when configured.
+
 | Endpoint | Option / trigger |
 |---|---|
 | `/.well-known/api-catalog` | Automatic when entities are mounted (`/openapi.json`), or custom anchors via `framework.WithAPICatalog(...)` |

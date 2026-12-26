@@ -16,7 +16,7 @@ import (
 // stateful-only move cleared the held entry first: /rail-b's 310 landed
 // in /rail-a's record and the commit restored it.
 func TestStatefulBackKeepsThePendingRail(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, envelope := range []bool{false, true} {
 		name := "plain navigator"
 		if envelope {
@@ -28,7 +28,7 @@ func TestStatefulBackKeepsThePendingRail(t *testing.T) {
 
 func statefulBackKeepsRail(t *testing.T, envelope bool) {
 	srv := railSite(t, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const top = `document.getElementById('rail').scrollTop`
 	const settled = `!document.documentElement.hasAttribute('aria-busy')`
 	// The pane param is stateful: a marker outside main declares it.
