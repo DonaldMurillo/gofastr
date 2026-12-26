@@ -15,7 +15,7 @@ import (
 // popover stack and closed a popover under the scrim. A popover opened
 // above the modal still closes.
 func TestEscapeSparesPopoverUnderModal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 
 	open := `(() => !!window.__gofastr._widgets && Object.keys(window.__gofastr._widgets).sort().join(','))()`
 	esc := `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var afterUnder, afterOver string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
@@ -81,7 +81,7 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 // the popover stack was read, so a popover opened inside it stayed open
 // while the modal under it closed.
 func TestEscapeClosesPopoverAboveModal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestEscapeClosesPopoverAboveModal(t *testing.T) {
 
 	open := `(() => Object.keys(window.__gofastr._widgets).filter((n) => window.__gofastr._widgets[n]).sort().join(','))()`
 	esc := `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var first, second string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

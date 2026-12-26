@@ -60,7 +60,7 @@ func (s staleStep) serve(w http.ResponseWriter, r *http.Request, crossOrigin str
 // in flight (TestFormPOSTResubmitInFlightSendsOnce), so only a PUT or
 // PATCH form, or a button in the form, can race two submits.
 func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func staleCaseServer(t *testing.T, js string, tc staleCase) *httptest.Server {
 func runStaleCase(t *testing.T, js string, tc staleCase) {
 	srv := staleCaseServer(t, js, tc)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	script := tc.script
 	if script == "" {
 		script = fmt.Sprintf(`f.requestSubmit();

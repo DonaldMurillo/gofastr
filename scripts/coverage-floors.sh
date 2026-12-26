@@ -277,12 +277,20 @@ if [ -n "${COVERPROFILE:-}" ]; then
   module_path=$(go list -m)
 fi
 if [ "${GOFASTR_TEST_ALL:-}" != "1" ]; then
-  affected=$(go run ./cmd/affected -format dir)
+  # CI computes the same scope alongside the test shards, so the final
+  # runner can check the merged profile without restoring the build cache.
+  if [ "${1:-}" = --affected-file ]; then
+    affected=$(cat "${2:?missing affected file}")
+  else
+    affected=$(go run ./cmd/affected -format dir)
+  fi
+  # Match whole lines in Bash instead of starting grep for every floor.
+  affected=$'\n'"$affected"$'\n'
 fi
 skipped=0
 is_affected() {
   [ "${GOFASTR_TEST_ALL:-}" = "1" ] && return 0
-  printf '%s\n' "$affected" | grep -Fxq -- "${1%/}"
+  [[ "$affected" == *$'\n'"${1%/}"$'\n'* ]]
 }
 
 # slice_profile PKG → path to PKG's slice of $COVERPROFILE: the mode header

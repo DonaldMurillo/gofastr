@@ -17,7 +17,7 @@ import (
 // populate itself. This is the keystone the app spec entity_list / detail /
 // relation-select blocks rely on to fetch their data on first paint.
 func TestActionMount_FiresOnHydration(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	runActionMount(t, "")
 }
 
@@ -28,7 +28,7 @@ func TestActionMount_FiresOnHydration(t *testing.T) {
 // pass has to wait for DOMContentLoaded, which follows every deferred
 // script.
 func TestActionMount_FiresWhenDeferred(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	runActionMount(t, " defer")
 }
 
@@ -69,7 +69,7 @@ func runActionMount(t *testing.T, attr string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var out string
 	if err := chromedp.Do(ctx,

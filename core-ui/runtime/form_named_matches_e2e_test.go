@@ -19,7 +19,7 @@ const namedMatches = `<input type="hidden" name="matches" value="x">`
 // preventDefault, and the browser posted the form natively, leaving the
 // page for the raw JSON answer.
 func TestNamedMatchesKeepsSubmitIntercepted(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, form := range map[string]string{
 		"rpc":   `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">`,
 		"plain": `<form id="f" action="/rpc/save" method="POST" data-cui-spa>`,
@@ -30,7 +30,7 @@ func TestNamedMatchesKeepsSubmitIntercepted(t *testing.T) {
 
 func namedMatchesSubmit(t *testing.T, form string) {
 	srv := formErrorsServer(t, namedControlPage(form, namedMatches, false), func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var results string
 	var stayed bool
 	if err := chromedp.Do(ctx,
@@ -55,10 +55,10 @@ func namedMatchesSubmit(t *testing.T, form string) {
 // natively. Before the fix the fallback called the control, threw, and
 // the submission the reader made was dropped.
 func TestNamedMatchesFallbackReplays(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := namedControlPage(`<form id="f" action="/rpc/save" method="POST" data-cui-spa>`, namedMatches, false)
 	srv := formErrorsServer(t, page, func(int32) (int, string) { return 200, `{"ok":true}` })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	const spyReplay = `window.__replays = 0; HTMLFormElement.prototype.requestSubmit = function () { window.__replays++; }`
 	var replays int
 	var cold bool

@@ -16,7 +16,7 @@ import (
 // marked, with no error. Opt-in links light up wherever they are; plain
 // links outside nav stay untouched, as before.
 func TestActiveLinkOptInOutsideNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestActiveLinkOptInOutsideNav(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	var issues, plain string
 	if err := chromedp.Do(ctx,
