@@ -1,0 +1,49 @@
+[data-cui-comp="ui-bar-chart"] {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar {
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__bar:hover {
+  opacity: var(--ui-bar-chart-bar-hover-opacity, 0.85);
+}
+.fui-bar-chart__bar--primary { fill: var(--color-primary, #18181B); }
+.fui-bar-chart__bar--info    { fill: var(--color-info, #1D4ED8); }
+.fui-bar-chart__bar--success { fill: var(--color-success, #166534); }
+.fui-bar-chart__bar--warning { fill: var(--color-warning, #854D0E); }
+.fui-bar-chart__bar--danger  { fill: var(--color-danger, #B91C1C); }
+
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__baseline {
+  stroke: var(--color-border, #E4E4E7);
+  stroke-width: 1;
+}
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__grid {
+  stroke: var(--color-border, #E4E4E7);
+  stroke-width: 1;
+  opacity: var(--opacity-muted, 0.6);
+}
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__value {
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: var(--font-weight-medium);
+  fill: var(--color-text-muted, #52525B);
+  font-variant-numeric: tabular-nums;
+}
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__label {
+  font-size: var(--text-xs, 0.75rem);
+  fill: var(--color-text-muted, #52525B);
+}
+[data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label {
+  font-size: var(--text-xs, 0.75rem);
+  fill: var(--color-text-subtle, #71717A);
+  font-variant-numeric: tabular-nums;
+}
+/* On a phone the drawing is scaled down to its card, and its text with
+   it. The axis labels are drawn larger to stay readable; the gutter
+   already has the room (axisPhoneScale). */
+@media (max-width: 480px) {
+  [data-cui-comp="ui-bar-chart"] .fui-bar-chart__axis-label {
+    font-size: var(--text-base, 1rem);
+  }
+}

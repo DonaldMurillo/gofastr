@@ -18,6 +18,7 @@ import (
 // level. A second Escape, with the listbox closed and the query empty,
 // is the disclosure's.
 func TestE2E_ComboboxEscapeInsideDisclosureClosesOneLevel(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "cq", Name: "q", Label: "Search", Options: []ComboboxOption{
 		{Label: "Alpha"}, {Label: "Beta"},
 	}}, nil)
@@ -54,6 +55,7 @@ func TestE2E_ComboboxEscapeInsideDisclosureClosesOneLevel(t *testing.T) {
 // the page. An open popup (Dismiss) still does: Escape with focus in no
 // disclosure is light dismiss.
 func TestE2E_EscapeElsewhereClosesPopupsNotSections(t *testing.T) {
+	t.Parallel()
 	faq := Disclosure(DisclosureProps{ID: "faq", Summary: render.Text("Shipping"), Open: true, Content: render.Text("We ship.")}, nil)
 	pop := Disclosure(DisclosureProps{ID: "pop", Summary: render.Text("Filter"), Open: true, Dismiss: true, Content: render.Text("Filters")}, nil)
 	b := startBehaviorServer(t, `<input id="other" type="text">`+string(faq)+string(pop))

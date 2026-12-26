@@ -9,6 +9,7 @@ import (
 // open) and says why; the --from-openapi CLI's default has a 30s one.
 // Both refuse redirects.
 func TestClientCoreDefaults(t *testing.T) {
+	t.Parallel()
 	sdk, cli := sdkClientCore.render(), cliSelfClientCore.render()
 	if strings.Contains(sdk, "Timeout:") || !strings.Contains(sdk, "//gofastr:allow(clienttimeout)") {
 		t.Errorf("SDK default client: want no Timeout and the clienttimeout allow:\n%s", sdk)

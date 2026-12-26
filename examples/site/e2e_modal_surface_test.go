@@ -14,6 +14,7 @@ import (
 // guard for the invisible-modal defect where slot content floated
 // bare on the dimmed backdrop.
 func TestE2E_ModalSlotPaintsSurface(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -62,6 +63,7 @@ func TestE2E_ModalSlotPaintsSurface(t *testing.T) {
 // (surface background + shadow), like drawers do, not float slot
 // text over the page.
 func TestE2E_SheetPaintsSurface(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -94,6 +96,7 @@ func TestE2E_SheetPaintsSurface(t *testing.T) {
 // transparent (the :has() opt-out branch, exercised in real DOM rather
 // than by string-matching the selector).
 func TestE2E_PaletteSlotUnstyled(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

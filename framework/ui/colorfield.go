@@ -104,53 +104,5 @@ func ColorField(cfg ColorFieldConfig) render.HTML {
 var colorFieldStyle = registry.RegisterStyle("ui-color-field", colorFieldCSS)
 
 func colorFieldCSS(theme style.Theme) string {
-	return `.fui-color {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-  inline-size: 100%;
-}
-
-.fui-color__swatch {
-  flex: 0 0 auto;
-  /* Square, and at least a comfortable tap target. */
-  inline-size: var(--spacing-touch-target, 44px);
-  block-size: var(--spacing-touch-target, 44px);
-  padding: var(--spacing-xs, 2px);
-  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
-  border-radius: var(--fui-field-radius);
-  background-color: var(--color-surface, #fff);
-  cursor: pointer;
-}
-
-` + style.TextControlCSS(".fui-color__text", theme) + `
-.fui-color__text {
-  /* The value is the point, so the text input takes the room. min-inline-size
-     resets the intrinsic width an <input> otherwise insists on, which would
-     push the row wider than its container. */
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  box-sizing: border-box;
-  min-block-size: var(--fui-density-control-h);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  padding: var(--ui-control-padding-y, 10px) var(--spacing-md, 8px);
-  border: var(--stroke-thin, 1px) solid var(--ui-control-border, var(--color-text-subtle));
-  border-radius: var(--fui-field-radius);
-  background: var(--color-surface, #fff);
-  color: var(--color-text, #09090B);
-}
-.fui-color__text:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: calc(var(--stroke-focus-offset, 2px) / 2);
-}
-.fui-color__text:is(:user-invalid, [aria-invalid="true"]),
-.fui-color[data-invalid] .fui-color__text {
-  border-color: var(--color-danger, #B91C1C);
-  box-shadow: inset 0 0 0 var(--stroke-thin, 1px) var(--color-danger, #B91C1C);
-}
-.fui-color__swatch:disabled,
-.fui-color__text:disabled {
-  opacity: var(--opacity-muted, 0.6);
-  cursor: not-allowed;
-}`
+	return staticCSS("colorField.css") + style.TextControlCSS(".fui-color__text", theme) + staticCSS("colorField_2.css")
 }

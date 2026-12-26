@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -441,7 +442,7 @@ func interfaceAddrs() ([]netip.Addr, error) {
 		}
 		out = append(out, permittedAddrs(addrs)...)
 	}
-	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
+	sort.Slice(out, func(i, j int) bool { return (func(a, b netip.Addr) int { return a.Compare(b) })(out[i], out[j]) < 0 })
 	return slices.Compact(out), errors.Join(errs...)
 }
 

@@ -12,6 +12,7 @@ import (
 )
 
 func TestStatusPillRendersLabelAndMarker(t *testing.T) {
+	t.Parallel()
 	h := StatusPill(StatusPillConfig{Label: "Get started · v0.0.4"})
 	for _, want := range []string{
 		`data-cui-comp="ui-status-pill"`,
@@ -24,6 +25,7 @@ func TestStatusPillRendersLabelAndMarker(t *testing.T) {
 }
 
 func TestStatusPillDotOptIn(t *testing.T) {
+	t.Parallel()
 	with := string(StatusPill(StatusPillConfig{Label: "x", Dot: true}))
 	if !strings.Contains(with, "fui-status-pill__dot") {
 		t.Errorf("Dot:true should emit the dot span:\n%s", with)
@@ -35,6 +37,7 @@ func TestStatusPillDotOptIn(t *testing.T) {
 }
 
 func TestStatusPillAccentToneModifier(t *testing.T) {
+	t.Parallel()
 	h := string(StatusPill(StatusPillConfig{Label: "x", Tone: StatusPillAccent}))
 	if !strings.Contains(h, "fui-status-pill--accent") {
 		t.Errorf("accent tone should emit modifier class:\n%s", h)
@@ -46,6 +49,7 @@ func TestStatusPillAccentToneModifier(t *testing.T) {
 }
 
 func TestStatusPillRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("StatusPill with neither Label nor Slice should panic")
@@ -55,6 +59,7 @@ func TestStatusPillRequiresLabel(t *testing.T) {
 }
 
 func TestStatusPillRejectsUnknownTone(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("StatusPill with unknown Tone should panic")
@@ -64,6 +69,7 @@ func TestStatusPillRejectsUnknownTone(t *testing.T) {
 }
 
 func TestStatusPillExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StatusPill(StatusPillConfig{Label: "v0.1.0", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "StatusPill root")
 }
@@ -73,6 +79,7 @@ func TestStatusPillExtraAttrsOnRoot(t *testing.T) {
 // author-origin display rule outranks the UA's [hidden] rule, so the
 // stylesheet has to restate it.
 func TestStatusPillHonorsHidden(t *testing.T) {
+	t.Parallel()
 	css := statusPillCSS(style.Theme{})
 	// The plain hidden state is display: none; hidden="until-found"
 	// stays out of the rule so the UA's revealable state survives.
@@ -87,6 +94,7 @@ func TestStatusPillHonorsHidden(t *testing.T) {
 // class names: the site overrides the pill's accent border by name,
 // and a rename detaches it (the captures caught it once).
 func TestStatusPillAndFactBoxKeepTheirHostKnobs(t *testing.T) {
+	t.Parallel()
 	pill := statusPillCSS(style.Theme{})
 	if !strings.Contains(pill, "var(--ui-status-pill-accent-border,") {
 		t.Errorf("the pill's accent border knob was renamed:\n%s", pill)
@@ -111,6 +119,7 @@ var (
 // paints the request's value, so the dot beside it survives the
 // runtime's text update and the first paint matches the seed.
 func TestStatusPillSliceBindsTheLabel(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	statusPillState.Seed(ctx, "Degraded")
 	h := string(StatusPill(StatusPillConfig{Slice: statusPillState, Ctx: ctx, Dot: true, Tone: StatusPillAccent}))
@@ -140,6 +149,7 @@ func TestStatusPillSliceBindsTheLabel(t *testing.T) {
 // A computed slice keeps its reducer wiring on the bound label, and a
 // bound pill needs no Label: the slice's value is the text.
 func TestStatusPillComputedSliceKeepsItsReducer(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	statusPillDerived.Seed(ctx, "All clear")
 	h := string(StatusPill(StatusPillConfig{Slice: statusPillDerived, Ctx: ctx, Label: "ignored"}))
@@ -161,6 +171,7 @@ func TestStatusPillComputedSliceKeepsItsReducer(t *testing.T) {
 // ExtraAttrs still cannot reach the signal wiring on a bound pill, so
 // a caller's data-cui-signal never rebinds the root.
 func TestStatusPillSliceRefusesExtraAttrWiring(t *testing.T) {
+	t.Parallel()
 	h := string(StatusPill(StatusPillConfig{
 		Slice:      statusPillState,
 		ExtraAttrs: html.Attrs{"data-cui-signal": "other", "aria-live": "polite"},

@@ -18,6 +18,7 @@ import (
 // glyphs kept their left-to-right direction. A left-to-right lightbox
 // leaves them as drawn.
 func TestLightboxChevronsFlipInRTL(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

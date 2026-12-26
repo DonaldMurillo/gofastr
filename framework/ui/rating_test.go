@@ -8,6 +8,7 @@ import (
 )
 
 func TestRatingRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("RatingInput without Name should panic")
@@ -17,6 +18,7 @@ func TestRatingRequiresName(t *testing.T) {
 }
 
 func TestRatingRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("RatingInput without Label should panic")
@@ -26,6 +28,7 @@ func TestRatingRequiresLabel(t *testing.T) {
 }
 
 func TestRatingDefault5Stars(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate"}))
 	if c := strings.Count(h, `type="radio"`); c != 5 {
 		t.Errorf("default Max=5 should emit 5 radios, got %d:\n%s", c, h)
@@ -33,6 +36,7 @@ func TestRatingDefault5Stars(t *testing.T) {
 }
 
 func TestRatingMaxOverride(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Max: 7}))
 	if c := strings.Count(h, `type="radio"`); c != 7 {
 		t.Errorf("Max=7 should emit 7 radios, got %d:\n%s", c, h)
@@ -40,6 +44,7 @@ func TestRatingMaxOverride(t *testing.T) {
 }
 
 func TestRatingValueInitialChecked(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Value: 4}))
 	if c := strings.Count(h, " checked"); c != 1 {
 		t.Errorf("Value=4 should leave exactly 1 radio checked, got %d:\n%s", c, h)
@@ -47,6 +52,7 @@ func TestRatingValueInitialChecked(t *testing.T) {
 }
 
 func TestRatingHeartVariantClass(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Shape: RatingShapeHeart}))
 	if !strings.Contains(h, "fui-rating--heart") {
 		t.Errorf("Heart shape should add .fui-rating--heart:\n%s", h)
@@ -54,6 +60,7 @@ func TestRatingHeartVariantClass(t *testing.T) {
 }
 
 func TestRatingSizeAndGapVariantClasses(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{
 		Name: "r", Label: "Rate",
 		Size: RatingSizeLarge, Gap: RatingGapWide,
@@ -67,6 +74,7 @@ func TestRatingSizeAndGapVariantClasses(t *testing.T) {
 }
 
 func TestRatingCustomIconOverridesShape(t *testing.T) {
+	t.Parallel()
 	custom := render.HTML(`<svg viewBox="0 0 4 4"><circle cx="2" cy="2" r="2"/></svg>`)
 	h := string(RatingInput(RatingConfig{
 		Name: "r", Label: "Rate", Shape: RatingShapeHeart, Icon: custom,
@@ -83,6 +91,7 @@ func TestRatingCustomIconOverridesShape(t *testing.T) {
 }
 
 func TestRatingRadioInputsHaveAriaLabel(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate"}))
 	// The name is the RatingChoice sentence, %d out of %d: the value
 	// and the ceiling, said in words, with no plural branch to keep.
@@ -95,6 +104,7 @@ func TestRatingRadioInputsHaveAriaLabel(t *testing.T) {
 }
 
 func TestRatingRejectsUnknownShape(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("RatingInput with unknown Shape should panic")
@@ -104,6 +114,7 @@ func TestRatingRejectsUnknownShape(t *testing.T) {
 }
 
 func TestRatingRejectsUnknownSize(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("RatingInput with unknown Size should panic")
@@ -113,6 +124,7 @@ func TestRatingRejectsUnknownSize(t *testing.T) {
 }
 
 func TestRatingRejectsUnknownGap(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("RatingInput with unknown Gap should panic")
@@ -122,6 +134,7 @@ func TestRatingRejectsUnknownGap(t *testing.T) {
 }
 
 func TestRatingExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := RatingInput(RatingConfig{
 		Name: "r", Label: "Rate",
 		ExtraAttrs: map[string]string{"data-test": "hook"},

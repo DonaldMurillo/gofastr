@@ -21,6 +21,7 @@ import (
 // dropped the forced fetch. The stale copy then landed. A forced
 // navigation must never join a cached one.
 func TestForcedNavigateNotDedupedByCacheReplay(t *testing.T) {
+	t.Parallel()
 	for _, outlet := range []bool{false, true} {
 		name := "plain"
 		if outlet {

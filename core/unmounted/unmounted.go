@@ -4,7 +4,7 @@ package unmounted
 
 import (
 	"cmp"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -39,8 +39,10 @@ func List() []Copy {
 	for _, c := range copies {
 		out = append(out, c)
 	}
-	slices.SortFunc(out, func(a, b Copy) int {
-		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Path, b.Path))
+	sort.Slice(out, func(i, j int) bool {
+		return (func(a, b Copy) int {
+			return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(a.Path, b.Path))
+		})(out[i], out[j]) < 0
 	})
 	return out
 }

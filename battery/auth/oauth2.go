@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1050,11 +1051,13 @@ func (p *OAuth2Plugin) evictEarliestNoncesLocked(n int) {
 	for nonce, exp := range p.usedNonces {
 		all = append(all, entry{nonce, exp})
 	}
-	slices.SortFunc(all, func(a, b entry) int {
-		if c := a.expiry.Compare(b.expiry); c != 0 {
-			return c
-		}
-		return strings.Compare(a.nonce, b.nonce)
+	sort.Slice(all, func(i, j int) bool {
+		return (func(a, b entry) int {
+			if c := a.expiry.Compare(b.expiry); c != 0 {
+				return c
+			}
+			return strings.Compare(a.nonce, b.nonce)
+		})(all[i], all[j]) < 0
 	})
 	for _, e := range all[:min(n, len(all))] {
 		delete(p.usedNonces, e.nonce)

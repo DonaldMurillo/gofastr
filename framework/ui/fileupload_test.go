@@ -6,18 +6,21 @@ import (
 )
 
 func TestFileUploadRequiresName(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	FileUpload(FileUploadConfig{Label: "Pick"})
 	t.Fatal("expected panic with empty Name")
 }
 
 func TestFileUploadRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	FileUpload(FileUploadConfig{Name: "f"})
 	t.Fatal("expected panic with empty Label")
 }
 
 func TestFileUploadRendersInputAndZone(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "doc", Label: "Document"})
 	for _, want := range []string{
 		`data-cui-comp="ui-fileupload"`,
@@ -43,23 +46,27 @@ func TestFileUploadRendersInputAndZone(t *testing.T) {
 // the component resolved, so a translated page announces in its own
 // language — the module itself says nothing.
 func TestFileUploadCarriesTheAnnouncementSentences(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "doc", Label: "Document"})
 	mustContain(t, h, `data-hui-drop-one="`)
 	mustContain(t, h, `data-hui-drop-many="`)
 }
 
 func TestFileUploadMultipleEnablesMultipleAttr(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Multiple: true})
 	mustContain(t, h, "multiple")
 	mustContain(t, h, "Choose files, or drop them here")
 }
 
 func TestFileUploadAcceptIsPassthrough(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Accept: "image/*"})
 	mustContain(t, h, `accept="image/*"`)
 }
 
 func TestFileUploadErrorWiresAria(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Error: "Too large"})
 	mustContain(t, h, `aria-invalid="true"`)
 	mustContain(t, h, `aria-describedby="f-error"`)
@@ -74,6 +81,7 @@ func TestFileUploadErrorWiresAria(t *testing.T) {
 // aria-describedby so it is read with the field rather than being
 // small print beside it.
 func TestFileUploadHelpAndMaxSizeCompose(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Help: "PDF only", MaxSizeMB: 5})
 	mustContain(t, h, "PDF only")
 	mustContain(t, h, "Max 5 MB")
@@ -82,11 +90,13 @@ func TestFileUploadHelpAndMaxSizeCompose(t *testing.T) {
 }
 
 func TestFileUploadDisabledDisablesTheInput(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Disabled: true})
 	mustContain(t, h, "disabled")
 }
 
 func TestFileUploadNoErrorRendersNoErrorNode(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Help: "Hi"})
 	if strings.Contains(string(h), "fui-upload__error") {
 		t.Fatalf("no Error should not render error block:\n%s", h)
@@ -94,6 +104,7 @@ func TestFileUploadNoErrorRendersNoErrorNode(t *testing.T) {
 }
 
 func TestFileUploadExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{
 		Name:       "f",
 		Label:      "x",

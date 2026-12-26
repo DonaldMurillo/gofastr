@@ -12,6 +12,7 @@ import (
 // default (fixing the old hardcoded "0"/"false" double-source).
 
 func TestCounterSliceOverload(t *testing.T) {
+	t.Parallel()
 	s := store.New("retro").Int("count", 5)
 	html := string(Counter(CounterConfig{Slice: s}))
 	if !strings.Contains(html, `data-cui-signal="retro.count"`) {
@@ -26,6 +27,7 @@ func TestCounterSliceOverload(t *testing.T) {
 }
 
 func TestCounterStringOverloadUnchanged(t *testing.T) {
+	t.Parallel()
 	html := string(Counter(CounterConfig{SignalName: "qty"}))
 	if !strings.Contains(html, `data-cui-signal="qty"`) || !strings.Contains(html, `>0<`) {
 		t.Errorf("string overload regressed: %s", html)
@@ -33,6 +35,7 @@ func TestCounterStringOverloadUnchanged(t *testing.T) {
 }
 
 func TestTabsSliceOverloadActiveIndex(t *testing.T) {
+	t.Parallel()
 	s := store.New("retro").Int("activeTab", 1)
 	html := string(Tabs(TabsConfig{Slice: s, Tabs: []TabItem{{Label: "A"}, {Label: "B"}}}))
 	if !strings.Contains(html, `data-cui-signal="retro.activeTab"`) {
@@ -48,6 +51,7 @@ func TestTabsSliceOverloadActiveIndex(t *testing.T) {
 }
 
 func TestSignalToggleSliceOverloadDefaultTrue(t *testing.T) {
+	t.Parallel()
 	s := store.New("retro").Bool("dark", true)
 	html := string(SignalToggle(SignalToggleConfig{Slice: s}))
 	if !strings.Contains(html, `data-cui-signal-toggle="retro.dark"`) {

@@ -70,6 +70,7 @@ type hlThemeMetrics struct {
 //     border in the primary colour — which flips with the scheme, so
 //     the probe re-resolves it per scheme).
 func TestE2E_HeadlessLanding_NewThemeComputedStyles(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -143,6 +144,7 @@ func TestE2E_HeadlessLanding_NewThemeComputedStyles(t *testing.T) {
 // exactly one aria-current="page", on the link that points at the
 // current path and is labelled with the route's name.
 func TestHeadlessThemeSwitcherSSR(t *testing.T) {
+	t.Parallel()
 	for _, page := range []struct {
 		name   string
 		pathOf func(seg string) string
@@ -200,6 +202,7 @@ func TestHeadlessThemeSwitcherSSR(t *testing.T) {
 // links client-side, which would mask a missing server-side attribute
 // here.)
 func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -249,6 +252,7 @@ func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
 // three level headings read [this route, the Other route, this route
 // again].
 func TestE2E_HeadlessLanding_NestingLabelIsOtherName(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

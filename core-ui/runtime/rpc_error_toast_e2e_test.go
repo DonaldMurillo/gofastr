@@ -17,6 +17,7 @@ import (
 // attribute, with the server's JSON "error" as its body. Before it the
 // runtime returned on !r.ok and the click ended in silence.
 func TestRPCErrorToastShowsServerMessage(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>rpc error</title></head><body>
 <button id="del" data-cui-rpc="/api/things/1" data-cui-rpc-method="DELETE"
   data-cui-rpc-error-toast="Could not delete this thing.">Delete</button>

@@ -12,6 +12,7 @@ func (a *App) WithSeed(fn func(ctx context.Context) error) *App {
 		return a
 	}
 	a.seedHooks = append(a.seedHooks, fn)
+	a.runSeedHooksFn = a.runSeedHooksSerialized
 	return a
 }
 

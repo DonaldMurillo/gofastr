@@ -197,7 +197,7 @@ func checkLegacyIndexUnlocked(legacy string) error {
 		return err
 	}
 	defer root.Close()
-	lock, err := root.OpenFile(indexLockName, os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := filelock.Create(root, indexLockName)
 	if err != nil {
 		return fmt.Errorf("open legacy index lock: %w", err)
 	}
@@ -466,7 +466,7 @@ func clearIndexDir(dir string) error {
 		return err
 	}
 	defer root.Close()
-	lock, err := root.OpenFile(indexLockName, os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := filelock.Create(root, indexLockName)
 	if err != nil {
 		return fmt.Errorf("open index lock: %w", err)
 	}

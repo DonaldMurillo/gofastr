@@ -14,6 +14,7 @@ import (
 // a screen reader announces as a form control, dimmed to 60% and spaced
 // on 44px tap targets. Rating is the read-only picture of a score.
 func TestRatingIsAnImageNotARadioGroup(t *testing.T) {
+	t.Parallel()
 	out := string(Rating(RatingDisplayConfig{Value: 4}))
 	for _, want := range []string{`role="img"`, `aria-label="4 out of 5"`, `data-cui-comp="ui-rating-display"`} {
 		if !strings.Contains(out, want) {
@@ -34,6 +35,7 @@ func TestRatingIsAnImageNotARadioGroup(t *testing.T) {
 }
 
 func TestRatingLabelAndMax(t *testing.T) {
+	t.Parallel()
 	out := string(Rating(RatingDisplayConfig{Value: 2, Max: 3, Label: "Two of three hearts", Shape: RatingShapeHeart}))
 	if !strings.Contains(out, `aria-label="Two of three hearts"`) {
 		t.Errorf("label not applied:\n%s", out)
@@ -47,6 +49,7 @@ func TestRatingLabelAndMax(t *testing.T) {
 }
 
 func TestRatingRejectsOutOfRange(t *testing.T) {
+	t.Parallel()
 	for _, v := range []float64{-1, -0.1, 5.1, 6, math.NaN(), math.Inf(1)} {
 		func() {
 			defer func() {
@@ -60,6 +63,7 @@ func TestRatingRejectsOutOfRange(t *testing.T) {
 }
 
 func TestRatingFractionalPartialFill(t *testing.T) {
+	t.Parallel()
 	out := string(Rating(RatingDisplayConfig{Value: 4.8}))
 	for _, want := range []string{
 		`aria-label="4.8 out of 5"`,
@@ -89,6 +93,7 @@ func TestRatingFractionalPartialFill(t *testing.T) {
 }
 
 func TestRatingCustomIconPartialFill(t *testing.T) {
+	t.Parallel()
 	icon := render.HTML(`<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,2 22,22 2,22"/></svg>`)
 	out := string(Rating(RatingDisplayConfig{Value: 2.3, Icon: icon}))
 	for _, want := range []string{
@@ -103,6 +108,7 @@ func TestRatingCustomIconPartialFill(t *testing.T) {
 }
 
 func TestRatingCustomIconRejectsIDs(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []render.HTML{
 		`<svg viewBox="0 0 24 24"><defs><linearGradient id="g"/></defs></svg>`,
 		`<svg viewBox="0 0 24 24"><defs><linearGradient x1="0"id="g"/></defs></svg>`,
@@ -128,6 +134,7 @@ func TestRatingCustomIconRejectsIDs(t *testing.T) {
 // The display sizes to its glyphs: nothing in its sheet reaches for the
 // touch-target floor that spaces the input's stars 44px apart.
 func TestRatingSheetHasNoTapTargets(t *testing.T) {
+	t.Parallel()
 	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
 	if strings.Contains(css, "touch-target") {
 		t.Errorf("display sheet sizes glyphs on the tap-target floor:\n%s", css)
@@ -138,6 +145,7 @@ func TestRatingSheetHasNoTapTargets(t *testing.T) {
 }
 
 func TestRatingRTLClipsWithoutMirroringGlyphs(t *testing.T) {
+	t.Parallel()
 	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
 	if strings.Contains(css, "scaleX(-1)") {
 		t.Errorf("RTL partial fill must clip from the right instead of mirroring asymmetric glyphs:\n%s", css)

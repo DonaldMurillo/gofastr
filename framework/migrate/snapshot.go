@@ -437,7 +437,9 @@ func routineRemovalOrder(removed []string, prev map[string]RoutineDef) []string 
 	out := slices.Clone(removed)
 	slices.Reverse(out)
 	if !slices.ContainsFunc(out, func(n string) bool { return prev[n].Order == 0 }) {
-		slices.SortStableFunc(out, func(a, b string) int { return prev[b].Order - prev[a].Order })
+		sort.SliceStable(out, func(i, j int) bool {
+			return (func(a, b string) int { return prev[b].Order - prev[a].Order })(out[i], out[j]) < 0
+		})
 	}
 	return out
 }

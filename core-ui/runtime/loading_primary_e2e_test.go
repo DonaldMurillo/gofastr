@@ -15,6 +15,7 @@ import (
 )
 
 func TestBarePrimaryLoading(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"swap", "supersede", "no-loading"} {
 		t.Run(scenario, func(t *testing.T) { barePrimaryLoading(t, scenario) })
 	}

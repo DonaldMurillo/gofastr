@@ -20,6 +20,7 @@ import (
 // before the navigate event fires, so a document query finds no host
 // to release.
 func TestE2E_PaneDrawerNavigationReleasesScrollLock(t *testing.T) {
+	t.Parallel()
 	host := PaneHost(PaneHostProps{
 		ID:            "ph",
 		Primary:       render.Text("list"),
@@ -57,6 +58,7 @@ func TestE2E_PaneDrawerNavigationReleasesScrollLock(t *testing.T) {
 // A drawer in chrome the navigation kept is still on screen: it keeps
 // its overlay and its lock.
 func TestE2E_PaneDrawerInKeptChromeKeepsItsLock(t *testing.T) {
+	t.Parallel()
 	host := string(PaneHost(PaneHostProps{
 		ID:            "ph",
 		Primary:       render.Text("list"),

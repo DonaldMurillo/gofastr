@@ -14,6 +14,7 @@ import (
 // to the next option, as the tabs and the carousel already do; Down
 // keeps document order.
 func TestE2E_ThemeRadiosFlipInRTL(t *testing.T) {
+	t.Parallel()
 	body := `<div dir="rtl"><div data-hui-theme-toggle role="radiogroup" aria-label="Theme">` +
 		`<button id="o-light" type="button" role="radio" data-hui-theme-option="light">L</button>` +
 		`<button id="o-dark" type="button" role="radio" data-hui-theme-option="dark">D</button>` +
@@ -47,6 +48,7 @@ func TestE2E_ThemeRadiosFlipInRTL(t *testing.T) {
 // moves to the NEXT item starting with it (APG menu / listbox
 // type-ahead), and a third press wraps.
 func TestE2E_MenuTypeaheadRepeatedLetterCycles(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "ta", Label: "Go", Items: []MenuItem{
 		{Label: "Alpha", Href: "/a"}, {Label: "Beta", Href: "/b"}, {Label: "Bravo", Href: "/c"},
 	}}, nil)
@@ -78,6 +80,7 @@ func TestE2E_MenuTypeaheadRepeatedLetterCycles(t *testing.T) {
 
 // The tree's type-ahead cycles the same way.
 func TestE2E_TreeTypeaheadRepeatedLetterCycles(t *testing.T) {
+	t.Parallel()
 	tree := Tree(TreeProps{ID: "tt", Label: "Files", Nodes: []TreeNode{
 		{ID: "n-alpha", Label: "Alpha"}, {ID: "n-beta", Label: "Beta"}, {ID: "n-bravo", Label: "Bravo"},
 	}}, nil)

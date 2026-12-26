@@ -53,6 +53,7 @@ func getAs(app *framework.App, caller context.Context, path string) *httptest.Re
 
 //gofastr:test-reads internal/testapps/real-estate/gofastr.yml
 func TestPublicListingsOnlyActive(t *testing.T) {
+	t.Parallel()
 	app, database := realEstateApp(t)
 	statuses := []string{"draft", "active", "pending", "sold", "rented", "withdrawn"}
 	for index, status := range statuses {

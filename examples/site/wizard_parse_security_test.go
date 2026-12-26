@@ -8,6 +8,7 @@ import (
 )
 
 func TestWizardRefusesMalformedForm(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, body := range []string{"wd_name=%zz", "wizard_action=%G1", "wd_email=%Q2", "wd_name=a;b=c"} {
 		t.Run(body, func(t *testing.T) {
@@ -26,6 +27,7 @@ func TestWizardRefusesMalformedForm(t *testing.T) {
 // malformed JSON, a duplicate or case-folded key, an unknown key and a
 // non-string value are refused with a constant 400 that echoes nothing.
 func TestWizardIslandRefusesMalformedJSON(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, body := range []string{
 		`{"wd-name":`,

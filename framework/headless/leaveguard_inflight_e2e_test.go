@@ -12,6 +12,7 @@ import (
 )
 
 func TestLeaveGuardDeclineRestoresInflightNavigation(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		for _, themed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("envelope=%t/dialog=%t", envelope, themed), func(t *testing.T) {

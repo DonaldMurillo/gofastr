@@ -16,6 +16,7 @@ var railPaths = []struct{ name, prefix string }{
 }
 
 func TestRailSkipsHiddenTargets(t *testing.T) {
+	t.Parallel()
 	for _, path := range railPaths {
 		t.Run(path.name, func(t *testing.T) { testRailSkipsHiddenTargets(t, path.prefix) })
 	}
@@ -57,6 +58,7 @@ func testRailSkipsHiddenTargets(t *testing.T, prefix string) {
 }
 
 func TestRailBootSkipsHiddenTargets(t *testing.T) {
+	t.Parallel()
 	for _, path := range railPaths {
 		t.Run(path.name, func(t *testing.T) { testRailBootSkipsHiddenTargets(t, path.prefix) })
 	}

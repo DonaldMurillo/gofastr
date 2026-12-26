@@ -8,6 +8,7 @@ import "testing"
 // sweep read the leading space as a page link: " #sec" resolved to the
 // page itself and was marked current there.
 func TestActiveLinkTrimsHrefEnds(t *testing.T) {
+	t.Parallel()
 	const page = `<!doctype html><html><head><title>activelink ends</title>
   <nav aria-label="Sections">
     <a id="sec" href=" #sec" data-cui-activelink>section</a>
@@ -31,6 +32,7 @@ func TestActiveLinkTrimsHrefEnds(t *testing.T) {
 // the fragment as the page it sits on and marked it current on every
 // page, and stripped the no-break space, so the path link was skipped.
 func TestActiveLinkTrimsAsTheURLParser(t *testing.T) {
+	t.Parallel()
 	const page = `<!doctype html><html><head><meta charset="utf-8"><title>activelink trim</title>
   <nav aria-label="Sections">
     <a id="ctl" href="` + "\x1f" + `#sec" data-cui-activelink>control</a>

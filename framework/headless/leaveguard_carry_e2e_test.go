@@ -37,6 +37,7 @@ document.querySelector('[name=was]').value = 'old'; document.querySelector('[nam
 
 // A save that comes back to its page keeps what another form on it holds, and does not ask.
 func TestLeaveGuardCarriesTheOtherForm(t *testing.T) {
+	t.Parallel()
 	b := carryServer(t, replaceFile(carryPage, ""), "/?notice=saved")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!window.__gofastr._carry`) {
@@ -65,6 +66,7 @@ func TestLeaveGuardCarriesTheOtherForm(t *testing.T) {
 
 // Words are put aside only for the same page, and only when all of them can come back.
 func TestLeaveGuardCarriesNothingElsewhere(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ back, extra, script string }{
 		"another page": {back: "/away"},
 		"a file":       {back: "/", script: `document.getElementById('file').dispatchEvent(new Event('change', {bubbles: true}));`},
@@ -89,6 +91,7 @@ func TestLeaveGuardCarriesNothingElsewhere(t *testing.T) {
 
 // Words for a form the redrawn page no longer has are shown, not dropped.
 func TestLeaveGuardShowsWordsWhoseFormIsGone(t *testing.T) {
+	t.Parallel()
 	b := carryServer(t, replaceFile(carryPage, ""), "/")
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, `!!window.__gofastr._carry`) {
@@ -138,6 +141,7 @@ func noteRow(id string) string {
 
 // Words come back only to a form about the record they were written for; any other keeps its own, and they are shown.
 func TestLeaveGuardNeverCarriesToAnotherRecord(t *testing.T) {
+	t.Parallel()
 	token := func(saves int32) string {
 		return fmt.Sprintf(`<input type="hidden" name="_csrf" value="t%d"><input type="hidden" name="visit" value="v%d" data-hui-carry="new">`, saves, saves)
 	}
@@ -220,6 +224,7 @@ func (c carryCase) run(t *testing.T) {
 
 // Where the words could not come back or be shown, the browser asks and nothing is put aside.
 func TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ fields, field, after string }{
 		"no guarded form comes back": {noteWords, ".words", ""},
 		"a typed password":           {`<input id="pw" type="password" name="pw">`, "#pw", noteRow("1")},
@@ -256,6 +261,7 @@ addEventListener('beforeunload', (e) => sessionStorage.setItem('seen', e.default
 
 // A password the reader did not type (the browser filled it in) stays out of the tab's storage, and the rest comes back.
 func TestLeaveGuardPutsNoPasswordAside(t *testing.T) {
+	t.Parallel()
 	b := itemServer(t, "/item", func(url.Values, int32) string {
 		return noteForm("", "", noteWords+`<input id="pw" type="password" name="pw"><input id="shown" type="text" autocomplete="current-password" name="shown"><input id="kit" type="text" data-hui-password name="kit">`)
 	})
@@ -279,6 +285,7 @@ return `+carryNow+`.then(() => sessionStorage.getItem('gofastr:carry')); })()`, 
 
 // What was put aside for one page is not typed into the same form on another.
 func TestLeaveGuardCarriesToItsOwnPathOnly(t *testing.T) {
+	t.Parallel()
 	b := itemServer(t, "/item", func(url.Values, int32) string { return replaceFile(carryPage, "") })
 	b2 := `sessionStorage.setItem('gofastr:carry', sessionStorage.getItem('gofastr:carry').replace('"path":"/item"', '"path":"/elsewhere"'))`
 	for name, c := range map[string]struct {
@@ -325,6 +332,7 @@ func noteAnd(t *testing.T, edit string, page func(saves int32) string) context.C
 
 // What the reader did not change shows what the save made of it, and is not sent as an edit.
 func TestLeaveGuardBringsBackOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
 	ctx := noteAnd(t, `c.value = 'half written'`, func(saves int32) string {
 		if saves > 0 {
 			return noteForm("", "", `<textarea id="c" name="words"></textarea><input name="status" value="closed"><select name="who"><option>Ann</option><option selected>Bo</option></select><input type="checkbox" name="done" value="1" checked>`)
@@ -340,6 +348,7 @@ func TestLeaveGuardBringsBackOnlyWhatChanged(t *testing.T) {
 
 // A choice that cannot come back is said like words are.
 func TestLeaveGuardSaysAChoiceWasNotSent(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ field, edit, says string }{
 		"an option": {`<select id="c" name="pick"><option>Ann</option><option>Bo</option></select>`, `c.value = 'Bo'`, `Bo`},
 		"a tick":    {`<label><input type="checkbox" id="c" name="pick" value="1">Send a copy</label>`, `c.checked = true`, `Send a copy`},

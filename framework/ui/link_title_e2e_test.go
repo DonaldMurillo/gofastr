@@ -15,6 +15,7 @@ import (
 // and no underline until hovered. An inline link beside it keeps its
 // primary colour and underline.
 func TestE2E_LinkTitleReadsAsAName(t *testing.T) {
+	t.Parallel()
 	body := string(ui.Link(ui.LinkConfig{ID: "title", Href: "/r/1", Text: "INV-1010", Variant: ui.LinkTitle})) +
 		string(ui.Link(ui.LinkConfig{ID: "inline", Href: "/r/2", Text: "Read more"}))
 	srv := menuTriggerAxeServer(t, body)

@@ -49,6 +49,7 @@ func paneHostOpenClass(html string) bool {
 }
 
 func TestWorkspaceDeepLinkRendersServerSide(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 
 	get := func(t *testing.T, path string) string {
@@ -115,6 +116,7 @@ func TestWorkspaceDeepLinkRendersServerSide(t *testing.T) {
 // the RPC). The tertiary pane is deliberately unkeyed, so opening it
 // must leave the URL alone.
 func TestWorkspaceDeepLinkRoundTrip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e")
 	}

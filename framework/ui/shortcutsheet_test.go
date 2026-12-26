@@ -10,6 +10,7 @@ import (
 // script; the modal lists each chord as keycaps beside its label, under
 // a heading that names the dialog, with a close button.
 func TestShortcutSheet(t *testing.T) {
+	t.Parallel()
 	trigger, b := ShortcutSheet(ShortcutSheetConfig{
 		FallbackHref: "/admin/shortcuts",
 		Items:        []ShortcutItem{{Chord: "Mod+K", Label: "Open the command palette"}, {Chord: "/", Label: "Search the list"}},

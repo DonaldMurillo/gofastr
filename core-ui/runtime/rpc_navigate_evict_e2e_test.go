@@ -92,6 +92,7 @@ func evictSrv(t *testing.T) *httptest.Server {
 // the deleted record from the screen cache. A successful unsafe RPC now
 // evicts the page it ran on before it navigates; a GET RPC keeps it.
 func TestUnsafeRPCEvictsItsPage(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"", "/es"} {
 		t.Run("prefix="+prefix, func(t *testing.T) {
 			srv := evictSrv(t)

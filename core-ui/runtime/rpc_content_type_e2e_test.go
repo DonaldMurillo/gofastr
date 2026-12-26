@@ -17,6 +17,7 @@ import (
 )
 
 func TestRPCRequestContentTypes(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "GET", "HEAD", "multipart"} {
 		t.Run(method, func(t *testing.T) { rpcRequestContentType(t, method) })
 	}
@@ -86,6 +87,7 @@ func rpcContentTypeServer(t *testing.T, method string, received *atomic.Pointer[
 }
 
 func TestRPCMixedCaseJSONResponse(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")

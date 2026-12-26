@@ -8,6 +8,7 @@ import (
 )
 
 func TestSummaryEmpty(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{}))
 	if got != "" {
 		t.Errorf("expected empty render for no errors, got: %s", got)
@@ -15,6 +16,7 @@ func TestSummaryEmpty(t *testing.T) {
 }
 
 func TestListsEachError(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID: "tsum",
 		Errors: FieldErrors{
@@ -31,6 +33,7 @@ func TestListsEachError(t *testing.T) {
 }
 
 func TestAnchorLinksFieldName(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:     "tsum",
 		Errors: FieldErrors{"email": "bad"},
@@ -41,6 +44,7 @@ func TestAnchorLinksFieldName(t *testing.T) {
 }
 
 func TestFieldIDsOverrideAnchor(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:       "tsum",
 		Errors:   FieldErrors{"email": "bad"},
@@ -52,6 +56,7 @@ func TestFieldIDsOverrideAnchor(t *testing.T) {
 }
 
 func TestUsesFieldLabel(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:          "tsum",
 		Errors:      FieldErrors{"email": "bad"},
@@ -63,6 +68,7 @@ func TestUsesFieldLabel(t *testing.T) {
 }
 
 func TestRoleAlertAndFocusableByScript(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:     "tsum",
 		Errors: FieldErrors{"x": "y"},
@@ -79,6 +85,7 @@ func TestRoleAlertAndFocusableByScript(t *testing.T) {
 }
 
 func TestFieldOrderControlsRowOrder(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID: "tsum",
 		Errors: FieldErrors{
@@ -98,6 +105,7 @@ func TestFieldOrderControlsRowOrder(t *testing.T) {
 }
 
 func TestFieldOrderSkipsMissing(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:         "tsum",
 		Errors:     FieldErrors{"email": "bad"},
@@ -109,6 +117,7 @@ func TestFieldOrderSkipsMissing(t *testing.T) {
 }
 
 func TestAlphabeticalFallback(t *testing.T) {
+	t.Parallel()
 	// Without FieldOrder, leftover keys should sort alphabetically so
 	// output is deterministic across requests (Go map iteration is
 	// randomized otherwise).
@@ -130,6 +139,7 @@ func TestAlphabeticalFallback(t *testing.T) {
 }
 
 func TestCustomTitle(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:     "tsum",
 		Errors: FieldErrors{"x": "y"},
@@ -141,6 +151,7 @@ func TestCustomTitle(t *testing.T) {
 }
 
 func TestValidationSummaryExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ValidationSummary(ValidationSummaryConfig{
 		ID:         "tsum",
 		Errors:     FieldErrors{"email": "required"},
@@ -153,6 +164,7 @@ func TestValidationSummaryExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestValidationSummaryLiveRendersHiddenShell(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:   "tsum-live",
 		Live: true,

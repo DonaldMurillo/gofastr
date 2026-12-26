@@ -193,6 +193,7 @@ func yamlIconNames(data []byte) ([]string, error) {
 }
 
 func TestIconUsageGuardRejectsMalformedNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"chevron_up", "missing-icon", "Search", "search icon"} {
 		if err := iconUsageError(name); err == nil {
 			t.Errorf("guard accepted malformed or unknown icon %q", name)

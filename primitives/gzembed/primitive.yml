@@ -1,0 +1,22 @@
+primitive: gzembed
+summary: Lazy zero-init decompression of embedded gzip blobs and tar.gz archives into fs.FS, in internal/gzembed.
+code:
+  - internal/gzembed/
+invariants:
+  - id: tarfs-conforms-to-io-fs
+    rule: TarFS implements io/fs.FS, ReadFileFS, and ReadDirFS cleanly over embedded tar.gz archives and satisfies testing/fstest.TestFS.
+    enforced_by:
+      - test: internal/gzembed.TestTarFSConformance
+  - id: bytes-and-string-roundtrip
+    rule: Bytes and String decompress embedded gzip payloads faithfully and panic on corrupt archives.
+    enforced_by:
+      - test: internal/gzembed.TestBytesAndString
+decisions:
+  - id: static-dataptr-for-dce
+    date: 2026-12-25
+    status: accepted
+    decision: Package-level TarFS instances reference their embedded archive through DataPtr (*[]byte) instead of copying the slice header at package init, so binaries that never read an archive emit no init reference and dead-code-eliminate the embedded bytes.
+    rejected:
+      - option: Construct TarFS with a Data slice or package-level fs.FS interface variable at init time.
+        why: Copying a slice header or populating an interface variable generates package init code that retains the embedded archive even in binaries that never use it.
+    upholds: [tarfs-conforms-to-io-fs]

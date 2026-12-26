@@ -39,6 +39,7 @@ func counterRequestSeedPage(t *testing.T) string {
 }
 
 func TestE2E_CounterSliceRequestSeedIsTheFirstPaint(t *testing.T) {
+	t.Parallel()
 	body := counterRequestSeedPage(t)
 	read := `document.querySelector('[data-cui-signal="reqseed.qty"]').textContent`
 

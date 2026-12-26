@@ -12,6 +12,7 @@ import (
 )
 
 func TestCarouselUsesLocalizedTotal(t *testing.T) {
+	t.Parallel()
 	locale := i18n.WithContext(context.Background(), i18n.Locale{Tag: "ar-EG"})
 	words := (&Strings{CarouselSlide: "الشريحة {{n}} من {{total}}"}).ForRequest(locale)
 	carousel := Carousel(CarouselProps{ID: "slides", Label: "Slides", Strings: words,

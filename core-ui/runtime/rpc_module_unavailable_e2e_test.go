@@ -21,6 +21,7 @@ import (
 //
 // A non-JSON intercepted form must therefore fall back to a native submit.
 func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
+	t.Parallel()
 	var posts atomic.Int32
 
 	js, err := RuntimeJS()
@@ -79,6 +80,7 @@ func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
 // Either way the browser leaves the page for a raw error and the user's
 // input is gone, which is worse than staying put. Warning is the remedy.
 func TestRPCFormIsNotNativelySubmittedWhenModuleMissing(t *testing.T) {
+	t.Parallel()
 	var posts atomic.Int32
 
 	js, err := RuntimeJS()

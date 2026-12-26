@@ -36,6 +36,7 @@ func softDeleteOnlyAppSpec() appspec.AppSpec {
 // axes, nothing referencing it) must not be emitted. The entityui record
 // page ships the working delete.
 func TestSoftDeleteAppOmitsDeadConfirmAction(t *testing.T) {
+	t.Parallel()
 	app := RenderAppSpecApp(softDeleteOnlyAppSpec())
 	if strings.Contains(app, "ConfirmAction") {
 		t.Errorf("generated app.go still emits the dead ConfirmAction widget mount:\n%s", app)
@@ -48,6 +49,7 @@ func TestSoftDeleteAppOmitsDeadConfirmAction(t *testing.T) {
 // The minimal soft-delete-only shape must still render a compiling app.go: the
 // ui/widget imports must be absent (nothing uses them), not merely unreferenced.
 func TestSoftDeleteOnlyAppCompiles(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {

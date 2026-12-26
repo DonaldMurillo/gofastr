@@ -9,6 +9,7 @@ import (
 )
 
 func TestSpacedDSNSecretsStayInEnv(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"password", "sslpassword"} {
 		dsn := fmt.Sprintf("host=db %s = fixturecredential dbname=store", key)
 		bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "store", Module: "local/store", DBDriver: "postgres", DBURL: dsn}}

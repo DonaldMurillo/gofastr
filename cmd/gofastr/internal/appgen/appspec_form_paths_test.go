@@ -12,6 +12,7 @@ import (
 // form posted to the entity name: posts on table blog_posts got a form
 // whose submit 404'd.
 func TestEntityFormPostsToTable(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:   "posts",
 		Table:  "blog_posts",
@@ -28,6 +29,7 @@ func TestEntityFormPostsToTable(t *testing.T) {
 }
 
 func TestEntityFormInvalidatesDependentScreens(t *testing.T) {
+	t.Parallel()
 	files := mustRenderAppSpecFiles(t, freshnessAppSpec(t))
 	src := fileContent(files, "screen_notes_crud.go")
 	for _, selector := range []string{"/", "/mirror"} {
@@ -59,6 +61,7 @@ func TestEntityFormInvalidatesDependentScreens(t *testing.T) {
 }
 
 func TestStandaloneScreenInvalidatesEntityViews(t *testing.T) {
+	t.Parallel()
 	bp := freshnessAppSpec(t)
 	screen := appspec.AppSpecScreen{Name: "edit", Route: "/notes/{id}/edit", Body: []appspec.AppSpecBlock{{Kind: "entity_form", Entity: "notes", Mode: "edit"}}}
 	entities := map[string]framework.EntityDeclaration{"notes": bp.Entities[0]}
@@ -69,6 +72,7 @@ func TestStandaloneScreenInvalidatesEntityViews(t *testing.T) {
 }
 
 func TestScreenInvalidationDependencies(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		Entities: []framework.EntityDeclaration{{Name: "posts", Table: "blog_posts"}},
 	}
@@ -92,6 +96,7 @@ func TestScreenInvalidationDependencies(t *testing.T) {
 // currencyCode and no id, so every option posted undefined; a target on
 // another table answered 404.
 func TestRelationSelectUsesTargetKey(t *testing.T) {
+	t.Parallel()
 	entities := map[string]framework.EntityDeclaration{
 		"currencies": {
 			Name:       "currencies",
@@ -143,6 +148,7 @@ func TestRelationSelectUsesTargetKey(t *testing.T) {
 // The e2e test's CRUD target calls the same routes, so it must use the
 // table too.
 func TestE2ETargetUsesTable(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		Entities: []framework.EntityDeclaration{{
 			Name: "posts", Table: "blog_posts",

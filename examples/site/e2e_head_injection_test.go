@@ -44,6 +44,7 @@ func collectHeadHTML(t *testing.T, ctx context.Context, url string) string {
 // helper option configured on the site host produces real DOM elements.
 // This is the E2E proof that the full typed helper tier works end-to-end.
 func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -80,6 +81,7 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 // canonical <link> while the home page (which has no canonical configured)
 // does not. The site intentionally omits a global canonical.
 func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -109,6 +111,7 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 // TestE2E_HeadInjection_NoSEOLeakageAcrossPages verifies that per-page SEO
 // tags from /seo are not present on unrelated pages.
 func TestE2E_HeadInjection_NoSEOLeakageAcrossPages(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -130,6 +133,7 @@ func TestE2E_HeadInjection_NoSEOLeakageAcrossPages(t *testing.T) {
 // several different pages all receive the global head tags, proving
 // the injection isn't accidentally scoped to a single route.
 func TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -170,6 +174,7 @@ func TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags(t *testing.T) {
 // SSR title generation works end-to-end through the full rendering
 // pipeline (app.RenderPage → injectChrome → browser).
 func TestE2E_HeadInjection_TitleTag(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

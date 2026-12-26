@@ -46,6 +46,7 @@ func pressChain(comp, rest string) (hoverT, activeT, hoverS, activeS string) {
 // reaches every clickable surface from the shared knobs alone, and the
 // default stays still.
 func TestPressKnobsReachClickables(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	for _, c := range []struct {
 		name, css, hover, active, comp, rest, shadowProp string
@@ -91,6 +92,7 @@ func TestPressKnobsReachClickables(t *testing.T) {
 // The button's states write a private variable, never box-shadow, so a
 // component that sets its button's shadow outright keeps it on hover.
 func TestButtonStatesKeepOwnShadow(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	for _, sel := range []string{`.fui-button:hover:not(:disabled, [aria-disabled="true"])`, `.fui-button:active:not(:disabled, [aria-disabled="true"])`} {
 		if body := ruleBody(t, css, sel); strings.Contains(body, "box-shadow:") {
@@ -115,6 +117,7 @@ func TestButtonStatesKeepOwnShadow(t *testing.T) {
 // Rows and chrome stay still: a row card is a list line and the framed
 // code block's copy button is head chrome, not a tile.
 func TestPressSkipsRowsAndChrome(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	card := cardCSS(th)
 	for _, sel := range []string{
@@ -137,6 +140,7 @@ func TestPressSkipsRowsAndChrome(t *testing.T) {
 // Letter case is a look value too: every kicker, chip and button label
 // reads a knob, defaulting to what it draws today.
 func TestTextCaseKnobs(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	for _, c := range []struct{ css, sel, want string }{
 		{buttonCSS(th), ".fui-button", "var(--ui-button-case, none)"},
@@ -160,6 +164,7 @@ func TestTextCaseKnobs(t *testing.T) {
 // offset shadow widens it without inflating every padding: each layout
 // gap step reads its own knob over the spacing token.
 func TestLayoutGapKnobs(t *testing.T) {
+	t.Parallel()
 	css := layoutCSS(style.DefaultTheme())
 	md := "gap: var(--ui-layout-gap-md, var(--spacing-md, 8px));"
 	for _, sel := range []string{"fui-stack", "fui-cluster", "fui-grid"} {
@@ -215,6 +220,7 @@ func TestLayoutGapKnobs(t *testing.T) {
 // headers (a record's related lists, a dashboard's recent rows) up with
 // them: the h2 title reads its own knob.
 func TestPageHeaderSectionTitleKnob(t *testing.T) {
+	t.Parallel()
 	body := ruleBody(t, pageHeaderCSS(style.DefaultTheme()), "h2.fui-page-header__title")
 	if !strings.Contains(body, "var(--ui-page-header-section-title-size, var(--text-xl, 1.25rem))") {
 		t.Errorf("the h2 title must size from --ui-page-header-section-title-size, got:\n%s", body)
@@ -227,6 +233,7 @@ func TestPageHeaderSectionTitleKnob(t *testing.T) {
 // A header at h3 or below is a section inside a section (a dashboard
 // panel's list): a step under h2, never back up at page-title size.
 func TestPageHeaderSubsectionTitleSteps(t *testing.T) {
+	t.Parallel()
 	body := ruleBody(t, pageHeaderCSS(style.DefaultTheme()), ":is(h3, h4, h5, h6).fui-page-header__title")
 	if !strings.Contains(body, "var(--ui-page-header-subsection-title-size, var(--text-base, 1rem))") {
 		t.Errorf("an h3+ title must size from --ui-page-header-subsection-title-size, got:\n%s", body)

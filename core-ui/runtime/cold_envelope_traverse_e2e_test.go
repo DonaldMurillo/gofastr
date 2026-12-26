@@ -15,6 +15,7 @@ import (
 // the page before the Back, so the Forward read as a same-page move,
 // and the module's arrival swapped /a in under the URL /b.
 func TestForwardSupersedesColdEnvelopeBack(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, setup string }{
 		// A click to /b waits on the module; Back and Forward follow.
 		{"click then back", `document.getElementById('to-b').click()`},

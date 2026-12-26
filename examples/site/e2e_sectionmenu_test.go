@@ -64,6 +64,7 @@ const phoneSheetSettled = `document.querySelector('.cui-phone-sheet__sheet').get
 // Desktop: the menu is a rail (trigger hidden, active group open) and the
 // current item is highlighted with the primary-coloured left border.
 func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -98,6 +99,7 @@ func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 // Following an in-page link (same layout or across to the /headless layout)
 // must reveal the newly active item inside the desktop rail.
 func TestE2E_SectionMenu_RailRefocusesOnInPageLink(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -146,6 +148,7 @@ func TestE2E_SectionMenu_RailRefocusesOnInPageLink(t *testing.T) {
 // Mobile: the trigger opens the framework drawer. Asserts no layout shift, a
 // scroll-locked backdrop, and close-on-outside-click (the two reported bugs).
 func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -206,6 +209,7 @@ func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
 // Mobile: a visible × button closes the drawer, and closing preserves the
 // page's scroll position (no jump, the two reported bugs).
 func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -257,6 +261,7 @@ func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
 
 // Mobile: picking a link inside the drawer navigates AND auto-closes it.
 func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -299,6 +304,7 @@ func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
 // rail's position:sticky, the whole side menu scrolls off-screen. The lock
 // must go on <html> so sticky descendants survive.
 func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -335,6 +341,7 @@ func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_Gallery(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -386,6 +393,7 @@ func TestE2E_SectionMenu_Gallery(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -435,6 +443,7 @@ func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
 // perform and the list never moves; the handle keeps its own none so
 // the drag reaches the runtime instead of becoming a scroll.
 func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -533,6 +542,7 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 }
 
 func TestE2E_HubTOC_PhoneSheet(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -579,6 +589,7 @@ func TestE2E_HubTOC_PhoneSheet(t *testing.T) {
 }
 
 func TestE2E_PhoneCodeFits(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -636,6 +647,7 @@ func TestE2E_PhoneCodeFits(t *testing.T) {
 }
 
 func TestE2E_PhoneOpeningOutlinesFit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -657,6 +669,7 @@ func TestE2E_PhoneOpeningOutlinesFit(t *testing.T) {
 }
 
 func TestE2E_GetStartedOutlineFocus(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -680,6 +693,7 @@ func TestE2E_GetStartedOutlineFocus(t *testing.T) {
 }
 
 func TestE2E_PhoneTutorialBookmark(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -704,6 +718,7 @@ func TestE2E_PhoneTutorialBookmark(t *testing.T) {
 }
 
 func TestE2E_PhoneMarkdownOutlineJump(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -735,6 +750,7 @@ func TestE2E_PhoneMarkdownOutlineJump(t *testing.T) {
 }
 
 func TestE2E_DocsIndex_OnThisPageBar(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

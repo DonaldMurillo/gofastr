@@ -10,6 +10,7 @@ import (
 // navigator (falling back to location.href). An unsanitized
 // javascript: URL there is DOM XSS the moment the option is picked.
 func TestPaletteHrefDropsUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	slot := &commandPaletteSlot{
 		widgetName: "cmdk",
 		options: paletteCommandsToOptions([]PaletteCommand{

@@ -8,6 +8,7 @@ import (
 )
 
 func TestJSONViewerRendersPrimitives(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: "hello"}))
 	if !strings.Contains(h, "&quot;hello&quot;") {
 		t.Errorf("string Value should render quoted:\n%s", h)
@@ -27,6 +28,7 @@ func TestJSONViewerRendersPrimitives(t *testing.T) {
 }
 
 func TestJSONViewerRendersObjectAsDetails(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{
 		Value: map[string]any{"a": 1, "b": "two"},
 	}))
@@ -39,6 +41,7 @@ func TestJSONViewerRendersObjectAsDetails(t *testing.T) {
 }
 
 func TestJSONViewerRendersArrayAsDetails(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{
 		Value: []any{1, 2, 3},
 	}))
@@ -52,6 +55,7 @@ func TestJSONViewerRendersArrayAsDetails(t *testing.T) {
 }
 
 func TestJSONViewerEmptyContainersInline(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: []any{}}))
 	if !strings.Contains(h, "[]") {
 		t.Errorf("empty array should render inline as []:\n%s", h)
@@ -62,6 +66,7 @@ func TestJSONViewerEmptyContainersInline(t *testing.T) {
 }
 
 func TestJSONViewerOpenDepthControlsOpen(t *testing.T) {
+	t.Parallel()
 	deep := map[string]any{"outer": map[string]any{"inner": "x"}}
 	closed := string(JSONViewer(JSONViewerConfig{Value: deep, OpenDepth: 0}))
 	if n := strings.Count(closed, `open=""`); n != 1 {
@@ -74,6 +79,7 @@ func TestJSONViewerOpenDepthControlsOpen(t *testing.T) {
 }
 
 func TestJSONViewerMaxStringLenTruncates(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 200)
 	h := string(JSONViewer(JSONViewerConfig{Value: long, MaxStringLen: 10}))
 	if !strings.Contains(h, "…") {
@@ -82,6 +88,7 @@ func TestJSONViewerMaxStringLenTruncates(t *testing.T) {
 }
 
 func TestJSONViewerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := JSONViewer(JSONViewerConfig{
 		Value:      map[string]any{"k": 1},
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -93,6 +100,7 @@ func TestJSONViewerExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestJSONViewerScalarAndColonPartsCarryClasses(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: map[string]any{
 		"s": "text", "n": 1, "b": true, "nil": nil, "e": map[string]any{},
 	}}))
@@ -117,6 +125,7 @@ func TestJSONViewerScalarAndColonPartsCarryClasses(t *testing.T) {
 }
 
 func TestJSONViewerCSSColoursStringsAndSpacesColons(t *testing.T) {
+	t.Parallel()
 	css := jsonViewerCSS(style.Theme{})
 	if !strings.Contains(css, `.fui-json-viewer__str { color:`) {
 		t.Errorf("the string colour rule is gone:\n%s", css)
@@ -130,6 +139,7 @@ func TestJSONViewerCSSColoursStringsAndSpacesColons(t *testing.T) {
 // carries the modifier, the full value stays in the markup, and the
 // sheet clips the string span of a row with an ellipsis.
 func TestJSONViewerEllipsizeStringsKeepsTheFullValue(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("abcdefghij", 30)
 	h := string(JSONViewer(JSONViewerConfig{Value: map[string]any{"token": long}, EllipsizeStrings: true}))
 	if !strings.Contains(h, "fui-json-viewer--ellipsis") {

@@ -71,6 +71,7 @@ func freshnessAppSpec(t *testing.T) appspec.AppSpec {
 }
 
 func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and boots a generated app in Chrome")
 	}

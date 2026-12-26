@@ -23,6 +23,7 @@ import (
 // AA floor for dense clusters (the bug was inline 13px/1.6 anchors at
 // ~17px, where vertical padding can't extend an inline box).
 func TestSiteFooterLinkTargetsAt390(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("chromedp")
 	}

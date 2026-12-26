@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -348,8 +349,10 @@ func canonicalPackageInfos() ([]canonicalPackageInfo, error) {
 			Summary: packageDocSummary(e.Name(), files),
 		})
 	}
-	slices.SortFunc(out, func(a, b canonicalPackageInfo) int {
-		return strings.Compare(a.Name, b.Name)
+	sort.Slice(out, func(i, j int) bool {
+		return (func(a, b canonicalPackageInfo) int {
+			return strings.Compare(a.Name, b.Name)
+		})(out[i], out[j]) < 0
 	})
 	return out, nil
 }
@@ -376,7 +379,9 @@ func readEmbeddedPackage(name string) ([]PackageFile, error) {
 		}
 		out = append(out, PackageFile{Name: e.Name(), Content: string(body)})
 	}
-	slices.SortFunc(out, func(a, b PackageFile) int { return strings.Compare(a.Name, b.Name) })
+	sort.Slice(out, func(i, j int) bool {
+		return (func(a, b PackageFile) int { return strings.Compare(a.Name, b.Name) })(out[i], out[j]) < 0
+	})
 	return out, nil
 }
 

@@ -20,6 +20,7 @@ func step(node, key string) chromedp.Action[chromedp.Void] {
 // rpc.js drops the request of a board when another control sets its signal all
 // the same. The change goes again, unless the server already had it.
 func TestADroppedChangeGoesAgain(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	asked := func(when, want string) {
 		t.Helper()
@@ -51,6 +52,7 @@ func TestADroppedChangeGoesAgain(t *testing.T) {
 // sent again, nor is what waited behind it: sent now it could undo what the other
 // one did. The reader hears of it, unless the server had said that it took it.
 func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	open := func(id string) chromedp.Action[chromedp.Void] {
 		return poll(`view()?.ariaLabel === 'Record ` + id + `' && !!el('a').style.left`)
@@ -119,6 +121,7 @@ func TestAChangeOvertakenOnTheNextPage(t *testing.T) {
 // What a board sends in its turn overtakes nothing: another board that waited
 // meanwhile still sends its change, also when an answer has taken it away.
 func TestABoardOvertakesNothing(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`swap((html) => html + html.replaceAll('id="board', 'id="late'))`), poll(`!!document.querySelector('#late [data-fui-board-node]')?.style.left`),
 		do(`hold()`), step("a", "ArrowDown"), step("b", "ArrowDown"), poll(`gates.length === 1`),
@@ -135,6 +138,7 @@ func TestABoardOvertakesNothing(t *testing.T) {
 // A change goes once more only when its own request was dropped, and what waited
 // behind it goes after it.
 func TestAChangeGoesNoMoreThanItMust(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	// The server refuses it the second time.
 	chromedptest.MustDo(t, tab, do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`), do(`fire('#other')`), poll(`gates.length === 2`), do(`gates[1]()`), poll(`gates.length === 3`), do(`gates[2](refusal())`), poll(idle), poll(frames))
@@ -166,6 +170,7 @@ func TestAChangeGoesNoMoreThanItMust(t *testing.T) {
 // A control that an update brings while a request is out waits too, and one
 // around the button that sent it does not.
 func TestNewControlsWait(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold()`), step("b", "ArrowDown"), poll(`gates.length === 1`),
 		do(`swap((html) => html.replace('Some text', '<button data-cui-rpc="/other" data-cui-rpc-signal="board" name="new">New</button>'))`), poll(frames))
@@ -188,6 +193,7 @@ func TestNewControlsWait(t *testing.T) {
 // The fields of a form that is on its way can be used: it goes again with what
 // they hold then. So can the board, whose changes wait.
 func TestWhatCanBeUsedMeanwhile(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	// One form in node a, three in node b, and three and a button beside the
 	// board. The first of b has a second field and a button.
@@ -221,6 +227,7 @@ func TestWhatCanBeUsedMeanwhile(t *testing.T) {
 
 // A request can be out before the code that sends changes is there.
 func TestARequestBeforeTheBoard(t *testing.T) {
+	t.Parallel()
 	h, base := startHost(t)
 	tab := openPage(t, base+"/shown")
 	chromedptest.MustDo(t, tab, do(`hold(); document.querySelector('#other').click()`), poll(`gates.length === 1`), do(`if (window.__gofastr.loadedModules['canvas-board-send']) throw new Error('too soon'); window.asks = document.createElement('i'); asks.setAttribute('data-cui-rpc-signal', 'board'); asks.setAttribute('aria-busy', 'true'); document.body.append(asks.cloneNode(), asks); asks.className = 'cui-loading'; window.__gofastr.navigate('/')`),
@@ -239,6 +246,7 @@ func TestARequestBeforeTheBoard(t *testing.T) {
 // A move waits for rpc.js to load, and the kernel drops it when the reader goes
 // to another page meanwhile.
 func TestAMoveThatWaitsForItsCode(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`window.__gofastr.navigate('/record?id=1')`), poll(`view()?.ariaLabel === 'Record 1' && !!el('a').style.left`),
 		do(`window.dispatch = window.__gofastr.dispatchRPC; window.__gofastr.dispatchRPC = () => {}`), step("a", "ArrowDown"), poll(frames),
@@ -250,6 +258,7 @@ func TestAMoveThatWaitsForItsCode(t *testing.T) {
 
 // Two boards can come in one answer.
 func TestTwoBoardsInOneRegion(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`window.both = () => swap((html) => { html = html.replace('Some text', '<input name="note">'); return html + html.replaceAll('id="board', 'id="late'); }); both()`), poll(`!!document.querySelector('#late [data-fui-board-node]')?.style.left`),
 		do(`window.late = (s) => document.querySelector('#late [data-fui-board-node="b"] ' + s); document.querySelector('#late-zoom-in').click(); late('[name]').value = 'typed'; late('[name]').focus()`))
@@ -264,6 +273,7 @@ func TestTwoBoardsInOneRegion(t *testing.T) {
 
 // In a dialog the page around it is silent, so the board speaks inside it.
 func TestTheBoardSpeaksInADialog(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	const line = `[...document.querySelectorAll('p[role=status].fui-visually-hidden')].map((e) => e.closest('dialog, #region, main, body').id || e.parentNode.tagName)`
 	if got := ask(t, tab, line); got != "BODY" {
@@ -299,6 +309,7 @@ func openPane(t *testing.T) (*host, context.Context) {
 // pane closed or shows another one, whose board has the same ID. An answer writes
 // the address of the pane that the board is in, and no other.
 func TestABoardInAPane(t *testing.T) {
+	t.Parallel()
 	closed := []chromedp.Action[chromedp.Void]{do(`history.back()`), poll(`!document.querySelector('#cui-intercept') && location.pathname === '/none'`)}
 	for name, tc := range map[string]struct {
 		leave []chromedp.Action[chromedp.Void]
@@ -344,6 +355,7 @@ func leavePane(t *testing.T, leave []chromedp.Action[chromedp.Void], id, to stri
 // With an ID for each record, a move that waited for it goes to its own. With a
 // signal for each, the move does not wait, and the pane keeps its record.
 func TestALateAnswerInAPane(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ own, wait, shows, then string }{
 		"an ID":    {"own", "400 60,1", "1", "2 b to 400 60"},
 		"a signal": {"signal", "400 60,2", "2", "2 b to 400 60, 2 a to 40 60"},
@@ -373,6 +385,7 @@ func TestALateAnswerInAPane(t *testing.T) {
 // board, when the pane was loaded again, is not there to end, so Escape closes the
 // pane.
 func TestEscapeInAPane(t *testing.T) {
+	t.Parallel()
 	for _, what := range []string{"wire", "drag"} {
 		t.Run(what, func(t *testing.T) {
 			_, tab := openPane(t)
@@ -401,6 +414,7 @@ func TestEscapeInAPane(t *testing.T) {
 // So does what a board in a widget still has to send when that opens for another
 // record.
 func TestABoardInAnotherWidget(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold(); document.querySelector('#region').replaceChildren(); window.put = (id) => {
 			const box = document.createElement('div'), html = first.replaceAll('"/move"', '"/move?id=' + id + '"');
@@ -417,6 +431,7 @@ func TestABoardInAnotherWidget(t *testing.T) {
 
 // A wire is joined when the server took it.
 func TestARefusedWireIsNotJoined(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`window.__gofastr.fetch = async () => refusal(); el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`),
 		poll(`!!document.querySelector('[data-fui-board-send]')`), poll(idle), poll(frames))
@@ -432,6 +447,7 @@ func TestARefusedWireIsNotJoined(t *testing.T) {
 // An answer that breaks off brings no board, whatever its status says: the
 // change counts as refused, and the next goes.
 func TestAnAnswerThatBreaksOff(t *testing.T) {
+	t.Parallel()
 	h, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`hold(); window.cut = () => new Response(new ReadableStream({ start: (it) => { it.enqueue(new Uint8Array(9)); it.error(new Error('cut')); } }), { headers: { 'Content-Type': 'text/html' } })`),
 		do(`el('b', '[data-fui-board-out]').click(); el('stuck', '[data-fui-board-in]').click()`), step("b", "ArrowDown"), step("a", "ArrowDown"), poll(`gates.length === 1`), do(`gates[0](cut())`), poll(`gates.length === 2`), poll(frames))
@@ -459,6 +475,7 @@ func TestAnAnswerThatBreaksOff(t *testing.T) {
 
 // Nothing stays of the boards of pages the reader left but where they looked.
 func TestAPageThatWasLeftIsLetGo(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`window.left = []`))
 	for _, id := range []string{"1", "2", "3"} {
@@ -485,6 +502,7 @@ func TestAPageThatWasLeftIsLetGo(t *testing.T) {
 // An answer that comes before the browser told of a scroll by keys leaves the
 // board where they took it.
 func TestAnUpdateRightAfterAKey(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click(); view().scrollTo(0, 0)`), poll(frames),
 		do(`el('stuck', '`+grip+`').focus({ preventScroll: true }); type('keydown', 'ArrowDown', { shiftKey: true }); window.was = sizes(); swap()`), poll(frames))
@@ -495,6 +513,7 @@ func TestAnUpdateRightAfterAKey(t *testing.T) {
 
 // A board that is off the page when its answer comes is as it was when it is back.
 func TestAnAnswerToABoardThatIsAway(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	const place = `zoom() + ' ' + sizes()`
 	chromedptest.MustDo(t, tab, do(`for (let i = 0; i < 3; i++) document.querySelector('#board-zoom-in').click(); hold()`), step("a", "ArrowDown"), poll(`gates.length === 1`), poll(frames))
@@ -507,6 +526,7 @@ func TestAnAnswerToABoardThatIsAway(t *testing.T) {
 
 // A click on a board that came a moment ago does nothing, and breaks nothing.
 func TestAClickBeforeTheBoardIsReady(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	chromedptest.MustDo(t, tab, do(`swap(); el('b').click(); el('b', '[data-fui-board-out]').click()`), poll(frames))
 	if got := ask(t, tab, `document.querySelector('#board').classList.contains('is-joining')`); got != "false" {
@@ -517,6 +537,7 @@ func TestAClickBeforeTheBoardIsReady(t *testing.T) {
 // The button beside the board that the reader pressed is replaced too, and has
 // the focus again when it has an id.
 func TestAControlBesideTheBoardKeepsTheFocus(t *testing.T) {
+	t.Parallel()
 	_, tab := openBoard(t)
 	// One of two buttons for one list has it.
 	chromedptest.MustDo(t, tab, do(`window.two = [1, 2].map(() => { const el = document.createElement('button'); el.setAttribute('aria-controls', 'both'); document.body.append(el); return el; }); two[1].focus(); swap()`), poll(frames))

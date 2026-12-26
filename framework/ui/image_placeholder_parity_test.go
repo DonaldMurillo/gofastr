@@ -9,6 +9,7 @@ import (
 
 // A placeholder ImageDerivatives.Validate stores is one the render sink paints, and no other.
 func TestPlaceholderStoredIsPainted(t *testing.T) {
+	t.Parallel()
 	for _, c := range []string{
 		"data:image/png;base64,AAAA", "DATA:image/webp,AAAA", "data:image/svg+xml;base64,AAAA",
 		"data:text/html,<b>", " data:image/png,AAAA", "data:image/png,%0d%0aX", `data:image/png,a\b`,

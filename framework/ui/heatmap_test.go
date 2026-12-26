@@ -17,6 +17,7 @@ func heatCells(h string) [][]string { return heatCell.FindAllStringSubmatch(h, -
 // TestHeatmapCellPerValue: every value is one cell, titled with its row,
 // column and value.
 func TestHeatmapCellPerValue(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows:   []string{"Mon", "Tue"},
 		Cols:   []string{"9am", "noon", "5pm"},
@@ -39,6 +40,7 @@ func TestHeatmapCellPerValue(t *testing.T) {
 // TestHeatmapLevelsByValue: the lowest value takes the faintest level and
 // the highest the strongest, on four steps across the range.
 func TestHeatmapLevelsByValue(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"r"}, Cols: []string{"a", "b", "c", "d", "e"},
 		Values: [][]float64{{0, 1, 2, 3, 4}},
@@ -55,6 +57,7 @@ func TestHeatmapLevelsByValue(t *testing.T) {
 // TestHeatmapHugeSpanKeepsLevels: a range past the float limit still
 // places the midpoint mid-scale and the top at the strongest level.
 func TestHeatmapHugeSpanKeepsLevels(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"r"}, Cols: []string{"a", "b", "c"}, Values: [][]float64{{-1e308, 0, 1e308}},
 	}))
@@ -70,6 +73,7 @@ func TestHeatmapHugeSpanKeepsLevels(t *testing.T) {
 // TestHeatmapSameValuesAreFull: with no spread every cell is the strong
 // level, and the scale math never divides by zero.
 func TestHeatmapSameValuesAreFull(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"r"}, Cols: []string{"a", "b"}, Values: [][]float64{{7, 7}},
 	}))
@@ -89,6 +93,7 @@ func TestHeatmapSameValuesAreFull(t *testing.T) {
 // TestHeatmapNaNCellIsEmpty: a missing reading is an empty cell that says
 // so, and a grid with no reading at all is the shared empty state.
 func TestHeatmapNaNCellIsEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"r"}, Cols: []string{"a", "b"}, Values: [][]float64{{1, math.NaN()}},
 	}))
@@ -108,6 +113,7 @@ func TestHeatmapNaNCellIsEmpty(t *testing.T) {
 
 // TestHeatmapFormatsTitles: Format writes the value in each title.
 func TestHeatmapFormatsTitles(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"r"}, Cols: []string{"a"}, Values: [][]float64{{1250}},
 		Format: func(v float64) string { return "$" + strconv.FormatFloat(v, 'f', 2, 64) },
@@ -120,6 +126,7 @@ func TestHeatmapFormatsTitles(t *testing.T) {
 // TestHeatmapToneAndName: the tone picks the palette class (a stray word
 // falls back to primary), and LabelledBy names the chart.
 func TestHeatmapToneAndName(t *testing.T) {
+	t.Parallel()
 	grid := ui.HeatmapConfig{Rows: []string{"r"}, Cols: []string{"a"}, Values: [][]float64{{1}}, LabelledBy: "t1"}
 	grid.Color = "success"
 	h := string(ui.Heatmap(grid))
@@ -135,6 +142,7 @@ func TestHeatmapToneAndName(t *testing.T) {
 // TestHeatmapRefusesRaggedValues: Values must match Rows × Cols, or the
 // labels name the wrong cells. A mismatch panics.
 func TestHeatmapRefusesRaggedValues(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]ui.HeatmapConfig{
 		"rows": {Rows: []string{"a"}, Cols: []string{"x"}, Values: [][]float64{{1}, {2}}},
 		"cols": {Rows: []string{"a"}, Cols: []string{"x", "y"}, Values: [][]float64{{1}}},
@@ -151,6 +159,7 @@ func TestHeatmapRefusesRaggedValues(t *testing.T) {
 }
 
 func TestHeatmapCellHrefAndSanitization(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows:      []string{"<10ms", ">1s"},
 		Cols:      []string{"t0"},
@@ -184,6 +193,7 @@ func TestHeatmapCellHrefAndSanitization(t *testing.T) {
 // TestHeatmapRowLabelsFit: a row label ends far enough right that wide
 // glyphs (W, M) at --text-xs fit inside the chart, about 8px each.
 func TestHeatmapRowLabelsFit(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"Wed"}, Cols: []string{"a"}, Values: [][]float64{{1}},
 	}))
@@ -199,6 +209,7 @@ func TestHeatmapRowLabelsFit(t *testing.T) {
 // TestHeatmapWidensForColumns: a grid wider than Width at the smallest
 // cell widens the chart rather than clipping its right-hand columns.
 func TestHeatmapWidensForColumns(t *testing.T) {
+	t.Parallel()
 	cols := make([]string, 40)
 	vals := make([]float64, 40)
 	for i := range cols {
@@ -218,6 +229,7 @@ func TestHeatmapWidensForColumns(t *testing.T) {
 // TestHeatmapThinsColumnLabels: column labels too wide for their cells
 // are drawn every few columns, starting with the first.
 func TestHeatmapThinsColumnLabels(t *testing.T) {
+	t.Parallel()
 	cols := make([]string, 24)
 	vals := make([]float64, 24)
 	for i := range cols {
@@ -233,6 +245,7 @@ func TestHeatmapThinsColumnLabels(t *testing.T) {
 // TestHeatmapTruncatesLongRows: a row label too long for the gutter is
 // cut with an ellipsis; the cell titles keep the full name.
 func TestHeatmapTruncatesLongRows(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"payments-webhook-worker"}, Cols: []string{"a"}, Values: [][]float64{{1}},
 	}))

@@ -24,6 +24,7 @@ func BuildGofastrBin(t *testing.T) string {
 }
 
 func TestNewNoArgsExitsNonZero(t *testing.T) {
+	t.Parallel()
 	bin := BuildGofastrBin(t)
 	cmd := exec.Command(bin, "new")
 	out, err := cmd.CombinedOutput()
@@ -36,6 +37,7 @@ func TestNewNoArgsExitsNonZero(t *testing.T) {
 }
 
 func TestNewHelpExitsZero(t *testing.T) {
+	t.Parallel()
 	bin := BuildGofastrBin(t)
 	cmd := exec.Command(bin, "new", "-h")
 	out, err := cmd.CombinedOutput()

@@ -119,8 +119,8 @@ func Skeleton(p SkeletonProps, s Classes) render.HTML {
 		append(bars, b.El("span", PartVisuallyHidden, Internal(nil), render.Text(p.Label)))...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_status_1() {
+	registerBuiltin(Spec{
 		Name: "Spinner",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Spinner(SpinnerProps{Label: "Checking", Parts: parts}, s)
@@ -144,7 +144,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name: "Skeleton",
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Skeleton(SkeletonProps{Label: "Loading apps", Lines: 2, Parts: parts}, s)

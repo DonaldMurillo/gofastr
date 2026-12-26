@@ -9,6 +9,7 @@ import (
 // A CLI selection name matches an entity by an ASCII-only fold: the
 // KELVIN SIGN spelling of "kiosks" is not the kiosks entity.
 func TestCLIEntityMatchesFoldsASCIIOnly(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "Kiosk", Table: "kiosk_items"}
 	for _, name := range []string{"KIOSK", "Kiosk_Items", " kiosk-items "} {
 		if !cliEntityMatches(decl, name) {

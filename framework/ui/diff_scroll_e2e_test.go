@@ -22,6 +22,7 @@ func kitSheets() string {
 }
 
 func TestDiffScrollsAsOneRegion(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

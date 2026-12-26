@@ -2,6 +2,7 @@ package headless
 
 import (
 	"sort"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -53,10 +54,29 @@ func NewKit(own Classes, of func(component, variant string) Classes) Kit {
 	return Kit{Classes: own, of: of}
 }
 
-var registry = map[string]Spec{}
+var (
+	specMu        sync.RWMutex
+	registry      = map[string]Spec{}
+	builtinLoaded bool
+)
 
-// Register adds a spec to the harness, panicking on an empty or repeated name.
-func Register(sp Spec) {
+func ensureBuiltinSpecs() {
+	specMu.RLock()
+	loaded := builtinLoaded
+	specMu.RUnlock()
+	if loaded {
+		return
+	}
+	specMu.Lock()
+	defer specMu.Unlock()
+	if builtinLoaded {
+		return
+	}
+	registerBuiltinSpecs()
+	builtinLoaded = true
+}
+
+func registerBuiltin(sp Spec) {
 	if sp.Name == "" {
 		panic("headless: a spec with no name")
 	}
@@ -66,8 +86,24 @@ func Register(sp Spec) {
 	registry[sp.Name] = sp
 }
 
+// Register adds a spec to the harness, panicking on an empty or repeated name.
+func Register(sp Spec) {
+	if sp.Name == "" {
+		panic("headless: a spec with no name")
+	}
+	specMu.Lock()
+	defer specMu.Unlock()
+	if _, dup := registry[sp.Name]; dup || (!builtinLoaded && builtinSpecNames[sp.Name]) {
+		panic("headless: two specs named " + sp.Name)
+	}
+	registry[sp.Name] = sp
+}
+
 // Specs returns every registered spec in name order.
 func Specs() []Spec {
+	ensureBuiltinSpecs()
+	specMu.RLock()
+	defer specMu.RUnlock()
 	names := make([]string, 0, len(registry))
 	for n := range registry {
 		names = append(names, n)
@@ -82,6 +118,9 @@ func Specs() []Spec {
 
 // SpecOf returns one spec by component name.
 func SpecOf(name string) (Spec, bool) {
+	ensureBuiltinSpecs()
+	specMu.RLock()
+	defer specMu.RUnlock()
 	sp, ok := registry[name]
 	return sp, ok
 }

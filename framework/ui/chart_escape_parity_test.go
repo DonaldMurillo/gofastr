@@ -12,6 +12,7 @@ import (
 // <title> and the chart's id attribute, requiring render.Escape's
 // spelling in both.
 func TestChartLabelsEscapeLikeRender(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{`a&b`, `x<y>z`, `say "hi"`, `it's`, `&amp;`, `'"<>&`} {
 		want := render.Escape(in)
 		got := string(ui.PieChart(ui.PieChartConfig{ID: in, Slices: []ui.PieSlice{{Label: in, Value: 1}}}))

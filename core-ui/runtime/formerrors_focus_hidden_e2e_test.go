@@ -8,6 +8,7 @@ import "testing"
 // Before the fix the focus call failed without a word and focus stayed
 // on the Save button.
 func TestRefusedSubmitSkipsAnUnrenderedField(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, wrap string }{
 		{"hidden", `<div hidden>`},
 		{"display none", `<div style="display:none">`},

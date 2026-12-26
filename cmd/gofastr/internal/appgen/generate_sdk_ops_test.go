@@ -29,6 +29,7 @@ func sdkReadmeFixture(declType string) sdkSpec {
 // snippet whose whole job is demonstrating the contract. Both
 // directions, over every field type.
 func TestSDKReadmeExamplesMatchOpMatrix(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		declType string
 		gteOK    bool
@@ -58,6 +59,7 @@ func TestSDKReadmeExamplesMatchOpMatrix(t *testing.T) {
 // The generated CLI's list verb offers no flag for a JSON column (D17):
 // the server refuses every filter on one, the bare equality included.
 func TestCLIListOmitsJSONFilterFlag(t *testing.T) {
+	t.Parallel()
 	spec := sdkReadmeFixture("json")
 	var sb strings.Builder
 	renderCLIListTables(&sb, spec.Entities[0])

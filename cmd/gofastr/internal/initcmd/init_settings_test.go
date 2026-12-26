@@ -13,6 +13,7 @@ import (
 )
 
 func TestInitWaitsForSettingsWriter(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		t.Skip("OS file locks unavailable")
 	}

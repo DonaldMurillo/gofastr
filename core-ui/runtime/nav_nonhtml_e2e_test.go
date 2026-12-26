@@ -82,6 +82,7 @@ func nonHTMLServer(t *testing.T, envelope bool) *httptest.Server {
 }
 
 func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
+	t.Parallel()
 	for _, envelope := range []bool{false, true} {
 		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) { navAcceptsMixedCaseHTML(t, envelope) })
 	}
@@ -128,6 +129,7 @@ func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
 // stays. The navigator swapped the parsed text's missing <main> in as ”
 // and cached the blank screen.
 func TestNavRefusesNonHTMLAnswer(t *testing.T) {
+	t.Parallel()
 	cases := []nonHTMLCase{
 		{"", "#goRaw", "screen-home", "HOME", "/"},
 		{"", "#goRawX", "screen-home", "HOME", "/"},

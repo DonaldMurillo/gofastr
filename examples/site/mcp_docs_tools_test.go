@@ -14,6 +14,7 @@ import (
 // Streamable HTTP transport) rather than the server's tool table, so a
 // dropped option or a registrar that fails past boot both show here.
 func TestPublicMCPListsFrameworkDocsTools(t *testing.T) {
+	t.Parallel()
 	// /mcp mounts in Start, not in setupServer, so boot the app the way
 	// the binary does and wait for the bound address.
 	fwApp := newTestApp(t)

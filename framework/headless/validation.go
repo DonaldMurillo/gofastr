@@ -189,8 +189,8 @@ func Timeline(p TimelineProps, s Classes) render.HTML {
 	return b.El("ol", PartRoot, own, items...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_validation_1() {
+	registerBuiltin(Spec{
 		Name:    "ValidationSummary",
 		Anatomy: []Part{PartRoot, PartTitle, PartErrorList, PartErrorItem, PartErrorLink},
 		Hooks:   []string{"data-hui-validation-live"},
@@ -238,7 +238,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "Timeline",
 		Anatomy: []Part{PartRoot, PartTimelineItem, PartTimelineMark, PartTimelineTime, PartTimelineHead, PartTimelineMeta, PartTimelineBody, PartTitle, PartDesc},
 		WithParts: func(s Classes, parts Parts) render.HTML {

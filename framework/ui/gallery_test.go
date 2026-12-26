@@ -8,6 +8,7 @@ import (
 )
 
 func TestGalleryRequiresItems(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Gallery without Items should panic")
@@ -17,6 +18,7 @@ func TestGalleryRequiresItems(t *testing.T) {
 }
 
 func TestGalleryItemRequiresAlt(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Gallery item without Alt should panic")
@@ -26,6 +28,7 @@ func TestGalleryItemRequiresAlt(t *testing.T) {
 }
 
 func TestGalleryRendersUlOfLis(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		Items: []GalleryItem{
 			{Src: "/a.jpg", Alt: "A"},
@@ -42,6 +45,7 @@ func TestGalleryRendersUlOfLis(t *testing.T) {
 }
 
 func TestGalleryDefaultAnchorIsExternal(t *testing.T) {
+	t.Parallel()
 	// Without Lightbox or HrefFn the anchor should fall back to
 	// opening Src in a new tab (no-JS friendly).
 	h := string(Gallery(GalleryConfig{
@@ -56,6 +60,7 @@ func TestGalleryDefaultAnchorIsExternal(t *testing.T) {
 }
 
 func TestGalleryLightboxModeEmitsTriggerAttrs(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		ID:       "photos",
 		Lightbox: "photo-viewer",
@@ -77,6 +82,7 @@ func TestGalleryLightboxModeEmitsTriggerAttrs(t *testing.T) {
 }
 
 func TestGalleryHrefFnOverridesDefault(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		Items: []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
 		HrefFn: func(i int, it GalleryItem) string {
@@ -89,6 +95,7 @@ func TestGalleryHrefFnOverridesDefault(t *testing.T) {
 }
 
 func TestGalleryStripVariantClass(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		Variant: GalleryStrip,
 		Items:   []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
@@ -99,6 +106,7 @@ func TestGalleryStripVariantClass(t *testing.T) {
 }
 
 func TestGalleryMasonryVariantClass(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		Variant: GalleryMasonry,
 		Items:   []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
@@ -109,6 +117,7 @@ func TestGalleryMasonryVariantClass(t *testing.T) {
 }
 
 func TestGalleryColumnsClassClampedTo12(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		Columns: 24,
 		Items:   []GalleryItem{{Src: "/a.jpg", Alt: "A"}},
@@ -119,6 +128,7 @@ func TestGalleryColumnsClassClampedTo12(t *testing.T) {
 }
 
 func TestGalleryCaptionOverlayClass(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		CaptionMode: GalleryCaptionOverlay,
 		Items:       []GalleryItem{{Src: "/a.jpg", Alt: "A", Caption: "C"}},
@@ -129,6 +139,7 @@ func TestGalleryCaptionOverlayClass(t *testing.T) {
 }
 
 func TestGalleryCaptionOffSkipsFigcaption(t *testing.T) {
+	t.Parallel()
 	h := string(Gallery(GalleryConfig{
 		CaptionMode: GalleryCaptionOff,
 		Items:       []GalleryItem{{Src: "/a.jpg", Alt: "A", Caption: "C"}},
@@ -139,6 +150,7 @@ func TestGalleryCaptionOffSkipsFigcaption(t *testing.T) {
 }
 
 func TestGalleryRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Gallery with unknown Variant should panic")
@@ -155,6 +167,7 @@ func TestGalleryRejectsUnknownVariant(t *testing.T) {
 // below --ui-gallery-min. A plain repeat(N, 1fr) regression would crush
 // tiles on narrow viewports for every consumer at once.
 func TestGalleryColumnsAreResponsiveMaximum(t *testing.T) {
+	t.Parallel()
 	css := galleryCSS(style.DefaultTheme())
 	if strings.Contains(css, "repeat(var(--_gallery-cols), 1fr)") {
 		t.Fatal("grid uses a fixed column count — Columns must be a responsive maximum (auto-fill + minmax)")
@@ -172,6 +185,7 @@ func TestGalleryColumnsAreResponsiveMaximum(t *testing.T) {
 }
 
 func TestGalleryExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Gallery(GalleryConfig{
 		Label: "Trips",
 		Items: []GalleryItem{{Src: "/a.jpg", Alt: "A trip"}},

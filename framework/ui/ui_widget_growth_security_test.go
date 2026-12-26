@@ -17,6 +17,7 @@ import (
 // enforced with a panic (never a silent truncate), and a strip at the
 // ceiling renders completely.
 func TestTabsPanelCapPanicsBeyondMax(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, "more than tabsMaxPanels", func() {
 		tabs := make([]ui.TabItem, 25)
 		for i := range tabs {
@@ -40,6 +41,7 @@ func TestTabsPanelCapPanicsBeyondMax(t *testing.T) {
 // a count below zero is no floor, not a floor the runtime gets to
 // interpret — so the render never reaches a loop driven by it.
 func TestRepeaterNegativeMinItemsNoBlowup(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("negative MinItems should be refused at render, not carried for a loop or a runtime to interpret")
@@ -53,6 +55,7 @@ func TestRepeaterNegativeMinItemsNoBlowup(t *testing.T) {
 }
 
 func TestRepeaterNegativeMinItemsDropped(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Repeater(ui.RepeaterConfig{
 		Name:     "rows",
 		MinItems: 0,
@@ -73,6 +76,7 @@ func TestRepeaterNegativeMinItemsDropped(t *testing.T) {
 // out-of-range request (huge or negative) must clamp into that band,
 // never render a class with no matching rule.
 func TestCarouselVisiblePerViewClamped(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[int]string{99: "8", -3: "1", 0: "1"} {
 		h := string(ui.Carousel(ui.CarouselConfig{
 			Label:          "L",

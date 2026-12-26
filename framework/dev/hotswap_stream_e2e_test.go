@@ -22,6 +22,7 @@ import (
 )
 
 func TestHotSwapFollowsARedirect(t *testing.T) {
+	t.Parallel()
 	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = fmt.Fprint(w, `<!doctype html><title>Away</title><p id="away">away</p>`)
@@ -42,6 +43,7 @@ func TestHotSwapFollowsARedirect(t *testing.T) {
 
 // The console says why the page was loaded again, once.
 func TestHotSwapSaysWhyItReloaded(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	var mu sync.Mutex
@@ -79,6 +81,7 @@ func TestHotSwapSaysWhyItReloaded(t *testing.T) {
 }
 
 func TestHotSwapReloadsAPageWithoutTheRuntime(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.mount = func(rt *router.Router) {
 		rt.Get("/plain", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -95,6 +98,7 @@ func TestHotSwapReloadsAPageWithoutTheRuntime(t *testing.T) {
 
 // The page's address can change without a navigation.
 func TestHotSwapAfterAnAddressChange(t *testing.T) {
+	t.Parallel()
 	const search = `history.replaceState(history.state, '', '?q=1')`
 	b := firstBuild()
 	s := newSwapSite(t, b)
@@ -216,6 +220,7 @@ func TestHotSwapNamesAReplacedServerTimingHeader(t *testing.T) {
 }
 
 func TestHotSwapReloadsWhenTheHeaderGoes(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	b.header, b.greeting = http.Header{"Server-Timing": {"db;dur=5"}}, "edited"
@@ -225,6 +230,7 @@ func TestHotSwapReloadsWhenTheHeaderGoes(t *testing.T) {
 
 // The worker answers for an app that is gone, so its answer is no sign of one.
 func TestHotSwapWithAServiceWorker(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.pwa = true
 	s := newSwapSite(t, b)
@@ -258,6 +264,7 @@ func TestHotSwapWithAServiceWorker(t *testing.T) {
 // An address the tab cannot read says nothing about the build, unless the tab
 // could read it before.
 func TestHotSwapPastAnAssetItCannotRead(t *testing.T) {
+	t.Parallel()
 	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg"/>`)
@@ -296,6 +303,7 @@ func TestHotSwapPastAnAssetItCannotRead(t *testing.T) {
 
 // The app that no longer answers for a file is gone, and another is coming.
 func TestHotSwapWaitsWhenTheAppGoesWhileItReadsAFile(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.raw, b.mount = fixed(`<img alt="" src="/pic.svg">`), drawing("a")
 	s := newSwapSite(t, b)
@@ -325,6 +333,7 @@ func TestHotSwapWaitsWhenTheAppGoesWhileItReadsAFile(t *testing.T) {
 }
 
 func TestHotSwapWithAPasswordInTheAddress(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	s.do("open the page with a password", chromedp.Navigate(strings.Replace(s.srv.URL, "://", "://ann:secret@", 1)+"/"), chromedp.WaitReady(chromedp.CSS("#greeting")))
@@ -336,6 +345,7 @@ func TestHotSwapWithAPasswordInTheAddress(t *testing.T) {
 
 // The build that dropped one request still answers, so no new one is coming.
 func TestHotSwapReloadsWhenOnlyOneRequestFails(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	b.greeting = "edited"
@@ -352,6 +362,7 @@ func TestHotSwapReloadsWhenOnlyOneRequestFails(t *testing.T) {
 
 // gofastr dev mcp reads the page once the tab is done with a restart.
 func TestLiveReloadSaysItIsWaiting(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	const waiting = `window.__gofastrLiveReload.waiting`
@@ -384,6 +395,7 @@ func TestLiveReloadSaysItIsWaiting(t *testing.T) {
 // Two saves close together: the stream drops again while the first swap loads
 // its stylesheet, and gofastr dev sends nothing while it builds.
 func TestLiveReloadWaitsForTheSecondOfTwoSaves(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	b.greeting, b.primary = "second", "#b00020"
@@ -420,6 +432,7 @@ func TestLiveReloadWaitsForTheSecondOfTwoSaves(t *testing.T) {
 // The app stops answering in the middle of a swap, and its stream has not
 // dropped yet.
 func TestLiveReloadWaitsWhenTheAppGoesDuringASwap(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	h, held := b.handler(t), heldBuild("building", "")
@@ -439,6 +452,7 @@ func TestLiveReloadWaitsWhenTheAppGoesDuringASwap(t *testing.T) {
 
 // Off this machine the app serves no stream, so nothing is to come.
 func TestLiveReloadWaitsForNoStreamItWasRefused(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	h := b.handler(t)
@@ -462,6 +476,7 @@ func TestLiveReloadWaitsForNoStreamItWasRefused(t *testing.T) {
 }
 
 func TestHotSwapReloadsUnderAnOverlay(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.over = true
 	s := newSwapSite(t, b)
@@ -474,6 +489,7 @@ func TestHotSwapReloadsUnderAnOverlay(t *testing.T) {
 
 // The page moves on while the swap waits for a stylesheet.
 func TestHotSwapStopsWhenThePageMovesOn(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	s := newSwapSite(t, b)
 	asked, release := make(chan struct{}), make(chan struct{})
@@ -520,6 +536,7 @@ func (f *followed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestFollowSlowsDownAndGivesUp(t *testing.T) {
+	t.Parallel()
 	path := chromedptest.BrowserPath(t)
 	if strings.Count(devmode.FollowJS, "? 2000 :") != 1 {
 		t.Fatal("follow.js no longer waits 2000 ms after a refusal")
@@ -580,6 +597,7 @@ func TestFollowSlowsDownAndGivesUp(t *testing.T) {
 
 // The waits of follow, read from a page whose timers are done at once.
 func TestFollowWaits(t *testing.T) {
+	t.Parallel()
 	path := chromedptest.BrowserPath(t)
 	mux := http.NewServeMux()
 	mux.Handle("/refused", &followed{opens: func(ask int32) bool { return ask == 1 }})
@@ -612,6 +630,7 @@ func TestFollowWaits(t *testing.T) {
 }
 
 func TestFailurePanelByKeyboard(t *testing.T) {
+	t.Parallel()
 	const at = `(document.activeElement.shadowRoot?.activeElement || document.activeElement).localName + '/' + document.activeElement.id`
 	key := func(s *swapSite, combo string) {
 		s.t.Helper()
@@ -648,6 +667,7 @@ func TestFailurePanelByKeyboard(t *testing.T) {
 // One more broken build does not take the focus off the report, and a screen
 // reader hears its title.
 func TestFailurePanelWhileItIsRead(t *testing.T) {
+	t.Parallel()
 	s := newSwapSite(t, firstBuild())
 	fail := func(out string) {
 		t.Helper()
@@ -662,6 +682,7 @@ func TestFailurePanelWhileItIsRead(t *testing.T) {
 }
 
 func TestFailurePanelOverAPopover(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.raw = fixed(`<button id="pop" popovertarget="box">Pop</button><div id="box" popover><input id="in-box"></div><dialog id="native"><p>native</p></dialog><details id="more"><summary>More</summary>x</details>`)
 	s := newSwapSite(t, b)
@@ -688,6 +709,7 @@ func TestFailurePanelOverAPopover(t *testing.T) {
 // The dialog or popover on top is the one opened last, wherever it is in the
 // page. Everything outside a modal dialog is inert.
 func TestFailurePanelInsideTheLastOneOpened(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ markup, open, top string }{
 		"dialogs":            {`<dialog id="a"><p>a</p></dialog><dialog id="b"><p>b</p></dialog>`, `document.querySelector('#b').showModal(); document.querySelector('#a').showModal()`, "a"},
 		"again":              {`<dialog id="a"><p>a</p></dialog><dialog id="b"><p>b</p></dialog>`, `const [a, b] = document.querySelectorAll('dialog'); a.showModal(); b.showModal(); a.close(); a.showModal()`, "a"},
@@ -716,6 +738,7 @@ func TestFailurePanelInsideTheLastOneOpened(t *testing.T) {
 
 // A script of the page may take out the dialog that the report is in.
 func TestFailurePanelOutlivesItsDialog(t *testing.T) {
+	t.Parallel()
 	b := firstBuild()
 	b.raw = fixed(`<div id="box"><dialog id="d"><p>d</p></dialog></div>`)
 	s := newSwapSite(t, b)
@@ -729,6 +752,7 @@ func TestFailurePanelOutlivesItsDialog(t *testing.T) {
 // Whatever opens or closes while the report shows, the report stays on top.
 // Older browsers send no toggle event for a dialog.
 func TestFailurePanelStaysOnTop(t *testing.T) {
+	t.Parallel()
 	const onTop = `(() => {
 		const el = document.querySelector('fui-dev-failure'), r = el?.getBoundingClientRect();
 		return el?.matches(':popover-open') && document.elementFromPoint(r.left + r.width / 2, r.top + 8) === el;

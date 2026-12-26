@@ -11,6 +11,7 @@ import (
 )
 
 func TestInterceptDefersToConfirmDialog(t *testing.T) {
+	t.Parallel()
 	server := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	if err := chromedp.Do(ctx,
@@ -35,6 +36,7 @@ func TestInterceptDefersToConfirmDialog(t *testing.T) {
 }
 
 func TestInterceptGuardsUnsupportedModal(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"Escape", "Tab", "ShiftTab"} {
 		t.Run(key, func(t *testing.T) {
 			server := startInterceptStackServer(t)

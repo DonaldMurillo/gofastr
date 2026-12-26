@@ -1,0 +1,18 @@
+:where([data-cui-comp="ui-shortcut-list"]).fui-shortcut-list {
+  margin: 0;
+  display: grid;
+}
+[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md, 8px);
+  padding-block: var(--spacing-sm, 4px);
+  border-block-end: var(--stroke-thin, 1px) solid var(--color-border);
+}
+[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__row:last-child { border-block-end: 0; }
+[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__label {
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text);
+}
+[data-cui-comp="ui-shortcut-list"] .fui-shortcut-list__keys { margin: 0; }

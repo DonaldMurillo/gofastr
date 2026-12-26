@@ -8,6 +8,7 @@ import (
 )
 
 func TestRuntimeToastUsesRoleOnly(t *testing.T) {
+	t.Parallel()
 	for _, template := range []bool{false, true} {
 		name, body := "bare", string(ToastStack(ToastStackProps{Label: "Updates"}, nil))
 		if template {
@@ -35,6 +36,7 @@ func TestRuntimeToastUsesRoleOnly(t *testing.T) {
 }
 
 func TestSortableLiveUsesRoleOnly(t *testing.T) {
+	t.Parallel()
 	browser, _ := sortableServer(t, sortablePage(SortableItem{Key: "a", Label: "Alpha"}, SortableItem{Key: "b", Label: "Beta"}), false)
 	ctx := behaviorPage(t, browser)
 	if !pollTrue(ctx, sortableLoaded) {

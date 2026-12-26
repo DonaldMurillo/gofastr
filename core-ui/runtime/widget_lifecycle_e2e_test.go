@@ -144,6 +144,7 @@ var widgetPollOpts = chromedp.WithPollingTimeout(10 * time.Second)
 //   - fui:widget-open detail.root is the mounted [data-cui-widget]
 //     element on both the fetched and the SSR-hydrated path.
 func TestAppwideWidgetRootsSurviveShellSwap(t *testing.T) {
+	t.Parallel()
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
@@ -274,6 +275,7 @@ return n===2&&root.isConnected&&root.parentElement===document.body;})()`, &settl
 // catalog pass hydrates the fresh node (fui:widget-open, hydrated).
 // Two live roots for one registration must never coexist.
 func TestSwappedSSRPanelMovesToFreshInline(t *testing.T) {
+	t.Parallel()
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 

@@ -54,6 +54,7 @@ func shardMessages(t *testing.T, dir string) []string {
 }
 
 func TestChromiumShardAcceptsCoveredTree(t *testing.T) {
+	t.Parallel()
 	dir := writeShardTree(t, shardCI)
 	if msgs := shardMessages(t, dir); len(msgs) != 0 {
 		t.Fatalf("covered tree flagged: %q", msgs)
@@ -61,6 +62,7 @@ func TestChromiumShardAcceptsCoveredTree(t *testing.T) {
 }
 
 func TestChromiumShardFlagsUnnamedPackage(t *testing.T) {
+	t.Parallel()
 	dir := writeShardTree(t, shardCI)
 	// The tag sits behind another term: Expr.Eval would short-circuit
 	// on linux and never see it.
@@ -77,6 +79,7 @@ func TestChromiumShardFlagsUnnamedPackage(t *testing.T) {
 }
 
 func TestChromiumShardFlagsUntaggedRun(t *testing.T) {
+	t.Parallel()
 	ci := strings.Replace(shardCI, `run_re=$(scripts/tagged-tests.sh chromium $pkgs)`, `run_re=.`, 1)
 	msgs := shardMessages(t, writeShardTree(t, ci))
 	if len(msgs) != 1 || !strings.Contains(msgs[0], "scripts/tagged-tests.sh") {
@@ -85,6 +88,7 @@ func TestChromiumShardFlagsUntaggedRun(t *testing.T) {
 }
 
 func TestChromiumShardFlagsMissingRow(t *testing.T) {
+	t.Parallel()
 	ci := shardCI[:strings.Index(shardCI, "          - suite: chromium-ui")]
 	msgs := shardMessages(t, writeShardTree(t, ci))
 	if len(msgs) != 1 || !strings.Contains(msgs[0], "no chromium-ui matrix row") {
@@ -99,6 +103,7 @@ func TestChromiumShardFlagsMissingRow(t *testing.T) {
 //
 //gofastr:test-reads /scripts/tagged-tests.sh
 func TestTaggedTestsScriptListsTagOnly(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("runs go test in a temp module")
 	}

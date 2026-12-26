@@ -1,0 +1,37 @@
+ allow-discrete;
+  }
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"][hidden],
+  [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"][hidden] {
+    translate: 100% 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"][hidden],
+  [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"][hidden],
+  [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="secondary"][hidden],
+  [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="tertiary"][hidden] {
+    translate: -100% 0;
+  }
+  @starting-style {
+    [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"]:not([hidden]),
+    [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"]:not([hidden]) {
+      translate: 100% 0;
+      opacity: 0;
+    }
+    [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="secondary"]:not([hidden]),
+    [dir="rtl"] [data-cui-comp="ui-pane-host"] [data-hui-pane="tertiary"]:not([hidden]),
+    [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="secondary"]:not([hidden]),
+    [data-cui-comp="ui-pane-host"][dir="rtl"] [data-hui-pane="tertiary"]:not([hidden]) {
+      translate: -100% 0;
+    }
+  }
+}
+
+/* Drawer chrome while an open pane is in overlay mode. */
+[data-hui-pane-mode="overlay"] [data-hui-pane="secondary"]:not([hidden]),
+[data-hui-pane-mode="overlay"] [data-hui-pane="tertiary"]:not([hidden]) {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  block-size: 100vh;
+  z-index: var(--z-modal, 300);

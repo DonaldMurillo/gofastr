@@ -16,6 +16,7 @@ import (
 // generator's own "Next steps" used to lead the reader deeper into by printing
 // `go mod init <the colliding path>`.
 func TestModuleCollisionFlagsFrameworkSubpaths(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{
 		"github.com/DonaldMurillo/gofastr",
 		"github.com/DonaldMurillo/gofastr/examples/blog",
@@ -41,6 +42,7 @@ func TestModuleCollisionFlagsFrameworkSubpaths(t *testing.T) {
 // a collision: only a true path-segment descendant is. "…/gofastr-app" lives
 // beside the framework module, not inside it, and builds fine.
 func TestModuleCollisionIgnoresNonSubpaths(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{
 		"local/blog",
 		"github.com/someone/gofastr",
@@ -66,6 +68,7 @@ func TestModuleCollisionIgnoresNonSubpaths(t *testing.T) {
 //
 //gofastr:test-reads examples/*/gofastr.yml internal/testapps/*/gofastr.yml
 func TestShippedExampleAppSpecsAreTheCollidingCase(t *testing.T) {
+	t.Parallel()
 	// ExampleAppSpecPaths, not ExampleAppSpecs, which SKIPS on an empty
 	// match. A skip reads as a pass, so a broken lookup would have retired
 	// this rule's entire fixture set silently. These app specs are committed;

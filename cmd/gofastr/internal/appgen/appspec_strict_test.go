@@ -14,6 +14,7 @@ import (
 // whose scans feed the coverage manifest strict dev boots verify.
 
 func TestAppSpecMainEmitsStrictDefaults(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}}
 	got := RenderAppSpecMain(bp)
 	clitest.AssertContains(t, got, `uihost.WithStrict()`)
@@ -24,6 +25,7 @@ func TestAppSpecMainEmitsStrictDefaults(t *testing.T) {
 }
 
 func TestAppSpecSiteDescriptionPrefersAppSpecValue(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{
 		Name: "Demo", Module: "example.com/demo",
 		Description: "Freight quotes in seconds.",
@@ -33,6 +35,7 @@ func TestAppSpecSiteDescriptionPrefersAppSpecValue(t *testing.T) {
 }
 
 func TestAppSpecSiteDescriptionDerivesFromEntities(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Entities: []framework.EntityDeclaration{
@@ -46,6 +49,7 @@ func TestAppSpecSiteDescriptionDerivesFromEntities(t *testing.T) {
 }
 
 func TestAppSpecSitemapAndRobotsExcludeAdmin(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{
 		Name: "Demo", Module: "example.com/demo",
 		Admin: appspec.AppSpecAdmin{Enabled: true},
@@ -56,6 +60,7 @@ func TestAppSpecSitemapAndRobotsExcludeAdmin(t *testing.T) {
 }
 
 func TestAppSpecScreenWithoutDescriptionOptsOutViaScreenSEO(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Screens: []appspec.AppSpecScreen{
@@ -71,6 +76,7 @@ func TestAppSpecScreenWithoutDescriptionOptsOutViaScreenSEO(t *testing.T) {
 }
 
 func TestAppSpecUntitledScreenFallsBackToName(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Screens: []appspec.AppSpecScreen{
@@ -84,6 +90,7 @@ func TestAppSpecUntitledScreenFallsBackToName(t *testing.T) {
 }
 
 func TestAppSpecEmitsAxeTest(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Screens: []appspec.AppSpecScreen{
@@ -104,6 +111,7 @@ func TestAppSpecEmitsAxeTest(t *testing.T) {
 }
 
 func TestAppSpecAxeTestScansGatedWithSeparateAuthedBrowser(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{
 			Name: "Demo", Module: "example.com/demo",
@@ -125,6 +133,7 @@ func TestAppSpecAxeTestScansGatedWithSeparateAuthedBrowser(t *testing.T) {
 }
 
 func TestAppSpecAxeTestFailsLoudlyOnGatedWithoutCreds(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{
 			Name: "Demo", Module: "example.com/demo",
@@ -143,6 +152,7 @@ func TestAppSpecAxeTestFailsLoudlyOnGatedWithoutCreds(t *testing.T) {
 }
 
 func TestAppSpecMainTrimsAdminPathTrailingSlash(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{
 		Name: "Demo", Module: "example.com/demo",
 		Admin: appspec.AppSpecAdmin{Enabled: true, Path: "/admin/"},
@@ -153,6 +163,7 @@ func TestAppSpecMainTrimsAdminPathTrailingSlash(t *testing.T) {
 }
 
 func TestAppSpecGitignoreCoversManifestDir(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(appSpecGitignore, ".gofastr/") {
 		t.Fatal("generated .gitignore must ignore .gofastr/ (axe-coverage manifest and friends)")
 	}

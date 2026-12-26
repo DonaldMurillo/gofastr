@@ -158,6 +158,7 @@ func waitTextExact(t *testing.T, ctx context.Context, sel, want string) {
 // document's vocabulary is ignored. All asserted through the
 // gofastr:transition event's types.
 func TestTransitionPickedByDestination(t *testing.T) {
+	t.Parallel()
 	s := newResolveSite(t)
 	s.pickOf["/a"] = "slide"
 	s.pickOf["/b"] = "fade"
@@ -311,6 +312,7 @@ func newParamSite(t *testing.T) *paramSite {
 // under the shell), and the same project's deeper pages keep it (the
 // typed filter survives, and Back replays the layer).
 func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
+	t.Parallel()
 	s := newParamSite(t)
 	ctx := chromedptest.Context(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/projects/billing"))
@@ -393,6 +395,7 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 // Mutation it catches: removing the listener's setAttribute leaves the
 // origin chain's vocabulary gating every pick.
 func TestTransitionVocabularyCopyIsModuleOwned(t *testing.T) {
+	t.Parallel()
 	s := newResolveSite(t)
 	ctx := chromedptest.Context(t)
 	if err := chromedp.Do(ctx,

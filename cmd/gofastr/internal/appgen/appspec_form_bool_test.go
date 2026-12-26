@@ -16,6 +16,7 @@ import (
 // of true starts the box ticked, and a required bool is not a required
 // checkbox: unticked is an answer.
 func TestEntityFormBoolPostsTrue(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name: "products",
 		Fields: []framework.FieldDeclaration{

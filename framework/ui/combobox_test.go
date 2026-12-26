@@ -9,6 +9,7 @@ import (
 )
 
 func TestComboboxRendersStyledFieldWithHiddenStatus(t *testing.T) {
+	t.Parallel()
 	h := string(Combobox(ComboboxConfig{ID: "c", Name: "q", Label: "Filter components",
 		Options: []headless.ComboboxOption{{Label: "Card"}}}))
 	// The style marker rides the wrapper this adapter renders, so the
@@ -38,6 +39,7 @@ func TestComboboxRendersStyledFieldWithHiddenStatus(t *testing.T) {
 	}
 }
 func TestComboboxLabelHiddenUsesRecipe(t *testing.T) {
+	t.Parallel()
 	h := string(Combobox(ComboboxConfig{ID: "c", Name: "q", Label: "Filter",
 		LabelHidden: true, Options: []headless.ComboboxOption{{Label: "Card"}}}))
 	if !strings.Contains(h, `class="fui-combobox__label fui-visually-hidden"`) {
@@ -46,6 +48,7 @@ func TestComboboxLabelHiddenUsesRecipe(t *testing.T) {
 }
 
 func TestComboboxCSSStylesFieldHidesStatusAndHonoursHidden(t *testing.T) {
+	t.Parallel()
 	css := comboboxCSS(style.Theme{})
 	for _, want := range []string{
 		// The field look item 20 names: a bordered, padded input.
@@ -68,6 +71,7 @@ func TestComboboxCSSStylesFieldHidesStatusAndHonoursHidden(t *testing.T) {
 }
 
 func TestComboboxEmptyTextFlowsToMarkup(t *testing.T) {
+	t.Parallel()
 	h := string(Combobox(ComboboxConfig{
 		ID:        "c",
 		Name:      "q",

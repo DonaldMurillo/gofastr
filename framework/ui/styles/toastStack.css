@@ -1,0 +1,31 @@
+[data-cui-comp="ui-toast-stack"] {
+  display: grid;
+  gap: var(--spacing-md, 8px);
+  pointer-events: none;
+  /* One width for every toast, so a short title is not a pill; on a
+     phone it spans the viewport less the corner widget's 20px insets. */
+  inline-size: min(var(--ui-toast-width, 360px), calc(100vi - var(--spacing-sm, 4px) * 10));
+}
+[data-cui-comp="ui-toast-stack"] .fui-toast-stack__item {
+  pointer-events: auto;
+  animation: fui-toast-stack-in var(--duration-toast-enter, 220ms)
+    var(--easing-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  will-change: transform, opacity;
+}
+[data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] {
+  animation: fui-toast-stack-out var(--duration-toast-exit, 180ms)
+    var(--easing-ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+/* A stack in a bottom corner rises from below; one at the top drops. */
+[class*="cui-pos-bottom"] [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item { animation-name: fui-toast-stack-rise; }
+[class*="cui-pos-bottom"] [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] { animation-name: fui-toast-stack-sink; }
+@keyframes fui-toast-stack-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+@keyframes fui-toast-stack-out { to { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+@keyframes fui-toast-stack-rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes fui-toast-stack-sink { to { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item,
+  [data-cui-comp="ui-toast-stack"] .fui-toast-stack__item[data-hui-toast-leaving] {
+    animation: none;
+  }
+}

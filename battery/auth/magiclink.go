@@ -593,7 +593,7 @@ func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) 
 
 	target := handler.SafeRelativePathOr(r.URL.Query().Get("next"), p.config.OnSuccessURL)
 	if pending {
-		target = p.config.TwoFactorURL
+		target = heldAt(p.config.TwoFactorURL, handler.SafeRelativePathOr(r.URL.Query().Get("next"), ""))
 	}
 	http.Redirect(w, r, textsafe.SanitizeControlBytes(safeRedirectURL(target)), http.StatusFound)
 }
@@ -626,7 +626,7 @@ func requireTwoFactorURL(mgr *AuthManager, plugin, option, value, signIn, fallba
 		return nil
 	}
 	for _, name := range mgr.order {
-		if _, ok := mgr.plugins[name].(TwoFactorChecker); ok {
+		if holdsSignIns(mgr.plugins[name]) {
 			return fmt.Errorf("auth: %s plugin: %q handles two-factor sign-in, so set %s to the page that finishes it: %s of a 2FA account is pending until /2fa/challenge, and %s would refuse it", plugin, name, option, signIn, fallback)
 		}
 	}

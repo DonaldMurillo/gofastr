@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
@@ -186,7 +187,9 @@ func packCheckFiles(root *os.Root) (files []string, skipped []packFileNote) {
 		}
 	}
 	slices.Sort(files)
-	slices.SortFunc(skipped, func(a, b packFileNote) int { return strings.Compare(a.Path, b.Path) })
+	sort.Slice(skipped, func(i, j int) bool {
+		return (func(a, b packFileNote) int { return strings.Compare(a.Path, b.Path) })(skipped[i], skipped[j]) < 0
+	})
 	return files, skipped
 }
 

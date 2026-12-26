@@ -11,6 +11,7 @@ import (
 // flagged, source where it stayed data is not. If this test fails, every
 // "clean" verdict above is worthless.
 func TestAuditOracleDetectsSyntheticInjection(t *testing.T) {
+	t.Parallel()
 	bad := "package main\n\nvar s = `x` + PWNX() + `y`\n"
 	injected, perr := clitest.AuditInjectedIdent("bad.go", bad)
 	if perr != nil {

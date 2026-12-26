@@ -18,6 +18,7 @@ import (
 // its own answer. The toast lives longer than a plain one, so there is
 // time to press it.
 func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/browserzone"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
@@ -186,13 +187,18 @@ func TestPeakSaysTheHighestBar(t *testing.T) {
 	ctx := context.Background()
 	whole := func(ctx context.Context, v float64) string { return i18n.Number(ctx, int(v)) }
 	bars := []ui.BarChartBar{{Label: "1:00", Value: 3}, {Label: "1:15", Value: 1200}, {Label: "1:30", Value: math.NaN()}, {Label: "1:45", Value: 1200}, {Label: "2:00", Value: 7}}
-	if got := peak(ctx, bars, whole); got != "Peak 1,200 at 1:45 UTC." {
+	first := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
+	if got := peak(ctx, spans[1], bars, first, whole); got != "Peak 1,200 at 1:45 UTC." {
 		t.Errorf("peak = %q", got)
+	}
+	elsewhere := browserzone.With(ctx, browserzone.Display{Zone: time.FixedZone("Tokyo", 9*3600)})
+	if got := peak(elsewhere, spans[1], bars, first, whole); got != "Peak 1,200 at 1:45 GMT+9." {
+		t.Errorf("peak in another zone = %q", got)
 	}
 	for name, empty := range map[string][]ui.BarChartBar{
 		"none": nil, "zeros": {{Label: "a"}, {Label: "b"}}, "unknown": {{Label: "a", Value: math.NaN()}},
 	} {
-		if got := peak(ctx, empty, whole); got != "" {
+		if got := peak(ctx, spans[1], empty, first, whole); got != "" {
 			t.Errorf("%s: peak = %q, want nothing", name, got)
 		}
 	}
@@ -223,5 +229,30 @@ func TestRequestsChartCardRendersComparisonForUnalignedWindow(t *testing.T) {
 	out := string(s.requestsChartCard(ctx, spans[1], d, prev, nil, first, now))
 	if !strings.Contains(out, "<title>Previous</title>") || !strings.Contains(out, "fui-line-chart__line--dashed") {
 		t.Fatalf("unaligned 97 vs 96 window suppressed comparison curve:\n%s", out)
+	}
+}
+
+// Clocks went back in New York at 06:00 UTC on 1 November 2026: each time names the zone it was in, and a
+// range that spans the change names both.
+func TestTimesAcrossAClockChange(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := browserzone.With(context.Background(), browserzone.Display{Zone: ny, Hours: i18n.Hour24})
+	before, after := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC), time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)
+	bars := []ui.BarChartBar{{Label: barTime(ctx, before, after), Value: 5}, {Label: "2:00", Value: 1}}
+	if got := peak(ctx, spans[1], bars, before, wholeCount); got != "Peak 5 at 01:30 EDT." {
+		t.Errorf("peak = %q", got)
+	}
+	bars = []ui.BarChartBar{{Label: "0:30", Value: 1}, {Label: barTime(ctx, before, after), Value: 5}}
+	if got := peak(ctx, span{step: time.Hour}, bars, before, wholeCount); got != "Peak 5 at 01:30 EST." {
+		t.Errorf("peak after the change = %q", got)
+	}
+	if got := string((&Screens{}).chartTimeRange(ctx, before, after)); !strings.Contains(got, "01:30 EDT") || !strings.Contains(got, "01:30 EST") {
+		t.Errorf("chart range = %s", got)
+	}
+	if got := pagerSummary(ctx, cursor{}, 2, time.Time{}, before, after, before); !strings.Contains(got, "01:30 EDT") || !strings.Contains(got, "01:30 EST") {
+		t.Errorf("pager = %q", got)
 	}
 }

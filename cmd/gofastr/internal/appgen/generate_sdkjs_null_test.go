@@ -12,6 +12,7 @@ import (
 // hold as null is T | null, the rule the OpenAPI document already follows;
 // a required, generated or key field never is.
 func TestDTSOptionalFieldsTakeNull(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{{
 		Name: "posts", Table: "posts",
 		Fields: []framework.FieldDeclaration{

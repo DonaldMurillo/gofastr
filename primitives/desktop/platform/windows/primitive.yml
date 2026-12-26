@@ -16,3 +16,21 @@ invariants:
     rule: A remembered frame is kept only when it overlaps a monitor's work area by 100 by 50 logical pixels, scaled to physical pixels by that monitor's DPI.
     enforced_by:
       - test: battery/desktop/internal/win32.TestRestoreMonitorFramePhysicalOverlapThreshold
+  - id: balloon-click-belongs-to-the-one-on-screen
+    rule: A balloon click reports the notification whose balloon Windows last said it shows, once; a click that fits no single notification only brings the main window forward, and at most maxWaitingBalloons are remembered.
+    enforced_by:
+      - test: battery/desktop/windows.TestBalloonClickBelongsToTheOneOnScreen
+      - test: battery/desktop/windows.TestBalloonLineForgetsWhatWindowsDropped
+      - test: battery/desktop/windows.TestBalloonLineIsBounded
+      - test: battery/desktop/windows.TestTrayMessageReportsABalloonClick
+decisions:
+  - id: follow-the-balloon-on-screen
+    date: 2026-12-25
+    status: accepted
+    decision: The shell queues what it sends and matches it, first in first out, with the shown, hidden and timed-out events of the tray icon, dropping one that Windows did not show within balloonShowWait while no other balloon was up.
+    rejected:
+      - option: Take the notification sent last.
+        why: Windows makes a second balloon wait behind the first, so a click on the first would open the second one's path.
+      - option: Hold back each balloon until the one before it is gone.
+        why: Windows need not report the end of a balloon, and a missing event would hold back every later notification.
+    upholds: [balloon-click-belongs-to-the-one-on-screen]

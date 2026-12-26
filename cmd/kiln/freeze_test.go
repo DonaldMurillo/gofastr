@@ -108,7 +108,7 @@ func TestFreezeDiffShowsEveryKindOfEdit(t *testing.T) {
 			w.App = world.AppConfig{
 				Module: "example.com/demo", DebugEndpoints: true, DBDriver: "postgres", DBURL: "postgres://u:hunter2@db/app",
 				StaticDir: "public", OutputDir: "out", LLMMD: true,
-				Admin: world.AdminConfig{SeedPassword: "hunter2"}, PWA: world.PWAConfig{Enabled: true},
+				Admin: world.AdminConfig{SeedPassword: "hunter2"}, PWA: world.PWAConfig{Enabled: true}, // not-a-secret: test fixture
 			}
 		}, []string{"app settings (11):", "+ api_prefix", "+ auth", "+ db_url", "+ admin", "+ pwa"}},
 		"seed made by count": {func(w *world.World) {

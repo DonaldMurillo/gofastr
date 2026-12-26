@@ -16,6 +16,7 @@ import (
 // loop produced: one /docs/<slug> per catalog entry, derived via
 // StaticPaths the way the static builder and sitemap do.
 func TestDocsCatchAllURLSetUnchanged(t *testing.T) {
+	t.Parallel()
 	site := coreapp.NewApp("parity")
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
@@ -82,6 +83,7 @@ func expandDocPattern(pattern string, params map[string]string) string {
 // 404, preserving the UX the per-slug loop had by not registering
 // unknown paths at all.
 func TestDocsCatchAllUnknownSlug404s(t *testing.T) {
+	t.Parallel()
 	site := coreapp.NewApp("parity")
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
@@ -105,6 +107,7 @@ func TestDocsCatchAllUnknownSlug404s(t *testing.T) {
 // TestDocsCatchAllKnownSlugResolves verifies a known slug resolves to the
 // DocPageScreen with the right entry wired through SetParams.
 func TestDocsCatchAllKnownSlugResolves(t *testing.T) {
+	t.Parallel()
 	site := coreapp.NewApp("parity")
 	group, _ := docsGroup()
 	site.Router.ScreenGroup(group)
@@ -123,6 +126,7 @@ func TestDocsCatchAllKnownSlugResolves(t *testing.T) {
 // A doc with a page of its own has one URL: its page renders it, and
 // /docs/<slug> is not a second copy.
 func TestOwnPageDocsHaveOneURL(t *testing.T) {
+	t.Parallel()
 	for slug, page := range ownPageDocs {
 		if _, _, ok := findDocEntry(slug); !ok {
 			t.Errorf("ownPageDocs names %q, which is no catalog doc", slug)

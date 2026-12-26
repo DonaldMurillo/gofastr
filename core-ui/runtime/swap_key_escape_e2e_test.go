@@ -17,6 +17,7 @@ import (
 // swaps below the kept layer instead of missing the slot and reloading
 // the whole document.
 func TestSwapKeyDecodesNonASCII(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

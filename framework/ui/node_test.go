@@ -30,6 +30,7 @@ func assertPanics(t *testing.T, name string, fn func()) {
 }
 
 func TestNodeBuildersMatchMarkupContracts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	testLayoutNodesParity(t)
 	testActionNodesParity(t, ctx)
@@ -253,6 +254,7 @@ func testHeroAndStatStripNodesParity(t *testing.T) {
 }
 
 func TestNodeBuildersValidationParity(t *testing.T) {
+	t.Parallel()
 	assertPanics(t, "ToggleActionNode identical labels", func() {
 		ToggleActionNode(ToggleActionConfig{Endpoint: "/api/a", IdleLabel: "Star", CommittedLabel: "star"})
 	})
@@ -304,6 +306,7 @@ func TestNodeBuildersValidationParity(t *testing.T) {
 }
 
 func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cardHTML := Card(CardConfig{
 		Heading:      "Alpha",
@@ -364,6 +367,7 @@ func TestBlockNodesMatchHTMLBuilders(t *testing.T) {
 }
 
 func TestContainerNodeTagSafetyAndWidths(t *testing.T) {
+	t.Parallel()
 	cases := []ContainerConfig{
 		{Width: ContainerNarrow},
 		{Width: ContainerWide, Pad: ContainerPadPage, Start: true, Class: "extra"},
@@ -381,6 +385,7 @@ func TestContainerNodeTagSafetyAndWidths(t *testing.T) {
 }
 
 func TestButtonNodeActionExtraAttrsOverride(t *testing.T) {
+	t.Parallel()
 	cfg := ButtonConfig{
 		Label:   "Save",
 		Variant: ButtonPrimary,
@@ -394,6 +399,7 @@ func TestButtonNodeActionExtraAttrsOverride(t *testing.T) {
 }
 
 func TestDataTableNodeSortableHeaders(t *testing.T) {
+	t.Parallel()
 	q := map[string][]string{"q": {"alpha"}}
 	cols := []Column{
 		{Key: "name", Header: "Name", Sortable: true, RowHeader: true},
@@ -433,6 +439,7 @@ func TestDataTableNodeSortableHeaders(t *testing.T) {
 }
 
 func TestEmptyLazyNodesMatchHTMLBuildersAndRenderOnce(t *testing.T) {
+	t.Parallel()
 	noop := render.Func(func(*render.Buf) {})
 	heroWant := Hero(HeroConfig{
 		Eyebrow:  "Ops",
@@ -476,6 +483,7 @@ func TestEmptyLazyNodesMatchHTMLBuildersAndRenderOnce(t *testing.T) {
 }
 
 func TestDataTableNodeOwnership(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Key: "a", Header: "A", Phone: PhoneTitle}, {Key: "b", Header: "B"}}
 	for _, mode := range []ResponsiveMode{"", ResponsiveCards, ResponsiveRows} {
 		for _, value := range []render.HTML{"", "filled"} {

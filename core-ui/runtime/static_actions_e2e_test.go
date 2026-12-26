@@ -15,6 +15,7 @@ import (
 )
 
 func TestStaticActionsSkipRequests(t *testing.T) {
+	t.Parallel()
 	for _, static := range []bool{true, false} {
 		t.Run(fmt.Sprint(static), func(t *testing.T) { staticActionsSkipRequests(t, static) })
 	}

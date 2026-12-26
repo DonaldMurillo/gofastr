@@ -141,6 +141,7 @@ func localePrefixSrvWith(t *testing.T, outlet string) (*httptest.Server, func(st
 }
 
 func TestPrefixedLinkNavigatesSoftly(t *testing.T) {
+	t.Parallel()
 	srv, seen := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark bool
@@ -167,6 +168,7 @@ func TestPrefixedLinkNavigatesSoftly(t *testing.T) {
 }
 
 func TestLocaleSwitchLoadsDocument(t *testing.T) {
+	t.Parallel()
 	srv, seen := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -214,6 +216,7 @@ var localeNavigators = map[string]string{
 // the partial one. /es/stay lands in this locale and stays soft, and a
 // redirect to another origin loads that origin's page on either leg.
 func TestRedirectToLocaleLoadsDocument(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		link, text string
 		soft       bool
@@ -239,6 +242,7 @@ func TestRedirectToLocaleLoadsDocument(t *testing.T) {
 // X-Gofastr-Document names a page to load; anything but an http(s) URL
 // fails the navigation instead of running.
 func TestDocumentHeaderRefusesScript(t *testing.T) {
+	t.Parallel()
 	for name, outlet := range localeNavigators {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := localePrefixSrvWith(t, outlet)
@@ -300,6 +304,7 @@ func redirectLands(t *testing.T, outlet, link, text string, soft bool) {
 }
 
 func TestSwitcherFollowsSoftNav(t *testing.T) {
+	t.Parallel()
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	const read = `['alt-en','alt-es','plain-es','alt-de'].map((id) => document.getElementById(id).getAttribute('href')).join(' ')`
@@ -324,6 +329,7 @@ func TestSwitcherFollowsSoftNav(t *testing.T) {
 // Each navigator keeps its own screen cache, keyed with the prefix; the
 // server names screens without one.
 func TestInvalidateMatchesPrefixedKey(t *testing.T) {
+	t.Parallel()
 	for name, outlet := range localeNavigators {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := localePrefixSrvWith(t, outlet)
@@ -348,6 +354,7 @@ func TestInvalidateMatchesPrefixedKey(t *testing.T) {
 // A home link under a prefix is /es, which is no section: it must not
 // light up on every Spanish page the way "/" never does.
 func TestPrefixedHomeIsNoSection(t *testing.T) {
+	t.Parallel()
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -382,6 +389,7 @@ func TestPrefixedHomeIsNoSection(t *testing.T) {
 }
 
 func TestEndpointFetchesCarryPrefix(t *testing.T) {
+	t.Parallel()
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var es, en []string

@@ -19,6 +19,7 @@ import (
 // back and forward, word and line jumps, selection): an open lightbox
 // neither steps on it nor cancels it. A bare arrow still steps.
 func TestE2E_LightboxSkipsModifiedArrows(t *testing.T) {
+	t.Parallel()
 	ctx := moduleTestCtx(t, `<div data-cui-widget="lb">
   <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
     <button data-fui-lightbox-prev>prev</button><button data-fui-lightbox-next>next</button>
@@ -89,6 +90,7 @@ func lightboxZoomTestCtx(t *testing.T, pre ...chromedp.Action[chromedp.Void]) co
 }
 
 func TestE2E_LightboxStepResetsZoom(t *testing.T) {
+	t.Parallel()
 	ctx := lightboxZoomTestCtx(t)
 	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const g = window.__gofastr;
@@ -176,6 +178,7 @@ func TestE2E_LightboxStepResetsZoom(t *testing.T) {
 }
 
 func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
+	t.Parallel()
 	ctx := lightboxZoomTestCtx(t, chromedp.EmulateViewport(1280, 800))
 	var point []float64
 	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {

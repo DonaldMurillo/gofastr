@@ -26,6 +26,7 @@ func wizardPost(t *testing.T, contentType, body string) *httptest.ResponseRecord
 // confirms. The confirmation (id wd-done) is the only place a
 // submission shows, so its absence proves nothing was accepted.
 func TestWizardDemoValidatesBeforeAdvancing(t *testing.T) {
+	t.Parallel()
 	post := func(body string) (int, string) {
 		t.Helper()
 		rec := wizardPost(t, "application/x-www-form-urlencoded", body)
@@ -111,6 +112,7 @@ func TestWizardDemoValidatesBeforeAdvancing(t *testing.T) {
 // no caching, since the page echoes what the reader typed. Nothing the
 // reader typed is redirected into a URL.
 func TestWizardDemoNativePostRendersThroughTheHost(t *testing.T) {
+	t.Parallel()
 	rec := wizardPost(t, "application/x-www-form-urlencoded",
 		"wizard_action=next&_step=0&wd-name=Ada+Lovelace&wd-email=ada@example.com")
 	if rec.Code != http.StatusOK {
@@ -149,6 +151,7 @@ func TestWizardDemoNativePostRendersThroughTheHost(t *testing.T) {
 // content alone: no document, the same validation, and the
 // confirmation on a complete final submit.
 func TestWizardDemoIslandAnswersTheRegion(t *testing.T) {
+	t.Parallel()
 	rec := wizardPost(t, "application/json", `{"wizard_action":"next","_step":"0","wd-name":"","wd-email":""}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("island empty submit = %d, want 200 (the errors are the answer)", rec.Code)

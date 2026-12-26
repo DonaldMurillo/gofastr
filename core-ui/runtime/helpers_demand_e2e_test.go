@@ -14,6 +14,7 @@ import (
 )
 
 func TestHelpersLoadWithoutWidgets(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"fill":                   `<input id="target"><button data-cui-fill-input="#target">Fill</button>`,
 		"elapsed":                `<span data-cui-tick-elapsed="1"></span>`,
@@ -107,6 +108,7 @@ func helpersFollowValidity(t *testing.T, ctx context.Context, name string) {
 // form, and a required field disables a valid form's submitters,
 // without waiting for the next input event.
 func TestValidityTracksInsertedControls(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ body, insert, want string }{
 		"submitter":          {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.getElementById('vf').insertAdjacentHTML('beforeend', '<button id="late">Again</button>')`, `document.getElementById('late').disabled`},
 		"external-submitter": {`<form id="vf" data-cui-disable-when-invalid><input required><button>Save</button></form>`, `document.querySelector('main').insertAdjacentHTML('beforeend', '<input id="late" type="image" form="vf" alt="Again">')`, `document.getElementById('late').disabled`},

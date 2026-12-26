@@ -24,6 +24,7 @@ import (
 )
 
 func TestFailedDecodeReturnsZero(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -61,6 +62,7 @@ func TestFailedDecodeReturnsZero(t *testing.T) {
 // A typed method that fails to decode returns its type's zero value with
 // the error, not the fields decoded before the failure.
 func TestClientFailedDecodeReturnsZero(t *testing.T) {
+	t.Parallel()
 	runGeneratedClientTest(t, clientZeroDecls(), "zero_test.go", clientZeroTest)
 }
 

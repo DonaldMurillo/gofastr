@@ -60,6 +60,7 @@ func defaultCLIOptions() CliOptions {
 // Every selected entity gets a command file wiring its verbs into the
 // dispatch table, and main.go registers the entity command groups.
 func TestRenderCLI_CommandTreePerEntity(t *testing.T) {
+	t.Parallel()
 	files := renderedCLI(t, defaultCLIOptions())
 
 	main := files["main.gen.go"]
@@ -201,6 +202,7 @@ func TestRenderCLI_FlagsFromSchema(t *testing.T) {
 // url, …) must fail at generate time with the entity and field named, and
 // never emit a broken flag set.
 func TestRenderCLI_ReservedFlagCollision(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{{
 		Name:   "events",
 		Table:  "events",
@@ -218,6 +220,7 @@ func TestRenderCLI_ReservedFlagCollision(t *testing.T) {
 // The API prefix is baked into the client construction so customers pass a
 // bare server URL.
 func TestRenderCLI_BakesAPIPrefix(t *testing.T) {
+	t.Parallel()
 	files := renderedCLI(t, defaultCLIOptions())
 	if !strings.Contains(files["main.gen.go"], `apiPrefix  = "/api"`) {
 		t.Errorf("main.go should bake apiPrefix constant")
@@ -231,6 +234,7 @@ func TestRenderCLI_BakesAPIPrefix(t *testing.T) {
 
 // --only / --exclude select entities; excluded entities render nothing.
 func TestRenderCLI_EntityOnlyExclude(t *testing.T) {
+	t.Parallel()
 	opts := defaultCLIOptions()
 	opts.only = []string{"posts"}
 	files := renderedCLI(t, opts)
@@ -258,6 +262,7 @@ func TestRenderCLI_EntityOnlyExclude(t *testing.T) {
 // --verbs allow-lists verbs, globally or per entity
 // ("posts=list,get;documents=*").
 func TestRenderCLI_VerbAllowList(t *testing.T) {
+	t.Parallel()
 	opts := defaultCLIOptions()
 	opts.verbs = "list,get"
 	files := renderedCLI(t, opts)
@@ -294,6 +299,7 @@ func TestRenderCLI_VerbAllowList(t *testing.T) {
 // wrapper needs no imports at all (format.Source cannot add missing imports, so a stray reference
 // would be a broken file).
 func TestRenderCLI_NarrowVerbImports(t *testing.T) {
+	t.Parallel()
 	opts := defaultCLIOptions()
 	opts.verbs = "delete"
 	files := renderedCLI(t, opts)
@@ -323,6 +329,7 @@ func TestRenderCLI_NarrowVerbImports(t *testing.T) {
 // http method identifiers, no path building), while verbs.go gains the
 // encoding/json, fmt and net/http its shared body needs.
 func TestRenderCLI_MutationOnlyImports(t *testing.T) {
+	t.Parallel()
 	opts := defaultCLIOptions()
 	opts.verbs = "create,update,patch"
 	files := renderedCLI(t, opts)
@@ -360,6 +367,7 @@ func TestRenderCLI_MutationOnlyImports(t *testing.T) {
 // every value as its own segment;
 // the entity files bind only the pre-escaped base path.
 func TestRenderCLI_PathEscapesIDs(t *testing.T) {
+	t.Parallel()
 	files := renderedCLI(t, defaultCLIOptions())
 	if got := strings.Count(files["posts.gen.go"], "url.PathEscape(id)"); got != 0 {
 		t.Errorf("entity file should bind only the base path, got %d url.PathEscape(id) uses in posts.gen.go", got)
@@ -377,6 +385,7 @@ func TestRenderCLI_PathEscapesIDs(t *testing.T) {
 // command or emit a duplicate filename (verbs.go is the shared verb
 // bodies).
 func TestRenderCLI_ReservedCommandName(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{"config", "login", "custom", "verbs"} {
 		decls := []framework.EntityDeclaration{{
 			Name:   table,

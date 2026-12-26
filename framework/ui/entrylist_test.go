@@ -10,6 +10,7 @@ import (
 )
 
 func TestEntryListRanksFromStart(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{
 		Label:  "Top stories",
 		Ranked: true,
@@ -34,6 +35,7 @@ func TestEntryListRanksFromStart(t *testing.T) {
 }
 
 func TestEntryListUnrankedIsAPlainList(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{
 		Label:   "Saved",
 		Entries: []Entry{{Title: "One", Href: "/1"}},
@@ -44,6 +46,7 @@ func TestEntryListUnrankedIsAPlainList(t *testing.T) {
 }
 
 func TestEntryListMetaIsCallerMarkup(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{
 		Label: "Top",
 		Entries: []Entry{{
@@ -60,6 +63,7 @@ func TestEntryListMetaIsCallerMarkup(t *testing.T) {
 }
 
 func TestEntryListEscapesTitleAndScheme(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{
 		Label:   "Top",
 		Entries: []Entry{{Title: `<b>x</b>`, Href: "javascript:alert(1)"}},
@@ -73,6 +77,7 @@ func TestEntryListEscapesTitleAndScheme(t *testing.T) {
 }
 
 func TestEntryListRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("EntryList without Label did not panic")
@@ -82,6 +87,7 @@ func TestEntryListRequiresLabel(t *testing.T) {
 }
 
 func TestEntryListSheetUsesTokens(t *testing.T) {
+	t.Parallel()
 	css := entryListCSS(style.Theme{})
 	for _, want := range []string{"::marker", "var(--color-text-muted", "--ui-entry-list-rank-width"} {
 		if !strings.Contains(css, want) {
@@ -100,6 +106,7 @@ func TestEntryListSheetUsesTokens(t *testing.T) {
 // its semantics in WebKit/VoiceOver; the ranked list keeps decimal
 // markers and needs no role.
 func TestEntryListKeepsListRole(t *testing.T) {
+	t.Parallel()
 	entries := []Entry{{Title: "a", Href: "/a"}}
 	if h := string(EntryList(EntryListConfig{Label: "L", Entries: entries})); !strings.Contains(h, `role="list"`) {
 		t.Errorf("unranked list has no role=list:\n%s", h)

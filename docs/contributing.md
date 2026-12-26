@@ -235,8 +235,11 @@ These are the guide's Hard rules 10 to 13 in full.
 **The Claude review.** Adding `ready-to-merge` to a PR starts it, so taking
 the label off and adding it again after a push reviews the new commits. To
 ask at any other time, or on a fork's PR, comment
-`@gofastr-agent-review review` as an owner, member or collaborator. The
-GoFastr Agent Review app then posts:
+`@gofastr-agent-review review` as an owner, member or collaborator. It
+reads the whole diff, however many files change: the diff is split into parts of
+up to 150,000 characters, one session reads each, and their answers become one
+review. Only a diff over about 38 MB (256 parts, the most GitHub runs) fails.
+The GoFastr Agent Review app then posts:
 
 - **One summary comment**, which every later review rewrites: the risk if the
   change is wrong, how confident the review is that it can be merged (1 to 5,
@@ -270,8 +273,9 @@ request for changes is wrong, say why on its thread, resolve it, and ask
 again: the next review reads the reply. Dismissing the review does not
 change the check.
 
-Each review counts against the owner's Claude subscription limits. The
-rules are in `tools.claudereview`. A comment runs the workflow from `main`,
+Each review counts against the owner's Claude subscription limits, and a PR
+with a large diff counts once for each part. If some parts fail, "Re-run failed
+jobs" on the run reads only those. The rules are in `tools.claudereview`. A comment runs the workflow from `main`,
 and the label runs the PR's own copy of it. A PR that edits the workflow can
 therefore make the check say anything: read that edit yourself.
 

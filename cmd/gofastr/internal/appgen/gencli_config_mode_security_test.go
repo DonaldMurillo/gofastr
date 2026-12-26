@@ -34,6 +34,7 @@ import (
 // the credential bytes land, then write.
 
 func TestGenCLIRedConfigChmodOnWrite(t *testing.T) {
+	t.Parallel()
 	spec, err := buildCLISpec(cliFixtureDecls(), defaultCLIOptions(), "example.com/app/entities/client")
 	if err != nil {
 		t.Fatalf("setup broken: buildCLISpec: %v", err)

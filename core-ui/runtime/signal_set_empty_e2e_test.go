@@ -14,6 +14,7 @@ import (
 // did nothing and the binding kept the old value. A leading colon names
 // no signal and still sets nothing.
 func TestSignalSetBareNameSetsEmptyString(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := busyRig(t, `<span id="out" data-cui-signal="draft">typed</span>
 <button id="fill" data-cui-signal-set="draft:kept">fill</button>
 <button id="clear" data-cui-signal-set="draft">clear</button>

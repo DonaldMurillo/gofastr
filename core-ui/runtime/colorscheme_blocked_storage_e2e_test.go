@@ -17,6 +17,7 @@ import (
 // get() must report what set() chose, or a toggle that cycles from get()
 // is stuck on its first value.
 func TestColorSchemeToggleWorksWithStorageBlocked(t *testing.T) {
+	t.Parallel()
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)

@@ -6,18 +6,21 @@ import (
 )
 
 func TestPipelineImageRequiresFallback(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	PipelineImage(PipelineImageConfig{Alt: "x", Width: 1, Height: 1})
 	t.Fatal("expected panic with empty Fallback")
 }
 
 func TestPipelineImageRequiresAlt(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	PipelineImage(PipelineImageConfig{Fallback: "/x.jpg", Width: 1, Height: 1})
 	t.Fatal("expected panic with empty Alt")
 }
 
 func TestPipelineImageOnlyWidthMissing(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Height: 200,
 	})
@@ -31,6 +34,7 @@ func TestPipelineImageOnlyWidthMissing(t *testing.T) {
 }
 
 func TestPipelineImageOnlyHeightMissing(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 300,
 	})
@@ -44,6 +48,7 @@ func TestPipelineImageOnlyHeightMissing(t *testing.T) {
 }
 
 func TestPipelineImageZeroDimensionsRendersGracefully(t *testing.T) {
+	t.Parallel()
 	// User-generated content sometimes has missing width/height (old DB
 	// rows pre-migration, malformed uploads). The component must not
 	// panic. That crashes the render pipeline. Instead it emits an
@@ -65,6 +70,7 @@ func TestPipelineImageZeroDimensionsRendersGracefully(t *testing.T) {
 }
 
 func TestPipelineImageEmitsOneSourcePerType(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/photo-md.jpg",
 		Alt:      "scenic",
@@ -94,6 +100,7 @@ func TestPipelineImageEmitsOneSourcePerType(t *testing.T) {
 }
 
 func TestPipelineImageRendersPlaceholderDataURL(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 100, Height: 50,
 		Placeholder: "data:image/jpeg;base64,Zm9v",
@@ -109,6 +116,7 @@ func TestPipelineImageRendersPlaceholderDataURL(t *testing.T) {
 // emit a data-blurhash attribute that nothing consumed, so it silently did
 // nothing at all.
 func TestPipelineImageRefusesRawBlurHash(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 100, Height: 50,
 		Placeholder: "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
@@ -123,6 +131,7 @@ func TestPipelineImageRefusesRawBlurHash(t *testing.T) {
 }
 
 func TestPipelineImageHonoursSizes(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 100, Height: 50,
 		Sources: []PipelineSource{{URL: "/p.webp", Width: 100, Type: "image/webp"}},
@@ -132,6 +141,7 @@ func TestPipelineImageHonoursSizes(t *testing.T) {
 }
 
 func TestPipelineImageDefaultsToLazyLoading(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 	})
@@ -139,6 +149,7 @@ func TestPipelineImageDefaultsToLazyLoading(t *testing.T) {
 }
 
 func TestPipelineImageEagerFlipsLoading(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1, Eager: true,
 	})
@@ -146,6 +157,7 @@ func TestPipelineImageEagerFlipsLoading(t *testing.T) {
 }
 
 func TestPipelineImageSortsByWidthWithinType(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -162,6 +174,7 @@ func TestPipelineImageSortsByWidthWithinType(t *testing.T) {
 // the PipelineSource slice without re-deriving MIME or width from
 // filenames in caller code.
 func TestPipelineSourcesFromHeaders(t *testing.T) {
+	t.Parallel()
 	headers := []HeaderInfo{
 		{Name: "photo-sm.jpg", Width: 320, MIME: "image/jpeg"},
 		{Name: "photo-md.webp", Width: 800, MIME: "image/webp"},
@@ -181,6 +194,7 @@ func TestPipelineSourcesFromHeaders(t *testing.T) {
 }
 
 func TestPipelineImageDedupesIdenticalSources(t *testing.T) {
+	t.Parallel()
 	// Two PipelineSource entries with the same (URL, Width, Type)
 	// must collapse to one srcset candidate: duplicates are invalid
 	// per the HTML spec ("each candidate must have a unique width
@@ -204,6 +218,7 @@ func TestPipelineImageDedupesIdenticalSources(t *testing.T) {
 // storage keys like '/uploads/2024,Q1/photo.webp' or presigned URLs
 // that embed comma-separated signature params.
 func TestPipelineImageEncodesSrcsetURLCommas(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -223,6 +238,7 @@ func TestPipelineImageEncodesSrcsetURLCommas(t *testing.T) {
 // must be HTML-escaped, not interpolated into the type attribute
 // literally. Pins the XSS guard.
 func TestPipelineImageTypeEscaped(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/x.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -239,6 +255,7 @@ func TestPipelineImageTypeEscaped(t *testing.T) {
 }
 
 func TestPipelineImageSkipsInvalidSources(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/p.jpg", Alt: "x", Width: 1, Height: 1,
 		Sources: []PipelineSource{
@@ -265,6 +282,7 @@ func TestPipelineImageSkipsInvalidSources(t *testing.T) {
 const pngDataURL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 func TestSrcsetKeepsDataURIDelimiter(t *testing.T) {
+	t.Parallel()
 	if safeImageURL(pngDataURL) == "" {
 		t.Fatal("precondition: safeImageURL must admit an inline raster data: URI")
 	}
@@ -289,6 +307,7 @@ func TestSrcsetKeepsDataURIDelimiter(t *testing.T) {
 }
 
 func TestSrcsetEscapesDataPayloadCommas(t *testing.T) {
+	t.Parallel()
 	const dataURL = "data:image/png,payload,"
 	if safeImageURL(dataURL) == "" {
 		t.Fatal("precondition: safeImageURL must admit the inline raster data URI")
@@ -328,6 +347,7 @@ func TestSrcsetEscapesDataPayloadCommas(t *testing.T) {
 }
 
 func TestPipelineImageExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PipelineImage(PipelineImageConfig{
 		Fallback: "/img.jpg", Alt: "A", Width: 10, Height: 10,
 		ExtraAttrs: map[string]string{"data-test": "hook"},
