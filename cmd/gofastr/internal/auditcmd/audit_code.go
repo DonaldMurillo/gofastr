@@ -215,7 +215,8 @@ func resolveHookAuditGroups(payload auditHookPayload, fallbackRoot string) []hoo
 		return nil
 	}
 	absBase = canonicalHookPath(absBase)
-	baseRoot := findGoModuleRootOrEmpty(absBase)
+	baseMod := findGoModuleRootOrEmpty(absBase)
+	baseRoot := baseMod
 	if baseRoot == "" {
 		baseRoot = absBase
 	}
@@ -226,7 +227,7 @@ func resolveHookAuditGroups(payload auditHookPayload, fallbackRoot string) []hoo
 	groupIdx := map[string]int{}
 	seen := map[hookTargetKey]bool{}
 	for _, edited := range rawPaths {
-		ownerRoot, rel, ok := resolveEditedHookTarget(baseRoot, absBase, edited)
+		ownerRoot, rel, ok := resolveEditedHookTarget(baseRoot, baseMod == "", absBase, edited)
 		if !ok {
 			continue
 		}
@@ -273,7 +274,7 @@ func parseApplyPatchPaths(command string) []string {
 	return paths
 }
 
-func resolveEditedHookTarget(baseRoot, absBase, edited string) (string, string, bool) {
+func resolveEditedHookTarget(baseRoot string, allowNestedMod bool, absBase, edited string) (string, string, bool) {
 	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
 		return "", "", false
 	}
@@ -286,8 +287,10 @@ func resolveEditedHookTarget(baseRoot, absBase, edited string) (string, string, 
 		return "", "", false
 	}
 	ownerRoot := baseRoot
-	if fileMod := findGoModuleRootOrEmpty(filepath.Dir(absEdited)); fileMod != "" && isWithinDir(baseRoot, fileMod) {
-		ownerRoot = fileMod
+	if allowNestedMod {
+		if fileMod := findGoModuleRootOrEmpty(filepath.Dir(absEdited)); fileMod != "" && isWithinDir(baseRoot, fileMod) {
+			ownerRoot = fileMod
+		}
 	}
 	relEdited, err := filepath.Rel(ownerRoot, absEdited)
 	if err != nil || relEdited == ".." || strings.HasPrefix(relEdited, ".."+string(filepath.Separator)) {
