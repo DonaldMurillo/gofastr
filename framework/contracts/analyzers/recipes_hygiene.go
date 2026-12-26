@@ -507,30 +507,34 @@ func inspectFileTenantMiddleware(
 	importTargets map[string]string,
 ) bool {
 	discarded := map[*ast.CallExpr]bool{}
+	diagnostics := tenantDiagnosticImports(file)
 	markTenantMiddlewareDiscard(file, discarded)
-	if hasDirectTenantMiddlewareInstall(file, discarded) {
-		return true
-	}
 	collectTopLevelTenantVarAssigns(file, pkgAssigned, pkg)
 	for _, decl := range file.Decls {
-		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Body == nil {
-			continue
-		}
 		sc := &tenantLexicalScope{
-			shadows:       funcSigShadows(fd.Recv, fd.Type),
+			diagnostics:   diagnostics,
+			discarded:     discarded,
+			shadows:       map[string]bool{},
 			localTenant:   map[string]bool{},
 			pkgAssigned:   pkgAssigned,
 			pkgClobbered:  pkgClobbered,
 			pkg:           pkg,
 			importTargets: importTargets,
 		}
-		sc.walkStmts(fd.Body.List)
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				sc.shadows = funcSigShadows(d.Recv, d.Type)
+				sc.walkStmts(d.Body.List)
+			}
+		case *ast.GenDecl:
+			sc.walkNodeExprs(d)
+		}
 		if sc.installed {
 			return true
 		}
 	}
-	return false
+	return hasDirectTenantMiddlewareInstall(file, discarded)
 }
 
 func collectTopLevelTenantVarAssigns(file *ast.File, pkgAssigned map[string]map[string]bool, pkg string) {
@@ -552,6 +556,9 @@ func collectTopLevelTenantVarAssigns(file *ast.File, pkgAssigned map[string]map[
 }
 
 type tenantLexicalScope struct {
+	discarded     map[*ast.CallExpr]bool
+	diagnostics   map[string]bool
+	loggers       map[string]bool
 	indirect      map[string]ast.Expr
 	shadows       map[string]bool
 	localTenant   map[string]bool
@@ -566,6 +573,9 @@ type tenantLexicalScope struct {
 
 func (s *tenantLexicalScope) clone() *tenantLexicalScope {
 	return &tenantLexicalScope{
+		diagnostics:   s.diagnostics,
+		loggers:       maps.Clone(s.loggers),
+		discarded:     s.discarded,
 		indirect:      maps.Clone(s.indirect),
 		shadows:       cloneBoolMap(s.shadows),
 		localTenant:   cloneBoolMap(s.localTenant),
@@ -582,6 +592,7 @@ func (s *tenantLexicalScope) shadowName(name string, isTenantCtor bool) {
 	if name == "" || name == "_" {
 		return
 	}
+	delete(s.loggers, name)
 	s.invalidateIndirect(name)
 	s.shadows[name] = true
 	if isTenantCtor {
@@ -626,6 +637,10 @@ func (s *tenantLexicalScope) walkStmt(stmt ast.Stmt) {
 		s.walkDeclStmt(v)
 	case *ast.AssignStmt:
 		s.walkAssignStmt(v)
+	case *ast.IncDecStmt:
+		if id, ok := unparen(v.X).(*ast.Ident); ok {
+			s.invalidateIndirect(id.Name)
+		}
 	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 		s.walkControlStmt(v)
 	case *ast.CaseClause:
@@ -693,8 +708,7 @@ func (s *tenantLexicalScope) walkDeclStmt(ds *ast.DeclStmt) {
 		}
 		s.walkExprSlice(vs.Values)
 		for i, id := range vs.Names {
-			isCtor := i < len(vs.Values) && s.isTenantMiddlewareSource(vs.Values[i])
-			s.shadowName(id.Name, isCtor)
+			s.bindAssignment(id, token.DEFINE, vs.Values, i)
 		}
 	}
 }
@@ -702,9 +716,38 @@ func (s *tenantLexicalScope) walkDeclStmt(ds *ast.DeclStmt) {
 func (s *tenantLexicalScope) walkAssignStmt(as *ast.AssignStmt) {
 	s.walkExprSlice(as.Rhs)
 	for i, lhs := range as.Lhs {
-		isCtor := i < len(as.Rhs) && s.isTenantMiddlewareSource(as.Rhs[i])
-		s.recordAssignLHS(lhs, as.Tok, isCtor)
+		s.bindAssignment(lhs, as.Tok, as.Rhs, i)
 	}
+}
+
+func (s *tenantLexicalScope) bindAssignment(lhs ast.Expr, tok token.Token, rhs []ast.Expr, i int) {
+	isLogger := i < len(rhs) && s.loggerValue(rhs[i])
+	s.recordAssignLHS(lhs, tok, i < len(rhs) && s.isTenantMiddlewareSource(rhs[i]))
+	if id, ok := unparen(lhs).(*ast.Ident); ok && isLogger && id.Name != "_" {
+		if s.loggers == nil {
+			s.loggers = map[string]bool{}
+		}
+		s.loggers[id.Name] = true
+	}
+}
+
+func (s *tenantLexicalScope) loggerValue(expr ast.Expr) bool {
+	if id, ok := unparen(expr).(*ast.Ident); ok {
+		return s.loggers[id.Name]
+	}
+	call, ok := unparen(expr).(*ast.CallExpr)
+	if !ok || !s.diagnosticCall(call) {
+		return false
+	}
+	name := unparen(call.Fun)
+	if sel, ok := name.(*ast.SelectorExpr); ok {
+		name = sel.Sel
+	}
+	switch exprText(name) {
+	case "New", "Default", "With", "WithGroup":
+		return true
+	}
+	return false
 }
 
 func (s *tenantLexicalScope) recordAssignLHS(lhs ast.Expr, tok token.Token, isCtor bool) {
@@ -787,6 +830,7 @@ func (s *tenantLexicalScope) isTenantMiddlewareSource(e ast.Expr) bool {
 }
 
 func (s *tenantLexicalScope) recordReassign(name string, isCtor bool) {
+	delete(s.loggers, name)
 	s.invalidateIndirect(name)
 	if !isCtor {
 		delete(s.localTenant, name)
@@ -821,7 +865,7 @@ func (s *tenantLexicalScope) walkNodeExprs(root ast.Node) {
 		return
 	}
 	active := s.activeVars()
-	hasRefs := len(active) > 0 || len(s.importedVars) > 0 || len(s.indirect) > 0
+	hasRefs := len(active) > 0 || len(s.importedVars) > 0 || len(s.indirect) > 0 || len(s.diagnostics) > 0
 	ast.Inspect(root, func(n ast.Node) bool {
 		if s.installed {
 			return false
@@ -830,12 +874,37 @@ func (s *tenantLexicalScope) walkNodeExprs(root ast.Node) {
 			s.walkFuncLit(fl)
 			return false
 		}
+		if call, ok := n.(*ast.CallExpr); ok && s.diagnosticCall(call) {
+			s.walkDiagnosticArgs(call.Args)
+			return false
+		}
 		if hasRefs && s.isInstalledVarUseNode(n, active) {
 			s.installed = true
 			return false
 		}
 		return true
 	})
+}
+
+func (s *tenantLexicalScope) walkDiagnosticArgs(args []ast.Expr) {
+	for _, arg := range args {
+		ast.Inspect(arg, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.CallExpr:
+				if _, ok := isTenantMiddlewareCtor(v); ok {
+					if s.discarded != nil {
+						s.discarded[v] = true
+					}
+				} else {
+					s.walkNodeExprs(v)
+				}
+				return false
+			case *ast.FuncLit:
+				return false
+			}
+			return true
+		})
+	}
 }
 
 func (s *tenantLexicalScope) walkFuncLit(fl *ast.FuncLit) {
@@ -933,6 +1002,7 @@ func pkgInstallsTenantVars(
 }
 
 func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool, importedVars map[string]map[string]bool) bool {
+	diagnostics := tenantDiagnosticImports(file)
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -940,6 +1010,7 @@ func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool, importedVars ma
 				continue
 			}
 			sc := &tenantLexicalScope{
+				diagnostics:  diagnostics,
 				shadows:      funcSigShadows(d.Recv, d.Type),
 				localTenant:  map[string]bool{},
 				pkgVars:      vars,
@@ -951,6 +1022,7 @@ func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool, importedVars ma
 			}
 		case *ast.GenDecl:
 			sc := &tenantLexicalScope{
+				diagnostics:  diagnostics,
 				shadows:      map[string]bool{},
 				localTenant:  map[string]bool{},
 				pkgVars:      vars,
@@ -1033,6 +1105,47 @@ func (s *tenantLexicalScope) isInstalledVarUseNode(n ast.Node, active map[string
 		return s.anyTenantRef(v.Results, active)
 	case *ast.CompositeLit:
 		return s.anyCompositeTenantRef(v.Elts, active)
+	}
+	return false
+}
+
+func tenantDiagnosticImports(file *ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, imp := range file.Imports {
+		pkg, _ := strconv.Unquote(imp.Path.Value)
+		var names string
+		switch pkg {
+		case "fmt":
+			names = "Print Printf Println Sprint Sprintf Sprintln Fprint Fprintf Fprintln Append Appendf Appendln Errorf"
+		case "log":
+			names = "New Default Print Printf Println Fatal Fatalf Fatalln Panic Panicf Panicln"
+		case "log/slog":
+			names = "New Default With Debug Info Warn Error Log LogAttrs DebugContext InfoContext WarnContext ErrorContext"
+		default:
+			continue
+		}
+		alias := path.Base(pkg)
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		}
+		if alias == "." {
+			for _, name := range strings.Fields(names) {
+				out[name] = true
+			}
+		} else if alias != "_" {
+			out[alias+"."] = true
+		}
+	}
+	return out
+}
+
+func (s *tenantLexicalScope) diagnosticCall(call *ast.CallExpr) bool {
+	switch fn := unparen(call.Fun).(type) {
+	case *ast.Ident:
+		return !s.shadows[fn.Name] && s.diagnostics[fn.Name]
+	case *ast.SelectorExpr:
+		id, ok := unparen(fn.X).(*ast.Ident)
+		return ok && (s.loggers[id.Name] || (!s.shadows[id.Name] && s.diagnostics[id.Name+"."]))
 	}
 	return false
 }

@@ -428,15 +428,37 @@ func TestTenantMiddlewareStoredOutsideIdentifier(t *testing.T) {
 		{"discard", "_", "", true},
 		{"stored_only", "srv.tenantMW", "", true},
 		{"different_index", "handlers[0]", "app.Use(handlers[1])", true},
+		{"incremented_index", "handlers[i]", "i++; app.Use(handlers[i])", true},
+		{"logged_only", "srv.tenantMW", `log.Printf("%v", srv.tenantMW)`, true},
+		{"dot_logger_value", "srv.tenantMW", `logger := New(Writer(), "", 0); logger.Printf("%v", srv.tenantMW)`, true},
+		{"logged_slice", "_", `log.Printf("%v", []any{tenant.ResolveMiddleware(func(context.Context) string { return "tenant" })}...)`, true},
+		{"logged_field_slice", "srv.tenantMW", `log.Printf("%v", []any{srv.tenantMW}...)`, true},
+		{"logged_result", "srv.tenantMW", `log.Print(app.Use(srv.tenantMW))`, false},
+		{"logger_value", "srv.tenantMW", `logger := log.New(log.Writer(), "", 0); logger.Printf("%v", srv.tenantMW)`, true},
+		{"dot_logger", "srv.tenantMW", `Printf("%v", srv.tenantMW)`, true},
+		{"direct_logger", "_", `log.Printf("%v", tenant.ResolveMiddleware(func(context.Context) string { return "tenant" }))`, true},
+		{"custom_print", "srv.tenantMW", "print(app, srv.tenantMW)", false},
+		{"shadowed_logger", "_", `log := installer{app}; log.Printf(tenant.ResolveMiddleware(func(context.Context) string { return "tenant" }))`, false},
 		{"overwritten", "srv.tenantMW", "srv.tenantMW = nil; app.Use(srv.tenantMW)", true},
 		{"shadowed", "srv.tenantMW", "{ srv := new(server); app.Use(srv.tenantMW) }", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			install := tc.target + ` = tenant.ResolveMiddleware(func(context.Context) string { return "tenant" })` + "\n" + tc.use
+			imports := ""
+			switch tc.name {
+			case "logged_only", "direct_logger", "shadowed_logger", "logger_value", "logged_slice", "logged_field_slice", "logged_result":
+				imports = `"log"`
+			case "dot_logger", "dot_logger_value":
+				imports = `. "log"`
+			}
+			if tc.name == "shadowed_logger" {
+				install = "log.Print(1)\n" + install
+			}
 			rep := runTreeContracts(t, map[string]string{
 				"main.go": `package main
 
 import (
+	` + imports + `
 	"context"
 	"net/http"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -446,8 +468,12 @@ import (
 
 type middleware = func(http.Handler) http.Handler
 type server struct { tenantMW middleware }
+type installer struct { app *framework.App }
+func (s installer) Printf(mw middleware) { s.app.Use(mw) }
 
-func setup(app *framework.App, srv *server, handlers []middleware, slot *middleware) {
+func print(app *framework.App, mw middleware) { app.Use(mw) }
+
+func setup(app *framework.App, srv *server, handlers []middleware, slot *middleware, i int) {
 	` + install + `
 	app.Entity("projects", entity.EntityConfig{
 		Fields: []entity.Field{{Name: "tenant_id"}},
