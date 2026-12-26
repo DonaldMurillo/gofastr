@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
-	"github.com/DonaldMurillo/gofastr/framework/migrate"
 )
 
 const (
@@ -37,8 +36,12 @@ func newSQLGrantStore(db *sql.DB) *sqlGrantStore {
 const grantsTable = "desktop_grants"
 
 func (s *sqlGrantStore) ensureSchema(ctx context.Context) error {
+	pg, err := query.ProbePostgresStrict(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("desktop: detect dialect: %w", err)
+	}
 	tsType := "DATETIME"
-	if migrate.DetectDialect(s.db) == migrate.DialectPostgres {
+	if pg {
 		tsType = "TIMESTAMP"
 	}
 	stmt := fmt.Sprintf(

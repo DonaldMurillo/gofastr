@@ -14,13 +14,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 )
 
 var jsonNumberLiteral = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
@@ -57,37 +55,14 @@ func DetectDialectStrict(db *sql.DB) (Dialect, error) {
 // DetectDialectStrictContext is DetectDialectStrict with the caller's
 // context bounding both the query attempts and the waits between them.
 func DetectDialectStrictContext(ctx context.Context, db *sql.DB) (Dialect, error) {
-	const attempts = 3
-	var lastErr error
-	for i := range attempts {
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		pg, err := query.ProbePostgres(probeCtx, db)
-		cancel()
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		if err == nil {
-			if pg {
-				return DialectPostgres, nil
-			}
-			return DialectSQLite, nil
-		}
-		lastErr = err
-		if !isTransientProbeErr(err) {
-			return DialectSQLite, nil
-		}
-		if i < attempts-1 {
-			timer := time.NewTimer(time.Duration(i+1) * 100 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return "", ctx.Err()
-			case <-timer.C:
-			}
-		}
+	pg, err := query.ProbePostgresStrict(ctx, db)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("dialect probe failed after %d attempts: %w "+
-		"(check the database connection / DATABASE_URL)", attempts, dsnredact.Error(lastErr))
+	if pg {
+		return DialectPostgres, nil
+	}
+	return DialectSQLite, nil
 }
 
 func isConnectionErr(err error) bool {
@@ -118,31 +93,6 @@ func wrapConnErr(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w (cannot reach the database: check the database connection / DATABASE_URL)", err)
-}
-
-func isTransientProbeErr(err error) bool {
-	msg := stripQuoted(strings.ToLower(err.Error()))
-	for _, deterministic := range []string{"no such function", "unknown function", "syntax error"} {
-		if strings.Contains(msg, deterministic) {
-			return false
-		}
-	}
-	return true
-}
-
-func stripQuoted(msg string) string {
-	var b strings.Builder
-	inQuote := false
-	for _, r := range msg {
-		if r == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		if !inQuote {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 type execQueryer interface {

@@ -221,7 +221,11 @@ func NewDBQueue(db *sql.DB, opts ...DBQueueOption) (*DBQueue, error) {
 		return nil, err
 	}
 	query.MustIdent(q.table)
-	q.dialect = detectDBDialect(db)
+	dialect, err := detectDBDialect(db)
+	if err != nil {
+		return nil, fmt.Errorf("queue: detect dialect: %w", err)
+	}
+	q.dialect = dialect
 	if err := q.ensureTable(); err != nil {
 		return nil, fmt.Errorf("ensure table: %w", err)
 	}
@@ -232,11 +236,15 @@ func NewDBQueue(db *sql.DB, opts ...DBQueueOption) (*DBQueue, error) {
 	return q, nil
 }
 
-func detectDBDialect(db *sql.DB) dbDialect {
-	if query.IsPostgres(db) {
-		return dialectPostgres
+func detectDBDialect(db *sql.DB) (dbDialect, error) {
+	pg, err := query.ProbePostgresStrict(context.Background(), db)
+	if err != nil {
+		return dialectSQLite, err
 	}
-	return dialectSQLite
+	if pg {
+		return dialectPostgres, nil
+	}
+	return dialectSQLite, nil
 }
 
 func (q *DBQueue) qt() string {
