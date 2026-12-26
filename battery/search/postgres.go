@@ -8,13 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"regexp"
+
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // PostgresSearch is a full-text search backend backed by a single
@@ -49,7 +50,7 @@ type PostgresConfig struct {
 	WeightedFields map[string]byte
 }
 
-var langRe = regexp.MustCompile(`^[a-z_]+$`)
+var langRe = lazyre.Pattern{Expr: `^[a-z_]+$`}
 
 // NewPostgres constructs a PostgresSearch, validating the table
 // identifier (via the same core/query.SafeIdent used across the

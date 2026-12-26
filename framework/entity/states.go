@@ -2,11 +2,12 @@ package entity
 
 import (
 	"fmt"
-	"regexp"
+
 	"slices"
 	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // StatesConfig names an entity's Enum state field and the moves that change it.
@@ -135,7 +136,7 @@ func (s *StatesConfig) InitialValues(fields []schema.Field) []string {
 	return nil
 }
 
-var transitionKeyGrammar = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$`)
+var transitionKeyGrammar = lazyre.Pattern{Expr: `^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$`}
 
 // reservedTransitionKeys maps each key a generated surface already uses to the surface, for the boot error.
 var reservedTransitionKeys = map[string]string{

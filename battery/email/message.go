@@ -7,12 +7,13 @@ import (
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
-	"regexp"
+
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 func buildMessage(email Email) ([]byte, error) {
@@ -240,7 +241,7 @@ func isFieldName(s string) bool {
 	return true
 }
 
-var reMessageIDDomain = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+var reMessageIDDomain = lazyre.Pattern{Expr: `^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`}
 
 func newMessageID(from string) (string, error) {
 	var b [16]byte

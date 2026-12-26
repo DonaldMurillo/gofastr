@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // DisplayConfig holds an entity's screen hints. Nil means every screen falls
@@ -182,7 +183,7 @@ func (fi *FormItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-var displayKeyGrammar = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var displayKeyGrammar = lazyre.Pattern{Expr: `^[a-z][a-z0-9_]*$`}
 
 // ValidKey reports whether s is a display key: a lowercase ASCII slug led by a letter.
 func ValidKey(s string) bool { return displayKeyGrammar.MatchString(s) }

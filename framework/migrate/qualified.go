@@ -3,12 +3,13 @@ package migrate
 import (
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 func splitTable(table string) (schema, name string) {
@@ -145,7 +146,7 @@ func uncutKey(ent *entity.Entity, cols []string, dialect Dialect) []string {
 	return out
 }
 
-var reCreateObject = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?`)
+var reCreateObject = lazyre.Pattern{Expr: `(?is)^\s*CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?`}
 
 func inSchema(ddl, schema string) string {
 	if schema == "" {

@@ -1,7 +1,7 @@
 package migrate
 
 import (
-	"regexp"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 	"strings"
 )
 
@@ -179,11 +179,11 @@ const (
 )
 
 var (
-	dollarQuoteRe   = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
-	dropTableRe     = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`)
-	qualNameRe      = regexp.MustCompile(qualName)
-	dropColumnRe    = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`)
-	rebuildDropNote = regexp.MustCompile(`^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`)
+	dollarQuoteRe   = lazyre.Pattern{Expr: `^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`}
+	dropTableRe     = lazyre.Pattern{Expr: `(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(` + qualName + `(?:\s*,\s*` + qualName + `)*)`}
+	qualNameRe      = lazyre.Pattern{Expr: qualName}
+	dropColumnRe    = lazyre.Pattern{Expr: `(?i)^ALTER\s+TABLE\s+(` + qualName + `)\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?(` + identPart + `)`}
+	rebuildDropNote = lazyre.Pattern{Expr: `^-- DROP COLUMN (` + qualName + `)\.(` + identPart + `) by table rebuild`}
 )
 
 func dropColumnTarget(stmt string) (table, column string, ok bool) {

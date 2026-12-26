@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // SchemaChange is one DDL statement of a diff, with a summary.
@@ -1249,7 +1250,7 @@ func columnDef(ent *entity.Entity, f schema.Field, all map[string]*entity.Entity
 	return col + c.dflt, nil
 }
 
-var reIndexName = regexp.MustCompile(`(?i)\bINDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)`)
+var reIndexName = lazyre.Pattern{Expr: `(?i)\bINDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)`}
 
 func parseIndexName(ddl string) string {
 	m := reIndexName.FindStringSubmatch(ddl)

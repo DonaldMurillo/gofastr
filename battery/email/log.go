@@ -6,11 +6,12 @@ import (
 	"io"
 	"maps"
 	"os"
-	"regexp"
+
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 var sensitiveHeaderNames = map[string]struct{}{
@@ -23,12 +24,12 @@ var sensitiveHeaderNames = map[string]struct{}{
 
 const secretQueryParameter = `(?:[?&#]|&amp;|&#0*38;|&#x0*26;)[\w.-]*(?:token|code|key|secret|password)[\w.-]*=`
 
-var urlWithSecretPattern = regexp.MustCompile(`(?i)[^\s"'<>]*` + secretQueryParameter + `[^\s"'<>]*`)
+var urlWithSecretPattern = lazyre.Pattern{Expr: `(?i)[^\s"'<>]*` + secretQueryParameter + `[^\s"'<>]*`}
 
 // A header encodes control bytes, so a space is the only whitespace delimiter.
-var headerURLWithSecretPattern = regexp.MustCompile(`(?i)[^ "'<>]*` + secretQueryParameter + `[^ "'<>]*`)
+var headerURLWithSecretPattern = lazyre.Pattern{Expr: `(?i)[^ "'<>]*` + secretQueryParameter + `[^ "'<>]*`}
 
-var bearerPattern = regexp.MustCompile(`(?i)Bearer\s+\S+`)
+var bearerPattern = lazyre.Pattern{Expr: `(?i)Bearer\s+\S+`}
 
 // RedactBody scrubs anything resembling a live credential out of a
 // rendered body before it is written to a development log: it strips

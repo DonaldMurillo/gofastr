@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 
 	"github.com/DonaldMurillo/gofastr/battery/email"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -16,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // EmailPreview is one mail the Emails page renders with sample data.
@@ -29,7 +29,7 @@ type EmailPreview struct {
 	Render func(ctx context.Context) (email.Email, error)
 }
 
-var emailPreviewName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var emailPreviewName = lazyre.Pattern{Expr: `^[a-z0-9][a-z0-9_-]{0,63}$`}
 
 func checkEmailPreviews(previews []EmailPreview) error {
 	seen := map[string]bool{}
