@@ -213,4 +213,30 @@ func Stream(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(out.String(), "GOFASTR2012") || !strings.Contains(out.String(), "handlers/sse.go") {
 		t.Fatalf("expected GOFASTR2012 rooted at nested module for workspace cwd, got:\n%s", out.String())
 	}
+
+	// 4. When cwd already belongs to a parent Go module, keep parent module context and settings.
+	parentDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(parentDir, "go.mod"), []byte("module example.com/parentmod\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(parentDir, "gofastr.settings.yml"), []byte("contracts:\n  rules:\n    GOFASTR2012: off\n"), 0o644)
+	fixtureDir := filepath.Join(parentDir, "testdata", "fixture")
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(fixtureDir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.26\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(fixtureDir, "sse.go"), []byte(`package fixture
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+	out.Reset()
+	parentPayload := `{"hook_event_name":"PostToolUse","cwd":"` + filepath.ToSlash(parentDir) + `","tool_input":{"file_path":"testdata/fixture/sse.go"}}`
+	runAuditCodeHook(strings.NewReader(parentPayload), &out, unrelatedCwd)
+	if strings.Contains(out.String(), "GOFASTR2012") {
+		t.Fatalf("expected parent module settings to suppress GOFASTR2012 in nested fixture module, got:\n%s", out.String())
+	}
 }
