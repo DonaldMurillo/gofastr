@@ -88,6 +88,11 @@ func newRepo(t *testing.T) string {
 	return root
 }
 
+func compute(o options) ([]string, []string, error) {
+	selected, changed, err := selectPackages(o)
+	return spell(o, selected), changed, err
+}
+
 func run(t *testing.T, o options) []string {
 	t.Helper()
 	if o.format == "" {

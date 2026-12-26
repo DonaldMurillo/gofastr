@@ -503,7 +503,6 @@
 21 benchmarks/apps/registration_test.go TestBenchRejectsInvalidEntities
 24 cmd/affected/main.go (*testReadSet).parse
 18 cmd/affected/main.go closure
-19 cmd/affected/main.go format
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
 45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
