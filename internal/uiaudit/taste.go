@@ -80,6 +80,7 @@ type TasteVector struct {
 
 	HasDOMTelemetry   bool `json:"has_dom_telemetry,omitempty"`
 	HasPixelTelemetry bool `json:"has_pixel_telemetry,omitempty"`
+	FoldPixelsMasked  bool `json:"fold_pixels_masked,omitempty"`
 	HasSurfaceSamples bool `json:"has_surface_samples,omitempty"`
 	HasBodyContrast   bool `json:"has_body_contrast,omitempty"`
 	HasMutedContrast  bool `json:"has_muted_contrast,omitempty"`
@@ -118,6 +119,7 @@ type CritiqueNote struct {
 
 // PixelTasteMetrics holds pure-Go PNG pixel telemetry computed in taste_pixel.go.
 type PixelTasteMetrics struct {
+	HasFoldPixels            bool
 	WhitespaceRatioAboveFold float64
 	WhitespaceRatioFull      float64
 	SobelMeanEdgeDensity     float64
@@ -264,6 +266,7 @@ func applyDOMPayload(vec *TasteVector, p *tasteDOMPayload, scheme string) {
 
 func applyPixelMetrics(vec *TasteVector, px PixelTasteMetrics) {
 	vec.HasPixelTelemetry = true
+	vec.FoldPixelsMasked = !px.HasFoldPixels
 	vec.WhitespaceRatioAboveFold = round3(px.WhitespaceRatioAboveFold)
 	vec.WhitespaceRatioFull = round3(px.WhitespaceRatioFull)
 	vec.SobelMeanEdgeDensity = round3(px.SobelMeanEdgeDensity)

@@ -815,17 +815,7 @@ func collectDOMTemplateTellSignals(add tasteSignalAdder, tv *TasteVector) {
 
 func collectPixelTasteSignals(add tasteSignalAdder, tv *TasteVector, profile *TasteProfile, wsMin, wsMax float64, isDesktop, isDark bool) {
 	m := profile.Metrics
-	if tv.WhitespaceRatioAboveFold < wsMin {
-		add("whitespace_ratio_above_fold", "taste.cramped_canvas", "main", tv.WhitespaceRatioAboveFold,
-			fmt.Sprintf("[%.2f, %.2f]", wsMin, wsMax), (wsMin-tv.WhitespaceRatioAboveFold)*45.0,
-			fmt.Sprintf("Cramped above-the-fold canvas (open figure-ground ratio %.0f%% < %.0f%% target for %s)", tv.WhitespaceRatioAboveFold*100, wsMin*100, profile.Name),
-			"Increase outer breathing room and reduce bordered container density so the eye has clear resting space.")
-	} else if tv.WhitespaceRatioAboveFold > wsMax && (tv.SobelMeanEdgeDensity < 0.02 || (isDesktop && tv.WhitespaceRatioAboveFold > 0.90)) {
-		add("whitespace_ratio_above_fold", "taste.sparse_empty_canvas", "main", tv.WhitespaceRatioAboveFold,
-			fmt.Sprintf("[%.2f, %.2f]", wsMin, wsMax), (tv.WhitespaceRatioAboveFold-wsMax)*28.0,
-			fmt.Sprintf("Overly sparse above-the-fold canvas (open figure-ground ratio %.0f%% > %.0f%% target for %s)", tv.WhitespaceRatioAboveFold*100, wsMax*100, profile.Name),
-			"Bring primary content higher above the fold or tighten excessive empty margins.")
-	}
+	collectFoldWhitespaceSignal(add, tv, profile, wsMin, wsMax, isDesktop)
 	if isDark && tv.DarkBrightIslandRatio > m.MaxDarkBrightIslandRatio {
 		add("dark_bright_island_ratio", "taste.dark_bright_island", "body", tv.DarkBrightIslandRatio,
 			fmt.Sprintf("<= %.2f", m.MaxDarkBrightIslandRatio), (tv.DarkBrightIslandRatio-m.MaxDarkBrightIslandRatio)*180.0+10.0,
@@ -855,6 +845,23 @@ func collectPixelTasteSignals(add tasteSignalAdder, tv *TasteVector, profile *Ta
 			fmt.Sprintf(">= %.2f", m.MinSobelEdgeGini), (m.MinSobelEdgeGini-tv.SobelEdgeGini)*50.0,
 			fmt.Sprintf("Uniform visual energy across 4x4 grid (Sobel Gini=%.2f < %.2f): no clear focal anchor", tv.SobelEdgeGini, m.MinSobelEdgeGini),
 			"Establish 1-2 dominant focal anchors surrounded by calmer negative space so the eye lands immediately.")
+	}
+}
+
+func collectFoldWhitespaceSignal(add tasteSignalAdder, tv *TasteVector, profile *TasteProfile, wsMin, wsMax float64, isDesktop bool) {
+	if tv.FoldPixelsMasked {
+		return
+	}
+	if tv.WhitespaceRatioAboveFold < wsMin {
+		add("whitespace_ratio_above_fold", "taste.cramped_canvas", "main", tv.WhitespaceRatioAboveFold,
+			fmt.Sprintf("[%.2f, %.2f]", wsMin, wsMax), (wsMin-tv.WhitespaceRatioAboveFold)*45.0,
+			fmt.Sprintf("Cramped above-the-fold canvas (open figure-ground ratio %.0f%% < %.0f%% target for %s)", tv.WhitespaceRatioAboveFold*100, wsMin*100, profile.Name),
+			"Increase outer breathing room and reduce bordered container density so the eye has clear resting space.")
+	} else if tv.WhitespaceRatioAboveFold > wsMax && (tv.SobelMeanEdgeDensity < 0.02 || (isDesktop && tv.WhitespaceRatioAboveFold > 0.90)) {
+		add("whitespace_ratio_above_fold", "taste.sparse_empty_canvas", "main", tv.WhitespaceRatioAboveFold,
+			fmt.Sprintf("[%.2f, %.2f]", wsMin, wsMax), (tv.WhitespaceRatioAboveFold-wsMax)*28.0,
+			fmt.Sprintf("Overly sparse above-the-fold canvas (open figure-ground ratio %.0f%% > %.0f%% target for %s)", tv.WhitespaceRatioAboveFold*100, wsMax*100, profile.Name),
+			"Bring primary content higher above the fold or tighten excessive empty margins.")
 	}
 }
 

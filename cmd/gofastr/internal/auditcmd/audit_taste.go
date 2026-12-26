@@ -266,6 +266,7 @@ func extractTasteVectorFromInput(path, scheme string) (*uiaudit.TasteVector, err
 			OverSaturatedFillRatio:   px.OverSaturatedFillRatio,
 			DarkElevationMonotonic:   true,
 			HasPixelTelemetry:        true,
+			FoldPixelsMasked:         !px.HasFoldPixels,
 		}, nil
 	}
 
