@@ -8,6 +8,7 @@ import (
 )
 
 func TestDividerPlainEmitsHR(t *testing.T) {
+	t.Parallel()
 	h := Divider(DividerConfig{})
 	mustContain(t, h, "<hr")
 	mustContain(t, h, `data-cui-comp="ui-divider"`)
@@ -17,6 +18,7 @@ func TestDividerPlainEmitsHR(t *testing.T) {
 }
 
 func TestDividerLabelledRendersDivWithRole(t *testing.T) {
+	t.Parallel()
 	h := Divider(DividerConfig{Label: "OR"})
 	mustContain(t, h, `role="separator"`)
 	mustContain(t, h, "OR")
@@ -28,6 +30,7 @@ func TestDividerLabelledRendersDivWithRole(t *testing.T) {
 // element is already the separator, so the role is implied rather
 // than claimed on a div beside it.
 func TestDividerVerticalIsAnOrientedHr(t *testing.T) {
+	t.Parallel()
 	h := Divider(DividerConfig{Orientation: DividerVertical})
 	mustContain(t, h, "<hr")
 	mustContain(t, h, `aria-orientation="vertical"`)
@@ -38,6 +41,7 @@ func TestDividerVerticalIsAnOrientedHr(t *testing.T) {
 }
 
 func TestDividerExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"hr":       Divider(DividerConfig{ExtraAttrs: extra}),

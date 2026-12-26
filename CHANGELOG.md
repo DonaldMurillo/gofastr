@@ -27,6 +27,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
+  leaves a password, magic link, emailed code or OAuth sign-in of those accounts
+  pending at `TwoFactorURL` until a passkey finishes it. The first one is added
+  there, the last one cannot be removed, and a password reset keeps them. Magic
+  links and emailed codes now add `?next=` when they send a sign-in to
+  `TwoFactorURL`, the authenticator-app page included. See
+  [Requiring a passkey](framework/docs/content/auth.md#requiring-a-passkey).
+
 - **Choose how the admin shows times.** The account page has a time zone
   (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
   browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
@@ -37,6 +45,12 @@ few lines, and link the PR or the docs page for the rest.
   starts with a link to the main content, so one in your layout makes keyboard
   users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
   Remove it, and set the words with `App.WithSkipLabel`.
+
+- **Desktop notifications can open a page.** Set `Path` on `desktop.Notification`, or pass
+  `path` to `notifications.show`, and a click shows the main window, hidden or minimised,
+  and opens that path. `Config.OnNotificationClick` lets the app decide instead. In tests,
+  `desktoptest` can click a notification and the Dock icon. See
+  [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
 
 ### Changed
 
@@ -50,6 +64,18 @@ few lines, and link the PR or the docs page for the rest.
   `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
 
 ### Fixed
+
+- On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
+  minimised one. It did nothing while the window was hidden, which is where
+  `Tray.CloseHidesWindow` puts it.
+
+- On macOS, a desktop app's first notification waits up to ten minutes while the person
+  answers the system's permission question. It was lost after ten seconds. Cancel the context
+  you pass to `Notify` to stop waiting sooner.
+
+- On macOS, commands that make the same lock file at the same moment no longer fail with "no
+  such file or directory". It affected restart requests to `gofastr dev`, writers of
+  `gofastr.settings.yml`, the screen generator and the semantic index.
 
 - **A save that comes back to its own page no longer jumps to the top.** A
   `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the

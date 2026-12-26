@@ -8,6 +8,7 @@ import (
 )
 
 func TestCopyButtonBasic(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "#code-1"}))
 	wants := []string{
 		`data-hui-copy-target="code-1"`,
@@ -29,6 +30,7 @@ func TestCopyButtonBasic(t *testing.T) {
 }
 
 func TestCopyButtonTile(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "icon-name-search", Label: "search", Icon: "search", Tile: true, AriaLabel: "Copy search icon name"}))
 	for _, want := range []string{`fui-copy-btn-wrap--tile`, `fui-copy-btn--tile`, `width="24"`, `title="search"`, `aria-label="Copy search icon name"`, `data-hui-copy-target="icon-name-search"`, `role="status"`} {
 		if !strings.Contains(out, want) {
@@ -52,6 +54,7 @@ func TestCopyButtonTile(t *testing.T) {
 }
 
 func TestCopyButtonPanicsWithoutTarget(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("expected panic on missing Target")
@@ -61,6 +64,7 @@ func TestCopyButtonPanicsWithoutTarget(t *testing.T) {
 }
 
 func TestCopyButtonCustomLabels(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{
 		Target:       "#tok",
 		Label:        "Copy token",
@@ -79,6 +83,7 @@ func TestCopyButtonCustomLabels(t *testing.T) {
 }
 
 func TestCopyButtonIconOnly(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{
 		Target:   "#code",
 		IconOnly: true,
@@ -116,6 +121,7 @@ func wantCopyModifier(t *testing.T, cfg CopyButtonConfig, class, rule string) {
 // Inline adds its class, and its rule sets the knobs on the button
 // itself with the 24px floor.
 func TestCopyButtonInline(t *testing.T) {
+	t.Parallel()
 	wantCopyModifier(t, CopyButtonConfig{Target: "x", IconOnly: true, Inline: true}, "fui-copy-btn--inline",
 		"  --ui-copy-btn-size: 1.5rem;")
 }
@@ -123,11 +129,13 @@ func TestCopyButtonInline(t *testing.T) {
 // Ghost adds its class, and its rule drops the outline and the
 // touch-target floor a small icon Button also drops.
 func TestCopyButtonGhost(t *testing.T) {
+	t.Parallel()
 	wantCopyModifier(t, CopyButtonConfig{Target: "x", IconOnly: true, Ghost: true}, "fui-copy-btn--ghost",
 		"  --ui-copy-btn-size: auto;\n  --ui-copy-btn-border: transparent;")
 }
 
 func TestCopyButtonAriaLabelOverride(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{
 		Target:    "#x",
 		IconOnly:  true,
@@ -139,6 +147,7 @@ func TestCopyButtonAriaLabelOverride(t *testing.T) {
 }
 
 func TestCopyButtonExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := CopyButton(CopyButtonConfig{
 		Target:     "#code",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -147,6 +156,7 @@ func TestCopyButtonExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCopyButtonTargetRefusesSelector(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{
 		"#code .line", ".code", "pre > code", "[data-x]", "code:first-child", "div#code",
 	} {
@@ -162,6 +172,7 @@ func TestCopyButtonTargetRefusesSelector(t *testing.T) {
 }
 
 func TestCopyButtonIDOnButtonOnly(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "code", ID: "x"}))
 	if n := strings.Count(out, `id="x"`); n != 1 {
 		t.Fatalf("id=\"x\" appears %d times, want once on the button:\n%s", n, out)
@@ -177,6 +188,7 @@ func TestCopyButtonIDOnButtonOnly(t *testing.T) {
 }
 
 func TestCopyButtonTargetAcceptsID(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"code-1", "#code-1"} {
 		out := string(CopyButton(CopyButtonConfig{Target: target}))
 		if !strings.Contains(out, `data-hui-copy-target="code-1"`) {
@@ -189,6 +201,7 @@ func TestCopyButtonTargetAcceptsID(t *testing.T) {
 // shows, and its sheet draws that state in the danger colour, so a
 // refused clipboard is seen as well as announced.
 func TestCopyButtonShowsAFailure(t *testing.T) {
+	t.Parallel()
 	h := string(CopyButton(CopyButtonConfig{Target: "code"}))
 	if !strings.Contains(h, `class="fui-copy-btn__failed"`) || !strings.Contains(h, ">Not copied<") {
 		t.Errorf("no failed label in:\n%s", h)
@@ -210,6 +223,7 @@ func TestCopyButtonShowsAFailure(t *testing.T) {
 // the accessible name while they show: hidden from sight, never with
 // display none, which would leave the button unnamed.
 func TestCopyButtonKeepsItsNameWhileAStateShows(t *testing.T) {
+	t.Parallel()
 	css := copyButtonCSS(style.Theme{})
 	for _, bad := range []string{
 		`[data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__label { display: none; }`,

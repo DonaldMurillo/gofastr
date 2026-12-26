@@ -11,6 +11,7 @@ import (
 // Choosing a scheme in one theme toggle marks it in every toggle on
 // the page: a header pill and a settings-page pill never disagree.
 func TestE2E_ThemeToggleSyncsSiblings(t *testing.T) {
+	t.Parallel()
 	group := func(id string) string {
 		return `<div id="` + id + `" data-hui-theme-toggle="" role="radiogroup" aria-label="Colour scheme">` +
 			`<button type="button" role="radio" aria-checked="false" data-hui-theme-option="light">Light</button>` +

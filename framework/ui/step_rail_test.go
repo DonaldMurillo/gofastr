@@ -8,6 +8,7 @@ import (
 )
 
 func TestStepRailRendersItemsAndMarksActive(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{
 		Title: "The path",
 		Items: []StepRailItem{
@@ -58,6 +59,7 @@ func TestStepRailRendersItemsAndMarksActive(t *testing.T) {
 // render.HTML so ProgressSteps can pass an SVG, so the adapter must
 // escape the string it receives.
 func TestStepRailEscapesTheMarkerNumber(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{Items: []StepRailItem{
 		{Number: "<b>1</b>", Anchor: "s1", Label: "Install"},
 	}}))
@@ -70,6 +72,7 @@ func TestStepRailEscapesTheMarkerNumber(t *testing.T) {
 }
 
 func TestStepRailMetaHrefRendersLink(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{
 		Items:       []StepRailItem{{Number: "01", Anchor: "s1", Label: "Install"}},
 		ActiveIndex: 0,
@@ -95,6 +98,7 @@ func TestStepRailMetaHrefRendersLink(t *testing.T) {
 }
 
 func TestStepRailDefaultsAriaLabelWhenTitleEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(StepRail(StepRailConfig{
 		Items: []StepRailItem{{Number: "01", Anchor: "a", Label: "x"}},
 	}))
@@ -107,6 +111,7 @@ func TestStepRailDefaultsAriaLabelWhenTitleEmpty(t *testing.T) {
 }
 
 func TestStepRailPanicsOnOutOfRangeActiveIndex(t *testing.T) {
+	t.Parallel()
 	for _, idx := range []int{-2, 5, 999} {
 		func() {
 			defer func() {
@@ -136,6 +141,7 @@ func TestStepRailPanicsOnOutOfRangeActiveIndex(t *testing.T) {
 }
 
 func TestStepRailRequiresAtLeastOneItem(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("StepRail with no items should panic")
@@ -145,6 +151,7 @@ func TestStepRailRequiresAtLeastOneItem(t *testing.T) {
 }
 
 func TestStepRailExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StepRail(StepRailConfig{
 		Items:      []StepRailItem{{Number: "01", Anchor: "s1", Label: "One"}},
 		ExtraAttrs: map[string]string{"data-test": "hook", "role": "banner"},
@@ -159,6 +166,7 @@ func TestStepRailExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStepRailNumUsesMutedContrast(t *testing.T) {
+	t.Parallel()
 	css := stepRailCSS(style.Theme{})
 	i := strings.Index(css, ".fui-step-rail__num {")
 	if i < 0 {
@@ -174,6 +182,7 @@ func TestStepRailNumUsesMutedContrast(t *testing.T) {
 }
 
 func TestStepRailObserveSelectorArmsHeadlessRailOnlyWhenSet(t *testing.T) {
+	t.Parallel()
 	static := string(StepRail(StepRailConfig{
 		Items: []StepRailItem{{Number: "01", Anchor: "s1", Label: "One"}},
 	}))
@@ -198,6 +207,7 @@ func TestStepRailObserveSelectorArmsHeadlessRailOnlyWhenSet(t *testing.T) {
 
 // An anchor holding a backslash once failed the anchor policy and panicked.
 func TestStepRailEncodesUnsafeAnchor(t *testing.T) {
+	t.Parallel()
 	got := string(StepRail(StepRailConfig{Items: []StepRailItem{{Number: "1", Anchor: `a\b`, Label: "T"}}}))
 	if !strings.Contains(got, `href="#a%5Cb"`) {
 		t.Errorf("step anchor not encoded: %s", got)

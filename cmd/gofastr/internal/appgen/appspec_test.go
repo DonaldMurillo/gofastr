@@ -15,6 +15,7 @@ import (
 )
 
 func TestAppSpecGroupedEntityConfigsDecodeAndGenerate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `
@@ -64,6 +65,7 @@ entities:
 // that answers 501, the registration and a typed client call: the app
 // generate app writes is the one `gofastr generate` keeps current.
 func TestAppSpecEndpointWritesSettingsAndStub(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, `
@@ -101,6 +103,7 @@ endpoints:
 }
 
 func TestAppSpecPublicOpenAPIEmitsExplicitFrameworkOption(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, "app:\n  name: Docs\n  module: example.com/docs\n  public_openapi: true\n")
@@ -113,6 +116,7 @@ func TestAppSpecPublicOpenAPIEmitsExplicitFrameworkOption(t *testing.T) {
 }
 
 func TestAppSpecAuthMountsSessionMW(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}},
 	}
@@ -127,6 +131,7 @@ func TestAppSpecAuthMountsSessionMW(t *testing.T) {
 }
 
 func TestAuthDevModeFalseHonored(t *testing.T) {
+	t.Parallel()
 	bp, err := covT_decode(t, "app:\n  name: D\n  auth:\n    enabled: true\n    dev_mode: false\n")
 	if err != nil {
 		t.Fatalf("decode: %v", err)
@@ -148,6 +153,7 @@ func TestAuthDevModeFalseHonored(t *testing.T) {
 }
 
 func TestAuthDevModeWarnsInGenCode(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true, DevMode: true}},
 	}
@@ -158,6 +164,7 @@ func TestAuthDevModeWarnsInGenCode(t *testing.T) {
 }
 
 func TestAuthCSRFGapCommentEmitted(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true, DevMode: true}},
 	}
@@ -249,6 +256,7 @@ func TestGenerateFromAppSpecDryRunJSON(t *testing.T) {
 }
 
 func TestRenderAppSpecFilesGeneratedPackagesBuild(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {

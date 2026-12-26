@@ -26,6 +26,7 @@ func offlineBannerPage() string {
 }
 
 func TestE2E_NetworkRetry2xxHidesTheBanner(t *testing.T) {
+	t.Parallel()
 	extra := func(mux *http.ServeMux) {
 		mux.HandleFunc("/__hui/health", func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
@@ -55,6 +56,7 @@ func TestE2E_NetworkRetry2xxHidesTheBanner(t *testing.T) {
 }
 
 func TestE2E_NetworkRetryFailedProbeLeavesItShown(t *testing.T) {
+	t.Parallel()
 	extra := func(mux *http.ServeMux) {
 		mux.HandleFunc("/__hui/health", func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -84,6 +86,7 @@ func TestE2E_NetworkRetryFailedProbeLeavesItShown(t *testing.T) {
 // styles as busy) and the link is aria-busy; a second click meanwhile
 // fires no second probe; both clear when the probe settles.
 func TestE2E_NetworkRetryMarksChecking(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	var probes atomic.Int32
 	extra := func(mux *http.ServeMux) {
@@ -140,6 +143,7 @@ func TestE2E_NetworkRetryMarksChecking(t *testing.T) {
 // the page the row is bare hooks and no glyph, so the icon part goes
 // and the title follows the tone word.
 func TestE2E_RuntimeToastSaysItsTone(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, string(ToastStack(ToastStackProps{ID: "stack", Label: "Notifications"}, nil)))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
@@ -178,6 +182,7 @@ func toastStackWithTemplate() string {
 // root classes, the tone's variant class, the glyph, and the dismiss
 // label from the stack's Strings. A part with nothing to say is gone.
 func TestE2E_RuntimeToastWearsTheTemplate(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, toastStackWithTemplate())
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
@@ -204,6 +209,7 @@ func TestE2E_RuntimeToastWearsTheTemplate(t *testing.T) {
 // other attribute it names is dropped). Pressing it closes the row; a
 // toast with no action draws no button.
 func TestE2E_RuntimeToastAction(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, toastStackWithTemplate())
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
@@ -240,6 +246,7 @@ func TestE2E_RuntimeToastAction(t *testing.T) {
 // The row that says no answer came to a submit stays until a later submit
 // ends, then leaves by itself; another row is not touched.
 func TestE2E_AnAnsweredSubmitClosesTheLostRow(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, toastStackWithTemplate())
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
@@ -265,6 +272,7 @@ func TestE2E_AnAnsweredSubmitClosesTheLostRow(t *testing.T) {
 // A server-rendered toast with a lifetime leaves when it is over: the
 // module arms the row it did not build.
 func TestE2E_ServerToastWithATTLLeaves(t *testing.T) {
+	t.Parallel()
 	row := Toast(ToastProps{Tone: "info", Title: "Build started", TTLMS: 300}, nil)
 	b := startBehaviorServer(t, string(ToastStack(ToastStackProps{ID: "stack", Label: "Notifications",
 		Toasts: []render.HTML{row}}, nil)))
@@ -282,6 +290,7 @@ func TestE2E_ServerToastWithATTLLeaves(t *testing.T) {
 // one timer: a second arm used to orphan the first, which then
 // dismissed the row while the reader was still on it.
 func TestE2E_ToastHoldsWhileFocused(t *testing.T) {
+	t.Parallel()
 	b := startBehaviorServer(t, toastStackWithTemplate()+`<button id="out">out</button>`)
 	ctx := behaviorPage(t, b)
 	// A background headless tab has no page focus, so a scripted

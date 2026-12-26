@@ -9,6 +9,7 @@ import (
 )
 
 func TestRecordSummaryRendersBoundedCompositionSlots(t *testing.T) {
+	t.Parallel()
 	h := string(RecordSummary(RecordSummaryConfig{
 		Title:        "API latency regression",
 		Eyebrow:      "INC-2841 · Payments",
@@ -48,6 +49,7 @@ func TestRecordSummaryRendersBoundedCompositionSlots(t *testing.T) {
 }
 
 func TestRecordSummaryDefaultsToH1AndNeutralTone(t *testing.T) {
+	t.Parallel()
 	h := string(RecordSummary(RecordSummaryConfig{Title: "Overview"}))
 	if !strings.Contains(h, `<h1 class="fui-record-summary__title"`) || !strings.Contains(h, `>Overview</h1>`) {
 		t.Fatalf("default heading must be h1:\n%s", h)
@@ -58,6 +60,7 @@ func TestRecordSummaryDefaultsToH1AndNeutralTone(t *testing.T) {
 }
 
 func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
+	t.Parallel()
 	css := recordSummaryCSS(style.Theme{})
 	for _, want := range []string{
 		`[data-cui-comp="ui-record-summary"]`,
@@ -80,6 +83,9 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 	if !strings.Contains(mbCSS, `@container (max-width: 32rem)`) {
 		t.Errorf("MetricBand CSS missing @container (max-width: 32rem)\ncss=%s", mbCSS)
 	}
+	if strings.Contains(mbCSS, `container-type: inline-size`) {
+		t.Errorf("MetricBand grid root must not self-contain; its grid and items must query the same container\ncss=%s", mbCSS)
+	}
 	// The tone tints the frame; a thick side stripe is the template tell
 	// the callout and notification sheets also refuse.
 	if strings.Contains(css, "4px solid") {
@@ -88,6 +94,7 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 }
 
 func TestRecordSummaryAsideFillsSupportColumn(t *testing.T) {
+	t.Parallel()
 	css := recordSummaryCSS(style.Theme{})
 	want := `[data-cui-comp="ui-record-summary"] .fui-record-summary__aside {`
 	idx := strings.Index(css, want)
@@ -115,6 +122,7 @@ func TestRecordSummaryAsideFillsSupportColumn(t *testing.T) {
 }
 
 func TestRecordSummaryRejectsInvalidConfig(t *testing.T) {
+	t.Parallel()
 	for name, fn := range map[string]func(){
 		"missing title": func() { RecordSummary(RecordSummaryConfig{}) },
 		"bad tone":      func() { RecordSummary(RecordSummaryConfig{Title: "x", Tone: "loud"}) },
@@ -125,6 +133,7 @@ func TestRecordSummaryRejectsInvalidConfig(t *testing.T) {
 }
 
 func TestMetricBandRendersSemanticSignals(t *testing.T) {
+	t.Parallel()
 	h := string(MetricBand(MetricBandConfig{
 		Label: "Incident signals",
 		Items: []MetricBandItem{
@@ -148,6 +157,7 @@ func TestMetricBandRendersSemanticSignals(t *testing.T) {
 }
 
 func TestMetricBandCSSIsFlatWideAndTwoColumnMobile(t *testing.T) {
+	t.Parallel()
 	css := metricBandCSS(style.Theme{})
 	for _, want := range []string{
 		`grid-template-columns: repeat(4, minmax(0, 1fr))`,
@@ -169,6 +179,7 @@ func TestMetricBandCSSIsFlatWideAndTwoColumnMobile(t *testing.T) {
 }
 
 func TestMetricBandRejectsInvalidItems(t *testing.T) {
+	t.Parallel()
 	tooMany := make([]MetricBandItem, 7)
 	for i := range tooMany {
 		tooMany[i] = MetricBandItem{Label: "x", Value: "y"}
@@ -194,6 +205,7 @@ func assertUIPanics(t *testing.T, fn func()) {
 }
 
 func TestRecordSummaryExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := RecordSummary(RecordSummaryConfig{
 		Title:      "Deploy",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -202,6 +214,7 @@ func TestRecordSummaryExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestMetricBandExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := MetricBand(MetricBandConfig{
 		Items:      []MetricBandItem{{Label: "L", Value: "V"}},
 		ExtraAttrs: map[string]string{"data-test": "hook", "aria-label": "evil"},

@@ -18,6 +18,7 @@ import (
 //
 //gofastr:test-reads /examples/meridian/app.go
 func TestAuthPolicyAsksTheDecider(t *testing.T) {
+	t.Parallel()
 	want := appSpecAuthPolicyFunc()
 	if !strings.Contains(want, "auth.RolePolicy(") || strings.Contains(want, "GetRoles()") {
 		t.Fatalf("SECURITY: the generated authPolicy checks roles itself:\n%s", want)

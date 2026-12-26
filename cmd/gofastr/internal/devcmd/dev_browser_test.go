@@ -5,12 +5,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/internal/devstate"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
 
 func testBridge(t *testing.T) *devBridge {
@@ -132,5 +135,35 @@ func TestBridgesOwnNamesAreReserved(t *testing.T) {
 	}
 	if devstate.Reserved("dev_request") {
 		t.Error("dev_request, an app's tool, is reserved")
+	}
+}
+
+func TestBrowserTasteProfileResolvesFromProjectRoot(t *testing.T) {
+	root := t.TempDir()
+	profilePath := filepath.Join(root, ".gofastr", "taste-profile.yml")
+	if err := os.MkdirAll(filepath.Dir(profilePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profilePath, []byte("name: custom-studio\nextends: swiss-editorial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := newDevBridge(devstate.Dir(root), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := b.browserTasteProfile(t.Context(), map[string]any{})
+	if err != nil {
+		t.Fatalf("browserTasteProfile: %v", err)
+	}
+	out, ok := res.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected result type %T", res)
+	}
+	if got, _ := out["source"].(string); got != profilePath {
+		t.Fatalf("source = %q, want %q", got, profilePath)
+	}
+	prof, _ := out["profile"].(*uiaudit.TasteProfile)
+	if prof == nil || prof.Name != "custom-studio" {
+		t.Fatalf("profile = %+v, want custom-studio", prof)
 	}
 }

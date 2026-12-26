@@ -14,6 +14,7 @@ import (
 // renderClient emits a self-contained Go file for the "client" package.
 // Verify the expected types and methods land in the output.
 func TestRenderClient_StructsAndMethods(t *testing.T) {
+	t.Parallel()
 	crud := true
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "posts",
@@ -53,6 +54,7 @@ func TestRenderClient_StructsAndMethods(t *testing.T) {
 
 // Custom table name must be used as the route, not the entity name.
 func TestRenderClient_HonoursCustomTable(t *testing.T) {
+	t.Parallel()
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{
 		Name:       "user",
@@ -74,6 +76,7 @@ func TestRenderClient_HonoursCustomTable(t *testing.T) {
 // struct whose fields are pointers: nil omits the field, a non-nil pointer
 // sets it even when it points at a zero value. Patch<Entity> takes it.
 func TestRenderClient_PatchStructUsesPointers(t *testing.T) {
+	t.Parallel()
 	crud := true
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "posts",
@@ -109,6 +112,7 @@ func TestRenderClient_PatchStructUsesPointers(t *testing.T) {
 // set. NewClient's signature stays unchanged (struct-literal callers keep
 // compiling; token is opt-in via c.Token = ...).
 func TestRenderClient_TokenBearerHeader(t *testing.T) {
+	t.Parallel()
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{
 		Name:       "posts",
@@ -134,6 +138,7 @@ func TestRenderClient_TokenBearerHeader(t *testing.T) {
 // map bodies (a typed Input's omitempty drops explicit zero values) go
 // through it with the same base URL, token, and error handling.
 func TestRenderClient_ExportedDoEscapeHatch(t *testing.T) {
+	t.Parallel()
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{
 		Name:       "posts",
@@ -151,6 +156,7 @@ func TestRenderClient_ExportedDoEscapeHatch(t *testing.T) {
 // fields, mirroring the PATCH presence semantics), BatchDelete (ids), all
 // returning the shared {committed, results[]} envelope.
 func TestRenderClient_BatchMethods(t *testing.T) {
+	t.Parallel()
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{
 		Name:       "posts",
@@ -183,6 +189,7 @@ func TestRenderClient_BatchMethods(t *testing.T) {
 // frames and hands each to the callback until ctx cancels, the stream ends,
 // or the callback errors.
 func TestRenderClient_WatchSSE(t *testing.T) {
+	t.Parallel()
 	tsOff := false
 	out := renderClient([]framework.EntityDeclaration{{
 		Name:       "posts",
@@ -232,6 +239,7 @@ import (
 // method. Anything that drifts between server contract and generated
 // client shows up here.
 func TestGeneratedClient_RoundTrip(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -413,6 +421,7 @@ poll:
 // TestGeneratedClient_JSONArray stores an array in a JSON field: the server
 // keeps any JSON value there, so one such row must not fail the list.
 func TestGeneratedClient_JSONArray(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -456,6 +465,7 @@ func TestGeneratedClient_JSONArray(t *testing.T) {
 // id the database assigns: the server answers it as a JSON number, so a
 // string-typed ID fails the decode after the row is saved.
 func TestGeneratedClient_IntID(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -675,6 +685,7 @@ import (
 )
 
 func TestRelationDecode(t *testing.T) {
+	t.Parallel()
 	var list PostsListResponse
 	body := ` + "`" + `{"data":[{"id":"n1","authorId":"o1","title":"a"},
 		{"id":"n2","authorId":{"createdAt":null,"email":"a@example.com","id":"o1"},"title":"b"},
@@ -737,6 +748,7 @@ func TestRelationDecode(t *testing.T) {
 // record under the same JSON key, so a client typing it string failed to
 // decode the whole response.
 func TestGoClientDecodesIncludedRelation(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{
 		{Name: "authors", Fields: []framework.FieldDeclaration{{Name: "email", Type: "string"}}},
 		{Name: "posts", Fields: []framework.FieldDeclaration{

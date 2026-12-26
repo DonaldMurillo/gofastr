@@ -39,11 +39,17 @@ type goldCase struct {
 func main() {
 	outDir := flag.String("out-dir", "ml/audit/data", "output directory for train.jsonl and val.jsonl")
 	goldPath := flag.String("gold", "ml/audit/benchmark.jsonl", "gold benchmark JSONL path for leakage exclusion")
+	allowNoGold := flag.Bool("allow-no-gold", false, "allow generation without a gold benchmark exclusion file")
 	nTrain := flag.Int("train", 20000, "number of training examples")
 	nVal := flag.Int("val", 1500, "number of validation examples")
 	seed := flag.Int64("seed", 42, "deterministic RNG seed")
 	writeGold := flag.Bool("write-gold", false, "also regenerate the curated gold benchmark file at -gold")
 	flag.Parse()
+
+	if *nTrain < 0 || *nVal < 0 {
+		fmt.Fprintf(os.Stderr, "invalid dataset size: -train=%d -val=%d (must be >= 0)\n", *nTrain, *nVal)
+		os.Exit(1)
+	}
 
 	if *writeGold {
 		if err := generateGoldBenchmark(*goldPath); err != nil {
@@ -53,15 +59,31 @@ func main() {
 		fmt.Printf("Wrote curated gold benchmark to %s\n", *goldPath)
 	}
 
-	blocked := loadGoldPromptHashes(*goldPath)
+	blocked := map[string]bool{}
+	if !*allowNoGold {
+		var err error
+		blocked, err = loadGoldPromptHashes(*goldPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "load gold benchmark %s: %v\n", *goldPath, err)
+			os.Exit(1)
+		}
+	}
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir %s: %v\n", *outDir, err)
 		os.Exit(1)
 	}
 
 	rng := rand.New(rand.NewSource(*seed))
-	trainRows := generateDataset(rng, *nTrain, blocked)
-	valRows := generateDataset(rng, *nVal, blocked)
+	trainRows, err := generateDataset(rng, *nTrain, blocked)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "generate train dataset: %v\n", err)
+		os.Exit(1)
+	}
+	valRows, err := generateDataset(rng, *nVal, blocked)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "generate val dataset: %v\n", err)
+		os.Exit(1)
+	}
 
 	if err := writeJSONL(filepath.Join(*outDir, "train.jsonl"), trainRows); err != nil {
 		fmt.Fprintf(os.Stderr, "write train.jsonl: %v\n", err)
@@ -80,32 +102,47 @@ func promptHash(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func loadGoldPromptHashes(path string) map[string]bool {
-	out := map[string]bool{}
+func loadGoldPromptHashes(path string) (map[string]bool, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("gold benchmark path is empty (pass -allow-no-gold to disable leakage exclusion)")
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer f.Close()
+	out := map[string]bool{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 4<<20)
+	lineNo := 0
 	for sc.Scan() {
+		lineNo++
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
 		var gc goldCase
-		if err := json.Unmarshal([]byte(line), &gc); err == nil && gc.Snapshot != nil {
-			out[promptHash(uiaudit.FormatAuditPrompt(gc.Snapshot))] = true
+		if err := json.Unmarshal([]byte(line), &gc); err != nil {
+			return nil, fmt.Errorf("%s:%d: invalid JSON record: %w", path, lineNo, err)
 		}
+		if gc.Snapshot == nil {
+			return nil, fmt.Errorf("%s:%d: missing snapshot field", path, lineNo)
+		}
+		out[promptHash(uiaudit.FormatAuditPrompt(gc.Snapshot))] = true
 	}
 	if err := sc.Err(); err != nil {
-		fmt.Fprintf(os.Stderr, "warn: scan gold prompts %s: %v\n", path, err)
+		return nil, fmt.Errorf("scan gold prompts %s: %w", path, err)
 	}
-	return out
+	return out, nil
 }
 
-func generateDataset(rng *rand.Rand, count int, blocked map[string]bool) []trainRow {
+func generateDataset(rng *rand.Rand, count int, blocked map[string]bool) ([]trainRow, error) {
+	if count < 0 {
+		return nil, fmt.Errorf("requested dataset size must be >= 0, got %d", count)
+	}
+	if count == 0 {
+		return []trainRow{}, nil
+	}
 	categories := []string{
 		"clean_dashboard",
 		"clean_entity_list",
@@ -129,43 +166,54 @@ func generateDataset(rng *rand.Rand, count int, blocked map[string]bool) []train
 		"borderline_escalate",
 	}
 
-	perCat := max(1, count/len(categories))
+	base := count / len(categories)
+	rem := count % len(categories)
 	rows := make([]trainRow, 0, count)
 	seen := map[string]bool{}
 
-	for _, cat := range categories {
-		got := 0
-		attempts := 0
-		maxAttempts := perCat * 12
-		for got < perCat && attempts < maxAttempts {
-			attempts++
-			snap, expected := synthesizeCase(rng, cat)
-			prompt, mask := uiaudit.MaskLayoutSnapshot(snap)
-			h := promptHash(prompt)
-			if blocked[h] || seen[h] {
-				continue
-			}
-			// Hard verification gate: every generated training label MUST parse and pass Go's real verifier.
-			parsed, err := uiaudit.ParseAuditOutput(expected)
-			if err != nil {
-				continue
-			}
-			if _, err := uiaudit.VerifyParsedOutput(parsed, snap, mask, uiaudit.StageNeuralGGUF, 0.95); err != nil {
-				continue
-			}
-			seen[h] = true
-			rows = append(rows, trainRow{
-				Category: cat,
-				Messages: []chatMessage{
-					{Role: "system", Content: uiaudit.SystemPrompt},
-					{Role: "user", Content: prompt},
-					{Role: "assistant", Content: expected},
-				},
-			})
-			got++
+	for i, cat := range categories {
+		want := base
+		if i < rem {
+			want++
 		}
+		if want == 0 {
+			continue
+		}
+		rows = append(rows, generateCategoryRows(rng, cat, want, blocked, seen)...)
 	}
 	rng.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
+	return rows, nil
+}
+
+func generateCategoryRows(rng *rand.Rand, cat string, want int, blocked, seen map[string]bool) []trainRow {
+	rows := make([]trainRow, 0, want)
+	attempts := 0
+	maxAttempts := want * 12
+	for len(rows) < want && attempts < maxAttempts {
+		attempts++
+		snap, expected := synthesizeCase(rng, cat)
+		prompt, mask := uiaudit.MaskLayoutSnapshot(snap)
+		h := promptHash(prompt)
+		if blocked[h] || seen[h] {
+			continue
+		}
+		parsed, err := uiaudit.ParseAuditOutput(expected)
+		if err != nil {
+			continue
+		}
+		if _, err := uiaudit.VerifyParsedOutput(parsed, snap, mask, uiaudit.StageNeuralGGUF, 0.95); err != nil {
+			continue
+		}
+		seen[h] = true
+		rows = append(rows, trainRow{
+			Category: cat,
+			Messages: []chatMessage{
+				{Role: "system", Content: uiaudit.SystemPrompt},
+				{Role: "user", Content: prompt},
+				{Role: "assistant", Content: expected},
+			},
+		})
+	}
 	return rows
 }
 

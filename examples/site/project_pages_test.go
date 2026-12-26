@@ -15,6 +15,7 @@ import (
 // a corpus doc its /docs page, a project document its page, anything else
 // its GitHub page.
 func TestProjectPagesRender(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(newTestApp(t).Router())
 	t.Cleanup(srv.Close)
 	href := regexp.MustCompile(`href="([^"]*)"`)

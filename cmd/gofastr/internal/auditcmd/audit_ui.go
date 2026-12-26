@@ -45,6 +45,9 @@ func validateUIArgs(opts uiArgs) {
 	if (opts.email == "") != (opts.password == "") {
 		auditFail(2, "audit ui: --email and --password must be provided together")
 	}
+	if opts.asUser != "" && opts.dir == "" {
+		auditFail(2, "audit ui: --as requires --dir <project-dir>")
+	}
 	if opts.baseURL == "" && opts.dir == "" {
 		auditFail(2, "audit ui: pass --url <http://...> or --dir <project-dir> of a running gofastr dev app")
 	}

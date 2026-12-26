@@ -110,7 +110,7 @@ func lockStarterScreens(root *os.Root, dir string) (*os.File, error) {
 	if info, err := root.Lstat(starterScreenLock); err == nil && !info.Mode().IsRegular() {
 		return nil, errors.New("screen generation lock is not a regular file")
 	}
-	lock, err := root.OpenFile(starterScreenLock, os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := filelock.Create(root, starterScreenLock)
 	if err != nil {
 		return nil, err
 	}

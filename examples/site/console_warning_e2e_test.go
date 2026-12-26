@@ -15,6 +15,7 @@ import (
 )
 
 func TestConsoleGateCatchesModuleWarnings(t *testing.T) {
+	t.Parallel()
 	javascript, err := uiruntime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestConsoleGateCatchesModuleWarnings(t *testing.T) {
 }
 
 func TestConsoleGateFiltersLogWarnings(t *testing.T) {
+	t.Parallel()
 	sink := &consoleErrSink{}
 	for _, entry := range []cdplog.Entry{
 		{Level: cdplog.EntryLevelWarning, Text: "vendor advisory"},

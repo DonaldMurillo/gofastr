@@ -53,7 +53,9 @@ func LoadTokenizer(f *GGUFFile) (*Tokenizer, error) {
 		bpeCache:   make(map[string][]int, 2048),
 	}
 	applyTokenizerKV(f, tok)
-	indexTokenizerVocab(tok, rawTokens, rawTypes)
+	if err := indexTokenizerVocab(tok, rawTokens, rawTypes); err != nil {
+		return nil, err
+	}
 	for rank, m := range rawMerges {
 		tok.mergeRanks[m] = rank
 	}
@@ -76,10 +78,13 @@ func applyTokenizerKV(f *GGUFFile, tok *Tokenizer) {
 	}
 }
 
-func indexTokenizerVocab(tok *Tokenizer, rawTokens []string, rawTypes []int32) {
+func indexTokenizerVocab(tok *Tokenizer, rawTokens []string, rawTypes []int32) error {
 	for i, s := range rawTokens {
 		tok.tokenToID[s] = i
 		if i < len(rawTypes) && rawTypes[i] == 3 {
+			if s == "" {
+				return fmt.Errorf("gguf: control token %d has empty text", i)
+			}
 			tok.specials = append(tok.specials, specialToken{text: s, id: i})
 		}
 	}
@@ -92,6 +97,7 @@ func indexTokenizerVocab(tok *Tokenizer, rawTokens []string, rawTypes []int32) {
 		}
 		return tok.specials[i].id < tok.specials[j].id
 	})
+	return nil
 }
 
 func buildGPT2ByteTables() ([256]rune, map[rune]byte) {

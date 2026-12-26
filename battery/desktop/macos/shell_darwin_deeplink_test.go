@@ -39,6 +39,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv("GOFASTR_TEST_GLASS_CONTENT") == "1" {
 		os.Exit(glassContentCheck())
 	}
+	if os.Getenv("GOFASTR_TEST_NOTIFICATION_CLICK") == "1" {
+		os.Exit(notificationClickCheck())
+	}
+	if os.Getenv("GOFASTR_TEST_DOCK_CLICK") == "1" {
+		os.Exit(dockClickCheck())
+	}
 	code := m.Run()
 	if !deepLinkIMPCheck() {
 		code = 1

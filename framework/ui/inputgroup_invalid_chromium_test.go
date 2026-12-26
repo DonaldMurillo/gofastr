@@ -20,6 +20,7 @@ import (
 // the $ prefix outside the red box. The message under it starts with a
 // capital, though a server writes it as a fragment ("must be at least 0").
 func TestInputGroupInvalidMarksTheGroup(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

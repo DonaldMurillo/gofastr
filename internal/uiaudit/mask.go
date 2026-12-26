@@ -284,10 +284,7 @@ func ParseAuditOutput(raw string) (ParsedAuditOutput, error) {
 
 	switch {
 	case strings.HasPrefix(head, "PASS:"):
-		return ParsedAuditOutput{
-			Tag:    TagPass,
-			Reason: strings.TrimSpace(strings.TrimPrefix(head, "PASS:")),
-		}, nil
+		return parsePassOutput(head, lines[1:])
 	case strings.HasPrefix(head, "ESCALATE:"):
 		return parseEscalateOutput(head, lines[1:])
 	case strings.HasPrefix(head, "ISSUE:"):
@@ -305,6 +302,18 @@ func ParseAuditOutput(raw string) (ParsedAuditOutput, error) {
 	default:
 		return ParsedAuditOutput{}, fmt.Errorf("unexpected audit-output-v1 header %q", head)
 	}
+}
+
+func parsePassOutput(head string, rest []string) (ParsedAuditOutput, error) {
+	for _, ln := range rest {
+		if trimmed := strings.TrimSpace(ln); trimmed != "" {
+			return ParsedAuditOutput{}, fmt.Errorf("unexpected trailing content after PASS header: %q", trimmed)
+		}
+	}
+	return ParsedAuditOutput{
+		Tag:    TagPass,
+		Reason: strings.TrimSpace(strings.TrimPrefix(head, "PASS:")),
+	}, nil
 }
 
 func parseEscalateOutput(head string, rest []string) (ParsedAuditOutput, error) {

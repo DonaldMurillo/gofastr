@@ -10,6 +10,7 @@ import (
 // interior quote, which closed `font-family: '…'` and appended
 // attacker-chosen rules to the app-wide stylesheet.
 func TestFontFamilyCannotInjectCSS(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{
 		`Evil'} body{background:url('https://attacker.test/exfil')}@font-face{font-family:'z`,
 		`Inter"; } body { display:none } .x{`,

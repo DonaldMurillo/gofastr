@@ -8,6 +8,7 @@ import (
 )
 
 func TestTOCRequiresItems(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("TableOfContents without Items should panic — a runtime-filled TOC is an empty landmark without script")
@@ -17,6 +18,7 @@ func TestTOCRequiresItems(t *testing.T) {
 }
 
 func TestTOCEmitsNavAndServerRenderedList(t *testing.T) {
+	t.Parallel()
 	h := string(TableOfContents(TOCConfig{
 		Target: "main",
 		Items:  []TOCItem{{ID: "overview", Label: "Overview"}, {ID: "details", Label: "Details", Level: 3}},
@@ -40,6 +42,7 @@ func TestTOCEmitsNavAndServerRenderedList(t *testing.T) {
 }
 
 func TestTOCDefaultLabel(t *testing.T) {
+	t.Parallel()
 	h := string(TableOfContents(TOCConfig{Items: []TOCItem{{ID: "a", Label: "A"}}}))
 	if !strings.Contains(h, `aria-label="On this page"`) {
 		t.Errorf("default Label should be 'On this page':\n%s", h)
@@ -47,6 +50,7 @@ func TestTOCDefaultLabel(t *testing.T) {
 }
 
 func TestTOCStickyClass(t *testing.T) {
+	t.Parallel()
 	on := string(TableOfContents(TOCConfig{Sticky: true, Items: []TOCItem{{ID: "a", Label: "A"}}}))
 	if !strings.Contains(on, "fui-toc--sticky") {
 		t.Errorf("Sticky=true should add modifier class:\n%s", on)
@@ -58,6 +62,7 @@ func TestTOCStickyClass(t *testing.T) {
 }
 
 func TestTOCExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(TableOfContents(TOCConfig{
 		Items: []TOCItem{{ID: "a", Label: "A"}}, Label: "Contents", Sticky: true, Class: "mine",
 		ExtraAttrs: map[string]string{
@@ -81,6 +86,7 @@ func TestTOCExtraAttrsCannotOverrideOwned(t *testing.T) {
 // its id from the TOC's ID (a fixed one without), its title from the
 // Label, and its swap from the Breakpoint.
 func TestTOCPhoneSheetWrapsNav(t *testing.T) {
+	t.Parallel()
 	items := []TOCItem{{ID: "a", Label: "A"}}
 	h := string(TableOfContents(TOCConfig{Items: items, Target: "main", PhoneSheet: true}))
 	for _, want := range []string{
@@ -109,6 +115,7 @@ func TestTOCPhoneSheetWrapsNav(t *testing.T) {
 }
 
 func TestTOCPhoneSheetRefusesUnknownBreakpoint(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("an unknown Breakpoint should panic at render")
@@ -118,6 +125,7 @@ func TestTOCPhoneSheetRefusesUnknownBreakpoint(t *testing.T) {
 }
 
 func TestTOCCSSStraightRailCoarseTouchAndHoverGuard(t *testing.T) {
+	t.Parallel()
 	css := tocCSS(style.Theme{})
 	for _, want := range []string{
 		"border-start-end-radius: var(--radii-sm);",

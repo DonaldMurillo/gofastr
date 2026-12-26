@@ -6,6 +6,7 @@ import (
 )
 
 func TestLinkRequiresHref(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Link without Href should panic")
@@ -15,6 +16,7 @@ func TestLinkRequiresHref(t *testing.T) {
 }
 
 func TestLinkRequiresText(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Link without Text should panic")
@@ -24,6 +26,7 @@ func TestLinkRequiresText(t *testing.T) {
 }
 
 func TestLinkInlineEmitsBaseClassOnly(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{Href: "/x", Text: "Edit"}))
 	if !strings.Contains(h, `class="fui-link"`) {
 		t.Errorf("Link should emit .fui-link:\n%s", h)
@@ -35,6 +38,7 @@ func TestLinkInlineEmitsBaseClassOnly(t *testing.T) {
 }
 
 func TestLinkActionEmitsActionModifier(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{Href: "/x", Text: "Edit", Variant: LinkAction}))
 	if !strings.Contains(h, `class="fui-link fui-link--action"`) {
 		t.Errorf("Variant: LinkAction should emit .fui-link--action:\n%s", h)
@@ -42,6 +46,7 @@ func TestLinkActionEmitsActionModifier(t *testing.T) {
 }
 
 func TestLinkMutedEmitsMutedModifier(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{Href: "/x", Text: "Edit", Variant: LinkMuted}))
 	if !strings.Contains(h, `class="fui-link fui-link--muted"`) {
 		t.Errorf("Variant: LinkMuted should emit .fui-link--muted:\n%s", h)
@@ -49,6 +54,7 @@ func TestLinkMutedEmitsMutedModifier(t *testing.T) {
 }
 
 func TestLinkTitleEmitsTitleModifier(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{Href: "/x", Text: "INV-1", Variant: LinkTitle}))
 	if !strings.Contains(h, `class="fui-link fui-link--title"`) {
 		t.Errorf("Variant: LinkTitle should emit .fui-link--title:\n%s", h)
@@ -56,6 +62,7 @@ func TestLinkTitleEmitsTitleModifier(t *testing.T) {
 }
 
 func TestLinkRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -70,6 +77,7 @@ func TestLinkRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestLinkEmitsAnchorAndHref(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{Href: "/customers/42", Text: "Edit"}))
 	if !strings.Contains(h, `<a `) {
 		t.Errorf("Link should render an <a> tag:\n%s", h)
@@ -83,6 +91,7 @@ func TestLinkEmitsAnchorAndHref(t *testing.T) {
 }
 
 func TestLinkActionEmitsCompMarker(t *testing.T) {
+	t.Parallel()
 	// linkStyle.WrapHTML should attach data-cui-comp so the runtime
 	// auto-loads the link CSS sheet on first appearance.
 	h := string(Link(LinkConfig{Href: "/x", Text: "y", Variant: LinkAction}))
@@ -92,6 +101,7 @@ func TestLinkActionEmitsCompMarker(t *testing.T) {
 }
 
 func TestLinkExtraAttrsCarriesWiring(t *testing.T) {
+	t.Parallel()
 	// Link is a wiring carrier: uinoderender's ActionRef links ship an
 	// href fallback plus a data-cui-rpc upgrade through ExtraAttrs.
 	h := Link(LinkConfig{Href: "/m/mod/act", Text: "Act", ExtraAttrs: map[string]string{
@@ -104,6 +114,7 @@ func TestLinkExtraAttrsCarriesWiring(t *testing.T) {
 }
 
 func TestLinkExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Link(LinkConfig{Href: "/real", Text: "Edit", ExtraAttrs: map[string]string{
 		"data-test": "hook", "href": "javascript:alert(1)", "Class": "evil", "onclick": "evil()",
 	}})
@@ -122,6 +133,7 @@ func TestLinkExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestLinkExternalSetsBlankAndNoopenerAndOwnsTargetRel(t *testing.T) {
+	t.Parallel()
 	h := string(Link(LinkConfig{
 		Href:     "https://pkg.go.dev/github.com/DonaldMurillo/gofastr/framework/ui",
 		Text:     "Package docs",

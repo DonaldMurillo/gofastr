@@ -18,6 +18,7 @@ import (
 // vanished exactly when the fallback was needed: the feedback module
 // failed to load, or the page had no toast stack for it to render into.
 func TestStringActionMessageFallsBack(t *testing.T) {
+	t.Parallel()
 	for _, arm := range []struct {
 		name          string
 		moduleFailing bool

@@ -81,6 +81,7 @@ func runHashNav(t *testing.T, srv *httptest.Server, link, target string) (y, wan
 // navigator and through the envelope module; a fragment that does not
 // decode falls back to the raw id instead of throwing.
 func TestEncodedHashScrollsToTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, regions string }{
 		{"core", ""},
 		{"envelope", `<aside data-cui-area="side"></aside>`},

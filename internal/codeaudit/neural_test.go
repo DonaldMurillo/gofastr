@@ -3,6 +3,7 @@ package codeaudit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,69 @@ func wire(app *framework.App, r *router.Router, mgr *auth.Manager) {
 	}
 	if lazy.calls != 0 {
 		t.Fatalf("expected 0 neural calls on clean app (lazy 0ms/0MB), got %d", lazy.calls)
+	}
+}
+
+func TestPass2NeuralOverflowCandidatesFallBackToLocalS1(t *testing.T) {
+	var routeLines strings.Builder
+	for i := 0; i < 7; i++ {
+		fmt.Fprintf(&routeLines, "\tr.Get(\"/reports/r%d\", func(w http.ResponseWriter, req *http.Request) {})\n", i)
+	}
+	routeDir := writeAppTree(t, map[string]string{
+		"main.go": fmt.Sprintf(`package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func wire(app *framework.App, r *router.Router, mgr *auth.Manager) {
+	app.Use(auth.SessionMiddleware(mgr))
+%s}
+`, routeLines.String()),
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestRoutes(t *testing.T) {}\n",
+	})
+
+	passAll := &stubNeuralAuditor{name: "gguf:pass-batch", reply: "PASS: batch clean"}
+	gRoutes, err := Run(context.Background(), RunConfig{Root: routeDir, NeuralAuditor: passAll})
+	if err != nil {
+		t.Fatalf("Run 7 routes: %v", err)
+	}
+	if len(gRoutes.Escalations) != 1 || gRoutes.Escalations[0].Target != "GET /reports/r6" {
+		t.Fatalf("expected 7th overflow route to be evaluated by Local S1, got %+v", gRoutes.Escalations)
+	}
+
+	files := map[string]string{
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestSQL(t *testing.T) {}\n",
+	}
+	for i := 0; i < 9; i++ {
+		files[fmt.Sprintf("q%02d.go", i)] = fmt.Sprintf(`package main
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+func badQuery%d(db *sql.DB, name string) {
+	_, _ = db.Query(fmt.Sprintf("SELECT id FROM orders WHERE name = '%%s'", name))
+}
+`, i)
+	}
+	sqlDir := writeAppTree(t, files)
+	gSQL, err := Run(context.Background(), RunConfig{Root: sqlDir, NeuralAuditor: passAll})
+	if err != nil {
+		t.Fatalf("Run 9 SQL files: %v", err)
+	}
+	overflowHits := 0
+	for _, f := range gSQL.AuditFindings {
+		if f.RuleID == "code.s1.raw_sql_interpolation" && f.File == "q08.go" {
+			overflowHits++
+		}
+	}
+	if overflowHits != 1 {
+		t.Fatalf("expected 9th overflow SQL file q08.go to be caught by Local S1, got findings=%+v", gSQL.AuditFindings)
 	}
 }

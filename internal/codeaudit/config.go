@@ -139,6 +139,9 @@ func decodeCodeAuditNode(node *coreyaml.Node, ctx string) (*CodeAuditConfig, err
 	if out.Demote, err = decodeContractRuleList(m["demote"], ctx+".demote"); err != nil {
 		return nil, err
 	}
+	if err := rejectOverlappingRuleLanes(out.Promote, out.Demote, ctx); err != nil {
+		return nil, err
+	}
 	if out.ProtectedRoutePrefixes, err = decodeOptionalStringList(m["protected_route_prefixes"], ctx+".protected_route_prefixes"); err != nil {
 		return nil, err
 	}
@@ -156,12 +159,30 @@ func decodeContractRuleList(n *coreyaml.Node, label string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range list {
-		if _, ok := contracts.LookupRule(id); !ok {
+	for i, id := range list {
+		rule, ok := contracts.LookupRule(id)
+		if !ok {
 			return nil, fmt.Errorf("%s: unknown contract rule %q", label, id)
 		}
+		list[i] = rule.ID
 	}
 	return list, nil
+}
+
+func rejectOverlappingRuleLanes(promote, demote []string, ctx string) error {
+	if len(promote) == 0 || len(demote) == 0 {
+		return nil
+	}
+	promoted := make(map[string]bool, len(promote))
+	for _, id := range promote {
+		promoted[id] = true
+	}
+	for _, id := range demote {
+		if promoted[id] {
+			return fmt.Errorf("%s: rule %q cannot appear in both promote and demote", ctx, id)
+		}
+	}
+	return nil
 }
 
 func decodeOptionalStringList(n *coreyaml.Node, label string) ([]string, error) {

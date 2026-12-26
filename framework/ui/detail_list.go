@@ -140,7 +140,6 @@ func detailListCSS(_ style.Theme) string {
   gap: var(--spacing-xs, 2px);
   min-inline-size: 0;
   max-inline-size: 100%;
-  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

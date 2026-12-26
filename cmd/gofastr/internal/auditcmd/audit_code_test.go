@@ -110,4 +110,27 @@ func h(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(out.String()) != "" {
 		t.Fatalf("expected empty output for non-Go file edit, got: %q", out.String())
 	}
+
+	// Codex apply_patch payload in tool_input.command -> extracts edited .go path and emits nudge.
+	out.Reset()
+	codexPayload := `{"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: handler.go\n@@\n+x\n*** End Patch"}}`
+	runAuditCodeHook(strings.NewReader(codexPayload), &out, dir)
+	if !strings.Contains(out.String(), "GOFASTR2012") || !strings.Contains(out.String(), "realtime-polling") {
+		t.Fatalf("expected Codex apply_patch hook output to include GOFASTR2012 & realtime-polling recipe, got:\n%s", out.String())
+	}
+
+	// Regular Bash command -> silent.
+	out.Reset()
+	runAuditCodeHook(strings.NewReader(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"go test ./..."}}`), &out, dir)
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("expected empty output for Bash command, got: %q", out.String())
+	}
+
+	// Codex apply_patch editing only test or non-Go files -> silent.
+	out.Reset()
+	nonGoPatch := `{"hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: handler_test.go\n*** Add File: notes.md\n*** End Patch"}}`
+	runAuditCodeHook(strings.NewReader(nonGoPatch), &out, dir)
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("expected empty output for test/non-Go apply_patch, got: %q", out.String())
+	}
 }

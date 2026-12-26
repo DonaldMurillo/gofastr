@@ -29,6 +29,7 @@ import (
 // --- SegmentedControl ---------------------------------------------------
 
 func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var initialChecked, afterClick string
@@ -53,6 +54,7 @@ func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
 }
 
 func TestE2E_SegmentedControl_EqualWidthColumns(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var widthsJSON string
@@ -82,6 +84,7 @@ func TestE2E_SegmentedControl_EqualWidthColumns(t *testing.T) {
 // --- Slider --------------------------------------------------------------
 
 func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var before, after string
@@ -121,6 +124,7 @@ func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
 // --- NumberInput ---------------------------------------------------------
 
 func TestE2E_NumberInput_PlusIncrementsValue(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var before, after string
@@ -144,6 +148,7 @@ func TestE2E_NumberInput_PlusIncrementsValue(t *testing.T) {
 }
 
 func TestE2E_NumberInput_MinusClampsToMin(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var value string
@@ -177,6 +182,7 @@ func TestE2E_NumberInput_MinusClampsToMin(t *testing.T) {
 // (basic chip add / backspace covered; legit-submit guard also kept)
 
 func TestE2E_TagInput_EnterCommitsChip(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipsBefore, chipsAfter int
@@ -199,6 +205,7 @@ func TestE2E_TagInput_EnterCommitsChip(t *testing.T) {
 }
 
 func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var submitReached bool
@@ -239,6 +246,7 @@ func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
 }
 
 func TestE2E_TagInput_BackspaceRemovesLast(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipsBefore, chipsAfter int
@@ -262,6 +270,7 @@ func TestE2E_TagInput_BackspaceRemovesLast(t *testing.T) {
 // --- AnimatedCounter -----------------------------------------------------
 
 func TestE2E_AnimatedCounter_SSRRendersValue(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var text string
@@ -281,6 +290,7 @@ func TestE2E_AnimatedCounter_SSRRendersValue(t *testing.T) {
 // --- Disclosure (pattern) -----------------------------------------------
 
 func TestE2E_Disclosure_ClickSummaryToggles(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var openA, openB bool
@@ -303,6 +313,7 @@ func TestE2E_Disclosure_ClickSummaryToggles(t *testing.T) {
 // --- RangeSlider ---------------------------------------------------------
 
 func TestE2E_RangeSlider_CrossClampPreventsCross(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var lo, hi string
@@ -334,6 +345,7 @@ func TestE2E_RangeSlider_CrossClampPreventsCross(t *testing.T) {
 }
 
 func TestE2E_RangeSlider_ValueMirrorUpdates(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var before, after string
@@ -364,6 +376,7 @@ func TestE2E_RangeSlider_ValueMirrorUpdates(t *testing.T) {
 // --- Banner -------------------------------------------------------------
 
 func TestE2E_Banner_DismissHidesElement(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var hiddenBefore, hiddenAfter string
@@ -396,6 +409,7 @@ func TestE2E_Banner_DismissHidesElement(t *testing.T) {
 // --- TreeView ----------------------------------------------------------
 
 func TestE2E_TreeView_ArrowRightExpandsLazyBranch(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var expandedBefore, expandedAfter string
@@ -423,6 +437,7 @@ func TestE2E_TreeView_ArrowRightExpandsLazyBranch(t *testing.T) {
 }
 
 func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var focusedID string
@@ -447,6 +462,7 @@ func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
 // --- FileDropzone --------------------------------------------------------
 
 func TestE2E_FileDropzone_AriaRegionAndDragoverClass(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var role string
@@ -488,6 +504,7 @@ func TestE2E_FileDropzone_AriaRegionAndDragoverClass(t *testing.T) {
 // --- ToggleAction --------------------------------------------------------
 
 func TestE2E_ToggleAction_CommitUntoggle(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	// The standalone "Follow" button is the only toggle on the page
@@ -530,6 +547,7 @@ func TestE2E_ToggleAction_CommitUntoggle(t *testing.T) {
 }
 
 func TestE2E_ToggleAction_GroupMutex(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	const group = `document.querySelectorAll('[data-hui-action-group="guide-digest-freq"]')`
@@ -567,6 +585,7 @@ func TestE2E_ToggleAction_GroupMutex(t *testing.T) {
 // Replace the button with a fresh copy of itself and the new node
 // must still commit.
 func TestE2E_ToggleAction_RebindAfterSwap(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	const btn = `document.querySelector('[data-hui-action][data-hui-action-endpoint]:not([data-hui-action-group])')`
@@ -594,6 +613,7 @@ func TestE2E_ToggleAction_RebindAfterSwap(t *testing.T) {
 }
 
 func TestE2E_OptimisticAction_RebindAfterSwap(t *testing.T) {
+	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	// The module must be fetched once and armed by its scanner: the

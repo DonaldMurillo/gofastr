@@ -8,6 +8,7 @@ import (
 )
 
 func TestCommentSafeFlattensLineTerminators(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"a\nb", "a\rb", "a\u2028b", "a\u2029b", "a\x00b"} {
 		if got := goCommentSafe(in); got != "a b" {
 			t.Errorf("goCommentSafe(%q) = %q, want %q", in, got, "a b")
@@ -19,6 +20,7 @@ func TestCommentSafeFlattensLineTerminators(t *testing.T) {
 }
 
 func TestCreateInputSendsOnlyRequiredFieldsWithoutDefault(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		f    framework.FieldDeclaration
 		want bool

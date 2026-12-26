@@ -326,6 +326,7 @@ func idListHas(ids []string, want string) bool {
 }
 
 func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	chromedptest.MustDof(t, ctx, "run",
@@ -417,6 +418,7 @@ func interceptFifthOpenRefused(t *testing.T, ctx context.Context, s *interceptSt
 }
 
 func TestInterceptBackClosesOnlyTopLayer(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -461,6 +463,7 @@ func TestInterceptBackClosesOnlyTopLayer(t *testing.T) {
 }
 
 func TestInterceptEscClosesOnlyTopLayer(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -494,6 +497,7 @@ func TestInterceptEscClosesOnlyTopLayer(t *testing.T) {
 }
 
 func TestInterceptCloseButtonClosesLayer(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -522,6 +526,7 @@ func TestInterceptCloseButtonClosesLayer(t *testing.T) {
 }
 
 func TestInterceptColdLoadRendersFullPage(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -556,6 +561,7 @@ func TestInterceptColdLoadRendersFullPage(t *testing.T) {
 }
 
 func TestInterceptForwardAfterBackLoadsPage(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -595,6 +601,7 @@ func TestInterceptForwardAfterBackLoadsPage(t *testing.T) {
 }
 
 func TestInterceptQueryLinkStaysInPane(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -646,6 +653,7 @@ func TestInterceptQueryLinkStaysInPane(t *testing.T) {
 }
 
 func TestInterceptForm422ShowsErrorsInLayer(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -685,6 +693,7 @@ func TestInterceptForm422ShowsErrorsInLayer(t *testing.T) {
 // link was clicked from document.activeElement: a click inside the pane
 // that leaves focus on <body> still opens the next layer over it.
 func TestInterceptStacksWithoutLinkFocus(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -713,6 +722,7 @@ func TestInterceptStacksWithoutLinkFocus(t *testing.T) {
 // of /rec/a mounted under /rec/old's URL. A followed redirect is the
 // navigator's to take, so the address bar ends at /rec/a.
 func TestInterceptRedirectLeavesOverlay(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -734,6 +744,7 @@ func TestInterceptRedirectLeavesOverlay(t *testing.T) {
 // it opens as its own page, where the redirect lands, instead of
 // leaving the reader on the list without it.
 func TestInterceptPanelRedirectOpensPage(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -812,6 +823,7 @@ func interceptEscClosesToList(t *testing.T, ctx context.Context) {
 // A refetch still in flight when its pane closes is dropped: it must not
 // bring the overlay back or push the closed pane's URL.
 func TestInterceptCloseDropsInFlightQuery(t *testing.T) {
+	t.Parallel()
 	_, ctx := interceptOpenRecord(t)
 	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("pg-slow"))); err != nil {
 		t.Fatalf("click slow page: %v", err)
@@ -834,6 +846,7 @@ func TestInterceptCloseDropsInFlightQuery(t *testing.T) {
 // Forward onto the second visit, then Esc, closes exactly the pane's
 // entries.
 func TestInterceptPaneRevisitClosesExactly(t *testing.T) {
+	t.Parallel()
 	_, ctx := interceptOpenRecord(t)
 	interceptPage(t, ctx, "2")
 	interceptPage(t, ctx, "3")
@@ -850,6 +863,7 @@ func TestInterceptPaneRevisitClosesExactly(t *testing.T) {
 // A query move after Back replaces the entries ahead, as the browser
 // does; the pane forgets them, so Esc still closes exactly its own.
 func TestInterceptQueryAfterBackDropsAhead(t *testing.T) {
+	t.Parallel()
 	_, ctx := interceptOpenRecord(t)
 	interceptPage(t, ctx, "2")
 	interceptPage(t, ctx, "3")
@@ -864,6 +878,7 @@ func TestInterceptQueryAfterBackDropsAhead(t *testing.T) {
 // Back past two layers hands focus to the control that opened the lower
 // of them, which is in the layer left showing.
 func TestInterceptBackTwoRestoresFocus(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -888,6 +903,7 @@ func TestInterceptBackTwoRestoresFocus(t *testing.T) {
 // Back from the only layer onto the list hands focus back to the link
 // that opened it.
 func TestInterceptBackToListRestoresFocus(t *testing.T) {
+	t.Parallel()
 	_, ctx := interceptOpenRecord(t)
 	interceptHistory(t, ctx, -1, "/list")
 	if !interceptWait(ctx, `!document.getElementById('cui-intercept')`) {
@@ -901,6 +917,7 @@ func TestInterceptBackToListRestoresFocus(t *testing.T) {
 // Each layer wears the presentation the server chose for it: a sheet
 // opened over two drawers leaves the drawers as drawers.
 func TestInterceptLayersKeepOwnPresentation(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -930,6 +947,7 @@ func TestInterceptLayersKeepOwnPresentation(t *testing.T) {
 // the pane's own path, which without the mark is a query move that
 // re-renders in the pane.
 func TestInterceptPageLinkLeavesStack(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -976,6 +994,7 @@ func TestInterceptPageLinkLeavesStack(t *testing.T) {
 // with the list as its origin), and Back from the layer lands on the
 // list, not on the page that is gone.
 func TestInterceptPanelLinkOpensOverList(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var depth int
@@ -1015,6 +1034,7 @@ func TestInterceptPanelLinkOpensOverList(t *testing.T) {
 // link's target is a plain navigation to the target: no layer, no
 // overlay fetch.
 func TestInterceptPanelLinkWrongOriginNavigates(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -1044,6 +1064,7 @@ func TestInterceptPanelLinkWrongOriginNavigates(t *testing.T) {
 // consumes them all and lands on the list. The same link without the
 // marker is a plain navigation, since /rec/:id opens only over /list.
 func TestInterceptSwapLinkStaysInLayer(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -1087,6 +1108,7 @@ func TestInterceptSwapLinkStaysInLayer(t *testing.T) {
 // /rec/:id does not open over /rec/:id, so the router takes it as a
 // page and the stack closes.
 func TestInterceptUnmarkedLinkLeavesPane(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -1111,6 +1133,7 @@ func TestInterceptUnmarkedLinkLeavesPane(t *testing.T) {
 // The refusal toast fills its count the way the page's language writes
 // numbers: an ar-EG page reads ٤, not the ASCII 4 a raw fill gives.
 func TestInterceptLimitToastFormatsCount(t *testing.T) {
+	t.Parallel()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if err := chromedp.Do(ctx,
@@ -1149,6 +1172,7 @@ func TestInterceptLimitToastFormatsCount(t *testing.T) {
 // takes over: Back from the page returns to the list under the stack,
 // never to the pane's earlier query URL loaded as a page.
 func TestInterceptPageLinkDropsPaneEntries(t *testing.T) {
+	t.Parallel()
 	_, ctx := interceptOpenRecord(t)
 	interceptPage(t, ctx, "2")
 	interceptPage(t, ctx, "3")
@@ -1177,6 +1201,7 @@ func TestInterceptPageLinkDropsPaneEntries(t *testing.T) {
 // swiping it downward past the dismiss threshold closes the top layer
 // through the history-safe close path.
 func TestInterceptSheetHandleResizeAndDismiss(t *testing.T) {
+	t.Parallel()
 	_, ctx := interceptOpenRecord(t)
 	if !interceptWait(ctx, `!!window.__gofastr?.loadedModules?.dragdismiss && !!document.querySelector('#cui-intercept [data-cui-drag-handle="true"]')`) {
 		t.Fatalf("dragdismiss module or drag handle never appeared: %+v", readStack(ctx))

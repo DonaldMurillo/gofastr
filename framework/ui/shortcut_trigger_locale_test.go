@@ -10,6 +10,7 @@ import (
 )
 
 func TestShortcutTriggerRequestLocale(t *testing.T) {
+	t.Parallel()
 	french := frenchWords(map[i18n.Phrase]string{i18nui.ShortcutSheetTitle: "Raccourcis clavier"})
 	for _, visible := range []bool{false, true} {
 		cfg := ShortcutSheetConfig{Name: "keys", Shortcut: "Alt+H", FallbackHref: "/keys",
@@ -41,6 +42,7 @@ func TestShortcutTriggerRequestLocale(t *testing.T) {
 }
 
 func TestShortcutTriggerKeepsCallerLabel(t *testing.T) {
+	t.Parallel()
 	cfg := ShortcutSheetConfig{FallbackHref: "/keys", TriggerLabel: "Help & keys", TriggerVisible: true,
 		Items: []ShortcutItem{{Chord: "/", Label: "Search"}}}
 	ctx := frenchWords(map[i18n.Phrase]string{i18nui.ShortcutSheetTitle: "Raccourcis clavier"})

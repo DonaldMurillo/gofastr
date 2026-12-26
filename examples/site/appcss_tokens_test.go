@@ -14,6 +14,7 @@ import (
 // 2xl/3xl left 28 rules reading --spacing-xxl, and the docs index lost
 // its top padding and its rail gap without a single error.
 func TestAppCSSReadsOnlyDeclaredProps(t *testing.T) {
+	t.Parallel()
 	css := body(t, "/__gofastr/app.css")
 	declared := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(--[a-zA-Z0-9_-]+)\s*:`).FindAllStringSubmatch(css, -1) {

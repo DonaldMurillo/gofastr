@@ -20,6 +20,7 @@ import (
 // a key repeats and a scalar when it occurs once, matching the
 // repeated-key shape the GET + urlencoded paths already produce.
 func TestDispatchRPC_MultiValueFormKeys(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var got map[string]any
 	hits := 0

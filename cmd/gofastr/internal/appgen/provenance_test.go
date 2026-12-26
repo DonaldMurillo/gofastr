@@ -14,6 +14,7 @@ import (
 // A scaffold marker names a release or says dev: a checkout build's
 // pseudo-version would rewrite every scaffolded file on each commit.
 func TestMarkerVersionIsReleaseOrDev(t *testing.T) {
+	t.Parallel()
 	for v, want := range map[string]string{
 		"v0.92.0":                               "v0.92.0",
 		"v0.92.0-rc.1":                          "v0.92.0-rc.1",
@@ -30,6 +31,7 @@ func TestMarkerVersionIsReleaseOrDev(t *testing.T) {
 }
 
 func TestFileEdited(t *testing.T) {
+	t.Parallel()
 	stamped, err := codegen.Stamp("a.go", "package a\n", codegen.Marker{Generator: "app", Kind: codegen.KindScaffold})
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +138,7 @@ func TestGenerateConfigRunWarnsEdited(t *testing.T) {
 }
 
 func TestStampKeepsAnExistingMarker(t *testing.T) {
+	t.Parallel()
 	styled, err := stampFile("styles", "x.go", "package x\n")
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +153,7 @@ func TestStampKeepsAnExistingMarker(t *testing.T) {
 }
 
 func TestSettingsFileStaysUnmarked(t *testing.T) {
+	t.Parallel()
 	files, err := StampGeneratedFiles("app", []GeneratedFile{{Name: settings.FileName, Content: "endpoints: []\n"}, {Name: "main.go", Content: "package main\n"}})
 	if err != nil {
 		t.Fatal(err)

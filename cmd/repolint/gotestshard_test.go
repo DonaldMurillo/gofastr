@@ -18,6 +18,7 @@ import (
 //
 //gofastr:test-reads /scripts/go-test-shard.sh
 func TestGoTestShardPartitionsTests(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("runs go test in a temp module")
 	}

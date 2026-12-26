@@ -14,6 +14,7 @@ import (
 // one inside a wrapper. textarea, widgethelpers and dropdown scanned
 // descendants only and left such a node dead.
 func TestModulesWireInsertedRoot(t *testing.T) {
+	t.Parallel()
 	page := `<!doctype html><html><head><title>arrival</title></head><body>
 <textarea data-cui-autogrow></textarea>
 <div data-cui-dropdown-wrap><button data-cui-dropdown aria-expanded="false">a</button><div data-cui-dropdown-panel hidden>p</div></div>

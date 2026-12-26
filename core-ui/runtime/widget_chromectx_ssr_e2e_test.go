@@ -134,6 +134,7 @@ func startSSRChromeCtxServer(t *testing.T) *ssrCtxServer {
 // produce two distinct chromes, and the ctx-less inline must never be
 // served for either.
 func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
+	t.Parallel()
 	s := startSSRChromeCtxServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 

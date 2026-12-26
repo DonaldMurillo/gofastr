@@ -258,7 +258,6 @@ func ResolveTasteProfile(spec, projectDir string, rs *RuleSetConfig) (*TasteProf
 			if err != nil {
 				return nil, "", err
 			}
-			resolveProfileRelativePaths(p, filepath.Dir(standalone))
 			return p, standalone, nil
 		}
 	}
@@ -660,8 +659,17 @@ func effectiveWhitespaceBounds(snap *PageSnapshot, m TasteMetricBands, isDesktop
 	return wsMin, wsMax
 }
 
+func isFlatTypeHierarchy(tv *TasteVector, m TasteMetricBands) bool {
+	return tv.HeadingBodyRatio > 0 && tv.HeadingBodyRatio < m.HeadingBodyRatio.Min && tv.HeadingWeightDelta < 200
+}
+
+func isWeakSurfaceSeparation(tv *TasteVector, m TasteMetricBands) bool {
+	hasSample := tv.HasSurfaceSamples || tv.WeakSurfaceSepCount > 0 || (tv.MinEffectiveSurfaceSep > 0 && tv.MinEffectiveSurfaceSep < 1.0)
+	return hasSample && tv.MinEffectiveSurfaceSep < m.MinEffectiveSurfaceSep
+}
+
 func collectDOMTypographySignals(add tasteSignalAdder, tv *TasteVector, m TasteMetricBands, isDesktop bool) {
-	if tv.H1FontSizePx > 0 && tv.BodyFontSizePx > 0 && tv.HeadingBodyRatio < m.HeadingBodyRatio.Min && tv.HeadingWeightDelta < 200 {
+	if tv.H1FontSizePx > 0 && tv.BodyFontSizePx > 0 && isFlatTypeHierarchy(tv, m) {
 		add("heading_body_ratio", "taste.flat_type_hierarchy", "h1", tv.HeadingBodyRatio,
 			fmt.Sprintf("[%.2f, %.2f]", m.HeadingBodyRatio.Min, m.HeadingBodyRatio.Max),
 			(m.HeadingBodyRatio.Min-tv.HeadingBodyRatio)*22.0,
@@ -701,10 +709,14 @@ func collectDOMTypographySignals(add tasteSignalAdder, tv *TasteVector, m TasteM
 }
 
 func collectDOMColorSignals(add tasteSignalAdder, tv *TasteVector, m TasteMetricBands, isDark bool) {
-	if tv.WeakSurfaceSepCount > 0 && tv.MinEffectiveSurfaceSep < m.MinEffectiveSurfaceSep {
+	if isWeakSurfaceSeparation(tv, m) {
+		summary := fmt.Sprintf("Surface merges into parent background (effective separation %.3f < %.3f)", tv.MinEffectiveSurfaceSep, m.MinEffectiveSurfaceSep)
+		if tv.WeakSurfaceSepCount > 0 {
+			summary = fmt.Sprintf("Surface merges into parent background (effective separation %.3f < %.3f on %d surface(s))", tv.MinEffectiveSurfaceSep, m.MinEffectiveSurfaceSep, tv.WeakSurfaceSepCount)
+		}
 		add("min_effective_surface_sep", "taste.merged_surface_elevation", tv.WorstSurfaceSepSelector, tv.MinEffectiveSurfaceSep,
 			fmt.Sprintf(">= %.3f", m.MinEffectiveSurfaceSep), (m.MinEffectiveSurfaceSep-tv.MinEffectiveSurfaceSep)*450.0+6.0,
-			fmt.Sprintf("Surface merges into parent background (effective separation %.3f < %.3f on %d surface(s))", tv.MinEffectiveSurfaceSep, m.MinEffectiveSurfaceSep, tv.WeakSurfaceSepCount),
+			summary,
 			"Increase surface lightness delta (ΔL >= 0.035 in OKLab) or add a visible contrasting border token so cards separate cleanly in both light and dark modes.")
 	}
 	if isDark && tv.DarkGlareDetected {
@@ -718,23 +730,37 @@ func collectDOMColorSignals(add tasteSignalAdder, tv *TasteVector, m TasteMetric
 			"Keep dark-mode elevation monotonic (L_bg < L_surface < L_surface_soft) so raised containers read above the page canvas.")
 	}
 	if measured, targetStr, low := worstLowAPCA(tv, m); low {
+		summary := fmt.Sprintf("Low rendered perceptual contrast (APCA Lc=%.1f, target %s)", measured, targetStr)
+		if tv.LowContrastTextCount > 0 {
+			summary = fmt.Sprintf("Low rendered perceptual contrast (APCA Lc=%.1f on %d text element(s))", measured, tv.LowContrastTextCount)
+		}
 		add("min_apca_lc", "taste.low_apca_contrast", tv.WorstContrastSelector, measured, targetStr,
 			math.Max(6.0, (m.MinMutedAPCALc-measured)*0.45+8.0),
-			fmt.Sprintf("Low rendered perceptual contrast (APCA Lc=%.1f on %d text element(s))", measured, tv.LowContrastTextCount),
+			summary,
 			"Raise foreground ink contrast against its composited surface background (target APCA Lc >= 60 for body, >= 45 for secondary/muted text).")
 	}
 }
 
 func worstLowAPCA(tv *TasteVector, m TasteMetricBands) (float64, string, bool) {
-	bodyLow := tv.MinBodyAPCALc > 0 && tv.MinBodyAPCALc < m.MinBodyAPCALc
-	mutedLow := tv.MinMutedAPCALc > 0 && tv.MinMutedAPCALc < m.MinMutedAPCALc
-	if tv.LowContrastTextCount == 0 || (!bodyLow && !mutedLow) {
+	hasBody, hasMuted := textContrastPresence(tv)
+	bodyLow := hasBody && tv.MinBodyAPCALc < m.MinBodyAPCALc
+	mutedLow := hasMuted && tv.MinMutedAPCALc < m.MinMutedAPCALc
+	if !bodyLow && !mutedLow {
 		return 0, "", false
 	}
-	if tv.MinMutedAPCALc > 0 && (tv.MinBodyAPCALc == 0 || tv.MinMutedAPCALc < tv.MinBodyAPCALc) {
+	if mutedLow && (!bodyLow || tv.MinMutedAPCALc < tv.MinBodyAPCALc) {
 		return tv.MinMutedAPCALc, fmt.Sprintf("Lc >= %.0f (muted)", m.MinMutedAPCALc), true
 	}
 	return tv.MinBodyAPCALc, fmt.Sprintf("Lc >= %.0f", m.MinBodyAPCALc), true
+}
+
+func textContrastPresence(tv *TasteVector) (hasBody, hasMuted bool) {
+	hasBody = tv.HasBodyContrast || tv.MinBodyAPCALc > 0
+	hasMuted = tv.HasMutedContrast || tv.MinMutedAPCALc > 0
+	if !hasBody && !hasMuted && tv.LowContrastTextCount > 0 {
+		hasBody = true
+	}
+	return hasBody, hasMuted
 }
 
 func collectDOMLayoutSignals(add tasteSignalAdder, tv *TasteVector, m TasteMetricBands) {

@@ -40,6 +40,7 @@ func widgetConfirmerCatalog() string {
 // shared-dispatch fix the widget's local dispatchRPC ignored the
 // attribute entirely, so a destructive RPC fired unconfirmed.
 func TestWidgetRPC_ConfirmHonored(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	delHits := 0
 
@@ -112,6 +113,7 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 // method, and fetch(GET, body) throws "Request with GET/HEAD method
 // cannot have body", so the server was never reached.
 func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var gotMethod, gotQuery string
 	var gotBodyLen int

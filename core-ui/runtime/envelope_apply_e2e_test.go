@@ -118,6 +118,7 @@ func newEnvelopeApplyRig(t *testing.T, markers string) *envelopeApplyRig {
 // half-applied); the containment scan treats it like any other miss
 // and the runtime full-loads the destination.
 func TestNestedTargetsFullLoads(t *testing.T) {
+	t.Parallel()
 	rig := newEnvelopeApplyRig(t, `<div data-cui-area="l:site~wrap" id="wrap"><div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div></div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site~wrap"><div data-cui-outlet="l:site#aside" id="aside">WRAP-OUTER</div></template>` +
@@ -155,6 +156,7 @@ func TestNestedTargetsFullLoads(t *testing.T) {
 // the primary must never half-apply; the destination arrives through a
 // full-document load.
 func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
+	t.Parallel()
 	rig := newEnvelopeApplyRig(t, `<div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site#ghost">GHOST</template>`
@@ -188,6 +190,7 @@ func TestEnvelopeMissingTargetFullLoads(t *testing.T) {
 // innerHTML, so a <script> in a fill lands as a (present) inert node
 // and never executes; an onerror handler with no src never fires.
 func TestEnvelopeScriptsDoNotRun(t *testing.T) {
+	t.Parallel()
 	rig := newEnvelopeApplyRig(t, `<div data-cui-outlet="l:site#aside" id="aside">HOME-ASIDE</div>`)
 	rig.envelope = `<template data-cui-fill="l:site">A-CONTENT</template>` +
 		`<template data-cui-fill="l:site#aside"><script>window.__pwned=1</script><img onerror="window.__imgPwned=1"><span id="fill-body">FILL</span></template>`

@@ -141,6 +141,7 @@ func (r *dcRig) hold(path string) {
 // loser's post-fetch, post-text and commit checks all pass, the stale
 // content lands after the winner's, and both assertions below fail.
 func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -201,6 +202,7 @@ func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
 // Together with TestDoubleClickAppliesWinnerOutlets this pins the
 // cache side of the supersede rule at the commit's cache write.
 func TestDoubleClickCacheHoldsWinner(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -258,6 +260,7 @@ func TestDoubleClickCacheHoldsWinner(t *testing.T) {
 // lets the loser's update callback swap the DOM a frame after the
 // winner's transition.
 func TestDoubleClickWithTransitionCommit(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -300,6 +303,7 @@ func TestDoubleClickWithTransitionCommit(t *testing.T) {
 // the destination on the very first navigation. Single click, held
 // answer: the first navigation must FETCH (not replay the capture).
 func TestHandoffFirstNavNotPoisoned(t *testing.T) {
+	t.Parallel()
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	if err := chromedp.Do(ctx,
@@ -334,6 +338,7 @@ func TestHandoffFirstNavNotPoisoned(t *testing.T) {
 // URL /a. Waits between response and commit (component sheets) widen
 // that window on every swap path, so both navigators are covered.
 func TestReturnToPendingPathWins(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
 		t.Run(name, func(t *testing.T) {
@@ -377,6 +382,7 @@ func TestReturnToPendingPathWins(t *testing.T) {
 // repeat click on that link never reaches the navigator: the URL
 // already matches, so the click handler stands down.)
 func TestRepeatNavFetchesOnce(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
 		t.Run(name, func(t *testing.T) {
@@ -416,6 +422,7 @@ func TestRepeatNavFetchesOnce(t *testing.T) {
 // until the first one's answer is in, its cache lock, so the second A
 // reaches the server only once the first is freed.)
 func TestStaleNavKeepsDedup(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
 		t.Run(name, func(t *testing.T) { staleNavKeepsDedup(t, plain) })

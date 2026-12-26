@@ -4,8 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 )
@@ -41,11 +39,9 @@ type CodeAuditor struct {
 
 // LazyCodeAuditor defers GGUF weight loading and KV prefix warmup until AuditCode is called.
 type LazyCodeAuditor struct {
-	path string
-	name string
-	once sync.Once
-	aud  *CodeAuditor
-	err  error
+	path   string
+	name   string
+	loader lazyLoader[CodeAuditor]
 }
 
 // NewLazyCodeAuditor creates a deferred pure-Go GGUF code auditor for path.
@@ -64,34 +60,36 @@ func NewLazyCodeAuditor(path string) *LazyCodeAuditor {
 func (l *LazyCodeAuditor) Name() string { return l.name }
 
 // Loaded reports whether model weights have been loaded into RAM.
-func (l *LazyCodeAuditor) Loaded() bool { return l.aud != nil }
+func (l *LazyCodeAuditor) Loaded() bool { return l.loader.loaded() }
 
 // AuditCode implements codeaudit.NeuralCodeAuditor with lazy weight loading and KV warmup.
 func (l *LazyCodeAuditor) AuditCode(ctx context.Context, prompt string) (codeaudit.NeuralCodeResult, error) {
-	l.once.Do(func() {
-		l.aud, l.err = OpenCodeAuditor(l.path)
+	aud, err := l.loader.get(ctx, func(c context.Context) (*CodeAuditor, error) {
+		return OpenCodeAuditorContext(c, l.path)
 	})
-	if l.err != nil {
-		return codeaudit.NeuralCodeResult{}, l.err
+	if err != nil {
+		return codeaudit.NeuralCodeResult{}, err
 	}
-	return l.aud.AuditCode(ctx, prompt)
+	return aud.AuditCode(ctx, prompt)
 }
 
 // OpenCodeAuditor loads a GGUF model and pre-warms the code-audit ChatML system prompt.
 func OpenCodeAuditor(path string) (*CodeAuditor, error) {
-	m, err := LoadModel(path)
+	return OpenCodeAuditorContext(context.Background(), path)
+}
+
+// OpenCodeAuditorContext loads a GGUF model and pre-warms the code-audit ChatML system prompt, honoring ctx cancellation.
+func OpenCodeAuditorContext(ctx context.Context, path string) (*CodeAuditor, error) {
+	m, name, err := loadAndWarmModel(ctx, path, codeaudit.CodeSystemPrompt)
 	if err != nil {
 		return nil, err
 	}
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	aud := &CodeAuditor{
+	return &CodeAuditor{
 		model:        m,
-		name:         "gguf:" + base,
+		name:         name,
 		systemPrompt: codeaudit.CodeSystemPrompt,
 		maxNewTokens: 128,
-	}
-	m.WarmPrefix(aud.systemPrefix())
-	return aud, nil
+	}, nil
 }
 
 func (a *CodeAuditor) systemPrefix() string {
@@ -105,16 +103,15 @@ func (a *CodeAuditor) FormatChatML(userPrompt string) string {
 
 // AuditCode runs pure-Go CPU inference and returns raw code-audit-output-v1 text.
 func (a *CodeAuditor) AuditCode(ctx context.Context, prompt string) (codeaudit.NeuralCodeResult, error) {
-	t0 := time.Now()
-	res, err := a.model.Generate(ctx, a.FormatChatML(prompt), a.maxNewTokens)
+	raw, conf, latencyMs, err := generateComplete(ctx, a.model, a.FormatChatML(prompt), a.maxNewTokens)
 	if err != nil {
 		return codeaudit.NeuralCodeResult{}, err
 	}
 	return codeaudit.NeuralCodeResult{
-		RawText:    strings.TrimSpace(res.Text),
-		Confidence: res.Confidence,
+		RawText:    raw,
+		Confidence: conf,
 		ModelName:  a.name,
-		LatencyMs:  time.Since(t0).Milliseconds(),
+		LatencyMs:  latencyMs,
 	}, nil
 }
 

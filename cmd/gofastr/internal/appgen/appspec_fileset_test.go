@@ -12,6 +12,7 @@ import (
 // and the locales README, and never a locales/<tag>.json: those are the
 // translators' files, and a regenerate keeps them.
 func TestFileSetShipsTestsAndNoCatalog(t *testing.T) {
+	t.Parallel()
 	files := renderSpecYAML(t, wiringSpec)
 	for _, name := range []string{"axe_test.go", "e2e_test.go", "i18n_test.go", "i18n.go", "locales/README.md"} {
 		if fileContent(files, name) == "" {
@@ -28,12 +29,14 @@ func TestFileSetShipsTestsAndNoCatalog(t *testing.T) {
 // A screen with an auth form gets the owned auth_hooks.go seam its
 // authError call lives in.
 func TestAuthFormScreenGetsTheHooksSeam(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(fileContent(renderSpecYAML(t, wiringSpec), "auth_hooks.go"), "func authError(ctx context.Context) render.HTML") {
 		t.Error("auth_hooks.go is missing for an app with a login screen")
 	}
 }
 
 func TestPWAAppShipsItsIcons(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Pwa", Module: "example.com/pwa", StaticDir: "static", PWA: appspec.AppSpecPWA{Enabled: true}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}}}
 	icons := 0
@@ -49,6 +52,7 @@ func TestPWAAppShipsItsIcons(t *testing.T) {
 
 // PWA and public LLM markdown are independent host options.
 func TestPWADoesNotTurnOnLLMMD(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Pwa", Module: "example.com/pwa", StaticDir: "static", PWA: appspec.AppSpecPWA{Enabled: true}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}}}
 	if main := fileContent(mustRenderAppSpecFiles(t, bp), "main.go"); strings.Contains(main, "WithPublicLLMMD") {
@@ -57,6 +61,7 @@ func TestPWADoesNotTurnOnLLMMD(t *testing.T) {
 }
 
 func TestDerivedDescriptionPluralizes(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Shop"}, Entities: []framework.EntityDeclaration{{Name: "category"}, {Name: "day"}, {Name: "news"}}}
 	if got, want := AppSpecSiteDescription(bp), "Shop: manage categories, days, and news."; got != want {
 		t.Errorf("description = %q, want %q", got, want)
@@ -66,6 +71,7 @@ func TestDerivedDescriptionPluralizes(t *testing.T) {
 // The aggregated screens file carries no mount funcs, so it does not
 // import database/sql; the per-screen files, which do, import it.
 func TestAggregatedScreensImportNoSQL(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Agg", Module: "example.com/agg"},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}}}
 	if strings.Contains(RenderAppSpecScreens(bp), `"database/sql"`) {
@@ -78,6 +84,7 @@ func TestAggregatedScreensImportNoSQL(t *testing.T) {
 
 // The admin role defaults to admin, the role the seeded admin holds.
 func TestAdminRoleDefaultsToAdmin(t *testing.T) {
+	t.Parallel()
 	if main := fileContent(renderSpecYAML(t, wiringSpec), "main.go"); !strings.Contains(main, `AdminRole: "admin"`) {
 		t.Error("the admin battery's role is not admin by default")
 	}

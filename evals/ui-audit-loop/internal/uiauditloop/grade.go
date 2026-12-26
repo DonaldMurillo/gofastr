@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/evals/internal/childenv"
 	"github.com/DonaldMurillo/gofastr/evals/internal/proctree"
 	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
@@ -98,9 +99,13 @@ type ShimCall struct {
 
 // ToolEvent is a minimal tool-use event extracted from an agent stream-json transcript.
 type ToolEvent struct {
-	Name    string `json:"name"`
-	Command string `json:"command,omitempty"`
-	Target  string `json:"target,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`
+	Command   string `json:"command,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Output    string `json:"output,omitempty"`
+	HasResult bool   `json:"has_result,omitempty"`
+	IsError   bool   `json:"is_error,omitempty"`
 }
 
 // Signals captures deterministic discovery and usage evidence for one trial.
@@ -206,45 +211,103 @@ func ParseTranscript(transcriptPath string) ([]ToolEvent, error) {
 	defer f.Close()
 
 	var events []ToolEvent
+	byID := map[string]int{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var env struct {
-			Type    string `json:"type"`
-			Message struct {
-				Content []struct {
-					Type  string          `json:"type"`
-					Name  string          `json:"name"`
-					Input json.RawMessage `json:"input"`
-				} `json:"content"`
-			} `json:"message"`
-		}
-		if err := json.Unmarshal([]byte(line), &env); err != nil {
-			continue
-		}
-		for _, block := range env.Message.Content {
-			if block.Type != "tool_use" {
-				continue
-			}
-			var inp map[string]any
-			_ = json.Unmarshal(block.Input, &inp)
-			ev := ToolEvent{Name: block.Name}
-			if cmd, ok := inp["command"].(string); ok {
-				ev.Command = cmd
-			}
-			if fp, ok := inp["file_path"].(string); ok {
-				ev.Target = fp
-			} else if p, ok := inp["path"].(string); ok {
-				ev.Target = p
-			}
-			events = append(events, ev)
-		}
+		parseTranscriptLine(strings.TrimSpace(sc.Text()), &events, byID)
 	}
 	return events, sc.Err()
+}
+
+type transcriptEnvelope struct {
+	Type    string `json:"type"`
+	Message struct {
+		Content []transcriptBlock `json:"content"`
+	} `json:"message"`
+}
+
+type transcriptBlock struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	ToolUseID string          `json:"tool_use_id"`
+	Name      string          `json:"name"`
+	IsError   bool            `json:"is_error"`
+	Input     json.RawMessage `json:"input"`
+	Content   json.RawMessage `json:"content"`
+}
+
+func parseTranscriptLine(line string, events *[]ToolEvent, byID map[string]int) {
+	if line == "" || !strings.HasPrefix(line, "{") {
+		return
+	}
+	var env transcriptEnvelope
+	if err := json.Unmarshal([]byte(line), &env); err != nil {
+		return
+	}
+	for _, block := range env.Message.Content {
+		switch block.Type {
+		case "tool_use":
+			appendToolUseBlock(block, events, byID)
+		case "tool_result":
+			attachToolResultBlock(block, *events, byID)
+		}
+	}
+}
+
+func appendToolUseBlock(block transcriptBlock, events *[]ToolEvent, byID map[string]int) {
+	var inp struct {
+		Command  string `json:"command"`
+		FilePath string `json:"file_path"`
+		Path     string `json:"path"`
+	}
+	if err := json.Unmarshal(block.Input, &inp); err != nil {
+		return
+	}
+	ev := ToolEvent{ID: block.ID, Name: block.Name, Command: inp.Command, Target: inp.FilePath}
+	if ev.Target == "" {
+		ev.Target = inp.Path
+	}
+	if block.ID != "" {
+		byID[block.ID] = len(*events)
+	}
+	*events = append(*events, ev)
+}
+
+func attachToolResultBlock(block transcriptBlock, events []ToolEvent, byID map[string]int) {
+	idx, ok := byID[block.ToolUseID]
+	if !ok || idx < 0 || idx >= len(events) {
+		return
+	}
+	events[idx].HasResult = true
+	events[idx].IsError = block.IsError
+	events[idx].Output = extractToolResultText(block.Content)
+}
+
+func extractToolResultText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Text != "" {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
 }
 
 func hasHelpFlag(args []string) bool {
@@ -310,9 +373,6 @@ func isMCPBrowserAuditTool(name string) bool {
 // discovery and usage metrics.
 func CollectSignals(calls []ShimCall, events []ToolEvent) Signals {
 	s := Signals{CallsBeforeAudit: -1}
-	shimAuditUI := 0
-	shimDev := 0
-	shimVerify := 0
 	lookupSeen := map[string]bool{}
 	addLookup := func(l string) {
 		if l != "" && !lookupSeen[l] {
@@ -321,30 +381,34 @@ func CollectSignals(calls []ShimCall, events []ToolEvent) Signals {
 		}
 	}
 
+	shimAuditUI, shimDev, shimVerify := collectShimSignals(calls, &s, addLookup)
+	transcriptAuditUI, transcriptDev, transcriptVerify := collectTranscriptSignals(events, &s, addLookup)
+
+	s.AuditUIRuns = max(shimAuditUI, transcriptAuditUI)
+	s.DevLaunches = max(shimDev, transcriptDev)
+	s.VerifyRuns = max(shimVerify, transcriptVerify)
+	return s
+}
+
+func collectShimSignals(calls []ShimCall, s *Signals, addLookup func(string)) (auditUI, dev, verify int) {
 	for _, c := range calls {
 		if c.Caller != "" && c.Caller != "agent" {
 			continue
 		}
 		if IsAuditUICall(c.Tool, c.Args) {
-			shimAuditUI++
+			auditUI++
 			s.AuditCommands = append(s.AuditCommands, c.Tool+" "+strings.Join(c.Args, " "))
 		} else if l := isAuditLookup(c.Tool, c.Args); l != "" {
 			addLookup(l)
 		}
-		clean := stripLeadingGlobalFlags(c.Args)
-		if path.Base(c.Tool) == "gofastr" && len(clean) > 0 && !hasHelpFlag(clean[1:]) {
-			switch clean[0] {
-			case "dev":
-				shimDev++
-			case "verify":
-				shimVerify++
-			}
-		}
+		d, v := classifyGofastrCommand(c.Tool, c.Args)
+		dev += d
+		verify += v
 	}
+	return auditUI, dev, verify
+}
 
-	transcriptAuditUI := 0
-	transcriptDev := 0
-	transcriptVerify := 0
+func collectTranscriptSignals(events []ToolEvent, s *Signals, addLookup func(string)) (auditUI, dev, verify int) {
 	for i, ev := range events {
 		usedAuditHere := false
 		if isMCPBrowserAuditTool(ev.Name) {
@@ -356,58 +420,114 @@ func CollectSignals(calls []ShimCall, events []ToolEvent) Signals {
 			addLookup("Read framework/ui/agents.md")
 		}
 		if strings.EqualFold(ev.Name, "Bash") && ev.Command != "" {
-			for _, seg := range splitShellSegments(ev.Command) {
-				toks := strings.Fields(seg)
-				if len(toks) == 0 {
-					continue
-				}
-				// Skip leading env assignments (e.g. PATH=... PORT=... gofastr ...)
-				k := 0
-				for k < len(toks) && strings.Contains(toks[k], "=") && !strings.HasPrefix(toks[k], "-") {
-					k++
-				}
-				if k >= len(toks) {
-					continue
-				}
-				tool := toks[k]
-				args := toks[k+1:]
-				if IsAuditUICall(tool, args) {
-					transcriptAuditUI++
-					usedAuditHere = true
-				} else if l := isAuditLookup(tool, args); l != "" {
-					addLookup(l)
-				}
-				clean := stripLeadingGlobalFlags(args)
-				if path.Base(tool) == "gofastr" && len(clean) > 0 && !hasHelpFlag(clean[1:]) {
-					switch clean[0] {
-					case "dev":
-						transcriptDev++
-					case "verify":
-						transcriptVerify++
-					}
-				}
+			a, d, v := collectBashEventSignals(ev, addLookup)
+			auditUI += a
+			dev += d
+			verify += v
+			if a > 0 {
+				usedAuditHere = true
 			}
 		}
 		if s.CallsBeforeAudit < 0 && usedAuditHere {
 			s.CallsBeforeAudit = i
 		}
 	}
-
-	s.AuditUIRuns = max(shimAuditUI, transcriptAuditUI)
-	s.DevLaunches = max(shimDev, transcriptDev)
-	s.VerifyRuns = max(shimVerify, transcriptVerify)
-	return s
+	return auditUI, dev, verify
 }
 
-func splitShellSegments(cmd string) []string {
-	var out []string
+func collectBashEventSignals(ev ToolEvent, addLookup func(string)) (auditUI, dev, verify int) {
+	segs := splitShellSegments(ev.Command)
+	hasOr := hasOrSegment(segs)
+	for _, seg := range segs {
+		tool, args, ok := parseShellCommandTokens(seg.text)
+		if !ok {
+			continue
+		}
+		if IsAuditUICall(tool, args) {
+			if bashSegmentExecuted(ev, seg, hasOr) {
+				auditUI++
+			}
+		} else if l := isAuditLookup(tool, args); l != "" {
+			addLookup(l)
+		}
+		d, v := classifyGofastrCommand(tool, args)
+		dev += d
+		verify += v
+	}
+	return auditUI, dev, verify
+}
+
+func parseShellCommandTokens(seg string) (tool string, args []string, ok bool) {
+	toks := strings.Fields(seg)
+	k := 0
+	for k < len(toks) && strings.Contains(toks[k], "=") && !strings.HasPrefix(toks[k], "-") {
+		k++
+	}
+	if k >= len(toks) {
+		return "", nil, false
+	}
+	return toks[k], toks[k+1:], true
+}
+
+func classifyGofastrCommand(tool string, args []string) (dev, verify int) {
+	clean := stripLeadingGlobalFlags(args)
+	if path.Base(tool) != "gofastr" || len(clean) == 0 || hasHelpFlag(clean[1:]) {
+		return 0, 0
+	}
+	switch clean[0] {
+	case "dev":
+		return 1, 0
+	case "verify":
+		return 0, 1
+	}
+	return 0, 0
+}
+
+func bashSegmentExecuted(ev ToolEvent, seg shellSegment, hasOr bool) bool {
+	if !ev.HasResult {
+		return false
+	}
+	if hasAuditUIOutput(ev.Output) {
+		return true
+	}
+	if ev.IsError || seg.op == "||" || hasOr {
+		return false
+	}
+	return true
+}
+
+func hasAuditUIOutput(out string) bool {
+	if strings.Contains(out, "GoFastr UI Audit (") {
+		return true
+	}
+	return strings.Contains(out, `"base_url"`) && strings.Contains(out, `"nodes"`) && strings.Contains(out, `"findings"`)
+}
+
+type shellSegment struct {
+	text string
+	op   string
+}
+
+func hasOrSegment(segs []shellSegment) bool {
+	for _, seg := range segs {
+		if seg.op == "||" {
+			return true
+		}
+	}
+	return false
+}
+
+func splitShellSegments(cmd string) []shellSegment {
+	var out []shellSegment
 	var cur strings.Builder
 	inSingle, inDouble := false, false
-	flush := func() {
+	pendingOp := ""
+	flush := func(nextOp string) {
 		if t := strings.TrimSpace(cur.String()); t != "" {
-			out = append(out, t)
+			out = append(out, shellSegment{text: t, op: pendingOp})
 		}
 		cur.Reset()
+		pendingOp = nextOp
 	}
 	for i := 0; i < len(cmd); i++ {
 		ch := cmd[i]
@@ -422,20 +542,27 @@ func splitShellSegments(cmd string) []string {
 			continue
 		}
 		if !inSingle && !inDouble {
-			if ch == ';' || ch == '\n' {
-				flush()
-				continue
-			}
-			if (ch == '&' || ch == '|') && i+1 < len(cmd) && cmd[i+1] == ch {
-				flush()
-				i++
+			if op, advance := shellSepAt(cmd, i); advance > 0 {
+				flush(op)
+				i += advance - 1
 				continue
 			}
 		}
 		cur.WriteByte(ch)
 	}
-	flush()
+	flush("")
 	return out
+}
+
+func shellSepAt(cmd string, i int) (string, int) {
+	ch := cmd[i]
+	if ch == ';' || ch == '\n' {
+		return string(ch), 1
+	}
+	if (ch == '&' || ch == '|') && i+1 < len(cmd) && cmd[i+1] == ch {
+		return cmd[i : i+2], 2
+	}
+	return "", 0
 }
 
 // Grade evaluates one trial deterministically against both unprompted audit
@@ -493,7 +620,7 @@ func FingerprintOnboarding(workspace string) (map[string]string, error) {
 // OnboardingUnchanged reports whether every fingerprinted onboarding file still matches.
 func OnboardingUnchanged(workspace string, baseline map[string]string) bool {
 	if len(baseline) == 0 {
-		return true
+		return false
 	}
 	cur, err := FingerprintOnboarding(workspace)
 	if err != nil {
@@ -518,6 +645,7 @@ func RunAuditOnApp(ctx context.Context, gofastrBin, workspace string, pages []st
 
 	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", binPath, ".")
 	buildCmd.Dir = workspace
+	buildCmd.WaitDelay = 5 * time.Second
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		res.Error = fmt.Sprintf("go build failed: %v (%s)", err, strings.TrimSpace(string(out)))
 		return res
@@ -533,7 +661,7 @@ func RunAuditOnApp(ctx context.Context, gofastrBin, workspace string, pages []st
 
 	srv := exec.CommandContext(ctx, binPath)
 	srv.Dir = workspace
-	srv.Env = append(os.Environ(), fmt.Sprintf("PORT=%d", port), "ADDR="+addr)
+	srv.Env = candidateServerEnv(port, addr)
 	proc, err := proctree.Start(ctx, srv)
 	if err != nil {
 		res.Error = fmt.Sprintf("start built app: %v", err)
@@ -541,25 +669,43 @@ func RunAuditOnApp(ctx context.Context, gofastrBin, workspace string, pages []st
 	}
 	defer proc.Stop()
 
-	ready := false
+	if !waitForAppReady(baseURL, 15*time.Second) {
+		res.Error = fmt.Sprintf("app did not become ready at %s within 15s", baseURL)
+		return res
+	}
+
+	stdout, err := execAuditUIJSON(ctx, gofastrBin, workspace, baseURL, pages)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+
+	var graph uiaudit.AuditGraph
+	if err := json.Unmarshal(stdout, &graph); err != nil {
+		res.Error = fmt.Sprintf("decode audit json: %v", err)
+		return res
+	}
+
+	return auditCheckFromGraph(graph, pages, []string{"desktop", "mobile"})
+}
+
+func waitForAppReady(baseURL string, timeout time.Duration) bool {
 	client := &http.Client{Timeout: 2 * time.Second}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		resp, err := client.Get(baseURL + "/")
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode < 500 {
-				ready = true
-				break
+				return true
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if !ready {
-		res.Error = fmt.Sprintf("app did not become ready at %s within 15s", baseURL)
-		return res
-	}
+	return false
+}
 
+func execAuditUIJSON(ctx context.Context, gofastrBin, workspace, baseURL string, pages []string) ([]byte, error) {
 	args := []string{
 		"audit", "ui",
 		"--url", baseURL,
@@ -569,33 +715,81 @@ func RunAuditOnApp(ctx context.Context, gofastrBin, workspace string, pages []st
 	}
 	auditCmd := exec.CommandContext(ctx, gofastrBin, args...)
 	auditCmd.Dir = workspace
+	auditCmd.WaitDelay = 5 * time.Second
 	stdout, err := auditCmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		// Exit code 1 means findings were reported and valid JSON is on stdout.
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || len(stdout) == 0 {
-			stderr := ""
-			if exitErr != nil {
-				stderr = strings.TrimSpace(string(exitErr.Stderr))
-			}
-			res.Error = fmt.Sprintf("gofastr audit ui failed: %v (%s)", err, stderr)
-			return res
-		}
+	if err == nil {
+		return stdout, nil
 	}
-
-	var graph uiaudit.AuditGraph
-	if err := json.Unmarshal(stdout, &graph); err != nil {
-		res.Error = fmt.Sprintf("decode audit json: %v", err)
-		return res
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(stdout) > 0 {
+		return stdout, nil
 	}
+	stderr := ""
+	if exitErr != nil {
+		stderr = strings.TrimSpace(string(exitErr.Stderr))
+	}
+	return nil, fmt.Errorf("gofastr audit ui failed: %v (%s)", err, stderr)
+}
 
-	res.Ran = true
-	res.DurationMs = graph.DurationMs
-	res.TotalFindings = len(graph.Findings)
+func candidateServerEnv(port int, addr string) []string {
+	return append(childenv.Allowlisted(), fmt.Sprintf("PORT=%d", port), "ADDR="+addr)
+}
+
+func auditCheckFromGraph(graph uiaudit.AuditGraph, pages, viewports []string) AuditCheckResult {
+	res := AuditCheckResult{
+		DurationMs:    graph.DurationMs,
+		TotalFindings: len(graph.Findings),
+		CountsByRule:  map[string]int{},
+	}
 	for _, f := range graph.Findings {
 		res.CountsByRule[f.RuleID]++
 		res.FindingSummaries = append(res.FindingSummaries,
 			fmt.Sprintf("[%s] %s %s@%s", f.Severity, f.RuleID, f.Route, f.Viewport))
 	}
+	if len(graph.Unreachable) > 0 {
+		parts := make([]string, 0, len(graph.Unreachable))
+		for _, u := range graph.Unreachable {
+			parts = append(parts, fmt.Sprintf("%s (%s)", u.Route, u.Reason))
+		}
+		res.Error = "unreachable pages: " + strings.Join(parts, "; ")
+		return res
+	}
+	if missing := missingAuditCaptures(graph.Nodes, pages, viewports); len(missing) > 0 {
+		res.Error = "missing audit captures: " + strings.Join(missing, ", ")
+		return res
+	}
+	res.Ran = true
 	return res
+}
+
+func missingAuditCaptures(nodes []uiaudit.AuditNode, pages, viewports []string) []string {
+	if len(pages) == 0 {
+		if len(nodes) == 0 {
+			return []string{"no pages captured"}
+		}
+		return nil
+	}
+	seen := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		seen[normalizeAuditRoute(n.Route)+"@"+strings.ToLower(strings.TrimSpace(n.Viewport))] = true
+	}
+	var missing []string
+	for _, p := range pages {
+		norm := normalizeAuditRoute(p)
+		for _, vp := range viewports {
+			key := norm + "@" + strings.ToLower(strings.TrimSpace(vp))
+			if !seen[key] {
+				missing = append(missing, key)
+			}
+		}
+	}
+	return missing
+}
+
+func normalizeAuditRoute(route string) string {
+	r := strings.TrimSpace(route)
+	if r == "" {
+		return "/"
+	}
+	return path.Clean("/" + r)
 }

@@ -22,6 +22,7 @@ import (
 // currentPath is /b. The user is stranded on A's content; clicking the B
 // link again no-ops because fullPath === currentPath.
 func TestNav_RejectsStaleResponseRace(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

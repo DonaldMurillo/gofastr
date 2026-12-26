@@ -306,11 +306,12 @@ func (b *devBridge) browserTasteProfile(_ context.Context, params map[string]any
 	if err := devstate.Arg(params, "profile", &spec); err != nil {
 		return nil, err
 	}
-	rs, _, err := uiaudit.LoadRuleSetFromProject(b.dir)
+	root := b.projectRoot()
+	rs, _, err := uiaudit.LoadRuleSetFromProject(root)
 	if err != nil {
 		return nil, err
 	}
-	profile, source, err := uiaudit.ResolveTasteProfile(spec, b.dir, rs)
+	profile, source, err := uiaudit.ResolveTasteProfile(spec, root, rs)
 	if err != nil {
 		return nil, err
 	}
@@ -350,14 +351,15 @@ func (b *devBridge) browserAuditUI(ctx context.Context, params map[string]any) (
 	if mp := auditgguf.ResolveModelPath("auto"); mp != "" {
 		localNeural = auditgguf.NewLazyAuditor(mp)
 	}
-	ruleSet, _, err := uiaudit.LoadRuleSetFromProject(b.dir)
+	root := b.projectRoot()
+	ruleSet, _, err := uiaudit.LoadRuleSetFromProject(root)
 	if err != nil {
 		return nil, err
 	}
 	graph, err := uiaudit.Run(ctx, uiaudit.RunConfig{
 		Introspection: uiaudit.IntrospectionOptions{
 			BaseURL:    devstate.URL(s.Addr),
-			ProjectDir: b.dir,
+			ProjectDir: root,
 			MCPKey:     devstate.Proof(b.dir, s.AppPID),
 			AsUser:     as,
 			Pages:      pages,

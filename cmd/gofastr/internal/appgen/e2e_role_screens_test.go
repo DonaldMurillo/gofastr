@@ -11,6 +11,7 @@ import (
 // another role answers it 403, so the generated e2e must expect 403 there
 // instead of failing a correct app; screens it can open still expect 200.
 func TestE2EExpects403ForRoleAdminLacks(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("")
 	bp.Screens = append(bp.Screens,
 		appspec.AppSpecScreen{Name: "editor", Route: "/editor", Layout: "app", Access: appspec.AppSpecAccess{Auth: true, Role: "editor"}, Body: []appspec.AppSpecBlock{{Kind: "text", Text: "ed"}}},

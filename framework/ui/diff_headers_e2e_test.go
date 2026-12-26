@@ -9,6 +9,7 @@ import (
 )
 
 func TestDiffHeadersStayOutsideHunks(t *testing.T) {
+	t.Parallel()
 	patch := "--- a/first.sql\n+++ b/first.sql\n@@ -1,2 +1,2 @@\n--- SQL comment\n---- separator\n+++ increment\n++++ expression\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n--- another removal\n+++ another addition"
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		t.Run(string(mode), func(t *testing.T) {

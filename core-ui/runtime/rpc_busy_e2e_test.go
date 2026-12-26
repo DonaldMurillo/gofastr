@@ -52,6 +52,7 @@ func busyRig(t *testing.T, page string) (*httptest.Server, *atomic.Int32, chan s
 // sends one request per settled dispatch: a second click while the first
 // is in flight is dropped, on the cold-module path and the warm one.
 func TestBusyRPCTriggerSendsOnce(t *testing.T) {
+	t.Parallel()
 	srv, hits, hold := busyRig(t, `<span id="go" data-cui-rpc="/rpc">Go</span>`)
 	ctx := chromedptest.Context(t)
 
@@ -82,6 +83,7 @@ func TestBusyRPCTriggerSendsOnce(t *testing.T) {
 // A control carries a value, so a second change while the first is in
 // flight still goes out: the server must see the newest state.
 func TestControlRPCSendsEveryChange(t *testing.T) {
+	t.Parallel()
 	srv, hits, _ := busyRig(t, `<input type="checkbox" id="go" name="on" data-cui-rpc="/rpc">`)
 	ctx := chromedptest.Context(t)
 	if err := chromedp.Do(ctx,
@@ -102,6 +104,7 @@ func TestControlRPCSendsEveryChange(t *testing.T) {
 // first answers, the next submit goes out. A PATCH form keeps the
 // newest-value rule: every submit reaches the server.
 func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
+	t.Parallel()
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		method string

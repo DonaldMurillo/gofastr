@@ -7,11 +7,16 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
@@ -95,31 +100,139 @@ func axeScanOptsFor(path string) []axetest.ScanOption {
 // axe can't measure (focus traps move the active element). Empty by default.
 var axePageAllowlist = map[string]string{}
 
-// runAxeIn opens a FRESH tab (so the previous page's SSE socket is torn
-// down), emulates the viewport when one is given (0×0 keeps the shared
-// browser's 1280×800 desktop window), loads the page ONCE, waits for it to
-// settle, then scans it under every axetest.Schemes entry by flipping the
-// scheme in place (axetest.ScanSchemes). The freeze/force + scan details
-// live in framework/testkit/axetest; this wrapper owns only the per-page
-// navigation + error tagging the gate's failure output depends on.
-func runAxeIn(t *testing.T, browser context.Context, base, path, viewport string, w, h int64) []axetest.Violation {
+const defaultMaxAxeWorkers = 4
+
+var (
+	axePageTimeout    = 30 * time.Second
+	axeCleanupTimeout = 10 * time.Second
+)
+
+// parseAxeWorkers accepts "" (default min(4, max(1, procs))) or a positive
+// integer. Any other value is an error so a mistyped CI env fails loudly.
+func parseAxeWorkers(v string, procs int) (int, error) {
+	if v == "" {
+		if procs < 1 {
+			return 1, nil
+		}
+		if procs > defaultMaxAxeWorkers {
+			return defaultMaxAxeWorkers, nil
+		}
+		return procs, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("want positive integer, got %q", v)
+	}
+	return n, nil
+}
+
+func axeWorkers(t *testing.T) int {
 	t.Helper()
-	ctx, cancel := axetest.NewTab(t, browser)
-	defer cancel()
-	var actions []chromedp.Action[chromedp.Void]
-	if w > 0 {
-		actions = append(actions, chromedp.EmulateViewport(w, h))
-	}
-	actions = append(actions, chromedp.Navigate(base+path), axetest.WaitReady())
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Errorf("axe setup on %s (%s): %v", path, viewport, err)
-		return nil
-	}
-	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(path), axeScanOptsFor(path)...)
+	n, err := parseAxeWorkers(os.Getenv("GOFASTR_AXE_WORKERS"), runtime.GOMAXPROCS(0))
 	if err != nil {
-		t.Errorf("axe on %s (%s): %v", path, viewport, err)
+		t.Fatalf("GOFASTR_AXE_WORKERS: %v", err)
 	}
-	return vs
+	return n
+}
+
+// scanAxeItems audits selected pages across workers concurrent workers sharing
+// one headless Chrome. Each worker owns an isolated BrowserContext so dark/light
+// localStorage updates in colorscheme.js never cross-talk across tabs, and opens
+// a fresh window per page so SSE sockets tear down cleanly.
+func scanAxeItems(t *testing.T, browser context.Context, base string, selected []pageResult, workers int) []pageResult {
+	t.Helper()
+	if workers > len(selected) {
+		workers = len(selected)
+	}
+	results := make([]pageResult, len(selected))
+	jobs := make(chan int, len(selected))
+	for i := range selected {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runAxeWorker(t, browser, base, selected, jobs, results)
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func runAxeWorker(t *testing.T, browser context.Context, base string, selected []pageResult, jobs <-chan int, results []pageResult) {
+	session := chromedp.FromContext(browser).Browser
+	bcCtx, bcCancel := context.WithTimeout(browser, axePageTimeout)
+	bc, err := cdp.Call(bcCtx, session, target.CreateBrowserContext, target.CreateBrowserContextParams{})
+	bcCancel()
+	if err != nil {
+		t.Errorf("axe worker: create browser context: %v", err)
+		return
+	}
+	defer func() {
+		disposeCtx, disposeCancel := context.WithTimeout(browser, axeCleanupTimeout)
+		defer disposeCancel()
+		_, _ = cdp.Call(disposeCtx, session, target.DisposeBrowserContext, target.DisposeBrowserContextParams{
+			BrowserContextID: bc.BrowserContextID,
+		})
+	}()
+	for idx := range jobs {
+		it := selected[idx]
+		vs, err := scanAxeItemInContext(browser, session, bc.BrowserContextID, base, it)
+		if err != nil {
+			it.err = err.Error()
+		}
+		it.violations = vs
+		results[idx] = it
+	}
+}
+
+func scanAxeItemInContext(browser context.Context, session *chromedp.Browser, bcID cdp.BrowserContextID, base string, it pageResult) ([]axetest.Violation, error) {
+	w, h := int64(1280), int64(800)
+	if it.viewport != "desktop" {
+		w, h = 390, 844
+	}
+	deadline := time.Now().Add(axePageTimeout)
+	createCtx, createCancel := context.WithDeadline(browser, deadline)
+	created, err := cdp.Call(createCtx, session, target.CreateTarget, target.CreateTargetParams{
+		URL:              "about:blank",
+		BrowserContextID: bcID,
+		NewWindow:        new(true),
+		Focus:            new(false),
+		Width:            w,
+		Height:           h,
+	})
+	createCancel()
+	if err != nil {
+		return nil, fmt.Errorf("axe setup on %s (%s): create window: %w", it.path, it.viewport, err)
+	}
+	tabCtx, tabCancel := chromedp.NewContext(browser, chromedp.WithTargetID(created.TargetID))
+	chromedp.FromContext(tabCtx).BrowserContextID = bcID
+	ctx, cancel := context.WithDeadline(tabCtx, deadline)
+	defer func() {
+		cancel()
+		tabCancel()
+		if chromedp.FromContext(tabCtx).Target == nil {
+			closeCtx, closeCancel := context.WithTimeout(browser, axeCleanupTimeout)
+			defer closeCancel()
+			_, _ = cdp.Call(closeCtx, session, target.CloseTarget, target.CloseTargetParams{TargetID: created.TargetID})
+		}
+	}()
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(w, h),
+		chromedp.Navigate(base+it.path),
+		axetest.WaitReady(),
+	); err != nil {
+		return nil, fmt.Errorf("axe setup on %s (%s): %w", it.path, it.viewport, err)
+	}
+	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlistFor(it.path), axeScanOptsFor(it.path)...)
+	if err != nil {
+		return vs, fmt.Errorf("axe on %s (%s): %w", it.path, it.viewport, err)
+	}
+	return vs, nil
 }
 
 // axePages returns every /components/<slug> route (from the catalog) plus the
@@ -184,6 +297,7 @@ type pageResult struct {
 	path       string
 	viewport   string // "desktop" (1280) or "mobile" (390)
 	violations []axetest.Violation
+	err        string
 }
 
 // shardItems returns the items shard k of n scans: every index with
@@ -245,19 +359,30 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up failed: %v", err)
 	}
-	// The work list is built in full, in a deterministic order, before any
-	// page is scanned. GOFASTR_AXE_SHARD=k/n then keeps every n-th item from
-	// k on, so the gate can split across runners and the union of the
-	// shards is exactly the unsharded run. Interleaving (i mod n) rather than
-	// slicing keeps the heavy docs pages spread across shards.
+	items := axeWorkList(pages)
+	shard, shards := axeShard(t)
+	selected, err := shardItems(items, shard, shards)
+	if err != nil {
+		t.Fatalf("axe: %v", err)
+	}
+	workers := axeWorkers(t)
+	results := scanAxeItems(t, browser, base, selected, workers)
+	t.Logf("axe: shard %d/%d workers=%d scanned %d of %d items", shard, shards, workers, len(results), len(items))
+	reportAxeViolations(t, results)
+}
+
+// axeWorkList builds the full deterministic scan list before sharding: every
+// page at desktop (1280×800), plus the responsive mobile subset (390×844) most
+// likely to collapse tap targets below the 24px WCAG 2.2 target-size floor.
+// GOFASTR_AXE_SHARD=k/n then keeps every n-th item from k on, so the gate can
+// split across runners and the union of the shards is exactly the unsharded
+// run. Interleaving (i mod n) rather than slicing keeps the heavy docs pages
+// spread across shards.
+func axeWorkList(pages []string) []pageResult {
 	var items []pageResult
-	// Desktop pass: every page × both schemes at the browser's 1280×800 viewport.
 	for _, p := range pages {
 		items = append(items, pageResult{path: p, viewport: "desktop"})
 	}
-	// Mobile pass: curated subset × both schemes at 390×844. The full matrix
-	// would double the suite, so only the pages whose responsive layout is most
-	// likely to collapse tap targets below the 24px WCAG 2.2 target-size floor.
 	mobileSubset := []string{
 		"/", "/philosophy", "/get-started", "/components/", "/headless/",
 		"/headless/button", "/headless/table", "/components/datatable",
@@ -265,50 +390,45 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 		"/components/recordsummary", "/components/metricband",
 		"/components/toggleaction", "/components/pagination", "/examples/canvas", "/examples/workflow",
 	}
-	// The headless showcase joins the mobile pass from the same route
-	// table (both pages under every theme): it is exactly the family
-	// whose per-theme density options move tap targets.
 	for _, r := range landingRoutes {
 		mobileSubset = append(mobileSubset, landingRoutePath(r.Segment), dashboardRoutePath(r.Segment))
 	}
 	for _, p := range mobileSubset {
 		items = append(items, pageResult{path: p, viewport: "mobile"})
 	}
-	shard, shards := axeShard(t)
-	selected, err := shardItems(items, shard, shards)
-	if err != nil {
-		t.Fatalf("axe: %v", err)
-	}
-	var results []pageResult
-	for _, it := range selected {
-		if it.viewport == "desktop" {
-			it.violations = runAxeIn(t, browser, base, it.path, it.viewport, 0, 0)
-		} else {
-			it.violations = runAxeIn(t, browser, base, it.path, it.viewport, 390, 844)
-		}
-		results = append(results, it)
-	}
-	t.Logf("axe: shard %d/%d scanned %d of %d items", shard, shards, len(results), len(items))
+	return items
+}
+
+func reportAxeViolations(t *testing.T, results []pageResult) {
+	t.Helper()
 	any := false
 	for _, r := range results {
+		if r.err != "" {
+			t.Errorf("%s", r.err)
+		}
 		if len(r.violations) == 0 {
 			continue
 		}
 		any = true
 		t.Errorf("axe violations on %s [%s]:", r.path, r.viewport)
 		for _, v := range r.violations {
-			t.Errorf("  • [%s · %s · %s scheme] %s", v.ID, v.Impact, v.Scheme, v.Help)
-			for _, n := range v.Nodes {
-				snippet := n.HTML
-				if len(snippet) > 160 {
-					snippet = snippet[:160] + "…"
-				}
-				t.Errorf("    target=%v  html=%s", n.Target, snippet)
-			}
+			reportAxeViolation(t, v)
 		}
 	}
 	if any {
 		t.Errorf("\nfix the violations OR (if a genuine demo construct) add the rule id " +
 			"to axeRuleAllowlist with a justification in axe_test.go.")
+	}
+}
+
+func reportAxeViolation(t *testing.T, v axetest.Violation) {
+	t.Helper()
+	t.Errorf("  • [%s · %s · %s scheme] %s", v.ID, v.Impact, v.Scheme, v.Help)
+	for _, n := range v.Nodes {
+		snippet := n.HTML
+		if len(snippet) > 160 {
+			snippet = snippet[:160] + "…"
+		}
+		t.Errorf("    target=%v  html=%s", n.Target, snippet)
 	}
 }

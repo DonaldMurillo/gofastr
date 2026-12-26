@@ -21,6 +21,7 @@ import (
 // armed state — and the armed state must be hidden for "free", shown
 // for "pro".
 func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -74,6 +75,7 @@ func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) 
 // chosen image and renders it into the preview container, with the
 // filename as alt text — an attribute sink, never markup.
 func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

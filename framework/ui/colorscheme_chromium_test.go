@@ -19,6 +19,7 @@ import (
 // the dark background, its primary button the dark primary, and a light
 // card nested back inside it (or on a dark page) the light values.
 func TestColorSchemeSubtreeOverride(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser test disabled in short mode")
 	}

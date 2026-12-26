@@ -31,55 +31,14 @@ func TestNativeNotificationGraphical(t *testing.T) {
 	if os.Getenv("GOFASTR_LINUX_NATIVE") != "1" || os.Getenv("GOFASTR_LINUX_NOTIFICATIONS") != "1" {
 		t.Skip("set GOFASTR_LINUX_NATIVE=1 and GOFASTR_LINUX_NOTIFICATIONS=1 in an X11 graphical session")
 	}
-	for _, tool := range []string{"dunst", "dunstctl", "xdotool"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Fatal(err)
-		}
-	}
-	startNotificationTestBus(t)
 	root := t.TempDir()
-	config := filepath.Join(root, "dunstrc")
 	instance := "gofastr-notification-" + rand.Text()
-	if err := os.WriteFile(config, []byte("[global]\nclass = "+instance+"\n"+`font = Sans 14
-format = <b>%s</b>\n%b
-markup = full
-width = 420
-height = 160
-origin = top-right
-offset = 20x20
-padding = 16
-horizontal_padding = 16
-frame_width = 2
-frame_color = "#59b4ff"
-background = "#172236"
-foreground = "#ffffff"
-force_xwayland = true
-[urgency_normal]
-timeout = 0
-`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	log, err := os.CreateTemp(root, "dunst-*.log")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer log.Close()
-	command := exec.CommandContext(ctx, "dunst", "-config", config)
-	command.Stdout, command.Stderr = log, log
-	command.WaitDelay = time.Second
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = command.Process.Kill(); _ = command.Wait() }()
-	if err := waitNotificationCount(ctx, "0"); err != nil {
-		detail, _ := os.ReadFile(log.Name())
-		t.Fatalf("daemon startup: %v\n%s", err, detail)
-	}
+	startDunst(ctx, t, root, instance)
 	s := New().(*linuxShell)
 	result := make(chan error, 1)
-	err = runNotificationGTK(ctx, s, "GoFastr notification QA", func() {
+	err := runNotificationGTK(ctx, s, "GoFastr notification QA", func() {
 		go func() {
 			defer s.Quit()
 			result <- exerciseNotificationGraphical(ctx, s, root, instance)
@@ -97,6 +56,54 @@ timeout = 0
 		t.Fatal("graphical notification exercise did not finish", ctx.Err())
 	}
 	t.Log("dunst displayed and dismissed one native notification; inspect notification.png for rendered text/layout")
+}
+
+// startDunst runs a private notification service, on a private bus, until the test ends.
+func startDunst(ctx context.Context, t *testing.T, root, instance string) {
+	t.Helper()
+	for _, tool := range []string{"dunst", "dunstctl", "xdotool"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startNotificationTestBus(t)
+	config := filepath.Join(root, "dunstrc")
+	if err := os.WriteFile(config, []byte("[global]\nclass = "+instance+"\n"+`font = Sans 14
+format = <b>%s</b>\n%b
+markup = full
+width = 420
+height = 160
+origin = top-right
+offset = 20x20
+padding = 16
+horizontal_padding = 16
+frame_width = 2
+frame_color = "#59b4ff"
+background = "#172236"
+foreground = "#ffffff"
+force_xwayland = true
+mouse_left_click = do_action, close_current
+[urgency_normal]
+timeout = 0
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.CreateTemp(root, "dunst-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+	command := exec.CommandContext(ctx, "dunst", "-config", config)
+	command.Stdout, command.Stderr = log, log
+	command.WaitDelay = time.Second
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	if err := waitNotificationCount(ctx, "0"); err != nil {
+		detail, _ := os.ReadFile(log.Name())
+		t.Fatalf("daemon startup: %v\n%s", err, detail)
+	}
 }
 
 func notificationControl(ctx context.Context, args ...string) (string, error) {

@@ -20,6 +20,7 @@ import (
 // (hidden tab panels). The content is page content, which on real
 // screens includes user/record-derived fragments.
 func TestInlineJSONStashResistsScriptClose(t *testing.T) {
+	t.Parallel()
 	evil := `</script><script>alert(1)</script><!--<script>`
 
 	tabs := string(ui.Tabs(ui.TabsConfig{

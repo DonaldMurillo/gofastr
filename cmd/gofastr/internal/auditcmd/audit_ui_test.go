@@ -51,6 +51,10 @@ func TestRunAuditUIHelpAndValidationExits(t *testing.T) {
 	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"ui", "--url", "ftp://bad"}) }); code != 2 {
 		t.Fatalf("non-http audit ui --url exit = %d, want 2", code)
 	}
+	if code := clitest.CovT_capExit(t, func() { RunAudit([]string{"ui", "--url", "http://127.0.0.1:8080", "--as", "admin"}) }); code != 2 {
+		t.Fatalf("audit ui --as without --dir exit = %d, want 2", code)
+	}
+	t.Setenv("GOFASTR_AUDIT_VISION_HEAD", "")
 	if code := clitest.CovT_capExit(t, func() {
 		RunAudit([]string{"ui", "--url", "http://127.0.0.1:8080", "--vision-url", "http://127.0.0.1:9000/embed"})
 	}); code != 2 {

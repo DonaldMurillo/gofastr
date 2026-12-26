@@ -114,13 +114,8 @@ func loadRunAuditConfig(absRoot string, cfg RunConfig) (*CodeAuditConfig, error)
 func buildLaneOverrides(auditCfg *CodeAuditConfig, promote, demote []string) (map[string]bool, map[string]bool, error) {
 	promoted := map[string]bool{}
 	demoted := map[string]bool{}
-	if auditCfg != nil {
-		for _, id := range auditCfg.Promote {
-			promoted[id] = true
-		}
-		for _, id := range auditCfg.Demote {
-			demoted[id] = true
-		}
+	if err := applyConfigLaneOverrides(auditCfg, promoted, demoted); err != nil {
+		return nil, nil, err
 	}
 	if err := applyCLILaneOverrides("--promote", promote, promoted, demoted); err != nil {
 		return nil, nil, err
@@ -131,13 +126,38 @@ func buildLaneOverrides(auditCfg *CodeAuditConfig, promote, demote []string) (ma
 	return promoted, demoted, nil
 }
 
+func applyConfigLaneOverrides(auditCfg *CodeAuditConfig, promoted, demoted map[string]bool) error {
+	if auditCfg == nil {
+		return nil
+	}
+	for _, id := range auditCfg.Promote {
+		rule, ok := contracts.LookupRule(id)
+		if !ok {
+			return fmt.Errorf("code_audit.promote: unknown rule %q", id)
+		}
+		promoted[rule.ID] = true
+	}
+	for _, id := range auditCfg.Demote {
+		rule, ok := contracts.LookupRule(id)
+		if !ok {
+			return fmt.Errorf("code_audit.demote: unknown rule %q", id)
+		}
+		if promoted[rule.ID] {
+			return fmt.Errorf("code_audit: rule %q cannot appear in both promote and demote", rule.ID)
+		}
+		demoted[rule.ID] = true
+	}
+	return nil
+}
+
 func applyCLILaneOverrides(flag string, ids []string, target, opposite map[string]bool) error {
 	for _, id := range ids {
-		if _, ok := contracts.LookupRule(id); !ok {
+		rule, ok := contracts.LookupRule(id)
+		if !ok {
 			return fmt.Errorf("%s: unknown rule %q", flag, id)
 		}
-		target[id] = true
-		delete(opposite, id)
+		target[rule.ID] = true
+		delete(opposite, rule.ID)
 	}
 	return nil
 }
@@ -217,20 +237,22 @@ func applyCustomCodeConfig(pass *contracts.Pass, auditCfg *CodeAuditConfig, mask
 }
 
 func runS1AndEscalation(ctx context.Context, cfg RunConfig, pass *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool, graph *CodeGraph) {
-	settledByGGUF := false
+	var settledSlots map[string]bool
+	fullySettled := false
 	if cfg.NeuralAuditor != nil {
-		nFindings, nEsc, nTrace, ok := RunNeuralCodePass(ctx, cfg.NeuralAuditor, pass, mask, usage, alreadyFlagged)
+		nFindings, nEsc, settled, nTrace, allSettled := runNeuralCodePass(ctx, cfg.NeuralAuditor, pass, mask, usage, alreadyFlagged)
 		if nTrace.Stage != "" {
 			graph.Traces = append(graph.Traces, nTrace)
 		}
-		if ok {
+		if len(settled) > 0 {
 			graph.AuditFindings = append(graph.AuditFindings, nFindings...)
 			graph.Escalations = append(graph.Escalations, nEsc...)
-			settledByGGUF = true
+			settledSlots = settled
 		}
+		fullySettled = allSettled
 	}
-	if !settledByGGUF {
-		s1Findings, s1Esc, s1Traces := EvaluateCodeLocalS1(pass, mask, usage, alreadyFlagged)
+	if !fullySettled {
+		s1Findings, s1Esc, s1Traces := evaluateCodeLocalS1(pass, mask, usage, alreadyFlagged, settledSlots)
 		graph.AuditFindings = append(graph.AuditFindings, s1Findings...)
 		graph.Escalations = append(graph.Escalations, s1Esc...)
 		graph.Traces = append(graph.Traces, s1Traces...)
@@ -273,7 +295,7 @@ func evalProtectedRoutePrefixes(p *contracts.Pass, prefixes []string, mask *Code
 				SymbolSlot: mask.RouteToSlot[r.Method+" "+r.Pattern],
 				RecipeID:   "auth",
 				Summary:    fmt.Sprintf("%s %s matches protected_route_prefixes %q with no access guard", r.Method, r.Pattern, pref),
-				FixHint:    "Mount this route inside an access-guarded route group (routegroup.WithAccess / auth.RequireAuth).",
+				FixHint:    "Mount this route inside an access-guarded route group (routegroup.WithAccess(auth.RequireSession())).",
 				Stage:      StageCustomRule,
 				Confidence: 1.0,
 			})
@@ -331,8 +353,11 @@ func evalRequireTestsFor(p *contracts.Pass, prefixes []string) []CodeFinding {
 
 func matchRequiredTestPrefix(rel, dir string, prefixes []string) (string, bool) {
 	for _, pref := range prefixes {
-		normPref := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(pref)), "./")
-		if strings.HasPrefix(rel, normPref) || dir == strings.TrimSuffix(normPref, "/") {
+		base := strings.TrimSuffix(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(pref)), "./"), "/")
+		if base == "" {
+			continue
+		}
+		if rel == base || dir == base || strings.HasPrefix(rel, base+"/") {
 			return pref, true
 		}
 	}

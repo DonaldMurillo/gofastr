@@ -17,6 +17,7 @@ import (
 // cookie or none. (A Secure cookie is not a way in: Go's cookie jar
 // sends it to the loopback host the suite dials.)
 func TestGeneratedE2ERequiresASession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and runs a generated suite")
 	}

@@ -15,6 +15,7 @@ import (
 )
 
 func TestSidebarCountEndsTheRow(t *testing.T) {
+	t.Parallel()
 	out := string(component.RenderComponent(ui.Sidebar(ui.SidebarConfig{
 		Items: []ui.SidebarItem{{Label: "Invoices", Href: "/invoices", Count: render.Text("12")}},
 	})))
@@ -24,6 +25,7 @@ func TestSidebarCountEndsTheRow(t *testing.T) {
 }
 
 func TestSidebarRendersInlineAndHamburger(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Title: "App",
 		Items: []ui.SidebarItem{
@@ -49,6 +51,7 @@ func TestSidebarRendersInlineAndHamburger(t *testing.T) {
 }
 
 func TestSidebarNestedItemsUseDisclosure(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Items: []ui.SidebarItem{
 			{Label: "Settings", Children: []ui.SidebarItem{
@@ -72,6 +75,7 @@ func TestSidebarNestedItemsUseDisclosure(t *testing.T) {
 }
 
 func TestSidebarBodyExposesSharedContent(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{
 		NavLabel: "Workspace",
 		Items:    []ui.SidebarItem{{Label: "Home", Href: "/"}},
@@ -89,6 +93,7 @@ func TestSidebarBodyExposesSharedContent(t *testing.T) {
 }
 
 func TestSidebarSuppressDrawerTrigger(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Items:                 []ui.SidebarItem{{Label: "x", Href: "/"}},
 		SuppressDrawerTrigger: true,
@@ -100,6 +105,7 @@ func TestSidebarSuppressDrawerTrigger(t *testing.T) {
 }
 
 func TestSidebarCollapsibleEmitsPersistedToggleContract(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Variant:            ui.SidebarCollapsible,
 		DrawerName:         "workspace-nav",
@@ -130,6 +136,7 @@ func TestSidebarCollapsibleEmitsPersistedToggleContract(t *testing.T) {
 // fallback any more, so the markup is the only wording a client-side
 // toggle can re-say.)
 func TestSidebarCollapsibleAutoMatchesLegacyBytes(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant:    ui.SidebarCollapsible,
 		DrawerName: "workspace-nav",
@@ -165,6 +172,7 @@ func TestSidebarCollapsibleAutoMatchesLegacyBytes(t *testing.T) {
 }
 
 func TestSidebarServerCollapsedRendersRailState(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant:    ui.SidebarCollapsible,
 		DrawerName: "workspace-nav",
@@ -184,6 +192,7 @@ func TestSidebarServerCollapsedRendersRailState(t *testing.T) {
 }
 
 func TestSidebarServerExpandedRendersColumnState(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant:    ui.SidebarCollapsible,
 		DrawerName: "workspace-nav",
@@ -202,6 +211,7 @@ func TestSidebarServerExpandedRendersColumnState(t *testing.T) {
 }
 
 func TestSidebarCollapseLabelsConfigurableBothStates(t *testing.T) {
+	t.Parallel()
 	base := ui.SidebarConfig{
 		Variant:       ui.SidebarCollapsible,
 		DrawerName:    "workspace-nav",
@@ -259,6 +269,7 @@ func TestSidebarCollapseLabelsUseI18n(t *testing.T) {
 }
 
 func TestSidebarGroupButtonDialectContract(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		DrawerName:  "workspace-nav",
 		GroupMarkup: ui.SidebarGroupButton,
@@ -292,6 +303,7 @@ func TestSidebarGroupButtonDialectContract(t *testing.T) {
 }
 
 func TestSidebarGroupDefaultDialectUnchanged(t *testing.T) {
+	t.Parallel()
 	// Zero value GroupMarkup keeps the <details> dialect; no button
 	// markers, no generated ids.
 	out := string(ui.Sidebar(ui.SidebarConfig{
@@ -309,6 +321,7 @@ func TestSidebarGroupDefaultDialectUnchanged(t *testing.T) {
 }
 
 func TestSidebarGroupButtonDialectIdsDisambiguated(t *testing.T) {
+	t.Parallel()
 	// The inline sidebar and the drawer body render the same groups on
 	// one page; their aria-controls targets must not collide.
 	cfg := ui.SidebarConfig{
@@ -327,6 +340,7 @@ func TestSidebarGroupButtonDialectIdsDisambiguated(t *testing.T) {
 }
 
 func TestSidebarAutoHideVariantClassHook(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant: ui.SidebarAutoHide,
 		Items:   []ui.SidebarItem{{Label: "Dashboard", Href: "/"}},
@@ -340,6 +354,7 @@ func TestSidebarAutoHideVariantClassHook(t *testing.T) {
 }
 
 func TestSidebarBadCollapseAndGroupMarkupPanic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		msg  string
@@ -376,6 +391,7 @@ func TestSidebarBadCollapseAndGroupMarkupPanic(t *testing.T) {
 }
 
 func TestSidebarOffCanvasEmitsDrawerOnlyVariant(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Variant:    ui.SidebarOffCanvas,
 		DrawerName: "workspace-nav",
@@ -397,6 +413,7 @@ func TestSidebarOffCanvasEmitsDrawerOnlyVariant(t *testing.T) {
 }
 
 func TestSidebarExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, variant := range map[string]ui.SidebarVariant{
 		"persistent":  ui.SidebarPersistent,
@@ -416,6 +433,7 @@ func TestSidebarExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSidebarExtraAttrsDataCollapsedDropped(t *testing.T) {
+	t.Parallel()
 	// The component owns data-collapsed in server-owned mode; a caller
 	// copy via ExtraAttrs would render the attribute twice (invalid
 	// HTML, and browsers keep the first value, so the copy is inert).
@@ -436,6 +454,7 @@ func TestSidebarExtraAttrsDataCollapsedDropped(t *testing.T) {
 // inside it) without a nested data-hui-sidebar root, and the full
 // Sidebar shell must still own exactly one.
 func TestSidebarBodySingleScopedRoot(t *testing.T) {
+	t.Parallel()
 	out := string(ui.SidebarBody(ui.SidebarConfig{
 		NavLabel: "Dashboard",
 		Footer:   render.HTML(`<a href="/x">x</a>`),
@@ -458,6 +477,7 @@ func TestSidebarBodySingleScopedRoot(t *testing.T) {
 }
 
 func TestSidebarShellStillSingleRoot(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "Home", Href: "/"}}})
 	out := string(component.RenderComponent(c))
 	if got := strings.Count(out, `data-hui-sidebar=""`); got != 1 {
@@ -469,6 +489,7 @@ func TestSidebarShellStillSingleRoot(t *testing.T) {
 }
 
 func TestSidebarGroupOpenByDefault(t *testing.T) {
+	t.Parallel()
 	out := string(ui.SidebarBody(ui.SidebarConfig{
 		GroupMarkup: ui.SidebarGroupButton,
 		Items: []ui.SidebarItem{
@@ -490,6 +511,7 @@ func TestSidebarGroupOpenByDefault(t *testing.T) {
 // host can put a section switcher above the nav tree without forking
 // the drawer mount (#405). An empty field emits no wrapper.
 func TestSidebarPrependSitsBetweenTitleAndNav(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{
 		Title:   "Docs",
 		Prepend: app.NewStaticComponent(render.HTML(`<select id="section"><option>Guides</option></select>`)),
@@ -519,6 +541,7 @@ func TestSidebarPrependSitsBetweenTitleAndNav(t *testing.T) {
 // src/activelink.js re-derive the highlight. Without it the exact-href
 // sweep clears the item the moment the URL grows a deeper segment.
 func TestSidebarEmitsMatchPrefixForActiveLink(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		NavLabel: "Primary",
 		Items: []ui.SidebarItem{
@@ -542,6 +565,7 @@ func TestSidebarEmitsMatchPrefixForActiveLink(t *testing.T) {
 // same part class plus the variant class the >= md hiding keys on,
 // same data-cui-open widget contract, same accessible name.
 func TestSidebarDrawerTriggerMatchesShellTrigger(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "Home", Href: "/"}}}
 	trigger := string(ui.SidebarDrawerTrigger(cfg))
 	for _, want := range []string{
@@ -569,6 +593,7 @@ func TestSidebarDrawerTriggerMatchesShellTrigger(t *testing.T) {
 }
 
 func TestSidebarResolvesCurrentPathFromContext(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithRequestPath(context.Background(), "/settings/security")
 	out := string(component.RenderComponentCtx(ctx, ui.Sidebar(ui.SidebarConfig{
 		Items: []ui.SidebarItem{

@@ -12,6 +12,7 @@ import (
 )
 
 func TestComboboxIMEKeepsSurfaces(t *testing.T) {
+	t.Parallel()
 	for _, surface := range []string{"disclosure", "drawer"} {
 		for _, composition := range []string{`isComposing: true`, `isComposing: false, keyCode: 229`} {
 			for _, expanded := range []bool{true, false} {

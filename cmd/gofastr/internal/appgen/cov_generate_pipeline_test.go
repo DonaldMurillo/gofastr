@@ -98,6 +98,7 @@ func TestGenerateFromAppSpecBadOutputDirJSON(t *testing.T) {
 }
 
 func TestFileSetFromGeneratedFiles(t *testing.T) {
+	t.Parallel()
 	fs, err := FileSetFromGeneratedFiles([]GeneratedFile{{Name: "a.go", Content: "package a\n"}, {Name: ".env", Content: "K=v\n", Mode: 0o600}}, "owner")
 	if err != nil {
 		t.Fatalf("fileSet err=%v", err)
@@ -120,6 +121,7 @@ func TestFileSetFromGeneratedFiles(t *testing.T) {
 // .go output is gofmt'd so the emitted package is clean and stable across
 // regenerations; non-Go files pass through untouched.
 func TestFileSetFromGeneratedFilesFormatsGo(t *testing.T) {
+	t.Parallel()
 	fs, err := FileSetFromGeneratedFiles([]GeneratedFile{
 		{Name: "messy.go", Content: "package a\nfunc  F( ){\nreturn\n}\n"},
 		{Name: "data.json", Content: "{ \"x\":1 }"},
@@ -145,6 +147,7 @@ func TestFileSetFromGeneratedFilesFormatsGo(t *testing.T) {
 }
 
 func TestRenderGeneratedProjectEndpointsRejected(t *testing.T) {
+	t.Parallel()
 	// Endpoints require Go handlers; codegen must refuse them.
 	decls := []framework.EntityDeclaration{{
 		Name:      "users",

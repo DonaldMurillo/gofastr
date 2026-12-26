@@ -11,7 +11,15 @@ import (
 	"sync"
 )
 
-const defaultMaxSeqLen = 1024
+const (
+	defaultMaxSeqLen = 1024
+
+	StopReasonEOS    = "stop"
+	StopReasonLength = "length"
+)
+
+// ErrIncompleteGeneration is returned when generation hits a token or sequence limit without an end token.
+var ErrIncompleteGeneration = errors.New("gguf: generation stopped before end token")
 
 // ModelConfig captures Llama-family transformer hyperparameters loaded from GGUF metadata.
 type ModelConfig struct {
@@ -367,14 +375,25 @@ func loadQ8Matrix(f *GGUFFile, name string, wantRows, wantCols int) (q8Matrix, e
 
 // WarmPrefix caches KV states for a constant prompt prefix to skip re-prefilling.
 func (m *Model) WarmPrefix(prefixText string) {
+	_ = m.WarmPrefixContext(context.Background(), prefixText)
+}
+
+// WarmPrefixContext caches KV states for a constant prompt prefix, honoring ctx cancellation.
+func (m *Model) WarmPrefixContext(ctx context.Context, prefixText string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	toks := m.Tokenizer.Encode(prefixText)
 	if len(toks) == 0 || len(toks) >= m.Config.MaxSeqLen-16 {
-		return
+		return nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	for pos, tokID := range toks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		m.forward(tokID, pos, false)
 	}
 	kvDim := m.Config.KVDim
@@ -390,17 +409,22 @@ func (m *Model) WarmPrefix(prefixText string) {
 	m.prefixTokens = toks
 	m.prefixKey = pk
 	m.prefixVal = pv
+	return nil
 }
 
-// GenerateResult holds decoded output, token IDs, and geometric-mean token confidence.
+// GenerateResult holds decoded output, token IDs, confidence, and completion stop reason.
 type GenerateResult struct {
 	Text       string
 	TokenIDs   []int
 	Confidence float64
+	StopReason string
 }
 
 // Generate runs greedy decoding on promptText for up to maxNewTokens tokens.
 func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens int) (GenerateResult, error) {
+	if err := ctx.Err(); err != nil {
+		return GenerateResult{}, err
+	}
 	if maxNewTokens <= 0 {
 		maxNewTokens = 160
 	}
@@ -419,7 +443,7 @@ func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens in
 	if err := m.prefillPrompt(ctx, promptIDs, startPos); err != nil {
 		return GenerateResult{}, err
 	}
-	genIDs, sumLogProb, err := m.decodeGreedy(ctx, len(promptIDs), maxNewTokens)
+	genIDs, sumLogProb, stopReason, err := m.decodeGreedy(ctx, len(promptIDs), maxNewTokens)
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -432,6 +456,7 @@ func (m *Model) Generate(ctx context.Context, promptText string, maxNewTokens in
 		Text:       strings.TrimSpace(m.Tokenizer.Decode(genIDs, true)),
 		TokenIDs:   genIDs,
 		Confidence: conf,
+		StopReason: stopReason,
 	}, nil
 }
 
@@ -457,16 +482,18 @@ func (m *Model) prefillPrompt(ctx context.Context, promptIDs []int, startPos int
 	return nil
 }
 
-func (m *Model) decodeGreedy(ctx context.Context, startPos, maxNewTokens int) ([]int, float64, error) {
+func (m *Model) decodeGreedy(ctx context.Context, startPos, maxNewTokens int) ([]int, float64, string, error) {
 	var genIDs []int
 	sumLogProb := 0.0
 	pos := startPos
+	stopReason := StopReasonLength
 	for step := 0; step < maxNewTokens && pos < m.Config.MaxSeqLen; step++ {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return nil, 0, "", err
 		}
 		nextID, logProb := argmaxWithLogProb(m.logits)
 		if nextID == m.Tokenizer.EOSID || nextID == m.Tokenizer.EOTID {
+			stopReason = StopReasonEOS
 			break
 		}
 		genIDs = append(genIDs, nextID)
@@ -474,7 +501,7 @@ func (m *Model) decodeGreedy(ctx context.Context, startPos, maxNewTokens int) ([
 		m.forward(nextID, pos, true)
 		pos++
 	}
-	return genIDs, sumLogProb, nil
+	return genIDs, sumLogProb, stopReason, nil
 }
 
 func (m *Model) forward(tokID, pos int, computeLogits bool) {

@@ -19,6 +19,7 @@ import (
 // never matched it: each tick rewrote the bound node and replayed its
 // flash. The same object stays untouched; a changed one still renders.
 func TestPollSkipsUnchangedObject(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

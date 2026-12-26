@@ -12,6 +12,7 @@ import (
 )
 
 func TestPluginRegistryVendoredCopy(t *testing.T) {
+	t.Parallel()
 	reg, err := parsePluginRegistry(pluginRegistryJSON)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func mutateRegistry(t *testing.T, edit func(raw map[string]any, rows []map[strin
 }
 
 func TestPluginRegistryGuardsEachFail(t *testing.T) {
+	t.Parallel()
 	sandboxed := func(rows []map[string]any) map[string]any {
 		for _, r := range rows {
 			if r["isolation"] == "sandbox-iframe-opaque" {
@@ -113,6 +115,7 @@ func toAnySlice(v any) []any {
 }
 
 func TestPluginsIndexListsEveryPlugin(t *testing.T) {
+	t.Parallel()
 	reg, err := pluginReg()
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +135,7 @@ func TestPluginsIndexListsEveryPlugin(t *testing.T) {
 }
 
 func TestPluginPagesShowMountSnippet(t *testing.T) {
+	t.Parallel()
 	reg, err := pluginReg()
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +161,7 @@ func TestPluginPagesShowMountSnippet(t *testing.T) {
 }
 
 func TestPluginSummaryCutsAtFirstSentence(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"One sentence.": "One sentence.",
 		"First sentence. Second sentence that goes on.": "First sentence.",
@@ -174,6 +179,7 @@ func TestPluginSummaryCutsAtFirstSentence(t *testing.T) {
 // description spells out, yet its page said "CSP additions: none": the
 // registry's csp field lists a frame's script-src keywords only.
 func TestTrustedPluginPageOmitsFrameRows(t *testing.T) {
+	t.Parallel()
 	reg, err := pluginReg()
 	if err != nil {
 		t.Fatal(err)

@@ -79,15 +79,26 @@ func timeOrZero(sec int64) time.Time {
 	return time.Unix(sec, 0).UTC()
 }
 
+func (s *SQLPasskeyStore) begin(ctx context.Context, userID string) (*sql.Tx, error) {
+	if s.dialect.of(s.db) != migrate.DialectPostgres {
+		return s.db.BeginTx(ctx, nil)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(($1::regclass)::oid::text || ':' || $2::text, 0))`,
+		query.QuoteFolded(s.table), userID); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
 // AddPasskey implements PasskeyStore, counting and inserting in one transaction under a per-user lock on Postgres.
 func (s *SQLPasskeyStore) AddPasskey(ctx context.Context, c PasskeyCredential, maxPerUser int) (err error) {
 	t := query.QuoteFolded(s.table)
-	pg := s.dialect.of(s.db) == migrate.DialectPostgres
-	var opts *sql.TxOptions
-	if pg {
-		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
-	}
-	tx, err := s.db.BeginTx(ctx, opts)
+	tx, err := s.begin(ctx, c.UserID)
 	if err != nil {
 		return err
 	}
@@ -96,13 +107,6 @@ func (s *SQLPasskeyStore) AddPasskey(ctx context.Context, c PasskeyCredential, m
 			_ = tx.Rollback()
 		}
 	}()
-	if pg {
-		if _, err = tx.ExecContext(ctx,
-			`SELECT pg_advisory_xact_lock(hashtextextended(($1::regclass)::oid::text || ':' || $2::text, 0))`,
-			t, c.UserID); err != nil {
-			return err
-		}
-	}
 	var held int
 	if err = tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_id = $1`, t), c.UserID).Scan(&held); err != nil {
 		return err
@@ -216,6 +220,31 @@ func (s *SQLPasskeyStore) DeletePasskey(ctx context.Context, userID string, id [
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// DeletePasskeyButLast implements PasskeyLastKeeper, under the lock AddPasskey takes.
+func (s *SQLPasskeyStore) DeletePasskeyButLast(ctx context.Context, userID string, id []byte) (bool, error) {
+	t, key := query.QuoteFolded(s.table), b64url.EncodeToString(id)
+	tx, err := s.begin(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = $1 AND user_id = $2 AND EXISTS (SELECT 1 FROM %s o WHERE o.user_id = $3 AND o.id <> $4)`, t, t), key, userID, userID, key)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return n == 1 && err == nil, errors.Join(err, tx.Commit())
+	}
+	var left int
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE id = $1 AND user_id = $2`, t), key, userID).Scan(&left); err != nil {
+		return false, err
+	}
+	if left == 1 {
+		return false, ErrPasskeyLast
+	}
+	return false, nil
 }
 
 // DeletePasskeysForUser implements PasskeyStore.

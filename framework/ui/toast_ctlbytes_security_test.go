@@ -91,6 +91,7 @@ func toastCtlRawByte(s string) int {
 // directly, and re-marshalling that value must not carry a control-byte
 // entry into this response's whole accumulated header.
 func TestToastReparseDropsControlByteEntries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		raw  string
@@ -120,6 +121,7 @@ func TestToastReparseDropsControlByteEntries(t *testing.T) {
 // An action's label and attributes reach the header too: an entry whose
 // action carries a control byte drops the same way, fresh or re-parsed.
 func TestToastActionCtlBytesDropped(t *testing.T) {
+	t.Parallel()
 	undo := func(label, back string) *interactive.ToastAction {
 		return interactive.NewToastAction(label, interactive.Post("/api/notes/_bulk").WithBody(`{}`).OnSuccess(interactive.Navigate(back)))
 	}

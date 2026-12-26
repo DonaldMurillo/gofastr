@@ -16,6 +16,7 @@ import (
 // a member of an object (inside a row) and a root that is itself a
 // string (straight in the viewer, with no row around it).
 func TestJSONViewerEllipsizesRootAndMemberStrings(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

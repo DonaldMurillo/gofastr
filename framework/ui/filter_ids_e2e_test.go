@@ -11,6 +11,7 @@ import (
 )
 
 func TestFilterToolbarScopesControlIDs(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"inline", "dropdown", "request scope"} {
 		t.Run(mode, func(t *testing.T) {
 			filterToolbarScopesControlIDs(t, mode)

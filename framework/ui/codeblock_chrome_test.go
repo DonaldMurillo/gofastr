@@ -11,6 +11,7 @@ import (
 // Default (no chrome) stays a bare <pre> so existing consumers + CSS are
 // unaffected.
 func TestCodeBlockDefaultStaysBarePre(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Code: "x := 1"}))
 	if !strings.HasPrefix(strings.TrimSpace(h), "<pre") {
 		t.Errorf("default CodeBlock should still be a bare <pre>:\n%s", h)
@@ -21,6 +22,7 @@ func TestCodeBlockDefaultStaysBarePre(t *testing.T) {
 }
 
 func TestCodeBlockFilenameRendersHead(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "main.go", Code: "x"}))
 	for _, want := range []string{
 		`data-cui-comp="ui-code-block"`,
@@ -37,6 +39,7 @@ func TestCodeBlockFilenameRendersHead(t *testing.T) {
 }
 
 func TestCodeBlockShowCopyTargetsItsOwnBody(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "main.go", Code: "x", ShowCopy: true}))
 	// The copy button (composed ui.CopyButton) must point at the body pre's id.
 	if !strings.Contains(h, "data-hui-copy-target") {
@@ -52,6 +55,7 @@ func TestCodeBlockShowCopyTargetsItsOwnBody(t *testing.T) {
 }
 
 func TestCodeBlockLineNumbersWrapLines(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{
 		Filename:    "main.go",
 		LineNumbers: true,
@@ -75,6 +79,7 @@ func TestCodeBlockLineNumbersWrapLines(t *testing.T) {
 
 // Lines precedence: when Lines is set, Code is ignored.
 func TestCodeBlockLinesOverrideCode(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{
 		Filename: "f",
 		Code:     "RAWCODE",
@@ -92,6 +97,7 @@ func TestCodeBlockLinesOverrideCode(t *testing.T) {
 // scrolls vertically. It must force the framed container (the body cap only
 // applies to the framed variant).
 func TestCodeBlockScrollAddsModifierAndFrames(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Filename: "big.yml", Code: "x", Scroll: true}))
 	if !classTokenPresent(h, "fui-code-block--scroll") {
 		t.Errorf("Scroll should add the scroll modifier:\n%s", h)
@@ -106,6 +112,7 @@ func TestCodeBlockScrollAddsModifierAndFrames(t *testing.T) {
 // one shared correct helper must cover both text and attribute
 // contexts so a context switch can't silently drop a quote class.
 func TestCodeBlockEscapesApostrophes(t *testing.T) {
+	t.Parallel()
 	h := string(CodeBlock(CodeBlockConfig{Code: "msg := \"it's quoted\""}))
 	if !strings.Contains(h, "it&#39;s quoted") {
 		t.Errorf("CodeBlock did not entity-escape the apostrophe:\n%s", h)
@@ -118,6 +125,7 @@ func TestCodeBlockEscapesApostrophes(t *testing.T) {
 // Label replaces the default accessible name, with or without a
 // language, and is escaped; left empty the default stands.
 func TestCodeBlockLabelNamesTheBlock(t *testing.T) {
+	t.Parallel()
 	named := string(CodeBlock(CodeBlockConfig{Code: "main.go:1", Language: "go", Label: `Call "stack"`}))
 	if !strings.Contains(named, `aria-label="Call &#34;stack&#34;"`) && !strings.Contains(named, `aria-label="Call &quot;stack&quot;"`) {
 		t.Errorf("Label did not name the block:\n%s", named)

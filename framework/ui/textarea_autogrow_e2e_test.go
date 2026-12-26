@@ -10,6 +10,7 @@ import (
 // A pasted log scrolls inside its box, so the button after it stays in reach. A few lines still show
 // whole, with nothing to scroll.
 func TestAutogrowStopsAtMostOfTheScreen(t *testing.T) {
+	t.Parallel()
 	box := func(id string, lines int) string {
 		return string(ui.TextArea(ui.TextAreaConfig{Name: id, Label: id, ID: id, Autogrow: true, Value: strings.Repeat("a line of the log\n", lines)}))
 	}
@@ -29,6 +30,7 @@ func TestAutogrowStopsAtMostOfTheScreen(t *testing.T) {
 
 // The list names the chosen files; the sentence that repeats them is for a screen reader.
 func TestUploadStatusIsOutOfSight(t *testing.T) {
+	t.Parallel()
 	body := string(ui.FileUpload(ui.FileUploadConfig{Name: "one", Label: "One"})) + string(ui.FileDropzone(ui.FileDropzoneConfig{Name: "two", Label: "Two"}))
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")

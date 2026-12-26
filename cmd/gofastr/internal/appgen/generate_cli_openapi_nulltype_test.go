@@ -7,6 +7,7 @@ import "testing"
 // reader took only a string, so a nullable integer became a string flag
 // and the CLI sent "5" where the route wants 5.
 func TestOpenAPICLI_NullableTypeList(t *testing.T) {
+	t.Parallel()
 	spec := oaSpecFromFixture(t, `{
   "openapi": "3.1.0",
   "paths": {

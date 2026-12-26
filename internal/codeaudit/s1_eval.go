@@ -175,18 +175,22 @@ var (
 
 // EvaluateCodeLocalS1 runs the calibrated Local S1 semantic engine over borderline surfaces.
 func EvaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged map[string]bool) ([]CodeFinding, []CodeEscalation, []CodeTrace) {
+	return evaluateCodeLocalS1(p, mask, usage, alreadyFlagged, nil)
+}
+
+func evaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, alreadyFlagged, settledSlots map[string]bool) ([]CodeFinding, []CodeEscalation, []CodeTrace) {
 	t0 := time.Now()
 	hasAuth := usage.Auth.Configured || usage.Auth.Mounted
 	hasTenant := usage.Entities.TenantScoped > 0
 
-	findings, escalations := evalBorderlineRoutes(mask, hasAuth, hasTenant, alreadyFlagged)
-	if f := evalUIKitUnderuse(p, mask, usage); f != nil {
+	findings, escalations := evalBorderlineRoutes(mask, hasAuth, hasTenant, alreadyFlagged, settledSlots)
+	if f := evalUIKitUnderuse(p, mask, usage, settledSlots); f != nil {
 		findings = append(findings, *f)
 	}
 	if hasTenant {
-		findings = append(findings, evalUnscopedTenantQueries(p, mask)...)
+		findings = append(findings, evalUnscopedTenantQueries(p, mask, settledSlots)...)
 	}
-	findings = append(findings, evalInterpolatedSQL(p, mask)...)
+	findings = append(findings, evalInterpolatedSQL(p, mask, settledSlots)...)
 
 	traces := []CodeTrace{{
 		Stage:      StageCalibratedS1,
@@ -199,14 +203,14 @@ func EvaluateCodeLocalS1(p *contracts.Pass, mask *CodeMask, usage analyzers.Usag
 	return findings, escalations, traces
 }
 
-func evalBorderlineRoutes(mask *CodeMask, hasAuth, hasTenant bool, alreadyFlagged map[string]bool) ([]CodeFinding, []CodeEscalation) {
+func evalBorderlineRoutes(mask *CodeMask, hasAuth, hasTenant bool, alreadyFlagged, settledSlots map[string]bool) ([]CodeFinding, []CodeEscalation) {
 	if !hasAuth && !hasTenant {
 		return nil, nil
 	}
 	var findings []CodeFinding
 	var escalations []CodeEscalation
 	for slot, r := range mask.Routes {
-		if !isCandidateGETRoute(r, alreadyFlagged) {
+		if settledSlots[slot] || !isCandidateGETRoute(r, alreadyFlagged) {
 			continue
 		}
 		f, esc := classifyBorderlineRoute(slot, r, mask, hasAuth, hasTenant)
@@ -231,7 +235,7 @@ func classifyBorderlineRoute(slot string, r analyzers.Route, mask *CodeMask, has
 			Slot:    slot,
 			RuleID:  "code.s1.unguarded_private_get",
 			Reason:  fmt.Sprintf("GET %s looks like an internal/customer route (%s) with no access guard in an authenticated app", r.Pattern, strings.Join(matchedWords, ", ")),
-			FixHint: "Mount this route under an access-guarded group (routegroup.WithAccess / auth.RequireAuth) or mark intentionally public routes explicitly.",
+			FixHint: "Mount this route under an access-guarded group (routegroup.WithAccess(auth.RequireSession())) or mark intentionally public routes explicitly.",
 		}
 		if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, round3(probPrivate)); err == nil {
 			return f, nil
@@ -279,11 +283,11 @@ func scoreRouteVisibility(pattern string, hasAuth, hasTenant bool) (float64, []s
 	return 1.0 / (1.0 + math.Exp(-logit)), matchedWords
 }
 
-func evalUIKitUnderuse(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage) *CodeFinding {
+func evalUIKitUnderuse(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage, settledSlots map[string]bool) *CodeFinding {
 	if usage.UI.Elements < 15 || usage.UI.Kit != 0 || len(mask.Files) == 0 {
 		return nil
 	}
-	bestSlot, bestScore := densestHTMLFileSlot(p, mask)
+	bestSlot, bestScore := densestHTMLFileSlot(p, mask, settledSlots)
 	if bestSlot == "" || bestScore < 8 {
 		return nil
 	}
@@ -292,7 +296,7 @@ func evalUIKitUnderuse(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage)
 		Slot:     bestSlot,
 		RecipeID: "ui-components",
 		Reason:   fmt.Sprintf("File builds UI with %d low-level core-ui/html calls and zero framework/ui kit components", bestScore),
-		FixHint:  "Compose framework/ui primitives (ui.Layout, ui.PageHeader, ui.Card, ui.DataTable, ui.FilterToolbar, ui.Form) so responsive breakpoints, dark mode, and ARIA semantics come built-in.",
+		FixHint:  "Compose framework/ui primitives (ui.Stack, ui.PageHeader, ui.Card, ui.DataTable, ui.FilterToolbar, ui.Form) so responsive breakpoints, dark mode, and ARIA semantics come built-in.",
 	}
 	if f, _, err := VerifyCodeDecision(dec, mask, StageCalibratedS1, 0.88); err == nil {
 		return f
@@ -300,10 +304,13 @@ func evalUIKitUnderuse(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage)
 	return nil
 }
 
-func densestHTMLFileSlot(p *contracts.Pass, mask *CodeMask) (string, int) {
+func densestHTMLFileSlot(p *contracts.Pass, mask *CodeMask, settledSlots map[string]bool) (string, int) {
 	bestSlot := ""
 	bestScore := 0
 	for slot, rel := range mask.Files {
+		if settledSlots[slot] {
+			continue
+		}
 		body, ok := p.Source(rel)
 		if !ok {
 			continue
@@ -316,9 +323,12 @@ func densestHTMLFileSlot(p *contracts.Pass, mask *CodeMask) (string, int) {
 	return bestSlot, bestScore
 }
 
-func evalUnscopedTenantQueries(p *contracts.Pass, mask *CodeMask) []CodeFinding {
+func evalUnscopedTenantQueries(p *contracts.Pass, mask *CodeMask, settledSlots map[string]bool) []CodeFinding {
 	var findings []CodeFinding
 	for slot, rel := range mask.Files {
+		if settledSlots[slot] {
+			continue
+		}
 		af, ok := p.AST(rel)
 		if !ok {
 			continue
@@ -370,9 +380,12 @@ func findUnscopedTenantSelect(af *ast.File) string {
 	return unscopedSQL
 }
 
-func evalInterpolatedSQL(p *contracts.Pass, mask *CodeMask) []CodeFinding {
+func evalInterpolatedSQL(p *contracts.Pass, mask *CodeMask, settledSlots map[string]bool) []CodeFinding {
 	var findings []CodeFinding
 	for slot, rel := range mask.Files {
+		if settledSlots[slot] {
+			continue
+		}
 		af, ok := p.AST(rel)
 		if !ok {
 			continue
@@ -496,19 +509,33 @@ func EscalateBorderlineToBYOLLM(ctx context.Context, cfg BYOLLMConfig, escalatio
 }
 
 func byoLLMClient(cfg BYOLLMConfig) *http.Client {
-	if cfg.Client != nil {
+	if cfg.Client == nil {
+		timeout := cfg.Timeout
+		if timeout <= 0 {
+			timeout = 25 * time.Second
+		}
+		return &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
+	if cfg.APIKey == "" {
 		return cfg.Client
 	}
-	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = 25 * time.Second
+	c := *cfg.Client
+	orig := c.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !strings.EqualFold(req.URL.Scheme, "https") {
+			return errors.New("byo-llm: refusing non-HTTPS redirect with API key")
+		}
+		if orig != nil {
+			return orig(req, via)
+		}
+		return http.ErrUseLastResponse
 	}
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return &c
 }
 
 func buildBYOLLMPrompt(escalations []CodeEscalation) string {
@@ -543,6 +570,9 @@ func callBYOLLM(ctx context.Context, cfg BYOLLMConfig, prompt string) (string, e
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if cfg.APIKey != "" {
+		if !strings.EqualFold(req.URL.Scheme, "https") {
+			return "", errors.New("byo-llm: API key requires an https endpoint")
+		}
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
 	resp, err := byoLLMClient(cfg).Do(req)
@@ -554,9 +584,14 @@ func callBYOLLM(ctx context.Context, cfg BYOLLMConfig, prompt string) (string, e
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("status %d", resp.StatusCode)
 	}
+	return decodeBYOLLMResponse(raw)
+}
+
+func decodeBYOLLMResponse(raw []byte) (string, error) {
 	var out struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
@@ -564,15 +599,24 @@ func callBYOLLM(ctx context.Context, cfg BYOLLMConfig, prompt string) (string, e
 	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
 		return "", errors.New("empty response")
 	}
-	return out.Choices[0].Message.Content, nil
+	choice := out.Choices[0]
+	if choice.FinishReason != "stop" {
+		reason := nonEmpty(choice.FinishReason, "missing")
+		return "", fmt.Errorf("incomplete response (finish_reason=%s)", reason)
+	}
+	return choice.Message.Content, nil
 }
 
 func adjudicateBYOLLMDecisions(content string, escalations []CodeEscalation, mask *CodeMask) ([]CodeFinding, []CodeEscalation, int) {
+	allowedSlots := make(map[string]bool, len(escalations))
+	for _, e := range escalations {
+		allowedSlots[e.Slot] = true
+	}
 	settledSlots := map[string]bool{}
 	var findings []CodeFinding
 	rejected := 0
 	for _, dec := range ParseCodeDecisions(content) {
-		finding, wasRejected := adjudicateBYOLLMDecision(dec, mask, settledSlots)
+		finding, wasRejected := adjudicateBYOLLMDecision(dec, allowedSlots, mask, settledSlots)
 		if wasRejected {
 			rejected++
 		}
@@ -589,7 +633,10 @@ func adjudicateBYOLLMDecisions(content string, escalations []CodeEscalation, mas
 	return findings, remaining, rejected
 }
 
-func adjudicateBYOLLMDecision(dec ParsedCodeDecision, mask *CodeMask, settledSlots map[string]bool) (*CodeFinding, bool) {
+func adjudicateBYOLLMDecision(dec ParsedCodeDecision, allowedSlots map[string]bool, mask *CodeMask, settledSlots map[string]bool) (*CodeFinding, bool) {
+	if !allowedSlots[dec.Slot] {
+		return nil, true
+	}
 	switch dec.Tag {
 	case "PASS":
 		if _, _, _, ok := lookupMaskedSlot(dec.Slot, mask); ok {

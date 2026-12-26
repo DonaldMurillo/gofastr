@@ -18,6 +18,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
@@ -97,17 +98,143 @@ func (v *verifyRun) run() (int, error) {
 	}
 	v.narrow()
 	if v.opts.audit {
-		g, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{
-			Root:   v.opts.root,
-			Strict: v.opts.strict,
-		})
-		if err != nil {
-			v.noteWarn("--audit: %v", err)
-		} else {
-			v.codeAudit = g
+		v.runCodeAudit()
+	}
+	v.report.Notices = v.notices
+	return v.print()
+}
+
+func (v *verifyRun) runCodeAudit() {
+	cfg, err := v.buildCodeAuditConfig()
+	if err != nil {
+		v.noteWarn("--audit: %v", err)
+		return
+	}
+	g, err := codeaudit.Run(context.Background(), cfg)
+	if err != nil {
+		v.noteWarn("--audit: %v", err)
+		return
+	}
+	v.narrowCodeAudit(g)
+	v.codeAudit = g
+}
+
+func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
+	cfg := codeaudit.RunConfig{
+		Root:   v.opts.root,
+		Strict: v.opts.strict || v.cfg.FailOn <= contracts.SeverityWarn,
+	}
+	if v.opts.configPath == "" {
+		return cfg, nil
+	}
+	auditCfg, err := loadSelectedCodeAuditConfig(v.cfg.Path)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.AuditConfig = auditCfg
+	cfg.Promote, cfg.Demote = v.configLaneOverrides()
+	return cfg, nil
+}
+
+func loadSelectedCodeAuditConfig(path string) (*codeaudit.CodeAuditConfig, error) {
+	if path == "" {
+		return &codeaudit.CodeAuditConfig{}, nil
+	}
+	f, err := settings.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if f.Section("code_audit") == nil {
+		return &codeaudit.CodeAuditConfig{}, nil
+	}
+	return codeaudit.LoadConfigFile(path)
+}
+
+func (v *verifyRun) configLaneOverrides() (promote, demote []string) {
+	for _, r := range contracts.AllRules() {
+		sev := v.cfg.SeverityFor(r)
+		if sev == r.Severity || sev == contracts.SeverityOff {
+			continue
+		}
+		if sev >= v.cfg.FailOn && r.Severity < v.cfg.FailOn {
+			promote = append(promote, r.ID)
+		} else if sev < v.cfg.FailOn && r.Severity >= v.cfg.FailOn {
+			demote = append(demote, r.ID)
 		}
 	}
-	return v.print()
+	return promote, demote
+}
+
+func (v *verifyRun) narrowCodeAudit(g *codeaudit.CodeGraph) {
+	if v.changed == nil && len(v.opts.rules) == 0 && len(v.opts.capabilities) == 0 && v.opts.configPath == "" {
+		return
+	}
+	g.VerifyFindings = v.filterCodeFindings(g.VerifyFindings)
+	g.AuditFindings = v.filterCodeFindings(g.AuditFindings)
+	g.Escalations = v.filterCodeEscalations(g.Escalations)
+	g.HygieneScore, g.RecipeScore = recomputeAuditScores(g)
+}
+
+func (v *verifyRun) filterCodeFindings(in []codeaudit.CodeFinding) []codeaudit.CodeFinding {
+	out := make([]codeaudit.CodeFinding, 0, len(in))
+	for _, f := range in {
+		if v.matchesCodeFinding(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (v *verifyRun) matchesCodeFinding(f codeaudit.CodeFinding) bool {
+	if v.changed != nil && !v.changed[f.File] && !v.changed[filepath.ToSlash(f.File)] {
+		return false
+	}
+	if len(v.opts.rules) > 0 && !v.opts.wantsRule(f.RuleID) {
+		return false
+	}
+	rule, ok := contracts.LookupRule(f.RuleID)
+	if ok && v.opts.configPath != "" && (!v.cfg.Enabled(rule) || v.cfg.ExemptFor(rule, f.File)) {
+		return false
+	}
+	if len(v.opts.capabilities) > 0 && (!ok || !slices.Contains(v.opts.capabilities, rule.Capability)) {
+		return false
+	}
+	return true
+}
+
+func (v *verifyRun) filterCodeEscalations(in []codeaudit.CodeEscalation) []codeaudit.CodeEscalation {
+	if len(v.opts.rules) > 0 || len(v.opts.capabilities) > 0 {
+		return nil
+	}
+	if v.changed == nil {
+		return in
+	}
+	out := make([]codeaudit.CodeEscalation, 0, len(in))
+	for _, e := range in {
+		if v.changed[e.File] || v.changed[filepath.ToSlash(e.File)] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func recomputeAuditScores(g *codeaudit.CodeGraph) (hygiene, recipe float64) {
+	hygiene, recipe = 100.0, 100.0
+	for _, f := range g.VerifyFindings {
+		if f.Kind == "recipe" {
+			recipe -= 14.0
+		} else {
+			hygiene -= 15.0
+		}
+	}
+	for _, f := range g.AuditFindings {
+		if f.Kind == "recipe" {
+			recipe -= 8.0
+		} else {
+			hygiene -= 6.0
+		}
+	}
+	return max(0, hygiene), max(0, recipe)
 }
 
 func (o verifyOptions) conflict() error {
@@ -368,10 +495,10 @@ func (v *verifyRun) print() (int, error) {
 			Timings: v.opts.timings,
 		}))
 		printVerifyOutcome(v.report, v.opts.fix)
-		if v.codeAudit != nil {
-			fmt.Println()
-			cli.Print(codeaudit.FormatReport(v.codeAudit))
-		}
+	}
+	if !v.opts.json && v.codeAudit != nil {
+		fmt.Println()
+		cli.Print(codeaudit.FormatReport(v.codeAudit))
 	}
 	return v.report.ExitCode(), nil
 }

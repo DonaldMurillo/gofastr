@@ -48,6 +48,25 @@ VAL_INT64 = 11
 VAL_FLOAT64 = 12
 
 
+_INT_STRUCTS = {
+    VAL_UINT8: "<B",
+    VAL_INT8: "<b",
+    VAL_UINT16: "<H",
+    VAL_INT16: "<h",
+    VAL_UINT32: "<I",
+    VAL_INT32: "<i",
+    VAL_UINT64: "<Q",
+    VAL_INT64: "<q",
+}
+
+
+def _align_up(value: int, alignment: int) -> int:
+    if alignment <= 1:
+        return value
+    rem = value % alignment
+    return value if rem == 0 else value + (alignment - rem)
+
+
 def _read_exact(f, n: int) -> bytes:
     b = f.read(n)
     if len(b) != n:
@@ -148,11 +167,18 @@ def convert_q8_to_hybrid_q4(src_path: Path, dst_path: Path, keep_embd_q8: bool =
         if version not in (2, 3):
             raise ValueError(f"unsupported GGUF version {version}")
 
+        alignment = GGUF_ALIGN
         kv_start = f.tell()
         for _ in range(n_kv):
-            _read_str(f)
+            key = _read_str(f)
             (vtype,) = struct.unpack("<I", _read_exact(f, 4))
-            _skip_value(f, vtype)
+            if key == b"general.alignment" and vtype in _INT_STRUCTS:
+                fmt = _INT_STRUCTS[vtype]
+                (val,) = struct.unpack(fmt, _read_exact(f, struct.calcsize(fmt)))
+                if val > 0:
+                    alignment = int(val)
+            else:
+                _skip_value(f, vtype)
         kv_end = f.tell()
         f.seek(kv_start)
         kv_raw = _read_exact(f, kv_end - kv_start)
@@ -165,9 +191,7 @@ def convert_q8_to_hybrid_q4(src_path: Path, dst_path: Path, keep_embd_q8: bool =
             ttype, offset = struct.unpack("<IQ", _read_exact(f, 12))
             tensors.append((name, dims, ttype, offset))
 
-        cur = f.tell()
-        rem = cur % GGUF_ALIGN
-        data_start = cur if rem == 0 else cur + (GGUF_ALIGN - rem)
+        data_start = _align_up(f.tell(), alignment)
 
         new_tensors = []
         converted = 0
@@ -193,10 +217,10 @@ def convert_q8_to_hybrid_q4(src_path: Path, dst_path: Path, keep_embd_q8: bool =
                 new_type = ttype
                 kept += 1
 
-            pad = (GGUF_ALIGN - (out_offset % GGUF_ALIGN)) % GGUF_ALIGN
-            if pad:
-                out_chunks.append(b"\x00" * pad)
-                out_offset += pad
+            aligned_offset = _align_up(out_offset, alignment)
+            if aligned_offset > out_offset:
+                out_chunks.append(b"\x00" * (aligned_offset - out_offset))
+                out_offset = aligned_offset
             new_tensors.append((name, dims, new_type, out_offset))
             out_chunks.append(blob)
             out_offset += len(blob)
@@ -212,9 +236,9 @@ def convert_q8_to_hybrid_q4(src_path: Path, dst_path: Path, keep_embd_q8: bool =
         header += struct.pack("<I", len(dims))
         header += struct.pack(f"<{len(dims)}Q", *dims)
         header += struct.pack("<IQ", ttype, offset)
-    pad = (GGUF_ALIGN - (len(header) % GGUF_ALIGN)) % GGUF_ALIGN
-    if pad:
-        header += b"\x00" * pad
+    aligned_header = _align_up(len(header), alignment)
+    if aligned_header > len(header):
+        header += b"\x00" * (aligned_header - len(header))
 
     h = hashlib.sha256()
     with dst_path.open("wb") as out:

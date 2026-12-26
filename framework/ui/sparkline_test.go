@@ -6,6 +6,7 @@ import (
 )
 
 func TestSparklineTooFewPointsRendersDash(t *testing.T) {
+	t.Parallel()
 	// Too few points renders a calm inline "no trend" dash, never a panic,
 	// a sparkline embedded in a row must not take the page down.
 	h := string(Sparkline(SparklineConfig{Values: []float64{1}}))
@@ -18,6 +19,7 @@ func TestSparklineTooFewPointsRendersDash(t *testing.T) {
 }
 
 func TestSparklineEmitsSVGPath(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{
 		Values: []float64{1, 4, 2, 5, 3, 6, 4, 7},
 	}))
@@ -33,6 +35,7 @@ func TestSparklineEmitsSVGPath(t *testing.T) {
 }
 
 func TestSparklineAreaShapeAddsAreaPath(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{
 		Values: []float64{1, 2, 3}, Shape: SparklineArea,
 	}))
@@ -42,6 +45,7 @@ func TestSparklineAreaShapeAddsAreaPath(t *testing.T) {
 }
 
 func TestSparklineDefaultIsAriaHidden(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{1, 2}}))
 	if !strings.Contains(h, `aria-hidden="true"`) {
 		t.Errorf("default Sparkline should be aria-hidden (decorative):\n%s", h)
@@ -49,6 +53,7 @@ func TestSparklineDefaultIsAriaHidden(t *testing.T) {
 }
 
 func TestSparklineLabelledByEmitsAriaLabelledby(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{
 		Values: []float64{1, 2}, LabelledBy: "kpi-1",
 	}))
@@ -61,6 +66,7 @@ func TestSparklineLabelledByEmitsAriaLabelledby(t *testing.T) {
 }
 
 func TestSparklineColorPreset(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{
 		Values: []float64{1, 2}, Color: "danger",
 	}))
@@ -74,6 +80,7 @@ func TestSparklineColorPreset(t *testing.T) {
 // "x y" added a class of the caller's choosing (2026-10-27 U12). Color
 // is one of the four theme presets; anything else is refused.
 func TestSparklineRefusesUnknownColor(t *testing.T) {
+	t.Parallel()
 	for _, c := range []SparklineColor{"#ff0000", "red", "danger extra", "Danger"} {
 		func() {
 			defer func() {
@@ -87,6 +94,7 @@ func TestSparklineRefusesUnknownColor(t *testing.T) {
 }
 
 func TestSparklineExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, out := range map[string]string{
 		"svg":    string(Sparkline(SparklineConfig{Values: []float64{1, 2, 3}, ExtraAttrs: extra})),
@@ -104,6 +112,7 @@ func TestSparklineExtraAttrsOnEveryRootShape(t *testing.T) {
 // fluid-card spelling — a fixed px width leaves dead margins in a
 // responsive grid column).
 func TestSparklineFullWidthEmitsPercentWidth(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{
 		Values: []float64{1, 3, 2, 5}, Width: 220, Height: 36, FullWidth: true,
 	}))
@@ -126,6 +135,7 @@ func TestSparklineFullWidthEmitsPercentWidth(t *testing.T) {
 // branch does: it was dropped, so an element naming the sparkline by id
 // pointed at nothing until a second reading arrived.
 func TestSparklineTooFewPointsKeepsID(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{1}, ID: "mrr-trend"}))
 	if !strings.Contains(h, `id="mrr-trend"`) {
 		t.Errorf("the no-trend dash dropped the ID:\n%s", h)

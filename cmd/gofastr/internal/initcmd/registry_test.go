@@ -420,9 +420,11 @@ import (
     "github.com/DonaldMurillo/gofastr/primitives"
 )
 func TestLimit(t *testing.T) {
+	t.Parallel()
     if limit(4) != 3 || limit(1) != 1 { t.Fatal("wrong limit") }
 }
 func TestRegistry(t *testing.T) {
+	t.Parallel()
     root, err := primitives.FindRoot()
     if err != nil { t.Fatal(err) }
     r, findings, err := primitives.Load(root)

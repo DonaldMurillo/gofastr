@@ -13,6 +13,7 @@ import (
 )
 
 func TestGenerateTypeScriptCommandShowsMigrationError(t *testing.T) {
+	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +32,7 @@ func TestGenerateTypeScriptCommandShowsMigrationError(t *testing.T) {
 }
 
 func TestGenerateProjectDryRunJSONValidatesOutputBeforeExtensions(t *testing.T) {
+	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

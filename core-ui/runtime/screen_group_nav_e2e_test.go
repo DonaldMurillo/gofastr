@@ -17,6 +17,7 @@ import (
 // same layout chain, as its slashed siblings, so its first sibling nav
 // swaps at the shared group layer instead of rebuilding the shell.
 func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +83,7 @@ func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
 // Without the copy, a server restart leaves the SSE reconnect loop
 // pinned to the dead stream id until a hard reload.
 func TestCrossLayoutNavCopiesSSEMeta(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

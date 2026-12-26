@@ -26,6 +26,7 @@ var lateAnswers = map[string]string{
 // and a failed body read, a rejected fetch or a redirect wrote a
 // network error into it and dispatched a formresult on /b.
 func TestLateAnswerLeavesTheNextPage(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, answer := range []string{"200", "422 body", "rejected", "redirect"} {
 			if kind == "plain" && answer == "redirect" {

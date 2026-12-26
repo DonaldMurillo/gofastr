@@ -12,6 +12,7 @@ import (
 )
 
 func TestSuggestionsPostCatalogRows(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t)
 	for query, want := range map[string][]string{
 		`{"q":"date picker"}`: {`href="/components/datepicker"`, `class="fui-global-search__option"`, `id="component-search-listbox-opt-0"`, `href="/components/searchresults?q=date+picker"`},
@@ -34,6 +35,7 @@ func TestSuggestionsPostCatalogRows(t *testing.T) {
 }
 
 func TestSuggestionRequestValidation(t *testing.T) {
+	t.Parallel()
 	for payload, want := range map[string]int{
 		`{"q":"date"}{}`: http.StatusBadRequest,
 		`{"q":"` + strings.Repeat("a", 4096) + `"}`: http.StatusRequestEntityTooLarge,
@@ -47,6 +49,7 @@ func TestSuggestionRequestValidation(t *testing.T) {
 }
 
 func TestCatalogResultsPageAndEmpty(t *testing.T) {
+	t.Parallel()
 	for query, want := range map[string][]string{
 		"?q=date":          {"DatePicker", "DateField", "results for “date”"},
 		"?q=zzzz":          {"No pages match “zzzz”"},
@@ -68,6 +71,7 @@ func TestCatalogResultsPageAndEmpty(t *testing.T) {
 }
 
 func TestHighlightMarksTheQuery(t *testing.T) {
+	t.Parallel()
 	segments := highlight("Pick a Date range", "date")
 	if len(segments) != 3 || !segments[1].Hit || segments[1].Text != "Date" {
 		t.Fatalf("highlight = %+v", segments)
@@ -75,6 +79,7 @@ func TestHighlightMarksTheQuery(t *testing.T) {
 }
 
 func TestSearchPaletteMountsAndLinksResolve(t *testing.T) {
+	t.Parallel()
 	site := newTestApp(t)
 	mounted := false
 	for _, route := range site.Router().Routes() {

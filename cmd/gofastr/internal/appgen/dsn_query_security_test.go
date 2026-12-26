@@ -8,6 +8,7 @@ import (
 )
 
 func TestDSNQuerySecretsStayOutOfSource(t *testing.T) {
+	t.Parallel()
 	for _, dsn := range []string{
 		"postgres://db/app?password=fixturecredential",
 		"postgres://db/app?%70assword=fixturecredential",

@@ -15,6 +15,7 @@ func bareStore(max int, ttl time.Duration, now *time.Time) *demoSessionStore {
 }
 
 func TestDemoStoreGetOrCreateSeedsOnce(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(0, 0, &now)
 
@@ -33,6 +34,7 @@ func TestDemoStoreGetOrCreateSeedsOnce(t *testing.T) {
 }
 
 func TestDemoStoreGetMissing(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(0, 0, &now)
 	if _, ok := s.get("nope"); ok {
@@ -41,6 +43,7 @@ func TestDemoStoreGetMissing(t *testing.T) {
 }
 
 func TestDemoStoreMaxEntriesEvictsLRU(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(2, 0, &now)
 
@@ -67,6 +70,7 @@ func TestDemoStoreMaxEntriesEvictsLRU(t *testing.T) {
 }
 
 func TestDemoStoreTTLExpiry(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(1_700_000_000, 0)
 	now := base
 	s := bareStore(0, time.Minute, &now)
@@ -91,6 +95,7 @@ func TestDemoStoreTTLExpiry(t *testing.T) {
 }
 
 func TestDemoStoreTTLTouchKeepsAlive(t *testing.T) {
+	t.Parallel()
 	base := time.Unix(1_700_000_000, 0)
 	now := base
 	s := bareStore(0, time.Minute, &now)
@@ -106,6 +111,7 @@ func TestDemoStoreTTLTouchKeepsAlive(t *testing.T) {
 }
 
 func TestDemoStoreClear(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	s := bareStore(0, 0, &now)
 	s.getOrCreate("a")
@@ -120,6 +126,7 @@ func TestDemoStoreClear(t *testing.T) {
 }
 
 func TestDemoStoreConcurrentSingleSession(t *testing.T) {
+	t.Parallel()
 	s := newDemoSessionStore(100, 0) // real clock, no janitor (ttl=0)
 	var mu sync.Mutex
 	seen := map[*demoState]bool{}

@@ -57,7 +57,9 @@ func main() {
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(trial)
+		if err := enc.Encode(trial); err != nil {
+			fail(err)
+		}
 		if !trial.Verdict.Pass {
 			os.Exit(1)
 		}

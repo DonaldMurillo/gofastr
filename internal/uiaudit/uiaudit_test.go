@@ -164,20 +164,8 @@ func TestBaselineWaiverLock(t *testing.T) {
 	}
 }
 
-func TestBYOLLMEscalationUsesVerifierGate(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{{
-				"message": map[string]any{
-					"content": "ISSUE:\nrule=filter_chrome_bloat node=$NODE0 severity=medium reason=stacked filters crowd the table",
-				},
-			}},
-		})
-	}))
-	defer srv.Close()
-
-	snap := &uiaudit.PageSnapshot{
+func escalatingFilterSnapshot() *uiaudit.PageSnapshot {
+	return &uiaudit.PageSnapshot{
 		Context:  uiaudit.PageContext{Path: "/tickets", PageKind: "entity_list"},
 		Viewport: uiaudit.ViewportSpec{Name: "desktop", Width: 1280, Height: 900},
 		Scheme:   "light",
@@ -193,6 +181,22 @@ func TestBYOLLMEscalationUsesVerifierGate(t *testing.T) {
 			HasDataDisplay:     true,
 		},
 	}
+}
+
+func TestBYOLLMEscalationUsesVerifierGate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message": map[string]any{
+					"content": "ISSUE:\nrule=filter_chrome_bloat node=$NODE0 severity=medium reason=stacked filters crowd the table",
+				},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	snap := escalatingFilterSnapshot()
 
 	byo := uiaudit.NewBYOLLMAuditor(uiaudit.LLMConfig{
 		Endpoint: srv.URL,
@@ -318,6 +322,7 @@ func TestLiveBrowserProbesCatchAllFourDefectClassesAndPassCleanPages(t *testing.
 		t.Fatalf("uiaudit.Run: %v", err)
 	}
 
+	assertRouteCaptured(t, graph, "/clean", "desktop", "mobile")
 	assertNoBlockingFindingsOnRoute(t, graph.Findings, "/clean")
 	assertHasFindingRule(t, graph.Findings, "/overflow", uiaudit.RuleHorizontalOverflow, "missed horizontal_overflow on /overflow")
 	assertHasFindingRule(t, graph.Findings, "/stacked-filters", uiaudit.RuleFilterChromeBloat, "missed filter_chrome_bloat on /stacked-filters")
@@ -333,6 +338,25 @@ func assertHasFindingRule(t *testing.T, findings []uiaudit.AuditFinding, route, 
 		}
 	}
 	t.Errorf("%s; findings=%+v", msg, findings)
+}
+
+func assertRouteCaptured(t *testing.T, graph *uiaudit.AuditGraph, route string, wantViewports ...string) {
+	t.Helper()
+	if len(graph.Unreachable) > 0 {
+		t.Fatalf("unexpected unreachable pages: %+v", graph.Unreachable)
+	}
+	for _, vp := range wantViewports {
+		found := false
+		for _, n := range graph.Nodes {
+			if n.Route == route && n.Viewport == vp && n.Snapshot != nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected captured snapshot for %s@%s, nodes=%d", route, vp, len(graph.Nodes))
+		}
+	}
 }
 
 func assertNoBlockingFindingsOnRoute(t *testing.T, findings []uiaudit.AuditFinding, route string) {
@@ -502,6 +526,7 @@ func TestLiveBrowserProbesEdgeCaseDefectsAndFormExemption(t *testing.T) {
 	assertHasFindingRule(t, graph.Findings, "/desk-clip", uiaudit.RuleDesktopTableClip, "missed desktop_table_clip on /desk-clip")
 	assertHasFindingRule(t, graph.Findings, "/card-catalog", uiaudit.RuleFilterChromeBloat, "missed filter_chrome_bloat on /card-catalog (card-grid + stacked aside)")
 	assertHasFindingRule(t, graph.Findings, "/kpi-stacked-filters", uiaudit.RuleFilterChromeBloat, "missed filter_chrome_bloat on /kpi-stacked-filters (KPI StatStrip must not steal primaryTop)")
+	assertRouteCaptured(t, graph, "/jobs/new", "desktop", "mobile")
 	assertNoFindingRuleOnRoute(t, graph.Findings, "/jobs/new", uiaudit.RuleFilterChromeBloat, "false positive filter_chrome_bloat on POST creation form /jobs/new")
 }
 
@@ -630,24 +655,213 @@ func TestProbeMutationsDefaultDoesNotSubmitPostForms(t *testing.T) {
 				<select name="target" required><option value="prod" selected>Production</option></select>
 				<button type="submit">Delete Forever</button>
 			</form>
+			<form method="get" action="/delete-item">
+				<button type="submit" formmethod="post">Formmethod Override</button>
+			</form>
+			<form method="get" data-cui-rpc="/delete-item" action="/delete-item">
+				<button type="submit">RPC Default Post</button>
+			</form>
 		</main></body></html>`))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	_, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+	graph, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
 		Introspection: uiaudit.IntrospectionOptions{
 			BaseURL: srv.URL,
 			Pages:   []string{"/delete-item"},
 		},
 		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
 		Schemes:   []string{"light"},
-		// ProbeMutations defaults to false.
 	})
 	if err != nil {
 		t.Fatalf("uiaudit.Run: %v", err)
 	}
+	assertRouteCaptured(t, graph, "/delete-item", "desktop")
 	if got := postHits.Load(); got != 0 {
 		t.Fatalf("ProbeMutations=false submitted POST form %d time(s); read-only audit must never mutate data", got)
 	}
+}
+
+func TestA11yBaselineWaiverIncludesIdentity(t *testing.T) {
+	graph := &uiaudit.AuditGraph{
+		Findings: []uiaudit.AuditFinding{{
+			Route:      "/page",
+			Viewport:   "desktop",
+			Scheme:     "light",
+			RuleID:     uiaudit.RuleA11yViolation,
+			Selector:   "#btn",
+			Summary:    "[color-contrast] low contrast",
+			LayoutHash: "samehash",
+		}},
+	}
+	path := filepath.Join(t.TempDir(), "baseline.json")
+	if err := uiaudit.SaveBaseline(path, graph); err != nil {
+		t.Fatal(err)
+	}
+	b, err := uiaudit.LoadBaseline(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := &uiaudit.AuditGraph{
+		Findings: []uiaudit.AuditFinding{
+			{Route: "/page", Viewport: "desktop", Scheme: "light", RuleID: uiaudit.RuleA11yViolation, Selector: "#btn", Summary: "[color-contrast] low contrast", LayoutHash: "samehash"},
+			{Route: "/page", Viewport: "desktop", Scheme: "light", RuleID: uiaudit.RuleA11yViolation, Selector: "#btn", Summary: "[button-name] missing label", LayoutHash: "samehash"},
+			{Route: "/page", Viewport: "desktop", Scheme: "light", RuleID: uiaudit.RuleA11yViolation, Selector: "#other", Summary: "[color-contrast] low contrast", LayoutHash: "samehash"},
+		},
+	}
+	if waived := uiaudit.ApplyBaseline(next, b); waived != 1 {
+		t.Fatalf("ApplyBaseline waived %d, want 1", waived)
+	}
+	if !next.Findings[0].Waived || next.Findings[1].Waived || next.Findings[2].Waived {
+		t.Fatalf("unexpected waiver flags: %+v", next.Findings)
+	}
+}
+
+func TestParseAuditOutputRejectsConflictingTrailingPass(t *testing.T) {
+	raw := "PASS: clean\nISSUE:\nrule=filter_chrome_bloat node=none severity=medium reason=stacked controls"
+	if _, err := uiaudit.ParseAuditOutput(raw); err == nil {
+		t.Fatal("expected ParseAuditOutput to reject conflicting trailing output after PASS")
+	}
+}
+
+func TestVerifierKeepsMeasuredOffenderAndMobileGate(t *testing.T) {
+	snap := &uiaudit.PageSnapshot{
+		Context:  uiaudit.PageContext{Path: "/p", PageKind: "custom"},
+		Viewport: uiaudit.ViewportSpec{Name: "desktop", Width: 1280, Height: 900, Mobile: false},
+		Scheme:   "light",
+		Nodes: []uiaudit.LayoutNode{
+			{Selector: "#header", Tag: "header", Kind: "header", Rect: uiaudit.DOMRect{X: 0, Y: 0, Width: 1280, Height: 60}},
+			{Selector: "#wide-card", Tag: "div", Kind: "card", Rect: uiaudit.DOMRect{X: 0, Y: 80, Width: 1400, Height: 100}},
+		},
+		Overflow: uiaudit.OverflowMeasurement{
+			DocScrollWidth: 1400,
+			DocClientWidth: 1280,
+			OverflowPx:     120,
+			OffenderIdx:    1,
+			OffenderSel:    "#wide-card",
+		},
+		Hierarchy: uiaudit.HierarchyMeasurement{
+			TinyTouchTargetCount: 2,
+			IOSZoomInputCount:    2,
+		},
+	}
+	_, mask := uiaudit.MaskLayoutSnapshot(snap)
+	parsed, err := uiaudit.ParseAuditOutput("ISSUE:\nrule=horizontal_overflow node=$NODE0 severity=high reason=overflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := uiaudit.VerifyParsedOutput(parsed, snap, mask, uiaudit.StageBYOLLM, 0.9)
+	if err != nil || len(findings) != 1 {
+		t.Fatalf("VerifyParsedOutput: %+v err=%v", findings, err)
+	}
+	if findings[0].Selector != "#wide-card" || !strings.Contains(findings[0].Evidence, "#wide-card") {
+		t.Fatalf("unrelated slot overwrote measured offender: %+v", findings[0])
+	}
+	for _, rule := range []string{uiaudit.RuleTouchTargetTooSmall, uiaudit.RuleIOSInputZoom} {
+		p, err := uiaudit.ParseAuditOutput("ISSUE:\nrule=" + rule + " node=none severity=medium reason=mobile rule on desktop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := uiaudit.VerifyParsedOutput(p, snap, mask, uiaudit.StageBYOLLM, 0.9); err == nil {
+			t.Fatalf("expected desktop viewport to reject mobile-only rule %s", rule)
+		}
+	}
+}
+
+func TestBYOLLMEscalateAndProbePreserveEscalation(t *testing.T) {
+	for _, reply := range []string{"ESCALATE: needs visual review", "PROBE:\nCLICK $NODE0"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"message": map[string]any{"content": reply},
+				}},
+			})
+		}))
+		byo := uiaudit.NewBYOLLMAuditor(uiaudit.LLMConfig{Endpoint: srv.URL, Model: "m", Provider: "openai"})
+		node := uiaudit.EvaluateSnapshot(context.Background(), escalatingFilterSnapshot(), nil, uiaudit.RunConfig{BYOLLM: byo})
+		srv.Close()
+		if node.Status != uiaudit.AuditEscalate {
+			t.Fatalf("reply %q changed status to %s, want escalate", reply, node.Status)
+		}
+	}
+}
+
+func TestDiscoverAppAsUserFailureAndCrossOriginRedirectGuard(t *testing.T) {
+	if _, err := uiaudit.DiscoverApp(context.Background(), uiaudit.IntrospectionOptions{
+		BaseURL: "http://127.0.0.1:1",
+		AsUser:  "admin@example.com",
+	}); err == nil {
+		t.Fatal("expected DiscoverApp to fail when AsUser is set without MCP key")
+	}
+
+	var gotKey atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gofastr-Dev-Key") != "" {
+			gotKey.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" {
+			http.Redirect(w, r, other.URL+"/mcp", http.StatusTemporaryRedirect)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer redir.Close()
+
+	_, _ = uiaudit.DiscoverApp(context.Background(), uiaudit.IntrospectionOptions{
+		BaseURL: redir.URL,
+		MCPKey:  "secret-proof",
+		Pages:   []string{"/"},
+		Client:  &http.Client{},
+	})
+	if gotKey.Load() != 0 {
+		t.Fatal("X-Gofastr-Dev-Key leaked across cross-origin redirect")
+	}
+}
+
+func TestLiveBrowserHTTP500AndTableClipPriority(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/boom", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`<!doctype html><html><body><main><h1>Server Error</h1></main></body></html>`))
+	})
+	mux.HandleFunc("/two-tables", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><style>
+			body{margin:0;padding:16px}
+			.wrap{width:600px;overflow-x:auto;margin-bottom:24px}
+			.t1{width:645px;border-collapse:collapse}
+			.t2{width:690px;border-collapse:collapse}
+			td,th{white-space:nowrap;padding:8px}
+		</style></head><body><main>
+			<div class="wrap"><table class="t1"><tbody><tr><td>Item</td><td style="width:520px">Detail</td><td><button>Edit</button></td></tr></tbody></table></div>
+			<div class="wrap"><table class="t2"><tbody><tr><td>Wide text only</td><td style="width:620px">No action controls here</td></tr></tbody></table></div>
+		</main></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	graph, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+		Introspection: uiaudit.IntrospectionOptions{
+			BaseURL: srv.URL,
+			Pages:   []string{"/boom", "/two-tables"},
+		},
+		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		Schemes:   []string{"light"},
+	})
+	if err != nil {
+		t.Fatalf("uiaudit.Run: %v", err)
+	}
+	if len(graph.Unreachable) != 1 || graph.Unreachable[0].Route != "/boom" {
+		t.Fatalf("expected /boom HTTP 500 in Unreachable, got %+v", graph.Unreachable)
+	}
+	assertHasFindingRule(t, graph.Findings, "/two-tables", uiaudit.RuleDesktopTableClip, "second wider non-action table overwrote clipped-action table")
 }

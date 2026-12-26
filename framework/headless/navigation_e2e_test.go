@@ -18,6 +18,7 @@ import (
 )
 
 func TestE2E_ThemeToggleArrivingAsASwapRootIsInitialised(t *testing.T) {
+	t.Parallel()
 	// The pill group exactly as the component renders it: every option
 	// unchecked, because the scheme it should reflect arrives only
 	// with the module's pass.
@@ -64,6 +65,7 @@ func TestE2E_ThemeToggleArrivingAsASwapRootIsInitialised(t *testing.T) {
 // must not pull focus out of the editor. A chord fires with Shift only
 // when it names Shift or Shift is how its character is typed ("?").
 func TestE2E_ChordSkipsRichTextEditors(t *testing.T) {
+	t.Parallel()
 	page := `<div data-hui-shortcut-focus="/" data-hui-shortcut-target="#q"><input id="q" name="q"></div>` +
 		`<button type="button" data-hui-shortcut-click="k" onclick="window.__k=(window.__k||0)+1">K</button>` +
 		`<button type="button" data-hui-shortcut-click="?" onclick="window.__help=(window.__help||0)+1">Help</button>` +
@@ -114,6 +116,7 @@ func TestE2E_ChordSkipsRichTextEditors(t *testing.T) {
 // Up, Opt, Control), and Alt+<alnum> matches e.code when macOS Option composes
 // a non-ASCII e.key (such as Option+R -> "®"), while still refusing extra Shift.
 func TestE2E_ChordMatchesAliasesAndMacOptionCode(t *testing.T) {
+	t.Parallel()
 	page := `<button type="button" data-hui-shortcut-click="Alt+R" onclick="window.__altR=(window.__altR||0)+1">Refresh</button>` +
 		`<button type="button" data-hui-shortcut-click="Opt+K" onclick="window.__optK=(window.__optK||0)+1">OptK</button>` +
 		`<button type="button" data-hui-shortcut-click="Esc" onclick="window.__esc=(window.__esc||0)+1">Esc</button>` +

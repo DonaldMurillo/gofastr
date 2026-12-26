@@ -3,6 +3,7 @@ package analyzers
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"path"
 	"path/filepath"
@@ -170,51 +171,190 @@ func checkTenantMisconfigured(p *contracts.Pass) []contracts.Diagnostic {
 	if len(entities) == 0 {
 		return nil
 	}
-	tenantMiddlewareMounted, usesTenantPkg := detectTenantWiring(p)
+	mountedPkgs, usesTenantPkg := detectTenantWiring(p)
+	authW := AuthWiring(p)
+	importers := reverseGraph(authW.Imports)
 
 	var out []contracts.Diagnostic
 	for _, e := range entities {
 		if frameworkSource(p, e.File) {
 			continue
 		}
-		if d, ok := checkEntityTenantConfig(p, e, tenantMiddlewareMounted, usesTenantPkg); ok {
+		mounted := pkgCovered(e.Package, mountedPkgs, authW.Imports, importers)
+		if d, ok := checkEntityTenantConfig(p, e, mounted, usesTenantPkg); ok {
 			out = append(out, d)
 		}
 	}
 	return out
 }
 
-func detectTenantWiring(p *contracts.Pass) (mounted, usesPkg bool) {
+func pkgCovered(pkg string, mounted map[string]bool, imports, importers map[string]map[string]bool) bool {
+	for linker := range closure(pkg, importers) {
+		for linked := range closure(linker, imports) {
+			if mounted[linked] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func detectTenantWiring(p *contracts.Pass) (mounted map[string]bool, usesPkg bool) {
+	mounted = map[string]bool{}
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
 		if !ok {
 			continue
 		}
+		pkg := f.Package
+		if p.ModulePath == "" {
+			pkg = ""
+		}
 		if importsAny(file, "framework/tenant") {
 			usesPkg = true
 		}
-		if fileMountsTenantMiddleware(file) {
-			mounted = true
+		if fileInstallsTenantMiddleware(file) {
+			mounted[pkg] = true
 			usesPkg = true
 		}
 	}
 	return mounted, usesPkg
 }
 
-func fileMountsTenantMiddleware(file *ast.File) bool {
+func fileInstallsTenantMiddleware(file *ast.File) bool {
+	discarded := map[*ast.CallExpr]bool{}
+	assignedVars := map[string]bool{}
+	markTenantMiddlewareDiscardAndVars(file, discarded, assignedVars)
+
+	if hasDirectTenantMiddlewareInstall(file, discarded) {
+		return true
+	}
+	if len(assignedVars) == 0 {
+		return false
+	}
+	return hasInstalledVarUse(file, assignedVars)
+}
+
+func isTenantMiddlewareCtor(n ast.Node) (*ast.CallExpr, bool) {
+	_, method, call, isCall := selectorCall(n)
+	if isCall && (method == "TenantMiddleware" || method == "ResolveMiddleware") {
+		return call, true
+	}
+	return nil, false
+}
+
+func markTenantMiddlewareDiscardAndVars(file *ast.File, discarded map[*ast.CallExpr]bool, assignedVars map[string]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.ExprStmt:
+			if call, ok := isTenantMiddlewareCtor(unparen(v.X)); ok {
+				discarded[call] = true
+			}
+		case *ast.AssignStmt:
+			markTenantAssignVars(v.Lhs, v.Rhs, discarded, assignedVars)
+		case *ast.ValueSpec:
+			markTenantValueSpecVars(v, discarded, assignedVars)
+		}
+		return true
+	})
+}
+
+func markTenantAssignVars(lhs, rhs []ast.Expr, discarded map[*ast.CallExpr]bool, assignedVars map[string]bool) {
+	for i, expr := range rhs {
+		call, ok := isTenantMiddlewareCtor(unparen(expr))
+		if !ok {
+			continue
+		}
+		discarded[call] = true
+		if i < len(lhs) {
+			if id, ok := lhs[i].(*ast.Ident); ok && id.Name != "_" {
+				assignedVars[id.Name] = true
+			}
+		}
+	}
+}
+
+func markTenantValueSpecVars(vs *ast.ValueSpec, discarded map[*ast.CallExpr]bool, assignedVars map[string]bool) {
+	for i, expr := range vs.Values {
+		call, ok := isTenantMiddlewareCtor(unparen(expr))
+		if !ok {
+			continue
+		}
+		discarded[call] = true
+		if i < len(vs.Names) && vs.Names[i].Name != "_" {
+			assignedVars[vs.Names[i].Name] = true
+		}
+	}
+}
+
+func hasDirectTenantMiddlewareInstall(file *ast.File, discarded map[*ast.CallExpr]bool) bool {
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		_, method, _, isCall := selectorCall(n)
-		if isCall && (method == "TenantMiddleware" || method == "ResolveMiddleware") {
+		if call, ok := isTenantMiddlewareCtor(n); ok && !discarded[call] {
 			found = true
 			return false
 		}
 		return true
 	})
 	return found
+}
+
+func hasInstalledVarUse(file *ast.File, vars map[string]bool) bool {
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		switch v := n.(type) {
+		case *ast.CallExpr:
+			if identInMap(v.Fun, vars) || anyIdentInMap(v.Args, vars) {
+				found = true
+				return false
+			}
+		case *ast.ReturnStmt:
+			if anyIdentInMap(v.Results, vars) {
+				found = true
+				return false
+			}
+		case *ast.CompositeLit:
+			if anyCompositeValInMap(v.Elts, vars) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func identInMap(e ast.Expr, vars map[string]bool) bool {
+	id, ok := unparen(e).(*ast.Ident)
+	return ok && vars[id.Name]
+}
+
+func anyIdentInMap(exprs []ast.Expr, vars map[string]bool) bool {
+	for _, e := range exprs {
+		if identInMap(e, vars) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyCompositeValInMap(elts []ast.Expr, vars map[string]bool) bool {
+	for _, e := range elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok {
+			if identInMap(kv.Value, vars) {
+				return true
+			}
+		} else if identInMap(e, vars) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkEntityTenantConfig(p *contracts.Pass, e EntityInfo, mounted, usesPkg bool) (contracts.Diagnostic, bool) {
@@ -226,7 +366,7 @@ func checkEntityTenantConfig(p *contracts.Pass, e EntityInfo, mounted, usesPkg b
 		d.Evidence = map[string]string{"entity": e.Name, "issue": "tenant_middleware_missing"}
 		return d, true
 	}
-	if e.MultiTenant || !e.Exposed() || e.Public || !e.FieldsResolved {
+	if e.MultiTenant || e.ScopeUnread || !e.Exposed() || e.Public || !e.FieldsResolved {
 		return contracts.Diagnostic{}, false
 	}
 	tenantCol := findTenantColumn(e.Fields)
@@ -612,7 +752,7 @@ func checkUnverifiedWebhook(p *contracts.Pass) []contracts.Diagnostic {
 	}
 	var out []contracts.Diagnostic
 	for _, r := range table.Routes {
-		if !isCandidateWebhookRoute(p, r) || routeHasWebhookVerification(p, r.File) {
+		if !isCandidateWebhookRoute(p, r) || routeHasWebhookVerification(p, r) {
 			continue
 		}
 		d := diag(p, contracts.RuleUnverifiedWebhook, r.File, r.Pos, fmt.Sprintf(
@@ -629,7 +769,7 @@ func isCandidateWebhookRoute(p *contracts.Pass, r Route) bool {
 	if frameworkSource(p, r.File) || strings.HasPrefix(r.File, "examples/") {
 		return false
 	}
-	if strings.ToUpper(r.Method) != "POST" || r.Guarded {
+	if strings.ToUpper(r.Method) != "POST" {
 		return false
 	}
 	clean := path.Clean("/" + strings.TrimSpace(r.Pattern))
@@ -641,12 +781,116 @@ func isCandidateWebhookRoute(p *contracts.Pass, r Route) bool {
 	return false
 }
 
-func routeHasWebhookVerification(p *contracts.Pass, rel string) bool {
-	file, ok := p.AST(rel)
+func routeHasWebhookVerification(p *contracts.Pass, r Route) bool {
+	regFile, ok := p.AST(r.File)
 	if !ok {
 		return false
 	}
+	if fileVerifiesWebhook(regFile) {
+		return true
+	}
+	return handlerHasWebhookVerification(p, r, regFile)
+}
+
+func fileVerifiesWebhook(file *ast.File) bool {
 	return importsAny(file, "battery/webhook", "crypto/hmac") || fileHasWebhookVerification(file)
+}
+
+type handlerRef struct {
+	pkgAlias string
+	name     string
+	method   bool
+}
+
+func handlerHasWebhookVerification(p *contracts.Pass, r Route, regFile *ast.File) bool {
+	refs := parseHandlerRefs(r.Handler)
+	if len(refs) == 0 {
+		return false
+	}
+	aliases := importAliases(regFile)
+	regDir := filepath.ToSlash(filepath.Dir(r.File))
+	for _, ref := range refs {
+		if resolvedHandlerVerifiesWebhook(p, regDir, aliases, ref) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseHandlerRefs(handler string) []handlerRef {
+	expr, err := parser.ParseExpr(strings.TrimSpace(handler))
+	if err != nil {
+		return nil
+	}
+	var refs []handlerRef
+	collectHandlerRefs(expr, &refs)
+	return refs
+}
+
+func collectHandlerRefs(e ast.Expr, refs *[]handlerRef) {
+	switch v := unparen(e).(type) {
+	case *ast.Ident:
+		*refs = append(*refs, handlerRef{name: v.Name})
+	case *ast.SelectorExpr:
+		if id, ok := unparen(v.X).(*ast.Ident); ok {
+			*refs = append(*refs, handlerRef{pkgAlias: id.Name, name: v.Sel.Name, method: true})
+		}
+	case *ast.CallExpr:
+		collectHandlerRefs(v.Fun, refs)
+		for _, arg := range v.Args {
+			collectHandlerRefs(arg, refs)
+		}
+	}
+}
+
+func resolvedHandlerVerifiesWebhook(p *contracts.Pass, regDir string, aliases map[string]string, ref handlerRef) bool {
+	targetPkg, ok := resolveHandlerTargetPkg(p.ModulePath, aliases, ref.pkgAlias)
+	if !ok {
+		return false
+	}
+	wantMethod := ref.method && targetPkg == ""
+	for _, f := range p.AppFiles() {
+		if !matchesHandlerScope(f, regDir, targetPkg) {
+			continue
+		}
+		file, loaded := p.AST(f.Rel)
+		if loaded && fileDeclaresFunc(file, ref.name, wantMethod) && fileVerifiesWebhook(file) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveHandlerTargetPkg(modulePath string, aliases map[string]string, pkgAlias string) (string, bool) {
+	if pkgAlias == "" {
+		return "", true
+	}
+	impPath, ok := aliases[pkgAlias]
+	if !ok {
+		return "", true
+	}
+	modPkg, internal := modulePackage(modulePath, impPath)
+	return modPkg, internal
+}
+
+func matchesHandlerScope(f contracts.SourceFile, regDir, targetPkg string) bool {
+	if targetPkg != "" {
+		return f.Package == targetPkg
+	}
+	return filepath.ToSlash(filepath.Dir(f.Rel)) == regDir
+}
+
+func fileDeclaresFunc(file *ast.File, name string, wantMethod bool) bool {
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != name {
+			continue
+		}
+		if !wantMethod || fn.Recv != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func fileHasWebhookVerification(file *ast.File) bool {

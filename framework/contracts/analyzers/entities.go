@@ -58,12 +58,14 @@ type EntityInfo struct {
 	readGated   bool
 	OwnerField  string
 	MultiTenant bool
+	ScopeUnread bool
 	// AccessPermissions are the non-blank permission strings the Access block names.
 	AccessPermissions []string
 
-	File string
-	Line int
-	Pos  token.Pos
+	Package string
+	File    string
+	Line    int
+	Pos     token.Pos
 }
 
 // Exposed reports whether the entity has a generated surface at all.
@@ -266,7 +268,11 @@ func collectEntities(p *contracts.Pass) []EntityInfo {
 		if !ok || !importsAny(file, "framework", "framework/entity") {
 			continue
 		}
-		site := configSite{pass: p, file: f.Rel, aliases: importAliases(file)}
+		pkg := f.Package
+		if p.ModulePath == "" {
+			pkg = ""
+		}
+		site := configSite{pass: p, file: f.Rel, pkg: pkg, fileAST: file, aliases: importAliases(file)}
 		for _, decl := range file.Decls {
 			site.decl = decl
 			out = append(out, site.entities()...)
@@ -287,7 +293,7 @@ func (s configSite) entities() []EntityInfo {
 		if !litOK || !isLit {
 			return true
 		}
-		info := EntityInfo{Name: name, File: s.file, Line: s.pass.Position(call.Pos()).Line, Pos: call.Pos()}
+		info := EntityInfo{Name: name, Package: s.pkg, File: s.file, Line: s.pass.Position(call.Pos()).Line, Pos: call.Pos()}
 		readEntityConfig(lit, &info, s)
 		out = append(out, info)
 		return true
@@ -323,15 +329,19 @@ func readEntityConfig(lit *ast.CompositeLit, info *EntityInfo, site configSite) 
 		case "Table":
 			info.Table, _ = stringLit(kv.Value)
 		case "Scope":
-			readScope(kv.Value, info)
+			readScope(kv.Value, info, site)
 		case "Exposure":
 			readExposure(kv.Value, info, site)
 		}
 	}
 }
 
-func readScope(e ast.Expr, info *EntityInfo) {
-	lit := compositeOf(e)
+func readScope(e ast.Expr, info *EntityInfo, site configSite) {
+	lit, unread := site.scopeLit(e)
+	if unread {
+		info.ScopeUnread = true
+		return
+	}
 	if lit == nil {
 		return
 	}

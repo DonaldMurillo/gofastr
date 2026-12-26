@@ -12,6 +12,7 @@ import (
 )
 
 func TestSkeletonSheetHidesAnnouncements(t *testing.T) {
+	t.Parallel()
 	entry, ok := registry.Lookup("ui-skeleton-presets")
 	if !ok {
 		t.Fatal("preset stylesheet not registered")

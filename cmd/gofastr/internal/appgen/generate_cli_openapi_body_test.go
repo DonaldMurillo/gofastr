@@ -11,6 +11,7 @@ import (
 // parameter already holds gets no flag of its own rather than failing the
 // whole document. A webhook's {"url": ...} body is the common case.
 func TestOpenAPIBodyFieldWithoutFlagUsesJSON(t *testing.T) {
+	t.Parallel()
 	doc := mustDecodeDoc(t, `{"openapi":"3.0.3","paths":{"/posts/{postId}/hooks":{"post":{
 	  "operationId":"createHook",
 	  "parameters":[
@@ -58,6 +59,7 @@ func TestOpenAPIBodyFieldWithoutFlagUsesJSON(t *testing.T) {
 // when its schema says format: binary: sent raw, a multipart body has no
 // boundary and the server cannot read it.
 func TestOpenAPIBinaryBodySchema(t *testing.T) {
+	t.Parallel()
 	body := func(ct, schema string) map[string]any {
 		return mustDecodeDoc(t, `{"openapi":"3.0.3",
 		  "components":{"schemas":{"Upload":{"type":"string","format":"binary"}}},

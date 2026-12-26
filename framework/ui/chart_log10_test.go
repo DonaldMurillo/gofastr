@@ -11,6 +11,7 @@ import (
 // came out -307.95, so the scale jumped to 1e-308 and the tallest bar
 // shrank to the 2px floor. Run under GOARCH=amd64 to see it.
 func TestChartScaleHoldsForSubnormals(t *testing.T) {
+	t.Parallel()
 	for _, v := range []float64{1e-310, 3e-315, 5e-324} {
 		if got := niceCeil(v); got != 0 && (got < v || got > 10*v) {
 			t.Errorf("niceCeil(%g) = %g, want a clean maximum within a decade of it", v, got)

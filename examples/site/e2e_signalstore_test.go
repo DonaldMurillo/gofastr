@@ -178,6 +178,7 @@ var interactiveSlugs = []string{
 // This is exactly what made signal-animate / scroll-reveal "completely
 // broken" while the DOM-only assertions still passed.
 func TestE2E_InteractiveComponents_NoConsoleErrors(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -219,6 +220,7 @@ const dropdownPanelSettled = `(p=>!!p&&p.getClientRects().length>0&&p.getAnimati
 // pages that overflow horizontally. These are the failures DOM-presence
 // and single-computed-value assertions miss.
 func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -386,6 +388,7 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 // the top. Exercises both the section id and the SPA router preserving +
 // honoring the hash on client-side navigation.
 func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -438,6 +441,7 @@ func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
 // into view. Without the registered cui-reveal CSS the box never hides and
 // the reveal does nothing.
 func TestE2E_ScrollRevealAnimates(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -476,6 +480,7 @@ func TestE2E_ScrollRevealAnimates(t *testing.T) {
 // app's own CSS keyed on that class; the site ships no CSS, so the test
 // pins the class the runtime owns rather than a max-height the site drew.
 func TestE2E_SignalAnimateExpands(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -513,6 +518,7 @@ func TestE2E_SignalAnimateExpands(t *testing.T) {
 // live site: the value is seeded before interaction, and one producer click
 // updates every bound consumer client-side.
 func TestE2E_SignalStoreFanout(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

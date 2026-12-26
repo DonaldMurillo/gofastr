@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -46,6 +47,7 @@ func main() {
 	rawGGUF := flag.Bool("raw-gguf", false, "also score standalone pure-Go GGUF output directly without Tier 0 / Calibrated S1 fallback")
 	limit := flag.Int("limit", 0, "optional max gold cases to run during -raw-gguf evaluation")
 	predsPath := flag.String("predictions", "", "score a predictions.jsonl file produced by Colab")
+	allowSubset := flag.Bool("allow-subset", false, "score only predicted benchmark cases instead of counting missing cases as unmatched")
 	minConf := flag.Float64("min-confidence", 0.85, "minimum confidence threshold for neural acceptance")
 	flag.Parse()
 
@@ -67,7 +69,7 @@ func main() {
 		runGGUFEval(*ggufPath, *rawGGUF, *limit, cases, *minConf)
 	}
 	if *predsPath != "" {
-		scorePredictions(cases, *predsPath, *minConf)
+		scorePredictions(cases, *predsPath, *minConf, *allowSubset)
 	}
 }
 
@@ -250,11 +252,18 @@ func matchesExpectedRule(wantRule string, findings []uiaudit.AuditFinding) bool 
 	return false
 }
 
-func scorePredictions(cases []goldCase, predsPath string, minConf float64) {
-	byID := make(map[string]goldCase, len(cases))
-	for _, c := range cases {
-		byID[c.ID] = c
-	}
+type predictionSummary struct {
+	total      int
+	benchmark  int
+	scored     int
+	missing    int
+	valid      int
+	matched    int
+	rejected   int
+	subsetMode bool
+}
+
+func scorePredictions(cases []goldCase, predsPath string, minConf float64, allowSubset bool) {
 	f, err := os.Open(predsPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "open predictions: %v\n", err)
@@ -262,57 +271,95 @@ func scorePredictions(cases []goldCase, predsPath string, minConf float64) {
 	}
 	defer f.Close()
 
-	total, valid, matched, rejected := 0, 0, 0, 0
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 1<<20), 4<<20)
-	for sc.Scan() {
-		counted, isValid, isMatched, isRejected := evalPredictionLine(sc.Text(), byID, minConf)
-		if !counted {
-			continue
-		}
-		total++
-		if isRejected {
-			rejected++
-		}
-		if isValid {
-			valid++
-		}
-		if isMatched {
-			matched++
-		}
-	}
-	if err := sc.Err(); err != nil {
-		fmt.Fprintf(os.Stderr, "scan predictions: %v\n", err)
+	sum, err := evaluatePredictions(cases, f, minConf, allowSubset)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "score predictions: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("[Predictions] total=%d verifier_valid=%d (%.1f%%) matched=%d (%.1f%%) rejected=%d\n",
-		total, valid, pct(valid, total), matched, pct(matched, total), rejected)
+	if sum.subsetMode {
+		fmt.Printf("[Predictions(subset)] total=%d/%d missing=%d verifier_valid=%d (%.1f%%) matched=%d (%.1f%%) rejected=%d\n",
+			sum.scored, sum.benchmark, sum.missing, sum.valid, pct(sum.valid, sum.total), sum.matched, pct(sum.matched, sum.total), sum.rejected)
+		return
+	}
+	fmt.Printf("[Predictions] total=%d scored=%d missing=%d verifier_valid=%d (%.1f%%) matched=%d (%.1f%%) rejected=%d\n",
+		sum.total, sum.scored, sum.missing, sum.valid, pct(sum.valid, sum.total), sum.matched, pct(sum.matched, sum.total), sum.rejected)
 }
 
-func evalPredictionLine(rawLine string, byID map[string]goldCase, minConf float64) (counted, valid, matched, rejected bool) {
-	line := strings.TrimSpace(rawLine)
-	if line == "" {
-		return false, false, false, false
+func evaluatePredictions(cases []goldCase, r io.Reader, minConf float64, allowSubset bool) (predictionSummary, error) {
+	byID := make(map[string]goldCase, len(cases))
+	for _, c := range cases {
+		byID[c.ID] = c
 	}
-	var pr predictionRow
-	if err := json.Unmarshal([]byte(line), &pr); err != nil {
-		return false, false, false, false
+	seen := make(map[string]bool, len(byID))
+	sum := predictionSummary{benchmark: len(byID), subsetMode: allowSubset}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 1<<20), 4<<20)
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var pr predictionRow
+		if err := json.Unmarshal([]byte(line), &pr); err != nil {
+			return predictionSummary{}, fmt.Errorf("line %d: invalid JSON: %w", lineNo, err)
+		}
+		gc, ok := byID[pr.ID]
+		if !ok {
+			continue
+		}
+		if seen[pr.ID] {
+			return predictionSummary{}, fmt.Errorf("line %d: duplicate prediction for benchmark case %q", lineNo, pr.ID)
+		}
+		seen[pr.ID] = true
+		sum.scored++
+		applyPredictionOutcome(&sum, pr, gc, minConf)
 	}
-	gc, ok := byID[pr.ID]
-	if !ok {
-		return false, false, false, false
+	if err := sc.Err(); err != nil {
+		return predictionSummary{}, fmt.Errorf("scan predictions: %w", err)
 	}
+	sum.missing = len(byID) - len(seen)
+	if allowSubset {
+		sum.total = sum.scored
+	} else {
+		sum.total = len(byID)
+	}
+	return sum, nil
+}
+
+func applyPredictionOutcome(sum *predictionSummary, pr predictionRow, gc goldCase, minConf float64) {
 	_, mask := uiaudit.MaskLayoutSnapshot(gc.Snapshot)
 	parsed, err := uiaudit.ParseAuditOutput(pr.Prediction)
 	if err != nil {
-		return true, false, false, true
+		sum.rejected++
+		return
 	}
 	if _, err := uiaudit.VerifyParsedOutput(parsed, gc.Snapshot, mask, uiaudit.StageNeuralGGUF, pr.Confidence); err != nil {
-		return true, false, false, true
+		sum.rejected++
+		return
 	}
+	sum.valid++
 	expParsed, _ := uiaudit.ParseAuditOutput(gc.Expected)
-	isMatched := parsed.Tag == expParsed.Tag && (pr.Confidence == 0 || pr.Confidence >= minConf || parsed.Tag == uiaudit.TagEscalate)
-	return true, true, isMatched, false
+	if predictionMatchesExpected(parsed, expParsed, pr.Confidence, minConf) {
+		sum.matched++
+	}
+}
+
+func predictionMatchesExpected(parsed, expParsed uiaudit.ParsedAuditOutput, conf, minConf float64) bool {
+	if parsed.Tag != expParsed.Tag {
+		return false
+	}
+	if conf != 0 && conf < minConf && parsed.Tag != uiaudit.TagEscalate {
+		return false
+	}
+	if parsed.Tag == uiaudit.TagIssue {
+		if len(parsed.Issues) == 0 || len(expParsed.Issues) == 0 {
+			return false
+		}
+		return parsed.Issues[0].RuleID == expParsed.Issues[0].RuleID
+	}
+	return true
 }
 
 func statusToTag(s uiaudit.AuditStatus) uiaudit.OutputTag {

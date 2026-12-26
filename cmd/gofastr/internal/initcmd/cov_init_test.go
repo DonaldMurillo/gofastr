@@ -164,6 +164,7 @@ func TestRunInitEmptyModuleExits(t *testing.T) {
 }
 
 func TestValidateProjectName(t *testing.T) {
+	t.Parallel()
 	good := []string{".", "myapp", "my-blog-app", "a1_b2"}
 	for _, n := range good {
 		if err := validateProjectName(n); err != nil {
@@ -182,6 +183,7 @@ func TestValidateProjectName(t *testing.T) {
 // succeeds there, so init reported "already exists". Refused on every OS
 // so a project made on Linux still checks out on Windows.
 func TestInitRefusesWindowsDeviceNames(t *testing.T) {
+	t.Parallel()
 	for _, n := range []string{"con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"} {
 		if err := validateProjectName(n); err == nil {
 			t.Errorf("validateProjectName(%q) = nil, want error", n)
@@ -195,6 +197,7 @@ func TestInitRefusesWindowsDeviceNames(t *testing.T) {
 }
 
 func TestClaudeMDWrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := writeCLAUDEmd(dir, []byte(claudeMD)); err != nil {
 		t.Fatal(err)

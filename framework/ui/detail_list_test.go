@@ -12,6 +12,7 @@ import (
 // shape: a lone Class used to produce class=" custom" (leading space)
 // because the string was appended after the Inline branch left it empty.
 func TestDetailListClassBuiltWithoutLeadingSpace(t *testing.T) {
+	t.Parallel()
 	h := string(DetailList(DetailListConfig{
 		Class: "custom",
 		Items: []DetailItem{{Label: "L", Value: render.Text("V")}},
@@ -36,6 +37,7 @@ func TestDetailListClassBuiltWithoutLeadingSpace(t *testing.T) {
 
 // Stacked names its variant class and refuses Inline beside it.
 func TestDetailListStackedVariant(t *testing.T) {
+	t.Parallel()
 	h := string(DetailList(DetailListConfig{Stacked: true, Items: []DetailItem{{Label: "L", Value: render.Text("V")}}}))
 	if !strings.Contains(h, `class="fui-detail-list fui-detail-list--stacked"`) {
 		t.Fatalf("Stacked lacks its class:\n%s", h)
@@ -50,6 +52,7 @@ func TestDetailListStackedVariant(t *testing.T) {
 
 // Spread names its variant class and refuses Inline or Stacked beside it.
 func TestDetailListSpreadVariant(t *testing.T) {
+	t.Parallel()
 	h := string(DetailList(DetailListConfig{Spread: true, Items: []DetailItem{{Label: "L", Value: render.Text("V")}}}))
 	if !strings.Contains(h, `class="fui-detail-list fui-detail-list--spread"`) {
 		t.Fatalf("Spread lacks its class:\n%s", h)
@@ -70,7 +73,25 @@ func TestDetailListSpreadVariant(t *testing.T) {
 // DetailList's label column reads the --ui-detail-list-label-track
 // knob and keeps the page default without it.
 func TestDetailListLabelTrackKnob(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(detailListCSS(style.Theme{}), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) 1fr;") {
 		t.Error("detail list label column does not read the knob with the old default")
+	}
+}
+
+func TestDetailListSpreadValueDoesNotClipFocusOutline(t *testing.T) {
+	t.Parallel()
+	css := detailListCSS(style.Theme{})
+	marker := `[data-cui-comp="ui-detail-list"].fui-detail-list--spread .fui-detail-list__value {`
+	idx := strings.Index(css, marker)
+	if idx < 0 {
+		t.Fatalf("missing spread value rule in CSS:\n%s", css)
+	}
+	block := css[idx:]
+	if end := strings.Index(block, "}"); end > 0 {
+		block = block[:end]
+	}
+	if strings.Contains(block, "overflow: hidden") {
+		t.Fatalf("spread value container must not clip child focus outlines:\n%s", block)
 	}
 }

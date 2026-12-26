@@ -22,6 +22,7 @@ import (
 // upload's hooks present beside the password shell.
 
 func TestE2E_DashboardSettingsJourney(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -138,6 +139,7 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 // answer), and the no-script POST redirects 303 with the outcome alone
 // in the query — never a typed value.
 func TestHeadlessSettingsHandlerAnswersBothWays(t *testing.T) {
+	t.Parallel()
 	island := httptest.NewRequest(http.MethodPost, dashboardSettingsPath,
 		strings.NewReader(`{"display":"","notify":"none","theme":"default"}`))
 	island.Header.Set("Content-Type", "application/json")
@@ -198,6 +200,7 @@ func TestHeadlessSettingsMultipartLimits(t *testing.T) {
 // alternative, the invoice table renders five rows with a sortable
 // column, and the settings form is still the last section, unchanged.
 func TestHeadlessDashboardComposesOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	for _, r := range landingRoutes {
 		page := body(t, dashboardRoutePath(r.Segment))
 		for _, probe := range []struct {
@@ -241,6 +244,7 @@ func TestHeadlessDashboardComposesOnEveryRoute(t *testing.T) {
 // level, both directions of both sortable columns, plus the island
 // endpoint's face and its unknown-theme refusal.
 func TestHeadlessDashboardInvoiceSorting(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		query       string
 		first, last string
@@ -297,6 +301,7 @@ func TestHeadlessDashboardInvoiceSorting(t *testing.T) {
 // on the same page carrying ?sort=amount&dir=asc with the table
 // re-rendered in that order.
 func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

@@ -12,6 +12,7 @@ import (
 // The status line's count is a number a reader reads, so it follows the
 // request's locale like the chart ticks do (2026-10-27 C14).
 func TestSearchCountFollowsLocale(t *testing.T) {
+	t.Parallel()
 	fr := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	cfg := searchFixture()
 	cfg.Ctx, cfg.Total = fr, 1234
@@ -39,6 +40,7 @@ func searchFixture() SearchResultsConfig {
 // A result renders as links a reader without script can follow, its
 // text escaped and its hits marked.
 func TestSearchResultsRendersLinks(t *testing.T) {
+	t.Parallel()
 	out := string(SearchResults(searchFixture()))
 	for _, want := range []string{
 		`<search class="fui-search__landmark" data-cui-comp="ui-search-input" data-cui-internal=""><form action="/search" class="fui-search__form" data-cui-internal="" method="GET">`,
@@ -63,6 +65,7 @@ func TestSearchResultsRendersLinks(t *testing.T) {
 // The status line counts the matches in the reader's words, and says
 // nothing before a query.
 func TestSearchResultsStatusWords(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		q     string
 		total int
@@ -86,6 +89,7 @@ func TestSearchResultsStatusWords(t *testing.T) {
 
 // More matches than a page holds draw pagination that keeps the query.
 func TestSearchResultsPaginates(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.Total, cfg.PerPage, cfg.Page = 45, 20, 2
 	out := string(SearchResults(cfg))
@@ -99,6 +103,7 @@ func TestSearchResultsPaginates(t *testing.T) {
 
 // The page count must not wrap at the top of int.
 func TestSearchResultsHugeTotal(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.Total, cfg.PerPage, cfg.Page = math.MaxInt, 20, 2
 	if out := string(SearchResults(cfg)); !strings.Contains(out, "data-search-page-pager") {
@@ -108,6 +113,7 @@ func TestSearchResultsHugeTotal(t *testing.T) {
 
 // A result URL that is not a safe link renders no live href.
 func TestSearchResultsCleansHrefs(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.Results[0].URL = "javascript:alert(1)"
 	cfg.Results[0].Sections[0].URL = "data:text/html,x"
@@ -119,6 +125,7 @@ func TestSearchResultsCleansHrefs(t *testing.T) {
 
 // ExtraAttrs cannot overwrite the hooks the page module reads.
 func TestSearchResultsKeepsHooks(t *testing.T) {
+	t.Parallel()
 	cfg := searchFixture()
 	cfg.ExtraAttrs = map[string]string{"data-test": "x", "data-search-page-query": "evil", "DATA-SEARCH-PAGE": "/evil"}
 	out := string(SearchResults(cfg))
@@ -131,6 +138,7 @@ func TestSearchResultsKeepsHooks(t *testing.T) {
 }
 
 func TestSearchResultsRequiresAction(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("no panic without Action")

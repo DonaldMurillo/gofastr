@@ -4,7 +4,17 @@
 set -u
 
 for attempt in 1 2 3; do
-  if sudo apt-get update && sudo apt-get install -y "$@"; then
+  if sudo DEBIAN_FRONTEND=noninteractive apt-get \
+    -o Acquire::http::Timeout=30 \
+    -o Acquire::https::Timeout=30 \
+    -o Acquire::Retries=2 \
+    -o DPkg::Lock::Timeout=60 \
+    update && sudo DEBIAN_FRONTEND=noninteractive apt-get \
+    -o Acquire::http::Timeout=30 \
+    -o Acquire::https::Timeout=30 \
+    -o Acquire::Retries=2 \
+    -o DPkg::Lock::Timeout=60 \
+    install -y "$@"; then
     exit 0
   fi
   [ "$attempt" -lt 3 ] || break

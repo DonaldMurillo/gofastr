@@ -221,6 +221,11 @@ func runRouteTasteCritic(ctx context.Context, cfg RunConfig, graph *AuditGraph, 
 	target.Findings = appendUniqueFindings(target.Findings, vFindings)
 	if len(target.Findings) > beforeLen {
 		graph.Findings = append(graph.Findings, target.Findings[beforeLen:]...)
+		wasEscalated := target.Status == AuditEscalate
+		markBlockingFailure(target)
+		if wasEscalated && target.Status != AuditEscalate && graph.Escalations > 0 {
+			graph.Escalations--
+		}
 	}
 	target.CritiqueNotes = append(target.CritiqueNotes, notes...)
 }
@@ -483,7 +488,7 @@ func tryLocalNeuralStage(ctx context.Context, node *AuditNode, snap *PageSnapsho
 
 func settleLocalNeuralOutput(node *AuditNode, parsed ParsedAuditOutput, res NeuralAuditResult, snap *PageSnapshot, mask *NodeMask, cfg RunConfig) (bool, bool) {
 	verified, verr := verifyParsedOutputWithThresholds(parsed, snap, mask, StageNeuralGGUF, res.Confidence, cfg.Thresholds)
-	if verr == nil && res.Confidence >= cfg.MinConfidence && parsed.Tag != TagEscalate {
+	if verr == nil && res.Confidence >= cfg.MinConfidence && parsed.Tag != TagEscalate && parsed.Tag != TagProbe {
 		node.Findings = appendUniqueFindings(node.Findings, verified)
 		node.Stage = StageNeuralGGUF
 		node.Confidence = res.Confidence
@@ -548,13 +553,23 @@ func tryBYOLLMStage(ctx context.Context, node *AuditNode, snap *PageSnapshot, ma
 	if verr != nil {
 		return
 	}
-	node.Findings = appendUniqueFindings(node.Findings, verified)
-	node.Stage = StageBYOLLM
-	node.Confidence = res.Confidence
-	if len(verified) > 0 {
-		node.Status = AuditFail
-	} else {
+	switch parsed.Tag {
+	case TagIssue:
+		node.Findings = appendUniqueFindings(node.Findings, verified)
+		node.Stage = StageBYOLLM
+		node.Confidence = res.Confidence
+		if len(verified) > 0 {
+			node.Status = AuditFail
+		}
+	case TagPass:
+		node.Stage = StageBYOLLM
+		node.Confidence = res.Confidence
 		node.Status = AuditPass
+	case TagEscalate:
+		node.Stage = StageBYOLLM
+		node.Confidence = res.Confidence
+		node.Status = AuditEscalate
+	case TagProbe:
 	}
 	node.Traces = append(node.Traces, AuditTrace{
 		Stage:      StageBYOLLM,

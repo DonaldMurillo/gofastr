@@ -49,6 +49,7 @@ func TestInitGeneratedMainUsesIsolationHelpers(t *testing.T) {
 // the friendly "sqlite" spelling and the wire "sqlite3" spelling must yield
 // identical, self-consistent pure-Go SQLite wiring.
 func TestInitSQLiteDriverAgreesEndToEnd(t *testing.T) {
+	t.Parallel()
 	for _, dbDriver := range []string{"sqlite", "sqlite3"} {
 		t.Run(dbDriver, func(t *testing.T) {
 			dir := t.TempDir()

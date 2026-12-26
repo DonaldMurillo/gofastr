@@ -146,19 +146,17 @@ type auditHookPayload struct {
 		FilePath   string `json:"file_path"`
 		TargetFile string `json:"TargetFile"`
 		Path       string `json:"path"`
+		Command    string `json:"command"`
 	} `json:"tool_input"`
 }
 
-// runAuditCodeHook handles PostToolUse hooks from Claude Code, Codex, and Antigravity.
-// It inspects only edited non-test .go files and emits compact non-blocking recipe/hygiene
-// nudges (always exiting 0 with zero noise when the edited file is clean).
 func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	payload, ok := readAuditHookPayload(stdin)
 	if !ok {
 		return
 	}
-	absRoot, relEdited, ok := resolveHookTarget(payload, fallbackRoot)
-	if !ok {
+	absRoot, targets := resolveHookTargets(payload, fallbackRoot)
+	if len(targets) == 0 {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
 	}
@@ -166,7 +164,10 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	if err != nil {
 		return
 	}
-	notes := collectHookNotes(graph, relEdited)
+	var notes []string
+	for _, relEdited := range targets {
+		notes = append(notes, collectHookNotes(graph, relEdited)...)
+	}
 	if len(notes) == 0 {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
@@ -174,7 +175,7 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	if len(notes) > 6 {
 		notes = append(notes[:6], fmt.Sprintf("- ... and %d more (run `gofastr audit code`)", len(notes)-6))
 	}
-	msg := "GoFastr recipe & hygiene check on " + relEdited + ":\n" + strings.Join(notes, "\n")
+	msg := "GoFastr recipe & hygiene check on " + strings.Join(targets, ", ") + ":\n" + strings.Join(notes, "\n")
 	_ = primitives.WriteHookOutput(stdout, payload.HookEvent, msg)
 }
 
@@ -184,16 +185,16 @@ func readAuditHookPayload(stdin io.Reader) (auditHookPayload, bool) {
 	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
 		return payload, false
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	if err := json.Unmarshal(raw, &payload); err != nil { //gofastr:allow(GOFASTR1407) decodes local CLI agent hook stdin JSON, not an HTTP or WebSocket request
 		return payload, false
 	}
 	return payload, true
 }
 
-func resolveHookTarget(payload auditHookPayload, fallbackRoot string) (string, string, bool) {
-	edited := firstNonEmptyTrimmed(payload.ToolInput.FilePath, payload.ToolInput.TargetFile, payload.ToolInput.Path)
-	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
-		return "", "", false
+func resolveHookTargets(payload auditHookPayload, fallbackRoot string) (string, []string) {
+	rawPaths := extractHookEditedPaths(payload)
+	if len(rawPaths) == 0 {
+		return "", nil
 	}
 	root := fallbackRoot
 	if root == "" {
@@ -201,7 +202,51 @@ func resolveHookTarget(payload auditHookPayload, fallbackRoot string) (string, s
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", "", false
+		return "", nil
+	}
+	seen := make(map[string]bool, len(rawPaths))
+	var targets []string
+	for _, edited := range rawPaths {
+		rel, ok := normalizeHookGoPath(absRoot, edited)
+		if !ok || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		targets = append(targets, rel)
+	}
+	return absRoot, targets
+}
+
+func extractHookEditedPaths(payload auditHookPayload) []string {
+	if edited := firstNonEmptyTrimmed(payload.ToolInput.FilePath, payload.ToolInput.TargetFile, payload.ToolInput.Path); edited != "" {
+		return []string{edited}
+	}
+	return parseApplyPatchPaths(payload.ToolInput.Command)
+}
+
+func parseApplyPatchPaths(command string) []string {
+	if strings.TrimSpace(command) == "" {
+		return nil
+	}
+	prefixes := []string{"*** Add File:", "*** Update File:", "*** Move to:"}
+	var paths []string
+	for _, line := range strings.Split(command, "\n") {
+		trimmed := strings.TrimSpace(line)
+		for _, pref := range prefixes {
+			if rest, ok := strings.CutPrefix(trimmed, pref); ok {
+				if p := strings.TrimSpace(rest); p != "" {
+					paths = append(paths, p)
+				}
+				break
+			}
+		}
+	}
+	return paths
+}
+
+func normalizeHookGoPath(absRoot, edited string) (string, bool) {
+	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
+		return "", false
 	}
 	absEdited := edited
 	if !filepath.IsAbs(absEdited) {
@@ -209,9 +254,9 @@ func resolveHookTarget(payload auditHookPayload, fallbackRoot string) (string, s
 	}
 	relEdited, err := filepath.Rel(absRoot, absEdited)
 	if err != nil || strings.HasPrefix(relEdited, "..") {
-		return "", "", false
+		return "", false
 	}
-	return absRoot, filepath.ToSlash(relEdited), true
+	return filepath.ToSlash(relEdited), true
 }
 
 func firstNonEmptyTrimmed(values ...string) string {

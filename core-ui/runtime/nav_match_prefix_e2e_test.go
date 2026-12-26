@@ -73,6 +73,7 @@ func navPrefixServer(t *testing.T) *httptest.Server {
 // routes. Apps register "/docs", not "/docs/", so requiring the trailing
 // slash made MatchPrefix silently useless for the ordinary case.
 func TestMatchPrefixCanonicalHrefOnDescendant(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -106,6 +107,7 @@ func TestMatchPrefixCanonicalHrefOnDescendant(t *testing.T) {
 // The href's own page counts as a match, with or without the trailing
 // slash on the href. Before, "/blog/" went dark on exactly /blog.
 func TestMatchPrefixMatchesOwnPage(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -139,6 +141,7 @@ func TestMatchPrefixMatchesOwnPage(t *testing.T) {
 // against a slashless href. Servers that canonicalise the other way
 // (redirecting /docs to /docs/) put the runtime in exactly this state.
 func TestMatchPrefixTrailingSlashPath(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -163,6 +166,7 @@ func TestMatchPrefixTrailingSlashPath(t *testing.T) {
 // Client-side navigation runs the same matcher, so a descendant reached
 // without a page load has to land in the same state as a cold load.
 func TestMatchPrefixAfterClientNav(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -198,6 +202,7 @@ func TestMatchPrefixAfterClientNav(t *testing.T) {
 // MatchPath there, and the value can differ from the href (an overview
 // link that owns a whole section). The href stays the fallback for the
 func TestMatchPrefixAttributeValueWinsOverHref(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 
@@ -224,6 +229,7 @@ func TestMatchPrefixAttributeValueWinsOverHref(t *testing.T) {
 }
 
 func TestMatchPrefixTrueReadsAsTheBareFlag(t *testing.T) {
+	t.Parallel()
 	srv := navPrefixServer(t)
 	ctx := chromedptest.Context(t)
 

@@ -25,6 +25,11 @@ type decodedContactTile struct {
 
 // BuildContactSheet stitches viewport/scheme screenshots and optional anchors into one labeled PNG.
 func BuildContactSheet(tiles []ContactTile) ([]byte, error) {
+	sheet, _, err := buildContactSheetWithLabels(tiles)
+	return sheet, err
+}
+
+func buildContactSheetWithLabels(tiles []ContactTile) ([]byte, []string, error) {
 	const (
 		tileW   = 420
 		maxH    = 520
@@ -32,9 +37,12 @@ func BuildContactSheet(tiles []ContactTile) ([]byte, error) {
 		gutter  = 16
 		maxCols = 4
 	)
-	decoded := decodeContactTiles(tiles, tileW, maxH)
+	decoded, err := decodeContactTiles(tiles, tileW, maxH)
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(decoded) == 0 {
-		return nil, fmt.Errorf("contact sheet has no valid PNG tiles")
+		return nil, nil, fmt.Errorf("contact sheet has no valid PNG tiles")
 	}
 
 	cols := min(len(decoded), maxCols)
@@ -51,6 +59,7 @@ func BuildContactSheet(tiles []ContactTile) ([]byte, error) {
 	bgCol := color.RGBA{R: 15, G: 15, B: 18, A: 255}
 	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: bgCol}, image.Point{}, draw.Src)
 
+	labels := make([]string, 0, len(decoded))
 	yOff := gutter
 	for r := 0; r < rows; r++ {
 		for c := 0; c < cols; c++ {
@@ -58,6 +67,7 @@ func BuildContactSheet(tiles []ContactTile) ([]byte, error) {
 			if idx >= len(decoded) {
 				break
 			}
+			labels = append(labels, decoded[idx].label)
 			drawContactTile(canvas, decoded[idx], gutter+c*(tileW+gutter), yOff, tileW, hdrH)
 		}
 		yOff += rowHeights[r] + gutter
@@ -65,12 +75,12 @@ func BuildContactSheet(tiles []ContactTile) ([]byte, error) {
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, canvas); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes(), labels, nil
 }
 
-func decodeContactTiles(tiles []ContactTile, tileW, maxH int) []decodedContactTile {
+func decodeContactTiles(tiles []ContactTile, tileW, maxH int) ([]decodedContactTile, error) {
 	decoded := make([]decodedContactTile, 0, len(tiles))
 	for _, t := range tiles {
 		if len(t.PNG) == 0 {
@@ -78,14 +88,14 @@ func decodeContactTiles(tiles []ContactTile, tileW, maxH int) []decodedContactTi
 		}
 		src, _, err := image.Decode(bytes.NewReader(t.PNG))
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("decode contact tile %q: %w", t.Label, err)
 		}
 		decoded = append(decoded, decodedContactTile{
 			label: strings.ToUpper(strings.TrimSpace(t.Label)),
 			img:   resizeNearestArea(src, tileW, maxH),
 		})
 	}
-	return decoded
+	return decoded, nil
 }
 
 func computeContactRowHeights(decoded []decodedContactTile, cols, rows, hdrH int) []int {
@@ -114,11 +124,9 @@ func drawContactTile(canvas *image.RGBA, dt decodedContactTile, x, y, tileW, hdr
 // BuildRouteContactSheet assembles standard route screenshots and anchors into one composite PNG.
 func BuildRouteContactSheet(nodes []AuditNode, route string, anchors TasteAnchors) ([]byte, []string, error) {
 	var tiles []ContactTile
-	var labels []string
 	appendTile := func(label string, pngBytes []byte) {
 		if len(pngBytes) > 0 {
 			tiles = append(tiles, ContactTile{Label: label, PNG: pngBytes})
-			labels = append(labels, label)
 		}
 	}
 
@@ -126,16 +134,15 @@ func BuildRouteContactSheet(nodes []AuditNode, route string, anchors TasteAnchor
 	appendTile("DESKTOP-DARK", findRouteScreenshot(nodes, route, "desktop", "dark"))
 	appendTile("MOBILE-LIGHT", findRouteScreenshot(nodes, route, "mobile", "light"))
 	if len(tiles) == 0 {
-		tiles, labels = collectFallbackRouteTiles(nodes, route)
+		tiles = collectFallbackRouteTiles(nodes, route)
 	}
-	appendAnchorTile(&tiles, &labels, "ANCHOR-GOLDEN", anchors.Golden)
-	appendAnchorTile(&tiles, &labels, "ANCHOR-ANTI", anchors.AntiGolden)
+	appendAnchorTile(&tiles, "ANCHOR-GOLDEN", anchors.Golden)
+	appendAnchorTile(&tiles, "ANCHOR-ANTI", anchors.AntiGolden)
 
 	if len(tiles) == 0 {
 		return nil, nil, fmt.Errorf("no screenshots available for route %s", route)
 	}
-	sheet, err := BuildContactSheet(tiles)
-	return sheet, labels, err
+	return buildContactSheetWithLabels(tiles)
 }
 
 func findRouteScreenshot(nodes []AuditNode, route, vp, scheme string) []byte {
@@ -147,24 +154,22 @@ func findRouteScreenshot(nodes []AuditNode, route, vp, scheme string) []byte {
 	return nil
 }
 
-func collectFallbackRouteTiles(nodes []AuditNode, route string) ([]ContactTile, []string) {
+func collectFallbackRouteTiles(nodes []AuditNode, route string) []ContactTile {
 	var tiles []ContactTile
-	var labels []string
 	for _, n := range nodes {
 		if n.Route != route || n.Snapshot == nil || len(n.Snapshot.ScreenshotPNG) == 0 {
 			continue
 		}
 		lbl := strings.ToUpper(n.Viewport + "-" + n.Scheme)
 		tiles = append(tiles, ContactTile{Label: lbl, PNG: n.Snapshot.ScreenshotPNG})
-		labels = append(labels, lbl)
 		if len(tiles) >= 3 {
 			break
 		}
 	}
-	return tiles, labels
+	return tiles
 }
 
-func appendAnchorTile(tiles *[]ContactTile, labels *[]string, label, path string) {
+func appendAnchorTile(tiles *[]ContactTile, label, path string) {
 	if path == "" {
 		return
 	}
@@ -173,25 +178,28 @@ func appendAnchorTile(tiles *[]ContactTile, labels *[]string, label, path string
 		return
 	}
 	*tiles = append(*tiles, ContactTile{Label: label, PNG: raw})
-	*labels = append(*labels, label)
 }
 
-func resizeNearestArea(src image.Image, dstW, maxH int) *image.RGBA {
+func resizeNearestArea(src image.Image, tileW, maxH int) *image.RGBA {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
 	if sw <= 0 || sh <= 0 {
-		return image.NewRGBA(image.Rect(0, 0, dstW, 100))
+		return image.NewRGBA(image.Rect(0, 0, tileW, 100))
 	}
-	dstH := clampInt(int(math.Round(float64(sh)*float64(dstW)/float64(sw))), 1, maxH)
-	out := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-	sx := float64(sw) / float64(dstW)
-	sy := float64(sh) / float64(dstH)
-	for y := 0; y < dstH; y++ {
+	scale := math.Min(float64(tileW)/float64(sw), float64(maxH)/float64(sh))
+	renderW := clampInt(int(math.Round(float64(sw)*scale)), 1, tileW)
+	renderH := clampInt(int(math.Round(float64(sh)*scale)), 1, maxH)
+	out := image.NewRGBA(image.Rect(0, 0, tileW, renderH))
+	draw.Draw(out, out.Bounds(), &image.Uniform{C: color.RGBA{R: 15, G: 15, B: 18, A: 255}}, image.Point{}, draw.Src)
+	xOff := (tileW - renderW) / 2
+	sx := float64(sw) / float64(renderW)
+	sy := float64(sh) / float64(renderH)
+	for y := 0; y < renderH; y++ {
 		y0, y1 := sampleAxisBounds(sb.Min.Y, sb.Max.Y, y, sy)
-		for x := 0; x < dstW; x++ {
+		for x := 0; x < renderW; x++ {
 			x0, x1 := sampleAxisBounds(sb.Min.X, sb.Max.X, x, sx)
 			if c, ok := averageRectRGBA(src, x0, y0, x1, y1); ok {
-				out.SetRGBA(x, y, c)
+				out.SetRGBA(xOff+x, y, c)
 			}
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -117,14 +118,18 @@ func bodyLineHeightDeviation(ratio float64) float64 {
 }
 
 func minTasteAPCA(tv *TasteVector) float64 {
-	minAPCA := 75.0
 	if !tv.HasDOMTelemetry {
-		return minAPCA
+		return 75.0
 	}
-	if tv.MinBodyAPCALc > 0 {
+	hasBody, hasMuted := textContrastPresence(tv)
+	if !hasBody && !hasMuted {
+		return 75.0
+	}
+	minAPCA := 108.0
+	if hasBody {
 		minAPCA = tv.MinBodyAPCALc
 	}
-	if tv.MinMutedAPCALc > 0 && tv.MinMutedAPCALc < minAPCA {
+	if hasMuted && tv.MinMutedAPCALc < minAPCA {
 		minAPCA = tv.MinMutedAPCALc
 	}
 	return minAPCA
@@ -205,9 +210,13 @@ func LoadBradleyTerryModel(path string) (*BradleyTerryModel, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("decode calibration weights %s: %w", path, err)
 	}
-	want := len(TasteFeatureNames())
+	wantNames := TasteFeatureNames()
+	want := len(wantNames)
 	if len(m.BaseWeights) != want || len(m.Means) != want || len(m.Stds) != want {
 		return nil, fmt.Errorf("calibration weights %s feature mismatch: got %d, want %d", path, len(m.BaseWeights), want)
+	}
+	if !slices.Equal(m.FeatureNames, wantNames) {
+		return nil, fmt.Errorf("calibration weights %s feature_names mismatch", path)
 	}
 	return &m, nil
 }
@@ -484,17 +493,18 @@ func TrainBradleyTerry(pairs []TastePair, opts TrainBTOpts) (*BradleyTerryModel,
 	trainCorrect := countCorrectDiffs(model.BaseWeights, diffs)
 	trainAcc := float64(trainCorrect) / float64(len(pairs))
 
-	appsMap, appKeys := groupPairsByApp(pairs)
-	splitMethod, valCorrect, valTotal := evaluateBTValidation(diffs, appsMap, appKeys, trainCorrect, d, opts, priorW, priorPull)
+	appsMap, appKeys, allNamed := groupPairsByApp(pairs)
+	splitMethod, valCorrect, valTotal := evaluateBTValidation(diffs, appsMap, appKeys, allNamed, d, opts, priorW, priorPull)
 	valAcc := 0.0
 	if valTotal > 0 {
 		valAcc = float64(valCorrect) / float64(valTotal)
 	}
 	model.ValAccuracy = round3(valAcc)
+	distinctApps := countDistinctNamedApps(pairs)
 
 	return model, TrainBTReport{
 		Pairs:          len(pairs),
-		DistinctApps:   len(appKeys),
+		DistinctApps:   distinctApps,
 		TrainAccuracy:  round3(trainAcc),
 		ValAccuracy:    round3(valAcc),
 		ValSplitMethod: splitMethod,
@@ -642,11 +652,23 @@ func countCorrectDiffs(w []float64, diffs [][]float64) int {
 	return correct
 }
 
-func groupPairsByApp(pairs []TastePair) (map[string][]int, []string) {
+func countDistinctNamedApps(pairs []TastePair) int {
+	seen := map[string]bool{}
+	for _, p := range pairs {
+		if p.AppID != "" {
+			seen[p.AppID] = true
+		}
+	}
+	return len(seen)
+}
+
+func groupPairsByApp(pairs []TastePair) (map[string][]int, []string, bool) {
 	appsMap := map[string][]int{}
+	allNamed := true
 	for i, p := range pairs {
 		aid := p.AppID
 		if aid == "" {
+			allNamed = false
 			aid = fmt.Sprintf("pair-%d", i)
 		}
 		appsMap[aid] = append(appsMap[aid], i)
@@ -656,28 +678,55 @@ func groupPairsByApp(pairs []TastePair) (map[string][]int, []string) {
 		appKeys = append(appKeys, k)
 	}
 	sort.Strings(appKeys)
-	return appsMap, appKeys
+	return appsMap, appKeys, allNamed
 }
 
-func evaluateBTValidation(diffs [][]float64, appsMap map[string][]int, appKeys []string, trainCorrect, d int, opts TrainBTOpts, priorW []float64, priorPull float64) (string, int, int) {
-	if len(appKeys) < 2 {
-		return "pair_cv", trainCorrect, len(diffs)
+func evaluateBTValidation(diffs [][]float64, appsMap map[string][]int, appKeys []string, allNamed bool, d int, opts TrainBTOpts, priorW []float64, priorPull float64) (string, int, int) {
+	maxFolds := max(2, opts.Folds)
+	if allNamed && len(appKeys) >= 2 {
+		folds := partitionAppFolds(appsMap, appKeys, maxFolds)
+		correct, total := runBTFolds(diffs, folds, d, opts, priorW, priorPull)
+		return "app_grouped_cv", correct, total
 	}
+	folds := partitionPairFolds(len(diffs), maxFolds)
+	correct, total := runBTFolds(diffs, folds, d, opts, priorW, priorPull)
+	return "pair_cv", correct, total
+}
+
+func partitionAppFolds(appsMap map[string][]int, appKeys []string, maxFolds int) [][]int {
+	k := min(len(appKeys), maxFolds)
+	folds := make([][]int, k)
+	for i, key := range appKeys {
+		folds[i%k] = append(folds[i%k], appsMap[key]...)
+	}
+	return folds
+}
+
+func partitionPairFolds(n, maxFolds int) [][]int {
+	k := min(n, maxFolds)
+	folds := make([][]int, k)
+	for i := 0; i < n; i++ {
+		folds[i%k] = append(folds[i%k], i)
+	}
+	return folds
+}
+
+func runBTFolds(diffs [][]float64, folds [][]int, d int, opts TrainBTOpts, priorW []float64, priorPull float64) (int, int) {
 	valCorrect, valTotal := 0, 0
-	for _, heldApp := range appKeys {
-		trainIdx := excludePairIndices(len(diffs), appsMap[heldApp])
+	for _, heldIdx := range folds {
+		trainIdx := excludePairIndices(len(diffs), heldIdx)
 		if len(trainIdx) == 0 {
 			continue
 		}
 		wFold := fitBTLogistic(diffs, trainIdx, d, opts.Lambda, opts.LR, opts.Steps, priorW, priorPull)
-		for _, idx := range appsMap[heldApp] {
+		for _, idx := range heldIdx {
 			valTotal++
 			if dot(wFold, diffs[idx]) > 0 {
 				valCorrect++
 			}
 		}
 	}
-	return "app_grouped_cv", valCorrect, valTotal
+	return valCorrect, valTotal
 }
 
 func excludePairIndices(total int, excluded []int) []int {

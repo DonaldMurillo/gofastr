@@ -12,6 +12,7 @@ import (
 // entry drew a cell with no class at all. A centered Truncate column
 // was neither centered nor cut, so one long value widened the table.
 func TestDataTableEveryAlignAndWidthVariantIsDressed(t *testing.T) {
+	t.Parallel()
 	widths := map[string]func(*Column){
 		"":         func(*Column) {},
 		"wrap":     func(c *Column) { c.Wrap = true },

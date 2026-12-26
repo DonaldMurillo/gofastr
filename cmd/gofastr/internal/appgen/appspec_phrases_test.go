@@ -10,6 +10,7 @@ import (
 )
 
 func TestScreenWordsArePhrases(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Shop", Module: "example.com/shop"},
 		Screens: []appspec.AppSpecScreen{{
@@ -40,6 +41,7 @@ func TestScreenWordsArePhrases(t *testing.T) {
 }
 
 func TestCrudPhrasesOwnNamespace(t *testing.T) {
+	t.Parallel()
 	p := appSpecCrudPhrases("Shop", "orders", "orders_crud")
 	s := appSpecScreenPhrases("Shop", "orders", "orders")
 	c := appSpecChromePhrases("Shop")
@@ -61,6 +63,7 @@ func TestCrudPhrasesOwnNamespace(t *testing.T) {
 // two English texts makes i18n.Define panic when the app starts. A
 // screen whose scope nothing else claims keeps its key.
 func TestFoldedScreenNamesOwnKeys(t *testing.T) {
+	t.Parallel()
 	screen := func(name, route, title string) appspec.AppSpecScreen {
 		return appspec.AppSpecScreen{Name: name, Route: route, Title: title,
 			Body: []appspec.AppSpecBlock{{Type: "paragraph", Text: title}}}
@@ -94,6 +97,7 @@ func TestFoldedScreenNamesOwnKeys(t *testing.T) {
 }
 
 func TestPhraseSlugCollisionNumbered(t *testing.T) {
+	t.Parallel()
 	p := appSpecScreenPhrases("Shop", "home", "home")
 	a := p.Use("Sign in")
 	b := p.Use("Sign in!")

@@ -8,6 +8,7 @@ import (
 )
 
 func TestProgressStepsRequiresAtLeastOneStep(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("ProgressSteps without Steps should panic")
@@ -17,6 +18,7 @@ func TestProgressStepsRequiresAtLeastOneStep(t *testing.T) {
 }
 
 func TestProgressStepsRendersOLWithNav(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{{Label: "A"}, {Label: "B"}},
 	}))
@@ -32,6 +34,7 @@ func TestProgressStepsRendersOLWithNav(t *testing.T) {
 }
 
 func TestProgressStepsCurrentEmitsAriaCurrent(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{
 			{Label: "Done", Status: ProgressStepComplete},
@@ -51,6 +54,7 @@ func TestProgressStepsCurrentEmitsAriaCurrent(t *testing.T) {
 }
 
 func TestProgressStepsCompleteWithHrefIsLink(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{
 			{Label: "Done", Status: ProgressStepComplete, Href: "/back"},
@@ -66,6 +70,7 @@ func TestProgressStepsCompleteWithHrefIsLink(t *testing.T) {
 // current step honor Href; the current step and later upcoming steps
 // ignore it so users can step back or advance one step without skipping.
 func TestProgressStepsLinksCompleteAndNextStepOnly(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{
 			{Label: "Done", Status: ProgressStepComplete, Href: "/back"},
@@ -92,6 +97,7 @@ func TestProgressStepsLinksCompleteAndNextStepOnly(t *testing.T) {
 }
 
 func TestProgressStepsVerticalOrientation(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Orientation: ProgressStepsVertical,
 		Steps:       []ProgressStep{{Label: "A"}},
@@ -102,6 +108,7 @@ func TestProgressStepsVerticalOrientation(t *testing.T) {
 }
 
 func TestProgressStepsRejectsUnknownStatus(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("ProgressSteps with unknown Status should panic")
@@ -116,6 +123,7 @@ func TestProgressStepsRejectsUnknownStatus(t *testing.T) {
 // component owns (#262): aria-label keeps its framework value; class
 // and data-cui-* case-variants are dropped.
 func TestProgressStepsExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Label: "Checkout", Class: "mine",
 		Steps: []ProgressStep{{Label: "A"}},
@@ -142,6 +150,7 @@ func TestProgressStepsExtraAttrsCannotOverrideOwned(t *testing.T) {
 // the next item's marker centre so multi-line hints never detach the
 // line from the circles.
 func TestProgressStepsVerticalConnectorGeometry(t *testing.T) {
+	t.Parallel()
 	css := progressStepsCSS(style.Theme{})
 	i := strings.Index(css, ".fui-progress-steps--vertical .fui-progress-steps__item:not(:last-child)::after")
 	if i < 0 {
@@ -165,6 +174,7 @@ func TestProgressStepsVerticalConnectorGeometry(t *testing.T) {
 // primitive derives "done" for every step before Current, so the
 // adapter names each state explicitly instead of leaning on that.
 func TestProgressStepsUpcomingBeforeCurrentIsTodo(t *testing.T) {
+	t.Parallel()
 	h := string(ProgressSteps(ProgressStepsConfig{
 		Steps: []ProgressStep{
 			{Label: "Skipped"},
