@@ -100,8 +100,9 @@ jobs:
             pr-review/ holds the pull request as text:
             - description.txt: its title and description.
             - files.txt: each changed file and the line of diff.patch it starts on.
-            - diff.patch: the diff. The number before a line is its line number in the new file.
-              A line that starts with ~ is the rest of the long line above it.
+            - diff.patch: the diff. Each line of the new file starts with its line number there.
+              The Read tool puts the row of diff.patch before that: the second number is the
+              file's. A line that starts with ~ is the rest of the long line above it.
             - earlier.txt: line comments by bots and maintainers, replies included. The number a
               line starts with is the thread's ID.
             - previous.txt: the summary comment of your last review, if there was one.
@@ -148,7 +149,8 @@ jobs:
               confidence_why: what to do before merging, or what is not settled, in one sentence.
             - summary: what your lines change, in two or three sentences, or in one if there are
               several parts. Leave the findings out.
-            - path and line: the new file's path and a numbered line of diff.patch.
+            - path and line: the new file's path and the line's number in that file, never its row
+              in diff.patch. A finding about removed code goes on the nearest numbered line.
             - severity: "must-fix" for a wrong result, a crash, lost data, a security hole, a
               broken rule, or a test that cannot fail. "nit" for a small point that harms
               nobody if it is never fixed. When unsure, "must-fix".
