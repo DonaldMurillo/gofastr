@@ -25,7 +25,6 @@ func (ch *CrudHandler) keyCols() []string {
 	return ch.PrimaryKey
 }
 
-// refuseBlankKeyParts refuses "" in a key column: no route could name the row.
 func (ch *CrudHandler) refuseBlankKeyParts(body map[string]any) error {
 	cols := ch.keyCols()
 	var fields map[string][]schema.Violation
@@ -43,8 +42,6 @@ func (ch *CrudHandler) refuseBlankKeyParts(body map[string]any) error {
 	return nil
 }
 
-// refuseNullKey refuses an inserted row whose key reads back NULL, inside the
-// write's transaction. SQLite stores NULL in most key columns.
 func (ch *CrudHandler) refuseNullKey(row map[string]any) error {
 	var fields map[string][]schema.Violation
 	for _, c := range ch.keyCols() {
@@ -66,8 +63,6 @@ func (ch *CrudHandler) refuseNullKey(row map[string]any) error {
 	return nil
 }
 
-// withKeyTiebreak appends every key column not already sorted on, so an
-// offset page is over a total order; with no sort, a managed created_at leads.
 func (ch *CrudHandler) withKeyTiebreak(sorts []filter.ParsedSort) []filter.ParsedSort {
 	out := slices.Clone(sorts)
 	if len(sorts) == 0 && ch.Entity != nil {
@@ -86,8 +81,6 @@ func (ch *CrudHandler) withKeyTiebreak(sorts []filter.ParsedSort) []filter.Parse
 	return out
 }
 
-// sortTerms is withKeyTiebreak with PinNulls set where pinsNulls says, so
-// every list path orders nulls as Postgres does.
 func (ch *CrudHandler) sortTerms(ctx context.Context, sorts []filter.ParsedSort) []filter.ParsedSort {
 	out := ch.withKeyTiebreak(sorts)
 	for i := range out {
@@ -96,8 +89,6 @@ func (ch *CrudHandler) sortTerms(ctx context.Context, sorts []filter.ParsedSort)
 	return out
 }
 
-// pinsNulls reports whether an ORDER BY on column must spell the null
-// position: the column can hold NULL and the database is SQLite.
 func (ch *CrudHandler) pinsNulls(ctx context.Context, column string) bool {
 	if ch.Entity == nil {
 		return false
@@ -111,16 +102,12 @@ func (ch *CrudHandler) pinsNulls(ctx context.Context, column string) bool {
 	return !ch.onPostgres(ctx)
 }
 
-// dialectMemo holds one handler's dialect, for a DB that is a wrapper
-// or a transaction and so has no *sql.DB to remember it under.
 type dialectMemo struct {
 	mu    sync.Mutex
 	known bool
 	pg    bool
 }
 
-// onPostgres is the one way a handler learns its dialect: asked once per
-// *sql.DB when there is one, else once per handler, in its memo.
 func (ch *CrudHandler) onPostgres(ctx context.Context) bool {
 	if handle := ch.dialectHandle(); handle != nil {
 		return isPostgres(ctx, handle, ch.conn(ctx))
@@ -136,14 +123,10 @@ func (ch *CrudHandler) onPostgres(ctx context.Context) bool {
 	return ch.dialect.pg
 }
 
-// forEntity is a handler for another entity on this handler's database,
-// sharing what it knows of the dialect; for posture and gate probes.
 func (ch *CrudHandler) forEntity(ent *entity.Entity) *CrudHandler {
 	return &CrudHandler{Entity: ent, DB: ch.DB, Registry: ch.Registry, root: ch.root, dialect: ch.dialect, stmts: ch.stmts}
 }
 
-// probeDialect asks q for SELECT version(); certain is false for an
-// error other than SQLite's "no such function".
 func probeDialect(ctx context.Context, q query.RowQueryer) (pg, certain bool) {
 	pg, err := query.ProbePostgres(ctx, q)
 	if err != nil {
@@ -173,8 +156,6 @@ func (ch *CrudHandler) isKeyCol(col string) bool {
 	return false
 }
 
-// keyCond is "a = $1 AND b = $2" over the key columns; values that do not
-// match the columns match nothing.
 func (ch *CrudHandler) keyCond(vals []any) (string, []any) {
 	cols := ch.keyCols()
 	if len(cols) == 0 || len(vals) != len(cols) {
@@ -187,10 +168,6 @@ func (ch *CrudHandler) keyCond(vals []any) (string, []any) {
 	return strings.Join(conds, " AND "), vals
 }
 
-// keyWhere matches id's record by key equality; an id that does not split
-// into the key columns matches nothing. On an Unmanaged entity equality may
-// match another spelling, so statements read the key back (keyedCols) and
-// keep only the row whose own id is id (ownRow).
 func (ch *CrudHandler) keyWhere(id string) (string, []any) {
 	vals, ok := ch.idVals(id)
 	if !ok {
@@ -216,7 +193,6 @@ func (ch *CrudHandler) keyedCols(cols []string) []string {
 	return out
 }
 
-// ownRow reports whether row is id's own, and drops the key columns keyedCols added.
 func (ch *CrudHandler) ownRow(id string, row map[string]any, cols []string) bool {
 	if !ch.keyHasSpellings() {
 		return true
@@ -255,8 +231,6 @@ func (ch *CrudHandler) scanOwn(ctx context.Context, id string, cols []string, sq
 	return nil, sql.ErrNoRows
 }
 
-// writeOwn fails with errNotFound, rolling the write back, when the UPDATE
-// changed a row that is not id's own.
 func (ch *CrudHandler) writeOwn(ctx context.Context, id string, cols []string, sqlStr string, args []any) (map[string]any, error) {
 	if !ch.keyHasSpellings() {
 		return ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), cols)
@@ -276,9 +250,6 @@ func (ch *CrudHandler) writeOwn(ctx context.Context, id string, cols []string, s
 	return changed[0], nil
 }
 
-// execOwn refuses, with errNotFound, a write that reaches a row not id's own.
-// Postgres reads the rows back with RETURNING; SQLite, which cannot RETURN
-// from a virtual table, selects them first inside its serializable transaction.
 func (ch *CrudHandler) execOwn(ctx context.Context, id string, matching func(cols ...string) (string, []any), build func(returning []string) (string, []any)) (int64, error) {
 	if !ch.keyHasSpellings() {
 		sqlStr, args := build(nil)
@@ -319,10 +290,8 @@ func (ch *CrudHandler) execOwn(ctx context.Context, id string, matching func(col
 	return res.RowsAffected()
 }
 
-// knownDialect caches isPostgres per *sql.DB, under a weak pointer.
 var knownDialect sync.Map // weak.Pointer[sql.DB] -> bool
 
-// dialectHandle is DB, or the database a transaction copy was begun on.
 func (ch *CrudHandler) dialectHandle() *sql.DB {
 	if db, ok := ch.DB.(*sql.DB); ok {
 		return db
@@ -337,8 +306,6 @@ func rememberDialect(db *sql.DB, pg bool) {
 	}
 }
 
-// isPostgres asks q for SELECT version(). It caches the answer for a
-// *sql.DB handle only when certain: a banner, or "no such function".
 func isPostgres(ctx context.Context, handle any, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) bool {
@@ -356,7 +323,6 @@ func isPostgres(ctx context.Context, handle any, q interface {
 	return pg
 }
 
-// idVals splits id into bound key values (entity.KeyValues).
 func (ch *CrudHandler) idVals(id string) ([]any, bool) {
 	var fields []schema.Field
 	if ch.Entity != nil {
@@ -415,7 +381,6 @@ func (ch *CrudHandler) keyPayload(id string) map[string]any {
 	return out
 }
 
-// afterRow runs the typ hooks with the row's own id on ctx (AuditRecordIDFor).
 func (ch *CrudHandler) afterRow(ctx context.Context, typ hook.HookType, row map[string]any) error {
 	if ch.Entity != nil {
 		id, _ := ch.rowID(row)

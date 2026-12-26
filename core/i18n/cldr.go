@@ -105,9 +105,10 @@ func matchCLDR(tag string) cldrMatch {
 		}
 	}
 	cands = append(cands, b+"-"+s, b)
+	tbl := loadCLDRTables()
 	for _, c := range cands {
-		if i, ok := cldrLocaleIndex[c]; ok {
-			return cldrMatch{loc: &cldrLocales[i], id: c}
+		if i, ok := tbl.localeIndex[c]; ok {
+			return cldrMatch{loc: &tbl.locales[i], id: c}
 		}
 	}
 	return cldrEnglish()
@@ -130,7 +131,7 @@ func scriptFallback(tag, base string) (form string, keepBase bool) {
 			f := base + "-" + strings.ToLower(script.String())
 			if script != usual {
 				s = scriptStep{form: f, keepBase: false}
-			} else if _, split := cldrLocaleIndex[f]; split {
+			} else if _, split := loadCLDRTables().localeIndex[f]; split {
 				s = scriptStep{form: f, keepBase: true}
 			}
 		}
@@ -150,7 +151,8 @@ var (
 )
 
 func cldrEnglish() cldrMatch {
-	return cldrMatch{loc: &cldrLocales[cldrLocaleIndex["en"]], id: "en"}
+	tbl := loadCLDRTables()
+	return cldrMatch{loc: &tbl.locales[tbl.localeIndex["en"]], id: "en"}
 }
 
 func (m cldrMatch) lang() string {

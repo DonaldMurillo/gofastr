@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
-	"slices"
+	"sort"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -48,7 +48,9 @@ func (r *ActionRegistry) All() []ActionDef {
 	for _, def := range r.actions {
 		out = append(out, def)
 	}
-	slices.SortFunc(out, func(left, right ActionDef) int { return cmp.Compare(left.Event, right.Event) })
+	sort.Slice(out, func(i, j int) bool {
+		return (func(left, right ActionDef) int { return cmp.Compare(left.Event, right.Event) })(out[i], out[j]) < 0
+	})
 	return out
 }
 

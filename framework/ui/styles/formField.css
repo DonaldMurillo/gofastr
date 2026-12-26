@@ -1,0 +1,94 @@
+.fui-field {
+  display: grid;
+  grid-template-columns: var(--fui-field-columns);
+  gap: var(--fui-density-gap) var(--spacing-md, 8px);
+}
+/* The hint sits between the label and the control (headless.Field's
+   order), so the inline layout pins a hinted field's label to the
+   control's row: the hint takes the first row of the control track
+   and the label lines up with the control under it. */
+.fui-field:has(> .fui-field__hint) > .fui-field__label { grid-row: var(--fui-field-label-row, auto); }
+.fui-field__label {
+  align-self: center;
+  font-weight: var(--font-weight-medium);
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--color-text, #09090B);
+  /* A long label wraps rather than widening its track. */
+  overflow-wrap: break-word;
+}
+/* Focus that scrolls to a control brings its label into view. */
+.fui-field :is(input, select, textarea) {
+  scroll-margin-block-start: calc(var(--ui-sticky-top, 0px) + 7rem);
+}
+/* A label hidden from view stays the control's accessible name. */
+.fui-field--label-hidden > .fui-field__label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.fui-field--label-hidden { grid-template-columns: minmax(0, 1fr); }
+/* One column: the messages sit in it, never in an implicit second one. */
+.fui-field.fui-field--label-hidden > :is(.fui-field__hint, .fui-field__error, [data-hui-field-error], [data-cui-dictate-auto], .fui-dictate-status) { grid-column: 1 / -1; }
+/* The required mark is drawn from the state attribute: an asterisk
+   whose alternative text is empty, so the label's accessible name
+   stays clean (the parser is told the rule by the control's own
+   required attribute, not by a spoken "*"). */
+/* The single-value line first: an engine without alternative text for
+   generated content drops the whole second declaration and keeps the
+   asterisk from this one. */
+.fui-field__label[data-required]::after {
+  content: " *";
+  content: " *" / "";
+  color: var(--color-danger, #B91C1C);
+}
+.fui-field > [data-cui-dictate-auto],
+.fui-field > .fui-dictate-status {
+  grid-column: var(--fui-field-message-column);
+  justify-self: start;
+}
+.fui-field__hint,
+.fui-field__error,
+.fui-field > [data-hui-field-error] {
+  grid-column: var(--fui-field-message-column);
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+}
+.fui-field__hint { color: var(--color-text-muted, #52525B); }
+/* The hook alias dresses the paragraph the runtime's form-errors module
+   adds live to a field that shipped no error node: the module names the
+   headless hook, never this class, so the class rule alone would leave
+   a live error unstyled. */
+.fui-field__error,
+.fui-field > [data-hui-field-error],
+form > [data-hui-field-error] { margin: 0; white-space: pre-line; font-size: var(--text-sm, 0.875rem); color: var(--color-danger, #B91C1C); }
+/* A server's message is a fragment written to follow the field's name
+   ("is required"); under the label it starts the line, so its first
+   letter is capitalized, by the page's own lang. */
+.fui-field__error::first-letter,
+.fui-field > [data-hui-field-error]::first-letter { text-transform: uppercase; }
+/* A reserved error node (headless.FieldProps.ReserveError) ships empty
+   so a script can fill it without re-rendering or resizing the form.
+   Hold one line of height while invisible so errors appear and clear
+   in place without shifting the submit button under the pointer;
+   fields without ReserveError omit the node altogether. */
+.fui-field__error:empty,
+.fui-field > [data-hui-field-error]:empty {
+  min-block-size: calc(var(--text-sm, 0.875rem) * var(--leading-normal, 1.5));
+  min-block-size: 1lh;
+  visibility: hidden;
+}
+/* Below a stated width every field stacks, whatever the theme asked
+   for. After the placement rules above on purpose: at equal
+   specificity the later rule wins, and a hint or error left in column
+   2 of a one-column grid makes an implicit second column. */
+@media (max-width: 33rem) {
+  .fui-field { grid-template-columns: minmax(0, 1fr); }
+  .fui-field__hint, .fui-field__error, .fui-field > [data-hui-field-error], .fui-field > [data-cui-dictate-auto], .fui-field > .fui-dictate-status { grid-column: auto; }
+  .fui-field:has(> .fui-field__hint) > .fui-field__label { grid-row: auto; }
+}

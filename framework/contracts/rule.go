@@ -71,19 +71,45 @@ func (r Rule) DocCommand() string {
 }
 
 var (
-	ruleMu      sync.RWMutex
-	rulesByID   = map[string]Rule{}
-	rulesBySlug = map[string]string{}
+	ruleMu         sync.RWMutex
+	builtinsLoaded bool
+	rulesByID      = map[string]Rule{}
+	rulesBySlug    = map[string]string{}
 
 	reRuleID   = regexp.MustCompile(`^[A-Z]{2,12}[0-9]{3,4}$`)
 	reRuleSlug = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$`)
 )
+
+func ensureBuiltinRules() {
+	ruleMu.RLock()
+	loaded := builtinsLoaded
+	ruleMu.RUnlock()
+	if loaded {
+		return
+	}
+	ruleMu.Lock()
+	defer ruleMu.Unlock()
+	ensureBuiltinRulesLocked()
+}
+
+func ensureBuiltinRulesLocked() {
+	if builtinsLoaded {
+		return
+	}
+	builtinsLoaded = true
+	registerBuiltinRulesLocked()
+}
 
 // RegisterRules adds rules to the process-wide catalog, validating each
 // one. It panics on a malformed or duplicate rule.
 func RegisterRules(rules ...Rule) {
 	ruleMu.Lock()
 	defer ruleMu.Unlock()
+	ensureBuiltinRulesLocked()
+	registerRulesLocked(rules...)
+}
+
+func registerRulesLocked(rules ...Rule) {
 	for _, r := range rules {
 		if err := validateRule(r); err != nil {
 			panic("contracts: " + err.Error())
@@ -150,6 +176,7 @@ func validateRule(r Rule) error {
 
 // LookupRule resolves a rule by ID or slug, case-insensitively on the ID.
 func LookupRule(idOrSlug string) (Rule, bool) {
+	ensureBuiltinRules()
 	ruleMu.RLock()
 	defer ruleMu.RUnlock()
 	return lookupRuleLocked(idOrSlug)
@@ -172,6 +199,7 @@ func lookupRuleLocked(idOrSlug string) (Rule, bool) {
 // AllRules returns the whole catalog sorted by capability order then ID:
 // the order `gofastr verify --list` prints and the MCP catalog returns.
 func AllRules() []Rule {
+	ensureBuiltinRules()
 	ruleMu.RLock()
 	defer ruleMu.RUnlock()
 	out := make([]Rule, 0, len(rulesByID))
@@ -184,6 +212,7 @@ func AllRules() []Rule {
 
 // RulesFor returns every catalog rule in the given capability.
 func RulesFor(c Capability) []Rule {
+	ensureBuiltinRules()
 	ruleMu.RLock()
 	defer ruleMu.RUnlock()
 	var out []Rule
@@ -212,6 +241,7 @@ func SuggestRules(idOrSlug string) []string {
 	if needle == "" {
 		return nil
 	}
+	ensureBuiltinRules()
 	ruleMu.RLock()
 	defer ruleMu.RUnlock()
 	var out []string

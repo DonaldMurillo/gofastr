@@ -10,6 +10,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sort"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/framework/db"
@@ -445,7 +446,7 @@ func widenLargestFirst(groups []*group, excess int) int {
 			todo = append(todo, listed{g, checkSize(g.Check)})
 		}
 	}
-	slices.SortStableFunc(todo, func(a, b listed) int { return b.n - a.n })
+	sort.SliceStable(todo, func(i, j int) bool { return (func(a, b listed) int { return b.n - a.n })(todo[i], todo[j]) < 0 })
 	shed := 0
 	for _, l := range todo {
 		if shed >= excess {

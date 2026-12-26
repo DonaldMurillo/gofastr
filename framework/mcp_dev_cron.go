@@ -30,7 +30,11 @@ func (a *App) toolDevCron(ctx context.Context, params map[string]any) (any, erro
 		return a.runDevCron(ctx, run)
 	}
 	jobs := []map[string]any{}
-	for _, s := range a.crons {
+	for _, raw := range a.crons {
+		s, ok := raw.(*cron.Scheduler)
+		if !ok {
+			continue
+		}
 		for _, j := range s.Jobs() {
 			job := map[string]any{"name": j.Name, "spec": j.Spec}
 			if !j.Next.IsZero() {
@@ -45,7 +49,11 @@ func (a *App) toolDevCron(ctx context.Context, params map[string]any) (any, erro
 func (a *App) runDevCron(ctx context.Context, name string) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, devToolBudget)
 	defer cancel()
-	for _, s := range a.crons {
+	for _, raw := range a.crons {
+		s, ok := raw.(*cron.Scheduler)
+		if !ok {
+			continue
+		}
 		mark, start := devstate.MarkOutput(a.devInspect.dir), time.Now()
 		err := s.RunJob(ctx, name)
 		if errors.Is(err, cron.ErrUnknownJob) {

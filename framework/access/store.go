@@ -102,7 +102,11 @@ func (s *GrantStore) Policy() *RolePolicy {
 
 // EnsureSchema creates the grants and tombstone tables if missing.
 func (s *GrantStore) EnsureSchema(ctx context.Context) error {
-	if query.IsPostgres(s.db) {
+	pg, err := query.ProbePostgresStrict(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("access: detect dialect: %w", err)
+	}
+	if pg {
 		if err := query.RefuseCaseKeptTables(ctx, s.db, s.table, s.revokedTable()); err != nil {
 			return fmt.Errorf("access: %w", err)
 		}

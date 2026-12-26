@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed sidebar.js
-var sidebarJS string
+var sidebarJS = behaviorsFS.MustString("sidebar.js")
 
 // SidebarBehaviorName is the module that binds the sidebar's collapse state and its collapse and group toggles.
 const SidebarBehaviorName = "headless-sidebar"

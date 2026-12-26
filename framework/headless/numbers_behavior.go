@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed numbers.js
-var numbersJS string
+var numbersJS = behaviorsFS.MustString("numbers.js")
 
 // NumbersBehaviorName is the runtime module that writes a number-mode
 // signal (data-cui-signal-mode="number") in the page's locale.

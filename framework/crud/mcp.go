@@ -103,9 +103,6 @@ func crudHints(readOnly, destructive, idempotent bool) mcp.Annotations {
 
 var errMCPToolForbidden = fmt.Errorf("entity mcp: not permitted")
 
-// mcpToolGate refuses a tool to a caller the route would refuse for op,
-// where the MCP request's own context can tell; otherwise it lists the tool
-// and leaves the call to the route.
 func (ch *CrudHandler) mcpToolGate(op crudOp, item bool, permission access.Permission) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		if ch.MCPRouteScoped {
@@ -135,7 +132,6 @@ func (ch *CrudHandler) mcpToolGate(op crudOp, item bool, permission access.Permi
 	}
 }
 
-// mcpBase is the path the entity's HTTP routes are mounted at, BasePath included.
 func (ch *CrudHandler) mcpBase() string {
 	return ch.BasePath + "/" + ch.Entity.GetTable()
 }
@@ -225,11 +221,8 @@ func rejectUnknownListParams(params map[string]any, accepted url.Values) error {
 	return nil
 }
 
-// listToolControls are the list tool's control arguments besides q.
 var listToolControls = [...]string{"page", "limit", "per_page", "offset", "sort"}
 
-// toolParamValues renders a tool parameter as query values, one per
-// element of a JSON array.
 func toolParamValues(v any) []string {
 	if arr, ok := v.([]any); ok {
 		out := make([]string, 0, len(arr))
@@ -241,8 +234,6 @@ func toolParamValues(v any) []string {
 	return []string{toolParamString(v)}
 }
 
-// toolFilterValues renders one list-tool filter parameter as query values:
-// an _in key takes a non-empty array of comma-free values, any other key one scalar.
 func toolFilterValues(key string, in bool, v any) ([]string, error) {
 	one := func(e any) (string, error) {
 		switch e.(type) {
@@ -276,7 +267,6 @@ func toolFilterValues(key string, in bool, v any) ([]string, error) {
 	return out, nil
 }
 
-// toolParamString renders a scalar, an integral number as its exact decimal.
 func toolParamString(v any) string {
 	switch x := v.(type) {
 	case json.Number:
@@ -455,8 +445,6 @@ func requireToolString(params map[string]any, key string) (string, error) {
 	return s, nil
 }
 
-// toolKeyArgs names a record's key arguments: "id", or each key column's
-// mcpFieldKey when the key is composite or another field is called "id".
 func (ch *CrudHandler) toolKeyArgs() []string {
 	cols := ch.keyCols()
 	if len(cols) <= 1 && !ch.idNamesOtherField(cols) {
@@ -473,8 +461,6 @@ func (ch *CrudHandler) toolKeyArgs() []string {
 	return args
 }
 
-// idNamesOtherField reports whether a field outside the single key column
-// takes "id" as its MCP argument, so "id" cannot also name the key.
 func (ch *CrudHandler) idNamesOtherField(cols []string) bool {
 	if len(cols) != 1 {
 		return false
@@ -515,8 +501,6 @@ func idToolSchema(ent *entity.Entity, reg entity.Registry, args []string) map[st
 	}
 }
 
-// keyArgSchema types a key argument by its key column's field; "id" names
-// the single key column whatever it is called.
 func keyArgSchema(ent *entity.Entity, tf toolFields, arg string) map[string]any {
 	if arg == "id" && len(ent.KeyColumns()) == 1 {
 		col := ent.KeyColumns()[0]
@@ -587,8 +571,6 @@ func filterSuffixSchema(tf toolFields, field schema.Field, op filter.FilterOp) m
 	return ps
 }
 
-// filterOpLabel names a filter operator in plain English, for the agent
-// surfaces (MCP tool schemas and llm.md) that describe it.
 func filterOpLabel(op filter.FilterOp) string {
 	switch op {
 	case filter.OpEq:
@@ -645,8 +627,6 @@ func hasVisibleCascadeWrite(ent *entity.Entity) bool {
 	return false
 }
 
-// bodyToolSchema is the create (update=false) or update tool body: every
-// field a client may write, under enforced states.
 func bodyToolSchema(ent *entity.Entity, reg entity.Registry, update bool) map[string]any {
 	st := ent.Config.States
 	guarded := st != nil && !st.Advisory
@@ -703,7 +683,6 @@ func bodyToolSchema(ent *entity.Entity, reg entity.Registry, update bool) map[st
 	return out
 }
 
-// mcpFieldKey is a field's tool parameter name: WireName, else Name.
 func mcpFieldKey(field schema.Field) string {
 	if field.WireName != "" {
 		return field.WireName
@@ -712,8 +691,7 @@ func mcpFieldKey(field schema.Field) string {
 }
 
 type toolFields struct {
-	fields []schema.Field
-	// pending names reference fields whose target was not registered yet.
+	fields  []schema.Field
 	pending map[string]bool
 }
 
@@ -741,7 +719,6 @@ func toolFieldsOf(reg entity.Registry, ent *entity.Entity) toolFields {
 	return tf
 }
 
-// schema types a field's tool argument; a pending reference takes an integer or a string.
 func (tf toolFields) schema(field schema.Field) map[string]any {
 	if tf.pending[field.Name] {
 		return map[string]any{"type": []any{"integer", "string"}}

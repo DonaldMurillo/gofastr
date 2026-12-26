@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed rail.js
-var railJS string
+var railJS = behaviorsFS.MustString("rail.js")
 
 // RailBehaviorName is the module that marks the rail's active entry and owns the observer the table of contents shares.
 const RailBehaviorName = "headless-rail"

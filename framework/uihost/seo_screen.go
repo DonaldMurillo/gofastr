@@ -138,8 +138,6 @@ func atDescriptionMeta(z *xhtml.Tokenizer, tt xhtml.TokenType) bool {
 	return tok.Data == "meta" && isDescriptionMeta(tok.Attr)
 }
 
-// separate stands in for a removed tag, so "<" before it and "script>"
-// after it do not join into a tag that was never there.
 func separate(b *strings.Builder) {
 	if s := b.String(); s != "" && s[len(s)-1] != '>' && s[len(s)-1] != '\n' {
 		b.WriteByte('\n')
@@ -169,7 +167,6 @@ func (ds *UIHost) siteDescriptionText() string {
 	return metaContent(ds.siteDescriptionTag())
 }
 
-// metaContent reads the trimmed content attribute of the one meta tag tag holds.
 func metaContent(tag string) string {
 	z := xhtml.NewTokenizer(strings.NewReader(tag))
 	if tt := z.Next(); tt != xhtml.StartTagToken && tt != xhtml.SelfClosingTagToken {
@@ -183,11 +180,6 @@ func metaContent(tag string) string {
 	return ""
 }
 
-// ogTitleFallback returns an og:title naming the page, the same text as its
-// <title>, when the head carries any og: tag and the page sets no og:title;
-// the site-wide one then stays out. A head with only twitter: tags gets a
-// twitter:title. A page titled only by the app's name is not titled and
-// leaves the site-wide title in place, if there is one.
 func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []string) (tag string, titled bool) {
 	title, _ := ctx.Value(pageTitleKey{}).(string)
 	titled = title != ds.appTitle()
@@ -202,10 +194,6 @@ func (ds *UIHost) appTitle() string {
 	return textsafe.StripInvisible(ds.App.Name)
 }
 
-// shareTag writes text as the head's og: tag for field, or as its twitter:
-// one when the head has no og: tag. It writes none where the page has that
-// tag, where the site has it and text is not the page's own, and in a head
-// with neither kind.
 func shareTag(field, text string, own bool, page, site map[string]bool) string {
 	attr, prefix := "property", "og:"
 	if !hasKind(page, prefix) && !hasKind(site, prefix) {
@@ -227,11 +215,6 @@ func hasKind(keys map[string]bool, prefix string) bool {
 	return false
 }
 
-// ogDescriptionFallback returns an og:description copying the page's meta
-// description (own), or the site's when neither the page nor the site sets
-// an og:description: link unfurlers such as Discord read only that once a
-// page has og: tags. A head with only twitter: tags gets a
-// twitter:description; one with neither kind, or no description, gets none.
 func ogDescriptionFallback(own, siteDesc, pageHead string, site []string) string {
 	return shareTag("description", metaContent(own+siteDesc), own != "", socialKeys(pageHead), socialKeys(strings.Join(site, "\n")))
 }
@@ -257,7 +240,6 @@ func resolveScreenSEOFor(ctx context.Context, screen *app.Screen, comp component
 	return out
 }
 
-// screenSource is the component that rendered: comp, else the registered one.
 func screenSource(screen *app.Screen, comp component.Component) component.Component {
 	if comp != nil {
 		return comp
@@ -265,8 +247,6 @@ func screenSource(screen *app.Screen, comp component.Component) component.Compon
 	return screen.Component
 }
 
-// fillScreenSEO fills the fields the bundle left empty from the screen's
-// per-concern interfaces.
 func fillScreenSEO(ctx context.Context, src component.Component, out *SEO) {
 	if r, ok := src.(ScreenRobots); ok && out.Robots == "" {
 		out.Robots = r.ScreenRobots()
@@ -282,9 +262,6 @@ func fillScreenSEO(ctx context.Context, src component.Component, out *SEO) {
 	}
 }
 
-// articleMetaOf is the article metadata of a screen registered as one
-// (registered) or implementing app.ScreenArticle; its headline and
-// description default to the screen's.
 func articleMetaOf(ctx context.Context, src component.Component, registered bool, desc string) (meta app.ArticleMeta, ok bool) {
 	if !registered {
 		sa, isArticle := src.(app.ScreenArticle)
@@ -302,7 +279,6 @@ func articleMetaOf(ctx context.Context, src component.Component, registered bool
 	return meta, true
 }
 
-// ownHeadKeys reads the og: and twitter: keys a screen's HeadHTML sets.
 func ownHeadKeys(src component.Component) map[string]bool {
 	h, ok := src.(SEOScreen)
 	if !ok {
@@ -370,16 +346,11 @@ func ogArticleTags(a *OGArticle) []string {
 	return out
 }
 
-// hostHead is WithHeadHTML's markup, scrubbed, without the description and
-// social tags: those are site defaults a page may replace, so they go with
-// the page's own head. social holds the og: and twitter: tags, in order.
 func (ds *UIHost) hostHead() (rest string, social []string) {
 	rest, _ = scanDescriptions(stripInlineScripts(ds.headHTML), 0)
 	return splitSocialTags(rest)
 }
 
-// splitSocialTags takes the og: and twitter: tags out of head. Of a
-// repeated tag that holds one value only the first is kept.
 func splitSocialTags(head string) (rest string, social []string) {
 	if len(socialKeys(head)) == 0 {
 		return head, nil
@@ -406,10 +377,6 @@ func splitSocialTags(head string) (rest string, social []string) {
 	}
 }
 
-// siteTagsNotOverridden drops each site-wide og: or twitter: tag whose
-// property the page's own head already sets, so a crawler sees one value.
-// A page's og:title, og:description or og:image also drops the site's
-// twitter: one, since X reads the og: tag when there is no twitter: tag.
 func siteTagsNotOverridden(tags []string, screenHead string) []string {
 	set := socialKeys(screenHead)
 	for _, k := range []string{"title", "description", "image"} {
@@ -420,9 +387,6 @@ func siteTagsNotOverridden(tags []string, screenHead string) []string {
 	return tagsWithout(tags, set)
 }
 
-// tagsWithout drops the tags whose key is in set. An og:image (or og:video,
-// og:audio) in set also drops og:image:width and the like, which describe
-// the file it replaced.
 func tagsWithout(tags []string, set map[string]bool) []string {
 	if len(set) == 0 {
 		return tags
@@ -436,8 +400,6 @@ func tagsWithout(tags []string, set map[string]bool) []string {
 	return out
 }
 
-// socialKeys reads the og: and twitter: keys the meta tags in head set,
-// from property or name, lower-cased; a commented-out tag sets none.
 func socialKeys(head string) map[string]bool {
 	if !mayHoldSocialKey(head) {
 		return nil
@@ -468,10 +430,6 @@ func readSocialKeys(head string) map[string]bool {
 	}
 }
 
-// mayHoldSocialKey is false only when no attribute of head can read as a
-// social key: one is spelled out up to its colon, or hidden in an entity.
-// It asks for "tter" and "cle", since the i of twitter or article may be İ,
-// which lower-cases to i.
 func mayHoldSocialKey(head string) bool {
 	if strings.IndexByte(head, '&') >= 0 {
 		return true
@@ -488,8 +446,6 @@ func endsFold(s, suffix string) bool {
 	return len(s) >= len(suffix) && asciicase.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
-// markRepeat adds keys to seen and reports whether one that holds a single
-// value was there already.
 func markRepeat(seen, keys map[string]bool) bool {
 	repeat := false
 	for k := range keys {
@@ -499,9 +455,6 @@ func markRepeat(seen, keys map[string]bool) bool {
 	return repeat
 }
 
-// repeatableOG reports whether k is an Open Graph array: a page may list
-// several images, videos, audio files, alternate locales, article tags and
-// article authors.
 func repeatableOG(k string) bool {
 	for _, p := range []string{"og:image", "og:video", "og:audio", "og:locale:alternate", "article:tag", "article:author"} {
 		if k == p || strings.HasPrefix(k, p+":") {

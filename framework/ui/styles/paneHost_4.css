@@ -1,0 +1,19 @@
+  padding: var(--spacing-lg, 16px);
+  padding-block-start: max(var(--spacing-lg, 16px), env(safe-area-inset-top, 0px));
+  padding-block-end: max(var(--spacing-lg, 16px), env(safe-area-inset-bottom, 0px));
+  padding-inline-end: max(var(--spacing-lg, 16px), env(safe-area-inset-right, 0px));
+  /* The drawer scrolls on its own: sticky parts pin to its top. */
+  --ui-sticky-top: 0px;
+}
+
+/* Backdrop scrim while a drawer is open. The host's ::before covers the
+   viewport; a click on it lands on the host itself, which the module
+   treats as a dismiss (backdrop-click closes the topmost pane). It sits
+   one step BELOW the drawer's modal tier: on the framework token scale
+   --z-popover (400) is ABOVE --z-modal (300), so the scrim must key off
+   --z-modal, not --z-popover, or it would paint over the drawer and eat
+   every click inside it. */
+[data-hui-pane-mode="overlay"]::before {
+  content: "";
+  position: fixed;
+  inset: 0;

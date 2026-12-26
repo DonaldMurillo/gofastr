@@ -1,13 +1,10 @@
 package headless
 
 import (
-	_ "embed"
-
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-//go:embed overlay.js
-var overlayJS string
+var overlayJS = behaviorsFS.MustString("overlay.js")
 
 // OverlayBehaviorName is the module that drives headless.Overlay dialogs,
 // edge drawers, and bottom sheets over the shared runtime overlay primitive.

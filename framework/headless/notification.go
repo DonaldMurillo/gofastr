@@ -345,8 +345,8 @@ func NotificationBell(p NotificationBellProps, s Classes) render.HTML {
 	return b.El("a", PartRoot, own, kids...)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_notification_1() {
+	registerBuiltin(Spec{
 		Name:    "Toast",
 		Anatomy: []Part{PartRoot, PartToastToneWord, PartIcon, PartTitle, PartBody, PartDismiss},
 		Hooks:   []string{"data-hui-toast", "data-hui-toast-dismiss", "data-hui-toast-ttl-ms"},
@@ -370,7 +370,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ToastTemplate",
 		Anatomy: []Part{PartToastItem, PartRoot, PartToastToneWord, PartIcon, PartTitle, PartBody, PartToastAction, PartDismiss},
 		Hooks: []string{"data-hui-toast-template", "data-hui-toast-item", "data-hui-toast",
@@ -402,7 +402,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "ToastStack",
 		Anatomy: []Part{PartRoot},
 		Hooks: []string{"data-hui-toast-stack", "data-hui-toast-max", "data-hui-toast-dismiss-label",
@@ -427,7 +427,7 @@ func init() {
 		},
 	})
 
-	Register(Spec{
+	registerBuiltin(Spec{
 		Name:    "NotificationBell",
 		Anatomy: []Part{PartRoot, PartIcon, PartMarker, PartText},
 		Hooks:   []string{"data-hui-notification-bell", "data-hui-notification-count", "data-hui-notification-count-fmt", "data-hui-notification-label"},

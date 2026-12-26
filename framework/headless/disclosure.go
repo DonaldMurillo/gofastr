@@ -84,8 +84,8 @@ func Disclosure(p DisclosureProps, s Classes) render.HTML {
 	)
 }
 
-func init() {
-	Register(Spec{
+func registerSpec_disclosure_1() {
+	registerBuiltin(Spec{
 		Name:     "Disclosure",
 		Anatomy:  []Part{PartRoot, PartSummary, PartPanel},
 		Hooks:    []string{"data-hui-disclosure", "data-hui-disclosure-trap", "data-hui-disclosure-dismiss", "data-hui-disclosure-persist"},

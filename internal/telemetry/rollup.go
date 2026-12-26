@@ -1,9 +1,8 @@
 package telemetry
 
 import (
-	"slices"
+	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -183,18 +182,7 @@ func (r *Rollup) Take(now time.Time, all bool) []byte {
 			keys = append(keys, k)
 		}
 	}
-	slices.SortFunc(keys, func(a, b statKey) int {
-		if a.minute != b.minute {
-			return int(a.minute - b.minute)
-		}
-		if a.job != b.job {
-			if b.job {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.route, b.route)
-	})
+	sort.Slice(keys, func(i, j int) bool { return statKeyLess(keys[i], keys[j]) })
 	cells := make([]statCell, len(keys))
 	for i, k := range keys {
 		cells[i] = *r.cells[k]
@@ -208,6 +196,16 @@ func (r *Rollup) Take(now time.Time, all bool) []byte {
 		out = appendStat(out, time.Unix(max(k.minute, midnight)*60, 0), k.route, k.job, &cells[i])
 	}
 	return out
+}
+
+func statKeyLess(a, b statKey) bool {
+	if a.minute != b.minute {
+		return a.minute < b.minute
+	}
+	if a.job != b.job {
+		return b.job
+	}
+	return a.route < b.route
 }
 
 func appendStat(b []byte, minute time.Time, route string, job bool, c *statCell) []byte {

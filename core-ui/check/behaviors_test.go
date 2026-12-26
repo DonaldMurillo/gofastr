@@ -418,3 +418,55 @@ func TestLintNoVarJSFiles_HoldsARegisteredBehaviour(t *testing.T) {
 		t.Fatalf("a shape lint reported a clean file: %s", res.Error())
 	}
 }
+
+func TestRegisteredBehaviorSources_ResolvesTarArchiveLookups(t *testing.T) {
+	root, write := scratchTree(t)
+	write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\nvar archiveGZ []byte\n")
+	write("a/beh.go", `package a
+
+import "github.com/DonaldMurillo/gofastr/core-ui/registry"
+
+var js = behaviorsFS.MustString("beh.js")
+
+var _ = registry.RegisterBehavior("a", js, registry.Markers("[data-a]"))
+`)
+	write("a/beh.js", "(function () { 'use strict'; })();\n")
+	files, err := RegisteredBehaviorSources(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := relSet(t, root, files)
+	if len(got) != 1 || !got["a/beh.js"] {
+		t.Fatalf("found %v, want only a/beh.js", files)
+	}
+
+	// Refuses when the package has no //go:embed *.tar.gz archive.
+	noArchiveRoot, writeNoArchive := scratchTree(t)
+	writeNoArchive("a/beh.go", `package a
+
+import "github.com/DonaldMurillo/gofastr/core-ui/registry"
+
+var js = behaviorsFS.MustString("beh.js")
+
+var _ = registry.RegisterBehavior("a", js, registry.Markers("[data-a]"))
+`)
+	writeNoArchive("a/beh.js", "(function () {})();\n")
+	if _, err := RegisteredBehaviorSources(noArchiveRoot); err == nil {
+		t.Fatal("MustString without a package //go:embed *.tar.gz returned no error")
+	}
+
+	// Refuses when the target JS file is missing on disk.
+	missingRoot, writeMissing := scratchTree(t)
+	writeMissing("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\nvar archiveGZ []byte\n")
+	writeMissing("a/beh.go", `package a
+
+import "github.com/DonaldMurillo/gofastr/core-ui/registry"
+
+var js = behaviorsFS.MustString("gone.js")
+
+var _ = registry.RegisterBehavior("a", js, registry.Markers("[data-a]"))
+`)
+	if _, err := RegisteredBehaviorSources(missingRoot); err == nil {
+		t.Fatal("MustString naming a missing file returned no error")
+	}
+}
