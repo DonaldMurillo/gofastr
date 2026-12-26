@@ -43,6 +43,7 @@ func TestBuildLDFlagArgsPreservesGoFlagsAndPatterns(t *testing.T) {
 		{"package pattern goflags plus all cli extra", `-ldflags=example.com/pkg=-X=main.version=prod`, `all=-X=main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.commit=abc", "-ldflags=example.com/pkg=-s -w -X=main.version=prod -X=main.commit=abc"}},
 		{"unscoped goflags plus package cli extra", `-ldflags=-X=main.version=prod`, `example.com/pkg=-X=main.commit=abc`, []string{"-ldflags=-s -w -X=main.version=prod", "-ldflags=example.com/pkg=-s -w -X=main.version=prod -X=main.commit=abc"}},
 		{"all goflags plus package cli extra", `-ldflags=all=-X=main.version=prod`, `example.com/pkg=-X=main.commit=abc`, []string{"-ldflags=all=-s -w -X=main.version=prod", "-ldflags=example.com/pkg=-s -w -X=main.version=prod -X=main.commit=abc"}},
+		{"main pattern goflags not inherited by package cli extra", `-ldflags=main=-X=main.version=prod`, `example.com/pkg=-X=main.commit=abc`, []string{"-ldflags=-s -w", "-ldflags=main=-s -w -X=main.version=prod", "-ldflags=example.com/pkg=-s -w -X=main.commit=abc"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := buildLDFlagArgs(tc.goflags, tc.extra); !slices.Equal(got, tc.want) {
@@ -86,6 +87,7 @@ func TestRunBuildPreservesGoFlagsLDFlags(t *testing.T) {
 		{"unscoped goflags plus all cli", `-ldflags=-X=main.version=prod`, "all=-X=main.commit=abc", "prod:abc"},
 		{"unscoped goflags plus matching pkg cli", `-ldflags=-X=main.version=prod`, "ldflagstest=-X=main.commit=def", "prod:def"},
 		{"matching pkg pattern", `-ldflags=ldflagstest=-X=main.version=4.5.6`, "", "4.5.6:none"},
+		{"main selector is an import path, not the package clause", `-ldflags=main=-X=main.version=prod`, "ldflagstest=-X=main.commit=abc", "dev:abc"},
 		{"other pkg pattern", `-ldflags=example.com/other=-X=main.version=9.9.9`, "-X main.commit=abcd", "dev:abcd"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

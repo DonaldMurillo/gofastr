@@ -524,6 +524,21 @@ func TestRegisteredBehaviorSources_TarNegativeCases(t *testing.T) {
 			t.Fatalf("found %v, want only a/beh.js", files)
 		}
 	})
+
+	t.Run("directive between standalone var keyword and spec is accepted", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\nvar\n//go:embed behaviors.tar.gz\narchiveGZ []byte\n")
+		write("a/beh.go", behSrc)
+		write("a/beh.js", "(function () { 'use strict'; })();\n")
+		files, err := RegisteredBehaviorSources(root)
+		if err != nil {
+			t.Fatalf("//go:embed after a standalone var keyword rejected: %v", err)
+		}
+		got := relSet(t, root, files)
+		if len(got) != 1 || !got["a/beh.js"] {
+			t.Fatalf("found %v, want only a/beh.js", files)
+		}
+	})
 }
 
 func TestRegisteredBehaviorSources_EmbedDirectivePhysicalLines(t *testing.T) {
