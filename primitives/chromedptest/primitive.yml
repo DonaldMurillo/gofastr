@@ -9,10 +9,15 @@ on_change:
   - A test presses Enter with PressEnter; chromedp.KeyEvent(kb.Enter) is for a test of the submit that follows a cancelled keydown, or of a modified Enter.
 invariants:
   - id: one-browser-context-per-test
-    rule: Each Context call opens its own BrowserContext, so tests share no cookies, storage or cache, and its own window at the requested size; a tab opened from the returned context stays in that BrowserContext.
+    rule: Each plain Context call opens its own fresh BrowserContext, so tests share no cookies, storage or cache, and its own window at the requested size; a tab opened from the returned context stays in that BrowserContext. Opt-in Reusable() calls may recycle a warm BrowserContext and window resized via viewport override only after reset clears cookies, storage, cache, emulation overrides and navigation history (see reusable-window-resets-state).
     enforced_by:
       - test: internal/chromedptest.TestContextsAreIsolated
       - test: internal/chromedptest.TestChildTabSharesTheTestsState
+      - test: internal/chromedptest.TestReusableIsolatesStorageCookiesAndCacheOnSameOrigin
+      - test: internal/chromedptest.TestReusableResetsEmulationOverrides
+      - test: internal/chromedptest.TestReusableDiscardsMultiOriginSlot
+      - test: internal/chromedptest.TestReusableDiscardsReplacedOriginSlot
+      - test: internal/chromedptest.TestReusableBlocksPagehideStorageLeak
   - id: window-size-is-the-viewport
     rule: The page in a Context window lays out at exactly the requested size, through a device-metrics override that keeps the browser's own pixel ratio, even where the Chrome build gives a window's page less room than the window; a test's own later viewport emulation replaces it.
     enforced_by:
@@ -92,6 +97,8 @@ invariants:
       - test: internal/chromedptest.TestReusableResetsEmulationOverrides
       - test: internal/chromedptest.TestReusableDetachesListenersBetweenTests
       - test: internal/chromedptest.TestReusableDiscardsMultiOriginSlot
+      - test: internal/chromedptest.TestReusableDiscardsReplacedOriginSlot
+      - test: internal/chromedptest.TestReusableBlocksPagehideStorageLeak
       - test: internal/chromedptest.TestReusableDiscardsSlotWithOpenChildTab
       - test: internal/chromedptest.TestReusableDiscardsFocusedWindow
       - test: internal/chromedptest.TestReusableFailedResetRetiresChrome
@@ -99,6 +106,7 @@ invariants:
     rule: Parallel marks top-level tests parallel on hosts with a shared Chrome and bounds active browser tests through a process-wide concurrency gate (default min(4, GOMAXPROCS), overridable via GOFASTR_CHROMEDPTEST_CONCURRENCY), leaving subtests and non-shared hosts serial.
     enforced_by:
       - test: internal/chromedptest.TestParseParallelLimit
+      - test: internal/chromedptest.TestParallelAfterTestingParallel
       - test: internal/chromedptest.TestAcquireGateBoundsConcurrency
 decisions:
   - id: share-chrome-isolate-contexts
