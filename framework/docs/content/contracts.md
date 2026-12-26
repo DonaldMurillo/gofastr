@@ -40,6 +40,8 @@ The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or
 
 `GOFASTR1902` accepts any middleware on the route's group, or a guard around its handler. It also finds the guard inside `http.HandlerFunc`, or another `net/http` function that takes only the handler, and inside a middleware a framework package returned, such as `middleware.Timeout(d)`. A guarded handler inside your own wrapper is still reported, because the rule does not read whether the wrapper calls it. Put the guard outside: `auth.RequireSession()(logged(h))`, not `logged(auth.RequireSession()(h))`. In `middleware.Chain`, list the guard before your own middleware.
 
+`GOFASTR1905` counts `tenant.ResolveMiddleware` and `tenant.TenantMiddleware` as mounted when installed directly, through a package variable in the same package, or through an exported `pkg.Var` variable imported from another package in the module (respecting lexical shadowing and overwrites). `GOFASTR1906` flags sensitive `GET` screens only when registered directly on the app (`RegisterScreen`) or on a screen group whose construction is visible in the same file without a policy; groups received as parameters, fields, or cross-file variables are treated as unknown and skipped.
+
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
 `GOFASTR1812` checks raw viewport widths in owned styles and in kit CSS.
