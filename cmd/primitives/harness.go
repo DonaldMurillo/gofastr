@@ -303,12 +303,35 @@ func goTmpBase(ctx context.Context, dir string) string {
 	return v
 }
 
+func resolveGoEnvPath(dir, ge string) string {
+	if ge == "" || ge == "off" || filepath.IsAbs(ge) {
+		return ""
+	}
+	target := ge
+	if dir != "" {
+		target = filepath.Join(dir, ge)
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return target
+	}
+	return abs
+}
+
 func readGoEnvTmpDir(ctx context.Context, dir string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "go", "env", "GOTMPDIR")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	cmd.Dir = os.TempDir()
+	env := append(os.Environ(), "GOWORK=off")
+	if resolved := resolveGoEnvPath(dir, os.Getenv("GOENV")); resolved != "" {
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(name, "GOENV")
+		})
+		env = append(env, "GOENV="+resolved)
+	}
+	cmd.Env = env
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
