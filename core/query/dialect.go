@@ -19,16 +19,19 @@ func ProbePostgres(ctx context.Context, q RowQueryer) (bool, error) {
 	return strings.Contains(strings.ToLower(v), "postgresql"), nil
 }
 
-// ProbePostgresStrict runs ProbePostgres with retries on transient errors,
+// ProbePostgresStrict probes a *sql.DB pool with retries on transient errors,
 // reporting false without retrying on deterministic non-Postgres SQL errors
 // ("no such function", "unknown function", "syntax error" outside quotes)
 // and returning a DSN-redacted error if the database stays unreachable or ctx ends.
-func ProbePostgresStrict(ctx context.Context, q RowQueryer) (bool, error) {
+// It accepts *sql.DB (not *sql.Tx) so its per-attempt timeout cannot cancel and
+// abort a caller-owned transaction; probe the pool before opening a transaction,
+// or call one-shot ProbePostgres on an existing *sql.Tx or *sql.Conn.
+func ProbePostgresStrict(ctx context.Context, db *sql.DB) (bool, error) {
 	const attempts = 3
 	var lastErr error
 	for i := range attempts {
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		pg, err := ProbePostgres(probeCtx, q)
+		pg, err := ProbePostgres(probeCtx, db)
 		cancel()
 		if err := ctx.Err(); err != nil {
 			return false, err

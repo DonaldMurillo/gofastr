@@ -81,6 +81,7 @@ func (w *wrappedEntityUsers) FindByID(ctx context.Context, id string) (User, err
 func TestJWTEntityUserStoreSingleQuery(t *testing.T) {
 	db, count := openCountingSQLite(t)
 	store := NewEntityUserStore(db, "auth_users")
+	store.reprobeEvery = time.Hour
 	if err := store.EnsureSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
