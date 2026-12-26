@@ -139,9 +139,12 @@ type CrudHandler struct {
 	// StripUploadMetadata strips EXIF, XMP and text segments from stored
 	// uploads (JPEG, PNG, WebP). Off by default: originals are stored verbatim.
 	StripUploadMetadata bool
-	Events              *event.EventBus // optional; receives entity.created/updated/deleted on commit
-	Outbox              EventOutbox     // optional; stages lifecycle events in the write's transaction for the relay
-	Registry            entity.Registry // optional; required for nested ?include=
+	// StrictInput refuses unknown write-body fields and malformed pagination
+	// parameters (?page=, ?limit=, ?per_page=, ?offset=) with 400.
+	StrictInput bool
+	Events      *event.EventBus // optional; receives entity.created/updated/deleted on commit
+	Outbox      EventOutbox     // optional; stages lifecycle events in the write's transaction for the relay
+	Registry    entity.Registry // optional; required for nested ?include=
 	// ChildHooks resolves another entity's hook registry by name, so included
 	// rows run their own entity's read hooks. It runs on the request path and
 	// must not create registries; nil leaves includes unhooked.
@@ -209,6 +212,54 @@ func (ch *CrudHandler) WithJSONCase(c JSONCase) *CrudHandler {
 		ch.fcache.publish(buildFieldSnapshot(ch))
 	}
 	return ch
+}
+
+// WithStrictInput enables strict write-body and pagination validation.
+func (ch *CrudHandler) WithStrictInput() *CrudHandler {
+	ch.StrictInput = true
+	return ch
+}
+
+func (ch *CrudHandler) strictInput() bool {
+	return ch.StrictInput || (ch.Entity != nil && ch.Entity.Config.StrictInput)
+}
+
+func (ch *CrudHandler) isAllowedBodyKey(key string) bool {
+	snap := ch.snapshot()
+	if col, ok := snap.columnOfWire[key]; ok {
+		_, vis := snap.visibleSet[col]
+		return vis
+	}
+	if _, ok := snap.rawColumnSet[key]; ok {
+		return true
+	}
+	if ch.Entity != nil {
+		for _, rel := range ch.Entity.Config.Relations {
+			if !rel.CascadeWrite || ch.Entity.HidesRelation(rel) {
+				continue
+			}
+			conv := ch.convertKey(rel.Name)
+			if key == rel.Name || key == conv || key == ch.wireKeyColumn(rel.Name) || key == casing.ToSnake(conv) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkStrictBodyKeys refuses any top-level key in raw that does not name a
+// visible column or declared cascade-write relation, reporting the first
+// offending key in sorted order.
+func (ch *CrudHandler) checkStrictBodyKeys(raw map[string]any) error {
+	for _, k := range slices.Sorted(maps.Keys(raw)) {
+		if ch.isFormToken(k) {
+			continue
+		}
+		if !ch.isAllowedBodyKey(k) {
+			return i18n.NewError(reasonUnknownBodyField, map[string]any{"field": strconv.Quote(k)})
+		}
+	}
+	return nil
 }
 
 // ListResponse is the standard JSON response for list endpoints.
@@ -856,7 +907,7 @@ func (ch *CrudHandler) Create() http.HandlerFunc {
 		var result map[string]any
 		var hidden bool
 		sent := sentKeys(body)
-		err = ch.inTx(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), func(ctx context.Context, ch *CrudHandler) error {
+		err = ch.runCreate(WithUploadedKeys(WithAuditRequest(r.Context(), r), savedFiles...), body, func(ctx context.Context, ch *CrudHandler) error {
 			var err error
 			result, hidden, err = ch.insertOne(ctx, r, body)
 			return err
@@ -1202,6 +1253,78 @@ func parsePaginationValues(q url.Values, entityMax int) (page, perPage int) {
 		sizeParam = q.Get("per_page")
 	}
 	return pagination.ParsePositiveInt(q.Get("page"), 1), pagination.ParseLimit(sizeParam, defaultListSize, listLimitCap(entityMax))
+}
+
+// validatePaginationValues refuses malformed ?page=, ?limit=, ?per_page= and
+// ?offset= parameters when strict input mode is enabled. Very large all-digit
+// page or offset values that reach requireBoundedOffset pass here so it
+// answers with offset_too_large; when offset or cursor suppresses page, an
+// overflowing page is refused here instead of silently falling back.
+func validatePaginationValues(q url.Values) error {
+	if err := validatePageParam(q); err != nil {
+		return err
+	}
+	if err := validatePositiveIntParam(q, "limit"); err != nil {
+		return err
+	}
+	if err := validatePositiveIntParam(q, "per_page"); err != nil {
+		return err
+	}
+	if q.Has("offset") && !isAllASCIIDigits(q.Get("offset")) {
+		return i18n.NewError(reasonInvalidOffset)
+	}
+	return nil
+}
+
+func validatePageParam(q url.Values) error {
+	if !q.Has("page") {
+		return nil
+	}
+	raw := q.Get("page")
+	if !isAllASCIIDigits(raw) || !hasNonZeroDigit(raw) {
+		return i18n.NewError(reasonInvalidPagination, map[string]any{"param": "page"})
+	}
+	if (q.Has("offset") || q.Has("cursor")) && !fitsPositiveInt(raw) {
+		return i18n.NewError(reasonInvalidPagination, map[string]any{"param": "page"})
+	}
+	return nil
+}
+
+func validatePositiveIntParam(q url.Values, key string) error {
+	if !q.Has(key) {
+		return nil
+	}
+	raw := q.Get(key)
+	if !isAllASCIIDigits(raw) || !fitsPositiveInt(raw) {
+		return i18n.NewError(reasonInvalidPagination, map[string]any{"param": key})
+	}
+	return nil
+}
+
+func fitsPositiveInt(raw string) bool {
+	n, err := strconv.Atoi(raw)
+	return err == nil && n >= 1
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func hasNonZeroDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '0' {
+			return true
+		}
+	}
+	return false
 }
 
 // explicitOffsetValues reads a non-negative ?offset=.

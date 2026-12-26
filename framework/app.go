@@ -80,6 +80,7 @@ type Mountable interface {
 type AppConfig struct {
 	Name                  string        // application name
 	JSONCase              crud.JSONCase // JSON key casing: "camelCase" (default) or "snake_case"
+	StrictInput           bool          // reject unknown CRUD write-body fields and malformed pagination params with 400
 	DebugEndpoints        bool          // opt-in for /.debug/* endpoints
 	NoLLMMD               bool          // disable auto-generated /llm.md entity docs
 	PublicOpenAPI         bool          // serve /openapi.json and /api/docs/ without the auth gate
@@ -439,6 +440,14 @@ func WithAPIPrefix(prefix string) AppOption {
 func WithPublicOpenAPI() AppOption {
 	return func(a *App) {
 		a.Config.PublicOpenAPI = true
+	}
+}
+
+// WithStrictInput sets AppConfig.StrictInput, refusing unknown CRUD write-body
+// fields and malformed pagination parameters (?page=, ?limit=, ?per_page=, ?offset=) with 400.
+func WithStrictInput() AppOption {
+	return func(a *App) {
+		a.Config.StrictInput = true
 	}
 }
 
@@ -1598,6 +1607,7 @@ func (a *App) CrudHandler(name string) (*crud.CrudHandler, error) {
 func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 	name := ent.GetName()
 	ch := crud.NewCrudHandler(ent, a.DB).WithJSONCase(a.JSONCasing())
+	ch.StrictInput = a.Config.StrictInput || ent.Config.StrictInput
 	stmtcache.Bind(ch, a.stmtCache.cache)
 	ch.Hooks = a.HookRegistry(name)
 	ch.ChildHooks = a.lookupHookRegistry

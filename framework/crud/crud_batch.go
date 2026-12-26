@@ -276,6 +276,12 @@ func (ch *CrudHandler) checkBatchItems(w http.ResponseWriter, r *http.Request, i
 			writeBatchItemError(w, r, i, err)
 			return false
 		}
+		if ch.strictInput() {
+			if err := ch.checkStrictBodyKeys(item); err != nil {
+				writeBatchItemError(w, r, i, err)
+				return false
+			}
+		}
 	}
 	return true
 }

@@ -116,7 +116,7 @@ func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given
 	}
 	req := syntheticRequest(ctx, http.MethodPost, "/")
 	var result, out map[string]any
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+	err := ch.runCreate(ctx, body, func(ctx context.Context, ch *CrudHandler) error {
 		res, err := ch.doCreate(context.WithValue(ctx, givenKeyKey{}, given), req, body)
 		if err != nil {
 			return err
