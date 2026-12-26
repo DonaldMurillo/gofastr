@@ -155,6 +155,43 @@ func pressEscape(t *testing.T, ctx context.Context) {
 // settle waits out the module's hide delay.
 func settle() { time.Sleep(400 * time.Millisecond) }
 
+// holdTimers keeps every timer the page sets from now on from running
+// until releaseTimers; one the page clears is dropped.
+func holdTimers(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		const set = window.setTimeout, clear = window.clearTimeout, held = new Map();
+		let id = -1;
+		window.setTimeout = (fn, ms, ...args) => { held.set(--id, { fn, ms, args }); return id; };
+		window.clearTimeout = (n) => { if (!held.delete(n)) clear(n); };
+		window.__heldTimers = () => Array.from(held.values(), (h) => h.ms);
+		window.__releaseTimers = () => {
+			window.setTimeout = set;
+			for (const [n, h] of held) set(() => { if (held.delete(n)) h.fn(...h.args); }, h.ms);
+		};
+	})()`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// heldTimers is the delay in ms of each timer holdTimers is keeping.
+func heldTimers(t *testing.T, ctx context.Context) []float64 {
+	t.Helper()
+	var ms []float64
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__heldTimers()`, &ms)); err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+// releaseTimers gives timers back to the page and starts the held ones.
+func releaseTimers(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__releaseTimers()`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
 	t.Parallel()
 	ctx := tooltipPage(t, true)
@@ -194,11 +231,24 @@ func TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves(t *testing.T) {
 	if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {
 		t.Fatal("hover did not open the pop")
 	}
-	// Across the gap and onto the pop: it stays. Both boxes are read
-	// first, so the two moves follow each other inside the hide delay.
+	// Across the gap and onto the pop: it stays. The page's timers are
+	// held while the pointer crosses, so the close the gap schedules is
+	// neither late nor early however long the two moves take.
 	trigger, pop := rectOf(t, ctx, "trigger"), rectOf(t, ctx, "tip")
+	holdTimers(t, ctx)
 	movePointer(t, ctx, (trigger.Left+trigger.Right)/2, (trigger.Bottom+pop.Top)/2)
+	closing := heldTimers(t, ctx)
+	if len(closing) != 1 {
+		t.Fatalf("the pointer in the gap scheduled %d timers (%v), want the one that closes the pop", len(closing), closing)
+	}
+	if closing[0] < 100 {
+		t.Errorf("the pop closes %vms after the pointer enters the gap, too soon to cross it onto the pop", closing[0])
+	}
 	movePointer(t, ctx, (pop.Left+pop.Right)/2, (pop.Top+pop.Bottom)/2)
+	if left := heldTimers(t, ctx); len(left) != 0 {
+		t.Errorf("the pointer reached the pop and %d timers (%v) are still due to close it", len(left), left)
+	}
+	releaseTimers(t, ctx)
 	settle()
 	if !tipOpen(ctx, "tip") {
 		t.Fatal("the pop closed while the pointer was over it")

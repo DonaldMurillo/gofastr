@@ -83,6 +83,8 @@ few lines, and link the PR or the docs page for the rest.
   redirect to another page still starts at its top. Nothing to change. See
   [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
 
+- A click pressed while a page transition plays and released just after it ends now
+  follows the link under it. It was lost before.
 - A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
   its href, the same as with an empty value. The runtime read `true` as the path to
   match, so a Blog link lit up on `/blog` but on no post under it.

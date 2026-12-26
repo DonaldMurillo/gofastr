@@ -207,6 +207,10 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestHeldClickNeverLandsAfterALaterClick
       - test: core-ui/runtime.TestHeldClickKeepsPointerModality
+  - id: press-during-a-transition-still-clicks
+    rule: A pointer press that lands on <html> because a view transition is running, released on the same element after the transition has ended, clicks that element; released on another element it clicks neither.
+    enforced_by:
+      - test: core-ui/runtime.TestPressDuringATransitionStillClicksAfterIt
   - id: anchored-popover-is-on-the-top-layer
     rule: An anchored popover widget's root is a manual popover while open, so it shows above whatever is already in the top layer, still placed beside its trigger by the module; it leaves the top layer when the widget closes, so a hydrated root that is only re-hidden rises above later layers when it reopens, a root that a page swap re-attaches rises again, and one a closing dialog hands back to <body> is placed again, which closes it once its trigger left with the dialog, so it is never left open and undrawn out of the top layer; a showPopover that throws drops the popover attribute so the root still draws, and a browser without the Popover API is never asked about :popover-open, so the popover is still placed.
     enforced_by:

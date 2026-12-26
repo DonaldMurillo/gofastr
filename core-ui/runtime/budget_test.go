@@ -2094,7 +2094,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// click held behind a running transition was delivered after a
 		// later click and overrode it
 		// (TestHeldClickNeverLandsAfterALaterClick).
-		"transition": 1491,
+		// 1560 measured (1558 + 2) after a press that lands during a
+		// transition clicks when it is released after it: the click hit
+		// <html> with no transition left to hold it for, and was lost
+		// (TestPressDuringATransitionStillClicksAfterIt).
+		"transition": 1560,
 		// rpc 3195 measured (3193 + 2 clearance) after the 2xx success
 		// toast (admin rebuild W2, 2026-10-06): data-cui-rpc-success-
 		// toast dispatches through _toastOrFallback BEFORE the trigger's
