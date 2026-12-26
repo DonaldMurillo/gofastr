@@ -36,7 +36,7 @@ func confirmStubJS(answer bool) string {
 // assertion that matters: counting confirm calls alone would pass even if
 // the form submitted anyway.
 func TestConfirmNativeFormCancelBlocks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act">
@@ -50,7 +50,7 @@ func TestConfirmNativeFormCancelBlocks(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var confirmCalls int
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -74,7 +74,7 @@ func TestConfirmNativeFormCancelBlocks(t *testing.T) {
 // TestConfirmNativeFormAcceptSubmits: an accepted prompt lets the native
 // submit through, exactly once.
 func TestConfirmNativeFormAcceptSubmits(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <form id="f" method="post" action="/act">
@@ -88,7 +88,7 @@ func TestConfirmNativeFormAcceptSubmits(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`b`)),
@@ -114,7 +114,7 @@ func driveConfirmFixture(t *testing.T, accept bool, formBody string, routes map[
 `+formBody+`
 <script src="/__gofastr/runtime.js"></script></body></html>`, routes)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var confirmCalls int
 	var confirmMsgs []string
 	if err := chromedp.Do(ctx,
@@ -138,7 +138,7 @@ func driveConfirmFixture(t *testing.T, accept bool, formBody string, routes map[
 // submitted anyway. The cases differ only in fixture, route and expected
 // hits; each case's comment records the break it exists to catch.
 func TestConfirmGating(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []struct {
 		name     string
 		gateWhy  string // tail of the prompted-message failure
@@ -242,7 +242,7 @@ func widgetPlainFormCatalog() string {
 // the widget-scoped submit listener; a declined prompt never reaches the
 // server.
 func TestConfirmWidgetPlainFormGated(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <script src="/__gofastr/runtime.js"></script></body></html>`, map[string]http.HandlerFunc{
@@ -264,7 +264,7 @@ func TestConfirmWidgetPlainFormGated(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var confirmCalls int
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),

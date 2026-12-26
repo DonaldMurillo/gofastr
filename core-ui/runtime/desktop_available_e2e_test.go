@@ -16,7 +16,7 @@ import (
 // true once the host marker is present. A function here passed every
 // guard everywhere.
 func TestDesktopAvailableIsABoolean(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")
@@ -29,7 +29,7 @@ func TestDesktopAvailableIsABoolean(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatalf("chromedp navigate: %v", err)
 	}

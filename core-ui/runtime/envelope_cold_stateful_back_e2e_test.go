@@ -17,9 +17,9 @@ import (
 // gofastr:navigate event all name /rail-a. Before the fix the module
 // loaded the first Back's /rail-a?pane=1 under the URL /rail-a.
 func TestColdEnvelopeLandsOnTheLatestBack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := railSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	const pane = `document.body.insertAdjacentHTML('beforeend', '<div data-hui-pane-deeplink="pane" hidden></div>')`
 	// An outlet makes the next navigation the envelope module's; it was
 	// not on the page at boot, so the module is still cold.
