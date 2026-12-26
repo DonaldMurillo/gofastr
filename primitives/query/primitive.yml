@@ -15,6 +15,22 @@ invariants:
     rule: IsPostgres reports true only when SELECT version() succeeds with a banner containing postgresql, and false on any error or other banner.
     enforced_by:
       - test: core/query.TestIsPostgres
+  - id: strict-probe-fails-closed
+    rule: ProbePostgresStrict probes a *sql.DB pool (never a caller-owned *sql.Tx), retries transient errors up to three times with DSN-redacted failure reporting, stops when ctx ends, and treats only unquoted deterministic SQL errors (no such function, unknown function, syntax error) as non-Postgres without retrying; SQL store constructors and EnsureSchema use it instead of permanently caching best-effort probe errors as SQLite.
+    enforced_by:
+      - test: core/query.TestProbePostgresStrict
+      - test: framework.TestEnsureAuditTable_TransientDialectProbeFailsClosed
+      - test: framework.TestNewSQLBulkStore_TransientDialectProbeFailsClosed
+      - test: framework/embed.TestNewSQLBurnStore_TransientDialectProbeFailsClosed
+      - test: framework/outbox.TestNew_TransientDialectProbeFailsClosed
+      - test: framework/access.TestEnsureSchema_TransientDialectProbeFailsClosed
+      - test: battery/desktop.TestSQLGrantStoreEnsureSchema_TransientDialectProbeFailsClosed
+      - test: battery/queue.TestNewDBQueue_TransientDialectProbeFailsClosed
+      - test: battery/webhook.TestNewSQLStores_TransientDialectProbeFailsClosed
+      - test: battery/admin.TestNewSavedViews_TransientDialectProbeFailsClosed
+      - test: core/middleware.TestNewSQLIdempotencyStore_TransientDialectProbeFailsClosed
+      - test: core/a2a.TestNewSQLStore_TransientDialectProbeFailsClosed
+      - test: core/featureflag.TestNewSQLStore_TransientDialectProbeFailsClosed
   - id: transaction-rolls-back-unless-fn-succeeds
     rule: Transaction commits only when fn returns nil and rolls the transaction back when fn errors or panics.
     enforced_by:

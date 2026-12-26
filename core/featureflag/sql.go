@@ -50,8 +50,14 @@ func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 	if s.dialect != "postgres" && s.dialect != "sqlite" {
 		return nil, fmt.Errorf("featureflag: unsupported dialect %q (want postgres or sqlite)", s.dialect)
 	}
-	if !s.dialectExplicit && query.IsPostgres(db) {
-		s.dialect = "postgres"
+	if !s.dialectExplicit {
+		pg, err := query.ProbePostgresStrict(context.Background(), db)
+		if err != nil {
+			return nil, fmt.Errorf("featureflag: detect dialect: %w", err)
+		}
+		if pg {
+			s.dialect = "postgres"
+		}
 	}
 	if err := s.ensureTable(); err != nil {
 		return nil, fmt.Errorf("featureflag: ensure table: %w", err)

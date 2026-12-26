@@ -59,6 +59,10 @@ invariants:
     rule: extractBearerToken reads only an Authorization header whose scheme is bearer, in any case.
     enforced_by:
       - test: battery/auth.TestExtractBearerTokenNeedsBearerScheme
+  - id: entity-store-single-query-resolution
+    rule: Against a direct *EntityUserStore, GenerateToken and RequireAuth resolve the owner and credential hash in one ID-keyed query (zero queries for untagged tokens), while a wrapper embedding *EntityUserStore still dispatches through its overridden UserStore methods.
+    enforced_by:
+      - test: battery/auth.TestJWTEntityUserStoreSingleQuery
 decisions:
   - id: re-resolve-every-request
     date: 2026-11-20
