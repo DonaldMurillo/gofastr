@@ -12,6 +12,9 @@ func TestMatchProtectedRoutePrefixHandlesRoot(t *testing.T) {
 	if _, ok := matchProtectedRoutePrefix("/orders", []string{"/admin"}); ok {
 		t.Error("expected /orders not to match /admin")
 	}
+	if _, ok := matchProtectedRoutePrefix("/orders", []string{"", "   "}); ok {
+		t.Error("expected empty/whitespace protected_route_prefixes entries to be ignored")
+	}
 }
 
 func TestAppendUniqueAuditFindingsPreservesDistinctLinesInSameFile(t *testing.T) {

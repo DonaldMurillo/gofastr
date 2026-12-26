@@ -687,7 +687,7 @@ func matchesSingleRoutePattern(norm, pat string) bool {
 	if ok, err := path.Match(pat, norm); err == nil && ok {
 		return true
 	}
-	return normalizeRoutePath(pat) == norm
+	return routePathOnly(pat) == norm
 }
 
 func jsProbeCustomSelectors(selectors []string) (string, error) {

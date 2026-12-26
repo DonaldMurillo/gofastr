@@ -44,4 +44,23 @@ func TestCheckRedirectGuardAllowsQueryStringsOnSamePath(t *testing.T) {
 	if !matchesAnyRoutePattern("/orders?status=open", []string{"/orders"}) {
 		t.Fatal("expected custom rule route pattern /orders to match /orders?status=open")
 	}
+	if !matchesAnyRoutePattern("/orders", []string{"/orders?status=open"}) {
+		t.Fatal("expected query-bearing custom route pattern /orders?status=open to match /orders")
+	}
+}
+
+func TestBuildExplicitPagesReusesDiscoveredMetadataForQueryRoutes(t *testing.T) {
+	discovered := []PageContext{{
+		Path:       "/orders",
+		PageKind:   "entity_list",
+		EntityName: "order",
+		Title:      "Orders",
+	}}
+	got := buildExplicitPages([]string{"/orders?page=2&sort=total"}, discovered)
+	if len(got) != 1 {
+		t.Fatalf("got %d pages, want 1", len(got))
+	}
+	if got[0].Path != "/orders?page=2&sort=total" || got[0].EntityName != "order" || got[0].Title != "Orders" {
+		t.Fatalf("expected discovered metadata preserved with query path, got %+v", got[0])
+	}
 }
