@@ -34,7 +34,7 @@ type DBQueue struct {
 	dialect dbDialect
 	logger  *slog.Logger
 
-	schedulerLegacy bool
+	schedulerLegacy map[string]bool
 	handlers        map[string]Handler
 	workers         int
 	lease           time.Duration
@@ -360,16 +360,18 @@ func (q *DBQueue) indexNameFor(suffix string) (string, error) {
 		query.QuoteIndexName(legacy) == query.QuoteIndexName(name) {
 		return name, nil
 	}
-	if has, err := q.pgIndexExists(schema, legacy); err != nil || !has {
+	if has, err := q.pgRelExists(schema, legacy); err != nil || !has {
 		return name, err
 	}
-	if has, err := q.pgIndexExists(schema, name); err != nil || has {
+	if has, err := q.pgRelExists(schema, name); err != nil || has {
 		return name, err
 	}
 	return legacy, nil
 }
 
-func (q *DBQueue) pgIndexExists(schema, name string) (bool, error) {
+// pgRelExists reports whether schema holds a table or index named by name's
+// last segment, as CREATE INDEX and CREATE TABLE would name it.
+func (q *DBQueue) pgRelExists(schema, name string) (bool, error) {
 	var ok bool
 	err := q.db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`,
 		query.QuoteFolded(schema)+"."+query.QuoteIndexName(name)).Scan(&ok)

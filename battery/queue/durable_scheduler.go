@@ -627,7 +627,7 @@ var schedulerSuffixes = []string{
 }
 
 func (q *DBQueue) schedulerName(suffix string) string {
-	if q.schedulerLegacy {
+	if q.schedulerLegacy[suffix] {
 		return q.legacySchedulerName(suffix)
 	}
 	schema, base := splitSchemaTable(q.table)
@@ -687,44 +687,39 @@ func legacyIndexName(table, suffix string) string {
 	return table[:prefixLen] + tag + suffix
 }
 
-// keepLegacySchedulerTables makes schedulerName return the pre-upgrade names
-// when a schema-qualified Postgres queue already has its scheduler tables
-// under them and none under the current names, so an upgrade keeps the
-// schedules, occurrence history and leases instead of starting empty tables
-// beside them.
+// keepLegacySchedulerTables makes schedulerName return the pre-upgrade name
+// for each scheduler table and index a schema-qualified Postgres queue already
+// has under that name and not under the current one, so an upgrade keeps the
+// schedules, occurrence history, leases and indexes instead of building empty
+// tables or second copies of the indexes beside them.
 func (s *DurableScheduler) keepLegacySchedulerTables() error {
 	q := s.queue
-	if q.dialect != dialectPostgres || q.schedulerLegacy {
+	schema, _ := splitSchemaTable(q.table)
+	if q.dialect != dialectPostgres || schema == "" || q.schedulerLegacy != nil {
 		return nil
 	}
-	if schema, _ := splitSchemaTable(q.table); schema == "" {
-		return nil
+	legacy := make(map[string]bool, len(schedulerSuffixes))
+	for _, suffix := range schedulerSuffixes {
+		keep, err := q.keepLegacySchedulerName(schema, suffix)
+		if err != nil {
+			return err
+		}
+		legacy[suffix] = keep
 	}
-	current := q.schedulerName("_scheduler_schedules")
-	legacy := q.legacySchedulerName("_scheduler_schedules")
-	if current == legacy {
-		return nil
-	}
-	legacyExists, err := pgTableExists(q.db, legacy)
-	if err != nil || !legacyExists {
-		return err
-	}
-	currentExists, err := pgTableExists(q.db, current)
-	if err != nil {
-		return err
-	}
-	q.schedulerLegacy = !currentExists
+	q.schedulerLegacy = legacy
 	return nil
 }
 
-func pgTableExists(db *sql.DB, name string) (bool, error) {
-	safe, err := query.SafeIdent(name)
-	if err != nil {
+func (q *DBQueue) keepLegacySchedulerName(schema, suffix string) (bool, error) {
+	current, old := q.schedulerName(suffix), q.legacySchedulerName(suffix)
+	if oldSchema, base := splitSchemaTable(old); current == old || oldSchema != schema || base == "" {
 		return false, nil
 	}
-	var exists bool
-	err = db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, query.QuoteFolded(safe)).Scan(&exists)
-	return exists, err
+	if has, err := q.pgRelExists(schema, old); err != nil || !has {
+		return false, err
+	}
+	has, err := q.pgRelExists(schema, current)
+	return !has, err
 }
 
 func (s *DurableScheduler) ensureTables() error {
