@@ -130,6 +130,7 @@ When `Theme.DarkColors` is populated, GoFastr emits dark overrides under `:root[
 
 - Never gate custom CSS on `@media (prefers-color-scheme: dark)`—it ignores `ui.ThemeToggle`. Use `DarkColors` or `:root[data-color-scheme="dark"]`.
 - Lock a single section to dark or light regardless of page mode with `ui.ColorScheme(ui.SchemeDark, ...)`.
+- In an [owned style](layouts.md#owned-styles-stylecss), write dark rules in `@media (--dark)`. They apply on a dark page and in a dark section, and stop at a light section. A dark section inside the markup of a layout, screen or component takes that owner's dark rules on a light page, or inside a light section, only when you scope the section too: `BoardStyle.Scope(ui.ColorScheme(ui.SchemeDark, ...))`.
 
 ### Section overrides: `ui.Themed`
 
