@@ -61,13 +61,19 @@ func nestedRefresh(depth int) string {
 // together, so deeply nested payloads never reassemble a forbidden tag
 // and converge in one idempotent pass; honest head HTML passes through untouched.
 func TestHeadScrubFailsClosedAtPassCap(t *testing.T) {
+	// A pass that never settles is dropped at the cap, never returned.
+	grows := func(s string) string { return s + "<meta name=\"x\" content=\"y\">" }
+	if got := scrubToFixpoint(`<meta name="description" content="kept?">`, grows); got != "" {
+		t.Errorf("SECURITY: [uihost] head HTML still changing at the pass cap came back as %q; want it dropped", got)
+	}
+
 	deep := nestedRefresh(12) + `<meta name="description" content="kept?">`
 	got := stripInlineScripts(deep)
 	if strings.Contains(strings.ToLower(got), `http-equiv="refresh"`) {
 		t.Errorf("SECURITY: [uihost] deeply nested payload reassembled refresh: %q", got)
 	}
-	if second := stripInlineScripts(got); second != got {
-		t.Errorf("SECURITY: [uihost] head scrub is not idempotent in one pass: %q -> %q", got, second)
+	if second := stripInlineScriptsOnce(got); second != got {
+		t.Errorf("SECURITY: [uihost] allow-list scrub output is not a fixpoint: %q -> %q", got, second)
 	}
 	page := renderHeadPage(t, WithHeadHTML(deep))
 	if strings.Contains(strings.ToLower(page), `http-equiv="refresh"`) {

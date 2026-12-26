@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	stdhtml "html"
+	"log/slog"
 	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
@@ -228,12 +230,37 @@ type headScrubber struct {
 	titleBuf   strings.Builder
 }
 
-// stripInlineScripts scrubs caller-supplied head HTML in a single tokenizer
-// pass, reconstructing only allow-listed head elements from decoded tokens.
+// stripInlineScripts scrubs caller-supplied head HTML, rebuilding only
+// allow-listed head elements from decoded tokens, and reruns the scrub until
+// the output stops changing, dropping HTML still changing at the pass cap.
 func stripInlineScripts(s string) string {
+	return scrubToFixpoint(s, stripInlineScriptsOnce)
+}
+
+const headScrubMaxPasses = 8
+
+var headScrubCapWarnOnce sync.Once
+
+func scrubToFixpoint(s string, pass func(string) string) string {
 	if s == "" {
 		return s
 	}
+	for range headScrubMaxPasses {
+		next := pass(s)
+		if next == s {
+			return s
+		}
+		s = next
+	}
+	headScrubCapWarnOnce.Do(func() {
+		slog.Default().Warn("uihost: caller-supplied head HTML still changed after the scrub's pass cap; dropping it",
+			"passes", headScrubMaxPasses,
+			"fix", "remove the nested script, handler or refresh markup from WithHeadHTML / SEOScreen.HeadHTML")
+	})
+	return ""
+}
+
+func stripInlineScriptsOnce(s string) string {
 	var sc headScrubber
 	z := xhtml.NewTokenizer(strings.NewReader(s))
 	for {
