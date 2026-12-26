@@ -218,3 +218,39 @@ func TestVerifyAuditSelectedConfigIgnoresDefaultSettingsOverrides(t *testing.T) 
 	}
 	t.Fatalf("expected GOFASTR2007 in audit_findings under alt.yml, got %+v", parsed.CodeAudit)
 }
+
+func TestVerifyAuditPreservesFailOnInfo(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	infoCfg := filepath.Join(dir, "fail-info.yml")
+	if err := os.WriteFile(infoCfg, []byte("contracts:\n  fail_on: info\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--config", infoCfg, "--root", dir})
+	if code != 1 {
+		t.Fatalf("verify --config fail-info.yml --audit exited %d, want 1:\n%s", code, out)
+	}
+	var parsed struct {
+		CodeAudit struct {
+			VerifyFindings []struct {
+				RuleID string `json:"rule_id"`
+			} `json:"verify_findings"`
+			AuditFindings []struct {
+				RuleID string `json:"rule_id"`
+			} `json:"audit_findings"`
+		} `json:"code_audit"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+	for _, f := range parsed.CodeAudit.AuditFindings {
+		if f.RuleID == "GOFASTR2007" {
+			t.Fatalf("GOFASTR2007 placed in non-blocking audit_findings under fail_on: info: %+v", parsed.CodeAudit)
+		}
+	}
+	for _, f := range parsed.CodeAudit.VerifyFindings {
+		if f.RuleID == "GOFASTR2007" {
+			return
+		}
+	}
+	t.Fatalf("expected GOFASTR2007 in code_audit.verify_findings under fail_on: info, got %+v", parsed.CodeAudit)
+}

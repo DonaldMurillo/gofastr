@@ -47,7 +47,7 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 			return nil, err
 		}
 	}
-	if cfg.Strict {
+	if cfg.Strict && cCfg.FailOn > contracts.SeverityWarn {
 		cCfg.FailOn = contracts.SeverityWarn
 	}
 

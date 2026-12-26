@@ -120,7 +120,6 @@ func (v *verifyRun) runCodeAudit() {
 func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
 	cfg := codeaudit.RunConfig{
 		Root:            v.opts.root,
-		Strict:          v.opts.strict || v.cfg.FailOn <= contracts.SeverityWarn,
 		ContractsConfig: v.cfg,
 	}
 	if v.opts.configPath == "" {

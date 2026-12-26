@@ -202,6 +202,10 @@ func pkgCovered(pkg string, mounted map[string]bool, imports, importers map[stri
 
 func detectTenantWiring(p *contracts.Pass) (mounted map[string]bool, usesPkg bool) {
 	mounted = map[string]bool{}
+	pkgFiles := map[string][]*ast.File{}
+	pkgDecls := map[string]map[string]bool{}
+	pkgAssigned := map[string]map[string]bool{}
+	pkgClobbered := map[string]map[string]bool{}
 	for _, f := range p.AppFiles() {
 		file, ok := p.AST(f.Rel)
 		if !ok {
@@ -214,7 +218,16 @@ func detectTenantWiring(p *contracts.Pass) (mounted map[string]bool, usesPkg boo
 		if importsAny(file, "framework/tenant") {
 			usesPkg = true
 		}
-		if fileInstallsTenantMiddleware(file) {
+		pkgFiles[pkg] = append(pkgFiles[pkg], file)
+		collectPackageVarDecls(file, pkgDecls, pkg)
+		if inspectFileTenantMiddleware(file, pkgAssigned, pkgClobbered, pkg) {
+			mounted[pkg] = true
+			usesPkg = true
+		}
+	}
+	for pkg, vars := range pkgAssigned {
+		trusted := subtractMap(intersectMaps(vars, pkgDecls[pkg]), pkgClobbered[pkg])
+		if !mounted[pkg] && pkgInstallsTenantVars(pkgFiles[pkg], trusted) {
 			mounted[pkg] = true
 			usesPkg = true
 		}
@@ -222,18 +235,410 @@ func detectTenantWiring(p *contracts.Pass) (mounted map[string]bool, usesPkg boo
 	return mounted, usesPkg
 }
 
-func fileInstallsTenantMiddleware(file *ast.File) bool {
-	discarded := map[*ast.CallExpr]bool{}
-	assignedVars := map[string]bool{}
-	markTenantMiddlewareDiscardAndVars(file, discarded, assignedVars)
+func collectPackageVarDecls(file *ast.File, dst map[string]map[string]bool, pkg string) {
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			collectVarSpecNames(spec, dst, pkg)
+		}
+	}
+}
 
+func collectVarSpecNames(spec ast.Spec, dst map[string]map[string]bool, pkg string) {
+	vs, ok := spec.(*ast.ValueSpec)
+	if !ok {
+		return
+	}
+	for _, id := range vs.Names {
+		if id.Name != "_" {
+			addPkgVar(dst, pkg, id.Name)
+		}
+	}
+}
+
+func addPkgVar(dst map[string]map[string]bool, pkg, name string) {
+	if dst[pkg] == nil {
+		dst[pkg] = map[string]bool{}
+	}
+	dst[pkg][name] = true
+}
+
+func inspectFileTenantMiddleware(file *ast.File, pkgAssigned, pkgClobbered map[string]map[string]bool, pkg string) bool {
+	discarded := map[*ast.CallExpr]bool{}
+	markTenantMiddlewareDiscard(file, discarded)
 	if hasDirectTenantMiddlewareInstall(file, discarded) {
 		return true
 	}
-	if len(assignedVars) == 0 {
+	collectTopLevelTenantVarAssigns(file, pkgAssigned, pkg)
+	for _, decl := range file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		sc := &tenantLexicalScope{
+			shadows:      funcSigShadows(fd.Recv, fd.Type),
+			localTenant:  map[string]bool{},
+			pkgAssigned:  pkgAssigned,
+			pkgClobbered: pkgClobbered,
+			pkg:          pkg,
+		}
+		sc.walkStmts(fd.Body.List)
+		if sc.installed {
+			return true
+		}
+	}
+	return false
+}
+
+func collectTopLevelTenantVarAssigns(file *ast.File, pkgAssigned map[string]map[string]bool, pkg string) {
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, name := range tenantCtorValueSpecNames(vs) {
+				addPkgVar(pkgAssigned, pkg, name)
+			}
+		}
+	}
+}
+
+type tenantLexicalScope struct {
+	shadows      map[string]bool
+	localTenant  map[string]bool
+	pkgVars      map[string]bool
+	pkgAssigned  map[string]map[string]bool
+	pkgClobbered map[string]map[string]bool
+	pkg          string
+	installed    bool
+}
+
+func (s *tenantLexicalScope) clone() *tenantLexicalScope {
+	return &tenantLexicalScope{
+		shadows:      cloneBoolMap(s.shadows),
+		localTenant:  cloneBoolMap(s.localTenant),
+		pkgVars:      s.pkgVars,
+		pkgAssigned:  s.pkgAssigned,
+		pkgClobbered: s.pkgClobbered,
+		pkg:          s.pkg,
+	}
+}
+
+func (s *tenantLexicalScope) shadowName(name string, isTenantCtor bool) {
+	if name == "" || name == "_" {
+		return
+	}
+	s.shadows[name] = true
+	if isTenantCtor {
+		s.localTenant[name] = true
+	} else {
+		delete(s.localTenant, name)
+	}
+}
+
+func (s *tenantLexicalScope) activeVars() map[string]bool {
+	if len(s.pkgVars) == 0 {
+		return s.localTenant
+	}
+	out := cloneBoolMap(s.localTenant)
+	for k := range s.pkgVars {
+		if !s.shadows[k] {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func (s *tenantLexicalScope) walkStmts(stmts []ast.Stmt) {
+	for _, stmt := range stmts {
+		if s.installed {
+			return
+		}
+		s.walkStmt(stmt)
+	}
+}
+
+func (s *tenantLexicalScope) walkStmt(stmt ast.Stmt) {
+	if stmt == nil || s.installed {
+		return
+	}
+	switch v := stmt.(type) {
+	case *ast.BlockStmt:
+		child := s.clone()
+		child.walkStmts(v.List)
+		s.installed = s.installed || child.installed
+	case *ast.DeclStmt:
+		s.walkDeclStmt(v)
+	case *ast.AssignStmt:
+		s.walkAssignStmt(v)
+	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		s.walkControlStmt(v)
+	case *ast.CaseClause:
+		s.walkExprSlice(v.List)
+		child := s.clone()
+		child.walkStmts(v.Body)
+		s.installed = s.installed || child.installed
+	case *ast.CommClause:
+		child := s.clone()
+		child.walkStmt(v.Comm)
+		child.walkStmts(v.Body)
+		s.installed = s.installed || child.installed
+	default:
+		s.walkNodeExprs(v)
+	}
+}
+
+func (s *tenantLexicalScope) walkControlStmt(stmt ast.Stmt) {
+	child := s.clone()
+	switch v := stmt.(type) {
+	case *ast.IfStmt:
+		child.walkStmt(v.Init)
+		child.walkNodeExprs(v.Cond)
+		child.walkStmt(v.Body)
+		child.walkStmt(v.Else)
+	case *ast.ForStmt:
+		child.walkStmt(v.Init)
+		child.walkNodeExprs(v.Cond)
+		child.walkStmt(v.Post)
+		child.walkStmt(v.Body)
+	case *ast.RangeStmt:
+		child.walkNodeExprs(v.X)
+		switch v.Tok {
+		case token.DEFINE:
+			child.shadowExpr(v.Key)
+			child.shadowExpr(v.Value)
+		case token.ASSIGN:
+			child.clobberExpr(v.Key)
+			child.clobberExpr(v.Value)
+		}
+		child.walkStmt(v.Body)
+	case *ast.SwitchStmt:
+		child.walkStmt(v.Init)
+		child.walkNodeExprs(v.Tag)
+		child.walkStmt(v.Body)
+	case *ast.TypeSwitchStmt:
+		child.walkStmt(v.Init)
+		child.walkStmt(v.Assign)
+		child.walkStmt(v.Body)
+	case *ast.SelectStmt:
+		child.walkStmt(v.Body)
+	}
+	s.installed = s.installed || child.installed
+}
+
+func (s *tenantLexicalScope) walkDeclStmt(ds *ast.DeclStmt) {
+	gd, ok := ds.Decl.(*ast.GenDecl)
+	if !ok {
+		return
+	}
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		s.walkExprSlice(vs.Values)
+		for i, id := range vs.Names {
+			isCtor := i < len(vs.Values) && isTenantMiddlewareCtorExpr(vs.Values[i])
+			s.shadowName(id.Name, isCtor)
+		}
+	}
+}
+
+func (s *tenantLexicalScope) walkAssignStmt(as *ast.AssignStmt) {
+	s.walkExprSlice(as.Rhs)
+	for i, lhs := range as.Lhs {
+		id, ok := lhs.(*ast.Ident)
+		if !ok || id.Name == "_" {
+			continue
+		}
+		isCtor := i < len(as.Rhs) && isTenantMiddlewareCtorExpr(as.Rhs[i])
+		if as.Tok == token.DEFINE {
+			s.shadowName(id.Name, isCtor)
+			continue
+		}
+		s.recordReassign(id.Name, isCtor)
+	}
+}
+
+func (s *tenantLexicalScope) recordReassign(name string, isCtor bool) {
+	if !isCtor {
+		delete(s.localTenant, name)
+		if !s.shadows[name] && s.pkgClobbered != nil {
+			addPkgVar(s.pkgClobbered, s.pkg, name)
+		}
+		return
+	}
+	if s.shadows[name] {
+		s.localTenant[name] = true
+		return
+	}
+	if s.pkgAssigned != nil {
+		addPkgVar(s.pkgAssigned, s.pkg, name)
+	}
+}
+
+func (s *tenantLexicalScope) shadowExpr(e ast.Expr) {
+	if id, ok := e.(*ast.Ident); ok {
+		s.shadowName(id.Name, false)
+	}
+}
+
+func (s *tenantLexicalScope) clobberExpr(e ast.Expr) {
+	if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
+		s.recordReassign(id.Name, false)
+	}
+}
+
+func (s *tenantLexicalScope) walkExprSlice(exprs []ast.Expr) {
+	for _, e := range exprs {
+		s.walkNodeExprs(e)
+	}
+}
+
+func (s *tenantLexicalScope) walkNodeExprs(root ast.Node) {
+	if root == nil || s.installed {
+		return
+	}
+	active := s.activeVars()
+	ast.Inspect(root, func(n ast.Node) bool {
+		if s.installed {
+			return false
+		}
+		if fl, ok := n.(*ast.FuncLit); ok {
+			s.walkFuncLit(fl)
+			return false
+		}
+		if len(active) > 0 && isInstalledVarUseNode(n, active) {
+			s.installed = true
+			return false
+		}
+		return true
+	})
+}
+
+func (s *tenantLexicalScope) walkFuncLit(fl *ast.FuncLit) {
+	if fl.Body == nil {
+		return
+	}
+	child := s.clone()
+	for name := range funcSigShadows(nil, fl.Type) {
+		child.shadowName(name, false)
+	}
+	child.walkStmts(fl.Body.List)
+	s.installed = s.installed || child.installed
+}
+
+func isTenantMiddlewareCtorExpr(e ast.Expr) bool {
+	_, ok := isTenantMiddlewareCtor(unparen(e))
+	return ok
+}
+
+func funcSigShadows(recv *ast.FieldList, fnType *ast.FuncType) map[string]bool {
+	out := map[string]bool{}
+	addFieldListNames(out, recv)
+	if fnType != nil {
+		addFieldListNames(out, fnType.Params)
+		addFieldListNames(out, fnType.Results)
+	}
+	return out
+}
+
+func addFieldListNames(out map[string]bool, fl *ast.FieldList) {
+	if fl == nil {
+		return
+	}
+	for _, field := range fl.List {
+		for _, id := range field.Names {
+			if id.Name != "_" {
+				out[id.Name] = true
+			}
+		}
+	}
+}
+
+func cloneBoolMap(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func intersectMaps(a, b map[string]bool) map[string]bool {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for k := range a {
+		if b[k] {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func subtractMap(a, drop map[string]bool) map[string]bool {
+	if len(a) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for k := range a {
+		if !drop[k] {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func pkgInstallsTenantVars(files []*ast.File, vars map[string]bool) bool {
+	if len(vars) == 0 {
 		return false
 	}
-	return hasInstalledVarUse(file, assignedVars)
+	for _, file := range files {
+		if hasInstalledPkgVarUse(file, vars) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasInstalledPkgVarUse(file *ast.File, vars map[string]bool) bool {
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body == nil {
+				continue
+			}
+			sc := &tenantLexicalScope{
+				shadows:     funcSigShadows(d.Recv, d.Type),
+				localTenant: map[string]bool{},
+				pkgVars:     vars,
+			}
+			sc.walkStmts(d.Body.List)
+			if sc.installed {
+				return true
+			}
+		case *ast.GenDecl:
+			sc := &tenantLexicalScope{
+				shadows:     map[string]bool{},
+				localTenant: map[string]bool{},
+				pkgVars:     vars,
+			}
+			sc.walkNodeExprs(d)
+			if sc.installed {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isTenantMiddlewareCtor(n ast.Node) (*ast.CallExpr, bool) {
@@ -244,7 +649,7 @@ func isTenantMiddlewareCtor(n ast.Node) (*ast.CallExpr, bool) {
 	return nil, false
 }
 
-func markTenantMiddlewareDiscardAndVars(file *ast.File, discarded map[*ast.CallExpr]bool, assignedVars map[string]bool) {
+func markTenantMiddlewareDiscard(file *ast.File, discarded map[*ast.CallExpr]bool) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.ExprStmt:
@@ -252,40 +657,33 @@ func markTenantMiddlewareDiscardAndVars(file *ast.File, discarded map[*ast.CallE
 				discarded[call] = true
 			}
 		case *ast.AssignStmt:
-			markTenantAssignVars(v.Lhs, v.Rhs, discarded, assignedVars)
+			markTenantCtorExprsDiscarded(v.Rhs, discarded)
 		case *ast.ValueSpec:
-			markTenantValueSpecVars(v, discarded, assignedVars)
+			markTenantCtorExprsDiscarded(v.Values, discarded)
 		}
 		return true
 	})
 }
 
-func markTenantAssignVars(lhs, rhs []ast.Expr, discarded map[*ast.CallExpr]bool, assignedVars map[string]bool) {
-	for i, expr := range rhs {
-		call, ok := isTenantMiddlewareCtor(unparen(expr))
-		if !ok {
-			continue
-		}
-		discarded[call] = true
-		if i < len(lhs) {
-			if id, ok := lhs[i].(*ast.Ident); ok && id.Name != "_" {
-				assignedVars[id.Name] = true
-			}
+func markTenantCtorExprsDiscarded(exprs []ast.Expr, discarded map[*ast.CallExpr]bool) {
+	for _, expr := range exprs {
+		if call, ok := isTenantMiddlewareCtor(unparen(expr)); ok {
+			discarded[call] = true
 		}
 	}
 }
 
-func markTenantValueSpecVars(vs *ast.ValueSpec, discarded map[*ast.CallExpr]bool, assignedVars map[string]bool) {
+func tenantCtorValueSpecNames(vs *ast.ValueSpec) []string {
+	var names []string
 	for i, expr := range vs.Values {
-		call, ok := isTenantMiddlewareCtor(unparen(expr))
-		if !ok {
+		if _, ok := isTenantMiddlewareCtor(unparen(expr)); !ok || i >= len(vs.Names) {
 			continue
 		}
-		discarded[call] = true
-		if i < len(vs.Names) && vs.Names[i].Name != "_" {
-			assignedVars[vs.Names[i].Name] = true
+		if vs.Names[i].Name != "_" {
+			names = append(names, vs.Names[i].Name)
 		}
 	}
+	return names
 }
 
 func hasDirectTenantMiddlewareInstall(file *ast.File, discarded map[*ast.CallExpr]bool) bool {
@@ -303,32 +701,16 @@ func hasDirectTenantMiddlewareInstall(file *ast.File, discarded map[*ast.CallExp
 	return found
 }
 
-func hasInstalledVarUse(file *ast.File, vars map[string]bool) bool {
-	found := false
-	ast.Inspect(file, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		switch v := n.(type) {
-		case *ast.CallExpr:
-			if identInMap(v.Fun, vars) || anyIdentInMap(v.Args, vars) {
-				found = true
-				return false
-			}
-		case *ast.ReturnStmt:
-			if anyIdentInMap(v.Results, vars) {
-				found = true
-				return false
-			}
-		case *ast.CompositeLit:
-			if anyCompositeValInMap(v.Elts, vars) {
-				found = true
-				return false
-			}
-		}
-		return true
-	})
-	return found
+func isInstalledVarUseNode(n ast.Node, vars map[string]bool) bool {
+	switch v := n.(type) {
+	case *ast.CallExpr:
+		return identInMap(v.Fun, vars) || anyIdentInMap(v.Args, vars)
+	case *ast.ReturnStmt:
+		return anyIdentInMap(v.Results, vars)
+	case *ast.CompositeLit:
+		return anyCompositeValInMap(v.Elts, vars)
+	}
+	return false
 }
 
 func identInMap(e ast.Expr, vars map[string]bool) bool {
