@@ -120,8 +120,8 @@ func (g *twofaSplitRig) login(who string) (cookie, jwt string, pending bool) {
 	return cookie, resp.Token, resp.TwoFactorRequired
 }
 
-// enroll enrolls who through session s and returns the TOTP secret.
-func (g *twofaSplitRig) enroll(s string) string {
+// enroll enrolls who through session s and returns the TOTP secret and rotated cookie.
+func (g *twofaSplitRig) enroll(s string) (string, string) {
 	g.t.Helper()
 	w := g.do(http.MethodPost, "/auth/2fa/enroll", "", "", s)
 	if w.Code != http.StatusOK {
@@ -135,7 +135,7 @@ func (g *twofaSplitRig) enroll(s string) string {
 	if w.Code != http.StatusOK {
 		g.t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
-	return er.Secret
+	return er.Secret, steppedUpSessionCookie(g.t, w, "session_id", s)
 }
 
 func totpNow(secret string) string {
@@ -147,11 +147,11 @@ func TestRequireTwoFASplitCookiesRefused(t *testing.T) {
 	// Victim: T minted before enrollment, then enrolls through T2.
 	T, _, _ := g.login("victim")
 	T2, _, _ := g.login("victim")
-	g.enroll(T2)
+	_, T2 = g.enroll(T2)
 
 	// Attacker: enroll, hold pending P, step up through V, disable.
 	A0, _, _ := g.login("attacker")
-	secret := g.enroll(A0)
+	secret, _ := g.enroll(A0)
 	P, _, p1 := g.login("attacker")
 	V, _, p2 := g.login("attacker")
 	if !p1 || !p2 {
@@ -181,7 +181,7 @@ func TestRequireTwoFAJWTPlusOtherCookie(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	_, victimJWT, _ := g.login("victim")
 	T2, _, _ := g.login("victim")
-	g.enroll(T2)
+	_, T2 = g.enroll(T2)
 	A, _, _ := g.login("attacker") // unenrolled
 
 	g.ran = ""
@@ -191,7 +191,7 @@ func TestRequireTwoFAJWTPlusOtherCookie(t *testing.T) {
 	}
 	// The attacker's own stepped-up session proves nothing about the
 	// victim either (enrolling marks A verified).
-	g.enroll(A)
+	_, A = g.enroll(A)
 	g.ran = ""
 	w = g.do(http.MethodGet, "/protected-jwt", "", victimJWT, A)
 	if w.Code == http.StatusOK || g.ran == g.victim.GetID() {
@@ -214,7 +214,7 @@ func TestTwoFADisableBoundToPrincipal(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	_, attackerJWT, _ := g.login("attacker")
 	T2, _, _ := g.login("victim")
-	g.enroll(T2)
+	_, T2 = g.enroll(T2)
 
 	wrapped := RequireAuth(g.mgr.JWT())(g.r)
 	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/disable", nil)
@@ -255,7 +255,7 @@ func TestAccountsBoundToPrincipal(t *testing.T) {
 func TestTwoFADisableDropsPendingSessions(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	A0, _, _ := g.login("attacker")
-	g.enroll(A0)
+	_, A0 = g.enroll(A0)
 	P, _, pending := g.login("attacker")
 	if !pending {
 		t.Fatal("expected a pending session")

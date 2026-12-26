@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/DonaldMurillo/gofastr/core/handler"
 )
 
 // Property: a response body containing a live credential must be marked
@@ -85,6 +83,7 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 		t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
 	check("POST /auth/2fa/verify", w)
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Surface: backup-codes (plaintext backup codes on a POST).
 	req = httptest.NewRequest("POST", "/auth/2fa/backup-codes", nil)
@@ -108,8 +107,7 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 	if err := plugin.Init(mgr2); err != nil {
 		t.Fatalf("plugin Init: %v", err)
 	}
-	req = bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"n"}`)
-	req = req.WithContext(handler.SetUser(req.Context(), &BasicUser{ID: "alice"}))
+	req = withTestSession(t, mgr2, bearerRequestWithJSON("POST", "/auth/tokens", `{"name":"n"}`), &BasicUser{ID: "alice"})
 	w = httptest.NewRecorder()
 	plugin.createTokenHandler().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

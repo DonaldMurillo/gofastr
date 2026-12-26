@@ -143,12 +143,20 @@ decisions:
     upholds: [huge-integers-keep-digits]
   - id: tool-gate-option-over-gated
     date: 2026-11-18
-    status: accepted
+    status: superseded
+    superseded_by: gated-filters-listings-too
     decision: WithToolGate is the gate for tools registered on the server, filtering tools/list as well as refusing tools/call.
     rejected:
       - option: Gated alone.
         why: It wraps the handler only, so an unauthenticated tools/list still returned the full inputSchema, which for entity CRUD tools names every entity, field, type and enum.
-    upholds: [gates-run-before-validation]
+  - id: gated-filters-listings-too
+    date: 2026-12-26
+    status: accepted
+    decision: WithToolGate remains the idiomatic registration option for gating tools, while Tool.listingGate now also composes mcp.Gated handler gates so Gated tools are hidden from tools/list, ListToolsFor and list_changed notifications too.
+    rejected:
+      - option: Leave Gated as a call-only wrapper and rely on callers to remember WithToolGate.
+        why: Any tool wrapped with mcp.Gated remained visible in tools/list, ListToolsFor and list_changed notifications, leaking its name, description and inputSchema to refused callers.
+    upholds: [gates-run-before-validation, one-gated-snapshot]
   - id: withdraw-dev-implied-as-a-set
     date: 2026-11-18
     status: accepted

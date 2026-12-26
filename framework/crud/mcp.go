@@ -378,40 +378,57 @@ func carriesRedispatchCredential(ctx context.Context) bool {
 }
 
 func runToolRequest(ctx context.Context, router http.Handler, method, path string, body any) (any, error) {
-	var reader *bytes.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(data)
-	} else {
-		reader = bytes.NewReader(nil)
+	req, err := buildToolRequest(ctx, method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return decodeToolResponse(rec)
+}
+
+func toolRequestBody(body any) (*bytes.Reader, error) {
+	if body == nil {
+		return bytes.NewReader(nil), nil
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(data), nil
+}
+
+func buildToolRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
+	reader, err := toolRequestBody(body)
+	if err != nil {
+		return nil, err
 	}
 	req := httptest.NewRequest(method, path, reader).WithContext(ctx)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if orig, ok := mcp.RequestFromContext(ctx); ok && orig != nil {
-		req.RemoteAddr = orig.RemoteAddr
-		req.Host = orig.Host
-		for _, name := range append(credheader.Names(), "X-Forwarded-For", "X-Real-IP") {
-			for _, v := range orig.Header.Values(name) {
-				if v == "" {
-					continue
-				}
+	orig, ok := mcp.RequestFromContext(ctx)
+	if !ok || orig == nil {
+		return req, nil
+	}
+	req.RemoteAddr = orig.RemoteAddr
+	req.Host = orig.Host
+	for _, name := range append(credheader.Names(), "X-Forwarded-For", "X-Real-IP") {
+		for _, v := range orig.Header.Values(name) {
+			if v != "" {
 				req.Header.Add(name, v)
 			}
 		}
-		if name, token, ok := middleware.VerifiedCSRFSubmission(orig.Context()); ok {
-			req.Header.Set(name, token)
-		}
 	}
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	if name, token, ok := middleware.VerifiedCSRFSubmission(orig.Context()); ok {
+		req.Header.Set(name, token)
+	}
+	return req, nil
+}
 
+func decodeToolResponse(rec *httptest.ResponseRecorder) (any, error) {
 	status := rec.Code
-	if status >= 400 {
+	if status >= 300 {
 		return nil, &mcp.RPCError{
 			Code:    mcp.ErrInternalError,
 			Message: fmt.Sprintf("entity mcp request failed: status %d: %s", status, strings.TrimSpace(rec.Body.String())),
@@ -482,10 +499,26 @@ func (ch *CrudHandler) toolRecordPath(params map[string]any) (string, map[string
 		if err != nil {
 			return "", nil, err
 		}
+		if err := validateRecordKeySegment(k, v, len(keys) == 1); err != nil {
+			return "", nil, err
+		}
 		args[k] = v
 		path += "/" + url.PathEscape(v)
 	}
 	return path, args, nil
+}
+
+func validateRecordKeySegment(key, val string, singleKey bool) error {
+	if val == "." || val == ".." {
+		return toolArgError("param %q must not be a dot segment", key)
+	}
+	if singleKey {
+		switch val {
+		case "_events", "_batch", "llm.md":
+			return toolArgError("param %q names a reserved route segment %q", key, val)
+		}
+	}
+	return nil
 }
 
 func idToolSchema(ent *entity.Entity, reg entity.Registry, args []string) map[string]any {
@@ -495,9 +528,10 @@ func idToolSchema(ent *entity.Entity, reg entity.Registry, args []string) map[st
 		props[a] = keyArgSchema(ent, tf, a)
 	}
 	return map[string]any{
-		"type":       "object",
-		"required":   slices.Clone(args),
-		"properties": props,
+		"type":                 "object",
+		"required":             slices.Clone(args),
+		"properties":           props,
+		"additionalProperties": false,
 	}
 }
 
@@ -605,6 +639,7 @@ func updateToolSchema(ent *entity.Entity, reg entity.Registry, args []string) ma
 		props[a] = keyArgSchema(ent, tf, a)
 	}
 	out["required"] = slices.Clone(args)
+	out["additionalProperties"] = false
 	return out
 }
 

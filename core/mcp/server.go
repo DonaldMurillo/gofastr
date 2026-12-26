@@ -84,10 +84,28 @@ func withListingGate(gate func(ctx context.Context) error) ToolOption {
 }
 
 func (t Tool) listingGate() func(ctx context.Context) error {
+	var gates []func(ctx context.Context) error
 	if t.Gate != nil {
-		return t.Gate
+		gates = append(gates, t.Gate)
 	}
-	return t.listGate
+	if t.listGate != nil {
+		gates = append(gates, t.listGate)
+	}
+	gates = append(gates, t.handlerGates...)
+	if len(gates) == 0 {
+		return nil
+	}
+	if len(gates) == 1 {
+		return gates[0]
+	}
+	return func(ctx context.Context) error {
+		for _, g := range gates {
+			if err := gatedCall(g, ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // Server is an MCP server holding tool, resource, template and prompt registries.

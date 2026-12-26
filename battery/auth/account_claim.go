@@ -18,66 +18,131 @@ type PasswordClearer interface {
 	ClearPassword(ctx context.Context, userID string) error
 }
 
-func (m *AuthManager) claimAccount(ctx context.Context, userID, via, remote string, clearPassword bool) error {
+type claimTools struct {
+	verifier EmailVerifier
+	purger   SessionUserPurger
+	lister   AccountLister
+	unlinker AccountUnlinker
+	clearer  PasswordClearer
+	setter   PasswordSetter
+}
+
+func (m *AuthManager) prepareClaimTools(clearPassword bool) (claimTools, error) {
 	store := m.UserStore()
 	verifier, ok := store.(EmailVerifier)
 	if !ok {
-		return errors.New("user store does not implement EmailVerifier")
+		return claimTools{}, errors.New("user store does not implement EmailVerifier")
 	}
 	purger, ok := m.SessionStore().(SessionUserPurger)
 	if !ok {
-		return errors.New("session store does not implement SessionUserPurger")
+		return claimTools{}, errors.New("session store does not implement SessionUserPurger")
 	}
-
 	lister, unlinker, err := oauthUnlinkTools(store)
 	if err != nil {
-		return err
+		return claimTools{}, err
 	}
 	clearer, _ := store.(PasswordClearer)
 	setter, _ := store.(PasswordSetter)
 	if clearPassword && clearer == nil && setter == nil {
-		return errors.New("user store implements neither PasswordClearer nor PasswordSetter")
+		return claimTools{}, errors.New("user store implements neither PasswordClearer nor PasswordSetter")
 	}
+	return claimTools{
+		verifier: verifier,
+		purger:   purger,
+		lister:   lister,
+		unlinker: unlinker,
+		clearer:  clearer,
+		setter:   setter,
+	}, nil
+}
 
-	var failed []error
-	early, err := purger.DeleteByUser(ctx, userID)
+type claimSummary struct {
+	sessions     int
+	tokens       int
+	unlinked     int
+	passkeys     int
+	twofaRemoved bool
+}
+
+func appendClaimErr(failed *[]error, label string, err error) {
 	if err != nil {
-		failed = append(failed, fmt.Errorf("revoke sessions: %w", err))
+		*failed = append(*failed, fmt.Errorf("%s: %w", label, err))
 	}
+}
 
-	removed, err := m.unlinkAllOAuth(ctx, userID, lister, unlinker)
+func (m *AuthManager) evictClaimedCredentials(ctx context.Context, userID string, tools claimTools, clearPassword bool) (claimSummary, error) {
+	var failed []error
+
+	early, err := tools.purger.DeleteByUser(ctx, userID)
+	appendClaimErr(&failed, "revoke sessions", err)
+
+	earlyTwoFA, err := m.purgeUserTwoFA(ctx, userID)
+	appendClaimErr(&failed, "remove 2fa", err)
+
+	removed, err := m.unlinkAllOAuth(ctx, userID, tools.lister, tools.unlinker)
 	if err != nil {
 		failed = append(failed, err)
 	}
-	unlinked := len(removed)
 	tokenErr := m.dropProviderTokens(ctx, userID, removed)
 
 	if clearPassword {
-		if err := clearOrPlaceholder(ctx, clearer, setter, userID); err != nil {
-			failed = append(failed, fmt.Errorf("clear password: %w", err))
-		}
+		appendClaimErr(&failed, "clear password", clearOrPlaceholder(ctx, tools.clearer, tools.setter, userID))
 	}
 
 	passkeys, err := m.purgeUserPasskeys(ctx, userID)
-	if err != nil {
-		failed = append(failed, fmt.Errorf("remove passkeys: %w", err))
-	}
+	appendClaimErr(&failed, "remove passkeys", err)
+
 	tokens, _, err := m.revokeUserAPITokens(ctx, userID)
-	if err != nil {
-		failed = append(failed, fmt.Errorf("revoke API tokens: %w", err))
-	}
-	late, err := purger.DeleteByUser(ctx, userID)
-	if err != nil {
-		failed = append(failed, fmt.Errorf("revoke sessions: %w", err))
-	}
-	if tokenErr != nil {
-		failed = append(failed, fmt.Errorf("drop provider tokens: %w", tokenErr))
-	}
+	appendClaimErr(&failed, "revoke API tokens", err)
+
+	late, err := tools.purger.DeleteByUser(ctx, userID)
+	appendClaimErr(&failed, "revoke sessions", err)
+
+	lateTwoFA, err := m.purgeUserTwoFA(ctx, userID)
+	appendClaimErr(&failed, "remove 2fa", err)
+
+	appendClaimErr(&failed, "drop provider tokens", tokenErr)
 	if len(failed) > 0 {
-		return errors.Join(failed...)
+		return claimSummary{}, errors.Join(failed...)
 	}
-	sessions := early + late
-	if err := verifier.MarkEmailVerified(ctx, userID); err != nil {
+	return claimSummary{
+		sessions:     early + late,
+		tokens:       tokens,
+		unlinked:     len(removed),
+		passkeys:     passkeys,
+		twofaRemoved: earlyTwoFA || lateTwoFA,
+	}, nil
+}
+
+func (m *AuthManager) purgeUserTwoFA(ctx context.Context, userID string) (bool, error) {
+	plugin, ok := m.Plugin("twofa")
+	if !ok {
+		return false, nil
+	}
+	tp, ok := plugin.(*TwoFAPlugin)
+	if !ok || tp.store == nil {
+		return false, nil
+	}
+	existing, err := tp.store.GetTwoFA(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	if err := tp.store.DeleteTwoFA(ctx, userID); err != nil {
+		return false, err
+	}
+	return existing != nil, nil
+}
+
+func (m *AuthManager) claimAccount(ctx context.Context, userID, via, remote string, clearPassword bool) error {
+	tools, err := m.prepareClaimTools(clearPassword)
+	if err != nil {
+		return err
+	}
+	summary, err := m.evictClaimedCredentials(ctx, userID, tools, clearPassword)
+	if err != nil {
+		return err
+	}
+	if err := tools.verifier.MarkEmailVerified(ctx, userID); err != nil {
 		return fmt.Errorf("mark verified: %w", err)
 	}
 
@@ -88,10 +153,11 @@ func (m *AuthManager) claimAccount(ctx context.Context, userID, via, remote stri
 		Meta: map[string]string{
 			"via":                 via,
 			"password_cleared":    strconv.FormatBool(clearPassword),
-			"sessions_revoked":    strconv.Itoa(sessions),
-			"tokens_revoked":      strconv.Itoa(tokens),
-			"oauth_links_removed": strconv.Itoa(unlinked),
-			"passkeys_removed":    strconv.Itoa(passkeys),
+			"sessions_revoked":    strconv.Itoa(summary.sessions),
+			"tokens_revoked":      strconv.Itoa(summary.tokens),
+			"oauth_links_removed": strconv.Itoa(summary.unlinked),
+			"passkeys_removed":    strconv.Itoa(summary.passkeys),
+			"twofa_removed":       strconv.FormatBool(summary.twofaRemoved),
 		},
 	})
 	return nil

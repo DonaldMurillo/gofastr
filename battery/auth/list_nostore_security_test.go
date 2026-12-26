@@ -10,13 +10,10 @@ package auth
 // adversarial round 5, phase 2 (family enumeration, tier T2).
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/DonaldMurillo/gofastr/core/handler"
 )
 
 func TestAuthListsRedNoStore(t *testing.T) {
@@ -29,11 +26,9 @@ func TestAuthListsRedNoStore(t *testing.T) {
 	plugin.Init(mgr)
 
 	alice := &BasicUser{ID: "alice", Roles: []string{"user"}}
-	ctx := func() context.Context { return handler.SetUser(context.Background(), alice) }
 
 	// GET /auth/tokens as a session caller.
-	req := httptest.NewRequest(http.MethodGet, "/auth/tokens", nil)
-	req = req.WithContext(ctx())
+	req := withTestSession(t, mgr, httptest.NewRequest(http.MethodGet, "/auth/tokens", nil), alice)
 	rec := httptest.NewRecorder()
 	plugin.listTokensHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

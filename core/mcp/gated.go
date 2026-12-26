@@ -7,7 +7,7 @@ import (
 	"weak"
 )
 
-// Gated wraps h with a per-caller gate run before it on every call; a refusal answers as an unknown tool unless wrapped with ShowRefusal. It panics on a nil gate or handler.
+// Gated wraps h with a per-caller gate run before it on every call and composed into the tool's listing gate (hiding it from tools/list, ListToolsFor, and list_changed notifications); a refusal answers as an unknown tool unless wrapped with ShowRefusal. It panics on a nil gate or handler.
 func Gated(gate func(ctx context.Context) error, h ToolHandler) ToolHandler {
 	if gate == nil {
 		panic("mcp.Gated: nil gate — a nil precondition would silently allow every caller")

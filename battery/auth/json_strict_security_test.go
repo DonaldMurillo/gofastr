@@ -28,7 +28,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
@@ -54,7 +53,7 @@ func assertRejected400(t *testing.T, shape string, w *httptest.ResponseRecorder)
 
 // strictTokenHandler builds the direct-handler token-creation harness per
 // TestTokensPlugin_CreateListRevoke.
-func strictTokenHandler(t *testing.T) http.Handler {
+func strictTokenHandler(t *testing.T) (*AuthManager, http.Handler) {
 	t.Helper()
 	_, ts, _ := newTokenTestDB(t)
 	mgr := New(AuthConfig{JWTSecret: "strict-tokens", DevMode: true})
@@ -63,14 +62,14 @@ func strictTokenHandler(t *testing.T) http.Handler {
 	}
 	plugin := NewTokensPlugin(ts)
 	plugin.Init(mgr)
-	return plugin.createTokenHandler()
+	return mgr, plugin.createTokenHandler()
 }
 
-// strictTokenPost issues the raw-body token POST as alice.
-func strictTokenPost(h http.Handler, body string) *httptest.ResponseRecorder {
+// strictTokenPost issues the raw-body token POST as alice with a live session cookie.
+func strictTokenPost(t *testing.T, mgr *AuthManager, h http.Handler, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	alice := &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}}
-	req := bearerRequestWithJSON(http.MethodPost, "/auth/tokens", body)
-	req = req.WithContext(handler.SetUser(req.Context(), alice))
+	req := withTestSession(t, mgr, bearerRequestWithJSON(http.MethodPost, "/auth/tokens", body), alice)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -130,8 +129,8 @@ func setupTwoFAEnrollment(t *testing.T) (*TwoFAPlugin, *router.Router, string) {
 // body being refused. Direct-handler harness per
 // TestTokensPlugin_CreateListRevoke.
 func TestTokenCreateRejectsDuplicateKeys(t *testing.T) {
-	h := strictTokenHandler(t)
-	assertRejected400(t, "exact duplicate key", strictTokenPost(h,
+	mgr, h := strictTokenHandler(t)
+	assertRejected400(t, "exact duplicate key", strictTokenPost(t, mgr, h,
 		`{"name":"ci","name":"ci","scopes":["posts:read"],"ttl_seconds":3600}`))
 }
 
@@ -139,8 +138,8 @@ func TestTokenCreateRejectsDuplicateKeys(t *testing.T) {
 // token is minted from the last-wins value instead of the ambiguous body
 // being refused. Survives a dedup-only fix.
 func TestTokenCreateRejectsCaseFoldedKeys(t *testing.T) {
-	h := strictTokenHandler(t)
-	assertRejected400(t, "case-folded key", strictTokenPost(h,
+	mgr, h := strictTokenHandler(t)
+	assertRejected400(t, "case-folded key", strictTokenPost(t, mgr, h,
 		`{"Name":"ci","name":"ci","scopes":["posts:read"],"ttl_seconds":3600}`))
 }
 

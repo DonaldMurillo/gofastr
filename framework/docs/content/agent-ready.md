@@ -165,7 +165,7 @@ Entity CRUD tools run through the same router as your HTTP API, so an agent pass
 
 For directly registered tools, `Endpoint.MCPHandler` twins, or private `/mcp` endpoints:
 
-- **Per-tool gate:** prefer `mcp.WithToolGate(gate)` over the older `mcp.Gated` wrapper so unauthorized callers don't even see the tool schema in `tools/list`:
+- **Per-tool gate:** prefer `mcp.WithToolGate(gate)` as the idiomatic registration option (tools wrapped with `mcp.Gated(gate, handler)` are also filtered from `tools/list`, `ListToolsFor`, and `list_changed` notifications, whereas bare inline auth checks inside a handler leave the schema listed):
 
 ```go
 app.MCP.RegisterTool("orders_refund", "Refund an order", schema, refundHandler,
@@ -264,4 +264,4 @@ Behind a TLS-terminating proxy, set `BaseURL` or list the proxy in `AppConfig.Tr
 - **Calling `WithMCP()` and manually mounting `/mcp`.** Route conflict panics at startup—pick one.
 - **Serving `/llms-full.txt` without linking it in `/llms.txt`.** Agents read `/llms.txt` first; add an entry pointing to `/llms-full.txt`.
 - **Signing the agent card without setting `BaseURL`.** Signing panics at boot unless `BaseURL` is pinned.
-- **Using `mcp.Gated` instead of `mcp.WithToolGate`.** `mcp.Gated` only blocks `tools/call` while leaving the tool's schema visible in `tools/list`; `mcp.WithToolGate` hides it from unauthorized callers too.
+- **Checking auth inline inside a tool handler instead of `mcp.WithToolGate` or `mcp.Gated`.** Bare handler-body checks run only at `tools/call` and leave the tool's schema visible in `tools/list` and `list_changed` notifications; pass `mcp.WithToolGate` (or wrap with `mcp.Gated`) so unauthorized callers cannot discover or invoke the tool.

@@ -9,7 +9,6 @@ import (
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
@@ -91,9 +90,8 @@ func TestRevokeTokenRefusesUnstorableID(t *testing.T) {
 	plugin.Init(mgr)
 	alice := &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}}
 	for _, id := range []string{"a\xffb", "\xc3"} {
-		req := httptest.NewRequest(http.MethodDelete, "/auth/tokens/x", nil)
+		req := withTestSession(t, mgr, httptest.NewRequest(http.MethodDelete, "/auth/tokens/x", nil), alice)
 		req.SetPathValue("id", id)
-		req = req.WithContext(handler.SetUser(req.Context(), alice))
 		rec := httptest.NewRecorder()
 		plugin.revokeTokenHandler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound {

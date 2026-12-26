@@ -178,6 +178,11 @@ invariants:
     enforced_by:
       - test: framework/crud.TestSumAllHonorsListScopes
       - test: framework/crud.TestGroupCountAllUsesHandlerWireKey
+  - id: typed-query-owner-fails-closed
+    rule: Top-level TypedQuery reads and bulk writes (Find, First, Count, Exists, UpdateAll, DeleteAll) refuse an owner-scoped entity when ctx carries no owner unless owner.AllowCrossOwner is set.
+    enforced_by:
+      - test: framework/crud.TestTypedQuery_MissingOwnerFailsClosed
+      - test: framework/crud.TestTypedQuery_AdminCallerWithoutOwnerSeesAll
 decisions:
   - id: sqlite-sorts-nulls-as-postgres
     date: 2026-11-16
@@ -244,12 +249,20 @@ decisions:
     upholds: [stream-envelope]
   - id: typed-query-gates-tenant-not-owner
     date: 2026-11-14
-    status: accepted
+    status: superseded
+    superseded_by: typed-query-gates-owner-too
     decision: A top-level TypedQuery refuses a MultiTenant read with no tenant on ctx but reads across owners when ctx has no owner (whereas nested-filter subqueries across scoped relations always narrow through eagerScopeFilters unless owner.AllowCrossOwner is set, per crud.relations.nested-filter/narrow-not-refuse).
     rejected:
       - option: Gate top-level owner scope too.
         why: Typed repositories are trusted in-process code, and an admin or system caller with no owner reads across owners on purpose (TestTypedQuery_AdminCallerWithoutOwnerSeesAll).
-    upholds: [typed-reads-match-http-reads]
+  - id: typed-query-gates-owner-too
+    date: 2026-12-26
+    status: accepted
+    decision: "Top-level TypedQuery reads and bulk writes (Find, First, Count, Exists, UpdateAll, DeleteAll) fail closed with errOwnerRequired on owner-scoped entities when ctx carries no owner unless the caller explicitly opts in with owner.AllowCrossOwner(ctx) (maintainer sign-off, PR #1279)."
+    rejected:
+      - option: Read and write across all owners silently when ctx has no owner.
+        why: Any handler, hook, or background caller that forgets to propagate the caller's context silently reads, updates, or deletes every user's rows instead of failing closed.
+    upholds: [typed-reads-match-http-reads, bulk-writes-mirror-update, typed-query-owner-fails-closed]
   - id: typed-first-runs-after-get
     date: 2026-11-14
     status: accepted

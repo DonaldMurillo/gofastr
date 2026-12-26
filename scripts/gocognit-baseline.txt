@@ -25,15 +25,12 @@
 29 battery/admin/rbac_text_security_test.go TestRBACRefusesUnstorableNames
 37 battery/admin/readhook_parity_security_test.go TestReadHookParityAdmin
 22 battery/admin/shell.go (*Battery).navGroups
-16 battery/auth/account_claim.go (*AuthManager).claimAccount
 20 battery/auth/apitoken_identity_test.go TestSQLAPITokenStore_AdminListAndRevoke
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
 20 battery/auth/apitoken_routes.go (*TokensPlugin).createTokenHandler
-27 battery/auth/apitoken_routes.go (*TokensPlugin).requireSessionUserID
 30 battery/auth/apitoken_scope_envelope_test.go TestScopesRoundTripEveryReadSurface
-17 battery/auth/apitoken_test.go TestTokensPlugin_CreateListRevoke
 23 battery/auth/bff.go bffOriginGuard
 23 battery/auth/bff_security_test.go TestBFFOriginEchoAllowlistOnly
 35 battery/auth/e2e_happy_path_test.go TestE2E_HappyPath_FullAuthLifecycle
@@ -1681,7 +1678,6 @@
 27 framework/crud/mask_security_test.go TestMaskChangedAfterConstructionAppliesOnRepublish
 20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
 34 framework/crud/mcp.go bodyToolSchema
-22 framework/crud/mcp.go runToolRequest
 18 framework/crud/mcp.go toolFieldsOf
 26 framework/crud/mcp_filter_shapes_test.go TestMCPListToolFilterShapes
 17 framework/crud/mcp_int_reference_test.go TestMCPToolSchemasTypeAReferenceByItsTargetKey
@@ -1730,7 +1726,6 @@
 59 framework/crud/text_storage_security_test.go TestTextWritesRefuseBadBytes
 36 framework/crud/timestamp_layout_test.go TestLegacyTimestampLayouts
 17 framework/crud/timestamp_layout_test.go TestTypedQueryRefusesLegacyTimestamps
-26 framework/crud/typed_query.go (*TypedQuery).UpdateAll
 19 framework/crud/typed_query.go widenDates
 45 framework/crud/typed_query.go widenStructDates
 22 framework/crud/upload_orphan_security_test.go TestFailedCreateLeavesNoOrphanUpload

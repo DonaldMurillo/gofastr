@@ -401,3 +401,138 @@ func TestRefreshDoesNotClobberNewerToken(t *testing.T) {
 		t.Fatalf("SECURITY: [oauth-refresh-lost-update] stale refresh token clobbered the newer grant: stored %q, want \"rt-newer\". RefreshOAuthToken's unconditional Save lost the login callback's rotated token; under provider rotation the linkage bricks until re-login", got.RefreshToken)
 	}
 }
+
+// migrateRefreshSHA must finish scanning and close its rows before running
+// UPDATEs; writing inside rows.Next deadlocks a single-connection SQLite pool.
+func TestSQLOAuthTokenStore_MigrateRefreshSHASingleConn(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	db.SetMaxOpenConns(1)
+
+	key := []byte("test-oauth-migrate-key-0123456789abcdef")
+	sealer, err := newAEADSealer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at1, _ := sealer.seal("at-1")
+	rt1, _ := sealer.seal("rt-1")
+	at2, _ := sealer.seal("at-2")
+	rt2, _ := sealer.seal("rt-2")
+
+	// Legacy table shape before refresh_sha and refresh_lease_ms existed.
+	if _, err := db.Exec(`CREATE TABLE oauth_tokens (
+		user_id TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		access_token TEXT NOT NULL,
+		refresh_token TEXT NOT NULL,
+		expires_at BIGINT NOT NULL,
+		PRIMARY KEY (user_id, provider)
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range [][4]string{
+		{"u1", "google", at1, rt1},
+		{"u2", "github", at2, rt2},
+	} {
+		if _, err := db.Exec(`INSERT INTO oauth_tokens (user_id, provider, access_token, refresh_token, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+			row[0], row[1], row[2], row[3], time.Now().Add(time.Hour).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	done := make(chan *SQLOAuthTokenStore, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		s, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{EncryptionKey: key})
+		if err != nil {
+			errCh <- err
+			return
+		}
+		done <- s
+	}()
+
+	var store *SQLOAuthTokenStore
+	select {
+	case err := <-errCh:
+		t.Fatalf("NewSQLOAuthTokenStore: %v", err)
+	case store = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("DEADLOCK: migrateRefreshSHA blocked on MaxOpenConns(1) SQLite while writing inside rows.Next")
+	}
+
+	ctx := context.Background()
+	saved, err := store.SaveIfRefreshUnchanged(ctx, OAuthTokenRecord{
+		UserID: "u1", Provider: "google", AccessToken: "at-1-new", RefreshToken: "rt-1-new", Expiry: time.Now().Add(time.Hour),
+	}, "rt-1")
+	if err != nil || !saved {
+		t.Fatalf("SaveIfRefreshUnchanged after migration = (%v, %v), want (true, nil)", saved, err)
+	}
+}
+
+func newPositionalOAuthTokenStore(t *testing.T) (*SQLOAuthTokenStore, time.Time) {
+	t.Helper()
+	db := sqltest.OpenPositional(t)
+	store, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{
+		EncryptionKey: []byte("test-oauth-positional-key-0123456789"),
+	})
+	if err != nil {
+		t.Fatalf("NewSQLOAuthTokenStore: %v", err)
+	}
+	exp := time.Now().Add(time.Hour).Truncate(time.Second)
+	if err := store.Save(context.Background(), OAuthTokenRecord{
+		UserID: "u1", Provider: "google", AccessToken: "at-1", RefreshToken: "rt-1", Expiry: exp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return store, exp
+}
+
+// LeaseRefresh must number its $1..$5 placeholders in ascending textual order
+// so positional-binding SQLite drivers bind every parameter to the intended column.
+func TestSQLOAuthTokenStore_PositionalLeaseRefresh(t *testing.T) {
+	store, _ := newPositionalOAuthTokenStore(t)
+	ctx := context.Background()
+
+	got, err := store.LeaseRefresh(ctx, "u1", "google", "rt-1", time.Now().Add(time.Minute))
+	if err != nil || !got {
+		t.Fatalf("first LeaseRefresh = (%v, %v), want (true, nil)", got, err)
+	}
+	got, err = store.LeaseRefresh(ctx, "u1", "google", "rt-1", time.Now().Add(time.Minute))
+	if err != nil || got {
+		t.Fatalf("competing LeaseRefresh = (%v, %v), want (false, nil)", got, err)
+	}
+	if err := store.ReleaseRefresh(ctx, "u1", "google", "rt-1"); err != nil {
+		t.Fatalf("ReleaseRefresh: %v", err)
+	}
+	got, err = store.LeaseRefresh(ctx, "u1", "google", "rt-1", time.Now().Add(time.Minute))
+	if err != nil || !got {
+		t.Fatalf("LeaseRefresh after release = (%v, %v), want (true, nil)", got, err)
+	}
+}
+
+// SaveIfRefreshUnchanged must number its $1..$7 placeholders in ascending
+// textual order so positional-binding SQLite drivers bind every column cleanly.
+func TestSQLOAuthTokenStore_PositionalSaveIfRefreshUnchanged(t *testing.T) {
+	store, _ := newPositionalOAuthTokenStore(t)
+	ctx := context.Background()
+
+	nextExp := time.Now().Add(2 * time.Hour).Truncate(time.Second)
+	saved, err := store.SaveIfRefreshUnchanged(ctx, OAuthTokenRecord{
+		UserID: "u1", Provider: "google", AccessToken: "at-wrong", RefreshToken: "rt-wrong", Expiry: nextExp,
+	}, "rt-stale")
+	if err != nil || saved {
+		t.Fatalf("stale SaveIfRefreshUnchanged = (%v, %v), want (false, nil)", saved, err)
+	}
+	saved, err = store.SaveIfRefreshUnchanged(ctx, OAuthTokenRecord{
+		UserID: "u1", Provider: "google", AccessToken: "at-2", RefreshToken: "rt-2", Expiry: nextExp,
+	}, "rt-1")
+	if err != nil || !saved {
+		t.Fatalf("matching SaveIfRefreshUnchanged = (%v, %v), want (true, nil)", saved, err)
+	}
+	rec, err := store.Get(ctx, "u1", "google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.AccessToken != "at-2" || rec.RefreshToken != "rt-2" || !rec.Expiry.Equal(nextExp) {
+		t.Fatalf("stored record after CAS = %+v, want at-2/rt-2/%v", rec, nextExp)
+	}
+}

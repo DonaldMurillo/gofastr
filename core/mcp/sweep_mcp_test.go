@@ -46,8 +46,8 @@ func TestSweepPanickingGatesMaskAsUnknown(t *testing.T) {
 	}
 
 	list := sweepCall(t, s, "tools/list", map[string]any{})
-	if res, ok := list.Result.(toolsListResult); !ok || len(res.Tools) != 1 || res.Tools[0].Name != "wrapped" {
-		t.Fatalf("a panicking WithToolGate must hide its tool from tools/list, got %+v", list.Result)
+	if res, ok := list.Result.(toolsListResult); !ok || len(res.Tools) != 0 {
+		t.Fatalf("panicking WithToolGate and Gated gates must hide their tools from tools/list, got %+v", list.Result)
 	}
 	call := sweepCall(t, s, "tools/call", map[string]any{"name": "wrapped"})
 	if call.Error == nil || call.Error.Code != ErrInvalidParams || call.Error.Message != `tool "wrapped" not found` {

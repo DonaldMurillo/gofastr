@@ -327,7 +327,7 @@ On a public bind (`--addr 0.0.0.0:...`), `kiln serve` skips the `Host` pin and p
 Auto-CRUD is **secure by default**: any entity declaring none of `OwnerField`, `Access`, or `Public: true` requires an authenticated session (`core/handler.GetUser`) on every REST, MCP, and `/{table}/llm.md` route.
 
 Opt-outs in precedence order:
-1. **`Scope.OwnerField`:** Enforces per-user ownership on every read and write (anonymous requests get `401`). Set `Scope.CrossOwnerRead` to an RBAC permission to widen **reads only** for staff/admin roles (fail-closed; multi-tenant boundaries still hold).
+1. **`Scope.OwnerField`:** Enforces per-user ownership on every read and write (anonymous requests get `401`, and in-process `TypedQuery` reads and bulk writes fail closed when `ctx` has no owner unless opted in with `owner.AllowCrossOwner(ctx)`). Set `Scope.CrossOwnerRead` to an RBAC permission to widen **reads only** for staff/admin roles (fail-closed; multi-tenant boundaries still hold).
 2. **`Exposure.Access`:** RBAC controls each operation (`Read`, `Create`, `Update`, `Delete`). Once any field is set, a blank `Read` is public, while a blank write (`Create`/`Update`/`Delete`) is denied to everyone—including wildcards. Use `framework.Anyone` to deliberately open a write (e.g., a public contact form).
 3. **`Exposure.Public: true`:** Opens every read and write to anonymous callers (`gofastr generate` prints a warning for every public entity).
 
@@ -337,7 +337,7 @@ Pair with `Exposure.ReadScope` to filter *which rows* a caller sees (e.g., anony
 
 Redacting a field in `AfterGet`/`AfterList` does not stop callers from extracting the stored value character-by-character via `?field_like=...` or `?sort=field`. Mark redacted columns `NoQuery` (`no_query: true`):
 - Every HTTP/wire query surface (flat filters, `?sort=`, `?where=`, `?rel.field=`, scoped includes, DSL, `SearchFields`, cursors, and app-spec `stat_card`/`chart` fields) refuses it (`400` at runtime or panic at `Define`).
-- In-process Go code (`TypedQuery.Where`) is intentionally **not** blocked so background jobs and read-modify-write paths can query the real value; pass `crud.WithReadHooks(ctx)` whenever in-process reads return rows to end users (see [hooks-and-transactions.md](hooks-and-transactions.md)).
+- In-process Go code (`TypedQuery.Where`) is intentionally **not** blocked on `NoQuery` columns so background jobs and read-modify-write paths can query the real value (owner and tenant scoping still fail closed when `ctx` lacks an owner or tenant unless `owner.AllowCrossOwner(ctx)` / `tenant.AllowCrossTenant(ctx)` is set); pass `crud.WithReadHooks(ctx)` whenever in-process reads return rows to end users (see [hooks-and-transactions.md](hooks-and-transactions.md)).
 - `Hidden` removes a column from both responses and queries (indistinguishable from a non-existent column).
 - **BelongsTo FK writes are scope-checked:** Creating or updating a BelongsTo foreign key referencing a row the caller cannot read under the target's owner/tenant/read scopes returns `404` (same as reading that row), unless exempted by `owner.AllowCrossOwner`, `CrossOwnerRead`, `tenant.AllowCrossTenant`, `crud.WithServerWrites`, or unchanged on update.
 

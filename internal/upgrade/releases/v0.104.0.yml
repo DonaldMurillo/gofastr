@@ -14,3 +14,7 @@ notes:
     find:
       uses:
         - gofastr/kiln/db.DropTable
+  - change: "BREAKING - TypedQuery on owner-scoped entities fails closed when ctx carries no owner"
+    breaking: true
+    guidance: "TypedQuery.Find, First, Count, Exists, UpdateAll, and DeleteAll on an entity with Scope.OwnerField now return an error when ctx has no owner instead of reading or mutating across all owners. Wrap ctx with owner.AllowCrossOwner(ctx) for background jobs or admin Go callers that intentionally operate across owners."
+    nodetect: "whether a TypedQuery targets an owner-scoped entity and whether the passed ctx carries an owner are runtime properties"
