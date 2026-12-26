@@ -36,6 +36,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -140,16 +141,20 @@ func main() {
 		return
 	}
 
-	pkgs, changed, err := compute(opts)
+	selected, changed, err := selectPackages(opts)
 	if err != nil {
 		fatal(err)
 	}
 
 	if flag.NArg() > 0 {
+		pkgs, err := commandPackages(opts, selected, flag.Args(), commandLineLimit())
+		if err != nil {
+			fatal(err)
+		}
 		runOn(pkgs, changed, opts.root, flag.Args())
 		return
 	}
-	for _, p := range pkgs {
+	for _, p := range spell(opts, selected) {
 		fmt.Println(p)
 	}
 }
@@ -187,6 +192,35 @@ func environFlag(name, value string) []string {
 		}
 	}
 	return pairs
+}
+
+func commandLineLimit() int {
+	if runtime.GOOS != "windows" {
+		return 0
+	}
+	return 24000
+}
+
+func commandPackages(o options, pkgs []pkg, cmd []string, limit int) ([]string, error) {
+	args := spell(o, pkgs)
+	if limit == 0 || lineLength(cmd)+lineLength(args) <= limit {
+		return args, nil
+	}
+	prefix, err := gitOutput("", "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	o.format = "dir"
+	o.root = filepath.Join(o.root, filepath.FromSlash(strings.TrimRight(prefix, "\r\n")))
+	return spell(o, pkgs), nil
+}
+
+func lineLength(args []string) int {
+	n := 0
+	for _, a := range args {
+		n += len(a) + 1
+	}
+	return n
 }
 
 // runOn runs cmd with pkgs appended and exits with its status when it fails.
@@ -262,7 +296,7 @@ func fatal(err error) {
 	os.Exit(2)
 }
 
-func compute(o options) ([]string, []string, error) {
+func selectPackages(o options) ([]pkg, []string, error) {
 	all, err := listPackages(o.root, o.tags)
 	if err != nil {
 		return nil, nil, err
@@ -273,7 +307,7 @@ func compute(o options) ([]string, []string, error) {
 		}
 	}
 	if o.all {
-		return format(o, all, nil), nil, nil
+		return keep(o, all, nil), nil, nil
 	}
 
 	files, base := o.files, ""
@@ -281,12 +315,12 @@ func compute(o options) ([]string, []string, error) {
 		files, base, err = changedFiles(o)
 		if err != nil {
 			fmt.Fprintf(o.stderr, "affected: %v; testing everything\n", err)
-			return format(o, all, nil), nil, nil
+			return keep(o, all, nil), nil, nil
 		}
 	}
 	if trigger := widensToAll(files, o.allIfChanged); trigger != "" {
 		fmt.Fprintf(o.stderr, "affected: %s changed; testing everything\n", trigger)
-		return format(o, all, nil), nil, nil
+		return keep(o, all, nil), nil, nil
 	}
 
 	owners := ownerDirs(o.root, files, all)
@@ -297,7 +331,7 @@ func compute(o options) ([]string, []string, error) {
 			affected[p.ImportPath] = true
 		}
 	}
-	return format(o, all, affected), files, nil
+	return keep(o, all, affected), files, nil
 }
 
 func widensToAll(files []string, extra []string) string {
@@ -414,34 +448,34 @@ func closure(all []pkg, dirs map[string]bool, extra []string) map[string]bool {
 	return affected
 }
 
-func format(o options, all []pkg, set map[string]bool) []string {
+func keep(o options, all []pkg, set map[string]bool) []pkg {
+	return slices.DeleteFunc(all, func(p pkg) bool {
+		return set != nil && !set[p.ImportPath] ||
+			o.exclude != nil && o.exclude.MatchString(p.ImportPath) ||
+			o.match != nil && !o.match.MatchString(p.ImportPath) ||
+			o.differing != nil && !o.differing[p.ImportPath]
+	})
+}
+
+func spell(o options, pkgs []pkg) []string {
 	var out []string
-	for _, p := range all {
-		if set != nil && !set[p.ImportPath] {
-			continue
-		}
-		if o.exclude != nil && o.exclude.MatchString(p.ImportPath) {
-			continue
-		}
-		if o.match != nil && !o.match.MatchString(p.ImportPath) {
-			continue
-		}
-		if o.differing != nil && !o.differing[p.ImportPath] {
-			continue
-		}
+	for _, p := range pkgs {
 		if o.format == "dir" {
-			rel, err := filepath.Rel(o.root, p.Dir)
-			if err != nil || rel == "." {
-				out = append(out, ".")
-				continue
-			}
-			out = append(out, "./"+filepath.ToSlash(rel))
+			out = append(out, dirFrom(o.root, p.Dir))
 			continue
 		}
 		out = append(out, p.ImportPath)
 	}
 	sort.Strings(out)
 	return out
+}
+
+func dirFrom(base, dir string) string {
+	rel, err := filepath.Rel(base, dir)
+	if err != nil || rel == "." {
+		return "."
+	}
+	return "./" + filepath.ToSlash(rel)
 }
 
 func goFiles(p pkg) string {
