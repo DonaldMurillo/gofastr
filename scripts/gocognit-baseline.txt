@@ -779,8 +779,6 @@
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
 24 core/i18n/number.go (*cldrLocale).affix
 19 core/i18n/number.go (*cldrLocale).formatNumber
-27 core/i18n/plural_samples_test.go TestPluralRulesMatchCLDRSamples
-25 core/i18n/plural_samples_test.go expandSamples
 38 core/jcs/jcs.go (*parser).parseNumber
 26 core/jcs/jcs.go (*parser).parseObject
 18 core/jcs/jcs.go (*parser).parseString
@@ -800,14 +798,10 @@
 26 core/mcp/transport.go (*Server).ServeStdio
 39 core/mcp/transport.go (*Server).pumpSSE
 21 core/mediatype/accept.go acceptRanges
-57 core/migrate/emptydown_test.go TestDownRefusesMigrationWithoutDown
 38 core/migrate/migrate.go parseMigration
-27 core/migrate/migrate_security_test.go TestForceClearsDirtyOnBothShapes
-37 core/migrate/migrate_security_test.go TestForceDoesNotRefreshDriftedChecksum
 16 core/migrate/pg_integration_more_test.go TestRT_LegacyTrackingTableBackfill
 16 core/migrate/pg_integration_more_test.go TestRT_PartialFailureIsAtomic
 16 core/migrate/runner.go (*Migrator).Status
-21 core/migrate/sqlite_crossproc_security_test.go TestSQLiteUpStaleReadWaitsNotFails
 30 core/moduleproto/callback_log_security_test.go TestDispatchPanicsAreLogged
 18 core/moduleproto/frame.go (*Frame).UnmarshalJSON
 17 core/moduleproto/frame_strict_security_test.go TestReadFrameRejectsAmbiguousKeysRed
