@@ -366,4 +366,12 @@ func TestBuildersBlockSQLInjectionWithoutDelimiters(t *testing.T) {
 			t.Errorf("%s executed injected write on SQLite: %s", tc.name, tc.sql)
 		}
 	}
+
+	// Legitimate SQLite text-cast projection (<ident>||'') stays intact while injected suffixes are scrubbed.
+	if got, _ := Select("created_at||''", `"order"||''`).From("posts").Build(); got != `SELECT created_at||'', "order"||'' FROM posts` {
+		t.Errorf("valid text-cast projection altered: %s", got)
+	}
+	if got, _ := Select("created_at||'injected'").From("posts").Build(); strings.Contains(got, "||") || strings.Contains(got, "'") {
+		t.Errorf("non-empty concat suffix not scrubbed: %s", got)
+	}
 }

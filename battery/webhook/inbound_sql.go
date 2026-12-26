@@ -117,14 +117,22 @@ func (s *SQLInboundStore) ensureTable() error {
 
 func (s *SQLInboundStore) inboundIndexStmts() []string {
 	sqlite := s.dialect == "sqlite"
+	base := s.tableBaseName()
 	return []string{
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (source, dedupe_key)",
-			query.IndexOn(sqlite, s.table+"_dedupe_idx", s.table)),
+			query.IndexOn(sqlite, query.FitIdent(base+"_dedupe_idx"), s.table)),
 		fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s (source, dedupe_key) WHERE dedupe_key <> ''",
 			query.IndexOn(sqlite, s.dedupeUniqueIdxName(), s.table)),
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (status)",
-			query.IndexOn(sqlite, s.table+"_status_idx", s.table)),
+			query.IndexOn(sqlite, query.FitIdent(base+"_status_idx"), s.table)),
 	}
+}
+
+func (s *SQLInboundStore) tableBaseName() string {
+	if i := strings.LastIndexByte(s.table, '.'); i >= 0 {
+		return s.table[i+1:]
+	}
+	return s.table
 }
 
 // reconcileDuplicateDedupeKeys clears dedupe_key on duplicate rows from
@@ -203,11 +211,11 @@ func (s *SQLInboundStore) ClaimEnvelope(ctx context.Context, e InboundEnvelope) 
 
 func (s *SQLInboundStore) reclaimExpiredClaim(ctx context.Context, source, key string, now time.Time, nowNano int64) error {
 	q := fmt.Sprintf(`UPDATE %s
-		SET dedupe_key = '', dedupe_claimed_until = 0, status = %s, last_error = 'ingest claim expired', updated_at = %s
+		SET dedupe_key = '', dedupe_claimed_until = %d, status = %s, last_error = 'ingest claim expired', updated_at = %s
 		WHERE source = %s AND dedupe_key = %s
 		  AND dedupe_claimed_until > 0 AND dedupe_claimed_until <= %s
 		  AND status <> %s AND status <> %s`,
-		s.table, s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4),
+		s.table, inboundClaimExpired, s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4),
 		s.placeholder(5), s.placeholder(6), s.placeholder(7))
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, q, InboundStatusFailed, now, source, key, nowNano,
@@ -249,9 +257,11 @@ func (s *SQLInboundStore) commitDedupeByKey(ctx context.Context, source, key str
 	})
 }
 
-// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue succeeds.
+// CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
+// succeeds; an already-expired fenced claim is never un-fenced.
 func (s *SQLInboundStore) CommitDedupeKey(ctx context.Context, id string) error {
-	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE id = %s", s.table, s.placeholder(1))
+	q := fmt.Sprintf("UPDATE %s SET dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until > 0",
+		s.table, s.placeholder(1))
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, q, id)
 		return err
@@ -269,7 +279,7 @@ func (s *SQLInboundStore) ReleaseDedupeKey(ctx context.Context, id string) error
 }
 
 func (s *SQLInboundStore) dedupeUniqueIdxName() string {
-	return query.FitIdent(s.table + "_dedupe_uidx")
+	return query.FitIdent(s.tableBaseName() + "_dedupe_uidx")
 }
 
 func (s *SQLInboundStore) isDedupeUniqueViolation(err error) bool {
@@ -332,13 +342,13 @@ func (s *SQLInboundStore) RegisterDedupeKey(ctx context.Context, id, key string)
 }
 
 // MarkEnvelopeProcessing marks an envelope processing and consumes one attempt
-// in SQL; false for a missing or processed one.
+// in SQL; false for a missing, processed, or expired-claim-fenced one.
 func (s *SQLInboundStore) MarkEnvelopeProcessing(ctx context.Context, id string) (bool, error) {
 	q := fmt.Sprintf(
 		"UPDATE %s SET status = %s, attempts = attempts + 1, last_error = '', updated_at = %s, dedupe_claimed_until = 0 WHERE id = %s",
 		s.table, s.placeholder(1), s.placeholder(2), s.placeholder(3))
 	args := []any{InboundStatusProcessing, time.Now().UTC(), id}
-	q += " AND status <> " + s.placeholder(4)
+	q += " AND status <> " + s.placeholder(4) + " AND dedupe_claimed_until >= 0"
 	args = append(args, InboundStatusProcessed)
 	var n int64
 	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
@@ -433,7 +443,7 @@ func (s *SQLInboundStore) update(commitDedupe bool) string {
 	}
 	return fmt.Sprintf(`UPDATE %s SET
 		dedupe_key = COALESCE(NULLIF(CAST(%s AS TEXT), ''), dedupe_key), headers = %s, status = %s, last_error = %s, updated_at = %s%s
-		WHERE id = %s`,
+		WHERE id = %s AND dedupe_claimed_until >= 0`,
 		s.table,
 		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5), commit,
 		s.placeholder(6))

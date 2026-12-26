@@ -200,7 +200,6 @@ func TestPostgresSchemaQualifiedQueueNamesStayInSchema(t *testing.T) {
 type lostRaceTrackPopRedis struct {
 	*mockRedis
 	noScripts
-	hsetPopped bool
 	pushedMain bool
 }
 
@@ -211,13 +210,6 @@ func (r *lostRaceTrackPopRedis) LRem(ctx context.Context, key string, count int6
 	return r.mockRedis.LRem(ctx, key, count, value)
 }
 
-func (r *lostRaceTrackPopRedis) HSet(ctx context.Context, key string, values ...any) error {
-	if key == "jobs:popped" {
-		r.hsetPopped = true
-	}
-	return r.mockRedis.HSet(ctx, key, values...)
-}
-
 func (r *lostRaceTrackPopRedis) LPush(ctx context.Context, key string, values ...any) error {
 	if key == "jobs" {
 		r.pushedMain = true
@@ -225,7 +217,7 @@ func (r *lostRaceTrackPopRedis) LPush(ctx context.Context, key string, values ..
 	return r.mockRedis.LPush(ctx, key, values...)
 }
 
-func TestRedisPromoteDueScriptlessLostRaceSkipsPoppedQueue(t *testing.T) {
+func TestRedisPromoteDueScriptlessLostRaceCleansOwnPopRecord(t *testing.T) {
 	ctx := context.Background()
 	clock := newFakeClock()
 	r := &lostRaceTrackPopRedis{mockRedis: newMockRedis()}
@@ -233,6 +225,10 @@ func TestRedisPromoteDueScriptlessLostRaceSkipsPoppedQueue(t *testing.T) {
 	q.now = clock.Now
 	t.Cleanup(func() { _ = q.Close() })
 
+	// Pre-existing winner's pop record must stay untouched when a losing racer clears its own.
+	if err := r.HSet(ctx, "jobs:popped", "winner:promote:keep", "winner-raw"); err != nil {
+		t.Fatal(err)
+	}
 	if err := q.Enqueue(ctx, Job{ID: "d1", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
@@ -240,9 +236,104 @@ func TestRedisPromoteDueScriptlessLostRaceSkipsPoppedQueue(t *testing.T) {
 	if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
 		t.Fatalf("Dequeue = %v, want ErrNoJob", err)
 	}
-	if r.hsetPopped || r.pushedMain || len(r.hashes["jobs:popped"]) != 0 {
-		t.Fatalf("lost race touched poppedQueue or main queue: hset=%v lpush=%v popped=%d",
-			r.hsetPopped, r.pushedMain, len(r.hashes["jobs:popped"]))
+	if r.pushedMain {
+		t.Fatal("lost race pushed duplicate onto main queue")
+	}
+	if len(r.hashes["jobs:popped"]) != 1 || r.hashes["jobs:popped"]["winner:promote:keep"] != "winner-raw" {
+		t.Fatalf("poppedQueue = %v, want only winner record kept", r.hashes["jobs:popped"])
+	}
+}
+
+type crashBeforeLRemRedis struct {
+	*mockRedis
+	noScripts
+}
+
+func (r *crashBeforeLRemRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	if key == "jobs:delayed" {
+		panic("process died before LRem")
+	}
+	return r.mockRedis.LRem(ctx, key, count, value)
+}
+
+func TestRedisPromoteCrashBeforeLRemReclaimDeduplicatesDelayed(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := newMockRedis()
+	q := NewRedisQueue(&crashBeforeLRemRedis{mockRedis: r}, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "pre-lrem", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	func() {
+		defer func() { _ = recover() }()
+		_ = q.promoteDue(ctx)
+	}()
+	if len(r.lists["jobs:delayed"]) != 1 || len(r.hashes["jobs:popped"]) != 1 {
+		t.Fatalf("after crash before LRem: delayed=%d popped=%d, want 1 and 1",
+			len(r.lists["jobs:delayed"]), len(r.hashes["jobs:popped"]))
+	}
+	reclaimer := NewRedisQueue(r, "jobs")
+	reclaimer.SetVisibilityTimeout(time.Minute)
+	reclaimer.now = func() time.Time { return clock.Now().Add(5 * time.Minute) }
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	n, err := reclaimer.Reclaim(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("Reclaim = %d, %v; want 1, nil", n, err)
+	}
+	if len(r.lists["jobs:delayed"]) != 0 || len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 0 {
+		t.Fatalf("after Reclaim: delayed=%d main=%d popped=%d; want 0, 1, 0",
+			len(r.lists["jobs:delayed"]), len(r.lists["jobs"]), len(r.hashes["jobs:popped"]))
+	}
+}
+
+type appliedThenCanceledLRemRedis struct {
+	*mockRedis
+	noScripts
+}
+
+func (r *appliedThenCanceledLRemRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	if key == "jobs:delayed" {
+		_, _ = r.mockRedis.LRem(ctx, key, count, value)
+		return 0, context.Canceled
+	}
+	return r.mockRedis.LRem(ctx, key, count, value)
+}
+
+func TestRedisPromoteCanceledAfterLRemAppliedIsRecovered(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := newMockRedis()
+	q := NewRedisQueue(&appliedThenCanceledLRemRedis{mockRedis: r}, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "after-lrem", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("promoteDue = %v, want context.Canceled", err)
+	}
+	if len(r.lists["jobs:delayed"]) != 0 || len(r.hashes["jobs:popped"]) != 1 {
+		t.Fatalf("after applied-then-canceled LRem: delayed=%d popped=%d, want 0 and 1",
+			len(r.lists["jobs:delayed"]), len(r.hashes["jobs:popped"]))
+	}
+	reclaimer := NewRedisQueue(r, "jobs")
+	reclaimer.SetVisibilityTimeout(time.Minute)
+	reclaimer.now = func() time.Time { return clock.Now().Add(5 * time.Minute) }
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	if n, err := reclaimer.Reclaim(ctx); err != nil || n != 1 {
+		t.Fatalf("Reclaim = %d, %v; want 1, nil", n, err)
+	}
+	got, err := reclaimer.Dequeue(ctx)
+	if err != nil || got.ID != "after-lrem" {
+		t.Fatalf("recovered job = %q, %v; want after-lrem", got.ID, err)
 	}
 }
 

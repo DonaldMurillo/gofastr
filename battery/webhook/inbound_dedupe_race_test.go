@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -307,6 +308,17 @@ func assertStaleClaimExpires(t *testing.T, s InboundStore, base time.Time, setNo
 	if afterExpiry.Code != http.StatusAccepted || q.count() != 1 {
 		t.Fatalf("after claim expiry status = %d, enqueued=%d; want 202 and 1", afterExpiry.Code, q.count())
 	}
+
+	// Late CommitDedupeKey cannot un-fence the expired envelope, and a late worker
+	// must be refused by MarkEnvelopeProcessing so the event cannot run twice.
+	if err := claimer.CommitDedupeKey(context.Background(), "crashed-1"); err != nil {
+		t.Fatalf("late CommitDedupeKey: %v", err)
+	}
+	procClaimer := s.(envelopeProcessingClaimer)
+	admitted, err := procClaimer.MarkEnvelopeProcessing(context.Background(), "crashed-1")
+	if err != nil || admitted {
+		t.Fatalf("MarkEnvelopeProcessing on expired claim = %v, %v; want false, nil", admitted, err)
+	}
 }
 
 func newKeyedIngestHandler(t *testing.T, s InboundStore, q queue.Queue, key string) http.Handler {
@@ -378,6 +390,27 @@ func seedLegacyDuplicateInboundTable(t *testing.T, db *sql.DB) {
 			VALUES (?, 'github', ?, '{}', ?, 'processed', 1, '', ?, ?, '')`,
 			r.id, r.key, []byte(r.payload), ts, ts); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestSQLInboundStoreSchemaQualifiedIndexNames(t *testing.T) {
+	pg := &SQLInboundStore{table: "tenant_a.webhook_inbound", dialect: "postgres"}
+	if got := pg.dedupeUniqueIdxName(); got != "webhook_inbound_dedupe_uidx" {
+		t.Fatalf("postgres dedupeUniqueIdxName = %q, want bare webhook_inbound_dedupe_uidx", got)
+	}
+	for _, stmt := range pg.inboundIndexStmts() {
+		if strings.Contains(stmt, "EXISTS tenant_a.") {
+			t.Errorf("postgres CREATE INDEX must not schema-qualify index name: %s", stmt)
+		}
+		if !strings.Contains(stmt, "ON tenant_a.webhook_inbound") {
+			t.Errorf("postgres CREATE INDEX lost table schema: %s", stmt)
+		}
+	}
+	sq := &SQLInboundStore{table: "tenant_a.webhook_inbound", dialect: "sqlite"}
+	for _, stmt := range sq.inboundIndexStmts() {
+		if !strings.Contains(stmt, "EXISTS tenant_a.webhook_inbound_") {
+			t.Errorf("sqlite CREATE INDEX missing schema prefix: %s", stmt)
 		}
 	}
 }
