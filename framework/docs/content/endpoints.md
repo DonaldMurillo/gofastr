@@ -54,11 +54,11 @@ Clients that ignore extensions do not see them.
 
 ## Auth and `MCPGate`
 
-Both the HTTP route and its MCP tool require a signed-in caller by default unless `Public: true` is set. The catch is that arbitrary HTTP route middleware (such as custom role or rate-limit wrappers) does **not** run on the MCP path—set `Endpoint.MCPGate` (or check permissions inside `MCPHandler`) whenever an endpoint needs authorization beyond being signed in. In OpenAPI, `Hidden: true` fields in `InputSchema` are omitted from path, query, and body parameters, and `RequestView` omits non-public custom endpoints for anonymous callers and non-GET/HEAD/OPTIONS custom endpoints when a scoped token lacks `<table>:write`.
+Both the HTTP route and its MCP tool require a signed-in caller (`framework.MCPRequireUser()`) by default unless `Public: true` is set. The catch is that arbitrary HTTP route middleware (such as custom role or rate-limit wrappers) does **not** run on the MCP path, and setting `Endpoint.MCPGate` **replaces** the default `MCPRequireUser()` check rather than narrowing it—so any custom `MCPGate` must enforce authentication itself (for example by checking `framework.MCPRequireUser()` first, or checking permissions inside `MCPHandler`). In OpenAPI, `Hidden: true` fields in `InputSchema` are omitted from path, query, and body parameters, and `RequestView` omits non-public custom endpoints for anonymous callers and non-GET/HEAD/OPTIONS custom endpoints when a scoped token lacks `<table>:write`.
 
 ## MCP tool hints
 
-In Go, set `MCPAnnotations` (`*mcp.Annotations`) on `entity.Endpoint` so agent clients know whether the action is read-only, destructive, idempotent, or open-world. In `gofastr.settings.yml` (or a top-level `endpoints:` section in `gofastr.yml`), configure the same metadata under `hints:` with required `entity`, `handler`, and relative `path`:
+In Go, set `MCPAnnotations` (`*mcp.Annotations`) on `entity.Endpoint` so agent clients know whether the action is read-only, destructive, idempotent, or open-world. In `gofastr.settings.yml` (or a top-level `endpoints:` section in `gofastr.yml`), configure the same metadata under `hints:` with required `entity`, `handler` (pointing to an owned file under `entities/`, not the generator-owned `entities/<entity>.go`), and relative `path`:
 
 ```yaml
 endpoints:
@@ -66,7 +66,7 @@ endpoints:
     entity: reports
     method: POST
     path: archive-old
-    handler: entities/reports.go#ArchiveOldReports
+    handler: entities/reports_endpoints.go#ArchiveOldReports
     mcp: true
     hints:
       destructive: true
@@ -79,7 +79,7 @@ In `gofastr.yml`, declaring top-level `endpoints:` wires routes into `gofastr.se
 
 - **Adding a leading `/` to an entity endpoint `Path`:** `Path: "/{id}/regenerate"` mounts at the root instead of `/api/reports/{id}/regenerate`. Omit the leading slash for entity-relative paths.
 - **Setting `MCP: true` without `MCPHandler`:** registration rejects an MCP-enabled endpoint that has no `MCPHandler`.
-- **Assuming HTTP route middleware protects the MCP tool:** both paths require login unless `Public: true`, but extra route middleware does not run on MCP calls—set `MCPGate` for role/permission checks.
+- **Assuming HTTP route middleware protects the MCP tool (or that `MCPGate` stacks on top of login):** both paths require login unless `Public: true`, but extra route middleware does not run on MCP calls, and a custom `MCPGate` replaces `MCPRequireUser()`—check authentication as well as role/permission inside `MCPGate`.
 - **Assuming `CRUD: false` also disables custom `Endpoints`:** `CRUD: false` turns off only generated CRUD routes; remove or gate custom endpoints separately.
 - **Colliding with EntityUI reserved paths:** `POST _bulk`, `GET _export.csv`, and `POST _pick` belong to `framework/entityui`.
 - **Omitting `MCPAnnotations` / `hints:` on destructive MCP endpoints:** mark mutating or irreversible tools destructive so agent harnesses prompt before calling them.

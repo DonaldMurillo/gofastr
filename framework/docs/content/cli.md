@@ -42,7 +42,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 - **`gofastr new handler <name>`** / **`gofastr new route <path>`**: scaffold a single handler file or print a validated route registration (`--method`, `--path`, `--handler`).
 - **`gofastr new component [slug]`**: list available [component starters](codegen.md#component-starters) or write one Go file in the current package. Use `--dry-run` after the slug to print the source instead.
 - **`gofastr agents init|sync|skill [dir]`**: `init` writes `AGENTS.md`, `sync` rewrites only the battery table between its `<!-- gofastr-batteries:start -->` and `<!-- gofastr-batteries:end -->` markers while keeping your notes outside them, and `skill` writes the Claude Code host skill (rewriting it while it keeps its generated header; `skill --force` overwrites a hand-authored skill without that header).
-- **`gofastr theme init`** / **`gofastr theme edit`**: write an owned `theme/theme.go` (`--out`, `--force`) or launch the live browser theme editor (`--addr`).
+- **`gofastr theme init`** / **`gofastr theme edit`**: write an owned `theme/theme.go` (`--out`, `--force`) or launch the live browser theme editor (`--addr`, `--out`, `--force`, `--no-open`).
 
 ## Project rules
 
@@ -93,7 +93,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 ## Verification & audits
 
-- **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, and AI ([contracts](contracts.md)).
+- **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, AI, and meta ([contracts](contracts.md)).
   - `--report`: print what the project uses, what it writes by hand that GoFastr already has, and which protections are off, with the reason on record for each ([report](contracts.md#ask-why)).
   - `--list` / `--explain <rule>`: inspect rules, rationale, and worked fixes.
   - `--fix` / `--rule <id> --fix`: apply mechanical fixes and re-verify.

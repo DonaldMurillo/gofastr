@@ -1,6 +1,6 @@
 # Agent-readiness
 
-One option mounts `/mcp`; one more serves `/llms.txt`, an agent card, per-screen `llm.md`, markdown content negotiation, and `.well-known` discovery. During development, `gofastr dev` also wires dev MCP tools and embedded docs for your coding agent automatically.
+One option mounts `/mcp`; one more serves `/llms.txt`, an agent card, per-screen `llm.md`, markdown content negotiation, and `.well-known` discovery. During development, `gofastr dev` also wires dev MCP tools automatically (expose embedded framework docs explicitly with `framework.WithMCPTools(mcptools.Register)`).
 
 Every production discovery surface is opt-in and additive: enable the full bundle in one call, or wire individual options.
 
@@ -40,7 +40,7 @@ func main() {
 }
 ```
 
-That mounts `/mcp` (Streamable HTTP JSON-RPC + SSE), `/llms.txt`, `/.well-known/agent-card.json`, `/.well-known/mcp.json`, AI-bot-aware `/robots.txt`, and `Link` response headers on every HTML page.
+That mounts `/mcp` (Streamable HTTP JSON-RPC + SSE), `/llms.txt`, `/.well-known/agent-card.json`, `/.well-known/mcp.json`, and `Link` response headers on every HTML page. Add `uihost.WithRobots(...)` alongside `WithAgentReady` if you also want `/robots.txt` served with AI-bot rules.
 
 ## Discovery & markdown surfaces
 
@@ -87,7 +87,7 @@ Setting `AgentCard` serves `/.well-known/agent-card.json` (Agent2Agent v1.0 sche
 
 | Field | Purpose |
 |---|---|
-| `Name` *(required)* | Agent display name |
+| `Name` | Agent display name (optional; defaults to `"GoFastr Agent"`) |
 | `Description`, `Version` | Summary and version (default `"1.0.0"`) |
 | `MCPEndpoint` | Advertises `/mcp` in `supportedInterfaces` + derived `mcp` skill |
 | `A2AEndpoint` | Advertises `/a2a` instead of MCP (pair with `framework.WithA2A`, see [a2a.md](a2a.md)) |
@@ -99,7 +99,7 @@ Setting `AgentCard` serves `/.well-known/agent-card.json` (Agent2Agent v1.0 sche
 
 ### Robots, `Link` headers, and Organization JSON-LD
 
-- **AI-bot robots:** `AgentReadyConfig.AllowAIBots` merges explicit crawler rules (`GPTBot`, `ClaudeBot`, `Google-Extended`, etc.) into `/robots.txt` without clobbering existing `Disallow` rules. Set `ContentSignals` to emit a `Content-Signal:` directive.
+- **AI-bot robots:** When paired with `uihost.WithRobots(...)` (which mounts `/robots.txt`), `AgentReadyConfig.AllowAIBots` merges explicit crawler rules (`GPTBot`, `ClaudeBot`, `Google-Extended`, etc.) into `/robots.txt` without clobbering existing `Disallow` rules, and `ContentSignals` emits a `Content-Signal:` directive. `WithAgentReady` does not mount `/robots.txt` by itself.
 - **`Link` headers:** `WithAgentReady` (or `WithAgentLinkHeaders`) attaches `rel="sitemap"`, `rel="llms-txt"`, `rel="agent-card"`, `rel="service"`, `rel="service-desc"`, and `rel="alternate"` (`text/markdown`) headers on HTML responses.
 - **Organization JSON-LD:** embed an `Organization` schema block in every full page `<head>` via `uihost.WithOrganization`:
 
@@ -157,7 +157,7 @@ app := framework.NewApp(
 _ = app
 ```
 - **Dev loop tools:** `gofastr dev` gives an agent the build state and output, a browser on the app, requests with their SQL and panics, read-only database queries, and the app's users to act as. `gofastr dev mcp` serves them over stdio, the build state and output even while the app is down. See [Dev loop and agents](dev-livereload.md#dev-loop-and-agents).
-- **Dev loop auto-wiring:** under `gofastr dev` (`GOFASTR_DEV`), `/mcp`, introspection, control, `contracts_verify`/`contracts_fix` (only in a binary built with `-tags gofastr_dev`, as `gofastr dev` builds it), entity CRUD tools, and (when `battery/log` is mounted) `battery/log` tools activate automatically on loopback listeners (`GOFASTR_DEV_MCP=0` disables; non-loopback binds refuse dev tools unless `GOFASTR_DEV_MCP_EXPOSE=1`). An explicit `WithMCPControlGate` applies to both listing and calling control tools in development. Setting `GOFASTR_ENV` to `production`, `prod`, `live`, or `staging` disables development mode even with `GOFASTR_DEV=1` and `GOFASTR_DEV_MCP_EXPOSE=1`. Dev-implied tools (control tools included) carry `mcp.WithDevImplied` so `UnregisterDevImpliedTools` withdraws them together.
+- **Dev loop auto-wiring:** under `gofastr dev` (`GOFASTR_DEV`), `/mcp`, introspection, control, `contracts_verify`/`contracts_fix` (only in a binary built with `-tags gofastr_dev`, as `gofastr dev` builds it), entity CRUD tools, and (when `battery/log` is mounted) `battery/log` tools activate automatically on loopback listeners (`GOFASTR_DEV_MCP=0` disables; non-loopback binds refuse dev tools unless `GOFASTR_DEV_MCP_EXPOSE=1`). An explicit `WithMCPControlGate` applies to both listing and calling control tools in development. Setting `GOFASTR_ENV` to `production`, `prod`, `live`, or `staging` disables development mode even with `GOFASTR_DEV=1` and `GOFASTR_DEV_MCP_EXPOSE=1`. Dev-implied tools (introspection, control, contract, dev-loop, and write CRUD tools; read CRUD tools are not marked dev-implied) carry `mcp.WithDevImplied` so `UnregisterDevImpliedTools` withdraws them together.
 
 ### Gating MCP tools & resources
 
@@ -183,7 +183,7 @@ framework.NewApp(
 )
 ```
 
-- **Custom entity endpoint twins (`Endpoint.MCPHandler`):** require an authenticated caller by default; narrow with `Endpoint.MCPGate` or open explicitly with `Endpoint.Public: true`.
+- **Custom entity endpoint twins (`Endpoint.MCPHandler`):** require an authenticated caller (`framework.MCPRequireUser()`) by default unless `Endpoint.Public: true` is set. Setting `Endpoint.MCPGate` **replaces** that default check rather than running after it, so a custom `MCPGate` must enforce authentication itself (or call `framework.MCPRequireUser()`) whenever unauthenticated callers should be rejected.
 - **Resources & MCP Apps:** gate sensitive resources with `mcp.WithResourceGate(gate)`. Use `framework.WithMCPApp(mcp.AppConfig{...})` to register interactive HTML widgets (`ui://` resources + CSP allowlists; see [Agent host](agent-host.md)). Wrapping `AppConfig.Handler` with `mcp.Gated` also gates the app's `ui://` resource and hides both the tool and resource from listings for refused callers.
 - **Rich tool results:** return `mcp.ImageResult` for inline images or `mcp.ToolResult{Structured: ..., Content: ...}` for structured output alongside `mcp.WithOutputSchema`.
 
@@ -228,15 +228,15 @@ framework.WithOAuthProtectedResource(framework.OAuthProtectedResourceConfig{
 
 ## Base URL & proxy trust
 
-Discovery URLs resolve in order: `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then request scheme + `r.Host`.
+`uihost` discovery URLs (`/llms.txt`, `/.well-known/agent-card.json`, `Link` headers) resolve in order: `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then request scheme + `r.Host`. Framework-owned well-known endpoints (`/.well-known/api-catalog`, `/.well-known/mcp.json`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/ucp`, etc.) read `AppConfig.BaseURL` (not `WithAgentReady.BaseURL`), then fall back to request scheme + `r.Host`.
 
-Behind a TLS-terminating proxy, set `BaseURL` or list the proxy in `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`) so `X-Forwarded-Proto` is trusted. `X-Forwarded-Host` is deliberately **not** honored from any caller (reflecting it into `Link` headers or discovery docs enables cache poisoning); always set `BaseURL` when a proxy rewrites the host.
+Behind a TLS-terminating proxy, set `BaseURL` (on both `AppConfig` and `WithAgentReady` when using both layers) or list the proxy in `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`) so `X-Forwarded-Proto` is trusted. `X-Forwarded-Host` is deliberately **not** honored from any caller (reflecting it into `Link` headers or discovery docs enables cache poisoning); always set `BaseURL` when a proxy rewrites the host.
 
 ## Granular options
 
 | Option | Serves |
 |---|---|
-| `uihost.WithAgentReady(cfg)` | Bundle: `/llms.txt`, agent card, AI-bot robots, `Link` headers |
+| `uihost.WithAgentReady(cfg)` | Bundle: `/llms.txt`, agent card, `Link` headers, and AI-bot robots rules (when paired with `uihost.WithRobots`) |
 | `uihost.WithLLMsTxt(...)` / `WithLLMsFullTxt(...)` | `/llms.txt` or `/llms-full.txt` standalone |
 | `uihost.WithAgentCard(cfg)` | `/.well-known/agent-card.json` (+ `/.well-known/jwks.json` if signed) |
 | `uihost.WithAgentLinkHeaders()` | `Link:` headers on HTML pages |

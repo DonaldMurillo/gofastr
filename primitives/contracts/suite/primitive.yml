@@ -24,12 +24,24 @@ decisions:
         why: Two lanes would report one site twice under two exemption systems.
   - id: held-back-analyzers
     date: 2026-08-31
-    status: accepted
+    status: superseded
+    superseded_by: fmtformat-promoted-testgap-held-back
     decision: fmtformat (4 findings, all false positives on the consumer-side fix) and testgap (40 findings, a test-quality heuristic) keep their fixture tests and stay unregistered.
     rejected:
       - option: register them with suppressions on day one
         why: A blocking gate on a heuristic with a backlog teaches people to ignore the gate.
     revisit_if: Either backlog is cleared over ./....
+    upholds: [every-analyzer-registered-or-held-back]
+  - id: fmtformat-promoted-testgap-held-back
+    date: 2026-12-25
+    status: accepted
+    decision: fmtformat is narrowed to direct fmt format-argument sinks with _test.go skipping and registered in repoAnalyzers; testgap (40 findings, a test-quality heuristic) keeps its fixture tests and stays unregistered.
+    rejected:
+      - option: keep fmtformat held back with its speculative handed-onward arms
+        why: Dropping the speculative arms leaves direct fmt format-string bugs guarded with zero false positives across ./....
+      - option: register testgap with suppressions
+        why: A blocking gate on a test-quality heuristic with a backlog teaches people to ignore the gate.
+    revisit_if: testgap's backlog is cleared over ./....
     upholds: [every-analyzer-registered-or-held-back]
   - id: no-shadow-or-fieldalignment
     date: 2026-08-31

@@ -62,14 +62,22 @@ func TestTurnCountsItsToolsAcrossAReset(t *testing.T) {
 	for range 5 {
 		call("add_page")
 	}
-	start := time.Now()
-	if calls, errors := countToolsAndErrors(l, start); calls != 0 || errors != 0 {
+	afterID := lastChatEntryID(l)
+	if afterID == "" {
+		t.Fatal("expected a chat entry id after prior tool calls")
+	}
+	if calls, errors := countToolsAndErrors(l, afterID); calls != 0 || errors != 0 {
 		t.Errorf("counted %d tools and %d errors before the turn did anything", calls, errors)
 	}
+	call("add_page")
+	if calls, errors := countToolsAndErrors(l, afterID); calls != 1 || errors != 1 {
+		t.Errorf("counted %d tools and %d errors after one call, want 1 and 1", calls, errors)
+	}
+	afterID = lastChatEntryID(l)
 	for _, tool := range []string{"reset_session", "add_page", "add_page"} {
 		call(tool)
 	}
-	if calls, errors := countToolsAndErrors(l, start); calls != 2 || errors != 2 {
+	if calls, errors := countToolsAndErrors(l, afterID); calls != 2 || errors != 2 {
 		t.Errorf("counted %d tools and %d errors, want the 2 failed ones since the reset", calls, errors)
 	}
 }

@@ -163,8 +163,8 @@ func auditA11yURL(base string, pages []string, credentials a11yCredentials) (axe
 }
 
 func (r *axeAuditRun) scan(browser context.Context, base, page string) error {
-	for _, scheme := range axetest.Schemes {
-		vs, unreachable, err := axeScanPage(browser, base, page, scheme)
+	for i, scheme := range axetest.Schemes {
+		vs, unreachable, err := axeScanPage(browser, base, page, scheme, i == 0)
 		if err != nil {
 			return fmt.Errorf("axe on %s (%s): %w", page, scheme, err)
 		}
@@ -237,7 +237,7 @@ func discoverA11yPagesFromBrowser(browser context.Context, base string) ([]strin
 	})
 }
 
-func axeScanPage(browser context.Context, base, page, scheme string) (found []axetest.Violation, unreachable string, err error) {
+func axeScanPage(browser context.Context, base, page, scheme string, checkSkipLinks bool) (found []axetest.Violation, unreachable string, err error) {
 	ctx, cancel := axetest.NewTabContext(browser, 30*time.Second)
 	defer cancel()
 	resp, err := chromedp.Run(ctx, chromedp.NavigateResponse(base+page))
@@ -263,8 +263,8 @@ func axeScanPage(browser context.Context, base, page, scheme string) (found []ax
 		return nil, "", err
 	}
 	found, err = axetest.Scan(ctx, scheme, nil)
-	if err != nil {
-		return nil, "", err
+	if err != nil || !checkSkipLinks {
+		return found, "", err
 	}
 	skips, err := duplicateSkipLinks(ctx, scheme)
 	return append(found, skips...), "", err

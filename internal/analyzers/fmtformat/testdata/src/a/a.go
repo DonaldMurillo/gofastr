@@ -18,8 +18,8 @@ func patternWith(carry url.Values, tail string) string {
 
 // helper taint reaching a sink through a local variable.
 func sinkViaHelper(v url.Values, key string) string {
-	pattern := patternWith(v, "sort=%s&dir=%s") // want `fmtformat: patternWith returns URL-encoded output and this call joins it with fmt verbs`
-	return fmt.Sprintf(pattern, key, "asc")     // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	pattern := patternWith(v, "sort=%s&dir=%s")
+	return fmt.Sprintf(pattern, key, "asc") // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
 
 func sinkDirect(v url.Values) string {
@@ -36,18 +36,22 @@ func sinkQueryEscape(q string) string {
 	return fmt.Sprintf(p, "y") // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
 
-// builder called with verb literals, sink far away (other package).
+func sinkBuilder(q string) string {
+	var carry strings.Builder
+	carry.WriteString(url.QueryEscape(q))
+	return fmt.Sprintf("?"+carry.String()+"&p=%d", 2) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+}
+
+// builder called with verb literals, no fmt sink: quiet.
 func buildOnly(v url.Values) string {
-	return patternWith(v, "p=%d") // want `fmtformat: patternWith returns URL-encoded output and this call joins it with fmt verbs`
+	return patternWith(v, "p=%d")
 }
 
 type cfg struct{ Href string }
 
-// builder-object shape (resource.go:514): encoded bytes accumulated
-// via strings.Builder.WriteString, rendered with .String(),
-// concatenated with verbs into a composite-literal field.
+// handed-onward pattern with no fmt sink: quiet (consumer may use strings.Replace).
 func buildField(q string) cfg {
 	var carry strings.Builder
 	carry.WriteString(url.QueryEscape(q))
-	return cfg{Href: "?" + carry.String() + "&p=%d"} // want `fmtformat: URL-encoded value concatenated with fmt verbs into a handed-onward pattern`
+	return cfg{Href: "?" + carry.String() + "&p=%d"}
 }

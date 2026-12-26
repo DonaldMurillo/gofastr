@@ -260,11 +260,19 @@ func runGoGroupCheck(ctx context.Context, args []string, groups []packageGroup) 
 	return nil, "", false
 }
 
+var goCommandWaitDelay = 10 * time.Second
+
 func runGoCommand(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Env = primitives.ProjectEnv(cmd)
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = goCommandWaitDelay
+	if tmpDir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "primitives-go-*"); err == nil {
+		// RemoveAll runs after ownGoGroup's release kills the group so a
+		// SIGKILL'd go command never leaves go-build* directories behind.
+		defer os.RemoveAll(tmpDir)
+		cmd.Env = append(cmd.Env, "GOTMPDIR="+tmpDir)
+	}
 	defer ownGoGroup(cmd)()
 	out, err := cmd.CombinedOutput()
 	if err != nil {

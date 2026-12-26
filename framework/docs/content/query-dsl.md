@@ -15,11 +15,11 @@ Pass column names directly for equality, or append an operator suffix (`<field>_
 | `_like` | Contains the text, ignoring case (`%` and `_` match themselves) | `?title_like=invoice` |
 | `_in` | Comma-separated set | `?status_in=draft,sent` |
 
-Multiple query parameters combine with `AND`. Repeating the same parameter or using `_in` matches any listed value. Unknown fields, `Hidden` fields, and `NoQuery` fields are rejected with `400`.
+Multiple query parameters combine with `AND`. Use `_in` to match any listed value; repeating a non-`_in` parameter returns `400`. Unknown fields, `Hidden` fields, and `NoQuery` fields are rejected with `400`.
 
 ### Columns named like a list control
 
-The bare keys `page`, `limit`, `per_page`, `offset`, `sort`, `cursor`, `direction`, `where`, `fields`, `include`, `trashed` and `stream` always mean the list control, even when the entity has a column of the same name. `?direction=desc` sets the cursor direction; it does not filter a `direction` column. Filter that column with the bracket key: `?direction[eq]=in`. The other operators keep their suffix keys (`?direction_ne=out`). `q` follows the same rule only when the entity has `SearchFields` (see below); without them, `?q=` filters a column named `q`.
+The bare keys `page`, `limit`, `per_page`, `offset`, `sort`, `cursor`, `direction`, `where`, `fields`, `include`, `trashed` and `stream` always mean the list control, even when the entity has a column of the same name. `?direction=forward` or `?direction=backward` sets the cursor direction (`?direction=desc` returns `400`); it does not filter a `direction` column. Filter that column with the bracket key: `?direction[eq]=in`. The other operators keep their suffix keys (`?direction_ne=out`). `q` follows the same rule only when the entity has `SearchFields` (see below); without them, `?q=` filters a column named `q`.
 
 Every surface that names filter keys spells such a column's equality filter in bracket form, so you can see why a bare key did not filter:
 
@@ -66,7 +66,7 @@ When cursor pagination is active, `?sort=` is validated and then ignored—curso
 
 ## Sparse fieldsets (`?fields=`)
 
-Request a subset of columns with `?fields=id,title,status` (primary key fields are always included when needed for links/cursors; `Hidden` fields remain excluded).
+Request a subset of columns with `?fields=id,title,status` (primary key fields and `Required` non-`Hidden` fields are always included; requesting a `Hidden` or unknown field returns `400`).
 
 ## Programmatic DSL (`framework/dsl`)
 
