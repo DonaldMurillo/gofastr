@@ -431,3 +431,34 @@ func TestRedisPromoteDueScriptlessSurfacesHDelErrorAndReclaimSkipsClaimed(t *tes
 			len(r.hashes["jobs:popped"]), len(r.lists["jobs"]))
 	}
 }
+
+func TestRedisReclaimSkipsPromoteRecordAlreadyWaitingInMainQueue(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &failOncePoppedHDelRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "waiting-main", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); err == nil {
+		t.Fatal("promoteDue silently ignored HDel failure")
+	}
+	// Job is now sitting in main queue (not yet dequeued), with stale :promote: record in poppedQueue.
+	if len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 1 {
+		t.Fatalf("before Reclaim: main=%d popped=%d, want 1 and 1", len(r.lists["jobs"]), len(r.hashes["jobs:popped"]))
+	}
+	clock.Advance(5 * time.Minute)
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0, nil (must not duplicate queued job)", n, err)
+	}
+	if len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs:delayed"]) != 0 {
+		t.Fatalf("after Reclaim: main=%d popped=%d delayed=%d; want 1, 0, 0",
+			len(r.lists["jobs"]), len(r.hashes["jobs:popped"]), len(r.lists["jobs:delayed"]))
+	}
+}

@@ -414,3 +414,55 @@ func TestSQLInboundStoreSchemaQualifiedIndexNames(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseDedupeKeyFencesLateWorkerAndRespectsActiveWorker(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		assertReleaseDedupeKeyFencing(t, s)
+	})
+}
+
+func assertReleaseDedupeKeyFencing(t *testing.T, s InboundStore) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	claimer := s.(inboundDedupeClaimer)
+	proc := s.(envelopeProcessingClaimer)
+
+	// 1. Releasing after an enqueue timeout fences out a late worker.
+	if err := claimer.ClaimEnvelope(ctx, InboundEnvelope{
+		ID: "timed-out-1", Source: "github", DedupeKey: "rel-evt-1",
+		Payload: []byte(`{}`), Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimer.ReleaseDedupeKey(ctx, "timed-out-1", "enqueue failed: context deadline exceeded", now); err != nil {
+		t.Fatal(err)
+	}
+	if admitted, err := proc.MarkEnvelopeProcessing(ctx, "timed-out-1"); err != nil || admitted {
+		t.Fatalf("MarkEnvelopeProcessing after ReleaseDedupeKey = %v, %v; want false, nil", admitted, err)
+	}
+	if env, err := s.GetEnvelope(ctx, "timed-out-1"); err != nil || env == nil || env.Status != InboundStatusFailed || env.DedupeKey != "" {
+		t.Fatalf("released envelope = %+v, %v; want failed with empty dedupe_key", env, err)
+	}
+
+	// 2. If a worker already started processing before ReleaseDedupeKey ran,
+	// ReleaseDedupeKey must preserve the committed key and processing status.
+	if err := claimer.ClaimEnvelope(ctx, InboundEnvelope{
+		ID: "already-running-1", Source: "github", DedupeKey: "rel-evt-2",
+		Payload: []byte(`{}`), Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if admitted, err := proc.MarkEnvelopeProcessing(ctx, "already-running-1"); err != nil || !admitted {
+		t.Fatalf("MarkEnvelopeProcessing = %v, %v; want true, nil", admitted, err)
+	}
+	if err := claimer.ReleaseDedupeKey(ctx, "already-running-1", "enqueue failed: context deadline exceeded", now); err != nil {
+		t.Fatal(err)
+	}
+	if seen, err := s.SeenDedupeKey(ctx, "github", "rel-evt-2"); err != nil || !seen {
+		t.Fatalf("SeenDedupeKey after worker-first release = %v, %v; want true", seen, err)
+	}
+	if env, err := s.GetEnvelope(ctx, "already-running-1"); err != nil || env == nil || env.Status != InboundStatusProcessing {
+		t.Fatalf("active worker envelope = %+v, %v; want status processing", env, err)
+	}
+}
