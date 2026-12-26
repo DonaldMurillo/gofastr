@@ -57,6 +57,19 @@ gofastr audit model install --file ./gofastr-audit-s1-q4_0.gguf [--sha256 <hex>]
 gofastr audit model verify
 ```
 
+### Checking the UI audit benchmark
+
+From the repository root, run `go run ./cmd/auditeval -validate-gold -eval-local-s1`
+to verify all 80 cases and score the local pipeline. The scores measure tag and
+rule agreement. They do not measure whether a model chose the exact DOM node.
+
+`go run ./cmd/auditdatagen -write-gold` regenerates the benchmark along with
+the training and validation sets. The benchmark keeps its original desktop,
+mobile, and narrow viewports because predictions are matched by case ID.
+Give a changed prompt a new ID before scoring saved predictions. The generator
+excludes exact benchmark prompts from training and validation, but the sets
+share synthetic templates. Test on real pages to assess generalization.
+
 ## Baseline waivers for CI
 
 Lock intentionally accepted exceptions by route, viewport, rule, and layout hash:

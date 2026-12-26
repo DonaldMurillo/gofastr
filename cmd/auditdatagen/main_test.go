@@ -1,11 +1,45 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestGoldBenchmarkRegeneration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "benchmark.jsonl")
+	if err := generateGoldBenchmark(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("..", "..", "ml", "audit", "benchmark.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("regeneration changed the gold benchmark; check prompt identity before reusing case IDs")
+	}
+	rows := bytes.Split(bytes.TrimSpace(got), []byte("\n"))
+	if len(rows) != 80 {
+		t.Fatalf("got %d gold cases, want 80", len(rows))
+	}
+	for _, row := range rows {
+		var c goldCase
+		if err := json.Unmarshal(row, &c); err != nil || c.Snapshot == nil {
+			t.Fatalf("invalid gold case %q: %v", c.ID, err)
+		}
+		w, o := float64(c.Snapshot.Viewport.Width), c.Snapshot.Overflow
+		if o.DocClientWidth != w || o.DocScrollWidth != w+o.OverflowPx {
+			t.Errorf("%s: document widths %g/%g disagree with viewport %g and overflow %g", c.ID, o.DocClientWidth, o.DocScrollWidth, w, o.OverflowPx)
+		}
+	}
+}
 
 func TestLoadGoldPromptHashesErrorsOnInvalidInputs(t *testing.T) {
 	dir := t.TempDir()
