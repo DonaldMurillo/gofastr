@@ -9,6 +9,7 @@ import (
 	"testing"
 )
 
+//gofastr:test-reads /ml/audit/benchmark.jsonl
 func TestGoldBenchmarkRegeneration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "benchmark.jsonl")
 	if err := generateGoldBenchmark(path); err != nil {
