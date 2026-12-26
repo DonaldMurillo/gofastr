@@ -22,7 +22,6 @@ import (
 // Next MUST step B (openWidget called with B's widget name + the second
 // image), not A.
 func TestLightbox_MultiInstanceNoCrossTalk(t *testing.T) {
-	chromedptest.Parallel(t)
 	// The behaviour is a registered module now (framework/ui's); the
 	// kernel learns its marker from the behaviours block, so the page
 	// carries the block built from the real registration.
