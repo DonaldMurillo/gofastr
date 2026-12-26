@@ -112,3 +112,37 @@ func TestE2E_FullscreenUsesSharedScrollLock(t *testing.T) {
 		t.Fatal("scroll stayed locked after both fullscreen and nested overlay unlocked")
 	}
 }
+
+func TestE2E_FullscreenDetachReleasesScrollLock(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	markup := string(Fullscreen(FullscreenProps{
+		ID:    "fs-detach",
+		Title: "Detach scroll lock",
+	}, nil, render.HTML(`<p>body</p>`)))
+
+	b := startBehaviorServer(t, markup)
+	ctx := behaviorPage(t, b)
+
+	if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-fullscreen'])`) {
+		t.Fatal("headless-fullscreen did not load")
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#fs-detach [data-hui-fullscreen-trigger]`)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `window.__gofastr.doc.scrollLocked() === true && document.documentElement.style.overflow === 'hidden'`) {
+		t.Fatal("opening fullscreen did not lock scroll")
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('fs-detach').remove(); window.dispatchEvent(new CustomEvent('gofastr:navigate')); true`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `window.__gofastr.doc.scrollLocked() === false && document.documentElement.style.overflow === ''`) {
+		t.Fatal("detaching open fullscreen panel leaked scroll lock")
+	}
+}
