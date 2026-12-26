@@ -442,13 +442,32 @@ func isInterpolatedSQL(expr ast.Expr) bool {
 		if x.Op != token.ADD {
 			return false
 		}
-		return exprHasSQLKeyword(x.X) || exprHasSQLKeyword(x.Y)
+		hasSQL, hasNonConst := inspectConcatSQL(x)
+		return hasSQL && hasNonConst
 	case *ast.CallExpr:
 		if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sprintf" && len(x.Args) >= 2 {
 			return exprHasSQLKeyword(x.Args[0])
 		}
 	}
 	return false
+}
+
+func inspectConcatSQL(expr ast.Expr) (hasSQL, hasNonConst bool) {
+	switch x := expr.(type) {
+	case *ast.ParenExpr:
+		return inspectConcatSQL(x.X)
+	case *ast.BinaryExpr:
+		if x.Op == token.ADD {
+			lSQL, lNonConst := inspectConcatSQL(x.X)
+			rSQL, rNonConst := inspectConcatSQL(x.Y)
+			return lSQL || rSQL, lNonConst || rNonConst
+		}
+		return false, true
+	case *ast.BasicLit:
+		return exprHasSQLKeyword(x), false
+	default:
+		return false, true
+	}
 }
 
 func exprHasSQLKeyword(expr ast.Expr) bool {
