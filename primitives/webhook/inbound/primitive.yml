@@ -53,6 +53,8 @@ invariants:
       - test: battery/webhook.TestIngestStaleInFlightClaimExpiresForRetry
       - test: battery/webhook.TestIngestEnqueueFailureReleasesDedupeKeyOnEveryStore
       - test: battery/webhook.TestDuplicateCommitNeverSettlesANewerClaim
+      - test: battery/webhook.TestIngestClaimLostDuringEnqueueIsRetryable
+      - test: battery/webhook.TestIngestFailedCommitIsRetryable
   - id: only-allowlisted-headers-persist
     rule: An envelope stores only the headers KeepHeaders names.
     enforced_by:

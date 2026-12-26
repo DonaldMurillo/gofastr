@@ -138,7 +138,7 @@ func pgTsvIndexName(s string) string {
 	if len(name) > 63 {
 		name = name[:63]
 	}
-	if name == base {
+	if name == base[:min(len(base), 63)] { // the name Postgres stores the table under
 		return pgRelName(s, "_tsv_idx")
 	}
 	return joinPGIdent(schema, name)

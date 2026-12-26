@@ -112,14 +112,17 @@ func (m *MemoryInboundStore) classifyOrExpireClaimLocked(id string, cur memoryIn
 }
 
 // CommitDedupeKey marks an in-flight claim as committed after Queue.Enqueue
-// succeeds; an already-expired fenced claim is never un-fenced.
+// succeeds. An expired, fenced claim stays fenced and returns
+// errDedupeClaimLost, as does a missing envelope.
 func (m *MemoryInboundStore) CommitDedupeKey(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if rec, ok := m.envelopes[id]; ok && rec.claimUntil > 0 {
-		rec.claimUntil = 0
-		m.envelopes[id] = rec
+	rec, ok := m.envelopes[id]
+	if !ok || rec.claimUntil < 0 {
+		return errDedupeClaimLost
 	}
+	rec.claimUntil = 0
+	m.envelopes[id] = rec
 	return nil
 }
 

@@ -404,8 +404,8 @@ func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (Subscribe
 	return sub, err
 }
 
-// AddSubscriberCapped atomically checks that sub.Scope() has fewer than limit
-// other subscribers before upserting sub, returning ErrScopeLimit when full.
+// AddSubscriberCapped atomically upserts sub, returning ErrScopeLimit when it
+// is new and sub.Scope() already holds limit subscribers.
 func (s *SQLStore) AddSubscriberCapped(ctx context.Context, sub Subscriber, limit int) (Subscriber, error) {
 	if limit <= 0 {
 		return s.addSubscriber(ctx, sub)
@@ -459,13 +459,13 @@ func (s *SQLStore) upsertWithinCap(ctx context.Context, q sqlRowQuerier, sub Sub
 	if sub.Revision != 0 {
 		return s.updateSubscriberAtOn(ctx, q, sub, row)
 	}
-	countQ := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE owner = %s AND tenant = %s AND id <> %s",
-		s.subTable, s.placeholder(1), s.placeholder(2), s.placeholder(3))
-	var count int
-	if err := q.QueryRowContext(ctx, countQ, sub.Owner, sub.Tenant, sub.ID).Scan(&count); err != nil {
+	countQ := fmt.Sprintf("SELECT COUNT(*), COALESCE(MAX(CASE WHEN id = %s THEN 1 ELSE 0 END), 0) FROM %s WHERE owner = %s AND tenant = %s",
+		s.placeholder(1), s.subTable, s.placeholder(2), s.placeholder(3))
+	var count, held int
+	if err := q.QueryRowContext(ctx, countQ, sub.ID, sub.Owner, sub.Tenant).Scan(&count, &held); err != nil {
 		return Subscriber{}, err
 	}
-	if count >= limit {
+	if held == 0 && count >= limit {
 		return Subscriber{}, ErrScopeLimit
 	}
 	err := q.QueryRowContext(ctx, s.subUpsert(), s.subUpsertArgs(sub, row)...).Scan(&sub.Created, &sub.CreatedBy, &sub.Revision)
