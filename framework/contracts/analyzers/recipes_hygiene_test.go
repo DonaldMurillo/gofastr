@@ -417,6 +417,53 @@ func setup(app *framework.App) {
 	}
 }
 
+func TestTenantMiddlewareStoredOutsideIdentifier(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, use string
+		missing           bool
+	}{
+		{"field", "srv.tenantMW", "app.Use(srv.tenantMW)", false},
+		{"index", "handlers[0]", "app.Use(handlers[0])", false},
+		{"pointer", "*slot", "app.Use(*slot)", false},
+		{"discard", "_", "", true},
+		{"stored_only", "srv.tenantMW", "", true},
+		{"different_index", "handlers[0]", "app.Use(handlers[1])", true},
+		{"overwritten", "srv.tenantMW", "srv.tenantMW = nil; app.Use(srv.tenantMW)", true},
+		{"shadowed", "srv.tenantMW", "{ srv := new(server); app.Use(srv.tenantMW) }", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			install := tc.target + ` = tenant.ResolveMiddleware(func(context.Context) string { return "tenant" })` + "\n" + tc.use
+			rep := runTreeContracts(t, map[string]string{
+				"main.go": `package main
+
+import (
+	"context"
+	"net/http"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+)
+
+type middleware = func(http.Handler) http.Handler
+type server struct { tenantMW middleware }
+
+func setup(app *framework.App, srv *server, handlers []middleware, slot *middleware) {
+	` + install + `
+	app.Entity("projects", entity.EntityConfig{
+		Fields: []entity.Field{{Name: "tenant_id"}},
+		Scope: &entity.ScopeConfig{MultiTenant: true},
+	})
+}
+`,
+				"main_test.go": "package main\nimport \"testing\"\nfunc TestUnauth(t *testing.T) { _ = 401 }\n",
+			}, nil)
+			if got := hasDiagRule(rep, contracts.RuleTenantMisconfigured); got != tc.missing {
+				t.Fatalf("GOFASTR1905 for %s = %v", tc.target, got)
+			}
+		})
+	}
+}
+
 func TestTenantScopeVariableAndUnresolvedScope(t *testing.T) {
 	viaVar := runTreeContracts(t, map[string]string{
 		"main.go": `package main

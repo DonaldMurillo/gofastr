@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 )
@@ -691,6 +693,68 @@ func TestProbeMutationsDefaultDoesNotSubmitPostForms(t *testing.T) {
 	assertRouteCaptured(t, graph, "/delete-spa", "desktop")
 	if got := postHits.Load(); got != 0 {
 		t.Fatalf("ProbeMutations=false submitted POST form %d time(s); read-only audit must never mutate data", got)
+	}
+}
+
+func TestProbeSubmitterRPCRequiresMutationOptIn(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	var reads, writes atomic.Int32
+	mux := http.NewServeMux()
+	runtime := router.New()
+	widget.MountRuntime(runtime)
+	mux.Handle("/__gofastr/", runtime)
+	mux.HandleFunc("/operation", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			reads.Add(1)
+		} else {
+			writes.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/probe", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><body>
+			<form method="get"><button data-cui-rpc="/operation">Save</button></form>
+			<form method="get" data-cui-rpc="/operation" data-cui-rpc-method="GET">
+				<button data-cui-rpc="/operation" data-cui-rpc-method="DELETE">Remove</button>
+			</form>` + widget.RuntimeTag() + `</body></html>`))
+	})
+	mux.HandleFunc("/read", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><body>
+			<form method="post" action="/operation"><button data-cui-rpc="/operation" data-cui-rpc-method="GET">Search</button></form>
+			<form method="get" data-cui-spa action="/operation"><button formmethod="">Save</button></form>` + widget.RuntimeTag() + `</body></html>`))
+	})
+	mux.HandleFunc("/form-rpc", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html><body>
+			<form method="post" data-cui-rpc="/operation" data-cui-rpc-method="GET"><button>Search</button></form>
+			<form method="get" data-cui-rpc="/operation"><button>Save</button></form>` + widget.RuntimeTag() + `</body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, allow := range []bool{false, true} {
+		graph, err := uiaudit.Run(context.Background(), uiaudit.RunConfig{
+			Introspection: uiaudit.IntrospectionOptions{BaseURL: srv.URL, Pages: []string{"/probe", "/read", "/form-rpc"}},
+			Viewports:     []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+			Schemes:       []string{"light"}, ProbeMutations: allow,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertRouteCaptured(t, graph, "/probe", "desktop")
+		assertRouteCaptured(t, graph, "/read", "desktop")
+		assertRouteCaptured(t, graph, "/form-rpc", "desktop")
+		want := int32(0)
+		if allow {
+			want = 4
+		}
+		if gotReads, gotWrites := reads.Swap(0), writes.Swap(0); gotReads != 2 || gotWrites != want {
+			t.Errorf("ProbeMutations=%t: got %d GET and %d writes, want 2 GET and %d writes", allow, gotReads, gotWrites, want)
+		}
 	}
 }
 
