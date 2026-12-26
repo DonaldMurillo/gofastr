@@ -12,6 +12,7 @@ import (
 // shell padded main itself; without it a marketing page's first block
 // sat on the header rule and its last block on the footer rule.
 func TestContainerPadModifierClass(t *testing.T) {
+	t.Parallel()
 	cases := map[ContainerPad]string{
 		ContainerPadPage: "fui-container--pad-page",
 		ContainerPadEnd:  "fui-container--pad-end",
@@ -40,6 +41,7 @@ func TestContainerPadModifierClass(t *testing.T) {
 }
 
 func TestContainerDefaultsToDiv(t *testing.T) {
+	t.Parallel()
 	h := string(Container(ContainerConfig{}, render.Text("body")))
 	if !strings.Contains(h, "<div ") {
 		t.Errorf("default As should render <div>:\n%s", h)
@@ -50,6 +52,7 @@ func TestContainerDefaultsToDiv(t *testing.T) {
 }
 
 func TestContainerAsTagOverride(t *testing.T) {
+	t.Parallel()
 	h := string(Container(ContainerConfig{As: "main"}, render.Text("x")))
 	if !strings.Contains(h, "<main ") {
 		t.Errorf("As: main should render <main>:\n%s", h)
@@ -57,6 +60,7 @@ func TestContainerAsTagOverride(t *testing.T) {
 }
 
 func TestContainerWidthVariantClass(t *testing.T) {
+	t.Parallel()
 	cases := map[ContainerWidth]string{
 		ContainerNarrow: "fui-container--narrow",
 		ContainerWide:   "fui-container--wide",
@@ -74,6 +78,7 @@ func TestContainerWidthVariantClass(t *testing.T) {
 // the default cap: ContainerWide lost its rule once and every wide page
 // sat at 1080px.
 func TestEveryContainerWidthHasARule(t *testing.T) {
+	t.Parallel()
 	css := containerCSS(style.DefaultTheme())
 	want := map[ContainerWidth]string{
 		ContainerNarrow: "max-inline-size: var(--size-narrow-width",
@@ -98,6 +103,7 @@ func TestEveryContainerWidthHasARule(t *testing.T) {
 }
 
 func TestContainerDefaultWidthEmitsNoModifier(t *testing.T) {
+	t.Parallel()
 	h := string(Container(ContainerConfig{}))
 	if strings.Contains(h, "fui-container--") {
 		t.Errorf("default Width should not emit a modifier class:\n%s", h)
@@ -105,6 +111,7 @@ func TestContainerDefaultWidthEmitsNoModifier(t *testing.T) {
 }
 
 func TestContainerRejectsUnknownWidth(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("Container with unknown Width should panic")
@@ -114,6 +121,7 @@ func TestContainerRejectsUnknownWidth(t *testing.T) {
 }
 
 func TestContainerExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Container(ContainerConfig{ID: "real", ExtraAttrs: map[string]string{
 		"data-test": "hook", "id": "evil", "Class": "evil",
 	}}, render.Text("x"))
@@ -133,6 +141,7 @@ func TestContainerExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestContainerQueryOptIn(t *testing.T) {
+	t.Parallel()
 	if h := string(Container(ContainerConfig{})); strings.Contains(h, "fui-container--query") {
 		t.Errorf("default Container must not opt into container queries:\n%s", h)
 	}

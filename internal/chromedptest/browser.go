@@ -115,6 +115,9 @@ func launch(cfg config, key string, reap bool) (*browser, error) {
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("force-prefers-no-reduced-motion", true),
 		chromedp.Flag("blink-settings", "preferredColorScheme=1"), // 1 is light
+		chromedp.Flag("disable-background-timer-throttling", true),
+		chromedp.Flag("disable-backgrounding-occluded-windows", true),
+		chromedp.Flag("disable-renderer-backgrounding", true),
 		chromedp.WSURLReadTimeout(cfg.startTimeout), chromedp.StartTimeout(cfg.startTimeout),
 		chromedp.WindowSize(defaultWindowW, defaultWindowH),
 		chromedp.UserDataDir(dir),

@@ -29,6 +29,7 @@ func renderRow(t *testing.T, cfg ContentRowConfig, main render.HTML) string {
 // sidebar's title and footer inside a landmark (axe region — the
 // retired page shell wrapped the column the same way).
 func TestContentRowNavColumnIsTheSidebarLandmark(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{}, render.Text("main"))
 	if !strings.Contains(out, `aria-label="Sidebar" class="fui-content-row__nav"`) {
 		t.Errorf("start column should be the labelled nav landmark:\n%s", out)
@@ -47,6 +48,7 @@ func TestContentRowNavColumnIsTheSidebarLandmark(t *testing.T) {
 // focusable (axe scrollable-region-focusable). A default row's aside
 // grows with the page and adds no tab stop.
 func TestContentRowViewportAsideIsFocusable(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Viewport: true, Aside: render.Text("activity")}, render.Text("main"))
 	if !regexp.MustCompile(`<aside [^>]*tabindex="0"`).MatchString(out) {
 		t.Errorf("a Viewport aside should be focusable:\n%s", out)
@@ -60,6 +62,7 @@ func TestContentRowViewportAsideIsFocusable(t *testing.T) {
 // The end column is an <aside> labelled by AsideLabel (default
 // "Context"), and an absent Aside renders no landmark at all.
 func TestContentRowAsideLandmark(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Aside: render.Text("activity")}, render.Text("main"))
 	if !strings.Contains(out, `<aside aria-label="Context" class="fui-content-row__aside"`) {
 		t.Errorf("aside should render with the default label and the row's class:\n%s", out)
@@ -78,6 +81,7 @@ func TestContentRowAsideLandmark(t *testing.T) {
 // only when a Toolbar was given; otherwise main is a direct child the
 // row's own stylesheet addresses.
 func TestContentRowWorkspaceOnlyWithToolbar(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{}, render.Text("main"))
 	if strings.Contains(out, "fui-content-row__workspace") {
 		t.Errorf("no toolbar, no workspace wrapper:\n%s", out)
@@ -95,6 +99,7 @@ func TestContentRowWorkspaceOnlyWithToolbar(t *testing.T) {
 // labelled region of its own: controls placed there (a palette trigger,
 // a theme toggle) stay inside a landmark (axe region).
 func TestContentRowToolbarIsARegion(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Toolbar: render.Text("crumbs")}, render.Text("main"))
 	if !regexp.MustCompile(`<section [^>]*aria-label="Toolbar"[^>]*class="fui-content-row__toolbar"`).MatchString(out) {
 		t.Errorf("toolbar should be a section labelled Toolbar:\n%s", out)
@@ -111,6 +116,7 @@ func TestContentRowToolbarIsARegion(t *testing.T) {
 // classes. The landmark rework dropped the append once and the field
 // went silently inert.
 func TestContentRowClassAppendsToRoot(t *testing.T) {
+	t.Parallel()
 	out := string(ContentRow(ContentRowConfig{Class: "lab-row"}, render.Text("main")))
 	if !strings.Contains(out, `class="fui-content-row lab-row"`) {
 		t.Errorf("Class should append to the root's class list:\n%s", out)
@@ -118,6 +124,7 @@ func TestContentRowClassAppendsToRoot(t *testing.T) {
 }
 
 func TestContentRowModifiersAndBreakpointValidation(t *testing.T) {
+	t.Parallel()
 	out := renderRow(t, ContentRowConfig{Viewport: true, PhoneNavFlush: true, PhoneAsideFlush: true}, render.Text("main"))
 	for _, want := range []string{"fui-content-row--has-nav", "fui-content-row--viewport", "fui-content-row--phone-nav-flush", "fui-content-row--phone-aside-flush"} {
 		if !strings.Contains(out, want) {
@@ -139,6 +146,7 @@ func TestContentRowModifiersAndBreakpointValidation(t *testing.T) {
 // Sticky and Viewport are two scroll models: a row asking for both is
 // refused at render, not drawn with one silently winning.
 func TestContentRowStickyRefusesViewport(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Error("ContentRow drew a row with both Sticky and Viewport")

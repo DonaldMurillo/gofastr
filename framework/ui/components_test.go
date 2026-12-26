@@ -19,12 +19,14 @@ func mustContain(t *testing.T, h render.HTML, sub string) {
 
 // ─── PageHeader ───
 func TestPageHeaderRequiresTitle(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	PageHeader(PageHeaderConfig{})
 	t.Fatal("expected panic with empty Title")
 }
 
 func TestPageHeaderRendersTitleAndOptionalParts(t *testing.T) {
+	t.Parallel()
 	h := PageHeader(PageHeaderConfig{
 		Title:    "Customers",
 		Subtitle: "1,283 active",
@@ -38,6 +40,7 @@ func TestPageHeaderRendersTitleAndOptionalParts(t *testing.T) {
 }
 
 func TestPageHeaderOmitsActionsWhenEmpty(t *testing.T) {
+	t.Parallel()
 	h := PageHeader(PageHeaderConfig{Title: "x"})
 	if strings.Contains(string(h), `"fui-page-header__actions"`) {
 		t.Fatal("expected no actions div when Actions is empty")
@@ -45,6 +48,7 @@ func TestPageHeaderOmitsActionsWhenEmpty(t *testing.T) {
 }
 
 func TestPageHeaderBadgeKeepsHeadingNameAndActionsSeparate(t *testing.T) {
+	t.Parallel()
 	h := string(PageHeader(PageHeaderConfig{
 		Title: "Billing", Badge: StatusBadge(StatusBadgeConfig{Label: "On track"}),
 		Subtitle: "Eight issues", Actions: Button(ButtonConfig{Label: "New issue"}),
@@ -63,6 +67,7 @@ func TestPageHeaderBadgeKeepsHeadingNameAndActionsSeparate(t *testing.T) {
 
 // ─── Section ───
 func TestSectionRendersHeadingDescriptionBody(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{Heading: "Settings", Description: "Account-wide"},
 		render.Text("BODY"))
 	for _, want := range []string{"Settings", "Account-wide", "BODY", `"fui-section__body`} {
@@ -71,6 +76,7 @@ func TestSectionRendersHeadingDescriptionBody(t *testing.T) {
 }
 
 func TestSectionEyebrowRendersBeforeHeadingAndIsDecorative(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{
 		Eyebrow: "01 / what it generates",
 		Heading: "One entity call",
@@ -89,6 +95,7 @@ func TestSectionEyebrowRendersBeforeHeadingAndIsDecorative(t *testing.T) {
 }
 
 func TestSectionDescriptionHTMLOverridesDescription(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{
 		Heading:         "Forms",
 		Description:     "plain",
@@ -101,6 +108,7 @@ func TestSectionDescriptionHTMLOverridesDescription(t *testing.T) {
 }
 
 func TestSectionLabelUsedWhenNoHeading(t *testing.T) {
+	t.Parallel()
 	h := Section(SectionConfig{Label: "State of the project"}, render.Text("BODY"))
 	mustContain(t, h, `aria-label="State of the project"`)
 	if strings.Contains(string(h), `aria-label="Section"`) {
@@ -110,6 +118,7 @@ func TestSectionLabelUsedWhenNoHeading(t *testing.T) {
 
 // ─── FormField ───
 func TestFormFieldRequiresLabelForInput(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	FormField(FormFieldConfig{})
 	t.Fatal("expected panic on empty config")
@@ -118,6 +127,7 @@ func TestFormFieldRequiresLabelForInput(t *testing.T) {
 // A nil Input is the one misuse the type cannot prevent: the builder
 // is the point, and a missing one is a migration half-done.
 func TestFormFieldRequiresInputBuilder(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -131,6 +141,7 @@ func TestFormFieldRequiresInputBuilder(t *testing.T) {
 }
 
 func TestFormFieldRequired(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "name", Required: true,
 		Input: func(c headless.FieldControl) render.HTML {
@@ -144,6 +155,7 @@ func TestFormFieldRequired(t *testing.T) {
 }
 
 func TestFormFieldErrorSwitchesStyling(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n", Error: "Required field",
 		Help: "Your legal name",
@@ -161,6 +173,7 @@ func TestFormFieldErrorSwitchesStyling(t *testing.T) {
 }
 
 func TestFormFieldHelpRendersWhenNoError(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{Label: "x", For: "n", Help: "Hint",
 		Input: func(c headless.FieldControl) render.HTML {
 			return Control(ControlConfig{Field: c, Type: "text", Name: "n"})
@@ -172,6 +185,7 @@ func TestFormFieldHelpRendersWhenNoError(t *testing.T) {
 // The both-visible contract, order included: the hint sits above the
 // control and the error below it, and the control's described-by lists the error's
 func TestFormFieldHelpRendersAlongsideError(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -201,6 +215,7 @@ func TestFormFieldHelpRendersAlongsideError(t *testing.T) {
 
 // ─── FormField a11y ───
 func TestFormFieldErrorAddsAriaInvalid(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n", Error: "Required",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -217,6 +232,7 @@ func TestFormFieldErrorAddsAriaInvalid(t *testing.T) {
 }
 
 func TestFormFieldHelpAddsAriaDescribedBy(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "n", Help: "Use your full name.",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -232,6 +248,7 @@ func TestFormFieldHelpAddsAriaDescribedBy(t *testing.T) {
 // The reserved error node: rendered empty and wired into the control's
 // description, found by the id that rides aria-describedby.
 func TestFormFieldReserveErrorRendersAnEmptyWiredNode(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Token", For: "tok", ReserveError: true,
 		Input: func(c headless.FieldControl) render.HTML {
@@ -262,6 +279,7 @@ func TestFormFieldReserveErrorRendersAnEmptyWiredNode(t *testing.T) {
 
 // ─── Button (typed variants) ───
 func TestButtonVariantsRenderClass(t *testing.T) {
+	t.Parallel()
 	for _, v := range []ButtonVariant{ButtonPrimary, ButtonSecondary, ButtonDanger, ButtonGhost} {
 		h := Button(ButtonConfig{Label: "Action", Variant: v})
 		want := "fui-button--" + string(v)
@@ -271,11 +289,13 @@ func TestButtonVariantsRenderClass(t *testing.T) {
 }
 
 func TestButtonDefaultsToPrimary(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "x"})
 	mustContain(t, h, "fui-button--primary")
 }
 
 func TestButtonRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	// String-typed const enums don't prevent arbitrary string
 	// values at the call site. The framework validates at render
 	// time so a typo like ButtonVariant("tertiary") panics with a
@@ -302,6 +322,7 @@ func TestButtonRejectsUnknownVariant(t *testing.T) {
 // the same element with its own marker, causing two scoped CSS files
 // to ship and compete via specificity. Variant class alone handles it.
 func TestButtonDangerEmitsSingleMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Delete", Variant: ButtonDanger}))
 	count := strings.Count(h, "data-cui-comp=")
 	if count != 1 {
@@ -313,6 +334,7 @@ func TestButtonDangerEmitsSingleMarker(t *testing.T) {
 }
 
 func TestButtonSizeDefaultEmitsNoSizeClass(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "x"}))
 	if strings.Contains(h, "fui-button--small") || strings.Contains(h, "fui-button--large") {
 		t.Errorf("default Size should not emit a size modifier:\n%s", h)
@@ -320,6 +342,7 @@ func TestButtonSizeDefaultEmitsNoSizeClass(t *testing.T) {
 }
 
 func TestButtonSizeSmallEmitsSmallClass(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "x", Size: ButtonSizeSmall}))
 	if !strings.Contains(h, "fui-button--small") {
 		t.Errorf("Size: ButtonSizeSmall should emit .fui-button--small:\n%s", h)
@@ -327,6 +350,7 @@ func TestButtonSizeSmallEmitsSmallClass(t *testing.T) {
 }
 
 func TestButtonSizeLargeEmitsLargeClass(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "x", Size: ButtonSizeLarge}))
 	if !strings.Contains(h, "fui-button--large") {
 		t.Errorf("Size: ButtonSizeLarge should emit .fui-button--large:\n%s", h)
@@ -334,6 +358,7 @@ func TestButtonSizeLargeEmitsLargeClass(t *testing.T) {
 }
 
 func TestLinkButtonRendersAnchorWithButtonClass(t *testing.T) {
+	t.Parallel()
 	h := string(LinkButton(LinkButtonConfig{Label: "Get started", Href: "/get-started"}))
 	if !strings.Contains(h, `<a `) {
 		t.Errorf("LinkButton should render <a>:\n%s", h)
@@ -350,6 +375,7 @@ func TestLinkButtonRendersAnchorWithButtonClass(t *testing.T) {
 }
 
 func TestLinkButtonExternalAddsTargetAndRel(t *testing.T) {
+	t.Parallel()
 	h := string(LinkButton(LinkButtonConfig{Label: "Repo", Href: "https://github.com/x", External: true}))
 	if !strings.Contains(h, `target="_blank"`) || !strings.Contains(h, `rel="noopener noreferrer"`) {
 		t.Errorf("LinkButton{External:true} missing target/rel:\n%s", h)
@@ -373,6 +399,7 @@ func TestLinkButtonExternalAddsTargetAndRel(t *testing.T) {
 }
 
 func TestLinkButtonRefusesUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		"javascript:alert(1)",
 		"  javascript:alert(1)",
@@ -415,6 +442,7 @@ func TestLinkButtonRefusesUnsafeSchemes(t *testing.T) {
 }
 
 func TestLinkButtonRequiresHref(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("LinkButton with empty Href should panic")
@@ -424,6 +452,7 @@ func TestLinkButtonRequiresHref(t *testing.T) {
 }
 
 func TestButtonRejectsUnknownSize(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -439,6 +468,7 @@ func TestButtonRejectsUnknownSize(t *testing.T) {
 
 // ─── StatusBadge ───
 func TestStatusBadgeVariantsRenderClass(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusSuccess, StatusWarning, StatusDanger, StatusInfo, StatusNeutral} {
 		h := StatusBadge(StatusBadgeConfig{Label: "x", Variant: v})
 		want := ` fui-badge--` + string(v) + `"` // boundary: follows the base class
@@ -447,6 +477,7 @@ func TestStatusBadgeVariantsRenderClass(t *testing.T) {
 }
 
 func TestStatusBadgeDefaultsToNeutral(t *testing.T) {
+	t.Parallel()
 	h := StatusBadge(StatusBadgeConfig{Label: "x"})
 	mustContain(t, h, ` fui-badge--neutral"`)
 }
@@ -454,6 +485,7 @@ func TestStatusBadgeDefaultsToNeutral(t *testing.T) {
 // TestStatusBadgeRejectsUnknownVariant mirrors Button. A typo like
 // "succes" must panic instead of silently emitting an unmatched class.
 func TestStatusBadgeRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for unknown StatusBadge Variant, got none")
@@ -464,6 +496,7 @@ func TestStatusBadgeRejectsUnknownVariant(t *testing.T) {
 
 // ─── EmptyState ───
 func TestEmptyStateRendersTitleDescriptionAction(t *testing.T) {
+	t.Parallel()
 	h := EmptyState(EmptyStateConfig{
 		Title: "No customers yet", Description: "Invite your first.",
 		Action: render.Text("INVITE_BUTTON"),
@@ -478,6 +511,7 @@ func TestEmptyStateRendersTitleDescriptionAction(t *testing.T) {
 // HeadingLevel (default h3; a real page under an <h1> passes 2 to avoid an
 // h1→h3 skip). Guards the admin list empty-state fix.
 func TestEmptyStateHeadingLevel(t *testing.T) {
+	t.Parallel()
 	if h := string(EmptyState(EmptyStateConfig{Title: "x"})); !strings.Contains(h, "<h3") {
 		t.Fatalf("default EmptyState title should be <h3>; got %s", h)
 	}
@@ -489,6 +523,7 @@ func TestEmptyStateHeadingLevel(t *testing.T) {
 // Compact puts its class on the root beside the caller's, and the
 // sheet styles it.
 func TestEmptyStateCompact(t *testing.T) {
+	t.Parallel()
 	h := string(EmptyState(EmptyStateConfig{Title: "x", Compact: true, Class: "mine"}))
 	if !strings.Contains(h, `class="fui-empty-state fui-empty-state--compact mine"`) {
 		t.Fatalf("Compact did not mark the root: %s", h)
@@ -510,6 +545,7 @@ func TestEmptyStateCompact(t *testing.T) {
 // tint + a leading icon glyph, never from a `border-inline-start`
 // width or color override. Regression guard for the redesign.
 func TestCalloutCSSAvoidsSideStripe(t *testing.T) {
+	t.Parallel()
 	css := calloutCSS(style.Theme{})
 	for _, banned := range []string{
 		"border-inline-start-width",
@@ -535,6 +571,7 @@ func TestCalloutCSSAvoidsSideStripe(t *testing.T) {
 }
 
 func TestCalloutRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for unknown Callout Variant, got none")
@@ -544,6 +581,7 @@ func TestCalloutRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestCalloutRoleSwitchesForAlerts(t *testing.T) {
+	t.Parallel()
 	// Danger/warning callouts must announce assertively → role=alert.
 	for _, v := range []StatusVariant{StatusDanger, StatusWarning} {
 		h := Callout(CalloutConfig{Title: "x", Variant: v}, render.Text("body"))
@@ -573,12 +611,14 @@ func TestCalloutRoleSwitchesForAlerts(t *testing.T) {
 	mustContain(t, h, "fui-callout--info")
 }
 func TestStatCardRequiresLabelAndValue(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	StatCard(StatCardConfig{Label: "x"})
 	t.Fatal("expected panic when Value missing")
 }
 
 func TestStatCardTrendDirection(t *testing.T) {
+	t.Parallel()
 	h := StatCard(StatCardConfig{Label: "Revenue", Value: "$12.4k", Trend: "+8%", Direction: TrendUp})
 	// Boundary form: the variant token follows the base trend class.
 	mustContain(t, h, ` fui-stat-card__trend--up"`)
@@ -586,6 +626,7 @@ func TestStatCardTrendDirection(t *testing.T) {
 }
 
 func TestStatCardLinksLabelAndHoldsAction(t *testing.T) {
+	t.Parallel()
 	h := StatCard(StatCardConfig{Label: "Invoices", Value: "75", Href: "/admin/entities/invoices",
 		Icon: "receipt", Action: LinkButton(LinkButtonConfig{Label: "New", Href: "/admin/entities/invoices/create"})})
 	mustContain(t, h, `<a class="fui-stat-card__link" href="/admin/entities/invoices">Invoices</a>`)
@@ -603,6 +644,7 @@ func TestStatCardLinksLabelAndHoldsAction(t *testing.T) {
 }
 
 func TestStatCardRefusesUnsafeHref(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("a javascript: href rendered")
@@ -613,18 +655,21 @@ func TestStatCardRefusesUnsafeHref(t *testing.T) {
 
 // ─── Avatar ───
 func TestAvatarFallsBackToInitials(t *testing.T) {
+	t.Parallel()
 	h := Avatar(AvatarConfig{Name: "Donald Murillo"})
 	mustContain(t, h, "DM")
 	mustContain(t, h, "fui-avatar__initials")
 }
 
 func TestAvatarUsesImageWhenSrcSet(t *testing.T) {
+	t.Parallel()
 	h := Avatar(AvatarConfig{Name: "Alice", Src: "/avatars/alice.png"})
 	mustContain(t, h, `src="/avatars/alice.png"`)
 	mustContain(t, h, `alt="Alice"`)
 }
 
 func TestAvatarSizeVariantClass(t *testing.T) {
+	t.Parallel()
 	cases := map[AvatarSize]string{
 		AvatarSm: "fui-avatar--sm",
 		AvatarLg: "fui-avatar--lg",
@@ -640,6 +685,7 @@ func TestAvatarSizeVariantClass(t *testing.T) {
 }
 
 func TestInitialsHelper(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"Donald Murillo": "DM",
 		"alice":          "A",
@@ -663,11 +709,13 @@ func TestInitialsHelper(t *testing.T) {
 // ─── ExtraAttrs pass-through (#251) ───
 
 func TestPageHeaderExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PageHeader(PageHeaderConfig{Title: "x", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "PageHeader root")
 }
 
 func TestSectionExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"heading": Section(SectionConfig{Heading: "x", ExtraAttrs: extra}, render.Text("b")),
@@ -680,6 +728,7 @@ func TestSectionExtraAttrsOnEveryRootShape(t *testing.T) {
 	}
 }
 func TestFormFieldExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FormField(FormFieldConfig{
 		Label: "Name", For: "f",
 		Input: func(c headless.FieldControl) render.HTML {
@@ -694,6 +743,7 @@ func TestFormFieldExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestFormSectionExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"div":      FormSection(FormSectionConfig{ExtraAttrs: extra}, render.Text("f")),
@@ -710,6 +760,7 @@ func TestFormSectionExtraAttrsOnEveryRootShape(t *testing.T) {
 // class the old markup emitted, so a headed section keeps its legend
 // typography, and a rule for that token exists in the sheet.
 func TestFormSectionLegendCarriesTheSheetHeadingClass(t *testing.T) {
+	t.Parallel()
 	h := FormSection(FormSectionConfig{Heading: "Access"}, render.Text("f"))
 	if !strings.Contains(string(h), `<legend class="fui-form-section__heading" data-cui-internal="">`) {
 		t.Errorf("the legend does not carry the heading class the sheet styles:\n%s", h)
@@ -726,20 +777,24 @@ func TestFormSectionLegendCarriesTheSheetHeadingClass(t *testing.T) {
 }
 
 func TestStatusBadgeExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StatusBadge(StatusBadgeConfig{Label: "ok", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "StatusBadge root")
 }
 
 func TestEmptyStateExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := EmptyState(EmptyStateConfig{Title: "No items", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "EmptyState root")
 }
 
 func TestStatCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StatCard(StatCardConfig{Label: "l", Value: "1", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "StatCard root")
 }
 func TestCalloutExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"titled":   Callout(CalloutConfig{Title: "t", ExtraAttrs: extra}, render.Text("b")),
@@ -754,6 +809,7 @@ func TestCalloutExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestCodeBlockExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := CodeBlock(CodeBlockConfig{
 		Code: "x", Language: "go",
 		ExtraAttrs: map[string]string{
@@ -771,6 +827,7 @@ func TestCodeBlockExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestSkipLinkExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkipLink(SkipLinkConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, `data-test="hook"`) {
@@ -779,6 +836,7 @@ func TestSkipLinkExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSkipLinkTrimsHashAndFocusVisibleCSS(t *testing.T) {
+	t.Parallel()
 	h := string(SkipLink(SkipLinkConfig{Target: "#article body"}))
 	if !strings.Contains(h, `href="#article%20body"`) {
 		t.Errorf("SkipLink should trim leading # and fragment-escape Target:\n%s", h)
@@ -796,6 +854,7 @@ func TestSkipLinkTrimsHashAndFocusVisibleCSS(t *testing.T) {
 }
 
 func TestButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Save", ExtraAttrs: map[string]string{
 		"data-test": "hook", "type": "evil", "Class": "evil",
 		"aria-label": "evil",
@@ -819,6 +878,7 @@ func TestButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
 // ExtraAttrs is the mistake the field exists to make impossible, so
 // it panics naming the field rather than silently racing the state.
 func TestButtonDisabled(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Save", Disabled: true}))
 	if !strings.Contains(h, "disabled") {
 		t.Errorf("Disabled must render the disabled attribute:\n%s", h)
@@ -845,6 +905,7 @@ func TestButtonDisabled(t *testing.T) {
 // The runtime-wiring keys the framework emits ride the typed Action
 // seam; everything else a caller passes is still decoration.
 func TestButtonRoutesWiringThroughTheActionSeam(t *testing.T) {
+	t.Parallel()
 	h := string(Button(ButtonConfig{Label: "Edit", ExtraAttrs: html.Attrs{
 		"data-cui-open":              "user-edit",
 		"data-cui-deeplink":          "user_id=42",
@@ -884,6 +945,7 @@ func TestButtonRoutesWiringThroughTheActionSeam(t *testing.T) {
 // dead attribute under the old carrier contract; now it panics naming
 // the key and the seam it should have used.
 func TestButtonPanicsOnAWiringKeyOutsideTheVocabulary(t *testing.T) {
+	t.Parallel()
 	for _, k := range []string{"data-cui-comp", "data-cui-optimistic-endpoint", "data-cui-toggle-group", "data-cui-anything-else"} {
 		func() {
 			defer func() {
@@ -903,6 +965,7 @@ func TestButtonPanicsOnAWiringKeyOutsideTheVocabulary(t *testing.T) {
 // an anchor; the rest are refused as they always were, because a link
 // navigates and a button acts.
 func TestLinkButtonWiringVocabulary(t *testing.T) {
+	t.Parallel()
 	h := string(LinkButton(LinkButtonConfig{Label: "Docs", Href: "/docs", ExtraAttrs: html.Attrs{
 		"data-cui-push-state": "/docs", "data-cui-prefetch": "menu",
 		"data-cui-open": "help", "data-cui-ctx": "release",
@@ -926,6 +989,7 @@ func TestLinkButtonWiringVocabulary(t *testing.T) {
 }
 
 func TestButtonAriaLabelOverridesVisibleLabel(t *testing.T) {
+	t.Parallel()
 	// #281: several buttons sharing a visible Label need distinct
 	// accessible names. AriaLabel is the supported override; an
 	// aria-label in ExtraAttrs stays dropped (owned key).
@@ -948,6 +1012,7 @@ func TestButtonAriaLabelOverridesVisibleLabel(t *testing.T) {
 }
 
 func TestButtonExtraAttrsCarriesWiring(t *testing.T) {
+	t.Parallel()
 	// Button is the documented carrier for interactive wiring
 	// (interactive-patterns.md attaches Action.Attrs() via ExtraAttrs):
 	// data-cui-* must pass through, unlike components that own their
@@ -970,6 +1035,7 @@ func TestButtonExtraAttrsCarriesWiring(t *testing.T) {
 }
 
 func TestLinkButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := LinkButton(LinkButtonConfig{Label: "Go", Href: "/real", ExtraAttrs: map[string]string{
 		"data-test": "hook", "href": "javascript:alert(1)", "Class": "evil",
 	}})
@@ -988,6 +1054,7 @@ func TestLinkButtonExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestLinkButtonExternalDropsCaseVariantTargetRel(t *testing.T) {
+	t.Parallel()
 	// "TARGET"/"REL" survive a lowercase-only overwrite as distinct map
 	// keys, sort BEFORE the owned lowercase attrs in the rendered tag,
 	// and first-occurrence-wins in the parser — so without protection a
@@ -1008,6 +1075,7 @@ func TestLinkButtonExternalDropsCaseVariantTargetRel(t *testing.T) {
 }
 
 func TestLinkButtonExternalOwnsTargetAndRel(t *testing.T) {
+	t.Parallel()
 	// External must win even when extras try to set target/rel — and
 	// the all-dropped (nil-map) branch must still emit both.
 	h := LinkButton(LinkButtonConfig{
@@ -1026,6 +1094,7 @@ func TestLinkButtonExternalOwnsTargetAndRel(t *testing.T) {
 // One attribute, one spelling: a key given twice under different
 // casings is refused rather than resolved by map order.
 func TestButtonExtraAttrsRefuseTwoSpellings(t *testing.T) {
+	t.Parallel()
 	for _, attrs := range []html.Attrs{
 		{"data-cui-open": "a", "DATA-CUI-OPEN": "b"},
 		{"data-test": "a", "Data-Test": "b"},
@@ -1044,6 +1113,7 @@ func TestButtonExtraAttrsRefuseTwoSpellings(t *testing.T) {
 // Two headed sections with one heading and a description would share
 // the derived description id; an ID roots the second's ids instead.
 func TestFormSectionIDRootsTheDescriptionID(t *testing.T) {
+	t.Parallel()
 	a := string(FormSection(FormSectionConfig{Heading: "Access", Description: "Who may sign in."}))
 	b := string(FormSection(FormSectionConfig{Heading: "Access", Description: "Who may sign in.", ID: "access-2"}))
 	if !strings.Contains(a, `id="fieldset-access-desc"`) || !strings.Contains(a, `aria-describedby="fieldset-access-desc"`) {
@@ -1057,6 +1127,7 @@ func TestFormSectionIDRootsTheDescriptionID(t *testing.T) {
 // cfg.Class lands on the empty state's root beside the class map's
 // own class, the way every adapter in this file routes it.
 func TestEmptyStateAppliesClassOnTheRoot(t *testing.T) {
+	t.Parallel()
 	h := string(EmptyState(EmptyStateConfig{Title: "No apps", Class: "hero"}))
 	if !strings.Contains(h, `class="fui-empty-state hero"`) {
 		t.Errorf("the caller's Class did not land after the base class:\n%s", h)
@@ -1066,6 +1137,7 @@ func TestEmptyStateAppliesClassOnTheRoot(t *testing.T) {
 // Band gives a kicker-less section the page-band heading: the
 // modifier class on the root, and the display-size rule selecting it.
 func TestSectionBandStepsHeadingUp(t *testing.T) {
+	t.Parallel()
 	h := string(Section(SectionConfig{Heading: "Setup", Band: true}))
 	if !classTokenPresent(h, "fui-section--band") {
 		t.Errorf("Band must add the band modifier:\n%s", h)

@@ -38,6 +38,7 @@ func recordBytes(t *testing.T, s syncReq) int {
 // records that fit and keeps its regions: no body reaches the server's
 // 64 KiB, and no region is given up.
 func TestLiveRecordBytesStayUnderTheBodyBound(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		var b strings.Builder
 		b.WriteString(f.region("ra", "count-a") + f.region("rb", "count-b"))
@@ -86,6 +87,7 @@ func TestLiveRecordBytesStayUnderTheBodyBound(t *testing.T) {
 // Records take up to 30 KiB of a sync, the number live-data.md gives: 256 of
 // them go together just under it, and fewer go just past it.
 func TestLiveRecordsTakeUpTo30KiB(t *testing.T) {
+	t.Parallel()
 	for width, together := range map[int]bool{111: true, 113: false} {
 		all := syncReq{Recs: map[string]map[string]string{"e": {}}, Fields: map[string][]string{"e": {"priority"}}}
 		f := newFake(t, func(f *fakeLive) string {
@@ -118,6 +120,7 @@ func TestLiveRecordsTakeUpTo30KiB(t *testing.T) {
 // A new stream syncs at once, whatever the old one's failed syncs
 // backed off to.
 func TestLiveReconnectSyncsWithoutTheOldBackoff(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()
@@ -152,6 +155,7 @@ func TestLiveReconnectSyncsWithoutTheOldBackoff(t *testing.T) {
 // A stream opened for island pushes alone carries no live data: a live
 // module that loads later neither syncs nor names addresses on writes.
 func TestLivePushOnlyStreamCarriesNoLiveData(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return `<div id="push" data-cui-push data-island="x"></div><div id="spot"></div>`
 	})
@@ -177,6 +181,7 @@ func TestLivePushOnlyStreamCarriesNoLiveData(t *testing.T) {
 // After a slow sync the next one waits as long as it took, but never
 // more than 100 ms: one slow answer does not stall the page.
 func TestLiveSyncGapAfterASlowSyncIsCapped(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, listPage)
 	a := open(t, f)
 	f.mu.Lock()

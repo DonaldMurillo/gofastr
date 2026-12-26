@@ -35,6 +35,7 @@ func cliClashDecls() []framework.EntityDeclaration {
 }
 
 func TestDuplicateDeclsNamesIdentifier(t *testing.T) {
+	t.Parallel()
 	err := refuseDuplicateDecls([]GeneratedFile{{Name: "client/client.go", Content: renderClient(clientClashDecls())}})
 	if err == nil || !strings.Contains(err.Error(), "Client.MarkPaidOrders") {
 		t.Fatalf("err = %v, want the clashing method named", err)
@@ -52,6 +53,7 @@ func TestDuplicateDeclsNamesIdentifier(t *testing.T) {
 }
 
 func TestProjectRefusesClientNameClash(t *testing.T) {
+	t.Parallel()
 	_, err := RenderGeneratedProject(clientClashDecls())
 	if err == nil || !strings.Contains(err.Error(), "MarkPaidOrders") {
 		t.Fatalf("renderGeneratedProject = %v, want the clash refused", err)
@@ -59,6 +61,7 @@ func TestProjectRefusesClientNameClash(t *testing.T) {
 }
 
 func TestSDKRefusesClientNameClash(t *testing.T) {
+	t.Parallel()
 	opts := SdkOptions{name: "myapp", module: "example.com/sdk"}
 	spec, err := buildSDKSpec(clientClashDecls(), &opts)
 	if err == nil {
@@ -88,6 +91,7 @@ func TestCLIRefusesWrapperNameClash(t *testing.T) {
 // not compile: notes' unmarshal_JSON is Notes.UnmarshalJSON, which the
 // relation decode also declares.
 func TestProjectRefusesFieldMethodClash(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{
 		{Name: "authors", Fields: []framework.FieldDeclaration{{Name: "email", Type: "string"}}},
 		{Name: "notes", Fields: []framework.FieldDeclaration{

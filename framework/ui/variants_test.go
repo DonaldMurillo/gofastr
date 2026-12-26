@@ -52,22 +52,26 @@ func wantPanic(t *testing.T, msg string, fn func()) {
 }
 
 func TestRegisteredButtonVariantRenders(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Buy", Variant: testBrandVariant})
 	mustContain(t, h, "fui-button--brand")
 }
 
 func TestLinkButtonHonorsButtonVariant(t *testing.T) {
+	t.Parallel()
 	h := LinkButton(LinkButtonConfig{Label: "Docs", Href: "/docs", Variant: testBrandVariant})
 	mustContain(t, h, "fui-button--brand")
 	mustContain(t, h, `href="/docs"`)
 }
 
 func TestRegisteredButtonSizeRenders(t *testing.T) {
+	t.Parallel()
 	h := Button(ButtonConfig{Label: "Go", Size: testHeroSize})
 	mustContain(t, h, "fui-button--hero")
 }
 
 func TestButtonVariantCSSInSheet(t *testing.T) {
+	t.Parallel()
 	css := buttonCSS(style.DefaultTheme())
 	for _, want := range []string{
 		`.fui-button--brand`,
@@ -83,6 +87,7 @@ func TestButtonVariantCSSInSheet(t *testing.T) {
 }
 
 func TestCustomVariantStylesToggleAction(t *testing.T) {
+	t.Parallel()
 	// ToggleAction's root is data-cui-comp="ui-toggle-action" wearing
 	// the button's own classes. Registered variant rules are plain
 	// class rules emitted once, so they must match under that marker
@@ -111,6 +116,7 @@ func TestCustomVariantStylesToggleAction(t *testing.T) {
 }
 
 func TestButtonSheetServesVariantCSS(t *testing.T) {
+	t.Parallel()
 	e, ok := registry.Lookup("ui-button")
 	if !ok {
 		t.Fatal("ui-button style not registered")
@@ -126,6 +132,7 @@ func TestButtonSheetServesVariantCSS(t *testing.T) {
 // Button rendered with it wears the class a ToggleAction would wear
 // too.
 func TestRegisteredVariantLandsInTheClassMap(t *testing.T) {
+	t.Parallel()
 	if got := buttonClasses.Variant(headless.PartRoot, "brand"); got != "fui-button--brand" {
 		t.Errorf("root--brand lookup = %q, want fui-button--brand", got)
 	}
@@ -141,6 +148,7 @@ func TestRegisteredVariantLandsInTheClassMap(t *testing.T) {
 }
 
 func TestUnregisteredVariantStillPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "Button unknown Variant", func() {
 		Button(ButtonConfig{Label: "x", Variant: ButtonVariant("nope")})
 	})
@@ -165,6 +173,7 @@ func TestUnregisteredVariantStillPanics(t *testing.T) {
 }
 
 func TestDuplicateVariantPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "duplicate variant registration", func() {
 		RegisterButtonVariant("duptest", VariantCSS{
 			Props: []string{"background", "#111"},
@@ -173,6 +182,7 @@ func TestDuplicateVariantPanics(t *testing.T) {
 }
 
 func TestReservedVariantNamePanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "built-in button variant name", func() {
 		RegisterButtonVariant("primary", VariantCSS{Props: []string{"background", "#111"}})
 	})
@@ -188,6 +198,7 @@ func TestReservedVariantNamePanics(t *testing.T) {
 }
 
 func TestBadVariantShapePanics(t *testing.T) {
+	t.Parallel()
 	wantPanicNaming(t, "odd count", func() {
 		RegisterButtonVariant("odd-props", VariantCSS{Props: []string{"background"}})
 	})
@@ -215,6 +226,7 @@ func wantPanicNaming(t *testing.T, want string, fn func()) {
 }
 
 func TestRegisterAfterBuildPanics(t *testing.T) {
+	t.Parallel()
 	_ = buttonCSS(style.DefaultTheme()) // materializes the sheet → seals
 	wantPanic(t, "registration after the sheet was built", func() {
 		RegisterButtonVariant("too-late", VariantCSS{
@@ -224,12 +236,14 @@ func TestRegisterAfterBuildPanics(t *testing.T) {
 }
 
 func TestCardUnknownVariantPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "Card unknown Variant", func() {
 		Card(CardConfig{Variant: CardVariant("nope"), Heading: "x"})
 	})
 }
 
 func TestSidebarBadVariantPanics(t *testing.T) {
+	t.Parallel()
 	wantPanic(t, "Sidebar unknown Variant", func() {
 		// Sidebar is a component. Force render by calling Render().
 		_ = Sidebar(SidebarConfig{Variant: SidebarVariant("nope")}).Render()
@@ -237,6 +251,7 @@ func TestSidebarBadVariantPanics(t *testing.T) {
 }
 
 func TestCardRegisteredVariantRenders(t *testing.T) {
+	t.Parallel()
 	h := Card(CardConfig{Variant: testPromoCard, Heading: "Deal"}, render.Text("body"))
 	mustContain(t, h, "fui-card--promo")
 	css := cardCSS(style.DefaultTheme())
@@ -251,6 +266,7 @@ func TestCardRegisteredVariantRenders(t *testing.T) {
 }
 
 func TestStatusVariantSpansComponents(t *testing.T) {
+	t.Parallel()
 	mustContain(t,
 		StatusBadge(StatusBadgeConfig{Label: "Beta", Variant: testBetaStatus}),
 		"fui-badge--beta")
@@ -266,6 +282,7 @@ func TestStatusVariantSpansComponents(t *testing.T) {
 }
 
 func TestStatusVariantCSSInAllSheets(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	cases := []struct {
 		sheet string
@@ -286,6 +303,7 @@ func TestStatusVariantCSSInAllSheets(t *testing.T) {
 }
 
 func TestStatusVariantIconFlowsThrough(t *testing.T) {
+	t.Parallel()
 	if got := notificationGlyph(testBetaStatus); got != "β" {
 		t.Errorf("notificationGlyph(beta) = %q, want β", got)
 	}

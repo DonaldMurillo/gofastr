@@ -21,6 +21,7 @@ import (
 // reports clean and resets (untouched). Before the fix every success
 // reported clean and reset, erasing the unsaved "three".
 func TestSaveSuccessKeepsNewerEdits(t *testing.T) {
+	t.Parallel()
 	forms := map[string]string{
 		"rpc":   strings.Replace(commitForm("rpc"), `data-cui-rpc-method="POST"`, `data-cui-rpc-method="POST" data-cui-rpc-reset`, 1),
 		"plain": commitForm("plain"),
@@ -90,6 +91,7 @@ func pairForm(kind string) string {
 // went out, from the controls then: the lone hidden input split the
 // pair into ["false","true"].
 func TestQueuedJSONSendsTheConfirmedPair(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"rpc", "plain"} {
 		t.Run(kind, func(t *testing.T) { queuedPairSent(t, kind) })
 	}

@@ -38,6 +38,7 @@ func menuTabRows(disabled bool) []MenuItem {
 // element, so the browser supplies one, a focus stop the module does
 // not render.
 func TestMenuTabClosesFromEveryTrigger(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []menuTabCase{
 		{name: "summary, rows disabled", disabled: true, openFocus: "summary"},
 		{name: "summary, rows enabled", openFocus: "Publish"},

@@ -9,6 +9,7 @@ import (
 )
 
 func TestStylePatternsSkipTheTreesGoSkips(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	for _, d := range []string{"web", "vendor/x", "testdata/x", "node_modules/x", ".hidden", "_draft", "web/sub"} {
 		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {

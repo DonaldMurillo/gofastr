@@ -32,6 +32,7 @@ func checkStreams(t *testing.T, body, script string) {
 }
 
 func TestSSERetriesBackOffWithJitter(t *testing.T) {
+	t.Parallel()
 	checkStreams(t, `<div data-island="live" data-cui-push>Live</div>`, `(() => {
 			const failures = [], G = window.__gofastr;
 			const timeout = window.setTimeout, random = Math.random;

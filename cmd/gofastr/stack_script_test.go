@@ -85,6 +85,7 @@ func runStackScriptEnv(t *testing.T, body string, env []string, args ...string) 
 //
 //gofastr:test-reads scripts/stack.sh
 func TestStackScriptRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{}, {"bogus"}, {"create"}, {"create", "1"}, {"view"}, {"view", "1", "2"},
 		{"merge"}, {"merge", "1", "merge", "extra"},
@@ -101,6 +102,7 @@ func TestStackScriptRefusesBadArguments(t *testing.T) {
 //
 //gofastr:test-reads scripts/stack.sh
 func TestStackScriptViewsAPRInNoStack(t *testing.T) {
+	t.Parallel()
 	out, code, _ := runStackScript(t, "[]", "view", "12")
 	if code != 0 || strings.TrimSpace(out) != "#12 is in no stack" {
 		t.Fatalf("view of an unstacked PR: exit %d, output:\n%s", code, out)
@@ -118,6 +120,7 @@ func TestStackScriptViewsAPRInNoStack(t *testing.T) {
 //
 //gofastr:test-reads scripts/stack.sh
 func TestStackScriptMergeResumesARunningMerge(t *testing.T) {
+	t.Parallel()
 	running := `{"message":"A merge request already exists","status":"pending","details":{"uuid":"u-1"}}`
 	out, code, _ := runStackScriptEnv(t, running, []string{"PUT_EXIT=1", `POLL={"status":"merged"}`}, "merge", "9")
 	if code != 0 || !strings.Contains(out, "merge u-1: merged") {
@@ -144,6 +147,7 @@ func TestStackScriptMergeResumesARunningMerge(t *testing.T) {
 //
 //gofastr:test-reads scripts/stack.sh
 func TestStackScriptAddsPRsToAStack(t *testing.T) {
+	t.Parallel()
 	stack := `{"number":5,"base":{"ref":"main"},"pull_requests":[{"number":1},{"number":2},{"number":3},{"number":4}]}`
 	out, code, calls := stackCalls(t, stack, "add", "5", "3", "4")
 	if code != 0 || strings.TrimSpace(out) != "stack #5 on main: #1 -> #2 -> #3 -> #4" {
@@ -165,6 +169,7 @@ func TestStackScriptAddsPRsToAStack(t *testing.T) {
 //
 //gofastr:test-reads scripts/stack.sh
 func TestStackScriptUnstacks(t *testing.T) {
+	t.Parallel()
 	out, code, calls := stackCalls(t, "", "unstack", "5")
 	if code != 0 || strings.TrimSpace(out) != "stack #5 dissolved" || !strings.Contains(calls, "-X POST repos/DonaldMurillo/gofastr/stacks/5/unstack") {
 		t.Fatalf("unstack of a whole stack: exit %d, output:\n%s\ncalls:\n%s", code, out, calls)

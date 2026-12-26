@@ -14,6 +14,7 @@ import (
 // parameter was ignored. The type is the one value the server reads:
 // encodeParams sends String(true), "true".
 func TestDTSTrashedIsTheValueTheServerReads(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "posts", Table: "posts",
 		Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	spec := sdkSpec{Decls: []framework.EntityDeclaration{decl}, Entities: []cliEntity{buildEntityModel(decl, nil)}}

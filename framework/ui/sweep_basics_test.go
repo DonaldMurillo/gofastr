@@ -18,6 +18,7 @@ func sweepBasicsPanics(fn func()) (panicked bool) {
 }
 
 func TestSweepBasicsSheetsOnlyConsumeOptionVariables(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	decl := regexp.MustCompile(`(?:^|[;{\s])(--fui-[a-z0-9-]+)\s*:`)
 	sheets := map[string]string{"buttonCSS": buttonCSS(th), "formFieldCSS": formFieldCSS(th)}
@@ -33,6 +34,7 @@ func TestSweepBasicsSheetsOnlyConsumeOptionVariables(t *testing.T) {
 }
 
 func TestSweepBasicsCodeBlockEmptyWordNeverMarks(t *testing.T) {
+	t.Parallel()
 	done := make(chan string, 1)
 	go func() {
 		done <- string(CodeBlock(CodeBlockConfig{Code: "ab", HighlightWords: []string{"", "b"}}))
@@ -48,6 +50,7 @@ func TestSweepBasicsCodeBlockEmptyWordNeverMarks(t *testing.T) {
 }
 
 func TestSweepBasicsCodeBlockLongestWordWins(t *testing.T) {
+	t.Parallel()
 	out := string(CodeBlock(CodeBlockConfig{Code: "error", HighlightWords: []string{"err", "error"}}))
 	if !strings.Contains(out, `<mark class="fui-code-block__mark">error</mark>`) || strings.Count(out, "<mark") != 1 {
 		t.Errorf("overlapping words must mark the longest once:\n%s", out)
@@ -55,6 +58,7 @@ func TestSweepBasicsCodeBlockLongestWordWins(t *testing.T) {
 }
 
 func TestSweepBasicsUnnamedCopyBlocksTargetTheirOwnBody(t *testing.T) {
+	t.Parallel()
 	target := regexp.MustCompile(`data-hui-copy-target="([^"]+)"`)
 	a := string(CodeBlock(CodeBlockConfig{Code: "a", ShowCopy: true}))
 	b := string(CodeBlock(CodeBlockConfig{Code: "b", ShowCopy: true}))
@@ -68,12 +72,14 @@ func TestSweepBasicsUnnamedCopyBlocksTargetTheirOwnBody(t *testing.T) {
 }
 
 func TestSweepBasicsButtonShortcutNeedsID(t *testing.T) {
+	t.Parallel()
 	if !sweepBasicsPanics(func() { Button(ButtonConfig{Label: "Save", Shortcut: "Mod+S"}) }) {
 		t.Error("a Button Shortcut without ID must panic: the chord names the button by its id")
 	}
 }
 
 func TestSweepBasicsIconOnlyNeedsARegisteredIcon(t *testing.T) {
+	t.Parallel()
 	for name, fn := range map[string]func(){
 		"Button":     func() { Button(ButtonConfig{Label: "Close", Icon: "no-such-icon", IconOnly: true}) },
 		"LinkButton": func() { LinkButton(LinkButtonConfig{Label: "Close", Href: "/", IconOnly: true}) },
@@ -85,6 +91,7 @@ func TestSweepBasicsIconOnlyNeedsARegisteredIcon(t *testing.T) {
 }
 
 func TestSweepBasicsIconOwnsItsAccessibilityAttrs(t *testing.T) {
+	t.Parallel()
 	out := string(Icon("check", IconConfig{AriaLabel: "Done", ExtraAttrs: map[string]string{"aria-hidden": "true", "role": "presentation"}}))
 	if strings.Contains(out, `aria-hidden`) || !strings.Contains(out, `role="img"`) {
 		t.Errorf("a labelled icon must keep role=img and drop a caller's aria-hidden:\n%s", out)
@@ -92,12 +99,14 @@ func TestSweepBasicsIconOwnsItsAccessibilityAttrs(t *testing.T) {
 }
 
 func TestSweepBasicsButtonSheetLoadsOnEveryPage(t *testing.T) {
+	t.Parallel()
 	if buttonStyle.Entry().Load != registry.LoadAlways {
 		t.Error("the ui-button sheet must be LoadAlways, or a button paints as a native control before its sheet arrives")
 	}
 }
 
 func TestSweepBasicsAvatarRootDoesNotClip(t *testing.T) {
+	t.Parallel()
 	root := ruleBody(t, avatarCSS(style.DefaultTheme()), `[data-cui-comp="ui-avatar"]`)
 	if strings.Contains(root, "overflow: hidden") || !strings.Contains(root, "position: relative") {
 		t.Errorf("the avatar root must be position: relative without overflow: hidden, or the presence dot is clipped:\n%s", root)
@@ -105,6 +114,7 @@ func TestSweepBasicsAvatarRootDoesNotClip(t *testing.T) {
 }
 
 func TestSweepBasicsPageHeaderClaimsNoRole(t *testing.T) {
+	t.Parallel()
 	out := string(PageHeader(PageHeaderConfig{Title: "Orders", ExtraAttrs: map[string]string{"role": "banner"}}))
 	if strings.Contains(out, "role=") {
 		t.Errorf("PageHeader must render a plain <header> and drop a caller's role:\n%s", out)

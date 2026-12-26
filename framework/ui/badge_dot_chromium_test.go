@@ -15,6 +15,7 @@ import (
 // A Dot badge draws a circle in its label's tone before the word; a
 // plain one draws none.
 func TestStatusBadgeDotDrawsCircle(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

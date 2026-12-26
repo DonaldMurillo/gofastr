@@ -9,6 +9,7 @@ import (
 // for another scroll offset): a deep heading never stays lit at the top
 // of the page.
 func TestE2E_RailAtTheTopReplacesAStaleMark(t *testing.T) {
+	t.Parallel()
 	nav := Rail(RailProps{
 		Label: "On this page", ObserveSelector: "#region",
 		Items: []RailItem{

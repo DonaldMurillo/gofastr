@@ -22,6 +22,7 @@ import (
 // control is an input: a <button> with no value is busy-guarded, which
 // would hide a second dispatch of the same click.
 func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

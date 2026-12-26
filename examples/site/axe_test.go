@@ -183,7 +183,7 @@ func runAxeWorker(t *testing.T, browser context.Context, base string, selected [
 		it := selected[idx]
 		vs, err := scanAxeItemInContext(browser, session, bc.BrowserContextID, base, it)
 		if err != nil {
-			t.Errorf("%v", err)
+			it.err = err.Error()
 		}
 		it.violations = vs
 		results[idx] = it
@@ -297,6 +297,7 @@ type pageResult struct {
 	path       string
 	viewport   string // "desktop" (1280) or "mobile" (390)
 	violations []axetest.Violation
+	err        string
 }
 
 // shardItems returns the items shard k of n scans: every index with
@@ -373,6 +374,10 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 // axeWorkList builds the full deterministic scan list before sharding: every
 // page at desktop (1280×800), plus the responsive mobile subset (390×844) most
 // likely to collapse tap targets below the 24px WCAG 2.2 target-size floor.
+// GOFASTR_AXE_SHARD=k/n then keeps every n-th item from k on, so the gate can
+// split across runners and the union of the shards is exactly the unsharded
+// run. Interleaving (i mod n) rather than slicing keeps the heavy docs pages
+// spread across shards.
 func axeWorkList(pages []string) []pageResult {
 	var items []pageResult
 	for _, p := range pages {
@@ -398,6 +403,9 @@ func reportAxeViolations(t *testing.T, results []pageResult) {
 	t.Helper()
 	any := false
 	for _, r := range results {
+		if r.err != "" {
+			t.Errorf("%s", r.err)
+		}
 		if len(r.violations) == 0 {
 			continue
 		}

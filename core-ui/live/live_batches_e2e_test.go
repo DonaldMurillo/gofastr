@@ -26,6 +26,7 @@ func recCount(s syncReq) int {
 // the bytes, so a page whose full reread takes longer than the deadline
 // still finishes, in smaller batches.
 func TestLiveSlowSyncFinishesInSmallerBatches(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		b := ""
 		for i := range 6 {
@@ -80,6 +81,7 @@ func TestLiveSlowSyncFinishesInSmallerBatches(t *testing.T) {
 // must still empty its region, value or standalone field while the
 // unanswered items keep their old content and retry on their own.
 func TestLiveUnansweredJoinLetsOtherItemsClear(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("waiting", "count-x") + f.region("gone", "card-43") +
 			f.feed("doc/1", "title", "s.one") + f.feed("doc/2", "title", "s.two") +
@@ -123,6 +125,7 @@ func TestLiveUnansweredJoinLetsOtherItemsClear(t *testing.T) {
 // when they show different content the entry names no tag, so the answer
 // brings the content.
 func TestLiveRegionsOfOneDescriptorShareOneAnswer(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("a1", "count-a") + `<section id="a2" data-cui-live="count-a" data-cui-live-ch="issues" data-cui-live-tag="old"><span class="count">9</span></section>` + f.region("b", "count-b")
 	})
@@ -149,6 +152,7 @@ func TestLiveRegionsOfOneDescriptorShareOneAnswer(t *testing.T) {
 // once beside it. A new region on a followed address is read at once,
 // and again by the ready's full reread.
 func TestLiveNavigationReadsANewAddressOnce(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string { return f.region("list", "list") })
 	a := open(t, f)
 	settled(t, f)
@@ -184,6 +188,7 @@ func TestLiveNavigationReadsANewAddressOnce(t *testing.T) {
 // others still settle; a lone slow region and a value go apart, so the
 // value still settles.
 func TestLiveSlowItemsWaitBehindTheRest(t *testing.T) {
+	t.Parallel()
 	counts, count0 := `[...document.querySelectorAll('.count')].map(e => e.textContent).join()`, `document.querySelector('#count0 .count').textContent`
 	t1, t2 := `window.__gofastr.getSignal('s.t1')`, `window.__gofastr.getSignal('s.t2')`
 	regions := func(f *fakeLive) string {
@@ -251,6 +256,7 @@ func slowFirst(t *testing.T, body func(f *fakeLive) string, fast, slow, before s
 // a region over the bound on its own stays as rendered, and the value
 // and record that rode along with it still settle.
 func TestLiveRefusedSyncSendsRegionValueAndRecordApart(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("a", "count-a") + f.feed("doc/1", "title", "s.t1") + f.field("42", "priority")
 	})
@@ -289,6 +295,7 @@ func TestLiveRefusedSyncSendsRegionValueAndRecordApart(t *testing.T) {
 // and the one that verifies takes the new content, whichever comes
 // first on the page.
 func TestLiveStaleSignatureEmptiesOnlyItsCopy(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, func(f *fakeLive) string {
 		return f.region("a1", "count-a.stale") + f.region("a2", "count-a.ok") + f.region("b1", "count-b.ok") + f.region("b2", "count-b.stale")
 	})

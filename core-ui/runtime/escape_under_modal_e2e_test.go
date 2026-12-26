@@ -15,6 +15,7 @@ import (
 // popover stack and closed a popover under the scrim. A popover opened
 // above the modal still closes.
 func TestEscapeSparesPopoverUnderModal(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +81,7 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 // the popover stack was read, so a popover opened inside it stayed open
 // while the modal under it closed.
 func TestEscapeClosesPopoverAboveModal(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

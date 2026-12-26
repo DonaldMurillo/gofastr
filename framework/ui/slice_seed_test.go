@@ -28,6 +28,7 @@ var (
 var counterValueRe = regexp.MustCompile(`data-cui-signal="sliceseed\.qty"[^>]*>([^<]*)<`)
 
 func TestCounterSliceStampsTheRequestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	sliceSeedQty.Seed(ctx, 7)
 	out := string(render.SettleIDs(ctx, string(ui.Counter(ui.CounterConfig{Slice: sliceSeedQty, Ctx: ctx}))))
@@ -45,6 +46,7 @@ func TestCounterSliceStampsTheRequestSeed(t *testing.T) {
 
 // Without a seed (or without a value bag) the default still renders.
 func TestCounterSliceWithoutSeedStampsTheDefault(t *testing.T) {
+	t.Parallel()
 	for name, ctx := range map[string]context.Context{
 		"no ctx":       nil,
 		"no value bag": context.Background(),
@@ -59,6 +61,7 @@ func TestCounterSliceWithoutSeedStampsTheDefault(t *testing.T) {
 }
 
 func TestTabsSliceSelectsTheRequestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	sliceSeedTab.Seed(ctx, 2)
 	out := string(ui.Tabs(ui.TabsConfig{Slice: sliceSeedTab, Ctx: ctx, Tabs: []ui.TabItem{
@@ -79,6 +82,7 @@ func TestTabsSliceSelectsTheRequestSeed(t *testing.T) {
 // (framework/headless TestE2E_TabsOutOfRangeSeedSettlesToPaintedTab), so
 // the paint is the value the runtime ends up holding.
 func TestTabsSliceOutOfRangeSeedPaintsTabZero(t *testing.T) {
+	t.Parallel()
 	for _, seed := range []int{5, 3, -1} {
 		ctx := store.WithValues(context.Background())
 		sliceSeedTab.Seed(ctx, seed)
@@ -95,6 +99,7 @@ func TestTabsSliceOutOfRangeSeedPaintsTabZero(t *testing.T) {
 }
 
 func TestSignalToggleSliceStampsTheRequestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	sliceSeedToggle.Seed(ctx, true)
 	out := string(ui.SignalToggle(ui.SignalToggleConfig{Slice: sliceSeedToggle, Ctx: ctx}))

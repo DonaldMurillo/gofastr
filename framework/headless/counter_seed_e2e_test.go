@@ -13,6 +13,7 @@ import (
 // The first + on a Counter{Value: 4} with no page seed shows 5. Before
 // the fix the kernel stepped an unset signal from 0 and showed 1.
 func TestE2E_CounterStepsFromItsOwnValue(t *testing.T) {
+	t.Parallel()
 	body := string(Counter(CounterProps{Signal: "qty", Label: "Quantity", Value: 4}, nil)) +
 		`<form id="cf">` + string(Counter(CounterProps{Signal: "seats", Label: "Seats", Name: "seats", Value: 7}, nil)) + `</form>`
 	b := startBehaviorServer(t, body)
@@ -40,6 +41,7 @@ func TestE2E_CounterStepsFromItsOwnValue(t *testing.T) {
 // number on screen, so it is the number the next + steps from. A
 // rescan of the SAME markup changes nothing.
 func TestE2E_CounterIslandSwapTakesTheServersValue(t *testing.T) {
+	t.Parallel()
 	first := string(Counter(CounterProps{Signal: "qty", Label: "Quantity", Value: 4}, nil))
 	next := string(Counter(CounterProps{Signal: "qty", Label: "Quantity", Value: 9}, nil))
 	b := startBehaviorServer(t, `<div id="isl">`+first+`</div><template id="next">`+next+`</template>`)

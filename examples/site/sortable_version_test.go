@@ -12,6 +12,7 @@ import (
 // at, so a page that applies the header saves move after move and a
 // stale token still conflicts.
 func TestSortableMoveRenewsVersion(t *testing.T) {
+	t.Parallel()
 	app := setupServer()
 	var cookie *http.Cookie
 	send := func(method, target, body string) *httptest.ResponseRecorder {

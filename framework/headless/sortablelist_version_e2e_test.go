@@ -168,6 +168,7 @@ type lateRefreshCase struct {
 }
 
 func TestSortableIgnoresLateConflictRefresh(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []lateRefreshCase{
 		{"keyboard conflict", kbReorder("a"), dispatchDrag("a", "c"), http.StatusNoContent, false, "", "b,c,a@v2"},
 		{"pointer conflict", dispatchDrag("a", "b"), kbReorder("a"), http.StatusNoContent, false, "", "b,c,a@v2"},
@@ -294,6 +295,7 @@ func checkLateRefreshSettled(t *testing.T, ctx context.Context, tc lateRefreshCa
 // unversioned list is the control (it never sends one), and a server
 // that does not renew shows what the renewal fixes.
 func TestSortableVersionRenews(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		versioned bool
@@ -332,6 +334,7 @@ func TestSortableVersionRenews(t *testing.T) {
 // a column whose token another writer's move made stale keeps it,
 // conflicts on its own next move, and recovers the same way.
 func TestSortableConflictRenewsToken(t *testing.T) {
+	t.Parallel()
 	board := &versionBoard{cols: map[string][]string{"a": {"a1", "a2", "a3"}, "b": {"b1", "b2"}}, version: 1, renew: true}
 	server := startBehaviorServer(t, board.list("a", true, true)+board.list("b", true, true), board.routes)
 	ctx := behaviorPage(t, server)

@@ -16,6 +16,7 @@ import (
 // that is not a pick goes back on blur; emptying the input clears the
 // value.
 func TestE2E_ComboboxPickInsideAForm(t *testing.T) {
+	t.Parallel()
 	box := Combobox(ComboboxProps{ID: "pc", Name: "q", Label: "Customer",
 		Island:  &Island{Endpoint: "/opts", Signal: "pick-pc"},
 		Pick:    &ComboboxPick{Name: "customer_id", Value: "c1", Label: "Ada"},

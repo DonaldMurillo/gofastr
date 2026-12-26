@@ -9,6 +9,7 @@ import (
 )
 
 func TestEveryConflictMarkerFails(t *testing.T) {
+	t.Parallel()
 	for _, marker := range []string{"<<<<<<< ours", "=======", ">>>>>>> theirs"} {
 		findings, err := lintRepo(writeRepo(t, "README.md", "# docs\n"+marker+"\n"))
 		if err != nil {
@@ -21,6 +22,7 @@ func TestEveryConflictMarkerFails(t *testing.T) {
 }
 
 func TestLintRepoSkipsEveryOutputDir(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{"vendor", "node_modules", "dist", "bin", "build", "tmp", ".cache"} {
 		findings, err := lintRepo(writeRepo(t, dir+"/bad.md", "<<<<<<< ours\n"))
 		if err != nil {
@@ -50,6 +52,7 @@ func TestLintRepoLintsADotNamedRoot(t *testing.T) {
 }
 
 func TestBadFilenameIsReportedQuoted(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	name := "oops\nthe thing.txt"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("junk"), 0o644); err != nil {
@@ -71,6 +74,7 @@ func TestBadFilenameIsReportedQuoted(t *testing.T) {
 }
 
 func TestGoSyntaxFindingNamesTheErrorLine(t *testing.T) {
+	t.Parallel()
 	findings, err := lintRepo(writeRepo(t, "broken.go", "package broken\n\nvar ok = 1\n\nfunc nope( {\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +91,7 @@ func TestGoSyntaxFindingNamesTheErrorLine(t *testing.T) {
 }
 
 func TestEveryProcessTokenIsFlaggedOnlyInAllCaps(t *testing.T) {
+	t.Parallel()
 	for _, tok := range []string{"AUDIT", "FINDINGS", "NOTES", "JOURNAL", "HANDOFF", "LEDGER"} {
 		findings, err := lintRepo(writeRepo(t, "docs/WEEK_"+tok+".md", "x\n"))
 		if err != nil {
@@ -106,6 +111,7 @@ func TestEveryProcessTokenIsFlaggedOnlyInAllCaps(t *testing.T) {
 }
 
 func TestEveryAllowlistedRootMarkdownPasses(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "SUPPORT.md", "ROADMAP.md", "CLAUDE.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md"} {
 		findings, err := lintRootMarkdown(writeRepo(t, name, "x\n"))
 		if err != nil {
@@ -118,6 +124,7 @@ func TestEveryAllowlistedRootMarkdownPasses(t *testing.T) {
 }
 
 func TestEveryExternalLinterIsFlagged(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"golangci-lint run ./...", "staticcheck ./..."} {
 		findings, err := lintRepo(writeRepo(t, "scripts/lint.sh", "#!/bin/sh\n"+tool+"\n"))
 		if err != nil {
@@ -139,12 +146,14 @@ func TestEveryExternalLinterIsFlagged(t *testing.T) {
 }
 
 func TestStringEscapesHideAClosingQuote(t *testing.T) {
+	t.Parallel()
 	if got := outsideGoStrings(`x := "a\" Exposure.CRUD" + y`, false); strings.Contains(got, "Exposure") {
 		t.Fatalf("outsideGoStrings kept string contents past an escaped quote: %q", got)
 	}
 }
 
 func TestLexStateAfterALine(t *testing.T) {
+	t.Parallel()
 	st := goLexState{inRawString: true}
 	if _, st = stripGoComments("end` // a comment", st); st.inRawString {
 		t.Error("a raw string closed before a line comment was carried into the next line")
@@ -159,6 +168,7 @@ func TestLexStateAfterALine(t *testing.T) {
 }
 
 func TestCRUDExposureExclusions(t *testing.T) {
+	t.Parallel()
 	body := []byte("package x\n\nvar on = e.Exposure.CRUD\n")
 	for _, rel := range []string{"x/x_test.go", "a/testdata/x.go", "cmd/repolint/x.go"} {
 		if got := crudExposureRederivedLines(rel, body); got != nil {
@@ -171,6 +181,7 @@ func TestCRUDExposureExclusions(t *testing.T) {
 }
 
 func TestExampleOriginReportedOncePerFile(t *testing.T) {
+	t.Parallel()
 	findings, err := lintExampleOrigins(writeRepo(t, "examples/a/a.go",
 		"package a\n\nvar one = \"https://dead.invalid/x\"\nvar two = \"https://dead.invalid/y\"\n"))
 	if err != nil {
@@ -182,6 +193,7 @@ func TestExampleOriginReportedOncePerFile(t *testing.T) {
 }
 
 func TestSelectorSpanFollowsEscapesAndQuotes(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{
 		`[ -n "$(echo \) ./cmd/affected)" ]`,
 		`echo "a #b"; [ -n "$(go run ./cmd/affected)" ]`,
@@ -194,6 +206,7 @@ func TestSelectorSpanFollowsEscapesAndQuotes(t *testing.T) {
 }
 
 func TestVettoolBuildCommentsAndTrailingSlash(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		rel, body string
 		want      int
@@ -212,6 +225,7 @@ func TestVettoolBuildCommentsAndTrailingSlash(t *testing.T) {
 }
 
 func TestChromiumTagAfterThePackageClauseIsNoConstraint(t *testing.T) {
+	t.Parallel()
 	dir := writeShardTree(t, shardCI)
 	writeTestFile(t, dir, "z/z_test.go", "package z\n\n//go:build chromium\n")
 	if msgs := shardMessages(t, dir); len(msgs) != 0 {
@@ -220,6 +234,7 @@ func TestChromiumTagAfterThePackageClauseIsNoConstraint(t *testing.T) {
 }
 
 func TestUnreadableCommandInputsAreErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "cmd/tool/main.go", "package main\n")
 	if err := os.Mkdir(filepath.Join(dir, ".gitignore"), 0o755); err != nil {

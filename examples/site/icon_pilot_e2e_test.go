@@ -20,6 +20,7 @@ import (
 // The catalog must show every drawing, with readable controls in both schemes
 // and without horizontal scrolling on phones. Exercise the actual site page.
 func TestIconCatalogBrowser(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {
@@ -169,6 +170,7 @@ func iconCatalogState(ctx context.Context) string {
 // Progressive enhancement retains the native GET fallback when the runtime
 // cannot load. The same query still renders the matching catalog server-side.
 func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
@@ -200,6 +202,7 @@ func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
 // At the end of its containing block a sticky toolbar moves above its normal
 // offset. The page banner must paint over it rather than behind it.
 func TestIconCatalogStickyHeaderBoundary(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {

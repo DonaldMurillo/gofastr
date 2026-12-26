@@ -7,6 +7,7 @@ import "testing"
 // from variants_test.go), case-sensitive, and ok=false for anything
 // else so every caller keeps its own default.
 func TestParseButtonVariant(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want ButtonVariant

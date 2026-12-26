@@ -6,6 +6,7 @@ import (
 )
 
 func TestConfirmActionTrigger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ConfirmAction(ConfirmActionConfig{
 		Name:         "delete-user-1",
 		TriggerLabel: "Delete",
@@ -28,6 +29,7 @@ func TestConfirmActionTrigger(t *testing.T) {
 }
 
 func TestConfirmActionPanics(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  ConfirmActionConfig
@@ -51,6 +53,7 @@ func TestConfirmActionPanics(t *testing.T) {
 }
 
 func TestConfirmActionVariant(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ConfirmAction(ConfirmActionConfig{
 		Name:           "save-draft",
 		TriggerLabel:   "Save",
@@ -65,6 +68,7 @@ func TestConfirmActionVariant(t *testing.T) {
 }
 
 func TestConfirmActionSlotRendersAlertdialog(t *testing.T) {
+	t.Parallel()
 	// Render the slot directly. This exercises the dialog HTML
 	// shape independent of the widget chrome.
 	_, b := ConfirmAction(ConfirmActionConfig{
@@ -123,6 +127,7 @@ func TestConfirmActionSlotRendersAlertdialog(t *testing.T) {
 }
 
 func TestConfirmActionCancelUsesWidgetCloseAction(t *testing.T) {
+	t.Parallel()
 	_, modal := ConfirmAction(ConfirmActionConfig{
 		Name:         "delete-item",
 		TriggerLabel: "Delete",
@@ -161,6 +166,7 @@ func substringFromTag(html, tagOpen string, idx int) string {
 }
 
 func TestConfirmActionAutofocusConfirm(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name:             "apply-1",
 		TriggerLabel:     "Apply",
@@ -186,6 +192,7 @@ func TestConfirmActionAutofocusConfirm(t *testing.T) {
 // where the 2xx body goes. Without it, a ConfirmAction that mutates
 // server state (e.g. delete) can never reconcile a list region.
 func TestConfirmActionSuccessSignal(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name:          "delete-row-1",
 		TriggerLabel:  "Delete",
@@ -210,6 +217,7 @@ func TestConfirmActionSuccessSignal(t *testing.T) {
 // TestConfirmActionNoSignalByDefault confirms the opt-in nature of
 // SuccessSignal: a fire-and-forget confirm renders no signal attribute.
 func TestConfirmActionNoSignalByDefault(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name:         "fire-and-forget",
 		TriggerLabel: "Go",
@@ -230,6 +238,7 @@ func TestConfirmActionNoSignalByDefault(t *testing.T) {
 // is either an invalid selector (silently no-ops) or a breakout
 // (`x"],[data-cui-signal="secret`). Names that are safe MUST still pass.
 func TestConfirmActionSuccessSignalRejectedNames(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		`x"],[data-cui-signal="secret`,
 		`na"me`,
@@ -274,6 +283,7 @@ func TestConfirmActionSuccessSignalRejectedNames(t *testing.T) {
 }
 
 func TestConfirmActionExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name:         "delete-x",
 		TriggerLabel: "Delete",

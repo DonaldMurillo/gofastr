@@ -16,6 +16,7 @@ func sayPage(f *fakeLive) string {
 }
 
 func TestLiveSwapSpeaksWhatChanged(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, sayPage)
 	c := open(t, f)
 	settled(t, f)
@@ -38,6 +39,7 @@ func TestLiveSwapSpeaksWhatChanged(t *testing.T) {
 }
 
 func TestLiveHeldRegionSaysSo(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, sayPage)
 	c := open(t, f)
 	settled(t, f)
@@ -52,6 +54,7 @@ func TestLiveHeldRegionSaysSo(t *testing.T) {
 }
 
 func TestLiveResetFormLetsItsRegionIn(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, sayPage)
 	c := open(t, f)
 	settled(t, f)
@@ -70,6 +73,7 @@ func TestLiveResetFormLetsItsRegionIn(t *testing.T) {
 }
 
 func TestLiveSwapKeepsTheReadersPlaceOnThePage(t *testing.T) {
+	t.Parallel()
 	f := newFake(t, sayPage)
 	c := open(t, f)
 	settled(t, f)

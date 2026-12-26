@@ -62,6 +62,7 @@ func liveDashConnected() chromedp.Action[chromedp.Void] {
 // a console/CSP error. Catches the bespoke-CSS failure mode that DOM
 // dumps and computed-style probes miss.
 func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -97,6 +98,7 @@ func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
 // ticker fires. Catches the failure mode where the page renders fine
 // but the SSE lane is silently dead (the runtime would swap nothing).
 func TestE2E_LiveDashboard_IslandUpdatesViaSSE(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -149,6 +151,7 @@ func TestE2E_LiveDashboard_IslandUpdatesViaSSE(t *testing.T) {
 // the metrics-update test but should fail an a11y review, this test
 // documents the lane separation.
 func TestE2E_LiveDashboard_FeedIslandRenders(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -190,6 +193,7 @@ func TestE2E_LiveDashboard_FeedIslandRenders(t *testing.T) {
 // leave the SSR-painted label in place, this test asserts the reducer
 // is registered and runnable.
 func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -235,6 +239,7 @@ func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
 // "Open incident" re-texts the label, and the pill root keeps its
 // marker and live-region attributes through the update.
 func TestE2E_LiveDashboard_StatusPillFollowsTheSignal(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -285,6 +290,7 @@ func TestE2E_LiveDashboard_StatusPillFollowsTheSignal(t *testing.T) {
 // sibling; this test asserts both headings are still in the DOM AFTER
 // at least one ticker frame has landed.
 func TestE2E_LiveDashboard_RegionHeadingsSurviveSSEPush(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -344,6 +350,7 @@ func TestE2E_LiveDashboard_RegionHeadingsSurviveSSEPush(t *testing.T) {
 // live signal span; this test clicks Acknowledge and asserts the DOM
 // count actually changes.
 func TestE2E_LiveDashboard_AcknowledgeButtonBumpsCount(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -407,6 +414,7 @@ func TestE2E_LiveDashboard_AcknowledgeButtonBumpsCount(t *testing.T) {
 // island's CURRENT rendered HTML, and an unknown id is a 404 rather
 // than a body for the wrong region. Plain HTTP — no browser needed.
 func TestE2E_LiveDashboard_ReconcileEndpointAnswersIslands(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}

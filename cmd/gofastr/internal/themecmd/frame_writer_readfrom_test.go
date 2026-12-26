@@ -21,6 +21,7 @@ func (r *sendfileRecorder) ReadFrom(src io.Reader) (int64, error) {
 // ReadFrom, so a file the host served through it lost the sendfile path.
 // It forwards ReadFrom, stripping the frame headers first as Write does.
 func TestFrameWriterKeepsReadFrom(t *testing.T) {
+	t.Parallel()
 	inner := &sendfileRecorder{ResponseRecorder: httptest.NewRecorder()}
 	fw := &frameFriendlyWriter{rw: inner}
 	fw.Header().Set("X-Frame-Options", "DENY")

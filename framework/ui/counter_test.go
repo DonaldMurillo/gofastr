@@ -9,6 +9,7 @@ import (
 )
 
 func TestCounterBasic(t *testing.T) {
+	t.Parallel()
 	result := Counter(CounterConfig{SignalName: "qty"})
 	s := string(result)
 	if !strings.Contains(s, `data-cui-signal-inc="qty"`) {
@@ -23,6 +24,7 @@ func TestCounterBasic(t *testing.T) {
 }
 
 func TestCounterWithStep(t *testing.T) {
+	t.Parallel()
 	result := Counter(CounterConfig{SignalName: "score", Step: 5})
 	s := string(result)
 	if !strings.Contains(s, `data-cui-signal-inc="score:5"`) {
@@ -34,6 +36,7 @@ func TestCounterWithStep(t *testing.T) {
 }
 
 func TestCounterRendersInitialZero(t *testing.T) {
+	t.Parallel()
 	result := Counter(CounterConfig{SignalName: "count"})
 	s := string(result)
 	if !strings.Contains(s, ">0<") {
@@ -42,6 +45,7 @@ func TestCounterRendersInitialZero(t *testing.T) {
 }
 
 func TestCounterMissingSignalName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -58,6 +62,7 @@ func TestCounterMissingSignalName(t *testing.T) {
 // via the registry (otherwise the buttons render unstyled: the marker
 // is present but no style is registered under that name).
 func TestCounterRegistersCSS(t *testing.T) {
+	t.Parallel()
 	css := counterStyle.Entry().CSSFor(style.Theme{})
 	for _, sel := range []string{
 		`[data-cui-comp="fui-counter"]`,
@@ -73,6 +78,7 @@ func TestCounterRegistersCSS(t *testing.T) {
 // TestCounterCarriesCompMarker ensures the rendered output carries the
 // data-cui-comp marker the host scans for to emit the registered CSS.
 func TestCounterCarriesCompMarker(t *testing.T) {
+	t.Parallel()
 	s := string(Counter(CounterConfig{SignalName: "qty"}))
 	if !strings.Contains(s, `data-cui-comp="fui-counter"`) {
 		t.Fatalf("counter missing comp marker: %s", s)
@@ -88,6 +94,7 @@ func resultFromPanic(r any) string {
 }
 
 func TestCounterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Counter(CounterConfig{
 		SignalName: "qty",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -96,6 +103,7 @@ func TestCounterExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCounterLabel(t *testing.T) {
+	t.Parallel()
 	s := string(Counter(CounterConfig{SignalName: "seats", Label: "Seat count"}))
 	if !strings.Contains(s, `aria-label="Seat count"`) {
 		t.Fatalf("expected custom aria-label on counter group: %s", s)

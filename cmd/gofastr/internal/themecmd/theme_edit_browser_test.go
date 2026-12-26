@@ -247,6 +247,7 @@ func navigateToEditor(t *testing.T, ctx context.Context, httpSrv *httptest.Serve
 // computed --color-primary actually changed. A string-contains test on the JS
 // cannot tell whether applyEdit's swapPreviewCSS ever ran.
 func TestEditReachesPreview(t *testing.T) {
+	t.Parallel()
 	_, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -285,6 +286,7 @@ func TestEditReachesPreview(t *testing.T) {
 // shell's invalid mark, and reach the preview through the normal
 // apply path.
 func TestSwatchPickSyncsThroughHeadless(t *testing.T) {
+	t.Parallel()
 	_, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -335,6 +337,7 @@ func TestSwatchPickSyncsThroughHeadless(t *testing.T) {
 // defect class this surface shipped with: inline-styled probes that CSP
 // dropped, every ratio ~20:1, "no issues" for every theme.
 func TestContrastPanelReportsFailure(t *testing.T) {
+	t.Parallel()
 	_, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -400,6 +403,7 @@ func TestContrastPanelReportsFailure(t *testing.T) {
 // consulting neither pendingTimers nor applyQueue, so the file was emitted
 // without the operator's last edit. Written first; watched fail; then fixed.
 func TestWriteIncludesLastEdit(t *testing.T) {
+	t.Parallel()
 	srv, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -441,6 +445,7 @@ func TestWriteIncludesLastEdit(t *testing.T) {
 // PREVIOUS theme while the control still showed the typed-but-rejected
 // value. Observed request order: ['/__theme/apply', '/__theme/writeback'].
 func TestWriteBlocksOnInvalidPendingEdit(t *testing.T) {
+	t.Parallel()
 	srv, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -502,6 +507,7 @@ func TestWriteBlocksOnInvalidPendingEdit(t *testing.T) {
 // generations apart (both sheets paint literal black-on-white), so the panel
 // measured and passed the OLD theme and never re-checked.
 func TestContrastCheckRunsAfterLateStylesheetLoad(t *testing.T) {
+	t.Parallel()
 	// Delay the variant CSS past the 1.5s fallback so the fallback MUST fire
 	// first. The late load then lands at ~2s, the only path that lets the
 	// panel measure the new theme.
@@ -549,6 +555,7 @@ func TestContrastCheckRunsAfterLateStylesheetLoad(t *testing.T) {
 // Write creates the file, a second Write must succeed (not refuse the file the
 // tool itself just wrote) and reflect the second edit. Both must return ok.
 func TestWriteTwiceInSession(t *testing.T) {
+	t.Parallel()
 	srv, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -591,6 +598,7 @@ func writeTwiceStep(t *testing.T, ctx context.Context, key, value, statusSub str
 // value clears both. The preview and write-back tests never touch this
 // path — they only ever send valid values.
 func TestReservedErrorNodeFillsAndClears(t *testing.T) {
+	t.Parallel()
 	_, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")
@@ -684,6 +692,7 @@ const tePreviewButtonBgJS = `(function () {
 // the option. A control that applies nothing, or a write-back that
 // drops component options, both fail here.
 func TestComponentOptionSelectReachesPreviewAndWriteBack(t *testing.T) {
+	t.Parallel()
 	srv, httpSrv := newBrowserThemeServer(t)
 	if testing.Short() {
 		t.Skip("boots Chrome")

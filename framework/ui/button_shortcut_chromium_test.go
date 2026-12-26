@@ -16,6 +16,7 @@ import (
 // of the same chord under an inert layer (a drawer under the top one)
 // never wins, though it comes first in the document.
 func TestButtonShortcutSkipsInertLayers(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

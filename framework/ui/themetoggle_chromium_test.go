@@ -79,6 +79,7 @@ func themeTestPageWithHead(t *testing.T, head, body string, extra ...func(mux *h
 // what the page shows, so the host's own appearance would decide the
 // answer) the first click lands on dark.
 func TestThemeToggleIconVariantCyclesScheme(t *testing.T) {
+	t.Parallel()
 	srv := themeToggleTestPage(t, string(ui.ThemeToggle(ui.ThemeToggleConfig{
 		Variant: ui.ThemeToggleIcon,
 		ID:      "tt-icon",

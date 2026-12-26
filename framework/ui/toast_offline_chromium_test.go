@@ -69,6 +69,7 @@ func headSheetNames(t *testing.T, url string) map[string]bool {
 // toast drew as bare text. The initial document now carries the
 // stack's sheets, inline or linked.
 func TestOfflineToastStylesInFirstDocument(t *testing.T) {
+	t.Parallel()
 	for name, opts := range map[string][]uihost.Option{
 		"inline": nil,
 		"linked": {uihost.WithNoInlineFirstPaint()},
@@ -87,6 +88,7 @@ func TestOfflineToastStylesInFirstDocument(t *testing.T) {
 // Offline, a runtime error toast draws as the kit's notification: the
 // row's grid layout applies with no fetch.
 func TestOfflineToastIsStyled(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

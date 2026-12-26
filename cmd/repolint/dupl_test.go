@@ -88,6 +88,7 @@ func duplSource(fn string) string { return "package p\n\nfunc " + fn + duplBody 
 
 //gofastr:test-reads /scripts/dupl.sh
 func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("runs dupl through go run")
 	}
@@ -102,6 +103,7 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 
 //gofastr:test-reads /scripts/dupl.sh
 func TestDuplGateReadsUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("runs dupl through go run")
 	}
@@ -253,6 +255,7 @@ func duplGateReadsEveryFile(g *gateRepo, key string) {
 
 //gofastr:test-reads /scripts/dupl.sh
 func TestDuplThresholdOnlyGoesDown(t *testing.T) {
+	t.Parallel()
 	const highest = 80 // Lower this with the script's THRESHOLD; never raise it.
 	checkThresholdOnlyGoesDown(t, "dupl.sh", "dupl", "-t", regexp.MustCompile(`(^|\s)-{1,2}t(hreshold)?(\s|=|$)`), highest)
 }

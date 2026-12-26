@@ -17,6 +17,7 @@ import (
 // rail runs through the circle's centre, the variant tints the icon
 // rather than filling the circle, and the title clears the marker.
 func TestTimelineIconMarker(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

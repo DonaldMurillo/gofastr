@@ -121,6 +121,7 @@ func startGadgetServer(t *testing.T, widgets, body string) *gadgetServer {
 // The legitimate shape is the emitter's own: /__gofastr/widget/<id>.js
 // (core-ui/component/component.go).
 func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
+	t.Parallel()
 	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
@@ -156,6 +157,7 @@ func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
 // `http` nor `https`, so it fell through to the fetch path and the form
 // body was posted cross-origin (stopped only by CSP connect-src).
 func TestFormActionRejectsProtocolRelative(t *testing.T) {
+	t.Parallel()
 	// The action points back at this server so a hit proves the guard
 	// let it through, rather than proving an unreachable host failed.
 	// localhost and 127.0.0.1 are different ORIGINS to the browser
@@ -205,6 +207,7 @@ func assertGadgetEvilFetchNotHit(t *testing.T, bodyHTML, evalJS, clickSel, failF
 // class as real for data-kiln-tool (gated behind _dispatchKiln's kiln-app check); the same
 // reasoning was never applied to the other fetch sites.
 func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
+	t.Parallel()
 	// localhost and 127.0.0.1 are different origins to the browser
 	// but the same server here, so a hit is unambiguous evidence.
 	assertGadgetEvilFetchNotHit(t,
@@ -227,6 +230,7 @@ func TestRuntimeFetchRefusesForeignOrigin(t *testing.T) {
 // That is pure data corruption, so it is the one gadget in this family
 // CSP does not stop.
 func TestSetSignalRejectsProtoKey(t *testing.T) {
+	t.Parallel()
 	g := startGadgetServer(t, `[]`, `
 <button id="pollute" data-cui-signal-set="__proto__:POLLUTED">pollute</button>`)
 
@@ -259,6 +263,7 @@ func TestSetSignalRejectsProtoKey(t *testing.T) {
 // page carrying an html-mode binding of `x` therefore reflects
 // `?x=<payload>` into the DOM.
 func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
+	t.Parallel()
 	// hidden:true keeps the widget out of the boot auto-mount, so
 	// _syncDeepLinks is what opens it, that is the path that seeds
 	// declared deep-link params straight from location.search.
@@ -312,6 +317,7 @@ func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
 // Source-level pin: TestModuleSrcValidatesNameShape
 // (runtime_security_test.go).
 func TestPrefetchAttrRejectsForeignModule(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		label string
 		attr  string

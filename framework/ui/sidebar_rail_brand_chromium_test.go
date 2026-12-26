@@ -23,6 +23,7 @@ func (p railPrepend) Render() render.HTML { return p.html }
 // it; any other Prepend still gives way. Each nav group opens under a
 // rule, so the rail reads as groups without their labels.
 func TestCollapsedRailKeepsBrandTile(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

@@ -12,6 +12,7 @@ import (
 // X-Gofastr-Toast rendered "Creación" as "CreaciÃ³n". The header holds
 // ASCII only, non-ASCII as JSON \u escapes that JSON.parse restores.
 func TestToastHeaderIsASCII(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToastSuccess(rec, "Creación guardada", "日本語 😀", 0)
 	ui.AddToastSuccess(rec, "Segundo ✓", "", 0)
@@ -33,6 +34,7 @@ func TestToastHeaderIsASCII(t *testing.T) {
 // The invalidation header takes the same encoding: a non-ASCII path
 // prefix must reach the runtime as the path, not its Latin-1 reading.
 func TestInvalidateHeaderIsASCII(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.InvalidateScreens(rec, "/café")
 	h := rec.Header().Get("X-Gofastr-Invalidate")

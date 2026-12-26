@@ -21,6 +21,7 @@ import (
 // navigations starve the tab, the server here observes exactly that:
 // its stream handler never unblocks.
 func TestSSEClosesStreamOnHardNav(t *testing.T) {
+	t.Parallel()
 	var active atomic.Int32
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)

@@ -12,6 +12,7 @@ import (
 // helper whose name is not a Go identifier is neither stubbed nor
 // registered.
 func TestPluginAndHelperWithNoGoNameAreLeftOut(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Stubs", Module: "example.com/stubs"},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}},
@@ -30,6 +31,7 @@ func TestPluginAndHelperWithNoGoNameAreLeftOut(t *testing.T) {
 
 // A seed recipe's weights are emitted with both levels of keys sorted.
 func TestSeedWeightsAreSorted(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Seed", Module: "example.com/seed", DBDriver: "sqlite", DBURL: "file:seed.db"},
 		Entities: []framework.EntityDeclaration{{Name: "items", Fields: []framework.FieldDeclaration{
@@ -83,6 +85,7 @@ func sliceBetween(s, from, to string) string {
 // Dashboard link for a signed-in visitor, the theme toggle when the app
 // declares a dark scheme, and the header pinned above the page.
 func TestMarketingHeaderShape(t *testing.T) {
+	t.Parallel()
 	plain := sliceBetween(marketingAppGo(t, false, false), "func marketingHeader(", "func marketingFooter(")
 	if plain == "" || strings.Contains(plain, "Links:") {
 		t.Errorf("a header with no surviving link still emits Links:\n%s", plain)
@@ -103,6 +106,7 @@ func TestMarketingHeaderShape(t *testing.T) {
 // An app whose screens write entities mounts the toast stack the CRUD
 // feedback is shown in.
 func TestEntityScreensMountTheToastStack(t *testing.T) {
+	t.Parallel()
 	if appGo := marketingAppGo(t, false, false); !strings.Contains(appGo, `stack := preset.ToastStack("app-toasts").Build()`) {
 		t.Error("an app with an entity list mounts no toast stack")
 	}
@@ -111,6 +115,7 @@ func TestEntityScreensMountTheToastStack(t *testing.T) {
 // A footer column is emitted only when one of its links survives, so a
 // marketing app with no chrome page gets no Columns line.
 func TestFooterHasNoEmptyColumns(t *testing.T) {
+	t.Parallel()
 	footer := sliceBetween(marketingAppGo(t, false, false), "func marketingFooter(", "\n}\n")
 	if footer == "" || strings.Contains(footer, "Columns:") {
 		t.Errorf("the footer emits columns with no surviving link:\n%s", footer)
@@ -120,6 +125,7 @@ func TestFooterHasNoEmptyColumns(t *testing.T) {
 // RegisterGenerated builds appUI once, before any screen mounts, since
 // every generated entity screen renders through it.
 func TestAppUIIsBuiltBeforeTheScreensMount(t *testing.T) {
+	t.Parallel()
 	appGo := marketingAppGo(t, false, false)
 	build, mount := strings.Index(appGo, "appUI = fwApp.EntityUI("), strings.Index(appGo, "\tmountGenerated(fwApp, site, db)")
 	if build < 0 || mount < 0 || build > mount {

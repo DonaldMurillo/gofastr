@@ -76,6 +76,7 @@ func evalWait(t *testing.T, url, before string) float64 {
 // release) sends the sheet wait to the module once, never in a loop
 // that starves the page's timers and input.
 func TestBundleMarkerCannotLoop(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, head, body string }{
 		{"body", "", `<div data-cui-bundle-href="/x.css"></div>`},
 		{"head", `<meta data-cui-bundle-href="/x.css">`, ""},
@@ -93,6 +94,7 @@ func TestBundleMarkerCannotLoop(t *testing.T) {
 // never answers costs a navigation the sheet bound, not the rest of
 // the page's life.
 func TestStalledBundleModuleIsBounded(t *testing.T) {
+	t.Parallel()
 	url := sheetWaitPage(t, `<meta data-cui-bundle-href="/x.css">`, "", func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	})

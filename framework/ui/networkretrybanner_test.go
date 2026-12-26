@@ -6,6 +6,7 @@ import (
 )
 
 func TestRetryBannerRequiresHealth(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic without HealthEndpoint")
@@ -17,6 +18,7 @@ func TestRetryBannerRequiresHealth(t *testing.T) {
 // HealthEndpoint went into the retry link's href with no URL policy,
 // unlike every other anchor the kit renders.
 func TestRetryBannerRefusesUnsafeHealth(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic on a javascript: HealthEndpoint")
@@ -26,6 +28,7 @@ func TestRetryBannerRefusesUnsafeHealth(t *testing.T) {
 }
 
 func TestRetryBannerHiddenByDefault(t *testing.T) {
+	t.Parallel()
 	got := string(NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/health"}))
 	if !strings.Contains(got, "hidden=") {
 		t.Errorf("expected hidden attribute by default, got: %s", got)
@@ -33,6 +36,7 @@ func TestRetryBannerHiddenByDefault(t *testing.T) {
 }
 
 func TestRetryBannerAttrs(t *testing.T) {
+	t.Parallel()
 	got := string(NetworkRetryBanner(NetworkRetryBannerConfig{
 		HealthEndpoint: "/health",
 		Title:          "Offline",
@@ -56,6 +60,7 @@ func TestRetryBannerAttrs(t *testing.T) {
 }
 
 func TestRetryBannerDefaults(t *testing.T) {
+	t.Parallel()
 	got := string(NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/h"}))
 	for _, want := range []string{
 		`data-hui-system-offline=""`, // default
@@ -69,6 +74,7 @@ func TestRetryBannerDefaults(t *testing.T) {
 }
 
 func TestRetryBannerCustomRetryLabel(t *testing.T) {
+	t.Parallel()
 	got := string(NetworkRetryBanner(NetworkRetryBannerConfig{
 		HealthEndpoint: "/h",
 		RetryLabel:     "Try again",
@@ -79,6 +85,7 @@ func TestRetryBannerCustomRetryLabel(t *testing.T) {
 }
 
 func TestRetryBannerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := NetworkRetryBanner(NetworkRetryBannerConfig{
 		HealthEndpoint: "/health",
 		ExtraAttrs:     map[string]string{"data-test": "hook"},

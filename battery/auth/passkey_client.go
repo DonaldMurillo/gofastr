@@ -73,6 +73,11 @@ func PasskeyLoginAttrs(basePath string) html.Attrs {
 	return html.Attrs{"data-passkey-login": basePath, "hidden": ""}
 }
 
+// PasskeyNextAttrs names the page a PasskeyLoginAttrs or PasskeyRegisterAttrs button goes to after it finished a sign-in.
+func PasskeyNextAttrs(path string) html.Attrs {
+	return html.Attrs{"data-passkey-next": path}
+}
+
 // PasskeyRegisterAttrs marks a button as "add a passkey"; a PasskeyNameAttrs field in its form names it.
 func PasskeyRegisterAttrs(basePath string) html.Attrs {
 	return html.Attrs{"data-passkey-register": basePath, "hidden": ""}

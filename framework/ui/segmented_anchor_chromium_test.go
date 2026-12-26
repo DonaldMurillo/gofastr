@@ -30,6 +30,7 @@ func segmentedDays(n int) []ui.SegmentedOption {
 // a sixth of the width too wide and sit on segment 1. Checking another
 // segment moves it there.
 func TestSegmentedPillOnAnySegment(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -89,6 +90,7 @@ func TestSegmentedPillOnAnySegment(t *testing.T) {
 // The pill places itself by anchor positioning, so the sheet holds no
 // rule per option count or per position.
 func TestSegmentedCSSHasNoPerCountRules(t *testing.T) {
+	t.Parallel()
 	var css string
 	for _, e := range registry.All() {
 		if e.Name == "ui-segmented" {

@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +39,7 @@ func TestRegistryShapesMatchTheirRelease(t *testing.T) {
 	if os.Getenv("GOFASTR_UPGRADE_FIXTURES") != "1" {
 		t.Skip("set GOFASTR_UPGRADE_FIXTURES=1 to run the registry shapes gate (reads git history, type-checks old releases)")
 	}
+	t.Parallel()
 	reg, err := upgrade.Load()
 	if err != nil {
 		t.Fatalf("load the migration registry: %v", err)
@@ -62,6 +65,7 @@ func TestShapesGateCatchesWrongRegex(t *testing.T) {
 	if os.Getenv("GOFASTR_UPGRADE_FIXTURES") != "1" {
 		t.Skip("set GOFASTR_UPGRADE_FIXTURES=1 to run the registry shapes gate (reads git history, type-checks old releases)")
 	}
+	t.Parallel()
 	// v0.86.0 gave app.NewLayout its spec and build arguments; v0.85.0's
 	// was func(name string) *app.Layout.
 	const doc = `through: v0.86.0
@@ -120,6 +124,35 @@ releases:
 // still matches the type the symbol has at the release. checked counts
 // the entries it could judge.
 func checkRegistryShapes(reg *upgrade.Registry, src *symbolSource, trees *typedTrees) (failures []string, checked int) {
+	// Preload every (ref, dir) needed across the registry in one batched
+	// packages.Load per git ref, concurrently across refs.
+	byRef := map[string]map[string]struct{}{}
+	addNeed := func(ref, dir string) {
+		if byRef[ref] == nil {
+			byRef[ref] = map[string]struct{}{}
+		}
+		byRef[ref][dir] = struct{}{}
+	}
+	for _, rel := range reg.Releases {
+		prior, ok := src.priorTag(rel.Version)
+		if !ok {
+			continue
+		}
+		own := rel.Version
+		if !src.hasTag(own) {
+			own = ""
+		}
+		for _, note := range rel.Notes {
+			for _, sm := range note.Find.Shapes {
+				if dir, inModule := pkgDirInModule(sm.Symbol.Pkg); inModule {
+					addNeed(prior, dir)
+					addNeed(own, dir)
+				}
+			}
+		}
+	}
+	trees.preload(byRef)
+
 	for _, rel := range reg.Releases {
 		prior, ok := src.priorTag(rel.Version)
 		own := rel.Version
@@ -171,6 +204,7 @@ func checkRegistryShapes(reg *upgrade.Registry, src *symbolSource, trees *typedT
 type typedTrees struct {
 	t    *testing.T
 	repo string
+	mu   sync.Mutex
 	dirs map[string]string         // ref → extracted tree
 	pkgs map[refDir]*types.Package // nil: the package did not load
 	errs map[refDir]error
@@ -180,14 +214,152 @@ func newTypedTrees(t *testing.T, repo string) *typedTrees {
 	return &typedTrees{t: t, repo: repo, dirs: map[string]string{}, pkgs: map[refDir]*types.Package{}, errs: map[refDir]error{}}
 }
 
+// preload extracts and batch-loads every requested package per git ref in
+// parallel so packages.Load runs once per ref instead of once per package.
+func (tt *typedTrees) preload(byRef map[string]map[string]struct{}) {
+	if len(byRef) == 0 {
+		return
+	}
+	type job struct {
+		ref  string
+		dirs []string
+	}
+	jobs := make([]job, 0, len(byRef))
+	for ref, set := range byRef {
+		dirs := make([]string, 0, len(set))
+		for d := range set {
+			dirs = append(dirs, d)
+		}
+		slices.Sort(dirs)
+		jobs = append(jobs, job{ref: ref, dirs: dirs})
+	}
+	workers := min(len(jobs), max(2, runtime.GOMAXPROCS(0)))
+	ch := make(chan job, len(jobs))
+	for _, j := range jobs {
+		ch <- j
+	}
+	close(ch)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range ch {
+				tt.loadBatch(j.ref, j.dirs)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (tt *typedTrees) loadBatch(ref string, dirs []string) {
+	root, err := tt.tree(ref)
+	if err != nil {
+		tt.mu.Lock()
+		for _, d := range dirs {
+			key := refDir{ref, d}
+			tt.pkgs[key], tt.errs[key] = nil, err
+		}
+		tt.mu.Unlock()
+		return
+	}
+	// Separate dirs that actually exist at ref from removed/nonexistent dirs
+	// so one missing directory never aborts a multi-package packages.Load.
+	var existing []string
+	missing := make([]string, 0)
+	for _, d := range dirs {
+		if info, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(d))); statErr == nil && info.IsDir() {
+			existing = append(existing, d)
+		} else {
+			missing = append(missing, d)
+		}
+	}
+	if len(missing) > 0 {
+		tt.mu.Lock()
+		for _, d := range missing {
+			key := refDir{ref, d}
+			tt.pkgs[key], tt.errs[key] = nil, fmt.Errorf("package %s did not load", d)
+		}
+		tt.mu.Unlock()
+	}
+	if len(existing) == 0 {
+		return
+	}
+	patterns := make([]string, len(existing))
+	for i, d := range existing {
+		patterns[i] = "./" + d
+	}
+	cfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedTypes | packages.NeedFiles,
+		Dir:  root,
+		// The extracted tree is a module of its own; its go.sum pins
+		// what it needs, and a stray GOFLAGS=-mod=vendor or go.work
+		// must not redirect it.
+		Env: append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off"),
+	}
+	loaded, loadErr := packages.Load(cfg, patterns...)
+	if loadErr != nil {
+		// Fall back to individual loads so one bad package does not poison peers.
+		for _, d := range existing {
+			_, _ = tt.pkg(ref, d)
+		}
+		return
+	}
+	byDir := make(map[string]*packages.Package, len(loaded))
+	for _, p := range loaded {
+		var pkgDir string
+		if len(p.GoFiles) > 0 {
+			pkgDir = filepath.Dir(p.GoFiles[0])
+		} else if len(p.CompiledGoFiles) > 0 {
+			pkgDir = filepath.Dir(p.CompiledGoFiles[0])
+		} else if len(p.IgnoredFiles) > 0 {
+			pkgDir = filepath.Dir(p.IgnoredFiles[0])
+		}
+		if pkgDir != "" {
+			if rel, relErr := filepath.Rel(root, pkgDir); relErr == nil {
+				byDir[filepath.ToSlash(rel)] = p
+			}
+		}
+		if after, ok := strings.CutPrefix(p.PkgPath, upgrade.ModulePath+"/"); ok {
+			if _, exists := byDir[after]; !exists {
+				byDir[after] = p
+			}
+		} else if p.PkgPath == upgrade.ModulePath {
+			if _, exists := byDir["."]; !exists {
+				byDir["."] = p
+			}
+		}
+	}
+	tt.mu.Lock()
+	for _, d := range existing {
+		key := refDir{ref, d}
+		p, ok := byDir[d]
+		var typ *types.Package
+		var perr error
+		switch {
+		case !ok || p == nil || p.Types == nil:
+			perr = fmt.Errorf("package %s did not load", d)
+		case len(p.Errors) > 0 && p.Types.Scope().Len() == 0:
+			perr = fmt.Errorf("package %s: %v", d, p.Errors[0])
+		default:
+			typ = p.Types
+		}
+		tt.pkgs[key], tt.errs[key] = typ, perr
+	}
+	tt.mu.Unlock()
+}
+
 // tree returns the directory holding the module source at ref.
 func (tt *typedTrees) tree(ref string) (string, error) {
 	if ref == "" {
 		return tt.repo, nil
 	}
+	tt.mu.Lock()
 	if d, ok := tt.dirs[ref]; ok {
+		tt.mu.Unlock()
 		return d, nil
 	}
+	tt.mu.Unlock()
 	dir := tt.t.TempDir()
 	tarball := filepath.Join(tt.t.TempDir(), "src.tar")
 	if _, err := gitOut(tt.repo, "archive", "--format=tar", "-o", tarball, ref); err != nil {
@@ -198,16 +370,26 @@ func (tt *typedTrees) tree(ref string) (string, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("extract %s: %v: %s", ref, err, out)
 	}
+	tt.mu.Lock()
+	if existing, ok := tt.dirs[ref]; ok {
+		tt.mu.Unlock()
+		return existing, nil
+	}
 	tt.dirs[ref] = dir
+	tt.mu.Unlock()
 	return dir, nil
 }
 
 // pkg type-checks the package in dir at ref.
 func (tt *typedTrees) pkg(ref, dir string) (*types.Package, error) {
 	key := refDir{ref, dir}
+	tt.mu.Lock()
 	if p, ok := tt.pkgs[key]; ok {
-		return p, tt.errs[key]
+		err := tt.errs[key]
+		tt.mu.Unlock()
+		return p, err
 	}
+	tt.mu.Unlock()
 	root, err := tt.tree(ref)
 	if err != nil {
 		return nil, err
@@ -231,7 +413,9 @@ func (tt *typedTrees) pkg(ref, dir string) (*types.Package, error) {
 	default:
 		p = pkgs[0].Types
 	}
+	tt.mu.Lock()
 	tt.pkgs[key], tt.errs[key] = p, err
+	tt.mu.Unlock()
 	return p, err
 }
 

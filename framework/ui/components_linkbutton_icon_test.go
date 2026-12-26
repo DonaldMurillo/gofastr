@@ -8,6 +8,7 @@ import (
 // LinkButton with a registered Icon renders the SVG before the label;
 // an unregistered icon name falls back to the plain text anchor.
 func TestLinkButtonIcon(t *testing.T) {
+	t.Parallel()
 	RegisterIcon("test-glyph", `<circle cx="12" cy="12" r="10"/>`)
 	h := string(LinkButton(LinkButtonConfig{Label: "Repo", Href: "https://example.com", Icon: "test-glyph", External: true}))
 	svg := strings.Index(h, "<svg")

@@ -72,6 +72,7 @@ import (
 )
 
 func TestCompositeKeys(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -185,6 +186,7 @@ func TestCompositeKeys(t *testing.T) {
 // TestCompositeKeyCLI drives the generated CLI's record verbs, which take
 // one positional argument per key column, against a live app.
 func TestCompositeKeyCLI(t *testing.T) {
+	t.Parallel()
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

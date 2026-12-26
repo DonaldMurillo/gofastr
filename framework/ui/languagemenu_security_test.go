@@ -9,6 +9,7 @@ import (
 )
 
 func TestLanguageMenuRefusesUnsafePaths(t *testing.T) {
+	t.Parallel()
 	hrefRe := regexp.MustCompile(`href="([^"]*)"`)
 
 	// Happy path keeps current page path and query.

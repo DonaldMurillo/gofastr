@@ -20,6 +20,7 @@ import (
 // at its field's Default, as entityui's create form does, and a field
 // with no Default still starts empty.
 func TestEntityFormStartsAtDefaults(t *testing.T) {
+	t.Parallel()
 	decls := map[string]framework.EntityDeclaration{
 		"categories": {Name: "categories", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
 		"items": {
@@ -70,6 +71,7 @@ func TestEntityFormStartsAtDefaults(t *testing.T) {
 // own. The mount hook that loads the related rows names that option in
 // place; appending a second option for the same row listed it twice.
 func TestEntityFormRelationMountKeepsDefaultOption(t *testing.T) {
+	t.Parallel()
 	got := relationMountOptions(t, "3", `{"data":[{"id":3,"name":"Cat 3"},{"id":4,"name":"Cat 4"}]}`)
 	if want := `[["","Select"],["3","Cat 3"],["4","Cat 4"]]`; got != want {
 		t.Errorf("relation options after mount = %s; want %s", got, want)
@@ -79,6 +81,7 @@ func TestEntityFormRelationMountKeepsDefaultOption(t *testing.T) {
 // Response.json() rounds an integer key past 2^53, so the option named
 // a different record than the row it was drawn from.
 func TestEntityFormRelationKeepsBigIntKey(t *testing.T) {
+	t.Parallel()
 	got := relationMountOptions(t, "", `{"data":[{"id":9007199254740993,"name":"Big"}]}`)
 	if want := `[["","Select"],["9007199254740993","Big"]]`; got != want {
 		t.Errorf("relation options after mount = %s; want %s", got, want)
@@ -140,6 +143,7 @@ console.log(JSON.stringify(sel.options.map((o) => [o.value, o.textContent])));
 // spelled "yes" left the box unticked. Each generated control starts at
 // the text entityui's create form starts the same field at.
 func TestEntityFormDefaultsReadLikeEntityUI(t *testing.T) {
+	t.Parallel()
 	plus2 := time.FixedZone("plus2", 2*3600)
 	day := time.Date(2026, 1, 2, 9, 30, 0, 0, plus2)
 	for _, tc := range []struct {

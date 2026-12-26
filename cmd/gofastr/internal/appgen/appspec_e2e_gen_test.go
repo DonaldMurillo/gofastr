@@ -77,6 +77,7 @@ func e2eTestGo(t *testing.T, driver string) string {
 // binary with a Windows-aware name so `exec.Command(bin)` resolves on GOOS=windows
 // (issue #68: the old template hard-coded "app", which Windows can't exec).
 func TestE2ETemplateAppendsExeOnWindows(t *testing.T) {
+	t.Parallel()
 	got := e2eTestGo(t, "sqlite")
 	clitest.AssertContains(t, got, `if runtime.GOOS == "windows"`)
 	clitest.AssertContains(t, got, `bin += ".exe"`)
@@ -86,6 +87,7 @@ func TestE2ETemplateAppendsExeOnWindows(t *testing.T) {
 // TestE2ETemplateSQLiteKeepsFileDSN asserts a SQLite app spec still boots the
 // child against a disposable file database (unchanged behaviour).
 func TestE2ETemplateSQLiteKeepsFileDSN(t *testing.T) {
+	t.Parallel()
 	got := e2eTestGo(t, "sqlite")
 	clitest.AssertContains(t, got, `DATABASE_URL=file:`)
 	if strings.Contains(got, "e2ePostgresDSN") {
@@ -101,6 +103,7 @@ func TestE2ETemplateSQLiteKeepsFileDSN(t *testing.T) {
 // unreachable, instead of handing the postgres driver a SQLite file DSN it
 // cannot open (issue #68: the old template always used `DATABASE_URL=file:`).
 func TestE2ETemplatePostgresProvisionsDB(t *testing.T) {
+	t.Parallel()
 	got := e2eTestGo(t, "postgres")
 	clitest.AssertContains(t, got, "func e2ePostgresDSN(t *testing.T) string")
 	clitest.AssertContains(t, got, `os.Getenv("TEST_POSTGRES_DSN")`)
@@ -126,6 +129,7 @@ func TestE2ETemplatePostgresProvisionsDB(t *testing.T) {
 // proving the generated postgres template is valid, linkable Go: the
 // regression guard for issue #68's postgres defect.
 func TestE2ETemplatePostgresCompiles(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {

@@ -52,6 +52,7 @@ func TestBellTriggerRequestLocale(t *testing.T) {
 }
 
 func TestBellTriggerKeepsCallerText(t *testing.T) {
+	t.Parallel()
 	cfg := NotificationBellConfig{Name: "inbox", Href: "/inbox", Label: "Delivery alerts", EmptyText: "All delivered"}
 	ctx := frenchWords(map[i18n.Phrase]string{i18nui.NotificationEmpty: "Aucune notification"})
 	_, body := NotificationBell(cfg)

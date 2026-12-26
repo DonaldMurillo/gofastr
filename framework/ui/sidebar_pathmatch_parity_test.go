@@ -10,6 +10,7 @@ import (
 )
 
 func TestSidebarPathMatchParity(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("running the activelink module requires Node.js")

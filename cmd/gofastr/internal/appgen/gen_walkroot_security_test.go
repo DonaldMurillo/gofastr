@@ -133,6 +133,7 @@ func mountOutside(site *Site) { site.Register("/outside-screen", nil) }
 }
 
 func TestEndpointSourceRefusesSymlinkedLeaves(t *testing.T) {
+	t.Parallel()
 	outside, root := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "entities"), 0o755); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestMenuSpaceActivatesLink(t *testing.T) {
+	t.Parallel()
 	menu := Menu(MenuProps{ID: "links", Label: "Account", Items: []MenuItem{
 		{Label: "Profile", Href: "/profile"}, {Label: "Sign out", Href: "/out"},
 	}}, nil)

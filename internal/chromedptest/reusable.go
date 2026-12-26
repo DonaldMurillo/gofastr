@@ -28,12 +28,7 @@ const (
 )
 
 // Reusable opts a Context call into the shared Chrome's warm window pool.
-// Concurrent tests still hold distinct isolated BrowserContexts and windows;
-// on cleanup, storage, cookies, cache, emulation overrides, navigation
-// history and listeners are reset before returning the slot to the pool.
-// Do not pass Reusable on tests that install irreversible target hooks such
-// as page.AddScriptToEvaluateOnNewDocument, fetch.Enable,
-// network.SetBlockedURLs or webauthn.Enable.
+// Do not use with irreversible target hooks (see primitives/chromedptest).
 func Reusable() Option {
 	return func(c *config) { c.reusable = true }
 }
@@ -44,11 +39,8 @@ var (
 	parallelGateCh   chan struct{}
 )
 
-// Parallel marks a top-level test parallel and caps concurrent browser tests
-// in this binary (default min(4, GOMAXPROCS), overridable via
-// GOFASTR_CHROMEDPTEST_CONCURRENCY). Calling Parallel more than once on the
-// same test is a no-op; subtests, benchmarks, and hosts without a shared
-// Chrome (Windows) are left serial.
+// Parallel marks a top-level test parallel on shared-Chrome hosts and bounds
+// concurrent browser tests through the process-wide gate.
 func Parallel(t testing.TB) {
 	t.Helper()
 	tt, ok := t.(*testing.T)
@@ -59,8 +51,18 @@ func Parallel(t testing.TB) {
 		return
 	}
 	tt.Cleanup(func() { parallelTests.Delete(tt) })
-	tt.Parallel()
+	markParallel(tt)
 	acquireGate(tt, parallelGate())
+}
+
+func markParallel(tt *testing.T) {
+	tt.Helper()
+	defer func() {
+		if r := recover(); r != nil && r != "testing: t.Parallel called multiple times" {
+			panic(r)
+		}
+	}()
+	tt.Parallel()
 }
 
 func parallelGate() chan struct{} {
@@ -218,8 +220,7 @@ func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, 
 		return nil, err
 	}
 	slot.uses++
-	// Register slot release BEFORE child context cancel so Go's LIFO
-	// t.Cleanup detaches all per-test chromedp.Listen callbacks first.
+	// Release slot after child context cancel (LIFO) so listeners detach first.
 	t.Cleanup(func() { b.releaseReusableSlot(t, slot) })
 	var (
 		ctx    context.Context
@@ -277,9 +278,7 @@ func (b *browser) resetSlot(slot *windowSlot) (bool, error) {
 	if err := clearSlotState(rctx, origins); err != nil {
 		return false, err
 	}
-	// Real pointer clicks or BringToFront give the headless window OS-level
-	// focus that survives SetFocusEmulationEnabled(false) and navigation.
-	// Fresh windows start unfocused (Focus: false), so discard focused slots.
+	// Discard slots that gained OS-level focus (survives navigation).
 	var focused bool
 	if err := chromedp.Do(rctx, EvalInto(`document.hasFocus()`, &focused)); err != nil {
 		return false, err
@@ -342,8 +341,7 @@ func httpOrigin(raw string) string {
 
 func clearSlotState(ctx context.Context, origins []string) error {
 	actions := []chromedp.Action[chromedp.Void]{
-		// Re-enable JS first so sessionStorage.clear can execute even if the
-		// previous test toggled SetScriptExecutionDisabled(true).
+		// Re-enable JS first so sessionStorage.clear can execute.
 		Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: false}),
 	}
 	if len(origins) == 1 {

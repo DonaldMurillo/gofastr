@@ -12,9 +12,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/semver"
@@ -46,6 +48,50 @@ var removalExempt = map[string]string{
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive.ToastAction.Attrs": "ToastAction is now a defined type over internal/uiaction.ToastAction, which keeps the Attrs field",
 }
 
+// loadExportedAPIs loads each unique git ref once in parallel so consecutive
+// release pairs reuse the parsed API instead of parsing every tag twice.
+func loadExportedAPIs(root string, pairs []removalPair) (map[string]exportedAPI, error) {
+	unique := make([]string, 0, len(pairs)+1)
+	seen := make(map[string]struct{}, len(pairs)+1)
+	add := func(ref string) {
+		if _, ok := seen[ref]; !ok {
+			seen[ref] = struct{}{}
+			unique = append(unique, ref)
+		}
+	}
+	for _, p := range pairs {
+		add(p.from)
+		add(p.to)
+	}
+	apis := make(map[string]exportedAPI, len(unique))
+	var mu sync.Mutex
+	var firstErr error
+	jobs := make(chan string, len(unique))
+	for _, ref := range unique {
+		jobs <- ref
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for range min(len(unique), max(2, runtime.GOMAXPROCS(0))) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ref := range jobs {
+				api, err := loadExportedAPI(root, ref)
+				mu.Lock()
+				if err != nil && firstErr == nil {
+					firstErr = err
+				} else if err == nil {
+					apis[ref] = api
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return apis, firstErr
+}
+
 // TestRemovedExportsHaveNotes runs gate 2 over every release from
 // removalGateFloor on, plus the working tree against the newest tag
 // (the pending release's notes).
@@ -53,6 +99,7 @@ func TestRemovedExportsHaveNotes(t *testing.T) {
 	if os.Getenv("GOFASTR_UPGRADE_FIXTURES") != "1" {
 		t.Skip("set GOFASTR_UPGRADE_FIXTURES=1 to run the removed-export gate (reads git history at the release tags)")
 	}
+	t.Parallel()
 	reg, err := upgrade.Load()
 	if err != nil {
 		t.Fatalf("load the migration registry: %v", err)
@@ -63,16 +110,12 @@ func TestRemovedExportsHaveNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	apis, err := loadExportedAPIs(root, pairs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range pairs {
-		from, err := loadExportedAPI(root, p.from)
-		if err != nil {
-			t.Fatal(err)
-		}
-		to, err := loadExportedAPI(root, p.to)
-		if err != nil {
-			t.Fatal(err)
-		}
-		removed := diffExportedAPI(from, to)
+		removed := diffExportedAPI(apis[p.from], apis[p.to])
 		notes := notesBetween(reg, p.from, p.release)
 		missing := uncoveredRemovals(removed, notes, removalExempt)
 		t.Logf("%s..%s: %d removed exported identifiers, %d notes in range, %d without a note",

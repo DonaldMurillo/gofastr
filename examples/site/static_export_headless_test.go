@@ -22,6 +22,7 @@ import (
 )
 
 func TestStaticExportWritesHeadlessLanding(t *testing.T) {
+	t.Parallel()
 	fwApp := newTestApp(t)
 	dir := t.TempDir()
 	if err := fwApp.ExportStatic(context.Background(), dir, "/gofastr"); err != nil {

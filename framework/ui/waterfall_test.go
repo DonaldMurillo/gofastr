@@ -25,6 +25,7 @@ func waterfallSteps() []ui.WaterfallStep {
 // the bars are in cells: a caption, column headers, a row header per
 // step, and when it started and how long it took as text.
 func TestWaterfallIsATableOfSteps(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{Label: "Request steps", Steps: waterfallSteps()}))
 	for _, want := range []string{
 		`<caption class="fui-waterfall__caption">Request steps</caption>`,
@@ -49,6 +50,7 @@ func TestWaterfallIsATableOfSteps(t *testing.T) {
 // TestWaterfallBarsSitOnTheSharedAxis: a bar starts and ends where its
 // step did, as a share of the whole, and takes its tone's class.
 func TestWaterfallBarsSitOnTheSharedAxis(t *testing.T) {
+	t.Parallel()
 	bars := waterfallBar.FindAllStringSubmatch(string(ui.Waterfall(ui.WaterfallConfig{Label: "x", Steps: waterfallSteps()})), -1)
 	want := [][3]string{{"", "0", "1000"}, {"", "250", "500"}, {" fui-waterfall__bar--danger", "750", "250"}}
 	if len(bars) != len(want) {
@@ -117,6 +119,7 @@ func atof(t *testing.T, s string) float64 {
 // TestWaterfallEmptyAndRefusals: no steps is the shared empty state,
 // and a config that would draw an unlabeled table panics at the call.
 func TestWaterfallEmptyAndRefusals(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{Label: "Request steps"}))
 	if !strings.Contains(h, "No steps recorded") || strings.Contains(h, "<table") {
 		t.Errorf("empty waterfall: %s", h)
@@ -140,6 +143,7 @@ func TestWaterfallEmptyAndRefusals(t *testing.T) {
 // TestWaterfallEscapesText: a step name is data, a span name an
 // attacker can shape through a request path.
 func TestWaterfallEscapesText(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{Label: `a"<b>`, Steps: []ui.WaterfallStep{{Label: `<script>x</script>`, Detail: `"><img src=x>`, Dur: time.Second}}}))
 	if strings.Contains(h, "<script>") || strings.Contains(h, "<img") || strings.Contains(h, "<b>") {
 		t.Errorf("markup in a label reached the page: %s", h)
@@ -147,6 +151,7 @@ func TestWaterfallEscapesText(t *testing.T) {
 }
 
 func TestWaterfallInteractiveLinksAndSanitization(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{
 		Label: "Request steps",
 		Steps: []ui.WaterfallStep{
@@ -170,6 +175,7 @@ func TestWaterfallInteractiveLinksAndSanitization(t *testing.T) {
 }
 
 func TestDurationText(t *testing.T) {
+	t.Parallel()
 	for d, want := range map[time.Duration]string{
 		0:                       "0 µs",
 		412 * time.Microsecond:  "412 µs",
@@ -190,6 +196,7 @@ func TestDurationText(t *testing.T) {
 // row's header cell, where assistive tech reads it with the step's
 // name, and carries the tone's class. A step with no note draws none.
 func TestWaterfallNoteSaysTheToneInWords(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Waterfall(ui.WaterfallConfig{Label: "steps", Steps: []ui.WaterfallStep{
 		{Label: "charge card", Dur: time.Second, Tone: ui.WaterfallDanger, Note: "Failed <b>"},
 		{Label: "render", Dur: time.Second},

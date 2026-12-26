@@ -14,6 +14,7 @@ import (
 )
 
 func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
+	t.Parallel()
 	seen := make(map[string]int)
 	for _, group := range headlessGroups {
 		for _, spec := range group.Specs {
@@ -53,6 +54,7 @@ func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
 }
 
 func TestHeadlessIndexFilters(t *testing.T) {
+	t.Parallel()
 	index := body(t, "/headless/")
 	for _, want := range []string{"Headless primitives", "Forms and inputs", "Search, lists and tables", "/headless/?group=data"} {
 		if !strings.Contains(index, want) {
@@ -76,6 +78,7 @@ func TestHeadlessIndexFilters(t *testing.T) {
 }
 
 func TestHeadlessAndComponentCrossLinks(t *testing.T) {
+	t.Parallel()
 	btn := headlessButtonExample(`<svg viewBox="0 0 16 16"></svg>`)
 	if !strings.Contains(string(btn), `type="button"`) || !strings.Contains(string(btn), `target="_blank"`) || !strings.Contains(string(btn), `rel="noopener noreferrer"`) {
 		t.Fatalf("compiled headlessButtonExample missing expected button/external anchor markup:\n%s", btn)
@@ -492,6 +495,7 @@ func assertNoDeadHeadlessProps(t *testing.T) {
 }
 
 func TestE2E_HeadlessLivePreviews(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("e2e: -short")
 	}
@@ -562,6 +566,7 @@ func TestE2E_HeadlessLivePreviews(t *testing.T) {
 }
 
 func TestHeadlessPagesLinkALiveThemeDemo(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()

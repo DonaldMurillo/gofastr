@@ -16,6 +16,7 @@ import (
 // true once the host marker is present. A function here passed every
 // guard everywhere.
 func TestDesktopAvailableIsABoolean(t *testing.T) {
+	t.Parallel()
 	module, ok := Module("desktop")
 	if !ok {
 		t.Fatal("desktop module not embedded")

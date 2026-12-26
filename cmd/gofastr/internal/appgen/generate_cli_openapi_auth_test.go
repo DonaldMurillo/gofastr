@@ -11,6 +11,7 @@ import (
 // backslashes, and the generated CLI then failed every request with
 // "net/http: invalid header field name".
 func TestOpenAPIAPIKeyHeaderMustBeAToken(t *testing.T) {
+	t.Parallel()
 	doc := func(name string) map[string]any {
 		return mustDecodeDoc(t, `{"openapi":"3.0.3",
 		  "components":{"securitySchemes":{"k":{"type":"apiKey","in":"header","name":`+name+`}}},

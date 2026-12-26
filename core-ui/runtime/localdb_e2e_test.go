@@ -283,6 +283,7 @@ func TestLocalDBCrudOrderAndErrors(t *testing.T) {
 // previous deploy created, in place, keeping its records; a tab still
 // on the previous deploy keeps working against the newer schema.
 func TestLocalDBAdditiveUpgradeAcrossDeploys(t *testing.T) {
+	t.Parallel()
 	v1 := `{"shop":{"stores":{"items":{"keyPath":"id"}}}}`
 	v2 := `{"shop":{"stores":{"items":{"keyPath":"id","indexes":{"by_price":{"keyPath":["price"]}}},"carts":{"keyPath":"id"}}}}`
 	broken := `{"shop":{"stores":{"items":{"keyPath":"sku"}}}}`
@@ -412,6 +413,7 @@ func TestLocalDBAdditiveUpgradeAcrossDeploys(t *testing.T) {
 // second tab's schema upgrade must not wedge the first: its open
 // connection steps aside and its next operation reopens.
 func TestLocalDBCrossTabWatchAndUpgrade(t *testing.T) {
+	t.Parallel()
 	watcher := ldbScript("e2e", `
         window.__seen = [];
         db.watch('members', (e) => window.__seen.push(e.origin + ':' + e.changes.map((c) => c.op).join('+')));

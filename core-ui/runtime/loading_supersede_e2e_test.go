@@ -21,6 +21,7 @@ import (
 // down (the winner takes the loser's park over), and after it (the
 // loser puts its park back, and the winner parks the originals).
 func TestSupersededNavKeepsPark(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		winnerShows bool
@@ -70,6 +71,7 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 // content on settled the loser's entry, dropping its park, so the
 // region stayed on the loser's skeleton after the winner landed.
 func TestSweepRestoresUnfilledRegion(t *testing.T) {
+	t.Parallel()
 	tpl := `<template data-cui-loading="l:x#aside" data-cui-after="300" data-cui-min="0"><span id="sk-aside">ASIDE-SKELETON</span></template>`
 	r := newGapRig(t, tpl, "", "")
 	r.mu.Lock()

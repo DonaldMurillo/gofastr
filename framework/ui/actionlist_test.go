@@ -12,6 +12,7 @@ import (
 // RPC, in a menu row's look but with no menu role: it sits in a panel
 // that also holds other controls.
 func TestActionList(t *testing.T) {
+	t.Parallel()
 	out := string(ActionList(ActionListConfig{Label: "Account", Items: []ActionListItem{
 		{Label: "Account settings", Href: "/admin/account", Icon: "user"},
 		{Label: "Sign out", Action: new(interactive.Post("/auth/logout"))},
@@ -47,6 +48,7 @@ func TestActionList(t *testing.T) {
 }
 
 func TestActionListSeparatorDisabledExternalDescriptionAndDangerCSS(t *testing.T) {
+	t.Parallel()
 	act := interactive.Post("/api/delete")
 	out := string(ActionList(ActionListConfig{
 		Label: "Workspace",
@@ -90,6 +92,7 @@ func TestActionListSeparatorDisabledExternalDescriptionAndDangerCSS(t *testing.T
 // A Dropdown's Avatar trigger is the avatar alone, with the label kept
 // as its accessible name.
 func TestDropdownAvatarTrigger(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{Label: "Account", Avatar: &AvatarConfig{Name: "Ada Lovelace"}, Content: "<p>x</p>", Align: DropdownEnd}))
 	for _, want := range []string{"fui-dropmenu__trigger--avatar", ">AL<", `<span class="fui-visually-hidden" data-cui-internal="">Account</span></summary>`} {
 		if !strings.Contains(out, want) {
@@ -118,6 +121,7 @@ func TestDropdownAvatarTrigger(t *testing.T) {
 // Fill stretches a theme pill (the toggle's and the picker's) across
 // its container, the options sharing the width.
 func TestThemePillFill(t *testing.T) {
+	t.Parallel()
 	if out := string(ThemeToggle(ThemeToggleConfig{Variant: ThemeTogglePill, Fill: true})); !strings.Contains(out, "fui-theme-toggle--fill") {
 		t.Errorf("the toggle has no fill modifier:\n%s", out)
 	}

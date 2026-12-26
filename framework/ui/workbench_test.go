@@ -14,6 +14,7 @@ import (
 // what the theme editor looked like before this component existed: a 2300px
 // page beside a preview nobody could see.
 func TestWorkbenchRailScrollsIndependently(t *testing.T) {
+	t.Parallel()
 	css := workbenchCSS(style.Theme{})
 	rail := sectionOf(t, css, `[data-cui-comp="ui-workbench"] .fui-workbench__rail`)
 	if !strings.Contains(rail, "overflow-y: auto") {
@@ -36,6 +37,7 @@ func TestWorkbenchRailScrollsIndependently(t *testing.T) {
 // bordered box. If the component does not fill it, every caller has to, and the
 // first caller that forgets ships a postage-stamp preview.
 func TestWorkbenchPaneFillsAnIframe(t *testing.T) {
+	t.Parallel()
 	rule := sectionOf(t, workbenchCSS(style.Theme{}),
 		`[data-cui-comp="ui-workbench"] .fui-workbench__pane > iframe`)
 	for _, want := range []string{"inline-size: 100%", "block-size: 100%", "border: 0"} {
@@ -49,6 +51,7 @@ func TestWorkbenchPaneFillsAnIframe(t *testing.T) {
 // strict-CSP host strips style attributes, which left the old free-form
 // length inert.
 func TestWorkbenchRailWidthIsANamedModifier(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		width WorkbenchRailWidth
 		class string
@@ -81,6 +84,7 @@ func TestWorkbenchRailWidthIsANamedModifier(t *testing.T) {
 // An unknown width is a programming error, refused loudly rather than
 // rendered at the default.
 func TestWorkbenchUnknownRailWidthPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("unknown RailWidth rendered instead of panicking")
@@ -92,6 +96,7 @@ func TestWorkbenchUnknownRailWidthPanics(t *testing.T) {
 // Both regions render, in rail-then-pane order, with the component marker the
 // stylesheet keys on.
 func TestWorkbenchRendersBothRegions(t *testing.T) {
+	t.Parallel()
 	out := string(Workbench(WorkbenchConfig{
 		Rail:       render.Text("RAILCONTENT"),
 		Pane:       render.Text("PANECONTENT"),
@@ -115,6 +120,7 @@ func TestWorkbenchRendersBothRegions(t *testing.T) {
 // A 320px rail beside anything is unusable on a phone, so the split has to
 // collapse.
 func TestWorkbenchStacksOnNarrowViewports(t *testing.T) {
+	t.Parallel()
 	css := workbenchCSS(style.Theme{})
 	if !strings.Contains(css, "@media (max-width: 720px)") {
 		t.Fatal("no narrow-viewport rule — the 320px rail would sit beside the pane on a phone")
@@ -143,6 +149,7 @@ func sectionOf(t *testing.T, css, selector string) string {
 // ExtraAttrs land on the root element but never override what the
 // component owns (#262): class, id, data-cui-* and style.
 func TestWorkbenchExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Workbench(WorkbenchConfig{
 		RailWidth: WorkbenchRailWide, Class: "mine",
 		Rail: render.Text("rail"), Pane: render.Text("pane"),

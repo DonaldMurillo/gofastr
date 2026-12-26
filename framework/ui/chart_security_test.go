@@ -14,6 +14,7 @@ import (
 // all three chart surfaces (Pie, Bar, Line), which share the same
 // string-concatenation render path.
 func TestChartConfigStringsEscaped(t *testing.T) {
+	t.Parallel()
 	const colorAttack = `red" onload="alert(1)`
 	const idAttack = `x"><script>alert(1)</script>`
 	const classAttack = `x" onload="alert(1)`

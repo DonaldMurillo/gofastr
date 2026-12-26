@@ -20,6 +20,12 @@ invariants:
     rule: The fake Window's Focus makes a hidden main window visible again, as the native shells do.
     enforced_by:
       - test: battery/desktop/desktoptest.TestFocusShowsAHiddenMainWindow
+  - id: clicks-mirror-the-native-shells
+    rule: The fake Shell clicks the newest notification with a title once, and its Dock click follows dockclick.ShowsMain as the macos shell does, refusing an app without a Dock icon.
+    enforced_by:
+      - test: battery/desktop.TestNotificationClickOpensItsPathOnce
+      - test: battery/desktop.TestDockClickThroughTheHarness
+      - test: battery/desktop.TestDockClickNeedsADockIcon
   - id: native-harness-waits-for-the-bridge
     rule: NativeMain and NativePhase run Battery.Run on the main goroutine and start the tests only once the main window's page reports the frozen manifest, with a watchdog of GOFASTR_NATIVE_TIMEOUT (10 minutes by default) that quits a run that never gets there.
     judge: Does this change start the native tests before the page reports its manifest, run Battery.Run off the main goroutine, or drop the watchdog?

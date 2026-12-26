@@ -16,6 +16,7 @@ func covT_f64(v float64) *float64 { return &v }
 func covT_bool(v bool) *bool { return &v }
 
 func TestRelationTypeConstAll(t *testing.T) {
+	t.Parallel()
 	cases := map[framework.RelationType]string{
 		framework.RelHasOne:        "RelHasOne",
 		framework.RelHasMany:       "RelHasMany",
@@ -31,6 +32,7 @@ func TestRelationTypeConstAll(t *testing.T) {
 }
 
 func TestSchemaConstNameAll(t *testing.T) {
+	t.Parallel()
 	good := map[string]string{
 		"": "String", "string": "String", "text": "Text", "int": "Int", "integer": "Int",
 		"float": "Float", "number": "Float", "decimal": "Decimal", "bool": "Bool",
@@ -50,6 +52,7 @@ func TestSchemaConstNameAll(t *testing.T) {
 }
 
 func TestAutoGenerateConstNameAll(t *testing.T) {
+	t.Parallel()
 	good := map[string]string{
 		"": "AutoNone", "none": "AutoNone", "uuid": "AutoUUID", "timestamp": "AutoTimestamp",
 		"increment": "AutoIncrement", "auto_increment": "AutoIncrement",
@@ -66,6 +69,7 @@ func TestAutoGenerateConstNameAll(t *testing.T) {
 }
 
 func TestGoTypeForFieldAll(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"int": "int", "integer": "int", "float": "float64", "number": "float64",
 		"bool": "bool", "boolean": "bool", "json": "any", "string": "string", "x": "string",
@@ -78,6 +82,7 @@ func TestGoTypeForFieldAll(t *testing.T) {
 }
 
 func TestRenderGoLiteralAllTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   any
 		want string
@@ -120,6 +125,7 @@ func TestRenderGoLiteralAllTypes(t *testing.T) {
 }
 
 func TestRenderIndexLiteral(t *testing.T) {
+	t.Parallel()
 	got := renderIndexLiteral(framework.Index{Name: "ix", Columns: []string{"a", "b"}, Unique: true})
 	for _, want := range []string{`Name: "ix"`, `Columns: []string{"a", "b"}`, "Unique: true"} {
 		if !strings.Contains(got, want) {
@@ -142,6 +148,7 @@ func TestRenderIndexLiteral(t *testing.T) {
 }
 
 func TestRenderRelationLiteralFull(t *testing.T) {
+	t.Parallel()
 	got := renderRelationLiteral(framework.Relation{
 		Type: framework.RelManyToMany, Name: "tags", Entity: "tag",
 		ForeignKey: []string{"fk"}, Through: "jt", LocalKey: "lk", ForeignKeyTarget: "fkt",
@@ -154,6 +161,7 @@ func TestRenderRelationLiteralFull(t *testing.T) {
 }
 
 func TestRenderFieldLiteralFull(t *testing.T) {
+	t.Parallel()
 	got, err := renderFieldLiteral(framework.FieldDeclaration{
 		Name: "score", Type: "float", Required: true, Unique: true, ReadOnly: true,
 		Hidden: true, Default: float64(1), AutoGenerate: "uuid",
@@ -173,6 +181,7 @@ func TestRenderFieldLiteralFull(t *testing.T) {
 }
 
 func TestRenderFieldLiteralErrors(t *testing.T) {
+	t.Parallel()
 	if _, err := renderFieldLiteral(framework.FieldDeclaration{Name: "x", Type: "bogus"}); err == nil {
 		t.Fatal("bad type")
 	}
@@ -205,6 +214,7 @@ func TestRenderEntityRegistrationFull(t *testing.T) {
 }
 
 func TestRenderEntityRegistrationFieldError(t *testing.T) {
+	t.Parallel()
 	_, err := RenderEntityRegistration(framework.EntityDeclaration{
 		Name: "x", Fields: []framework.FieldDeclaration{{Name: "f", Type: "bogus"}},
 	})
@@ -220,6 +230,7 @@ func TestRenderEntityRegistrationFieldError(t *testing.T) {
 }
 
 func TestRenderEntityModelRelations(t *testing.T) {
+	t.Parallel()
 	got := renderEntityModel(framework.EntityDeclaration{
 		Name: "user",
 		Fields: []framework.FieldDeclaration{
@@ -238,6 +249,7 @@ func TestRenderEntityModelRelations(t *testing.T) {
 }
 
 func TestValidateOutputDir(t *testing.T) {
+	t.Parallel()
 	bad := []string{"", " ", t.TempDir(), ".", "..", "../b"}
 	for _, d := range bad {
 		if err := validateOutputDir(d); err == nil {
@@ -250,6 +262,7 @@ func TestValidateOutputDir(t *testing.T) {
 }
 
 func TestSafeCleanOutputDir(t *testing.T) {
+	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

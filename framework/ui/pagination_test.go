@@ -19,6 +19,7 @@ import (
 // on the list, "pagination-gap" on the gap, and nothing on the nav
 // landmark or the anchors, which the sheet reaches by tag.
 func TestPaginationClassMapKeepsTheSheetsNames(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 5, Pages: 12}))
 	if !strings.Contains(h, `<div class="pagination" data-cui-internal="">`) {
 		t.Errorf("the list did not carry the sheet's pagination class:\n%s", h)
@@ -42,6 +43,7 @@ func TestPaginationClassMapKeepsTheSheetsNames(t *testing.T) {
 
 // The labels resolve through the i18n keys: the nav's aria-label from
 // KeyPaginationLabel, the ends' words from StringsFor.
+// Kept serial: swapDefault mutates the process-wide i18n default.
 func TestPaginationLabelsResolveThroughI18n(t *testing.T) {
 	swapDefault(t, i18nui.PaginationLabel, "PROBE-PAG")
 	swapDefault(t, i18nui.PaginationPrevious, "PROBE-PREV")
@@ -64,6 +66,7 @@ func TestPaginationLabelsResolveThroughI18n(t *testing.T) {
 // ExtraAttrs is sanitised: the request contract and the hooks are not
 // a caller's to forge, and neither is the id the headless layer owns.
 func TestPaginationExtrasAreSanitised(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 1, Pages: 2,
 		ExtraAttrs: map[string]string{
 			"data-cui-rpc": "/evil", "data-hui-page": "9", "id": "x", "data-testid": "pager",
@@ -81,6 +84,7 @@ func TestPaginationExtrasAreSanitised(t *testing.T) {
 // A caller's Class appends to the list's own, where the pattern's
 // Class always landed.
 func TestPaginationClassAppendsToTheList(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 1, Pages: 2, Class: "tight"}))
 	if !strings.Contains(h, `class="pagination tight"`) {
 		t.Errorf("the caller's class did not append to the list's own:\n%s", h)
@@ -93,6 +97,7 @@ func TestPaginationClassAppendsToTheList(t *testing.T) {
 // hrefs. The DataTable adapter is the one place the pager inherits a
 // table's island; a standalone pager says so itself.
 func TestPaginationTypedPropsAndIslandPosture(t *testing.T) {
+	t.Parallel()
 	h := string(Pagination(PaginationConfig{Page: 3, Pages: 9, Path: "/apps",
 		Query: url.Values{"q": {"x"}, "p": {"7"}}}))
 	if strings.Contains(h, "p=7") {
@@ -122,6 +127,7 @@ func TestPaginationTypedPropsAndIslandPosture(t *testing.T) {
 // DataTable passes its Island into a pager that has none, so a pager
 // on an island table swaps the same region the table's sort does.
 func TestDataTableSharesItsIslandWithThePager(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{
 		Island:     headless.Island{Endpoint: "/island/rows", Signal: "rows"},
 		Pagination: &PaginationConfig{Pages: 2, Page: 1},

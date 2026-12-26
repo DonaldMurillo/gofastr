@@ -16,6 +16,7 @@ import (
 // marked, with no error. Opt-in links light up wherever they are; plain
 // links outside nav stay untouched, as before.
 func TestActiveLinkOptInOutsideNav(t *testing.T) {
+	t.Parallel()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)

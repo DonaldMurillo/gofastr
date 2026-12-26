@@ -17,6 +17,7 @@ import (
 // The scrollHeight fallback: the engine is told it cannot size a field
 // to its content, so the module measures.
 func TestHiddenTextareaGrowsOnReveal(t *testing.T) {
+	t.Parallel()
 	for _, container := range []string{"section", "details"} {
 		t.Run(container, func(t *testing.T) {
 			attributes := ` hidden`
@@ -76,6 +77,7 @@ window.ResizeObserver = class extends NativeResizeObserver {
 // height, no observer), and a textarea revealed from a hidden panel
 // still fits its prefilled value (#704).
 func TestAutogrowUsesFieldSizing(t *testing.T) {
+	t.Parallel()
 	markup := `<section id="container" hidden><textarea id="draft" data-cui-autogrow>` + strings.Repeat("prefilled text\n", 12) + `</textarea></section>` +
 		`<textarea id="empty" rows="5" data-cui-autogrow style="padding:8px;border:1px solid;box-sizing:border-box"></textarea>` +
 		`<div style="width:90px"><textarea id="narrow" data-cui-autogrow style="width:100%;box-sizing:border-box"></textarea></div>` +

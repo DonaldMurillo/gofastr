@@ -20,6 +20,7 @@ import (
 // This test renders the slot directly (same harness as the Modal
 // security tests via confirmDialogSlot).
 func TestLightboxCaptionStaysTextMode(t *testing.T) {
+	t.Parallel()
 	payload := `"><img src=x onerror=alert(1)>`
 	s := &lightboxSlot{
 		name:          "lb",

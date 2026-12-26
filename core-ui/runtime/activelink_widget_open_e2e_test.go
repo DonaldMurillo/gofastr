@@ -14,6 +14,7 @@ import (
 )
 
 func TestWidgetOpenMarksCurrentLink(t *testing.T) {
+	t.Parallel()
 	srv := activelinkSweepServer(t, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 

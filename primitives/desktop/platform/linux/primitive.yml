@@ -12,6 +12,11 @@ invariants:
     rule: Reveal and ShowFolder call org.freedesktop.FileManager1 on the local session bus with file URIs, open the folder in the default inode/directory app when no service answers, and answer unsupported without naming the path when there is no such app.
     enforced_by:
       - test: battery/desktop/linux.TestNativeFileManager
+  - id: notification-held-only-while-on-screen
+    rule: A notification waits for its click only when the service offers actions, and is let go when it is clicked, when it closes, when its id is used again, when more than maxShownNotifications wait and when the shell ends; a service without actions still shows it.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeNotificationSignals
+      - test: battery/desktop/linux.TestNativeNotificationOpensPath
   - id: frame-needs-real-overlap
     rule: placement.Restore keeps a remembered frame only when it overlaps a screen by at least 100 by 50, and otherwise centres a default frame no larger than the first usable screen.
     enforced_by:

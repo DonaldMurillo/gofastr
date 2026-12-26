@@ -103,6 +103,7 @@ seed:
 `
 
 func TestGeneratedAppWiresRolesAndAccess(t *testing.T) {
+	t.Parallel()
 	notesFirst := strings.Replace(wiringSpec, "entities:\n  - name: posts\n", "entities:\n  - name: notes\n    fields:\n      - name: body\n        type: string\n  - name: posts\n", 1)
 	if notesFirst == wiringSpec {
 		t.Fatal("wiringSpec no longer lists posts first under entities")
@@ -122,6 +123,7 @@ func TestGeneratedAppWiresRolesAndAccess(t *testing.T) {
 }
 
 func TestGeneratedSidebarResolvesPerRequest(t *testing.T) {
+	t.Parallel()
 	appGo := fileContent(renderSpecYAML(t, wiringSpec), "app.go")
 	for _, want := range []string{
 		"component.SafeRenderCtx(ctx, ui.Sidebar(sidebarConfig(ctx)))",
@@ -135,6 +137,7 @@ func TestGeneratedSidebarResolvesPerRequest(t *testing.T) {
 
 // The emitter also serves renders validation never saw (--add fragments).
 func TestNavIconGoesThroughTheIconRegistry(t *testing.T) {
+	t.Parallel()
 	bp := loadSpecYAML(t, wiringSpec)
 	bp.Nav = append(bp.Nav, appspec.AppSpecNavItem{Label: "Bad", Href: "/bad", Icon: "<b>x</b>"})
 	appGo := fileContent(mustRenderAppSpecFiles(t, bp), "app.go")
@@ -147,6 +150,7 @@ func TestNavIconGoesThroughTheIconRegistry(t *testing.T) {
 }
 
 func TestAdminSeamShipsWithTheBackOffice(t *testing.T) {
+	t.Parallel()
 	files := renderSpecYAML(t, wiringSpec)
 	if !strings.Contains(fileContent(files, "admin_register.go"), "var adminBatteryConfigurators []func(*admin.Config)") {
 		t.Fatal("admin_register.go is missing with the admin on")
@@ -157,6 +161,7 @@ func TestAdminSeamShipsWithTheBackOffice(t *testing.T) {
 }
 
 func TestSeedRunsAfterTheAdminUnderTheStateOverride(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
 	register := strings.Index(main, "RegisterGenerated(fwApp, site, db)")
 	seed := strings.Index(main, "fwApp.WithSeed(")
@@ -175,6 +180,7 @@ func TestSeedRunsAfterTheAdminUnderTheStateOverride(t *testing.T) {
 }
 
 func TestAdminTurnsOnTheAuditLog(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "seed:\n  - entity: posts\n    rows:\n      - title: Hello\n        status: published\n", "", 1)
 	if !strings.Contains(fileContent(renderSpecYAML(t, spec), "main.go"), "fwApp.WithAuditLog(framework.AuditConfig{})") {
 		t.Error("an admin app without a seed does not enable the audit log")
@@ -182,6 +188,7 @@ func TestAdminTurnsOnTheAuditLog(t *testing.T) {
 }
 
 func TestMissingWebfontWarnsAtBoot(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
 	if !strings.Contains(main, "webfont %s is missing") || !strings.Contains(main, "inter.woff2") {
 		t.Error("main.go does not check the theme's woff2 at boot")
@@ -189,6 +196,7 @@ func TestMissingWebfontWarnsAtBoot(t *testing.T) {
 }
 
 func TestCardHeadingLevelFollowsItsAncestors(t *testing.T) {
+	t.Parallel()
 	home := fileContent(renderSpecYAML(t, wiringSpec), "screen_home.go")
 	for _, want := range []string{
 		`ui.Card(ui.CardConfig{Heading: homeScreenTextWelcome.Text(ctx), Description: "", HeadingLevel: 2})`,
@@ -201,6 +209,7 @@ func TestCardHeadingLevelFollowsItsAncestors(t *testing.T) {
 }
 
 func TestSelfReferencingSecretIsAPlaceholder(t *testing.T) {
+	t.Parallel()
 	spec := strings.Replace(wiringSpec, "    dev_mode: true\n", "    dev_mode: true\n    jwt_secret: ${JWT_SECRET}\n", 1)
 	env := fileContent(renderSpecYAML(t, spec), ".env")
 	if strings.Contains(env, "JWT_SECRET=${JWT_SECRET}") || !strings.Contains(env, "# JWT_SECRET=") {
@@ -209,6 +218,7 @@ func TestSelfReferencingSecretIsAPlaceholder(t *testing.T) {
 }
 
 func TestOwnerScopedSeedRunsAsTheAdmin(t *testing.T) {
+	t.Parallel()
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "main.go", main, 0)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestE2E_ResizablePresetsKeyboardAndPointerDrag(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser test")
 	}

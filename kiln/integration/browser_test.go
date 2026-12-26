@@ -150,6 +150,7 @@ func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
 // --- (1) widget loads on host fallback -------------------------------
 
 func TestBrowser_HostShowsWidget(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -172,6 +173,7 @@ func TestBrowser_HostShowsWidget(t *testing.T) {
 // --- (2) typing in the widget journals a message --------------------
 
 func TestBrowser_SendMessageFromWidget(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -199,6 +201,7 @@ func TestBrowser_SendMessageFromWidget(t *testing.T) {
 // --- (3) external add_entity propagates to widget via SSE -----------
 
 func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -262,6 +265,7 @@ func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
 // --- (4) agent-built page is reachable + carries the widget --------
 
 func TestBrowser_AgentAddedPageRenders(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -289,6 +293,7 @@ func TestBrowser_AgentAddedPageRenders(t *testing.T) {
 // skeleton inline, then hydrates the current chat/world signals. That panel
 // hydration must not erase or replace the already-rendered application screen.
 func TestBrowser_PrepopulatedWorldHydratesWithoutErasingScreen(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -349,6 +354,7 @@ func TestBrowser_PrepopulatedWorldHydratesWithoutErasingScreen(t *testing.T) {
 // --- (5) data-kiln-tool button fires the tool ----------------------
 
 func TestBrowser_ButtonToolCallFires(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -397,6 +403,7 @@ func TestBrowser_ButtonToolCallFires(t *testing.T) {
 // --- (6) form posts to entity CRUD endpoint ------------------------
 
 func TestBrowser_FormSubmitCreatesRow(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -475,6 +482,7 @@ func newHTTPClient(t *testing.T) *http.Client {
 // --- (7) OpenAPI gets mounted once entities exist ------------------
 
 func TestBrowser_OpenAPIServed(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -503,6 +511,7 @@ func TestBrowser_OpenAPIServed(t *testing.T) {
 // --- (8) seed rows actually land in the DB after add_seed ---------
 
 func TestBrowser_SeedRowsVisibleAfterAddSeed(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -541,6 +550,7 @@ func TestBrowser_SeedRowsVisibleAfterAddSeed(t *testing.T) {
 //   - the panel tool-call rows render a glanceable summary
 //     (name=foo fields=N) instead of raw JSON.
 func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -683,6 +693,7 @@ func waitBuildBannerCleared(t *testing.T, ctx context.Context) {
 // approve_plan which marks the plan approved in the journal, and the
 // gated destructive op succeeds when retried with the plan_id.
 func TestBrowser_ApprovePlanButton(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -811,6 +822,7 @@ func waitPlanStatusApproved(t *testing.T, ctx context.Context) {
 // the HTTP path directly (not the typed protocol) and verifies both
 // rows show up with the expected text.
 func TestBrowser_HTTPDispatchJournalsToolCallAndResult(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -870,6 +882,7 @@ func containsAny(haystack []string, needle string) bool {
 // (auto-accepting the window.confirm dialog), and verifies the world
 // is empty afterwards.
 func TestBrowser_ResetSessionButton(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1060,6 +1073,7 @@ func startKilnWithNewPanel(t *testing.T) (string, *protocol.Tools) {
 // the fix; they fail until panel.go drops its chat_html signal bind
 // and lets the SSE refetch own log updates instead.
 func TestBrowser_EmptySendDoesNotPoisonLog(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1091,6 +1105,7 @@ func TestBrowser_EmptySendDoesNotPoisonLog(t *testing.T) {
 // only path; this guards against the regression where dropping the
 // bind also drops legit updates.
 func TestBrowser_SendMessageUpdatesLogViaSSE(t *testing.T) {
+	t.Parallel()
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1130,6 +1145,7 @@ func TestBrowser_SendMessageUpdatesLogViaSSE(t *testing.T) {
 // where the framework chrome mounts but the host's slot CSS classes
 // aren't loaded, leaving a transparent modal that looks like nothing.
 func TestBrowser_GearOpenedModalIsActuallyVisible(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1177,6 +1193,7 @@ func TestBrowser_GearOpenedModalIsActuallyVisible(t *testing.T) {
 // (data-cui-open="kiln-agent-settings") mounts the previously-hidden
 // Modal widget. Catches the "I can't even open the gear" regression.
 func TestBrowser_GearOpensAgentSettingsModal(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1222,6 +1239,7 @@ func TestBrowser_GearOpensAgentSettingsModal(t *testing.T) {
 // the "Loading…" placeholder never being replaced (Signal not wired or
 // no provider passed to MountPanel).
 func TestBrowser_GearOpenedModalListsAgents(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1266,6 +1284,7 @@ func TestBrowser_GearOpenedModalListsAgents(t *testing.T) {
 // (or vice versa), the FormData serialization drops the radio, or the
 // runtime treats the form's data-cui-rpc as a click target only.
 func TestBrowser_ApplyAgentActuallyPosts(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1318,6 +1337,7 @@ func TestBrowser_ApplyAgentActuallyPosts(t *testing.T) {
 // click landed. Without this the click looks like a no-op (POST fires
 // in the background but the modal stays open and unchanged).
 func TestBrowser_ApplyAgentClosesModal(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1353,6 +1373,7 @@ func TestBrowser_ApplyAgentClosesModal(t *testing.T) {
 // data-cui-rpc-reset opt-in on the form tells the runtime to call
 // form.reset() after a 2xx ack.
 func TestBrowser_SendClearsInput(t *testing.T) {
+	t.Parallel()
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
@@ -1460,6 +1481,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 // the journal and reloads on the backend, but until something else
 // fired chat_html refresh the panel kept showing stale items.
 func TestBrowser_ResetClearsPanelImmediately(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1496,6 +1518,7 @@ func TestBrowser_ResetClearsPanelImmediately(t *testing.T) {
 // port. Should render the actual server origin so users can copy the
 // example directly into their terminal.
 func TestBrowser_LandingPageCurlUsesActualHost(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 
 	resp, err := kilnGet(t, urlBase+"/")
@@ -1520,6 +1543,7 @@ func TestBrowser_LandingPageCurlUsesActualHost(t *testing.T) {
 // Builds a controlled overflow container in JS so the test isn't at
 // the mercy of the kiln panel's flex layout.
 func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1602,6 +1626,7 @@ func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 // chrome HTML at /core-ui/widget/<name>/chrome (registry is
 // metadata-only); assert the attribute is on the rendered chrome.
 func TestKilnPanelOptsIntoAutoScroll(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	resp, err := kilnGet(t, urlBase+"/core-ui/widget/kiln-panel/chrome")
 	if err != nil {
@@ -1618,6 +1643,7 @@ func TestKilnPanelOptsIntoAutoScroll(t *testing.T) {
 // 'empty world' on a fresh start; '1 entity' / '2 entities · 1 page'
 // after the agent works. Updates live via SSE refresh on world_edit.
 func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1677,6 +1703,7 @@ func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
 // header ↺ button must NOT directly reset, it must open a confirm
 // modal. Cancel from the modal preserves the world; Confirm wipes.
 func TestBrowser_ResetButtonAsksForConfirmation(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1743,6 +1770,7 @@ func TestBrowser_ResetButtonAsksForConfirmation(t *testing.T) {
 // any non-whitespace text is typed; goes back to disabled after the
 // 2xx ack clears the textarea (existing data-cui-rpc-reset).
 func TestBrowser_SendButtonDisabledWhileInputEmpty(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1805,6 +1833,7 @@ func TestBrowser_SendButtonDisabledWhileInputEmpty(t *testing.T) {
 // the keydown listener; this test pins that wiring against
 // regressions for both kiln modals (gear + reset-confirm).
 func TestBrowser_EscClosesModals(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1867,6 +1896,7 @@ func TestBrowser_EscClosesModals(t *testing.T) {
 // and tool_result rows echo the tool name. Long agent turns become
 // scannable: "▢ add_entity name=foo (210ms)" / "← ok · add_entity".
 func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -1924,6 +1954,7 @@ func toolRowsShowElapsedAndNameEcho(rows []string) bool {
 // Pressing Enter (no Shift) inside the chat textarea submits the
 // form, standard chat UX. Shift+Enter still inserts a newline.
 func TestBrowser_EnterSubmitsChat(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2030,6 +2061,7 @@ func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
 // add_entity payload (missing required name) to force a validation
 // error from the protocol layer.
 func TestBrowser_FailedToolDispatchSurfacesDistinctRow(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2078,6 +2110,7 @@ func TestBrowser_FailedToolDispatchSurfacesDistinctRow(t *testing.T) {
 // the agent has built things. Renders against the actual world via
 // HostHTMLForLive (set up in startKilnExt).
 func TestBrowser_LandingLeadAdaptsToWorld(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 
 	// Empty world: lead must say "Empty world".
@@ -2123,6 +2156,7 @@ func firstN(s string, n int) string {
 // max-height, so the user sees what they're typing without manually
 // resizing or scrolling inside the input.
 func TestBrowser_TextareaAutoGrowsWithContent(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2169,6 +2203,7 @@ func TestBrowser_TextareaAutoGrowsWithContent(t *testing.T) {
 // prefix from the widget; the panel surfaces that prefix as a chip
 // next to the message body so the agent's context isn't invisible.
 func TestBrowser_PagePrefixRendersAsChip(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2253,6 +2288,7 @@ func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
 // is visible to the user without waiting for the result. Uses the
 // runtime's data-cui-tick-elapsed primitive.
 func TestBrowser_PendingToolRowTicksElapsedTime(t *testing.T) {
+	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2367,6 +2403,7 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 // the dot styled accordingly so the user knows when the live link
 // is alive vs. silently stale.
 func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2416,6 +2453,7 @@ func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 // else on the page. Verifies the framework's data-hui-shortcut-focus
 // primitive against the kiln textarea opt-in.
 func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2464,6 +2502,7 @@ func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
 // exchange. Two user messages with a tool dispatch between → one
 // divider before the second user message.
 func TestBrowser_TurnDividersBetweenTurns(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2502,6 +2541,7 @@ func TestBrowser_TurnDividersBetweenTurns(t *testing.T) {
 // clickable button that opens the gear modal directly, the user
 // has a one-click path to fix the problem from where they notice it.
 func TestBrowser_NoAgentChipOpensSettings(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2517,6 +2557,7 @@ func TestBrowser_NoAgentChipOpensSettings(t *testing.T) {
 
 // World-snapshot pill links to /kiln/world for IR inspection.
 func TestBrowser_SnapshotPillLinksToWorld(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	attrs := attrValues(t, urlBase, `.kiln-panel-snapshot`, "href", "target")
 	if attrs[0] != "/kiln/world" {
@@ -2617,6 +2658,7 @@ func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
 // fills the textarea and focuses it so the user just hits Enter.
 // Once any chat exists the tray vanishes.
 func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2668,6 +2710,7 @@ func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 // chip so the user can scan a multi-target plan and immediately see
 // which ops are dangerous.
 func TestBrowser_PlanCardHighlightsDestructiveTargets(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2710,6 +2753,7 @@ func TestBrowser_PlanCardHighlightsDestructiveTargets(t *testing.T) {
 // timestamp so hovering surfaces 'when did this happen' without
 // adding visual clutter to the row layout.
 func TestBrowser_ChatRowsHaveTimestampTitle(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2736,6 +2780,7 @@ func TestBrowser_ChatRowsHaveTimestampTitle(t *testing.T) {
 // Verifies the kiln world snapshot opt-in: add an entity, see the
 // flash class land on .kiln-panel-snapshot.
 func TestBrowser_FlashOnUpdateSignals(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2841,6 +2886,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 // refinement prompt so users have a third option besides binary
 // Approve/Reject.
 func TestBrowser_PlanCardModifyPrefillsInput(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2876,6 +2922,7 @@ func TestBrowser_PlanCardModifyPrefillsInput(t *testing.T) {
 
 // Chat log uses aria-live so screen readers announce new messages.
 func TestBrowser_ChatLogIsAriaLive(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	attrs := attrValues(t, urlBase, `.kiln-log-wrap`, "role", "aria-live")
 	if attrs[0] != "log" {
@@ -2889,6 +2936,7 @@ func TestBrowser_ChatLogIsAriaLive(t *testing.T) {
 // Reset confirm modal mentions kiln freeze --diff so users have a
 // concrete backup path before destroying their session.
 func TestBrowser_ResetModalMentionsFreezeDiff(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2910,6 +2958,7 @@ func TestBrowser_ResetModalMentionsFreezeDiff(t *testing.T) {
 // /kiln/world JSON is pretty-printed (indented) so a browser tab
 // renders the IR human-readably. Automated parsers don't care.
 func TestBrowser_WorldEndpointReturnsIndentedJSON(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	resp, err := kilnGet(t, urlBase+"/kiln/world")
 	if err != nil {
@@ -2926,6 +2975,7 @@ func TestBrowser_WorldEndpointReturnsIndentedJSON(t *testing.T) {
 // (without affecting modals, only triggered when the textarea
 // is the focused element with a non-empty value).
 func TestBrowser_EscClearsChatInput(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2956,6 +3006,7 @@ func TestBrowser_EscClearsChatInput(t *testing.T) {
 // Tool error rows append the protocol's hint so the user sees
 // what to do next ('— add a propose_plan first', etc).
 func TestBrowser_ErrorRowsIncludeHint(t *testing.T) {
+	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -2996,6 +3047,7 @@ func TestBrowser_ErrorRowsIncludeHint(t *testing.T) {
 
 // World snapshot pill names entities when there are few (≤4).
 func TestBrowser_SnapshotPillNamesEntitiesWhenFew(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3027,6 +3079,7 @@ func TestBrowser_SnapshotPillNamesEntitiesWhenFew(t *testing.T) {
 // computed-style border-left differs between a mutation tool and
 // a plan tool, so the CSS rules are wired correctly.
 func TestBrowser_ToolRowCategoryColorsApply(t *testing.T) {
+	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3072,6 +3125,7 @@ func TestBrowser_ToolRowCategoryColorsApply(t *testing.T) {
 // exists, the suggestions reference its name instead of generic
 // onboarding examples.
 func TestBrowser_QuickstartAdaptsToExistingWorld(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3097,6 +3151,7 @@ func TestBrowser_QuickstartAdaptsToExistingWorld(t *testing.T) {
 // Plan card head shows a relative-time 'proposed Xs ago' chip so
 // users see when the plan landed without checking timestamps.
 func TestBrowser_PlanCardShowsRelativeProposeTime(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3146,6 +3201,7 @@ func TestBrowser_GearModalShowsInstallHintWhenNoAdaptersInstalled(t *testing.T) 
 // data-hui-shortcut-click primitive against the kiln plan card
 // opt-in.
 func TestBrowser_PlanCardYNApprovesAndRejects(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3185,6 +3241,7 @@ func TestBrowser_PlanCardYNApprovesAndRejects(t *testing.T) {
 // only the head + decision status remain. Long sessions stay
 // scannable.
 func TestBrowser_ApprovedPlansCollapse(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3215,6 +3272,7 @@ func TestBrowser_ApprovedPlansCollapse(t *testing.T) {
 // updating live as the user types. Verifies the framework
 // data-cui-charcount-source primitive on the kiln textarea.
 func TestBrowser_InputCharCounterUpdatesLive(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3242,6 +3300,7 @@ func TestBrowser_InputCharCounterUpdatesLive(t *testing.T) {
 // Typed-but-not-sent chat input survives a page reload via
 // localStorage. Clears on send via the form.reset wiring.
 func TestBrowser_DraftPromptPersistsAcrossReload(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3290,6 +3349,7 @@ func TestBrowser_DraftPromptPersistsAcrossReload(t *testing.T) {
 // clipboard and flashes a 'copied' state. Verifies the framework
 // data-hui-copy primitive on the kiln panel opt-in.
 func TestBrowser_CopyTranscriptButtonFlashesCopied(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3336,6 +3396,7 @@ func TestBrowser_CopyTranscriptButtonFlashesCopied(t *testing.T) {
 // Failed tool rows offer a one-click retry that pre-fills the
 // chat input with a retry prompt referencing the original tool + args.
 func TestBrowser_FailedToolRowOffersRetry(t *testing.T) {
+	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3381,6 +3442,7 @@ func TestBrowser_FailedToolRowOffersRetry(t *testing.T) {
 
 // '?' button opens a keyboard-shortcuts help modal.
 func TestBrowser_HelpButtonOpensShortcutsModal(t *testing.T) {
+	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
@@ -3416,6 +3478,7 @@ func TestBrowser_HelpButtonOpensShortcutsModal(t *testing.T) {
 // constraint and grew to fit content, pushing the log past the
 // panel's max-height with no visible scrollbar.
 func TestBrowser_LongChatLogScrollsInsidePanel(t *testing.T) {
+	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 

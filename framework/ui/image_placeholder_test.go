@@ -9,6 +9,7 @@ import (
 const testPlaceholder = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
 
 func TestOptimizedImagePlaceholderPaints(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{
 		Src: "/hero.jpg", Alt: "Hero", Width: 800, Height: 600,
 		Placeholder: testPlaceholder,
@@ -17,6 +18,7 @@ func TestOptimizedImagePlaceholderPaints(t *testing.T) {
 }
 
 func TestPipelineImagePlaceholderPaints(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{
 		Fallback: "/hero.jpg", Alt: "Hero", Width: 800, Height: 600,
 		Sources:     []PipelineSource{{URL: "/hero.webp", Width: 800, Type: "image/webp"}},
@@ -57,6 +59,7 @@ func assertPlaceholderPainted(t *testing.T, out string) {
 // A data: URI needs no network, so lazy-loading or async-decoding the
 // placeholder can only make it paint later than the image it stands in for.
 func TestPlaceholderIsNotLazyOrAsync(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{
 		Src: "/hero.jpg", Alt: "Hero", Width: 800, Height: 600,
 		Placeholder: testPlaceholder,
@@ -122,6 +125,7 @@ func TestBadPlaceholderDegradesSilently(t *testing.T) {
 }
 
 func TestNoPlaceholderMeansNoExtraElement(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{
 		Src: "/hero.jpg", Alt: "Hero", Width: 8, Height: 6,
 	}))
@@ -133,6 +137,7 @@ func TestNoPlaceholderMeansNoExtraElement(t *testing.T) {
 // ─── W5: parity gaps between the two components ─────────────────────
 
 func TestPipelineImageSanitizesFallback(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{
 		Fallback: "javascript:alert(1)", Alt: "x", Width: 8, Height: 6,
 	}))
@@ -145,6 +150,7 @@ func TestPipelineImageSanitizesFallback(t *testing.T) {
 }
 
 func TestPipelineImageSanitizesSources(t *testing.T) {
+	t.Parallel()
 	out := string(PipelineImage(PipelineImageConfig{
 		Fallback: "/ok.jpg", Alt: "x", Width: 8, Height: 6,
 		Sources: []PipelineSource{
@@ -163,6 +169,7 @@ func TestPipelineImageSanitizesSources(t *testing.T) {
 // A comma in a srcset URL splits it into bogus candidates. PipelineImage
 // escaped these already; OptimizedImage did not.
 func TestOptimizedImageEscapesSrcsetCommas(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{
 		Src: "/a.jpg", Alt: "x", Width: 8, Height: 6,
 		Sources: []ImageSource{{URL: "/img/a,b.jpg", Width: 320}},
@@ -180,6 +187,7 @@ func TestOptimizedImageEscapesSrcsetCommas(t *testing.T) {
 // with the stricter Resource policy, which silently swapped it for the blank
 // stub. The image looked broken rather than blocked.
 func TestImageSrcAcceptsRasterDataURL(t *testing.T) {
+	t.Parallel()
 	t.Run("OptimizedImage", func(t *testing.T) {
 		out := string(OptimizedImage(OptimizedImageConfig{
 			Src: testPlaceholder, Alt: "Generated", Width: 20, Height: 20,
@@ -212,6 +220,7 @@ func TestImageSrcAcceptsRasterDataURL(t *testing.T) {
 
 // The looser image policy must not admit non-image data URIs anywhere.
 func TestImageSrcRejectsNonRasterDataURL(t *testing.T) {
+	t.Parallel()
 	out := string(OptimizedImage(OptimizedImageConfig{
 		Src: "data:text/html,<script>alert(1)</script>", Alt: "x", Width: 8, Height: 6,
 	}))
@@ -226,6 +235,7 @@ func TestImageSrcRejectsNonRasterDataURL(t *testing.T) {
 // Gallery is the third <img src> sink in this package and had the same
 // stricter-policy bug as OptimizedImage and PipelineImage.
 func TestGalleryThumbAcceptsRasterDataURL(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{
 		Items: []GalleryItem{{Src: "/full.jpg", Thumb: testPlaceholder, Alt: "Generated"}},
 	}))
@@ -238,6 +248,7 @@ func TestGalleryThumbAcceptsRasterDataURL(t *testing.T) {
 }
 
 func TestGalleryThumbRejectsUnsafeScheme(t *testing.T) {
+	t.Parallel()
 	out := string(Gallery(GalleryConfig{
 		Items: []GalleryItem{{Src: "/full.jpg", Thumb: "javascript:alert(1)", Alt: "x"}},
 	}))
@@ -254,6 +265,7 @@ func TestGalleryThumbRejectsUnsafeScheme(t *testing.T) {
 // work. Pinned here so a future tightening of html.Image does not silently
 // regress it.
 func TestAvatarAcceptsRasterDataURL(t *testing.T) {
+	t.Parallel()
 	out := string(Avatar(AvatarConfig{Name: "Ada Lovelace", Src: testPlaceholder}))
 	if !strings.Contains(out, testPlaceholder) {
 		t.Errorf("data URI avatar was dropped: %s", out)

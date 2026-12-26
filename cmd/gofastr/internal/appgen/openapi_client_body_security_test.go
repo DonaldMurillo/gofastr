@@ -11,6 +11,7 @@ import (
 // re-runs the same grammar on renderClient (the round-4 pinned surface) so
 // the walk can only fire on the self-client template.
 func TestSelfClientRedBodiesBounded(t *testing.T) {
+	t.Parallel()
 	out := renderCLISelfClient(selfClientRedFixtureSpec())
 	for i, line := range strings.Split(out, "\n") {
 		if !strings.Contains(line, "resp.Body") {

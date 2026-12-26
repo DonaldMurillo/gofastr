@@ -17,6 +17,7 @@ import (
 // failure fails Start (framework.TestMainMigrateFailureExitsOne), and exits
 // through framework.MainFunc, which exits non-zero when Start fails.
 func TestInitMainFailsClosedOnMigrationError(t *testing.T) {
+	t.Parallel()
 	bin := BuildGofastrBin(t)
 	work := t.TempDir()
 	cmd := exec.Command(bin, "init", "migrfail", "--module=example.com/migrfail")

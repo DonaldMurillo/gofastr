@@ -52,6 +52,7 @@ var chromeFileNames = []string{
 // packages, so generation refuses instead of writing an app.go that
 // does not build.
 func TestMarketingChromeNeedsModule(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	yml := strings.Replace(clitest.ChromeAppSpecYAML(), "  module: github.com/example/chroma\n", "", 1)
@@ -75,6 +76,7 @@ func TestMarketingChromeNeedsModule(t *testing.T) {
 // for an app spec with no marketing screens (the app shell keeps its
 // sidebar-only frame).
 func TestMarketingChromeShipsOwnedPackages(t *testing.T) {
+	t.Parallel()
 	files := chromeFixture(t)
 	var emitted []string
 	for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -137,6 +139,7 @@ screens:
 // the theme carries the header package's own tokens — declared palette
 // or not, or every var() in the owned sheets reads nothing.
 func TestMarketingChromeAppGoWiring(t *testing.T) {
+	t.Parallel()
 	files := chromeFixture(t)
 	appGo := files["app.go"]
 	if appGo == "" {
@@ -183,6 +186,7 @@ func TestMarketingChromeAppGoWiring(t *testing.T) {
 // app spec with NO declared palette takes: the default theme must still
 // carry siteheader's tokens, or the owned sheets' var() reads nothing.
 func TestMarketingChromeThemeExtendWithoutPalette(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, clitest.MarketingLinksFixtureYAML(false))
@@ -211,6 +215,7 @@ func TestMarketingChromeThemeExtendWithoutPalette(t *testing.T) {
 // also proves that refusal is wired (a dirty template fails generation
 // in mustRenderAppSpecFiles before any assertion here).
 func TestMarketingChromeOwnedSheetsAreClean(t *testing.T) {
+	t.Parallel()
 	files := chromeFixture(t)
 
 	builtins := style.ThemeToTokens(style.DefaultTheme())
@@ -250,6 +255,7 @@ func TestMarketingChromeOwnedSheetsAreClean(t *testing.T) {
 // sheet's source hash is stale the moment it lands, and `gofastr verify`
 // in the generated app fails on it.
 func TestMarketingChromeGeneratedFilesAreCurrent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gofastr.yml")
 	clitest.WriteTestFile(t, path, clitest.ChromeAppSpecYAML())
