@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -96,6 +97,37 @@ func (ds *UIHost) GetActionJS() string {
 	sb := borrowBuilder()
 	defer returnBuilder(sb)
 	for _, name := range slices.Sorted(maps.Keys(ds.actionJS)) {
+		sb.WriteString(ds.actionJS[name])
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// GetActionJSFor returns compiled action JS concatenated, sorted by
+// component id, restricted to components whose type is in types.
+func (ds *UIHost) GetActionJSFor(types map[reflect.Type]bool) string {
+	return ds.getActionJSFiltered(types, nil)
+}
+
+func (ds *UIHost) getActionJSFiltered(types map[reflect.Type]bool, screens map[*app.Screen]bool) string {
+	if len(types) == 0 {
+		return ""
+	}
+	ds.mu.RLock()
+	defer ds.mu.RUnlock()
+
+	sb := borrowBuilder()
+	defer returnBuilder(sb)
+	for _, name := range slices.Sorted(maps.Keys(ds.actionJS)) {
+		if screens != nil {
+			if scr := ds.actionScreens[name]; scr != nil && !screens[scr] {
+				continue
+			}
+		}
+		comp := ds.actionComps[name]
+		if comp == nil || !types[componentTypeKey(reflect.TypeOf(comp))] {
+			continue
+		}
 		sb.WriteString(ds.actionJS[name])
 		sb.WriteString("\n")
 	}

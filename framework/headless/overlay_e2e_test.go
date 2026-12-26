@@ -147,3 +147,26 @@ func TestE2E_OverlayReopenBeforeCloseEvent(t *testing.T) {
 		t.Fatal(failure)
 	}
 }
+
+func TestE2E_OverlayDetachReleasesScrollLock(t *testing.T) {
+	t.Parallel()
+	ctx := overlayPage(t)
+	var locked, unlocked, cleared bool
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#demo-drawer [data-hui-overlay-trigger]`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#demo-drawer dialog')?.open === true`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__gofastr.doc.scrollLocked() === true && document.documentElement.style.overflow === 'hidden'`, &locked),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('demo-drawer').remove(); window.dispatchEvent(new CustomEvent('gofastr:navigate')); true`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.doc.scrollLocked() === false && document.documentElement.style.overflow === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__gofastr.doc.scrollLocked() === false`, &unlocked),
+		chromedptest.EvalInto(`document.documentElement.style.overflow === ''`, &cleared),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !locked {
+		t.Fatal("open overlay did not acquire scroll lock")
+	}
+	if !unlocked || !cleared {
+		t.Errorf("detaching open overlay leaked scroll lock: unlocked=%v overflowCleared=%v", unlocked, cleared)
+	}
+}

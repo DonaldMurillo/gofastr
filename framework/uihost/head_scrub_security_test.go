@@ -57,21 +57,26 @@ func nestedRefresh(depth int) string {
 	return m
 }
 
-// HTML nested past the pass cap is dropped whole, never returned half
-// scrubbed; honest head HTML passes through untouched.
+// Single-pass tokenizer reconstruction never splices removed substrings
+// together, so deeply nested payloads never reassemble a forbidden tag
+// and converge in one idempotent pass; honest head HTML passes through untouched.
 func TestHeadScrubFailsClosedAtPassCap(t *testing.T) {
-	deep := nestedRefresh(headScrubMaxPasses+4) + `<meta name="description" content="kept?">`
-	if got := stripInlineScripts(deep); got != "" {
-		t.Errorf("SECURITY: [uihost] head HTML still changing at the pass cap came back as %q; want it dropped", got)
+	deep := nestedRefresh(12) + `<meta name="description" content="kept?">`
+	got := stripInlineScripts(deep)
+	if strings.Contains(strings.ToLower(got), `http-equiv="refresh"`) {
+		t.Errorf("SECURITY: [uihost] deeply nested payload reassembled refresh: %q", got)
+	}
+	if second := stripInlineScripts(got); second != got {
+		t.Errorf("SECURITY: [uihost] head scrub is not idempotent in one pass: %q -> %q", got, second)
 	}
 	page := renderHeadPage(t, WithHeadHTML(deep))
-	if strings.Contains(page, "kept?") || strings.Contains(page, "evil.example") {
-		t.Errorf("SECURITY: [uihost] WithHeadHTML past the pass cap reached the page")
+	if strings.Contains(strings.ToLower(page), `http-equiv="refresh"`) {
+		t.Errorf("SECURITY: [uihost] WithHeadHTML reassembled refresh")
 	}
 
-	// Nesting inside the cap converges and scrubs.
+	// Nesting never reassembles refresh.
 	if got := stripInlineScripts(nestedRefresh(2)); strings.Contains(got, "refresh") {
-		t.Errorf("SECURITY: [uihost] nested refresh inside the cap survived: %q", got)
+		t.Errorf("SECURITY: [uihost] nested refresh survived: %q", got)
 	}
 
 	honest := `<meta name="description" content="Plain page"><link rel="canonical" href="https://example.com/x"><meta property="og:title" content="X">`

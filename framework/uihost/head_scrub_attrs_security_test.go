@@ -18,6 +18,15 @@ var headScrubAttrBypass = []struct {
 	{"handler-after-closing-quote", `<link rel="stylesheet"onload="alert(1)" href="/a.css">`, `onload=`},
 	{"handler-after-single-quote", `<meta name='x'onfocus='alert(1)'>`, `onfocus=`},
 	{"autofocus-after-closing-quote", `<meta name="x"autofocus>`, `autofocus`},
+	{"unclosed-script-src", `<script src="/evil.js">`, `/evil.js`},
+	{"unclosed-script-inline", `<script>alert(1)`, `alert(1)`},
+	{"script-closing-tag-attrs", `<script>alert(1)</script x>`, `alert(1)`},
+	{"quoted-gt-in-link-preload", `<link data-x=">" rel="preload" as="script" href="https://evil.example/x.js">`, `evil.example`},
+	{"quoted-gt-in-meta-refresh", `<meta data-x=">" http-equiv="refresh" content="0;url=https://evil.example">`, `evil.example`},
+	{"charref-meta-refresh-dec", `<meta http-equiv="&#114;efresh" content="0;url=https://evil.example">`, `evil.example`},
+	{"charref-meta-refresh-hex", `<meta http-equiv="&#x72;efresh" content="0;url=https://evil.example">`, `evil.example`},
+	{"meta-csp-blocked", `<meta http-equiv="Content-Security-Policy" content="default-src *">`, `content-security-policy`},
+	{"meta-set-cookie-blocked", `<meta http-equiv="&#115;et-cookie" content="a=1">`, `set-cookie`},
 }
 
 func TestHeadScrubReadsRealAttributesOnly(t *testing.T) {

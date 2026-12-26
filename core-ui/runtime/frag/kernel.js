@@ -787,7 +787,7 @@
         c.style.cssText = 'position:fixed;top:1rem;inset-inline-end:1rem;z-index:2147483600;display:grid;gap:.5rem;max-width:min(360px,100vw - 2rem)';
         return c;
       });
-      const isAssertive = cfg.variant === 'warning' || cfg.variant === 'danger';
+      const isAssertive = /^(warning|danger|error)$/.test(cfg.variant);
       // mk: tiny element builder (tag, cssText, textContent), inline
       // styles + textContent only (no innerHTML) so a malicious title
       // can't inject script. Styling is the bare minimum that reads as

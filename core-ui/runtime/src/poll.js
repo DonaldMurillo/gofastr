@@ -396,7 +396,7 @@
           current = base; // success resets any prior back-off
           for (const k in state) {
             if (!Object.prototype.hasOwnProperty.call(state, k)) continue;
-            const prev = NS._signals[k];
+            const prev = Object.prototype.hasOwnProperty.call(NS._signals, k) ? NS._signals[k] : null;
             const next = state[k];
             if (prev && sameValue(prev.value, next)) continue; // skip no-op write
             NS.setSignal(k, next);
