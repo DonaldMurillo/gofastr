@@ -509,36 +509,28 @@ func TestRegisteredBehaviorSources_TarNegativeCases(t *testing.T) {
 			t.Fatal("directive separated by an intervening decl returned no error")
 		}
 	})
+}
 
-	t.Run("blank line between directive and var is accepted", func(t *testing.T) {
-		root, write := scratchTree(t)
-		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\n\nvar archiveGZ []byte\n")
-		write("a/beh.go", behSrc)
-		write("a/beh.js", "(function () { 'use strict'; })();\n")
-		files, err := RegisteredBehaviorSources(root)
-		if err != nil {
-			t.Fatalf("blank-separated //go:embed rejected: %v", err)
-		}
-		got := relSet(t, root, files)
-		if len(got) != 1 || !got["a/beh.js"] {
-			t.Fatalf("found %v, want only a/beh.js", files)
-		}
-	})
-
-	t.Run("directive between standalone var keyword and spec is accepted", func(t *testing.T) {
-		root, write := scratchTree(t)
-		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\nvar\n//go:embed behaviors.tar.gz\narchiveGZ []byte\n")
-		write("a/beh.go", behSrc)
-		write("a/beh.js", "(function () { 'use strict'; })();\n")
-		files, err := RegisteredBehaviorSources(root)
-		if err != nil {
-			t.Fatalf("//go:embed after a standalone var keyword rejected: %v", err)
-		}
-		got := relSet(t, root, files)
-		if len(got) != 1 || !got["a/beh.js"] {
-			t.Fatalf("found %v, want only a/beh.js", files)
-		}
-	})
+func TestRegisteredBehaviorSources_AcceptedArchiveEmbedLayouts(t *testing.T) {
+	behSrc := "package a\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n\nvar js = behaviorsFS.MustString(\"beh.js\")\nvar _ = registry.RegisterBehavior(\"a\", js)\n"
+	for _, tc := range []struct{ name, archive string }{
+		{"blank line between directive and var", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\n\nvar archiveGZ []byte\n"},
+		{"directive between standalone var keyword and spec", "package a\n\nimport _ \"embed\"\n\nvar\n//go:embed behaviors.tar.gz\narchiveGZ []byte\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, write := scratchTree(t)
+			write("a/archive.go", tc.archive)
+			write("a/beh.go", behSrc)
+			write("a/beh.js", "(function () { 'use strict'; })();\n")
+			files, err := RegisteredBehaviorSources(root)
+			if err != nil {
+				t.Fatalf("archive //go:embed rejected: %v", err)
+			}
+			if got := relSet(t, root, files); len(got) != 1 || !got["a/beh.js"] {
+				t.Fatalf("found %v, want only a/beh.js", files)
+			}
+		})
+	}
 }
 
 func TestRegisteredBehaviorSources_EmbedDirectivePhysicalLines(t *testing.T) {
