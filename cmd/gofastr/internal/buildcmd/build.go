@@ -258,7 +258,7 @@ func applyScopedExtraLDFlags(specs []ldflagSpec, extra ldflagSpec) []ldflagSpec 
 	inherited := ""
 	out := make([]ldflagSpec, 0, len(specs)+1)
 	for _, s := range specs {
-		if s.pattern == "" || s.pattern == "all" || s.pattern == "main" || s.pattern == extra.pattern {
+		if s.pattern == "" || s.pattern == "all" || s.pattern == extra.pattern {
 			inherited = s.args
 		}
 		if s.pattern == extra.pattern {

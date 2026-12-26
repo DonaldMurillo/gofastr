@@ -192,6 +192,14 @@ func TestFallbackDriftInDesignSystemStylesheetIsReported(t *testing.T) {
 func TestFallbackDriftStylesheetMultilineDarkPreludeAndDeclStrings(t *testing.T) {
 	assertDesignStylesheetRule(t, stylesheetRuleCheck{
 		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/url.css",
+		css: "@media (prefers-color-scheme: dark) {\n" +
+			"  .icon { background-image: url(\"icons/}.svg\"); }\n" +
+			"  .card { color: var(--color-danger, #F87171); }\n" +
+			"}\n",
+	})
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
 		rel:    "framework/ui/styles/dark.css",
 		css: "@media (prefers-color-scheme: dark)\n" +
 			"{\n" +
@@ -223,10 +231,20 @@ func TestFallbackDriftGoLiteralsScopePendingDarkPreludes(t *testing.T) {
 		"{\n"+
 		"  .dark { color: var(--color-danger, #F87171); }\n"+
 		"}`\n"+
-		"var joined = \"@media (prefers-color-scheme: dark)\\n\" +\n"+
-		"\"{\\n  .dark2 { color: var(--color-danger, #F87171); }\\n}\"\n")
+		"func media(ss *style.StyleSheet) {\n"+
+		"\tss.Media(\"(prefers-color-scheme: dark)\", func(inner *style.StyleSheet) {\n"+
+		"\t\tinner.Rule(\".card\").\n"+
+		"\t\t\tSet(\"color\", \"var(--color-danger, #F87171)\").End()\n"+
+		"\t})\n"+
+		"}\n"+
+		"func build(b *strings.Builder) {\n"+
+		"\tb.WriteString(\"@media (prefers-color-scheme: dark) {\")\n"+
+		"\tb.WriteString(\".x { color: var(--color-danger, #F87171); }\")\n"+
+		"\tb.WriteByte('}')\n"+
+		"}\n"+
+		"const after = `.y { color: var(--color-danger, #B91C1C); }`\n")
 	if found := countRule(t, ds, contracts.RuleFallbackDrift); len(found) != 0 {
-		t.Fatalf("separate dark selector literal must not leak pending dark state, and multiline literals must stay dark: %v", found)
+		t.Fatalf("separate dark selector literal must not leak pending dark state, multiline raw literals and Media callbacks must stay dark, and WriteByte('}') must close the block: %v", found)
 	}
 	bad := designFixture(t, "framework/ui/bad.go", "package ui\n\n"+
 		"var multiline = `\n"+

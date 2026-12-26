@@ -306,6 +306,9 @@ func embedDirectives(fset *token.FileSet, f *ast.File) map[string][]string {
 func collectVarEmbeds(fset *token.FileSet, comments []*ast.CommentGroup, prevDeclEnd token.Pos, gd *ast.GenDecl, out map[string][]string) {
 	if !gd.Lparen.IsValid() {
 		patterns := embedPatternsInRange(fset, comments, prevDeclEnd, gd.Pos())
+		if len(gd.Specs) > 0 {
+			patterns = append(patterns, embedPatternsInRange(fset, comments, gd.Pos(), gd.Specs[0].Pos())...)
+		}
 		recordSpecEmbeds(gd.Specs, patterns, out)
 		return
 	}
