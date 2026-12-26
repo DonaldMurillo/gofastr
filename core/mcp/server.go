@@ -100,7 +100,7 @@ func (t Tool) listingGate() func(ctx context.Context) error {
 	}
 	return func(ctx context.Context) error {
 		for _, g := range gates {
-			if err := g(ctx); err != nil {
+			if err := gatedCall(g, ctx); err != nil {
 				return err
 			}
 		}
