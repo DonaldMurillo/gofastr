@@ -51,24 +51,38 @@ var pageLinkAttr = regexp.MustCompile(`(?i)([\s](?:href|action|data-cui-push-sta
 func (b *Builder) slashPageLinks(page string, pages map[string]bool) string {
 	return pageLinkAttr.ReplaceAllStringFunc(page, func(m string) string {
 		sub := pageLinkAttr.FindStringSubmatch(m)
-		p := sub[2]
-		rel := p
-		if b.BasePath != "" {
-			var ok bool
-			if rel, ok = strings.CutPrefix(p, b.BasePath); !ok || (rel != "" && rel[0] != '/') {
-				return m
-			}
-		}
-		if rel == "" {
-			rel = "/"
-		} else if strings.HasSuffix(rel, "/") {
+		norm := b.slashTargetURL(sub[2]+sub[3], pages)
+		if norm == sub[2]+sub[3] {
 			return m
 		}
-		if key := coreapp.RoutePath(rel); !pages[key] && !pages[key+"/"] {
-			return m
-		}
-		return sub[1] + slashed(p) + sub[3] + `"`
+		return sub[1] + norm + `"`
 	})
+}
+
+func (b *Builder) slashTargetURL(target string, pages map[string]bool) string {
+	p, rest := target, ""
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		p, rest = target[:i], target[i:]
+	}
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+		return target
+	}
+	rel := p
+	if b.BasePath != "" {
+		var ok bool
+		if rel, ok = strings.CutPrefix(p, b.BasePath); !ok || (rel != "" && rel[0] != '/') {
+			return target
+		}
+	}
+	if rel == "" {
+		rel = "/"
+	} else if strings.HasSuffix(rel, "/") {
+		return target
+	}
+	if key := coreapp.RoutePath(rel); !pages[key] && !pages[key+"/"] {
+		return target
+	}
+	return slashed(p) + rest
 }
 
 func slashed(p string) string {
@@ -100,7 +114,7 @@ func (b *Builder) slashLinks(res Result, exportedRoutes map[string]bool) error {
 		if err != nil {
 			return fmt.Errorf("static: slash page links: %w", err)
 		}
-		out := b.filterRouteGraph(b.slashPageLinks(string(page), pages), exportedRoutes)
+		out := b.filterRouteGraph(b.slashPageLinks(string(page), pages), exportedRoutes, pages)
 		if out != string(page) {
 			if err := b.writeGenerated(f, []byte(out)); err != nil {
 				return err
@@ -110,7 +124,7 @@ func (b *Builder) slashLinks(res Result, exportedRoutes map[string]bool) error {
 	return nil
 }
 
-func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) string {
+func (b *Builder) filterRouteGraph(page string, exportedRoutes, pages map[string]bool) string {
 	if exportedRoutes == nil {
 		return page
 	}
@@ -123,7 +137,7 @@ func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) 
 		kept := make([]json.RawMessage, 0, len(entries))
 		for _, raw := range entries {
 			if b.routeEntryExported(raw, exportedRoutes) {
-				kept = append(kept, raw)
+				kept = append(kept, b.slashRouteEntryRedirect(raw, pages))
 			}
 		}
 		body, err := marshalScriptJSON(kept)
@@ -132,6 +146,38 @@ func (b *Builder) filterRouteGraph(page string, exportedRoutes map[string]bool) 
 		}
 		return m[1] + body + m[3]
 	})
+}
+
+func (b *Builder) slashRouteEntryRedirect(raw json.RawMessage, pages map[string]bool) json.RawMessage {
+	if len(pages) == 0 {
+		return raw
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return raw
+	}
+	redirRaw, ok := obj["redirect"]
+	if !ok {
+		return raw
+	}
+	var target string
+	if err := json.Unmarshal(redirRaw, &target); err != nil || target == "" {
+		return raw
+	}
+	norm := b.slashTargetURL(target, pages)
+	if norm == target {
+		return raw
+	}
+	encoded, err := json.Marshal(norm)
+	if err != nil {
+		return raw
+	}
+	obj["redirect"] = encoded
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func (b *Builder) routeEntryExported(raw json.RawMessage, exportedRoutes map[string]bool) bool {
