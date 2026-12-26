@@ -103,9 +103,9 @@ const onPage = `document.getElementById('page')?.textContent === `
 // fix the load took no epoch, so the module's arrival swapped /b in
 // over the page the reader chose to keep.
 func TestDeclinedLeaveDropsColdEnvelopeNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := coldEnvelopeSite(t, true)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var path, page, edit string
 	var soft bool
 	if err := chromedp.Do(ctx,
@@ -141,9 +141,9 @@ func TestDeclinedLeaveDropsColdEnvelopeNav(t *testing.T) {
 // the design (the first load's late arrival must not land /b), not a
 // fix: it passes before and after.
 func TestSecondClickWinsColdEnvelopeNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := coldEnvelopeSite(t, true)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var path, page string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -180,9 +180,9 @@ const openDrawer = `(() => {
 // by an epoch its own listener had not recorded yet, so the drawer
 // marked the page left.
 func TestDrawerOpenedOnNavigateMarksTheDestination(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := coldEnvelopeSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var marks string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
@@ -205,9 +205,9 @@ func TestDrawerOpenedOnNavigateMarksTheDestination(t *testing.T) {
 // the envelope module. A drawer opened meanwhile marks /b, the page
 // still shown, not /c, which the URL already names.
 func TestDrawerDuringColdEnvelopeNavMarksTheShownPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := coldEnvelopeSite(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var marks string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),

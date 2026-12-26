@@ -21,7 +21,7 @@ import (
 // layer's slot, below the newer navigation's shallower boundary)
 // stayed aria-busy for good once the newer navigation failed.
 func TestSupersededLoadingWaitClearsItsMarks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestSupersededLoadingWaitClearsItsMarks(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var busy []string
 	var loaded bool
 	if err := chromedp.Do(ctx,
