@@ -21,7 +21,7 @@ import (
 //
 // A non-JSON intercepted form must therefore fall back to a native submit.
 func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var posts atomic.Int32
 
 	js, err := RuntimeJS()
@@ -58,7 +58,7 @@ func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),
@@ -80,7 +80,7 @@ func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
 // Either way the browser leaves the page for a raw error and the user's
 // input is gone, which is worse than staying put. Warning is the remedy.
 func TestRPCFormIsNotNativelySubmittedWhenModuleMissing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var posts atomic.Int32
 
 	js, err := RuntimeJS()
@@ -117,7 +117,7 @@ func TestRPCFormIsNotNativelySubmittedWhenModuleMissing(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	var stillThere string
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`go`)),

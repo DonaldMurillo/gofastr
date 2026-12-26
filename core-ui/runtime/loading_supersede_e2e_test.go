@@ -21,7 +21,7 @@ import (
 // down (the winner takes the loser's park over), and after it (the
 // loser puts its park back, and the winner parks the originals).
 func TestSupersededNavKeepsPark(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, c := range []struct {
 		name        string
 		winnerShows bool
@@ -32,7 +32,7 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			tpl := `<template data-cui-loading="l:x" data-cui-after="300" data-cui-min="0"><span id="skeleton">SKELETON</span></template>`
 			r := newGapRig(t, tpl, "", "/d")
-			ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 			warmModule(t, ctx, r)
 			chromedptest.MustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('main').firstChild.__orig = true`),
@@ -71,13 +71,13 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 // content on settled the loser's entry, dropping its park, so the
 // region stayed on the loser's skeleton after the winner landed.
 func TestSweepRestoresUnfilledRegion(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tpl := `<template data-cui-loading="l:x#aside" data-cui-after="300" data-cui-min="0"><span id="sk-aside">ASIDE-SKELETON</span></template>`
 	r := newGapRig(t, tpl, "", "")
 	r.mu.Lock()
 	r.noAside = map[string]bool{"/d": true}
 	r.mu.Unlock()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second), chromedptest.Reusable())
 	warmModule(t, ctx, r)
 	var before string
 	if err := chromedp.Do(ctx,

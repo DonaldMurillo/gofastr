@@ -52,9 +52,9 @@ func busyRig(t *testing.T, page string) (*httptest.Server, *atomic.Int32, chan s
 // sends one request per settled dispatch: a second click while the first
 // is in flight is dropped, on the cold-module path and the warm one.
 func TestBusyRPCTriggerSendsOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv, hits, hold := busyRig(t, `<span id="go" data-cui-rpc="/rpc">Go</span>`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	twice := `(() => { const g = document.getElementById('go'); g.click(); g.click(); })()`
 	if err := chromedp.Do(ctx,
@@ -83,9 +83,9 @@ func TestBusyRPCTriggerSendsOnce(t *testing.T) {
 // A control carries a value, so a second change while the first is in
 // flight still goes out: the server must see the newest state.
 func TestControlRPCSendsEveryChange(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv, hits, _ := busyRig(t, `<input type="checkbox" id="go" name="on" data-cui-rpc="/rpc">`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Evaluate[chromedp.Void](`(() => { const g = document.getElementById('go'); g.click(); g.click(); })()`),
@@ -104,7 +104,7 @@ func TestControlRPCSendsEveryChange(t *testing.T) {
 // first answers, the next submit goes out. A PATCH form keeps the
 // newest-value rule: every submit reaches the server.
 func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	thrice := `(() => { const f = document.getElementById('f'); f.requestSubmit(); f.requestSubmit(); f.requestSubmit(); })()`
 	for _, tc := range []struct {
 		method string
@@ -112,7 +112,7 @@ func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 	}{{"POST", 1}, {"PATCH", 3}} {
 		t.Run(tc.method, func(t *testing.T) {
 			srv, hits, hold := busyRig(t, `<form id="f" data-cui-rpc="/rpc" data-cui-rpc-method="`+tc.method+`"><input name="title" value="x"><button type="submit">Save</button></form>`)
-			ctx := chromedptest.Context(t)
+			ctx := chromedptest.Context(t, chromedptest.Reusable())
 			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(srv.URL),
 				chromedp.Evaluate[chromedp.Void](thrice),

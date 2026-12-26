@@ -168,7 +168,7 @@ Build overrides from your app theme (not bare `theme.Default()`) so custom fonts
 
 **Component options** (`theme.Overrides.Components`) change how component families draw across the whole theme (or inside a `ui.Themed` scope):
 
-- `Density`: `theme.Comfortable` (44px controls via `--spacing-touch-target`) or `theme.Compact` (36px). Explicit component `Size` always wins over density.
+- `Density`: `theme.Comfortable` (44px controls via `--spacing-touch-target`) or `theme.Compact` (36px). Explicit component `Size` always wins over density. On coarse pointers, `ui.ButtonSizeSmall` keeps both dimensions at least `--spacing-touch-target` (44px by default), including icon-only buttons.
 - `Button.Treatment`: `theme.Filled`, `theme.Outline`, or `theme.Soft` — controls *how* semantic variants (`ButtonPrimary`, `ButtonDanger`) draw without changing what they mean.
 - `Button.Radius`: `theme.Round`, `theme.Square`, `theme.Pill`.
 - `Field.Layout`: `theme.Stacked` or `theme.Inline` (stacks automatically on narrow widths); `Field.Radius`: `theme.FieldRound` or `theme.FieldSquare`.

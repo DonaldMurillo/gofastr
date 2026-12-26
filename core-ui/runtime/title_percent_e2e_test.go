@@ -18,7 +18,7 @@ import (
 // percent-encoding (a proxy or another server writing it raw) is kept
 // as sent.
 func TestNavKeepsPercentTitle(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestNavKeepsPercentTitle(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var path, stamp, title, rawPath, rawStamp, rawTitle string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

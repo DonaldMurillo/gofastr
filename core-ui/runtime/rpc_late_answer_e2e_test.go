@@ -26,7 +26,7 @@ var lateAnswers = map[string]string{
 // and a failed body read, a rejected fetch or a redirect wrote a
 // network error into it and dispatched a formresult on /b.
 func TestLateAnswerLeavesTheNextPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, answer := range []string{"200", "422 body", "rejected", "redirect"} {
 			if kind == "plain" && answer == "redirect" {
@@ -41,7 +41,7 @@ func lateAnswerLeavesNextPage(t *testing.T, kind, answer string) {
 	form := strings.Replace(commitForm(kind), `data-cui-rpc-method="POST"`,
 		`data-cui-rpc-method="POST" data-cui-rpc-signal="save-result"`, 1)
 	srv := commitSite(t, form, true, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	hold := `const base = window.__gofastr_transport;
 window.__gofastr_transport = (input, init) => {
   if (!String((input && input.url) || input).includes('/rpc/refuse')) return base(input, init);

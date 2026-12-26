@@ -68,6 +68,12 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "list-unknown-flag", args: []string{"list", "--json", "--unknown-json-parity"}, code: 2},
 			{name: "doctor-missing", args: []string{"doctor", "missing-plugin", "--json"}, code: 1},
 		},
+		"audit": {
+			{name: "code-recipes-success", args: []string{"code", "recipes", "--json"}},
+			{name: "code-unknown-flag", args: []string{"code", "--json", "--unknown-json-parity"}, code: 2},
+			{name: "taste-profile-success", args: []string{"taste", "profile", "--json"}},
+			{name: "ui-unknown-flag", args: []string{"ui", "--json", "--unknown-json-parity"}, code: 2},
+		},
 	}
 	skipped := map[string]string{
 		"dev": "dev stays alive after emitting readiness; devcmd.TestPreviewJSONReadiness covers its output and TestDevJSONStartupFailure its failures",
@@ -440,6 +446,16 @@ func TestJSONModeDecisions(t *testing.T) {
 		{"plugin", []string{"doctor", "--json"}, true},
 		{"plugin", []string{"list"}, false},
 		{"plugin", []string{"add", "tool", "/bin/tool", "--", "--json"}, false},
+		{"audit", []string{"code", "--json"}, true},
+		{"audit", []string{"code", "recipes", "--json"}, true},
+		{"audit", []string{"code", "hook", "--json"}, false},
+		{"audit", []string{"ui", "--json"}, true},
+		{"audit", []string{"taste", "profile", "--json"}, true},
+		{"audit", []string{"taste", "train", "--json"}, true},
+		{"audit", []string{"taste", "label", "--json"}, false},
+		{"audit", []string{"deps", "--json"}, false},
+		{"audit", []string{"a11y", "--json"}, false},
+		{"audit", []string{"model", "status", "--json"}, false},
 	} {
 		command := findCommand(fixture.command)
 		if got := command.json(fixture.args); got != fixture.want {

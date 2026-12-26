@@ -17,7 +17,7 @@ import (
 )
 
 func TestRPCRequestContentTypes(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "GET", "HEAD", "multipart"} {
 		t.Run(method, func(t *testing.T) { rpcRequestContentType(t, method) })
 	}
@@ -28,7 +28,7 @@ func TestRPCRequestContentTypes(t *testing.T) {
 func rpcRequestContentType(t *testing.T, method string) {
 	var received atomic.Pointer[formRequest]
 	srv := rpcContentTypeServer(t, method, &received)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Click(chromedp.ID(`go`)),
@@ -87,7 +87,7 @@ func rpcContentTypeServer(t *testing.T, method string, received *atomic.Pointer[
 }
 
 func TestRPCMixedCaseJSONResponse(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -105,7 +105,7 @@ func TestRPCMixedCaseJSONResponse(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	for _, ct := range []string{"Application/JSON; charset=utf-8", "application/json charset=utf-8", "text/plain", ""} {
 		want := "string"
 		if strings.Contains(mediatype.Fold(ct), "application/json") {
