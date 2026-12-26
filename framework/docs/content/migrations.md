@@ -7,7 +7,7 @@ GoFastr supports two complementary migration paths that share the same DDL type 
 
 Neither path migrates rows from another database; see [Data export & import](data-export.md#what-this-does-not-do) for one-off copy jobs.
 
-If you need to detect the dialect yourself, use `migrate.DetectDialectStrictContext(ctx, db)` from `framework/migrate`. It returns an error if the database stays unreachable and stops probing or waiting to retry when `ctx` ends. Auto-migration, schema diffing, seeding, and the stale owner foreign key scan use the same probe. To ask once with no retries, `query.ProbePostgres(ctx, q)` from `core/query` runs the same `SELECT version()` check on a `*sql.DB`, `*sql.Tx` or `*sql.Conn` and returns the query's error instead of a guess.
+If you need to detect the dialect yourself, use `migrate.DetectDialectStrictContext(ctx, db)` from `framework/migrate`, or `query.ProbePostgresStrict(ctx, q)` from `core/query` directly on a `*sql.DB`, `*sql.Tx` or `*sql.Conn`. Both retry transient failures, treat deterministic non-Postgres errors (such as SQLite's `no such function: version`) as non-Postgres without retrying, return a DSN-redacted error if the database stays unreachable, and stop probing or waiting to retry when `ctx` ends. Auto-migration, schema diffing, seeding, the stale owner foreign key scan, and the SQL stores (`outbox`, `access`, `queue`, `webhook`, `admin`, `middleware`, `a2a`, `featureflag`) all use the same strict probe. To ask once with no retries, `query.ProbePostgres(ctx, q)` from `core/query` runs one `SELECT version()` check on a `*sql.DB`, `*sql.Tx` or `*sql.Conn` and returns the query's error instead of a guess.
 
 ## SQL file format
 

@@ -85,8 +85,14 @@ func NewSQLIdempotencyStore(db *sql.DB, opts ...SQLIdempotencyOption) (*SQLIdemp
 	if s.dialect != "postgres" && s.dialect != "sqlite" {
 		return nil, fmt.Errorf("idempotency: unsupported dialect %q (want postgres or sqlite)", s.dialect)
 	}
-	if !s.dialectPinned && query.IsPostgres(db) {
-		s.dialect = "postgres"
+	if !s.dialectPinned {
+		pg, err := query.ProbePostgresStrict(context.Background(), db)
+		if err != nil {
+			return nil, fmt.Errorf("idempotency: detect dialect: %w", err)
+		}
+		if pg {
+			s.dialect = "postgres"
+		}
 	}
 	if err := s.ensureTable(); err != nil {
 		return nil, fmt.Errorf("ensure table: %w", err)
