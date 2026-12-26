@@ -9,7 +9,7 @@ import (
 )
 
 func TestNestedDropdownKeepsAncestors(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := startPollServer(t, `<!doctype html><html><head><title>Nested menus</title></head><body>
 <div data-cui-dropdown-wrap><button id="outer" data-cui-dropdown>Outer</button><div id="outer-panel" data-cui-dropdown-panel hidden>
   <div data-cui-dropdown-wrap><button id="middle" data-cui-dropdown>Middle</button><div id="middle-panel" data-cui-dropdown-panel hidden>
@@ -18,7 +18,7 @@ func TestNestedDropdownKeepsAncestors(t *testing.T) {
   </div></div>
 </div></div>
 <button id="outside">Outside</button><script src="/__gofastr/runtime.js"></script></body></html>`, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
 		chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.dropdown`),

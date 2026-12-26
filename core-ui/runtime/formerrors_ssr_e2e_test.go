@@ -43,11 +43,11 @@ const ssrErrorState = `JSON.stringify({
 // message. Before the fix clear() emptied only nodes the module had
 // filled, so A's stale message stayed on screen.
 func TestSSRErrorClearedOnJSRetry(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := formErrorsServer(t, ssrErroredFormPage, func(int32) (int, string) {
 		return http.StatusUnprocessableEntity, `{"error":"validation failed","fields":{"b":["B is still wrong"]}}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var state string
 	if err := chromedp.Do(ctx,
@@ -69,11 +69,11 @@ func TestSSRErrorClearedOnJSRetry(t *testing.T) {
 // succeeds. The formerrors module has not loaded (nothing failed yet
 // in this document), and the server's messages still have to go.
 func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := formErrorsServer(t, ssrErroredFormPage, func(int32) (int, string) {
 		return http.StatusOK, `{"ok":true}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var state string
 	if err := chromedp.Do(ctx,
@@ -97,7 +97,7 @@ func TestSSRErrorClearedOnJSSuccess(t *testing.T) {
 // bridge alike. Before the fix both looked for an error inside the form
 // only, so they never loaded the module and the message stayed.
 func TestSSRExternalErrorClearedOnJSSuccess(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	outside := map[string]string{
 		"field": `<div data-hui-field=""><label for="x">X</label>
   <input id="x" name="x" form="f" value="" aria-invalid="true" aria-describedby="x-error">
@@ -131,7 +131,7 @@ func runExternalErrorSuccess(t *testing.T, page string) {
 	srv := formErrorsServer(t, page, func(int32) (int, string) {
 		return http.StatusOK, `{"ok":true}`
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var cold bool
 	var state string
 	if err := chromedp.Do(ctx,

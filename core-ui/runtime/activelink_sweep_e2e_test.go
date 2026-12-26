@@ -104,9 +104,9 @@ func ariaCurrent(id string) string {
 // navigation happened), and loses it after a client navigation to
 // /settings. Before the fix the load-time sweep cleared it at once.
 func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := activelinkSweepServer(t, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var loaded bool
 	var orders string
@@ -150,10 +150,10 @@ func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
 // load, its sweep clears the first-paint mark the navigation left on
 // the old leaf. Holding the module's response makes the order certain.
 func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	hold := make(chan struct{})
 	srv := activelinkSweepServer(t, hold)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var loaded, soft bool
 	var orders, settings string
@@ -253,9 +253,9 @@ func tabStripServer(t *testing.T) *httptest.Server {
 // tab when another tab matched the URL exactly, at load and inside a
 // navigation's freshly swapped markup alike.
 func TestTabStripKeepsOneCurrentTab(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := tabStripServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	var loaded, soft bool
 	var all, open string

@@ -147,9 +147,9 @@ func envelopeSeedServer(t *testing.T) *httptest.Server {
 // kept the page left's quantity under the first page's markup, and a
 // page re-captured on leave lost the seed its own envelope carried.
 func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	qty := func(dst *string) chromedp.Action[chromedp.Void] {
 		return chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, dst)
 	}
@@ -205,9 +205,9 @@ func TestEnvelopeReplayRestoresPageSignals(t *testing.T) {
 // reader set while the filled /a and the replayed boot page showed the
 // server's 0.
 func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var onA, back string
 	var soft bool
 	if err := chromedp.Do(ctx,
@@ -238,9 +238,9 @@ func TestEnvelopeSwapShowsStoredGlobal(t *testing.T) {
 }
 
 func TestEnvelopeSeedsPrototypeNamedGlobals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	type snapshot struct {
 		Name, Value, Text string
 		Own, Global       bool
@@ -325,9 +325,9 @@ func assertEnvelopePagePrototypeKeys(t *testing.T, ctx context.Context, baseURL 
 // route.* fold to fall back on, so Forward replayed /a's markup with the
 // quantity Back had restored (#614).
 func TestInvalidatedPageKeepsSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var back, fwd string
 	var soft bool
 	if err := chromedp.Do(ctx,
@@ -371,10 +371,10 @@ func TestInvalidatedPageKeepsSeed(t *testing.T) {
 // outlet sits inside the slot, which loads the envelope module and lets a
 // plain partial apply.
 func TestEnvelopePlainPartialKeepsSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := plainPartialSeedServer(t)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var onP, home1, replayP string
 	var soft bool
 	if err := chromedp.Do(ctx,
@@ -480,7 +480,7 @@ func plainPartialSeedServer(t *testing.T) *httptest.Server {
 // the whole-main fallback) read no seed at all, so the store kept the
 // boot page's quantity.
 func TestEnvelopeDocSwapAppliesPageSignals(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
 	for _, tc := range []struct{ link, screen, want string }{
 		{"#goC", "#screen-c", "7"},
@@ -495,7 +495,7 @@ func TestEnvelopeDocSwapAppliesPageSignals(t *testing.T) {
 // document showing screen and checks its quantity is want, live and on
 // the cached replay, with the user's global cart kept.
 func docSwapAppliesSeed(t *testing.T, srv *httptest.Server, link, screen, want string) {
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var qty, back, cart string
 	var soft bool
 	if err := chromedp.Do(ctx,
@@ -538,9 +538,9 @@ func docSwapAppliesSeed(t *testing.T, srv *httptest.Server, link, screen, want s
 // page that has its l:other layer, here /c2, and the leave capture
 // carries /c's own seed forward.
 func TestEnvelopeCrossChainEntryKeepsSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	srv := envelopeSeedServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var onC2, back string
 	var soft bool
 	if err := chromedp.Do(ctx,

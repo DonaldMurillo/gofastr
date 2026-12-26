@@ -21,7 +21,7 @@ import (
 // (b) the only dynamic request the click triggered was the single
 // producer RPC, every other path counter stays zero.
 func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var c1Before, c2Before, c1After, c2After string
 	if err := chromedp.Do(ctx,

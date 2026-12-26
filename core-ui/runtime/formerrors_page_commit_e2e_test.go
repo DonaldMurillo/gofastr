@@ -105,7 +105,7 @@ func commitForm(kind string) string {
 // dropped on /b. Before the fix the epoch moved when the navigation
 // started, so the submit took /b's epoch and its refusal read on /b.
 func TestRefusalSentDuringNavigationIsDroppedAfterCommit(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, envelope := range []bool{false, true} {
 			name := kind + " plain navigator"
@@ -119,7 +119,7 @@ func TestRefusalSentDuringNavigationIsDroppedAfterCommit(t *testing.T) {
 
 func runSentDuringNavigation(t *testing.T, kind string, envelope bool) {
 	srv := commitSite(t, commitForm(kind), true, envelope)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var soft, envelopeRan bool
 	var region string
 	var invalid int
@@ -155,7 +155,7 @@ func runSentDuringNavigation(t *testing.T, kind string, envelope bool) {
 // Before the fix the failed navigation moved the epoch and the refusal
 // was dropped: Save did nothing the reader could see.
 func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, kind := range []string{"rpc", "plain"} {
 		for _, inLayout := range []bool{false, true} {
 			name := kind + " in main"
@@ -169,7 +169,7 @@ func TestRefusalAfterFailedNavigationIsReported(t *testing.T) {
 
 func runAfterFailedNavigation(t *testing.T, kind string, inLayout bool) {
 	srv := commitSite(t, commitForm(kind), inLayout, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var soft bool
 	var region, path string
 	if err := chromedp.Do(ctx,
@@ -204,7 +204,7 @@ func runAfterFailedNavigation(t *testing.T, kind string, inLayout bool) {
 // never reported clean (a leave guard would drop its dirt). Before the
 // fix the older success cleared the newer refusal and reported ok.
 func TestPlainFormOlderSuccessKeepsNewerRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ addEventListener('gofastr:formresult', (e) => (window.__results ||= []).push(e.d
 	t.Cleanup(srv.Close)
 
 	const older, newer = `email=old%40example.com`, `email=new%40example.com`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var invalid, region string
 	var results []bool
 	if err := chromedp.Do(ctx,
@@ -291,7 +291,7 @@ addEventListener('gofastr:formresult', (e) => (window.__results ||= []).push(e.d
 // still refused, until it saves too. Before the fix the first save
 // emptied the whole region.
 func TestOneFormSuccessKeepsTheOthersRefusal(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +339,7 @@ window.__gofastr_transport = (input, init) => {
 	t.Cleanup(srv.Close)
 
 	const regionText = `document.getElementById('cui-form-errors')?.textContent || ''`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var both, afterA, afterB string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
