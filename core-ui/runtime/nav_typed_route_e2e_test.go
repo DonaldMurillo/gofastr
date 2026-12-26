@@ -20,7 +20,7 @@ import (
 // int entry's docScripts, sees no document boundary, and keeps the
 // scoped capability on an unscoped page through a partial swap.
 func TestTypedSegmentPicksServerRoute(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func TestTypedSegmentPicksServerRoute(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var sameAfter34, sameAfterHelp, capAfterHelp bool
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/orders/12"),

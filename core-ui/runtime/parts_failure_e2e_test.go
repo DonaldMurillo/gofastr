@@ -18,7 +18,7 @@ import (
 // error state: data-cui-loadstate="error" and the runtime's phrase in
 // place of the loading content, which otherwise stayed for good.
 func TestPartFailureRetriesThenErrors(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const msg = "This section could not load."
 	for _, tc := range []partFailureCase{
 		{"retry lands", 1, false, "PART-A-ASIDE", ""},
@@ -70,7 +70,7 @@ func partFailureRetries(t *testing.T, tc partFailureCase) {
 	} else {
 		release = s.gatePart(t, "/a|aside")
 	}
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
