@@ -154,23 +154,32 @@ type auditHookPayload struct {
 	} `json:"tool_input"`
 }
 
+type hookAuditGroup struct {
+	root    string
+	targets []string
+}
+
 func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	payload, ok := readAuditHookPayload(stdin)
 	if !ok {
 		return
 	}
-	absRoot, targets := resolveHookTargets(payload, fallbackRoot)
-	if len(targets) == 0 {
+	groups := resolveHookAuditGroups(payload, fallbackRoot)
+	if len(groups) == 0 {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
 	}
-	graph, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{Root: absRoot})
-	if err != nil {
-		return
-	}
+	var allTargets []string
 	var notes []string
-	for _, relEdited := range targets {
-		notes = append(notes, collectHookNotes(graph, relEdited)...)
+	for _, grp := range groups {
+		graph, err := codeaudit.Run(context.Background(), codeaudit.RunConfig{Root: grp.root})
+		if err != nil {
+			continue
+		}
+		allTargets = append(allTargets, grp.targets...)
+		for _, relEdited := range grp.targets {
+			notes = append(notes, collectHookNotes(graph, relEdited)...)
+		}
 	}
 	if len(notes) == 0 {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
@@ -179,7 +188,7 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 	if len(notes) > 6 {
 		notes = append(notes[:6], fmt.Sprintf("- ... and %d more (run `gofastr audit code`)", len(notes)-6))
 	}
-	msg := "GoFastr recipe & hygiene check on " + strings.Join(targets, ", ") + ":\n" + strings.Join(notes, "\n")
+	msg := "GoFastr recipe & hygiene check on " + strings.Join(allTargets, ", ") + ":\n" + strings.Join(notes, "\n")
 	_ = primitives.WriteHookOutput(stdout, payload.HookEvent, msg)
 }
 
@@ -195,29 +204,46 @@ func readAuditHookPayload(stdin io.Reader) (auditHookPayload, bool) {
 	return payload, true
 }
 
-func resolveHookTargets(payload auditHookPayload, fallbackRoot string) (string, []string) {
+func resolveHookAuditGroups(payload auditHookPayload, fallbackRoot string) []hookAuditGroup {
 	rawPaths := extractHookEditedPaths(payload)
 	if len(rawPaths) == 0 {
-		return "", nil
+		return nil
 	}
 	baseDir := firstNonEmptyTrimmed(payload.Cwd, fallbackRoot, ".")
 	absBase, err := filepath.Abs(baseDir)
 	if err != nil {
-		return "", nil
+		return nil
 	}
 	absBase = canonicalHookPath(absBase)
-	absRoot := findGoModuleRoot(absBase)
-	seen := make(map[string]bool, len(rawPaths))
-	var targets []string
+	baseRoot := findGoModuleRootOrEmpty(absBase)
+	if baseRoot == "" {
+		baseRoot = absBase
+	}
+	type hookTargetKey struct {
+		root, rel string
+	}
+	var groups []hookAuditGroup
+	groupIdx := map[string]int{}
+	seen := map[hookTargetKey]bool{}
 	for _, edited := range rawPaths {
-		rel, ok := normalizeHookGoPath(absRoot, absBase, edited)
-		if !ok || seen[rel] {
+		ownerRoot, rel, ok := resolveEditedHookTarget(baseRoot, absBase, edited)
+		if !ok {
 			continue
 		}
-		seen[rel] = true
-		targets = append(targets, rel)
+		key := hookTargetKey{root: ownerRoot, rel: rel}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		idx, exists := groupIdx[ownerRoot]
+		if !exists {
+			idx = len(groups)
+			groupIdx[ownerRoot] = idx
+			groups = append(groups, hookAuditGroup{root: ownerRoot})
+		}
+		groups[idx].targets = append(groups[idx].targets, rel)
 	}
-	return absRoot, targets
+	return groups
 }
 
 func extractHookEditedPaths(payload auditHookPayload) []string {
@@ -247,20 +273,32 @@ func parseApplyPatchPaths(command string) []string {
 	return paths
 }
 
-func normalizeHookGoPath(absRoot, absBase, edited string) (string, bool) {
+func resolveEditedHookTarget(baseRoot, absBase, edited string) (string, string, bool) {
 	if edited == "" || !strings.HasSuffix(edited, ".go") || strings.HasSuffix(edited, "_test.go") {
-		return "", false
+		return "", "", false
 	}
 	absEdited := edited
 	if !filepath.IsAbs(absEdited) {
 		absEdited = filepath.Join(absBase, absEdited)
 	}
 	absEdited = canonicalHookPath(absEdited)
-	relEdited, err := filepath.Rel(absRoot, absEdited)
-	if err != nil || relEdited == ".." || strings.HasPrefix(relEdited, ".."+string(filepath.Separator)) {
-		return "", false
+	if !isWithinDir(baseRoot, absEdited) {
+		return "", "", false
 	}
-	return filepath.ToSlash(relEdited), true
+	ownerRoot := baseRoot
+	if fileMod := findGoModuleRootOrEmpty(filepath.Dir(absEdited)); fileMod != "" && isWithinDir(baseRoot, fileMod) {
+		ownerRoot = fileMod
+	}
+	relEdited, err := filepath.Rel(ownerRoot, absEdited)
+	if err != nil || relEdited == ".." || strings.HasPrefix(relEdited, ".."+string(filepath.Separator)) {
+		return "", "", false
+	}
+	return ownerRoot, filepath.ToSlash(relEdited), true
+}
+
+func isWithinDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func canonicalHookPath(p string) string {
@@ -277,7 +315,7 @@ func canonicalHookPath(p string) string {
 	return cleaned
 }
 
-func findGoModuleRoot(startDir string) string {
+func findGoModuleRootOrEmpty(startDir string) string {
 	cur := startDir
 	for {
 		if _, err := os.Stat(filepath.Join(cur, "go.mod")); err == nil {
@@ -285,7 +323,7 @@ func findGoModuleRoot(startDir string) string {
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return startDir
+			return ""
 		}
 		cur = parent
 	}

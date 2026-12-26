@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
@@ -429,5 +430,59 @@ func TestBYOLLMRejectsTruncatedAndInsecureAPIKeyTransport(t *testing.T) {
 	}, escs, mask)
 	if httpHits != 0 || len(remRedir) != 1 || trRedir.Decision != "ERROR" {
 		t.Fatalf("expected HTTPS->HTTP redirect with APIKey to be refused, hits=%d rem=%+v trace=%+v", httpHits, remRedir, trRedir)
+	}
+}
+
+func TestBaselineSuppressionDoesNotReviveS1RouteFindings(t *testing.T) {
+	dir := writeAppTree(t, map[string]string{
+		"main.go": `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func wire(app *framework.App, authMgr *auth.Manager, r *router.Router) {
+	app.Use(auth.SessionMiddleware(authMgr))
+	r.Get("/admin/users", func(w http.ResponseWriter, req *http.Request) {})
+}
+`,
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestWire(t *testing.T) {}\n",
+	})
+
+	cfg := contracts.DefaultConfig()
+	cfg.FailOn = contracts.SeverityWarn
+	pass, err := contracts.NewPass(dir, cfg)
+	if err != nil {
+		t.Fatalf("NewPass: %v", err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{})
+	if err != nil {
+		t.Fatalf("contracts.Run: %v", err)
+	}
+	basePath := filepath.Join(dir, contracts.BaselineFileName)
+	if err := contracts.WriteBaseline(basePath, contracts.NewBaseline(rep, time.Now(), "test")); err != nil {
+		t.Fatalf("WriteBaseline: %v", err)
+	}
+
+	g, err := Run(context.Background(), RunConfig{
+		Root:         dir,
+		Strict:       true,
+		BaselinePath: basePath,
+	})
+	if err != nil {
+		t.Fatalf("Run with baseline: %v", err)
+	}
+	if hasCodeFinding(g.VerifyFindings, contracts.RuleUnguardedSensitiveGet) || hasCodeFinding(g.AuditFindings, contracts.RuleUnguardedSensitiveGet) {
+		t.Fatalf("baselined GOFASTR1906 should stay suppressed: verify=%+v audit=%+v", g.VerifyFindings, g.AuditFindings)
+	}
+	if hasCodeFinding(g.VerifyFindings, "code.s1.unguarded_private_get") || hasCodeFinding(g.AuditFindings, "code.s1.unguarded_private_get") {
+		t.Fatalf("baselined GOFASTR1906 must not be revived by S1: verify=%+v audit=%+v", g.VerifyFindings, g.AuditFindings)
+	}
+	if len(g.Escalations) != 0 {
+		t.Fatalf("baselined GOFASTR1906 must not produce S1 escalations, got %+v", g.Escalations)
 	}
 }

@@ -62,13 +62,14 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 	if err != nil {
 		return nil, err
 	}
+	alreadyFlagged := collectFlaggedAccessRoutes(rep)
 	if err := applyRunBaseline(rep, cfg.BaselinePath); err != nil {
 		return nil, err
 	}
 	usage := analyzers.ReadUsage(pass)
 	mask := BuildCodeMask(pass)
 
-	verifyFindings, auditFindings, alreadyFlagged := partitionContractDiagnostics(rep, cCfg, mask, promotedSet, demotedSet)
+	verifyFindings, auditFindings := partitionContractDiagnostics(rep, cCfg, mask, promotedSet, demotedSet)
 	graph := &CodeGraph{
 		Root:           absRoot,
 		Usage:          usage,
@@ -204,22 +205,29 @@ func applyCLILaneOverrides(flag string, ids []string, target, opposite map[strin
 	return nil
 }
 
-func partitionContractDiagnostics(rep *contracts.Report, cCfg *contracts.Config, mask *CodeMask, promoted, demoted map[string]bool) (verifyOut, auditOut []CodeFinding, alreadyFlagged map[string]bool) {
+func collectFlaggedAccessRoutes(rep *contracts.Report) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range rep.Diagnostics {
+		rule, _ := contracts.LookupRule(d.RuleID)
+		if pat := d.Evidence["pattern"]; pat != "" && isAccessGuardRule(d.RuleID, rule.Capability) {
+			out[d.File+"|"+pat] = true
+		}
+	}
+	return out
+}
+
+func partitionContractDiagnostics(rep *contracts.Report, cCfg *contracts.Config, mask *CodeMask, promoted, demoted map[string]bool) (verifyOut, auditOut []CodeFinding) {
 	verifyOut = []CodeFinding{}
 	auditOut = []CodeFinding{}
-	alreadyFlagged = map[string]bool{}
 	for _, d := range rep.Diagnostics {
-		cf, isBlocking, rule := diagnosticToFinding(d, cCfg, mask, promoted, demoted)
-		if pat := d.Evidence["pattern"]; pat != "" && isAccessGuardRule(d.RuleID, rule.Capability) {
-			alreadyFlagged[d.File+"|"+pat] = true
-		}
+		cf, isBlocking, _ := diagnosticToFinding(d, cCfg, mask, promoted, demoted)
 		if isBlocking {
 			verifyOut = append(verifyOut, cf)
 		} else {
 			auditOut = append(auditOut, cf)
 		}
 	}
-	return verifyOut, auditOut, alreadyFlagged
+	return verifyOut, auditOut
 }
 
 func diagnosticToFinding(d contracts.Diagnostic, cCfg *contracts.Config, mask *CodeMask, promoted, demoted map[string]bool) (CodeFinding, bool, contracts.Rule) {
