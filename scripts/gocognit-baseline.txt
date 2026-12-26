@@ -84,7 +84,6 @@
 18 battery/auth/oidc_jwks.go (*jwksCache).getKey
 25 battery/auth/oidc_test.go newFakeIdP
 17 battery/auth/open_redirect_security_test.go TestOpenRedirect_SuccessRedirectValidatesNext
-21 battery/auth/passkey.go (*PasskeyPlugin).Init
 16 battery/auth/passkey.go (*PasskeyPlugin).checkAssertion
 31 battery/auth/passkey_sql_test.go passkeyStoreContract
 16 battery/auth/password.go parseArgon2PHC
