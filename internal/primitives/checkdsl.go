@@ -175,7 +175,7 @@ func parsePatternBody(spec *CheckSpec, inner string) error {
 }
 
 func unquotePattern(raw string) (string, error) {
-	if len(raw) >= 2 && raw[0] == '`' && raw[len(raw)-1] == '`' {
+	if len(raw) >= 2 && ((raw[0] == '`' && raw[len(raw)-1] == '`') || (raw[0] == '\'' && raw[len(raw)-1] == '\'')) {
 		return raw[1 : len(raw)-1], nil
 	}
 	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
@@ -192,7 +192,7 @@ func unquotePattern(raw string) (string, error) {
 		}
 		return b.String(), nil
 	}
-	if strings.HasPrefix(raw, `"`) || strings.HasPrefix(raw, "`") {
+	if strings.HasPrefix(raw, `"`) || strings.HasPrefix(raw, "`") || strings.HasPrefix(raw, "'") {
 		return "", fmt.Errorf("unterminated quote in %q", raw)
 	}
 	return raw, nil
@@ -2001,6 +2001,9 @@ func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string, langs []Langu
 	files, err := expandCheckFiles(fsys, scope, spec.Exclude, false)
 	if err != nil {
 		return []string{err.Error()}
+	}
+	if len(files) == 0 {
+		return []string{"no files in check scope"}
 	}
 	if len(langs) == 0 {
 		langs = DefaultLanguages()

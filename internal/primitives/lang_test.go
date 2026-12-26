@@ -45,6 +45,25 @@ func TestLanguageAdapterCommentBlanking(t *testing.T) {
 
 func TestPolyglotTypeScriptRepoEndToEnd(t *testing.T) {
 	root := t.TempDir()
+	writePolyglotTSFixture(t, root)
+
+	ok, err := registryRoot(root)
+	if err != nil || !ok {
+		t.Fatalf("registryRoot(non-Go TS repo) = %v, %v; want true, nil", ok, err)
+	}
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load TS repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	assertPolyglotTSLoadAndLint(t, c)
+	assertPolyglotTSCoChange(t, root, c)
+	assertPolyglotTSPlanAndViolation(t, root, c)
+}
+
+func writePolyglotTSFixture(t *testing.T, root string) {
+	t.Helper()
 	write(t, root, NeutralConfigFile, `strict: true
 tool_command: "npx primitives"
 path_aliases:
@@ -116,17 +135,10 @@ invariants:
     where: 'props\.title'
     judge: Does renderCard emit unescaped HTML?
 `)
+}
 
-	ok, err := registryRoot(root)
-	if err != nil || !ok {
-		t.Fatalf("registryRoot(non-Go TS repo) = %v, %v; want true, nil", ok, err)
-	}
-	c, findings, err := Load(root)
-	if err != nil || len(findings) != 0 {
-		t.Fatalf("Load TS repo: err=%v findings=%v", err, findings)
-	}
-	defer c.Close()
-
+func assertPolyglotTSLoadAndLint(t *testing.T, c *Registry) {
+	t.Helper()
 	if got := c.ToolCommand(); got != "npx primitives" {
 		t.Fatalf("ToolCommand = %q, want npx primitives", got)
 	}
@@ -139,12 +151,14 @@ invariants:
 	if stale, err := c.Stale(); err != nil || len(stale) != 0 {
 		t.Fatalf("Stale TS repo: out=%v err=%v", stale, err)
 	}
-
 	checks := c.Checks([]string{"src/ui/card.ts"})
 	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "renderCard" {
 		t.Fatalf("TS where site mismatch: %+v", checks)
 	}
+}
 
+func assertPolyglotTSCoChange(t *testing.T, root string, c *Registry) {
+	t.Helper()
 	beforeTS, _ := os.ReadFile(filepath.Join(root, "src/ui/card.ts"))
 	bodyOnly := []byte(strings.Replace(string(beforeTS), "return props.title;", "return props.title.trim();", 1))
 	apiEdit := []byte(strings.Replace(string(beforeTS), "props: CardProps", "props: CardProps, dense: boolean", 1))
@@ -164,7 +178,11 @@ invariants:
 	if v := c.EvaluateCoChange([]string{"src/ui/card.ts"}, readMap(map[string][]byte{"src/ui/card.ts": beforeTS}), readMap(map[string][]byte{"src/ui/card.ts": fieldEdit})); len(v) != 2 {
 		t.Fatalf("TS interface field edit should fire both exported_api_changed and struct_field_changed, got %+v", v)
 	}
+}
 
+func assertPolyglotTSPlanAndViolation(t *testing.T, root string, c *Registry) {
+	t.Helper()
+	beforeTS, _ := os.ReadFile(filepath.Join(root, "src/ui/card.ts"))
 	plan := c.PlanWork("Update renderCard to use dangerouslySetInnerHTML", nil)
 	if plan.Status != StatusBlocked || !slices.Contains(plan.Owners, "ui") || !slices.Contains(plan.GroundedSyms, "renderCard") {
 		t.Fatalf("TS PlanWork blocked mismatch: %+v", plan)
@@ -173,19 +191,17 @@ invariants:
 	if aliasPlan.Status != StatusSettled || !slices.Contains(aliasPlan.Owners, "ui") {
 		t.Fatalf("TS path_alias PlanWork mismatch: %+v", aliasPlan)
 	}
-
 	write(t, root, "src/ui/card.ts", string(beforeTS)+"\nexport const bad = 'dangerouslySetInnerHTML';\n")
 	if lintOut := c.Lint(); len(lintOut) == 0 || !strings.Contains(lintOut[0].Msg, "forbid_pattern") {
 		t.Fatalf("expected forbid_pattern failure on real TS violation, got %v", lintOut)
 	}
 }
 
-func TestPolyglotPythonAndRustRepos(t *testing.T) {
-	t.Run("python", func(t *testing.T) {
-		root := t.TempDir()
-		write(t, root, NeutralConfigFile, "strict: false\n")
-		write(t, root, "docs/auth.md", "# Auth\n")
-		write(t, root, "app/auth.py", `class TokenConfig:
+func TestPolyglotPythonRepo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "docs/auth.md", "# Auth\n")
+	write(t, root, "app/auth.py", `class TokenConfig:
     issuer: str
 
 class AuthService:
@@ -196,8 +212,8 @@ class AuthService:
 def issue_token(user: str) -> str:
     return "ok_" + user
 `)
-		write(t, root, "tests/test_auth.py", "def test_verify_token():\n    assert True\n")
-		write(t, root, "primitives/auth/primitive.yml", `primitive: auth
+	write(t, root, "tests/test_auth.py", "def test_verify_token():\n    assert True\n")
+	write(t, root, "primitives/auth/primitive.yml", `primitive: auth
 summary: Python token auth.
 code:
   - app/auth.py
@@ -222,40 +238,40 @@ invariants:
     where: 'startswith'
     judge: Does verify_token accept an empty prefix?
 `)
-		c, findings, err := Load(root)
-		if err != nil || len(findings) != 0 {
-			t.Fatalf("Load Python repo: err=%v findings=%v", err, findings)
-		}
-		defer c.Close()
-		if c.ToolCommand() != "primitives" {
-			t.Fatalf("default non-Go ToolCommand = %q, want primitives", c.ToolCommand())
-		}
-		if out := c.Lint(); len(out) != 0 {
-			t.Fatalf("Lint Python repo: %v", out)
-		}
-		checks := c.Checks([]string{"app/auth.py"})
-		if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "AuthService.verify_token" {
-			t.Fatalf("Python where site mismatch: %+v", checks)
-		}
-		plan := c.PlanWork("Harden AuthService.verify_token and issue_token", nil)
-		if plan.Status != StatusSettled || !slices.Contains(plan.Owners, "auth") || !slices.Contains(plan.GroundedSyms, "issue_token") {
-			t.Fatalf("Python PlanWork mismatch: %+v", plan)
-		}
-		beforePy, _ := os.ReadFile(filepath.Join(root, "app/auth.py"))
-		fieldEdit := []byte(strings.Replace(string(beforePy), "issuer: str", "issuer: str\n    ttl_seconds: int", 1))
-		v := c.EvaluateCoChange([]string{"app/auth.py"},
-			func(string) ([]byte, error) { return beforePy, nil },
-			func(string) ([]byte, error) { return fieldEdit, nil })
-		if len(v) != 1 || v[0].When != TriggerStructField {
-			t.Fatalf("Python struct_field_changed mismatch: %+v", v)
-		}
-	})
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load Python repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if c.ToolCommand() != "primitives" {
+		t.Fatalf("default non-Go ToolCommand = %q, want primitives", c.ToolCommand())
+	}
+	if out := c.Lint(); len(out) != 0 {
+		t.Fatalf("Lint Python repo: %v", out)
+	}
+	checks := c.Checks([]string{"app/auth.py"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "AuthService.verify_token" {
+		t.Fatalf("Python where site mismatch: %+v", checks)
+	}
+	plan := c.PlanWork("Harden AuthService.verify_token and issue_token", nil)
+	if plan.Status != StatusSettled || !slices.Contains(plan.Owners, "auth") || !slices.Contains(plan.GroundedSyms, "issue_token") {
+		t.Fatalf("Python PlanWork mismatch: %+v", plan)
+	}
+	beforePy, _ := os.ReadFile(filepath.Join(root, "app/auth.py"))
+	fieldEdit := []byte(strings.Replace(string(beforePy), "issuer: str", "issuer: str\n    ttl_seconds: int", 1))
+	v := c.EvaluateCoChange([]string{"app/auth.py"},
+		func(string) ([]byte, error) { return beforePy, nil },
+		func(string) ([]byte, error) { return fieldEdit, nil })
+	if len(v) != 1 || v[0].When != TriggerStructField {
+		t.Fatalf("Python struct_field_changed mismatch: %+v", v)
+	}
+}
 
-	t.Run("rust", func(t *testing.T) {
-		root := t.TempDir()
-		write(t, root, NeutralConfigFile, "strict: false\n")
-		write(t, root, "docs/cache.md", "# Cache\n")
-		write(t, root, "src/cache.rs", `pub struct CacheConfig {
+func TestPolyglotRustRepo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "docs/cache.md", "# Cache\n")
+	write(t, root, "src/cache.rs", `pub struct CacheConfig {
     pub max_entries: usize,
 }
 
@@ -267,7 +283,7 @@ impl CacheStore {
     }
 }
 `)
-		write(t, root, "primitives/cache/primitive.yml", `primitive: cache
+	write(t, root, "primitives/cache/primitive.yml", `primitive: cache
 summary: Rust LRU cache.
 code:
   - src/cache.rs
@@ -288,31 +304,30 @@ invariants:
     where: 'let _ = now'
     judge: Does evict_stale ignore now?
 `)
-		c, findings, err := Load(root)
-		if err != nil || len(findings) != 0 {
-			t.Fatalf("Load Rust repo: err=%v findings=%v", err, findings)
-		}
-		defer c.Close()
-		if out := c.Lint(); len(out) != 0 {
-			t.Fatalf("Lint Rust repo: %v", out)
-		}
-		checks := c.Checks([]string{"src/cache.rs"})
-		if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "CacheStore.evict_stale" {
-			t.Fatalf("Rust where site mismatch: %+v", checks)
-		}
-		plan := c.PlanWork("Fix CacheStore.evict_stale TTL handling", nil)
-		if plan.Status != StatusSettled || !slices.Contains(plan.Owners, "cache") || !slices.Contains(plan.GroundedSyms, "CacheStore.evict_stale") {
-			t.Fatalf("Rust PlanWork mismatch: %+v", plan)
-		}
-		beforeRs, _ := os.ReadFile(filepath.Join(root, "src/cache.rs"))
-		fieldEdit := []byte(strings.Replace(string(beforeRs), "pub max_entries: usize,", "pub max_entries: usize,\n    pub ttl_secs: u64,", 1))
-		v := c.EvaluateCoChange([]string{"src/cache.rs"},
-			func(string) ([]byte, error) { return beforeRs, nil },
-			func(string) ([]byte, error) { return fieldEdit, nil })
-		if len(v) != 1 || v[0].When != TriggerStructField {
-			t.Fatalf("Rust struct_field_changed mismatch: %+v", v)
-		}
-	})
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load Rust repo: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+	if out := c.Lint(); len(out) != 0 {
+		t.Fatalf("Lint Rust repo: %v", out)
+	}
+	checks := c.Checks([]string{"src/cache.rs"})
+	if len(checks) != 1 || len(checks[0].Sites) != 1 || checks[0].Sites[0].Func != "CacheStore.evict_stale" {
+		t.Fatalf("Rust where site mismatch: %+v", checks)
+	}
+	plan := c.PlanWork("Fix CacheStore.evict_stale TTL handling", nil)
+	if plan.Status != StatusSettled || !slices.Contains(plan.Owners, "cache") || !slices.Contains(plan.GroundedSyms, "CacheStore.evict_stale") {
+		t.Fatalf("Rust PlanWork mismatch: %+v", plan)
+	}
+	beforeRs, _ := os.ReadFile(filepath.Join(root, "src/cache.rs"))
+	fieldEdit := []byte(strings.Replace(string(beforeRs), "pub max_entries: usize,", "pub max_entries: usize,\n    pub ttl_secs: u64,", 1))
+	v := c.EvaluateCoChange([]string{"src/cache.rs"},
+		func(string) ([]byte, error) { return beforeRs, nil },
+		func(string) ([]byte, error) { return fieldEdit, nil })
+	if len(v) != 1 || v[0].When != TriggerStructField {
+		t.Fatalf("Rust struct_field_changed mismatch: %+v", v)
+	}
 }
 
 type sqlTestAdapter struct{}
@@ -416,7 +431,7 @@ invariants:
 	}
 }
 
-func TestLanguageAdapterAdversarialCases(t *testing.T) {
+func TestLanguageAdapterAdversarialJS(t *testing.T) {
 	js := JSAdapter()
 	if got := string(js.BlankComments("a.ts", []byte("const r = /https:\\/\\//; eval(x);\nconst r2 = /\\/\\*/;\neval(y);\n"))); !strings.Contains(got, "eval(x)") || !strings.Contains(got, "eval(y)") {
 		t.Fatalf("JS regex literals corrupted comment blanking:\n%s", got)
@@ -444,7 +459,9 @@ func TestLanguageAdapterAdversarialCases(t *testing.T) {
 	if got := enclosingSpanAt(classSpans, 8); got != "AuthService.verifyToken" {
 		t.Fatalf("line inside JS class method mapped to %q, want AuthService.verifyToken (spans=%+v)", got, classSpans)
 	}
+}
 
+func TestLanguageAdapterAdversarialPythonAndRust(t *testing.T) {
 	py := PythonAdapter()
 	pyClassA := []byte("class AuthService:\n    def verify_token(\n        self,\n        raw: str,\n    ) -> bool:\n        return True\n")
 	pyClassBody := []byte(strings.Replace(string(pyClassA), "return True", "return len(raw) > 0", 1))

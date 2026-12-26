@@ -90,6 +90,7 @@ invariants:
   - id: reload-then-refresh-then-report
     rule: After a successful rebuild the loop restarts the app first, then refreshes the package graph and runs the contract report behind it, never before the restart.
     judge: Does this change put the package-graph refresh or the contract analysis in front of the app's restart in RunDev?
+    where: "buildAndServe|watch\\.Refresh|contractWatch\\.Run"
   - id: port-zero-gets-no-hold
     rule: holdDevAddr starts no hold for an address whose port is 0, and refuses an address already in use.
     enforced_by:

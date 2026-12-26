@@ -169,11 +169,20 @@ func anyRegistryOrGoverned(c *primitives.Registry, changed []string) bool {
 		if strings.EqualFold(file, primitives.ConfigFile) || strings.EqualFold(file, primitives.NeutralConfigFile) || strings.HasPrefix(file, primitives.Dir+"/") || len(c.AppliedTo(file)) > 0 {
 			return true
 		}
-		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return len(p.OnChange) > 0 || len(p.Obligations) > 0 }) {
+		if slices.ContainsFunc(c.Chain(file), func(p *primitives.Primitive) bool { return primitiveGovernedForStop(c, p, file) }) {
 			return true
 		}
 	}
 	return false
+}
+
+func primitiveGovernedForStop(c *primitives.Registry, p *primitives.Primitive, file string) bool {
+	if len(p.OnChange) > 0 || len(p.Obligations) > 0 || (c.IsSourceFile(file) && len(p.Invariants) > 0) {
+		return true
+	}
+	return slices.ContainsFunc(p.Invariants, func(inv primitives.Invariant) bool {
+		return slices.ContainsFunc(inv.EnforcedBy, func(e primitives.Enforcer) bool { return e.Kind == primitives.KindCheck })
+	})
 }
 
 func findingMessages(findings []primitives.Finding) []string {

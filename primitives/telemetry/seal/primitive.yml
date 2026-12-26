@@ -19,6 +19,7 @@ invariants:
   - id: index-renamed-last
     rule: sealDay renames the blocks and the summaries into place before the index, and rebuildIndex the summaries before the index.
     judge: Does this change put a day's index in place before its blocks or summaries, or remove the plain file before the index is in place?
+    where: "root\\.Rename|extIndex"
   - id: blocks-are-one-gzip-stream
     rule: A sealed day's block file is one gzip stream holding the day's lines in order, and its summaries file each trace's head closed as an object.
     enforced_by:

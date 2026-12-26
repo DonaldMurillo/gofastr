@@ -311,9 +311,29 @@ func TestStopManualGateNoticeOnceAndPlanDecisions(t *testing.T) {
 	}
 }
 
+func writeFixtureTree(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func initGitRepoWithCommit(t *testing.T, root, msg string) {
+	t.Helper()
+	gitRun(t, root, "init", "-q")
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg)
+}
+
 func TestPolyglotNonGoCLIStopAndCheck(t *testing.T) {
 	root := t.TempDir()
-	files := map[string]string{
+	writeFixtureTree(t, root, map[string]string{
 		"AGENTS.md": "1. Never inject raw HTML. `ui/no-raw-html`.\n",
 		"primitives.yml": `strict: true
 concepts:
@@ -362,29 +382,19 @@ invariants:
     enforced_by:
       - check: 'forbid_pattern("dangerouslySetInnerHTML") in src/'
 `,
-	}
-	for name, body := range files {
-		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, args := range [][]string{
-		{"init", "-q"},
-		{"add", "-A"},
-		{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "start"},
-	} {
-		gitRun(t, root, args...)
-	}
+	})
+	initGitRepoWithCommit(t, root, "start")
 
+	assertPolyglotPlanAndCheck(t, root)
+	assertPolyglotStopAndHooks(t, root)
+}
+
+func assertPolyglotPlanAndCheck(t *testing.T, root string) {
+	t.Helper()
 	var out, errBuf bytes.Buffer
 	if code := run(root, []string{"plan", "Use dangerouslySetInnerHTML in renderCard"}, strings.NewReader(""), &out, &errBuf); code != 1 {
 		t.Fatalf("polyglot blocked plan exit = %d, want 1\nout=%s\nerr=%s", code, out.String(), errBuf.String())
 	}
-
 	if err := os.WriteFile(filepath.Join(root, "src/card.ts"), []byte("export function renderCard(title: string, dense: boolean): string {\n  return dense ? title : title.trim();\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -397,14 +407,21 @@ invariants:
 	if !strings.Contains(out.String(), "obligation co_change (ui, when=exported_api_changed)") {
 		t.Fatalf("missing polyglot co_change problem:\n%s", out.String())
 	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"plan", "--", "Fix", "--flag", "in", "renderCard"}, strings.NewReader(""), &out, &errBuf); code != 0 || !strings.Contains(out.String(), "WORK PLAN [settled]") {
+		t.Fatalf("plan with -- separator failed (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
+	}
+}
 
+func assertPolyglotStopAndHooks(t *testing.T, root string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, "docs/ui.md"), []byte("# UI updated\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "add", "docs/ui.md")
 	stopIn := `{"cwd":` + jsonString(root) + `,"session_id":"poly-session"}`
-	out.Reset()
-	errBuf.Reset()
+	var out, errBuf bytes.Buffer
 	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
 		t.Fatalf("polyglot stop exit = %d, want 0\nout=%s\nerr=%s", code, out.String(), errBuf.String())
 	}
@@ -414,16 +431,6 @@ invariants:
 	if !strings.Contains(out.String(), "Check card layout in browser.") {
 		t.Fatalf("polyglot stop missed manual_gate reminder:\n%s", out.String())
 	}
-
-	out.Reset()
-	errBuf.Reset()
-	if code := run(root, []string{"plan", "--", "Fix", "--flag", "in", "renderCard"}, strings.NewReader(""), &out, &errBuf); code != 0 {
-		t.Fatalf("plan with -- separator exit = %d, want 0\nout=%s\nerr=%s", code, out.String(), errBuf.String())
-	}
-	if !strings.Contains(out.String(), "WORK PLAN [settled]") {
-		t.Fatalf("plan with -- separator did not settle:\n%s", out.String())
-	}
-
 	if err := primitives.InstallHook(root); err != nil {
 		t.Fatalf("InstallHook on non-Go primitives.yml repo failed: %v", err)
 	}
@@ -434,7 +441,11 @@ invariants:
 	if err != nil || !strings.Contains(string(hookData), "exec primitives check --staged") {
 		t.Fatalf("unexpected non-Go pre-commit hook: err=%v data=%q", err, string(hookData))
 	}
+	assertPolyglotCommandRootAndDocs(t, root)
+}
 
+func assertPolyglotCommandRootAndDocs(t *testing.T, root string) {
+	t.Helper()
 	t.Chdir(filepath.Join(root, "src"))
 	gotRoot, tree, err := primitives.CommandRoot([]string{"check", "--staged"})
 	if err != nil || tree == "" {
@@ -450,6 +461,136 @@ invariants:
 	}
 	if notices := docsNotices(c, []string{"src/card.test.ts"}, nil); len(notices) != 0 {
 		t.Fatalf("TS test file should not emit docsNotice, got %+v", notices)
+	}
+}
+
+func TestCLIAndGitAdversarialRound3(t *testing.T) {
+	root := t.TempDir()
+	writeFixtureTree(t, root, map[string]string{
+		"primitives.yml":    "strict: true\n",
+		"AGENTS.md":         "1. Never inject raw HTML. `ui/no-raw-html`.\n",
+		"docs/ui.md":        "# UI\n",
+		"src/ui/card.ts":    "export function renderCard(title: string): string {\n  return title;\n}\n",
+		"src/ui/my card.ts": "export function renderSpaceCard(a: string): string {\n  return a;\n}\n",
+		"primitives/northstars/frontend.yml": `northstar: frontend
+summary: Keep UI safe.
+when: [changing UI]
+covers: [ui]
+decisions:
+  - id: escaped-only
+    date: 2026-12-20
+    status: accepted
+    decision: Escape UI text.
+    rejected:
+      - option: Raw HTML.
+        why: XSS.
+`,
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+docs: [docs/ui.md]
+invariants:
+  - id: no-raw-html
+    rule: Never use dangerouslySetInnerHTML.
+    enforced_by:
+      - check: 'forbid_pattern("dangerouslySetInnerHTML") in src/ui/'
+`,
+	})
+	gitRun(t, root, "init", "-q")
+	gitRun(t, root, "add", "-A")
+
+	var out, errBuf bytes.Buffer
+	if code := run(root, []string{"check", "--staged", "--json"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("initial unborn-HEAD check --staged exit = %d\nout=%s\nerr=%s", code, out.String(), errBuf.String())
+	}
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "init")
+
+	assertNonGoStopAndShowRound3(t, root)
+	assertCLIFlagsAndGitEdgeCasesRound3(t, root)
+}
+
+func assertNonGoStopAndShowRound3(t *testing.T, root string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "src/ui/card.ts"), []byte("export const x = dangerouslySetInnerHTML;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	stopIn := `{"cwd":` + jsonString(root) + `,"session_id":"r3-non-go-stop"}`
+	if code := run(root, []string{"stop"}, strings.NewReader(stopIn), &out, &errBuf); code != 0 {
+		t.Fatalf("stop exit = %d: %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"decision":"block"`) || !strings.Contains(out.String(), "forbid_pattern") {
+		t.Fatalf("non-Go stop missed forbid_pattern without obligations/on_change:\n%s", out.String())
+	}
+	writeFixtureTree(t, root, map[string]string{
+		"src/ui/card.ts": "export function renderCard(title: string): string {\n  return title;\n}\n",
+		"primitives/ui/primitive.yml": `primitive: ui
+summary: UI cards.
+code: [src/ui/]
+docs: [docs/ui.md]
+obligations:
+  - kind: extra_tests
+    command: "npm test -- src/ui"
+    why: Run UI tests.
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/ui.md]
+    why: Keep UI docs in sync.
+invariants:
+  - id: no-raw-html
+    rule: Never use dangerouslySetInnerHTML.
+    enforced_by:
+      - check: 'forbid_pattern("dangerouslySetInnerHTML") in src/ui/'
+`,
+	})
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "oblig")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"show", "ui"}, strings.NewReader(""), &out, &errBuf); code != 0 || !strings.Contains(out.String(), "npm test -- src/ui") {
+		t.Fatalf("show ui missed extra_tests command (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
+	}
+}
+
+func assertCLIFlagsAndGitEdgeCasesRound3(t *testing.T, root string) {
+	t.Helper()
+	var out, errBuf bytes.Buffer
+	for _, badArgs := range [][]string{
+		{"plan", "   "},
+		{"plan", "--"},
+		{"compile-rule", "   "},
+		{"compile-rule", "--primitive", "--json", "Never use eval"},
+		{"compile-rule", "--primitive=", "Never use eval"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run(root, badArgs, strings.NewReader(""), &out, &errBuf); code != 2 || strings.Contains(errBuf.String(), `unknown primitive "--json"`) {
+			t.Fatalf("args %v -> code=%d stderr=%q, want usage exit 2", badArgs, code, errBuf.String())
+		}
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"compile-rule", "--primitive=ui", "Never use eval in src/ui/"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("compile-rule --primitive=ui failed (code=%d): %s", code, errBuf.String())
+	}
+	if err := os.WriteFile(filepath.Join(root, "src/ui/my card.ts"), []byte("export function renderSpaceCard(a: string, b: number): string {\n  return a;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "src/ui/my card.ts")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 1 || !strings.Contains(out.String(), "obligation co_change") {
+		t.Fatalf("check --staged missed co_change on space filename (code=%d):\n%s", code, out.String())
+	}
+	gitRun(t, root, "reset", "--hard", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "src/ui/icon.png"), []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "src/ui/icon.png")
+	out.Reset()
+	errBuf.Reset()
+	if code := run(root, []string{"check", "--staged"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("binary file in owned dir broke check --staged (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
 	}
 }
 
