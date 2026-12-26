@@ -71,6 +71,12 @@ few lines, and link the PR or the docs page for the rest.
   [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi-in-process-reads)
   (PR #1279).
 
+- **Tools wrapped with `mcp.Gated` no longer show their name to callers they
+  refuse.** `tools/list` and `list_changed` leave them out, as they already did
+  for `mcp.WithToolGate`. To show the name on purpose, check permission inside
+  the tool's handler instead of gating it. See
+  [MCP](framework/docs/content/mcp.md).
+
 ### Fixed
 
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a

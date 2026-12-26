@@ -144,6 +144,7 @@ var docIntents = []docIntent{
 		Lede: "Add authentication, background jobs, storage and other services as you need them.",
 		Docs: []docEntry{
 			{"auth", "Auth", "Sessions, login, OAuth, magic links, 2FA, passkeys, and password resets."},
+			{"agent-permissions", "Agent permissions", "Limit delegation, collect owner consent and audit agent actions."},
 			{"access-control", "Access control", "Roles, wildcard scopes, permissions, and custom policies."},
 			{"dotenv", "Env / .env", "Automatic .env loading via core/dotenv."},
 			{"health-checks", "Health checks", "/healthz and /readyz probes with plugin readiness hooks."},

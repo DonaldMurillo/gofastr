@@ -79,7 +79,7 @@ window.__gofastr_transport = (input, init) => {
 // layout. Before the fix the held 422 read "Email: is required" on the
 // new page.
 func TestRefusalHeldAcrossNavigationIsDropped(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	forms := map[string]string{
 		"rpc":   `<form id="f" data-cui-rpc="/rpc/refuse" data-cui-rpc-method="POST">`,
 		"plain": `<form id="f" action="/rpc/refuse" method="POST" data-cui-spa>`,
@@ -102,7 +102,7 @@ func runHeldRefusalCase(t *testing.T, formOpen string, inLayout bool) {
 	form := formOpen + `<div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
 <button type="submit" id="save">Save</button></form>`
 	srv := lateRefusalSite(t, form, inLayout)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var soft, loaded bool
 	var region string
 	var invalid int
@@ -140,7 +140,7 @@ func runHeldRefusalCase(t *testing.T, formOpen string, inLayout bool) {
 // supersede guard and the obsolete refusal restored aria-invalid and
 // announced it.
 func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var sent int
 	var loaded bool
 	var invalid, region string
@@ -222,7 +222,7 @@ func TestPlainFormSuccessBeatsHeldErrorsModule(t *testing.T) {
 // replaced the first's pending text, so only "Second: is required"
 // reached assistive tech.
 func TestTwoRefusalsInOneBeatAreBothRead(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ window.__gofastr_transport = (input, init) => {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var region string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

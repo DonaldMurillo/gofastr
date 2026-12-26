@@ -18,14 +18,14 @@ import (
 // held in the host transport and released the moment A's control is
 // marked invalid, so it lands inside the beat on every run.
 func TestOtherFormSuccessKeepsTheRefusalAnnouncement(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, formB string }{
 		{"rpc", `<form id="b" data-cui-rpc="/rpc/ok" data-cui-rpc-method="POST">`},
 		{"plain form", `<form id="b" action="/rpc/ok" method="POST" data-cui-spa>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := concurrentFormsServer(t, tc.formB)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var released bool
 			var text string
 			if err := chromedp.Do(ctx,

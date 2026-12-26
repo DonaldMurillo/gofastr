@@ -44,8 +44,9 @@ func swapFocusState(ctx context.Context) (id string, ring bool, err error) {
 }
 
 func TestFirstOutletNavigationFocusModality(t *testing.T) {
+	chromedptest.Parallel(t)
 	r := newDoubleClickRig(t, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),

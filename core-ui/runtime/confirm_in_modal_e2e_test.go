@@ -22,7 +22,7 @@ import (
 // dialog. Both now stand down while a modal dialog outside the top
 // widget is showing.
 func TestConfirmInsideModalWidgetOwnsKeyboard(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestConfirmInsideModalWidgetOwnsKeyboard(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	focused := `(() => { const a = document.activeElement; return a ? (a.getAttribute('data-cui-confirm-part') || a.id || a.tagName) : ''; })()`
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var onOpen, afterTab string
 	var dialogGone, widgetOpen bool
 	if err := chromedp.Do(ctx,

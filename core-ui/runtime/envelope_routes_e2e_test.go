@@ -9,14 +9,14 @@ import (
 )
 
 func TestEnvelopeRouteMatchesNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	base := widgetHelpersServer(t, `<script type="application/json" id="gofastr-routes">[
 {"path":"/orders/:id:int"},{"path":"/orders/:slug"},
 {"path":"/letters/:id:alpha"},{"path":"/letters/:slug"},
 {"path":"/keys/:id:uuid"},{"path":"/keys/:slug"},
 {"path":"/codes/:id:alnum"},{"path":"/codes/:slug"},
 {"path":"/café"},{"path":"/files/:name"},{"path":"/tree/:rest*"}]</script>`)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadModule`),

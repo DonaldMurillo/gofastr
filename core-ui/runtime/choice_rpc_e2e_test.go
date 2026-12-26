@@ -126,7 +126,7 @@ func openChoiceRPC(t *testing.T, missing ...string) *choiceRPC {
 <span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`, "page"))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	c.ctx = chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	c.ctx = chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	c.do(chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	return c
 }
@@ -147,7 +147,7 @@ func (c *choiceRPC) openDialog() {
 // browser put the old choice back, so a segmented control never moved
 // and every later POST carried the value it started with.
 func TestChoiceRPCKeepsItsSelection(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	c := openChoiceRPC(t)
 
 	// Two radios clicked before the RPC module is in: only the one still
@@ -170,7 +170,7 @@ func TestChoiceRPCKeepsItsSelection(t *testing.T) {
 // A server that answers 200 with the control as it saved it decides what
 // the control shows.
 func TestChoiceRPCAnswerRedrawsControl(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	c := openChoiceRPC(t)
 	c.eval(`window.before = document.getElementById('redrawn-low')`)
 	c.do(chromedp.Click(chromedp.ID("redrawn-high")))
@@ -180,7 +180,7 @@ func TestChoiceRPCAnswerRedrawsControl(t *testing.T) {
 // A module that cannot load is reported, for a widget's form and for its
 // clicks in a tab whose older boot has no _rpcClick.
 func TestWidgetReportsMissingRPCModule(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	c := openChoiceRPC(t, "rpc")
 	c.openDialog()
 	c.eval(`window.warned = 0; console.warn = (m) => { window.warned += /RPC module unavailable/.test(m); };
