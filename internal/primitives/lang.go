@@ -1008,14 +1008,14 @@ func isJSWordByte(ch byte) bool {
 }
 
 var (
-	reJSFunc               = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSFunc               = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
 	reJSVarDecl            = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
 	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSAnonDefaultClass   = regexp.MustCompile(`^\s*export\s+default\s+(?:abstract\s+)?class(?:\s*(?:<|\{)|\s+(?:extends|implements)\b)`)
-	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor|async|get|set)\s+)*(?:private\b|#)`)
-	reJSPrivateMethod      = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*#[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(`)
+	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*(?:\*\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor|async|get|set)\s+)*(?:private\b|(?:\*\s*)?#)`)
+	reJSPrivateMethod      = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*(?:\*\s*)?#[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(`)
 	reJSStaticBlock        = regexp.MustCompile(`^\s*static\s*\{`)
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)

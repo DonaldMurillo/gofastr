@@ -496,3 +496,22 @@ func Decode(c codec.Decoder) {}
 		t.Fatalf("non-basename custom import path swap missed:\n%s", exportedAPISignature([]byte(customA)))
 	}
 }
+
+func TestGoExportedAPIPackageName(t *testing.T) {
+	oldPkg := []byte("package oldname\n\nfunc Configure(x int) {}\n")
+	newPkg := []byte("package newname\n\nfunc Configure(x int) {}\n")
+	if exportedAPISignature(oldPkg) == exportedAPISignature(newPkg) {
+		t.Fatalf("Go package rename was not detected:\n%s", exportedAPISignature(oldPkg))
+	}
+
+	single := exportedPackageAPISignature(map[string][]byte{
+		"a.go": oldPkg,
+	})
+	withHelper := exportedPackageAPISignature(map[string][]byte{
+		"a.go":      oldPkg,
+		"helper.go": []byte("package oldname\n\nfunc helper() {}\n"),
+	})
+	if single != withHelper {
+		t.Fatalf("adding internal-only file in same package changed API surface:\nsingle=%s\nwithHelper=%s", single, withHelper)
+	}
+}

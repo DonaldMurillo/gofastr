@@ -1614,3 +1614,43 @@ export class InlineRunner { run = (x: number): number => { return x + 1; }; host
 		},
 	)
 }
+
+func TestLanguageAdapterJSGeneratorMethods(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`export class Stream {
+  *run(x: number): Generator<number> {
+    yield x;
+  }
+  async *fetch(id: string): AsyncGenerator<string> {
+    yield id;
+  }
+  private *secret(): Generator<number> {
+    yield 1;
+  }
+  *#hidden(): Generator<number> {
+    yield 2;
+  }
+}
+export class InlineStream { *gen(n: number): Generator<number> { yield n; } }
+export function* items(limit: number): Generator<number> {
+  yield limit;
+}
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"add-param-gen-method", "*run(x: number): Generator<number>", "*run(x: number, y: number): Generator<number>"},
+			{"remove-gen-method", "  *run(x: number): Generator<number> {\n    yield x;\n  }\n", ""},
+			{"add-param-async-gen-method", "async *fetch(id: string): AsyncGenerator<string>", "async *fetch(id: string, opts: boolean): AsyncGenerator<string>"},
+			{"change-inline-gen-method", "*gen(n: number): Generator<number>", "*gen(n: string): Generator<string>"},
+			{"change-top-level-gen-fn", "export function* items(limit: number): Generator<number>", "export function* items(limit: number, step: number): Generator<number>"},
+		},
+		[]apiSurfaceCase{
+			{"edit-gen-method-body", "    yield x;", "    yield x + 1;"},
+			{"edit-async-gen-method-body", "    yield id;", "    yield id.trim();"},
+			{"edit-private-gen-method", "    yield 1;", "    yield 9;"},
+			{"edit-hash-private-gen-method", "    yield 2;", "    yield 8;"},
+			{"edit-inline-gen-body", "{ yield n; }", "{ yield n + 1; }"},
+			{"edit-top-level-gen-body", "  yield limit;", "  yield limit + 1;"},
+		},
+	)
+}
