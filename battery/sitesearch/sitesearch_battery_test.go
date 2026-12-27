@@ -31,7 +31,7 @@ import (
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
-	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	cuiruntime "github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -527,7 +527,7 @@ func TestSearchTitleSpeaksLocale(t *testing.T) {
 
 func TestSearchFailureRegistersLocale(t *testing.T) {
 	var phrases map[string]string
-	noErr(t, json.Unmarshal(runtime.StringsJSON(frCtx(reasonIndexUnavailable.Key(), "Index indisponible")), &phrases))
+	noErr(t, json.Unmarshal(cuiruntime.StringsJSON(frCtx(reasonIndexUnavailable.Key(), "Index indisponible")), &phrases))
 	assert(t, phrases[reasonIndexUnavailable.Key()] == "Index indisponible", "phrase = %q", phrases[reasonIndexUnavailable.Key()])
 }
 
