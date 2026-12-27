@@ -3714,18 +3714,20 @@ func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
 }
 
 var (
-	reRsPrivType       = regexp.MustCompile(`^\s*(?:struct|enum|union|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsPrivTypeAlias  = regexp.MustCompile(`^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsPrivConst      = regexp.MustCompile(`^\s*const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:`)
-	reRsPrivStructEnum = regexp.MustCompile(`^\s*(?:struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsPrivTrait      = regexp.MustCompile(`^\s*(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsPrivMod        = regexp.MustCompile(`^\s*mod\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsPrivUse        = regexp.MustCompile(`^\s*use\b`)
-	reRsPubValueOrType = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:type|const|static)\s+`)
-	reRsPubItemName    = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:(?:default|const|async|unsafe)\s+)*(?:extern\s+)?(?:struct|enum|union|trait|fn|type|const|static(?:\s+mut)?|mod)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsAssocItem      = regexp.MustCompile(`^\s*(?:type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsIdentToken     = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\b`)
-	reRsQualPath       = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+\b`)
+	reRsPrivType         = regexp.MustCompile(`^\s*(?:struct|enum|union|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivTypeAlias    = regexp.MustCompile(`^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivConst        = regexp.MustCompile(`^\s*const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:`)
+	reRsPrivStructEnum   = regexp.MustCompile(`^\s*(?:struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivTrait        = regexp.MustCompile(`^\s*(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivMod          = regexp.MustCompile(`^\s*mod\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivUse          = regexp.MustCompile(`^\s*use\b`)
+	reRsPubValueOrType   = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:type|const|static)\s+`)
+	reRsPubItemName      = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:(?:default|const|async|unsafe|safe)\s+)*(?:extern\s+)?(?:struct|enum|union|trait|fn|type|const|static(?:\s+mut)?|mod)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsExternBlockStart = regexp.MustCompile(`^\s*(?:unsafe\s+)?extern(?:\s+"[^"]*")?\s*(?:\{|$)`)
+	reRsExternHeader     = regexp.MustCompile(`^(?:unsafe\s+)?extern(?:\s+"[^"]*")?$`)
+	reRsAssocItem        = regexp.MustCompile(`^\s*(?:type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsIdentToken       = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\b`)
+	reRsQualPath         = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+\b`)
 )
 
 func collectRustPrivateDecls(structLines []string) (map[string]bool, map[string]bool) {
@@ -3936,6 +3938,9 @@ func (st *rustSurfaceState) stepTopLevelSpecial(i int, attrs []string) (int, boo
 	if _, openIdx, ok := rustImplHeader(st.lines, st.structLines, i); ok {
 		return st.stepImplBlock(i, openIdx), true
 	}
+	if header, openIdx, ok := rustExternBlockHeader(st.lines, st.structLines, i); ok {
+		return st.stepExternBlock(openIdx, header, attrs), true
+	}
 	if rustHasMacroExportAttr(attrs) {
 		if m := reRsMacroRules.FindStringSubmatch(st.structLines[i]); m != nil {
 			items, nextIdx := rustMacroExportSurface(st.lines, st.structLines, i, m[1], attrs)
@@ -3944,6 +3949,80 @@ func (st *rustSurfaceState) stepTopLevelSpecial(i int, attrs []string) (int, boo
 		}
 	}
 	return i, false
+}
+
+func rustExternBlockHeader(lines, structLines []string, startIdx int) (string, int, bool) {
+	if !reRsExternBlockStart.MatchString(structLines[startIdx]) {
+		return "", startIdx, false
+	}
+	openIdx, ok := findBraceOpen(structLines, startIdx)
+	if !ok {
+		return "", startIdx, false
+	}
+	structHeader, _ := collectSigHeader(structLines, structLines, startIdx, '{')
+	if !reRsExternHeader.MatchString(structHeader) {
+		return "", startIdx, false
+	}
+	rawHeader, _ := collectSigHeader(lines, structLines, startIdx, '{')
+	return rawHeader, openIdx, true
+}
+
+func (st *rustSurfaceState) stepExternBlock(openIdx int, header string, blockAttrs []string) int {
+	bodyCol := strings.IndexByte(st.structLines[openIdx], '{')
+	end, closeCol := braceBlockEndPosAt(st.structLines, openIdx, bodyCol)
+	bodyLines, structBody := jsNamespaceBodyLines(st.lines, st.structLines, openIdx, bodyCol, end, closeCol)
+	blockPrefix := prefixRustAttrs(blockAttrs, header) + "::"
+	var pendingAttrs []string
+	for j := 0; j < len(bodyLines); j++ {
+		trimmed := strings.TrimSpace(structBody[j])
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#[") {
+			j = st.stepExternAttrLine(bodyLines, structBody, j, blockPrefix, &pendingAttrs)
+			continue
+		}
+		attrs := pendingAttrs
+		pendingAttrs = nil
+		j = st.stepExternMemberLine(bodyLines, structBody, j, blockPrefix, attrs)
+	}
+	return end - 1
+}
+
+func (st *rustSurfaceState) stepExternAttrLine(bodyLines, structBody []string, j int, blockPrefix string, pendingAttrs *[]string) int {
+	lineAttrs, restRaw, restStruct := splitLeadingRustAttrs(bodyLines[j], structBody[j])
+	if restStruct != "" && !strings.HasPrefix(restStruct, "#[") {
+		attrs := append(*pendingAttrs, lineAttrs...)
+		*pendingAttrs = nil
+		origRaw, origStruct := bodyLines[j], structBody[j]
+		bodyLines[j], structBody[j] = restRaw, restStruct
+		nextIdx := st.stepExternMemberLine(bodyLines, structBody, j, blockPrefix, attrs)
+		bodyLines[j], structBody[j] = origRaw, origStruct
+		return nextIdx
+	}
+	attr, endIdx := collectRustAttr(bodyLines, structBody, j)
+	if isRustAPIAttr(attr) {
+		*pendingAttrs = append(*pendingAttrs, attr)
+	}
+	return endIdx
+}
+
+func (st *rustSurfaceState) stepExternMemberLine(bodyLines, structBody []string, j int, blockPrefix string, attrs []string) int {
+	stmt, endIdx := collectStatementUntilSemiOrClose(bodyLines, structBody, j)
+	if !reRsPub.MatchString(structBody[j]) {
+		return endIdx
+	}
+	entry := blockPrefix + prefixRustAttrs(attrs, stmt)
+	if st.modPath == "" {
+		*st.out = append(*st.out, entry)
+		return endIdx
+	}
+	name := ""
+	if m := reRsPubItemName.FindStringSubmatch(structBody[j]); m != nil {
+		name = m[1]
+	}
+	st.recordModExport(name, prefixRustModItems(st.modPath, []string{entry}))
+	return endIdx
 }
 
 func (st *rustSurfaceState) stepImplBlock(startIdx, openIdx int) int {
@@ -4521,7 +4600,8 @@ func rustAttrName(attr string) string {
 
 func isRustAPIAttr(attr string) bool {
 	switch rustAttrName(attr) {
-	case "derive", "non_exhaustive", "repr", "must_use", "deprecated", "cfg", "cfg_attr", "serde", "macro_export":
+	case "derive", "non_exhaustive", "repr", "must_use", "deprecated", "cfg", "cfg_attr", "serde", "macro_export",
+		"link", "link_name", "no_mangle", "export_name":
 		return true
 	}
 	return false

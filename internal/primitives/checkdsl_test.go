@@ -4449,3 +4449,173 @@ func Start() { _ = yaml.Unmarshal(nil, nil) }`,
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLShadowedImportSelectors(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "require-call-param-shadows-import-fails",
+			expr: "require_call(crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func other() int { return subtle.ConstantTimeCompare(nil, nil) }
+func Start(subtle fake) {
+	_ = subtle.ConstantTimeCompare(nil, nil)
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-param-shadows-import-fails",
+			expr: "call_order(crypto/subtle.ConstantTimeCompare < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func other() int { return subtle.ConstantTimeCompare(nil, nil) }
+func emit() {}
+func Start(subtle fake) {
+	_ = subtle.ConstantTimeCompare(nil, nil)
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-local-var-shadows-import-fails",
+			expr: "require_call(crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func other() int { return subtle.ConstantTimeCompare(nil, nil) }
+func Start() {
+	subtle := fake{}
+	_ = subtle.ConstantTimeCompare(nil, nil)
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-local-method-alias-of-shadowed-import-fails",
+			expr: "require_call(crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func other() int { return subtle.ConstantTimeCompare(nil, nil) }
+func Start(subtle fake) {
+	fn := subtle.ConstantTimeCompare
+	_ = fn(nil, nil)
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-alias-before-shadow-passes",
+			expr: "require_call(crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func Start() {
+	fn := subtle.ConstantTimeCompare
+	subtle := fake{}
+	_ = subtle
+	_ = fn(nil, nil)
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-shadowed-receiver-method-calling-real-import-passes",
+			expr: "require_call(crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type wrapper struct{}
+func (wrapper) ConstantTimeCompare(a, b []byte) int { return subtle.ConstantTimeCompare(a, b) }
+func Start(subtle wrapper) {
+	_ = subtle.ConstantTimeCompare(nil, nil)
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-defer-inside-shadowed-block-fails",
+			expr: "call_order(emit < crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "crypto/subtle"
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func other() int { return subtle.ConstantTimeCompare(nil, nil) }
+func emit() {}
+func Start(cond bool) {
+	if cond {
+		subtle := fake{}
+		defer subtle.ConstantTimeCompare(nil, nil)
+	}
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-shadowed-import-passes",
+			expr: "no_call_under_lock(mu -> crypto/subtle.ConstantTimeCompare) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import (
+	"crypto/subtle"
+	"sync"
+)
+type fake struct{}
+func (fake) ConstantTimeCompare(a, b []byte) int { return 1 }
+func other() int { return subtle.ConstantTimeCompare(nil, nil) }
+var mu sync.Mutex
+func Start(subtle fake) {
+	mu.Lock()
+	_ = subtle.ConstantTimeCompare(nil, nil)
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
+
+func TestForbidPatternMultiline(t *testing.T) {
+	scope := []string{"web/"}
+	cases := []checkDSLCase{
+		{
+			name:     "js-eval-across-newline-fails",
+			expr:     `forbid_pattern("\beval\s*\(") in web/`,
+			files:    map[string]string{"web/a.js": "export function run() {\n  eval\n    (\"1\");\n}\n"},
+			wantFail: true,
+		},
+		{
+			name:     "js-eval-across-comment-and-newline-fails",
+			expr:     `forbid_pattern("\beval\s*\(") in web/`,
+			files:    map[string]string{"web/a.js": "export function run() {\n  eval /* ok */\n  (\"1\");\n}\n"},
+			wantFail: true,
+		},
+		{
+			name:     "js-eval-across-newline-in-target-func-fails",
+			expr:     `forbid_pattern("\beval\s*\(") in web/ func=run`,
+			files:    map[string]string{"web/a.js": "export function safe() {\n  return 1;\n}\nexport function run() {\n  eval\n  (\"1\");\n}\n"},
+			wantFail: true,
+		},
+		{
+			name:     "js-eval-across-newline-in-other-func-passes",
+			expr:     `forbid_pattern("\beval\s*\(") in web/ func=safe`,
+			files:    map[string]string{"web/a.js": "export function safe() {\n  return 1;\n}\nexport function run() {\n  eval\n  (\"1\");\n}\n"},
+			wantFail: false,
+		},
+		{
+			name:     "line-anchors-still-work-per-line",
+			expr:     `forbid_pattern("^\s*debugger;?$") in web/`,
+			files:    map[string]string{"web/a.js": "export function run() {\n  debugger;\n}\n"},
+			wantFail: true,
+		},
+		{
+			name:     "crlf-multiline-match-fails",
+			expr:     `forbid_pattern("\beval\s*\(") in web/`,
+			files:    map[string]string{"web/a.js": "export function run() {\r\n  eval\r\n  (\"1\");\r\n}\r\n"},
+			wantFail: true,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
