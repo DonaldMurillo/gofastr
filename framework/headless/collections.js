@@ -142,8 +142,22 @@
 
   document.addEventListener('pointerdown', function () { suppressSubmit = false; }, true);
 
+  function splitTags(ev) {
+    const field = ev.target;
+    if (ev.isComposing || !field.matches?.('[data-hui-tag-input-field]') || !field.value.includes(',')) return;
+    const parts = field.value.split(',');
+    const draft = ev.inputType === 'insertFromPaste' ? '' : parts.pop();
+    for (const part of parts) {
+      field.value = part;
+      commit(field);
+    }
+    field.value = draft;
+  }
+  document.addEventListener('input', splitTags);
+  document.addEventListener('compositionend', splitTags);
+
   document.addEventListener('keydown', function (ev) {
-    if (ev.key !== 'Enter' && ev.key !== ',') suppressSubmit = false;
+    if (ev.key !== 'Enter') suppressSubmit = false;
     const t = ev.target;
     if (!t || !t.matches || !t.matches('[data-hui-tag-input-field]')) return;
     // IME composition (CJK input): the Enter that confirms a
@@ -152,7 +166,7 @@
     // raw romaji as a tag. Safari sends the confirming keydown with
     // isComposing already false and the IME's keyCode 229.
     if (ev.isComposing || ev.keyCode === 229) return;
-    if (ev.key === 'Enter' || ev.key === ',') {
+    if (ev.key === 'Enter') {
       ev.preventDefault();
       suppressSubmit = true;
       setTimeout(function () { suppressSubmit = false; }, 0);

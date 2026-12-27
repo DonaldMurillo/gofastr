@@ -105,6 +105,7 @@ func DropHooks(inputID string, s *Strings) html.Attrs {
 	w := s.Resolve()
 	return Mark(Attrs(map[string]string{
 		"data-hui-drop-input": inputID,
+		"data-hui-drop-type":  w.FileWrongType,
 		"data-hui-drop-one":   w.FileSelected,
 		"data-hui-drop-many":  w.FilesSelected,
 	}), "data-hui-drop")
@@ -154,7 +155,7 @@ func registerSpec_upload_1() {
 		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartDropClear, PartStatus},
 		Hooks: []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list",
 			"data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many",
-			"data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
+			"data-hui-drop-type", "data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return FileUpload(FileUploadProps{Name: "seam-upload", ID: "seam-upload",
 				Label: "Drag an archive here, or ", CTA: "choose a file", Clearable: true, Parts: parts}, s)
