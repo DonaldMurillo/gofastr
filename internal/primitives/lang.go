@@ -1967,12 +1967,27 @@ func collectRustPrivateDecls(structLines []string) (map[string]bool, map[string]
 func rustExportedSurface(lines, structLines []string) string {
 	privTypes, privTraits := collectRustPrivateDecls(structLines)
 	var out []string
+	var pendingAttrs []string
 	curImpl := ""
 	implEnd := 0
 	for i := 0; i < len(lines); i++ {
 		if i+1 > implEnd {
 			curImpl = ""
 		}
+		trimmed := strings.TrimSpace(structLines[i])
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#[") {
+			attr, endIdx := collectRustAttr(lines, structLines, i)
+			if isRustAPIAttr(attr) {
+				pendingAttrs = append(pendingAttrs, attr)
+			}
+			i = endIdx
+			continue
+		}
+		attrs := pendingAttrs
+		pendingAttrs = nil
 		if _, openIdx, ok := rustImplHeader(lines, structLines, i); ok {
 			var items []string
 			items, curImpl, implEnd, i = rustImplBlockSurface(lines, structLines, i, openIdx, privTypes, privTraits)
@@ -1983,11 +1998,57 @@ func rustExportedSurface(lines, structLines []string) string {
 			continue
 		}
 		item, nextIdx := rustPubItemSurface(lines, structLines, i, curImpl)
-		out = append(out, item)
+		out = append(out, prefixRustAttrs(attrs, item))
 		i = nextIdx
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
+}
+
+func collectRustAttr(lines, structLines []string, startIdx int) (string, int) {
+	depth := 0
+	endIdx := startIdx
+	for j := startIdx; j < len(structLines); j++ {
+		endIdx = j
+		for k := 0; k < len(structLines[j]); k++ {
+			switch structLines[j][k] {
+			case '[':
+				depth++
+			case ']':
+				if depth > 0 {
+					depth--
+				}
+			}
+		}
+		if depth == 0 {
+			break
+		}
+	}
+	return normalizeBlockLines(lines[startIdx : endIdx+1]), endIdx
+}
+
+func isRustAPIAttr(attr string) bool {
+	s := strings.TrimSpace(attr)
+	if !strings.HasPrefix(s, "#[") || !strings.HasSuffix(s, "]") {
+		return false
+	}
+	inner := strings.TrimSpace(s[2 : len(s)-1])
+	name := inner
+	if idx := strings.IndexAny(name, "(="); idx >= 0 {
+		name = strings.TrimSpace(name[:idx])
+	}
+	switch name {
+	case "derive", "non_exhaustive", "repr", "must_use", "deprecated", "cfg", "cfg_attr", "serde":
+		return true
+	}
+	return false
+}
+
+func prefixRustAttrs(attrs []string, item string) string {
+	if len(attrs) == 0 {
+		return item
+	}
+	return strings.Join(attrs, " ") + " " + item
 }
 
 func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, privTypes, privTraits map[string]bool) ([]string, string, int, int) {
