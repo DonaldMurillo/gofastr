@@ -975,8 +975,10 @@ var (
 	reJSVarDecl            = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
 	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
-	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor)\s+)*(?:private\b|#)`)
+	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor|async|get|set)\s+)*(?:private\b|#)`)
+	reJSPrivateMethod      = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*#[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(`)
+	reJSStaticBlock        = regexp.MustCompile(`^\s*static\s*\{`)
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
@@ -1633,20 +1635,88 @@ func jsExportedClassSurface(lines, structLines []string, header string, openIdx,
 
 func jsInlineClassMembers(line, sline string, open int, className string) []string {
 	close := strings.LastIndexByte(sline, '}')
-	if open < 0 || close <= open {
+	if open < 0 || close <= open || close > len(line) {
 		return nil
 	}
+	rawBody := line[open+1 : close]
+	structBody := sline[open+1 : close]
 	var out []string
-	for part := range strings.SplitSeq(line[open+1:close], ";") {
-		p := strings.TrimSpace(part)
-		if p == "" || reJSPrivate.MatchString(p) {
-			continue
+	for pos := 0; pos < len(structBody); {
+		for pos < len(structBody) && (isSpaceByte(structBody[pos]) || structBody[pos] == ';') {
+			pos++
 		}
-		if jsClassMethodName(p) != "" || reJSClassProp.MatchString(p) {
-			out = append(out, className+"."+normalizeBlockLines([]string{p}))
+		if pos >= len(structBody) {
+			break
 		}
+		member, nextPos := nextJSInlineMember(rawBody, structBody, pos)
+		if member != "" {
+			out = append(out, className+"."+member)
+		}
+		if nextPos <= pos {
+			break
+		}
+		pos = nextPos
 	}
 	return out
+}
+
+func nextJSInlineMember(rawBody, structBody string, pos int) (string, int) {
+	rawRest := rawBody[pos:]
+	structRest := structBody[pos:]
+	if reJSStaticBlock.MatchString(structRest) {
+		if braceIdx := strings.IndexByte(structRest, '{'); braceIdx >= 0 {
+			return "", pos + skipBalancedBraces(structRest, braceIdx)
+		}
+	}
+	if jsClassMethodName(structRest) != "" || reJSPrivateMethod.MatchString(structRest) {
+		var st jsHeaderState
+		chunk, bodyCol, done := scanJSHeaderLine(rawRest, structRest, &st)
+		nextPos := len(structBody)
+		if bodyCol >= 0 {
+			nextPos = pos + skipBalancedBraces(structRest, bodyCol)
+		} else if done {
+			nextPos = pos + len(chunk)
+		}
+		if reJSPrivate.MatchString(structRest) {
+			return "", nextPos
+		}
+		return normalizeBlockLines([]string{chunk}), nextPos
+	}
+	if reJSClassProp.MatchString(structRest) {
+		end := findJSInlineStmtEnd(structRest)
+		if reJSPrivate.MatchString(structRest) {
+			return "", pos + end
+		}
+		return normalizeBlockLines([]string{rawRest[:end]}), pos + end
+	}
+	return "", pos + skipJSInlineUnknown(structRest)
+}
+
+func findJSInlineStmtEnd(s string) int {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		if paren == 0 && bracket == 0 && brace == 0 && s[i] == ';' {
+			return i + 1
+		}
+		updateRustDelims(s[i], &paren, &bracket, &brace)
+	}
+	return len(s)
+}
+
+func skipJSInlineUnknown(s string) int {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		if paren == 0 && bracket == 0 && brace == 0 {
+			if s[i] == ';' {
+				return i + 1
+			}
+			if s[i] == '{' {
+				return skipBalancedBraces(s, i)
+			}
+		}
+		updateRustDelims(s[i], &paren, &bracket, &brace)
+	}
+	return len(s)
 }
 
 func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int) {
@@ -1682,12 +1752,18 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 }
 
 var (
-	rePyDef       = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	rePyClass     = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	rePyField     = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
-	rePyPubVar    = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
-	rePyTypeAlias = regexp.MustCompile(`^type\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*=`)
-	pyKWSkip      = []string{
+	rePyDef          = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	rePyClass        = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	rePyField        = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
+	rePyPubVar       = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
+	rePyPrivVar      = regexp.MustCompile(`^(_[A-Za-z0-9_]*)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
+	rePyTypeAlias    = regexp.MustCompile(`^type\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*=`)
+	rePyFromImport   = regexp.MustCompile(`^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$`)
+	rePyImport       = regexp.MustCompile(`^\s*import\s+(.+)$`)
+	rePyImportStart  = regexp.MustCompile(`^\s*(?:from\s+(?:\.|[A-Za-z_])|import\s+)`)
+	rePyTypeChecking = regexp.MustCompile(`^if\s+(?:typing\.)?TYPE_CHECKING\s*:`)
+	rePyDottedIdent  = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\b`)
+	pyKWSkip         = []string{
 		"try", "finally", "else", "except", "pass", "return", "raise",
 		"yield", "break", "continue", "del", "assert", "import", "from",
 		"if", "elif", "for", "while", "with", "match", "case", "class", "def",
@@ -1785,6 +1861,8 @@ func (a pyAdapter) APISurface(trigger string, src []byte) (string, bool) {
 
 func pyExportedSurface(lines, structLines []string) string {
 	var out []string
+	localDecls := map[string][]string{}
+	localImports := map[string][]string{}
 	var pendingDecs []string
 	for i := 0; i < len(lines); i++ {
 		line := structLines[i]
@@ -1799,17 +1877,30 @@ func pyExportedSurface(lines, structLines []string) string {
 			i = endIdx
 			continue
 		}
-		items, nextIdx := pyTopLevelItemSurface(lines, structLines, i, pendingDecs)
+		decs := pendingDecs
 		pendingDecs = nil
+		if rePyTypeChecking.MatchString(line) {
+			i = pyCollectTypeCheckingBlock(lines, structLines, i, localDecls, localImports)
+			continue
+		}
+		items, nextIdx := pyTopLevelItemSurface(lines, structLines, i, decs, localDecls, localImports)
 		out = append(out, items...)
 		i = nextIdx
 	}
+	out = appendReferencedDecls(out, nil, localDecls, localImports, func(item string, enqueue func(string)) {
+		scanPyItemRefs(item, localDecls, localImports, enqueue)
+	})
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string) ([]string, int) {
+func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls, localImports map[string][]string) ([]string, int) {
 	line := structLines[i]
+	if rePyImportStart.MatchString(line) {
+		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		parsePyImportStmt(stmt, localImports)
+		return nil, endIdx
+	}
 	if m := rePyDef.FindStringSubmatch(line); m != nil {
 		if strings.HasPrefix(m[2], "_") {
 			return nil, i
@@ -1819,20 +1910,167 @@ func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string) ([
 	}
 	if m := rePyClass.FindStringSubmatch(line); m != nil {
 		header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
+		items := pyClassSurfaceItems(m[2], header, decs, lines[headerEnd+1:end], structLines[headerEnd+1:end])
 		if strings.HasPrefix(m[2], "_") {
+			localDecls[m[2]] = append(localDecls[m[2]], items...)
 			return nil, headerEnd
 		}
-		var out []string
-		out = append(out, prefixPyDecorators(decs, header))
-		out = append(out, pyClassPublicMethods(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end])...)
-		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], true, true)...)
-		return out, headerEnd
+		return items, headerEnd
+	}
+	return pyTopLevelVarSurface(lines, structLines, i, localDecls)
+}
+
+func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []string) []string {
+	var out []string
+	out = append(out, prefixPyDecorators(decs, header))
+	out = append(out, pyClassPublicMethods(name, bodyLines, structBody)...)
+	out = append(out, pyBodyFields(name, bodyLines, structBody, true, true)...)
+	return out
+}
+
+func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[string][]string) ([]string, int) {
+	line := structLines[i]
+	if m := rePyTypeAlias.FindStringSubmatch(line); m != nil {
+		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		if strings.HasPrefix(m[1], "_") {
+			localDecls[m[1]] = append(localDecls[m[1]], stmt)
+			return nil, endIdx
+		}
+		return []string{stmt}, endIdx
 	}
 	if isPyPublicTopLevelVar(line) {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
 		return []string{stmt}, endIdx
 	}
+	if m := rePyPrivVar.FindStringSubmatch(line); m != nil {
+		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		localDecls[m[1]] = append(localDecls[m[1]], stmt)
+		return nil, endIdx
+	}
 	return nil, i
+}
+
+func pyCollectTypeCheckingBlock(lines, structLines []string, i int, localDecls, localImports map[string][]string) int {
+	end := pyBlockEnd(structLines, i, 0)
+	blockIndent := -1
+	for j := i + 1; j < end; j++ {
+		trimmed := strings.TrimSpace(structLines[j])
+		if trimmed == "" {
+			continue
+		}
+		ind := leadingSpaces(structLines[j])
+		if blockIndent < 0 {
+			blockIndent = ind
+		}
+		if ind != blockIndent {
+			continue
+		}
+		if rePyImportStart.MatchString(trimmed) {
+			stmt, endIdx := collectPyBalancedStmt(lines, structLines, j)
+			parsePyImportStmt(stmt, localImports)
+			j = endIdx
+			continue
+		}
+		if nm := pyBlockBindingName(trimmed); nm != "" {
+			stmt, endIdx := collectPyBalancedStmt(lines, structLines, j)
+			localDecls[nm] = append(localDecls[nm], stmt)
+			j = endIdx
+		}
+	}
+	return end - 1
+}
+
+func pyBlockBindingName(trimmed string) string {
+	if m := rePyTypeAlias.FindStringSubmatch(trimmed); m != nil {
+		return m[1]
+	}
+	if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil {
+		return m[1]
+	}
+	if m := rePyPubVar.FindStringSubmatch(trimmed); m != nil && !slices.Contains(pyKWSkip, m[1]) {
+		return m[1]
+	}
+	return ""
+}
+
+func scanPyItemRefs(item string, localDecls, localImports map[string][]string, enqueue func(string)) {
+	for _, tok := range rePyDottedIdent.FindAllString(item, -1) {
+		for cur := tok; cur != ""; {
+			if _, ok := localDecls[cur]; ok {
+				enqueue(cur)
+			} else if _, ok := localImports[cur]; ok {
+				enqueue(cur)
+			}
+			idx := strings.LastIndexByte(cur, '.')
+			if idx < 0 {
+				break
+			}
+			cur = cur[:idx]
+		}
+	}
+}
+
+func parsePyImportStmt(stmt string, localImports map[string][]string) {
+	cleaned := strings.ReplaceAll(stmt, `\`, " ")
+	if m := rePyFromImport.FindStringSubmatch(cleaned); m != nil {
+		parsePyFromImportItems(m[1], m[2], localImports)
+		return
+	}
+	if m := rePyImport.FindStringSubmatch(cleaned); m != nil {
+		parsePyPlainImportItems(m[1], localImports)
+	}
+}
+
+func parsePyFromImportItems(mod, rawItems string, localImports map[string][]string) {
+	items := strings.TrimSpace(rawItems)
+	if strings.HasPrefix(items, "(") && strings.HasSuffix(items, ")") {
+		items = items[1 : len(items)-1]
+	}
+	for part := range strings.SplitSeq(items, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" || p == "*" {
+			continue
+		}
+		orig, alias, hasAlias := strings.Cut(p, " as ")
+		orig = strings.TrimSpace(orig)
+		alias = strings.TrimSpace(alias)
+		if !isRustIdent(orig) {
+			continue
+		}
+		local := orig
+		entry := "from " + mod + " import " + orig
+		if hasAlias {
+			if !isRustIdent(alias) {
+				continue
+			}
+			local = alias
+			entry += " as " + alias
+		}
+		localImports[local] = append(localImports[local], entry)
+	}
+}
+
+func parsePyPlainImportItems(rawItems string, localImports map[string][]string) {
+	for part := range strings.SplitSeq(rawItems, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		mod, alias, hasAlias := strings.Cut(p, " as ")
+		mod = strings.TrimSpace(mod)
+		alias = strings.TrimSpace(alias)
+		if mod == "" {
+			continue
+		}
+		if hasAlias {
+			if !isRustIdent(alias) {
+				continue
+			}
+			localImports[alias] = append(localImports[alias], "import "+mod+" as "+alias)
+			continue
+		}
+		localImports[mod] = append(localImports[mod], "import "+mod)
+	}
 }
 
 func isPyPublicTopLevelVar(line string) bool {

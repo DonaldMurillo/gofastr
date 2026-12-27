@@ -1201,3 +1201,81 @@ pub fn configure(opts: Options) {
 		},
 	)
 }
+
+func TestLanguageAdapterJSInlineClassMethods(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`export class Value { host: string; static { init(); } private secret(): number { return 1; } #hidden() { return 2; } get(): number { return 1; } obj(): { port: number } { return { port: 80 }; } set(v: number): void { this.host = String(v); } }
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"change-prop-type", "host: string;", "host: number;"},
+			{"change-get-return", "get(): number", "get(): string"},
+			{"change-obj-return-type", "obj(): { port: number }", "obj(): { port: string }"},
+			{"change-set-param", "set(v: number): void", "set(v: string): void"},
+			{"remove-method", " get(): number { return 1; }", ""},
+		},
+		[]apiSurfaceCase{
+			{"edit-get-body", "get(): number { return 1; }", "get(): number { return 2; }"},
+			{"edit-obj-body", "return { port: 80 };", "return { port: 443 };"},
+			{"edit-set-body", "this.host = String(v);", "this.host = '';"},
+			{"edit-private-method", "private secret(): number { return 1; }", "private secret(): string { return 'a'; }"},
+			{"edit-hash-private-method", "#hidden() { return 2; }", "#hidden() { return 9; }"},
+			{"edit-static-block", "static { init(); }", "static { setup(); }"},
+		},
+	)
+}
+
+func TestLanguageAdapterPythonReferencedImports(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`from typing import TYPE_CHECKING
+from v1 import Options, internal_helper
+from cfg_v1 import (
+    RawConfig as Cfg,  # cfg comment
+    unused_fn,
+)
+import pkg.v1
+import pkg.unused
+import proto_v1 as proto
+from internal import only_in_body
+
+if TYPE_CHECKING:
+    from tc_v1 import Extra
+
+type _LocalCfg = Cfg | None
+_UnusedAlias = int
+
+class _Base:
+    base_id: int
+    def base_helper(self) -> int:
+        return 1
+
+class Service(_Base):
+    extra: "Extra"
+    def configure(self, opts: Options, cfg: _LocalCfg, frame: proto.Frame, item: pkg.v1.Item) -> None:
+        internal_helper()
+        only_in_body()
+        pkg.unused.run()
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"change-direct-from-import", "from v1 import", "from v2 import"},
+			{"change-transitive-from-import", "from cfg_v1 import (", "from cfg_v2 import ("},
+			{"change-aliased-origin", "RawConfig as Cfg,", "NewConfig as Cfg,"},
+			{"change-dotted-import", "import pkg.v1", "import pkg.v2"},
+			{"change-aliased-module-import", "import proto_v1 as proto", "import proto_v2 as proto"},
+			{"change-type-checking-import", "from tc_v1 import Extra", "from tc_v2 import Extra"},
+			{"change-private-alias", "type _LocalCfg = Cfg | None", "type _LocalCfg = Cfg"},
+			{"change-private-base-field", "base_id: int", "base_id: str"},
+		},
+		[]apiSurfaceCase{
+			{"edit-unreferenced-import", "from internal import only_in_body", "from internal_v2 import only_in_body"},
+			{"edit-unreferenced-dotted-import", "import pkg.unused", "import pkg.unused2"},
+			{"edit-unreferenced-sibling-import", ", internal_helper", ", other_helper"},
+			{"edit-unreferenced-multiline-sibling", "    unused_fn,\n", "    unused_fn2,\n"},
+			{"edit-unused-private-alias", "_UnusedAlias = int", "_UnusedAlias = str"},
+			{"edit-private-base-method-body", "        return 1", "        return 2"},
+			{"comment-only-in-import", "# cfg comment", "# updated comment"},
+			{"body-only-edit", "only_in_body()", "internal_helper()"},
+		},
+	)
+}
