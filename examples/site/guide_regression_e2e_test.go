@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
@@ -56,6 +57,21 @@ func TestBackToTopHistory(t *testing.T) {
 	}
 }
 
+// swipeUp drags one finger up the page. Chrome's own scroll gesture lifts
+// the finger without moving it on Linux, so each move is sent here.
+func swipeUp(x, y, distance float64) chromedp.Action[chromedp.Void] {
+	touch := func(typ input.DispatchTouchEventType, points ...*input.TouchPoint) chromedp.Action[chromedp.Void] {
+		return chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: typ, TouchPoints: append([]*input.TouchPoint{}, points...)})
+	}
+	steps := []chromedp.Action[chromedp.Void]{touch(input.DispatchTouchEventTypeTouchStart, &input.TouchPoint{X: x, Y: y})}
+	for moved := 20.0; moved <= distance; moved += 20 {
+		steps = append(steps, touch(input.DispatchTouchEventTypeTouchMove, &input.TouchPoint{X: x, Y: y - moved}),
+			chromedp.Sleep(16*time.Millisecond)) // deliberate: paces the drag at one move per frame
+	}
+	steps = append(steps, touch(input.DispatchTouchEventTypeTouchEnd))
+	return chromedp.Steps(steps...)
+}
+
 func TestFullscreenTouchScroll(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
@@ -82,7 +98,7 @@ func TestFullscreenTouchScroll(t *testing.T) {
 						const box = document.querySelector('dialog:modal .fui-box--bounded');
 						box.style.cssText = 'flex:none;height:' + (box.offsetHeight - 3) + 'px';
 					})()`),
-					chromedptest.Send(input.SynthesizeScrollGesture, input.SynthesizeScrollGestureParams{X: 170, Y: 420, YDistance: -220, GestureSourceType: input.GestureSourceTypeTouch}),
+					swipeUp(170, 420, 220),
 					waitFor(`document.querySelector('dialog:modal [data-hui-fullscreen-body]').scrollTop > 0`),
 				); err != nil {
 					t.Fatal(err)
