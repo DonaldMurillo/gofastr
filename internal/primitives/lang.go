@@ -715,7 +715,7 @@ func looksLikeNewDecl(line string) bool {
 		"import ", "import{", "import*", "export ", "export{", "export*",
 		"module.exports", "exports.", "exports[",
 		"declare ", "abstract ", "function ", "async function ", "class ",
-		"interface ", "type ", "enum ", "const ", "let ", "var ",
+		"interface ", "type ", "enum ", "namespace ", "module ", "const ", "let ", "var ",
 		"pub ", "use ", "fn ", "async fn ", "unsafe fn ",
 		"const fn ", "struct ", "trait ", "impl ", "impl<", "unsafe impl ",
 	} {
@@ -1027,6 +1027,8 @@ var (
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*(` + jsMemberNamePat + `)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSNamespace          = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:namespace|module)\s+([A-Za-z_$][A-Za-z0-9_$.]*)\b`)
+	reJSDeclare            = regexp.MustCompile(`^\s*(?:export\s+)?declare\b`)
 	reJSImport             = regexp.MustCompile(`^\s*import(?:\s+|\{|\*)`)
 	reJSExport             = regexp.MustCompile(`^\s*export(?:\s+|\{|\*)`)
 	reJSCJSExport          = regexp.MustCompile(`^\s*(?:module\.exports(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|\s*\[[^\]]+\])?|exports(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|\s*\[[^\]]+\]))\s*=(?:[^=]|$)`)
@@ -1251,24 +1253,30 @@ type jsSurfaceState struct {
 	localTypeDecls map[string][]string
 	localImports   map[string][]string
 	depth          int
+	ambient        bool
 }
 
 func jsExportedSurface(lines, structLines []string) string {
+	out := jsExportedSurfaceItems(lines, structLines, false)
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
+func jsExportedSurfaceItems(lines, structLines []string, ambient bool) []string {
 	st := &jsSurfaceState{
 		lines:          lines,
 		structLines:    structLines,
 		localDecls:     map[string][]string{},
 		localTypeDecls: map[string][]string{},
 		localImports:   map[string][]string{},
+		ambient:        ambient,
 	}
 	for i := 0; i < len(lines); i++ {
 		i = st.stepLine(i)
 	}
-	st.out = appendReferencedDecls(st.out, st.exportedLocals, st.localDecls, st.localImports, func(item string, enqueue func(string)) {
+	return appendReferencedDecls(st.out, st.exportedLocals, st.localDecls, st.localImports, func(item string, enqueue func(string)) {
 		scanJSItemRefs(item, st.localDecls, st.localTypeDecls, st.localImports, enqueue)
 	})
-	slices.Sort(st.out)
-	return strings.Join(st.out, "\n")
 }
 
 func (st *jsSurfaceState) stepLine(i int) int {
@@ -1289,8 +1297,8 @@ func (st *jsSurfaceState) stepLine(i int) int {
 }
 
 func (st *jsSurfaceState) stepDecl(i int, sline string) int {
-	if reJSExport.MatchString(sline) {
-		items, locals, nextIdx := jsExportStmtSurface(st.lines, st.structLines, i)
+	if reJSExport.MatchString(sline) || (st.ambient && jsAmbientDeclStarts(sline)) {
+		items, locals, nextIdx := jsExportStmtSurface(st.lines, st.structLines, i, st.ambient)
 		st.out = append(st.out, items...)
 		st.exportedLocals = append(st.exportedLocals, locals...)
 		return nextIdx
@@ -1301,23 +1309,42 @@ func (st *jsSurfaceState) stepDecl(i int, sline string) int {
 		st.exportedLocals = append(st.exportedLocals, locals...)
 		return nextIdx
 	}
-	if name, items, isType, nextIdx, ok := jsLocalDeclSurface(st.lines, st.structLines, i); ok {
-		if !isType && len(items) > 1 && reJSVarDecl.MatchString(sline) {
-			for _, item := range items {
-				if m := reJSVarDecl.FindStringSubmatch(item); m != nil {
-					st.localDecls[m[1]] = append(st.localDecls[m[1]], item)
-				}
-			}
-			return nextIdx
-		}
-		st.localDecls[name] = append(st.localDecls[name], items...)
-		if isType {
-			st.localTypeDecls[name] = append(st.localTypeDecls[name], items...)
-		}
+	if nextIdx, ok := st.recordLocalDecl(i, sline); ok {
 		return nextIdx
 	}
 	st.depth = updateBraceDepth(st.depth, sline)
 	return i
+}
+
+func (st *jsSurfaceState) recordLocalDecl(i int, sline string) (int, bool) {
+	name, items, isType, nextIdx, ok := jsLocalDeclSurface(st.lines, st.structLines, i)
+	if !ok {
+		return i, false
+	}
+	if !isType && len(items) > 1 && reJSVarDecl.MatchString(sline) {
+		for _, item := range items {
+			if m := reJSVarDecl.FindStringSubmatch(item); m != nil {
+				st.localDecls[m[1]] = append(st.localDecls[m[1]], item)
+			}
+		}
+		return nextIdx, true
+	}
+	st.localDecls[name] = append(st.localDecls[name], items...)
+	if isType {
+		st.localTypeDecls[name] = append(st.localTypeDecls[name], items...)
+	}
+	return nextIdx, true
+}
+
+func jsAmbientDeclStarts(sline string) bool {
+	if strings.TrimSpace(sline) == "" {
+		return false
+	}
+	if reJSNamespace.MatchString(sline) {
+		return true
+	}
+	nm, _ := jsTopLevelDeclInfo(sline)
+	return nm != ""
 }
 
 func jsCJSExportSurface(lines, structLines []string, i int) ([]string, []string, int) {
@@ -1820,7 +1847,7 @@ func updateBraceDepth(depth int, sline string) int {
 	return depth
 }
 
-func jsExportStmtSurface(lines, structLines []string, i int) ([]string, []string, int) {
+func jsExportStmtSurface(lines, structLines []string, i int, ambient bool) ([]string, []string, int) {
 	sline := structLines[i]
 	if reJSBarrel.MatchString(sline) {
 		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
@@ -1830,7 +1857,7 @@ func jsExportStmtSurface(lines, structLines []string, i int) ([]string, []string
 		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
 		return []string{stmt}, []string{m[1]}, endIdx
 	}
-	items, nextIdx := jsDeclSurface(lines, structLines, i)
+	items, nextIdx := jsDeclSurface(lines, structLines, i, ambient)
 	return items, nil, nextIdx
 }
 
@@ -1839,7 +1866,7 @@ func jsLocalDeclSurface(lines, structLines []string, i int) (string, []string, b
 	if name == "" {
 		return "", nil, false, i, false
 	}
-	items, nextIdx := jsDeclSurface(lines, structLines, i)
+	items, nextIdx := jsDeclSurface(lines, structLines, i, false)
 	return name, items, isType, nextIdx, true
 }
 
@@ -1848,6 +1875,10 @@ func jsTopLevelDeclInfo(sline string) (string, bool) {
 		if m := re.FindStringSubmatch(sline); m != nil {
 			return m[1], true
 		}
+	}
+	if m := reJSNamespace.FindStringSubmatch(sline); m != nil {
+		root, _, _ := strings.Cut(m[1], ".")
+		return root, true
 	}
 	for _, re := range []*regexp.Regexp{reJSFunc, reJSVarDecl} {
 		if m := re.FindStringSubmatch(sline); m != nil {
@@ -1867,8 +1898,16 @@ func jsDeclClassName(sline string) (string, bool) {
 	return "", false
 }
 
-func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
+func jsDeclSurface(lines, structLines []string, i int, ambient bool) ([]string, int) {
 	sline := structLines[i]
+	if m := reJSNamespace.FindStringSubmatch(sline); m != nil {
+		header, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
+		if bodyCol >= 0 {
+			nsAmbient := ambient || reJSDeclare.MatchString(sline)
+			items, end := jsExportedNamespaceSurface(lines, structLines, header, openIdx, bodyCol, m[1], nsAmbient)
+			return items, end - 1
+		}
+	}
 	if className, ok := jsDeclClassName(sline); ok {
 		header, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 		if bodyCol >= 0 {
@@ -1882,6 +1921,88 @@ func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
 		}
 	}
 	return jsValueDeclSurface(lines, structLines, i)
+}
+
+func jsExportedNamespaceSurface(lines, structLines []string, header string, openIdx, bodyCol int, nsName string, ambient bool) ([]string, int) {
+	end, closeCol := braceBlockEndPosAt(structLines, openIdx, bodyCol)
+	out := []string{header}
+	bodyLines, structBody := jsNamespaceBodyLines(lines, structLines, openIdx, bodyCol, end, closeCol)
+	for _, item := range jsExportedSurfaceItems(bodyLines, structBody, ambient) {
+		out = append(out, nsName+"."+item)
+	}
+	return out, end
+}
+
+func jsNamespaceBodyLines(lines, structLines []string, openIdx, bodyCol, end, closeCol int) ([]string, []string) {
+	if end == openIdx+1 {
+		if closeCol <= bodyCol || closeCol > len(lines[openIdx]) || closeCol > len(structLines[openIdx]) {
+			return nil, nil
+		}
+		return splitJSInlineTopStmts(lines[openIdx][bodyCol+1:closeCol], structLines[openIdx][bodyCol+1:closeCol])
+	}
+	var rawOut, structOut []string
+	if n := min(len(lines[openIdx]), len(structLines[openIdx])); bodyCol+1 < n {
+		openRaw, openStruct := lines[openIdx][bodyCol+1:n], structLines[openIdx][bodyCol+1:n]
+		if strings.TrimSpace(openRaw) != "" {
+			appendJSNamespaceEdgeLines(openRaw, openStruct, &rawOut, &structOut)
+		}
+	}
+	for j := openIdx + 1; j < end-1; j++ {
+		rawOut = append(rawOut, lines[j])
+		structOut = append(structOut, structLines[j])
+	}
+	if closeCol > 0 && end-1 < len(lines) {
+		limit := min(closeCol, len(lines[end-1]), len(structLines[end-1]))
+		if strings.TrimSpace(lines[end-1][:limit]) != "" {
+			r, s := splitJSInlineTopStmts(lines[end-1][:limit], structLines[end-1][:limit])
+			rawOut = append(rawOut, r...)
+			structOut = append(structOut, s...)
+		}
+	}
+	return rawOut, structOut
+}
+
+func appendJSNamespaceEdgeLines(rawTail, structTail string, rawOut, structOut *[]string) {
+	if updateBraceDepth(0, structTail) == 0 {
+		r, s := splitJSInlineTopStmts(rawTail, structTail)
+		*rawOut = append(*rawOut, r...)
+		*structOut = append(*structOut, s...)
+		return
+	}
+	*rawOut = append(*rawOut, rawTail)
+	*structOut = append(*structOut, structTail)
+}
+
+func splitJSInlineTopStmts(rawBody, structBody string) ([]string, []string) {
+	n := min(len(rawBody), len(structBody))
+	var rawOut, structOut []string
+	paren, bracket, brace := 0, 0, 0
+	start := 0
+	for j := 0; j < n; j++ {
+		ch := structBody[j]
+		updateRustDelims(ch, &paren, &bracket, &brace)
+		if paren != 0 || bracket != 0 || brace != 0 {
+			continue
+		}
+		if ch == ';' || (ch == '}' && jsInlineStmtBreaksAfterBrace(structBody[j+1:n])) {
+			rawPart, structPart := trimAlignedPair(rawBody[start:j+1], structBody[start:j+1])
+			if rawPart != "" {
+				rawOut = append(rawOut, rawPart)
+				structOut = append(structOut, structPart)
+			}
+			start = j + 1
+		}
+	}
+	if rawPart, structPart := trimAlignedPair(rawBody[start:n], structBody[start:n]); rawPart != "" {
+		rawOut = append(rawOut, rawPart)
+		structOut = append(structOut, structPart)
+	}
+	return rawOut, structOut
+}
+
+func jsInlineStmtBreaksAfterBrace(rest string) bool {
+	trimmed := strings.TrimSpace(rest)
+	return trimmed == "" || looksLikeNewDecl(trimmed)
 }
 
 func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
@@ -2487,24 +2608,80 @@ func jsClassPropStopsBefore(cur, next string) bool {
 }
 
 var (
-	rePyDef          = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	rePyClass        = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	rePyField        = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
-	rePyPubVar       = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
-	rePyDunderAllAug = regexp.MustCompile(`^__all__\s*(?:\+=|\.(?:append|extend)\s*\()`)
-	rePyPrivVar      = regexp.MustCompile(`^(_[A-Za-z0-9_]*)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
-	rePyTypeAlias    = regexp.MustCompile(`^type\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*=`)
-	rePyFromImport   = regexp.MustCompile(`^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$`)
-	rePyImport       = regexp.MustCompile(`^\s*import\s+(.+)$`)
-	rePyImportStart  = regexp.MustCompile(`^\s*(?:from\s+(?:\.|[A-Za-z_])|import\s+)`)
-	rePyTypeChecking = regexp.MustCompile(`^if\s+(?:typing\.)?TYPE_CHECKING\s*:`)
-	rePyDottedIdent  = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\b`)
-	pyKWSkip         = []string{
+	rePyDefHead       = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	rePyClass         = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	rePyField         = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
+	rePyPubVar        = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
+	rePyDunderAllAug  = regexp.MustCompile(`^__all__\s*(?:\+=|\.(?:append|extend)\s*\()`)
+	rePyPrivVar       = regexp.MustCompile(`^(_[A-Za-z0-9_]*)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
+	rePyTypeAliasHead = regexp.MustCompile(`^type\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	rePyFromImport    = regexp.MustCompile(`^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$`)
+	rePyImport        = regexp.MustCompile(`^\s*import\s+(.+)$`)
+	rePyImportStart   = regexp.MustCompile(`^\s*(?:from\s+(?:\.|[A-Za-z_])|import\s+)`)
+	rePyTypeChecking  = regexp.MustCompile(`^if\s+(?:typing\.)?TYPE_CHECKING\s*:`)
+	rePyDottedIdent   = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\b`)
+	pyKWSkip          = []string{
 		"try", "finally", "else", "except", "pass", "return", "raise",
 		"yield", "break", "continue", "del", "assert", "import", "from",
 		"if", "elif", "for", "while", "with", "match", "case", "class", "def",
 	}
 )
+
+func matchPyDef(line string) (indent, name string, ok bool) {
+	loc := rePyDefHead.FindStringSubmatchIndex(line)
+	if loc == nil {
+		return "", "", false
+	}
+	rest := strings.TrimSpace(line[loc[1]:])
+	if strings.HasPrefix(rest, "[") {
+		after, closed := stripLeadingBracketGroupChecked(rest)
+		if !closed {
+			return line[loc[2]:loc[3]], line[loc[4]:loc[5]], true
+		}
+		rest = after
+	}
+	if !strings.HasPrefix(rest, "(") {
+		return "", "", false
+	}
+	return line[loc[2]:loc[3]], line[loc[4]:loc[5]], true
+}
+
+func matchPyTypeAlias(line string) (string, bool) {
+	loc := rePyTypeAliasHead.FindStringSubmatchIndex(line)
+	if loc == nil {
+		return "", false
+	}
+	rest := strings.TrimSpace(line[loc[1]:])
+	if strings.HasPrefix(rest, "[") {
+		after, closed := stripLeadingBracketGroupChecked(rest)
+		if !closed {
+			return line[loc[2]:loc[3]], true
+		}
+		rest = after
+	}
+	if !strings.HasPrefix(rest, "=") || strings.HasPrefix(rest, "==") {
+		return "", false
+	}
+	return line[loc[2]:loc[3]], true
+}
+
+func stripLeadingBracketGroupChecked(s string) (string, bool) {
+	if !strings.HasPrefix(s, "[") {
+		return s, false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '[' {
+			depth++
+		} else if s[i] == ']' {
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(s[i+1:]), true
+			}
+		}
+	}
+	return s, false
+}
 
 type pyAdapter struct{}
 
@@ -2549,12 +2726,11 @@ func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 			i = headerEnd
 			continue
 		}
-		if m := rePyDef.FindStringSubmatch(line); m != nil {
-			nm := m[2]
-			if curClass != "" && len(m[1]) > classIndent {
+		if defIndent, nm, ok := matchPyDef(line); ok {
+			if curClass != "" && len(defIndent) > classIndent {
 				nm = curClass + "." + nm
 			}
-			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
+			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(defIndent))
 			out = append(out, FuncSpan{Name: nm, Start: i + 1, End: end})
 			i = headerEnd
 		}
@@ -2666,11 +2842,11 @@ func isPyDocstringStart(line string) bool {
 
 func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls map[string][]string) ([]string, int) {
 	line := structLines[i]
-	if m := rePyDef.FindStringSubmatch(line); m != nil {
+	if _, name, ok := matchPyDef(line); ok {
 		header, endIdx := collectSigHeader(lines, structLines, i, ':')
 		entry := prefixPyDecorators(decs, header)
-		if strings.HasPrefix(m[2], "_") {
-			localDecls[m[2]] = append(localDecls[m[2]], entry)
+		if strings.HasPrefix(name, "_") {
+			localDecls[name] = append(localDecls[name], entry)
 			return nil, endIdx
 		}
 		return []string{entry}, endIdx
@@ -2697,10 +2873,10 @@ func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []stri
 
 func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[string][]string) ([]string, int) {
 	line := structLines[i]
-	if m := rePyTypeAlias.FindStringSubmatch(line); m != nil {
+	if name, ok := matchPyTypeAlias(line); ok {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
-		if strings.HasPrefix(m[1], "_") {
-			localDecls[m[1]] = append(localDecls[m[1]], stmt)
+		if strings.HasPrefix(name, "_") {
+			localDecls[name] = append(localDecls[name], stmt)
 			return nil, endIdx
 		}
 		return []string{stmt}, endIdx
@@ -2748,8 +2924,8 @@ func pyCollectTypeCheckingBlock(lines, structLines []string, i int, localDecls, 
 }
 
 func pyBlockBindingName(trimmed string) string {
-	if m := rePyTypeAlias.FindStringSubmatch(trimmed); m != nil {
-		return m[1]
+	if name, ok := matchPyTypeAlias(trimmed); ok {
+		return name
 	}
 	if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil {
 		return m[1]
@@ -2868,7 +3044,7 @@ func recordPyImportBinding(local, entry string, explicit, allowReexports, allowB
 }
 
 func isPyPublicTopLevelVar(line string) bool {
-	if rePyTypeAlias.MatchString(line) {
+	if _, ok := matchPyTypeAlias(line); ok {
 		return true
 	}
 	m := rePyPubVar.FindStringSubmatch(line)
@@ -2909,9 +3085,9 @@ func pyClassPublicMembers(className string, bodyLines, structBody []string) []st
 }
 
 func pyClassMemberAt(className string, bodyLines, structBody []string, i, memberIndent int, decs []string) ([]string, int) {
-	if m := rePyDef.FindStringSubmatch(structBody[i]); m != nil {
+	if _, name, ok := matchPyDef(structBody[i]); ok {
 		header, endIdx := collectSigHeader(bodyLines, structBody, i, ':')
-		if !isPyPublicMethod(m[2]) {
+		if !isPyPublicMethod(name) {
 			return nil, endIdx
 		}
 		return []string{className + "." + prefixPyDecorators(decs, header)}, endIdx
