@@ -2271,6 +2271,130 @@ func Start(b bool) {
 			wantFail: true,
 		},
 		{
+			name: "require-call-method-receiver-A-empty-does-not-credit-B-rejected",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { first() }
+func Start() {
+	a := A{}
+	a.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-method-receiver-B-calls-first-accepted",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { first() }
+func Start() {
+	b := B{}
+	b.Check()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-ambiguous-interface-receiver-rejected",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { first() }
+func Start(c Checker) {
+	c.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-ambiguous-interface-receiver-all-call-first-accepted",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { first() }
+type B struct{}
+func (B) Check() { first() }
+func Start(c Checker) {
+	c.Check()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-local-func-alias-accepted",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func Start() {
+	f := first
+	f()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-transitive-func-alias-accepted",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func Start() {
+	f := first
+	g := f
+	g()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-reassigned-func-alias-rejected",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func noop() {}
+func Start() {
+	f := first
+	f = noop
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-helper-func-param-accepted",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func run(g func()) { g() }
+func Start() {
+	run(first)
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-bound-method-value-respects-receiver-rejected",
+			expr: "require_call(first) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { first() }
+func run(g func()) { g() }
+func Start() {
+	a := A{}
+	f := a.Check
+	run(f)
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a

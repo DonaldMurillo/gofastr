@@ -1161,9 +1161,15 @@ func (a jsAdapter) APISurface(trigger string, src []byte) (string, bool) {
 	}
 }
 
+var (
+	reJSIdentToken  = regexp.MustCompile(`\b[A-Za-z_$][A-Za-z0-9_$]*\b`)
+	reJSTypeofIdent = regexp.MustCompile(`\btypeof\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+)
+
 func jsExportedSurface(lines, structLines []string) string {
 	var out []string
 	localDecls := map[string][]string{}
+	localTypeDecls := map[string][]string{}
 	var exportedLocals []string
 	depth := 0
 	for i := 0; i < len(lines); i++ {
@@ -1178,23 +1184,58 @@ func jsExportedSurface(lines, structLines []string) string {
 			i = nextIdx
 			continue
 		}
-		if name, items, nextIdx, ok := jsLocalDeclSurface(lines, structLines, i); ok {
+		if name, items, isType, nextIdx, ok := jsLocalDeclSurface(lines, structLines, i); ok {
 			localDecls[name] = append(localDecls[name], items...)
+			if isType {
+				localTypeDecls[name] = append(localTypeDecls[name], items...)
+			}
 			i = nextIdx
 			continue
 		}
 		depth = updateBraceDepth(depth, structLines[i])
 	}
-	seen := map[string]bool{}
-	for _, nm := range exportedLocals {
-		if seen[nm] {
-			continue
-		}
-		seen[nm] = true
-		out = append(out, localDecls[nm]...)
-	}
+	out = appendJSReferencedLocals(out, exportedLocals, localDecls, localTypeDecls)
 	slices.Sort(out)
 	return strings.Join(out, "\n")
+}
+
+func appendJSReferencedLocals(out, exportedLocals []string, localDecls, localTypeDecls map[string][]string) []string {
+	seen := map[string]bool{}
+	var queue []string
+	enqueue := func(nm string) {
+		if nm != "" && !seen[nm] {
+			seen[nm] = true
+			queue = append(queue, nm)
+		}
+	}
+	for _, nm := range exportedLocals {
+		enqueue(nm)
+	}
+	for _, item := range out {
+		scanJSItemRefs(item, localDecls, localTypeDecls, enqueue)
+	}
+	for len(queue) > 0 {
+		nm := queue[0]
+		queue = queue[1:]
+		for _, item := range localDecls[nm] {
+			out = append(out, item)
+			scanJSItemRefs(item, localDecls, localTypeDecls, enqueue)
+		}
+	}
+	return out
+}
+
+func scanJSItemRefs(item string, localDecls, localTypeDecls map[string][]string, enqueue func(string)) {
+	for _, m := range reJSTypeofIdent.FindAllStringSubmatch(item, -1) {
+		if _, ok := localDecls[m[1]]; ok {
+			enqueue(m[1])
+		}
+	}
+	for _, tok := range reJSIdentToken.FindAllString(item, -1) {
+		if _, ok := localTypeDecls[tok]; ok {
+			enqueue(tok)
+		}
+	}
 }
 
 func updateBraceDepth(depth int, sline string) int {
@@ -1225,22 +1266,27 @@ func jsExportStmtSurface(lines, structLines []string, i int) ([]string, []string
 	return items, nil, nextIdx
 }
 
-func jsLocalDeclSurface(lines, structLines []string, i int) (string, []string, int, bool) {
-	name := jsTopLevelDeclName(structLines[i])
+func jsLocalDeclSurface(lines, structLines []string, i int) (string, []string, bool, int, bool) {
+	name, isType := jsTopLevelDeclInfo(structLines[i])
 	if name == "" {
-		return "", nil, i, false
+		return "", nil, false, i, false
 	}
 	items, nextIdx := jsDeclSurface(lines, structLines, i)
-	return name, items, nextIdx, true
+	return name, items, isType, nextIdx, true
 }
 
-func jsTopLevelDeclName(sline string) string {
-	for _, re := range []*regexp.Regexp{reJSClass, reJSType, reJSEnum, reJSFunc, reJSVarDecl} {
+func jsTopLevelDeclInfo(sline string) (string, bool) {
+	for _, re := range []*regexp.Regexp{reJSClass, reJSType, reJSEnum} {
 		if m := re.FindStringSubmatch(sline); m != nil {
-			return m[1]
+			return m[1], true
 		}
 	}
-	return ""
+	for _, re := range []*regexp.Regexp{reJSFunc, reJSVarDecl} {
+		if m := re.FindStringSubmatch(sline); m != nil {
+			return m[1], false
+		}
+	}
+	return "", false
 }
 
 func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
@@ -1260,6 +1306,10 @@ func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 	nextIdx := endIdx
 	if bodyCol >= 0 {
+		if reJSVarDecl.MatchString(sline) && !strings.Contains(header, "=>") && !strings.Contains(header, "function") {
+			stmt, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
+			return []string{stmt}, stmtEnd
+		}
 		if end := braceBlockEndAt(structLines, endIdx, bodyCol); end > endIdx+1 {
 			nextIdx = end - 1
 		}
@@ -1515,31 +1565,58 @@ func (a pyAdapter) APISurface(trigger string, src []byte) (string, bool) {
 
 func pyExportedSurface(lines, structLines []string) string {
 	var out []string
+	var pendingDecs []string
 	for i := 0; i < len(lines); i++ {
 		line := structLines[i]
 		if len(line) == 0 || line[0] == ' ' || line[0] == '\t' {
 			continue
 		}
-		if m := rePyDef.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "_") {
-			header, endIdx := collectSigHeader(lines, structLines, i, ':')
-			out = append(out, header)
+		if strings.HasPrefix(line, "@") {
+			dec, endIdx := collectPyDecorator(lines, structLines, i)
+			if isPyAPIDecorator(dec) {
+				pendingDecs = append(pendingDecs, dec)
+			}
 			i = endIdx
-		} else if m := rePyClass.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "_") {
-			header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
-			out = append(out, header)
-			out = append(out, pyClassPublicMethods(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end])...)
-			out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], true)...)
-			i = headerEnd
-		} else if rePyConst.MatchString(line) {
-			out = append(out, strings.Join(strings.Fields(lines[i]), " "))
+			continue
 		}
+		items, nextIdx := pyTopLevelItemSurface(lines, structLines, i, pendingDecs)
+		pendingDecs = nil
+		out = append(out, items...)
+		i = nextIdx
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
+func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string) ([]string, int) {
+	line := structLines[i]
+	if m := rePyDef.FindStringSubmatch(line); m != nil {
+		if strings.HasPrefix(m[2], "_") {
+			return nil, i
+		}
+		header, endIdx := collectSigHeader(lines, structLines, i, ':')
+		return []string{prefixPyDecorators(decs, header)}, endIdx
+	}
+	if m := rePyClass.FindStringSubmatch(line); m != nil {
+		header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
+		if strings.HasPrefix(m[2], "_") {
+			return nil, headerEnd
+		}
+		var out []string
+		out = append(out, prefixPyDecorators(decs, header))
+		out = append(out, pyClassPublicMethods(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end])...)
+		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], true)...)
+		return out, headerEnd
+	}
+	if rePyConst.MatchString(line) {
+		return []string{strings.Join(strings.Fields(lines[i]), " ")}, i
+	}
+	return nil, i
+}
+
 func pyClassPublicMethods(className string, bodyLines, structBody []string) []string {
 	var out []string
+	var pendingDecs []string
 	memberIndent := -1
 	for i := 0; i < len(bodyLines); i++ {
 		trimmed := strings.TrimSpace(structBody[i])
@@ -1553,13 +1630,73 @@ func pyClassPublicMethods(className string, bodyLines, structBody []string) []st
 		if ind != memberIndent {
 			continue
 		}
+		if strings.HasPrefix(trimmed, "@") {
+			dec, endIdx := collectPyDecorator(bodyLines, structBody, i)
+			if isPyAPIDecorator(dec) {
+				pendingDecs = append(pendingDecs, dec)
+			}
+			i = endIdx
+			continue
+		}
+		decs := pendingDecs
+		pendingDecs = nil
 		if m := rePyDef.FindStringSubmatch(structBody[i]); m != nil && isPyPublicMethod(m[2]) {
 			header, endIdx := collectSigHeader(bodyLines, structBody, i, ':')
-			out = append(out, className+"."+header)
+			out = append(out, className+"."+prefixPyDecorators(decs, header))
 			i = endIdx
 		}
 	}
 	return out
+}
+
+func collectPyDecorator(lines, structLines []string, startIdx int) (string, int) {
+	depth := 0
+	endIdx := startIdx
+	for j := startIdx; j < len(structLines); j++ {
+		endIdx = j
+		for k := 0; k < len(structLines[j]); k++ {
+			switch structLines[j][k] {
+			case '(', '[', '{':
+				depth++
+			case ')', ']', '}':
+				if depth > 0 {
+					depth--
+				}
+			}
+		}
+		if depth == 0 {
+			break
+		}
+	}
+	return normalizeBlockLines(lines[startIdx : endIdx+1]), endIdx
+}
+
+func isPyAPIDecorator(dec string) bool {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(dec), "@"))
+	if idx := strings.IndexByte(s, '('); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	switch s {
+	case "classmethod", "staticmethod", "property",
+		"cached_property", "functools.cached_property",
+		"abstractmethod", "abc.abstractmethod",
+		"overload", "typing.overload", "typing_extensions.overload",
+		"override", "typing.override", "typing_extensions.override",
+		"final", "typing.final", "typing_extensions.final",
+		"dataclass", "dataclasses.dataclass",
+		"contextmanager", "contextlib.contextmanager",
+		"asynccontextmanager", "contextlib.asynccontextmanager",
+		"deprecated", "warnings.deprecated", "typing_extensions.deprecated":
+		return true
+	}
+	return strings.HasSuffix(s, ".setter") || strings.HasSuffix(s, ".deleter") || strings.HasSuffix(s, ".getter")
+}
+
+func prefixPyDecorators(decs []string, header string) string {
+	if len(decs) == 0 {
+		return header
+	}
+	return strings.Join(decs, " ") + " " + header
 }
 
 func isPyPublicMethod(name string) bool {

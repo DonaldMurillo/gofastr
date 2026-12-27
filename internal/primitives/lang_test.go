@@ -818,3 +818,99 @@ impl Secret for A {
 		t.Fatalf("cross-file trait impl missing from API surface: %q", got)
 	}
 }
+
+func TestLanguageAdapterTSPrivateTypeDependencies(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`type Leaf = number;
+interface Mid {
+  val: Leaf;
+}
+type Private = number;
+type Unused = boolean;
+const defaults = { port: 80 };
+export type Public = Private;
+export type DeepPublic = Mid;
+export type Cfg = typeof defaults;
+`)
+	baseAPI, _ := js.APISurface(TriggerExportedAPI, base)
+
+	muts := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"direct-private-type", "type Private = number;", "type Private = string;"},
+		{"transitive-private-type", "type Leaf = number;", "type Leaf = string;"},
+		{"typeof-private-const", "const defaults = { port: 80 };", "const defaults = { port: \"80\" };"},
+	}
+	for _, m := range muts {
+		changed := bytes.Replace(base, []byte(m.old), []byte(m.new), 1)
+		if got, _ := js.APISurface(TriggerExportedAPI, changed); got == baseAPI {
+			t.Fatalf("%s: expected API surface change, remained:\n%s", m.name, got)
+		}
+	}
+
+	unusedEdit := bytes.Replace(base, []byte("type Unused = boolean;"), []byte("type Unused = string;"), 1)
+	if got, _ := js.APISurface(TriggerExportedAPI, unusedEdit); got != baseAPI {
+		t.Fatalf("unreferenced private type edit should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+}
+
+func TestLanguageAdapterPythonAPIDecorators(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`@dataclass(frozen=True)
+class Config:
+    port: int
+
+    @classmethod
+    def build(cls, port: int) -> "Config":
+        return cls(port=port)
+
+    @staticmethod
+    def default_port() -> int:
+        return 8080
+
+    @property
+    def url(self) -> str:
+        return f":{self.port}"
+
+    @lru_cache(maxsize=64)
+    def cached(self, x: int) -> int:
+        return x
+
+    @staticmethod
+    def _private_helper() -> int:
+        return 1
+
+    def plain(self) -> int:
+        return 2
+`)
+	baseAPI, _ := py.APISurface(TriggerExportedAPI, base)
+
+	muts := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"remove-classmethod", "    @classmethod\n", ""},
+		{"remove-staticmethod", "    @staticmethod\n    def default_port", "    def default_port"},
+		{"remove-property", "    @property\n", ""},
+		{"change-dataclass-arg", "@dataclass(frozen=True)", "@dataclass(frozen=False)"},
+	}
+	for _, m := range muts {
+		changed := bytes.Replace(base, []byte(m.old), []byte(m.new), 1)
+		if got, _ := py.APISurface(TriggerExportedAPI, changed); got == baseAPI {
+			t.Fatalf("%s: expected API surface change, remained:\n%s", m.name, got)
+		}
+	}
+
+	cacheEdit := bytes.Replace(base, []byte("@lru_cache(maxsize=64)"), []byte("@lru_cache(maxsize=128)"), 1)
+	if got, _ := py.APISurface(TriggerExportedAPI, cacheEdit); got != baseAPI {
+		t.Fatalf("non-API cache decorator edit should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+
+	privateDecEdit := bytes.Replace(base, []byte("    @staticmethod\n    def _private_helper"), []byte("    def _private_helper"), 1)
+	if got, _ := py.APISurface(TriggerExportedAPI, privateDecEdit); got != baseAPI {
+		t.Fatalf("private method decorator edit should not bleed into API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+}
