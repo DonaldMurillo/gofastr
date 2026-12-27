@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/format"
 	"go/parser"
 	"go/token"
@@ -476,6 +477,7 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 	var parsed []*ast.File
 	pkgNames := map[string]bool{}
 	nodesByFile := map[*ast.File][]ast.Node{}
+	buildByFile := map[*ast.File]string{}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		src := files[name]
 		if len(src) == 0 {
@@ -487,21 +489,23 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 			continue
 		}
 		parsed = append(parsed, f)
+		bc := extractGoFileBuildConstraint(name, src)
+		buildByFile[f] = bc
 		if f.Name != nil && f.Name.Name != "" {
 			pkgNames[f.Name.Name] = true
 		}
 		for _, decl := range f.Decls {
 			ls, ns := exportedDeclItems(fset, decl)
-			items = append(items, ls...)
+			items = appendPrefixedItems(items, bc, ls)
 			seeds = append(seeds, ns...)
 			nodesByFile[f] = append(nodesByFile[f], ns...)
 		}
 	}
 	unexported := indexPackageUnexportedDecls(fset, parsed)
 	pkgDecls := indexPackageDeclNames(parsed)
-	items = append(items, referencedUnexportedDecls(unexported, seeds, nodesByFile)...)
+	items = append(items, referencedUnexportedDecls(unexported, seeds, nodesByFile, buildByFile)...)
 	for _, f := range parsed {
-		items = append(items, referencedExportImports(f, nodesByFile[f], pkgDecls)...)
+		items = appendPrefixedItems(items, buildByFile[f], referencedExportImports(f, nodesByFile[f], pkgDecls))
 	}
 	if len(items) > 0 {
 		for name := range pkgNames {
@@ -510,6 +514,132 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 	}
 	slices.Sort(items)
 	return strings.Join(items, "\n")
+}
+
+func appendPrefixedItems(items []string, bc string, ls []string) []string {
+	for _, l := range ls {
+		items = append(items, prefixGoBuildConstraint(bc, l))
+	}
+	return items
+}
+
+func prefixGoBuildConstraint(bc, line string) string {
+	if bc == "" {
+		return line
+	}
+	return "build[" + bc + "]:" + line
+}
+
+func extractGoFileBuildConstraint(name string, src []byte) string {
+	hdr, err := parser.ParseFile(token.NewFileSet(), name, src, parser.PackageClauseOnly|parser.ParseComments)
+	var commentExpr constraint.Expr
+	var rawComment string
+	if err == nil {
+		commentExpr, rawComment = parseGoHeaderBuildConstraint(hdr)
+	}
+	fileExpr := goFilenameBuildConstraint(name)
+	if rawComment != "" {
+		if fileExpr != nil {
+			return rawComment + " && " + fileExpr.String()
+		}
+		return rawComment
+	}
+	combined := andBuildExpr(commentExpr, fileExpr)
+	if combined == nil {
+		return ""
+	}
+	return combined.String()
+}
+
+func parseGoHeaderBuildConstraint(hdr *ast.File) (constraint.Expr, string) {
+	var goBuildLines []string
+	var plusExpr constraint.Expr
+	sawBlock := false
+	for _, cg := range hdr.Comments {
+		if cg.Pos() >= hdr.Package {
+			continue
+		}
+		collectHeaderBuildComments(cg, cg != hdr.Doc, &goBuildLines, &plusExpr, &sawBlock)
+	}
+	if len(goBuildLines) == 1 {
+		if expr, err := constraint.Parse(goBuildLines[0]); err == nil {
+			return expr, ""
+		}
+		return nil, "raw:" + goBuildLines[0]
+	}
+	if len(goBuildLines) > 1 {
+		return nil, "raw:" + strings.Join(goBuildLines, ";")
+	}
+	return plusExpr, ""
+}
+
+func collectHeaderBuildComments(cg *ast.CommentGroup, allowPlus bool, goBuildLines *[]string, plusExpr *constraint.Expr, sawBlock *bool) {
+	for _, c := range cg.List {
+		if strings.HasPrefix(c.Text, "/*") {
+			*sawBlock = true
+			continue
+		}
+		if constraint.IsGoBuild(c.Text) {
+			*goBuildLines = append(*goBuildLines, strings.TrimSpace(c.Text))
+			continue
+		}
+		if !*sawBlock && allowPlus && constraint.IsPlusBuild(c.Text) {
+			if expr, err := constraint.Parse(c.Text); err == nil {
+				*plusExpr = andBuildExpr(*plusExpr, expr)
+			}
+		}
+	}
+}
+
+func andBuildExpr(a, b constraint.Expr) constraint.Expr {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return &constraint.AndExpr{X: a, Y: b}
+}
+
+func goFilenameBuildConstraint(name string) constraint.Expr {
+	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	base, _, _ = strings.Cut(base, ".")
+	i := strings.Index(base, "_")
+	if i < 0 {
+		return nil
+	}
+	parts := strings.Split(base[i:], "_")
+	if n := len(parts); n > 0 && parts[n-1] == "test" {
+		parts = parts[:n-1]
+	}
+	n := len(parts)
+	if n >= 2 && knownGoOS[parts[n-2]] && knownGoArch[parts[n-1]] {
+		return &constraint.AndExpr{
+			X: &constraint.TagExpr{Tag: parts[n-2]},
+			Y: &constraint.TagExpr{Tag: parts[n-1]},
+		}
+	}
+	if n >= 1 && (knownGoOS[parts[n-1]] || knownGoArch[parts[n-1]]) {
+		return &constraint.TagExpr{Tag: parts[n-1]}
+	}
+	return nil
+}
+
+var knownGoOS = map[string]bool{
+	"aix": true, "android": true, "darwin": true, "dragonfly": true,
+	"freebsd": true, "hurd": true, "illumos": true, "ios": true,
+	"js": true, "linux": true, "nacl": true, "netbsd": true,
+	"openbsd": true, "plan9": true, "solaris": true, "wasip1": true,
+	"windows": true, "zos": true,
+}
+
+var knownGoArch = map[string]bool{
+	"386": true, "amd64": true, "amd64p32": true, "arm": true,
+	"armbe": true, "arm64": true, "arm64be": true, "loong64": true,
+	"mips": true, "mipsle": true, "mips64": true, "mips64le": true,
+	"mips64p32": true, "mips64p32le": true, "ppc": true, "ppc64": true,
+	"ppc64le": true, "riscv": true, "riscv64": true, "s390": true,
+	"s390x": true, "sparc": true, "sparc64": true, "wasm": true,
 }
 
 func exportedDeclItems(fset *token.FileSet, decl ast.Decl) ([]string, []ast.Node) {
@@ -654,7 +784,7 @@ type unexportedDecl struct {
 	nodes []ast.Node
 }
 
-func referencedUnexportedDecls(unexported map[string][]unexportedDecl, seeds []ast.Node, nodesByFile map[*ast.File][]ast.Node) []string {
+func referencedUnexportedDecls(unexported map[string][]unexportedDecl, seeds []ast.Node, nodesByFile map[*ast.File][]ast.Node, buildByFile map[*ast.File]string) []string {
 	if len(unexported) == 0 {
 		return nil
 	}
@@ -672,7 +802,7 @@ func referencedUnexportedDecls(unexported map[string][]unexportedDecl, seeds []a
 		}
 		visited[name] = true
 		for _, decl := range unexported[name] {
-			out = append(out, decl.line)
+			out = append(out, prefixGoBuildConstraint(buildByFile[decl.owner], decl.line))
 			nodesByFile[decl.owner] = append(nodesByFile[decl.owner], decl.nodes...)
 			for _, dn := range decl.nodes {
 				collectDeclIdentRefs(dn, unexported, &queue)

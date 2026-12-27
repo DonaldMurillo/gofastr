@@ -1272,10 +1272,11 @@ func evalForbidCall(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []str
 		}
 	} else {
 		for _, f := range targetFiles {
+			dir := path.Dir(f)
 			pkg.walkLiveCalls(pkg.files[f], f, pkg.fileImports[f], func(h callHit) {
 				hits = append(hits, h)
 			})
-			pkg.walkLiveValueRefs(pkg.files[f], f, pkg.fileImports[f], func(r identRefHit) {
+			pkg.walkLiveValueRefs(pkg.files[f], dir, f, pkg.fileImports[f], nil, func(r identRefHit) {
 				refs = append(refs, r)
 			})
 		}
@@ -1290,42 +1291,277 @@ type identRefHit struct {
 	imp  importAliases
 }
 
-func (p *checkGoPkg) walkLiveValueRefs(node ast.Node, file string, imp importAliases, fn func(identRefHit)) {
+func (p *checkGoPkg) hasSamePkgFunc(dir, name string) bool {
+	for _, info := range p.funcsByDir[dir][name] {
+		if info.recv == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *checkGoPkg) hasSamePkgCallable(dir, name string) bool {
+	if p.hasSamePkgFunc(dir, name) {
+		return true
+	}
+	for _, pv := range p.pkgVarsByDir[dir][name] {
+		if _, isLit := pv.expr.(*ast.BasicLit); !isLit {
+			return true
+		}
+	}
+	return false
+}
+
+func collectFuncSigNames(decl *ast.FuncDecl) map[string]bool {
+	out := map[string]bool{}
+	if decl == nil {
+		return out
+	}
+	addFieldNames(decl.Recv, out)
+	if decl.Type != nil {
+		addFieldNames(decl.Type.Params, out)
+		addFieldNames(decl.Type.Results, out)
+	}
+	return out
+}
+
+func mergeFuncLitSigNames(base map[string]bool, fl *ast.FuncLit) map[string]bool {
+	out := cloneShadowed(base)
+	if fl.Type != nil {
+		addFieldNames(fl.Type.Params, out)
+		addFieldNames(fl.Type.Results, out)
+	}
+	return out
+}
+
+func cloneShadowed(base map[string]bool) map[string]bool {
+	out := maps.Clone(base)
+	if out == nil {
+		return map[string]bool{}
+	}
+	return out
+}
+
+type valueRefWalker struct {
+	pkg      *checkGoPkg
+	dir      string
+	file     string
+	imp      importAliases
+	hasDot   bool
+	callFuns map[ast.Node]bool
+	fn       func(identRefHit)
+}
+
+func (p *checkGoPkg) walkLiveValueRefs(node ast.Node, dir, file string, imp importAliases, shadowed map[string]bool, fn func(identRefHit)) {
 	if node == nil {
 		return
 	}
 	callFuns := map[ast.Node]bool{}
-	hasDot := len(imp.dotPkgs) > 0
 	ast.Inspect(node, func(n ast.Node) bool {
-		if isDeadFalseIf(n) {
-			ifStmt := n.(*ast.IfStmt)
-			if ifStmt.Init != nil {
-				p.walkLiveValueRefs(ifStmt.Init, file, imp, fn)
-			}
-			if ifStmt.Else != nil {
-				p.walkLiveValueRefs(ifStmt.Else, file, imp, fn)
-			}
+		if c, ok := n.(*ast.CallExpr); ok {
+			callFuns[unwrapCallFun(c.Fun)] = true
+		}
+		return true
+	})
+	w := &valueRefWalker{
+		pkg:      p,
+		dir:      dir,
+		file:     file,
+		imp:      imp,
+		hasDot:   len(imp.dotPkgs) > 0,
+		callFuns: callFuns,
+		fn:       fn,
+	}
+	w.walkNode(node, cloneShadowed(shadowed))
+}
+
+func (w *valueRefWalker) walkNode(node ast.Node, shadowed map[string]bool) {
+	if node == nil {
+		return
+	}
+	if isDeadFalseIf(node) {
+		ifStmt := node.(*ast.IfStmt)
+		scope := cloneShadowed(shadowed)
+		w.walkNode(ifStmt.Init, scope)
+		w.walkNode(ifStmt.Else, scope)
+		return
+	}
+	if w.handleScopedNode(node, shadowed) {
+		return
+	}
+	if w.handleLeafOrExprNode(node, shadowed) {
+		return
+	}
+	ast.Inspect(node, func(child ast.Node) bool {
+		if child == nil {
 			return false
 		}
-		if call, ok := n.(*ast.CallExpr); ok {
-			callFuns[call.Fun] = true
+		if child == node {
+			return true
 		}
-		p.emitValueRef(n, file, imp, hasDot, callFuns, fn)
-		return true
+		w.walkNode(child, shadowed)
+		return false
 	})
 }
 
-func (p *checkGoPkg) emitValueRef(n ast.Node, file string, imp importAliases, hasDot bool, callFuns map[ast.Node]bool, fn func(identRefHit)) {
-	if callFuns[n] {
+func (w *valueRefWalker) handleScopedNode(node ast.Node, shadowed map[string]bool) bool {
+	switch x := node.(type) {
+	case *ast.FuncDecl:
+		w.walkBlock(x.Body, collectFuncSigNames(x))
+	case *ast.FuncLit:
+		w.walkBlock(x.Body, mergeFuncLitSigNames(shadowed, x))
+	case *ast.BlockStmt:
+		w.walkBlock(x, shadowed)
+	case *ast.IfStmt:
+		scope := cloneShadowed(shadowed)
+		w.walkNode(x.Init, scope)
+		w.walkNode(x.Cond, scope)
+		w.walkBlock(x.Body, scope)
+		w.walkNode(x.Else, scope)
+	case *ast.ForStmt:
+		scope := cloneShadowed(shadowed)
+		w.walkNode(x.Init, scope)
+		w.walkNode(x.Cond, scope)
+		w.walkNode(x.Post, scope)
+		w.walkBlock(x.Body, scope)
+	case *ast.RangeStmt:
+		w.walkRange(x, shadowed)
+	case *ast.SwitchStmt:
+		scope := cloneShadowed(shadowed)
+		w.walkNode(x.Init, scope)
+		w.walkNode(x.Tag, scope)
+		w.walkBlock(x.Body, scope)
+	case *ast.TypeSwitchStmt:
+		scope := cloneShadowed(shadowed)
+		w.walkNode(x.Init, scope)
+		w.walkNode(x.Assign, scope)
+		w.walkBlock(x.Body, scope)
+	case *ast.CaseClause:
+		for _, e := range x.List {
+			w.walkNode(e, shadowed)
+		}
+		w.walkStmtList(x.Body, cloneShadowed(shadowed))
+	case *ast.CommClause:
+		scope := cloneShadowed(shadowed)
+		w.walkNode(x.Comm, scope)
+		w.walkStmtList(x.Body, scope)
+	default:
+		return false
+	}
+	return true
+}
+
+func (w *valueRefWalker) handleLeafOrExprNode(node ast.Node, shadowed map[string]bool) bool {
+	switch x := node.(type) {
+	case *ast.TypeSpec, *ast.ImportSpec, *ast.Field, *ast.BranchStmt:
+		return true
+	case *ast.LabeledStmt:
+		w.walkNode(x.Stmt, shadowed)
+	case *ast.KeyValueExpr:
+		if _, isID := x.Key.(*ast.Ident); !isID {
+			w.walkNode(x.Key, shadowed)
+		}
+		w.walkNode(x.Value, shadowed)
+	case *ast.DeclStmt:
+		w.walkDeclStmt(x, shadowed)
+	case *ast.ValueSpec:
+		for _, v := range x.Values {
+			w.walkNode(v, shadowed)
+		}
+	case *ast.AssignStmt:
+		w.walkAssign(x, shadowed)
+	case *ast.SelectorExpr:
+		if !w.callFuns[x] {
+			w.fn(identRefHit{file: w.file, line: w.pkg.fset.Position(x.Pos()).Line, expr: x, imp: w.imp})
+		}
+		w.walkNode(x.X, shadowed)
+	case *ast.Ident:
+		w.emitIdentRef(x, shadowed)
+	default:
+		return false
+	}
+	return true
+}
+
+func (w *valueRefWalker) walkBlock(body *ast.BlockStmt, shadowed map[string]bool) {
+	if body == nil {
 		return
 	}
-	switch x := n.(type) {
-	case *ast.SelectorExpr:
-		fn(identRefHit{file: file, line: p.fset.Position(x.Pos()).Line, expr: x, imp: imp})
-	case *ast.Ident:
-		if hasDot {
-			fn(identRefHit{file: file, line: p.fset.Position(x.Pos()).Line, expr: x, imp: imp})
+	w.walkStmtList(body.List, cloneShadowed(shadowed))
+}
+
+func (w *valueRefWalker) walkStmtList(stmts []ast.Stmt, scope map[string]bool) {
+	for _, st := range stmts {
+		w.walkNode(st, scope)
+	}
+}
+
+func (w *valueRefWalker) walkDeclStmt(x *ast.DeclStmt, scope map[string]bool) {
+	gd, ok := x.Decl.(*ast.GenDecl)
+	if !ok {
+		return
+	}
+	for _, sp := range gd.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok {
+			continue
 		}
+		for _, v := range vs.Values {
+			w.walkNode(v, scope)
+		}
+		for _, nm := range vs.Names {
+			recordRangeIdent(nm, scope)
+		}
+	}
+}
+
+func (w *valueRefWalker) walkRange(x *ast.RangeStmt, shadowed map[string]bool) {
+	w.walkNode(x.X, shadowed)
+	scope := cloneShadowed(shadowed)
+	if x.Tok == token.DEFINE {
+		recordRangeIdent(x.Key, scope)
+		recordRangeIdent(x.Value, scope)
+	} else {
+		w.walkNonIdentLHS(x.Key, shadowed)
+		w.walkNonIdentLHS(x.Value, shadowed)
+	}
+	w.walkBlock(x.Body, scope)
+}
+
+func (w *valueRefWalker) walkAssign(x *ast.AssignStmt, scope map[string]bool) {
+	if x.Tok != token.DEFINE {
+		for _, lhs := range x.Lhs {
+			w.walkNonIdentLHS(lhs, scope)
+		}
+	}
+	for _, rhs := range x.Rhs {
+		w.walkNode(rhs, scope)
+	}
+	if x.Tok == token.DEFINE {
+		for _, lhs := range x.Lhs {
+			recordRangeIdent(lhs, scope)
+		}
+	}
+}
+
+func (w *valueRefWalker) walkNonIdentLHS(lhs ast.Expr, scope map[string]bool) {
+	if lhs == nil {
+		return
+	}
+	if _, isID := lhs.(*ast.Ident); !isID {
+		w.walkNode(lhs, scope)
+	}
+}
+
+func (w *valueRefWalker) emitIdentRef(x *ast.Ident, shadowed map[string]bool) {
+	if w.callFuns[x] || shadowed[x.Name] {
+		return
+	}
+	if _, isImp := w.imp.byAlias[x.Name]; isImp {
+		return
+	}
+	if w.hasDot || w.pkg.hasSamePkgCallable(w.dir, x.Name) {
+		w.fn(identRefHit{file: w.file, line: w.pkg.fset.Position(x.Pos()).Line, expr: x, imp: w.imp})
 	}
 }
 
@@ -1341,7 +1577,11 @@ func (p *checkGoPkg) collectTransitiveIdentRefs(root *checkFuncInfo, visited map
 
 func (p *checkGoPkg) walkNodeTransitiveIdentRefs(owner *checkFuncInfo, node ast.Node, shadowed map[string]bool, resolver recvTypeResolver, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, out *[]identRefHit) {
 	dir := owner.dir
-	p.walkLiveValueRefs(node, owner.file, owner.imports, func(r identRefHit) {
+	valShadowed := shadowed
+	if owner.decl != nil && node == owner.decl.Body {
+		valShadowed = collectFuncSigNames(owner.decl)
+	}
+	p.walkLiveValueRefs(node, dir, owner.file, owner.imports, valShadowed, func(r identRefHit) {
 		*out = append(*out, r)
 	})
 	p.walkLiveCalls(node, owner.file, owner.imports, func(h callHit) {

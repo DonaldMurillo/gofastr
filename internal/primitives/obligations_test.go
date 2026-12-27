@@ -515,3 +515,113 @@ func TestGoExportedAPIPackageName(t *testing.T) {
 		t.Fatalf("adding internal-only file in same package changed API surface:\nsingle=%s\nwithHelper=%s", single, withHelper)
 	}
 }
+
+func TestGoExportedAPIBuildConstraints(t *testing.T) {
+	cases := []struct {
+		name       string
+		before     map[string][]byte
+		after      map[string][]byte
+		wantChange bool
+	}{
+		{
+			name:       "go-build-os-swap",
+			before:     map[string][]byte{"a.go": []byte("//go:build windows\n\npackage api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"a.go": []byte("//go:build linux\n\npackage api\nfunc Configure(x int) {}\n")},
+			wantChange: true,
+		},
+		{
+			name:       "go-build-added",
+			before:     map[string][]byte{"a.go": []byte("package api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"a.go": []byte("//go:build linux\n\npackage api\nfunc Configure(x int) {}\n")},
+			wantChange: true,
+		},
+		{
+			name:       "go-build-without-blank-line",
+			before:     map[string][]byte{"a.go": []byte("//go:build windows\npackage api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"a.go": []byte("//go:build linux\npackage api\nfunc Configure(x int) {}\n")},
+			wantChange: true,
+		},
+		{
+			name:       "plus-build-os-swap",
+			before:     map[string][]byte{"a.go": []byte("// +build windows\n\npackage api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"a.go": []byte("// +build linux\n\npackage api\nfunc Configure(x int) {}\n")},
+			wantChange: true,
+		},
+		{
+			name:       "plus-build-to-equivalent-go-build",
+			before:     map[string][]byte{"a.go": []byte("// +build linux\n// +build amd64\n\npackage api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"a.go": []byte("//go:build linux && amd64\n\npackage api\nfunc Configure(x int) {}\n")},
+			wantChange: false,
+		},
+		{
+			name:       "go-build-whitespace-only",
+			before:     map[string][]byte{"a.go": []byte("//go:build   linux &&  amd64\n\npackage api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"a.go": []byte("//go:build linux && amd64\n\npackage api\nfunc Configure(x int) {}\n")},
+			wantChange: false,
+		},
+		{
+			name: "swap-constraints-across-two-exporting-files",
+			before: map[string][]byte{
+				"a.go": []byte("//go:build windows\n\npackage api\nfunc A() {}\n"),
+				"b.go": []byte("//go:build linux\n\npackage api\nfunc B() {}\n"),
+			},
+			after: map[string][]byte{
+				"a.go": []byte("//go:build linux\n\npackage api\nfunc A() {}\n"),
+				"b.go": []byte("//go:build windows\n\npackage api\nfunc B() {}\n"),
+			},
+			wantChange: true,
+		},
+		{
+			name:       "filename-os-suffix-change",
+			before:     map[string][]byte{"pkg/api/config_windows.go": []byte("package api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"pkg/api/config_linux.go": []byte("package api\nfunc Configure(x int) {}\n")},
+			wantChange: true,
+		},
+		{
+			name:       "filename-arch-suffix-change",
+			before:     map[string][]byte{"pkg/api/config_linux_amd64.go": []byte("package api\nfunc Configure(x int) {}\n")},
+			after:      map[string][]byte{"pkg/api/config_linux_arm64.go": []byte("package api\nfunc Configure(x int) {}\n")},
+			wantChange: true,
+		},
+		{
+			name: "referenced-unexported-type-file-constraint-change",
+			before: map[string][]byte{
+				"api.go": []byte("package api\ntype Config struct { Inner cfg }\n"),
+				"cfg.go": []byte("//go:build windows\n\npackage api\ntype cfg struct { H uintptr }\n"),
+			},
+			after: map[string][]byte{
+				"api.go": []byte("package api\ntype Config struct { Inner cfg }\n"),
+				"cfg.go": []byte("//go:build linux\n\npackage api\ntype cfg struct { H uintptr }\n"),
+			},
+			wantChange: true,
+		},
+		{
+			name: "internal-only-file-constraint-change-ignored",
+			before: map[string][]byte{
+				"api.go":      []byte("package api\nfunc Configure(x int) {}\n"),
+				"internal.go": []byte("//go:build windows\n\npackage api\nfunc helper() {}\n"),
+			},
+			after: map[string][]byte{
+				"api.go":      []byte("package api\nfunc Configure(x int) {}\n"),
+				"internal.go": []byte("//go:build linux\n\npackage api\nfunc helper() {}\n"),
+			},
+			wantChange: false,
+		},
+		{
+			name:       "doc-and-struct-field-comments-ignored",
+			before:     map[string][]byte{"a.go": []byte("//go:build linux\n\n// Package api v1.\npackage api\n// Config holds fields.\ntype Config struct {\n\t// X doc.\n\tX int // inline\n}\n")},
+			after:      map[string][]byte{"a.go": []byte("//go:build linux\n\n// Package api v2.\npackage api\n// Config holds fields v2.\ntype Config struct {\n\t// X doc changed.\n\tX int // inline changed\n}\n")},
+			wantChange: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := exportedPackageAPISignature(tc.before)
+			after := exportedPackageAPISignature(tc.after)
+			changed := before != after
+			if changed != tc.wantChange {
+				t.Fatalf("changed=%v, want %v\nbefore:\n%s\nafter:\n%s", changed, tc.wantChange, before, after)
+			}
+		})
+	}
+}
