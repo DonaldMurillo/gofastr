@@ -2607,6 +2607,214 @@ func F2(o *Other) { x := any(o); _ = x.(BadIface) }`},
 			files:    map[string]string{"pkg/a/app.ts": "// https://bad.example\nexport const ok = 1;\n"},
 			wantFail: false,
 		},
+		{
+			name: "lock-walker-callback-preserves-lexical-mutex-alias-across-helper",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func run(f func()) { f() }
+func Start() {
+	m := &mu
+	run(func() { m.Lock() })
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-callback-preserves-lexical-alias-across-nested-helpers",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func run2(f func()) { f() }
+func run1(f func()) { run2(f) }
+func Start() {
+	m := &mu
+	run1(func() { m.Lock() })
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-callback-lexical-unlock-across-helper-clears-lock",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func run(f func()) { f() }
+func Start() {
+	mu.Lock()
+	m := &mu
+	run(func() { m.Unlock() })
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-callback-memo-distinguishes-updated-lexical-alias",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu, other sync.Mutex
+func emit() {}
+func run(f func()) { f() }
+func Start() {
+	m := &other
+	f := func() { m.Lock() }
+	run(f)
+	m = &mu
+	run(f)
+	emit()
+	mu.Unlock()
+	other.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-pkg-var-func-alias-acquires-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func take() { mu.Lock() }
+var acquire = take
+func Start() {
+	acquire()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-pkg-var-closure-acquires-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+var acquire = func() { mu.Lock() }
+func Start() {
+	acquire()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-pkg-var-method-value-acquires-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+var lockMu = mu.Lock
+func Start() {
+	lockMu()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-pkg-var-release-clears-lock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+var release = mu.Unlock
+func Start() {
+	mu.Lock()
+	release()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-pkg-var-forbidden-call-alias-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+var notify = emit
+func Start() {
+	mu.Lock()
+	notify()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-callback-preserves-lexical-alias-across-helper",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func run(f func()) { f() }
+func Start() {
+	g := second
+	run(func() { g() })
+	first()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-pkg-var-method-value-ignores-caller-local-shadow",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu, other sync.Mutex
+func emit() {}
+var lockMu = mu.Lock
+func Start() {
+	mu := &other
+	_ = mu
+	lockMu()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-pkg-var-cycle-terminates",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+var a func()
+var b = a
+func init() { a = b }
+func Start() {
+	a = b
+	b()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "require-call-callback-preserves-lexical-receiver-across-helper",
+			expr: "require_call(guard) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func guard() {}
+type Good struct{}
+func (Good) Check() { guard() }
+type Bad struct{}
+func (Bad) Check() {}
+func run(f func()) { f() }
+func Start() {
+	c := Good{}
+	run(func() { c.Check() })
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
