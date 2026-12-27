@@ -99,7 +99,7 @@ func buildFieldSnapshot(ch *CrudHandler) *fieldCacheData {
 	s.visibleJSONs = convertedKeys(s.visible, func(col string) string { return s.wireKeyOf[col] })
 	keyCols := ch.keyCols()
 	s.keyCols = slices.Clone(keyCols)
-	s.autoKeys = allKeysGoGenerated(keyCols, fields)
+	s.autoKeys = allKeysUUID(keyCols, fields)
 	return s
 }
 
@@ -163,29 +163,19 @@ func (s *fieldCacheData) indexFieldType(f schema.Field, wk string) {
 	}
 }
 
-// allKeysGoGenerated reports whether every key column is populated in Go
-// before INSERT. AutoIncrement is omitted from INSERT and assigned by the DB;
-// on SQLite composite or non-rowid PKs it can come back NULL and relies on
+// allKeysUUID reports whether every key column is a UUID made here before
+// INSERT, which no other row can hold. AutoIncrement is assigned by the DB; on
+// SQLite composite or non-rowid PKs it can come back NULL and relies on
 // refuseNullKey rolling back inside inTx.
-func allKeysGoGenerated(keyCols []string, fields []schema.Field) bool {
-	if len(keyCols) == 0 {
-		return false
-	}
+func allKeysUUID(keyCols []string, fields []schema.Field) bool {
 	for _, kc := range keyCols {
-		if !isGoGeneratedField(kc, fields) {
+		if !slices.ContainsFunc(fields, func(f schema.Field) bool {
+			return f.Name == kc && f.AutoGenerate == schema.AutoUUID
+		}) {
 			return false
 		}
 	}
-	return true
-}
-
-func isGoGeneratedField(name string, fields []schema.Field) bool {
-	for _, f := range fields {
-		if f.Name == name {
-			return f.AutoGenerate != schema.AutoNone && f.AutoGenerate != schema.AutoIncrement
-		}
-	}
-	return false
+	return len(keyCols) > 0
 }
 
 func (ch *CrudHandler) snapshotFields() []schema.Field {

@@ -201,14 +201,15 @@ invariants:
     enforced_by:
       - test: framework/crud.TestBatchDeleteManyMissingIDRollsBack
   - id: simple-create-skips-tx
-    rule: A single-row create with Go-generated (non-AutoIncrement) keys and no ambient transaction, create hooks, uploaded files, cascade writes, belongs_to reference lookups, outbox, live change sink, owner or tenant scope, or active ReadScope runs as one statement without BeginTx; any of those requirements keeps the write inside inTx.
+    rule: A single-row create whose key columns are all UUIDs generated for it, none given by CreateWithID, and with no ambient transaction, create hooks, uploaded files, cascade writes, belongs_to reference lookups, outbox, live change sink, owner or tenant scope, or active ReadScope runs as one statement without BeginTx; any of those requirements keeps the write inside inTx.
     enforced_by:
       - test: framework/crud.TestSimpleCreateSkipsTransaction
       - test: framework/crud.TestComplexCreateUsesTransaction
   - id: simple-create-settles
-    rule: A create that skips the transaction has no rollback, so once started it runs on for createSettleTime after its caller cancels and runs no hook registered after the path was chosen; neither can report a failure for a row that is stored.
+    rule: A create that skips the transaction has no rollback, so once started it runs on for createSettleTime after its caller cancels, and one stopped after that is looked up by its key, which no other row can hold; it answers with the row when that was stored and says the row may be stored when the lookup fails. It runs no hook registered after the path was chosen. Neither can report a plain failure for a row that is stored.
     enforced_by:
       - test: framework/crud.TestSimpleCreateOutlivesCancel
+      - test: framework/crud.TestCreateCanceledPastTheGraceTellsTheTruth
       - test: framework/crud.TestSimpleCreateIgnoresAHookRegisteredMidway
       - test: framework/crud.TestOutliveCancelStopsAfterTheGrace
 decisions:
