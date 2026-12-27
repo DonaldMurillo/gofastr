@@ -4219,3 +4219,148 @@ func TestParseCheckSpecAdversarial(t *testing.T) {
 		}
 	}
 }
+
+func TestForbidCallLocalFunctionAliases(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "forbid-call-local-alias-in-func",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	f := emit
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-self-shadow-alias",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	emit := emit
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-sibling-block-shadow-does-not-hide-alias",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start(cond bool) {
+	if cond {
+		emit := 1
+		_ = emit
+	}
+	f := emit
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-pkg-var-alias-in-func",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+var fn = emit
+func Start() { fn() }`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-pkg-var-target-local-alias",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+var emit = func() {}
+func Start() {
+	f := emit
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-callback-arg",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func run(fn func()) { fn() }
+func Start() { run(emit) }`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-file-scoped-local-alias",
+			expr: "forbid_call(emit) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	f := emit
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-file-scoped-decl-only-passes",
+			expr: "forbid_call(emit) in pkg/a/",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {}`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-shadowed-param-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start(emit int) { _ = emit }`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-shadowed-local-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	emit := 1
+	_ = emit
+}`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-struct-literal-key-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+type S struct { emit int }
+func Start() { _ = S{emit: 1} }`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-import-alias-same-name-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{
+				"pkg/a/emit.go": `package a
+func emit() {}`,
+				"pkg/a/a.go": `package a
+import emit "fmt"
+func Start() { _ = emit.Sprint(1) }`,
+			},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-dead-false-branch-alias-passes",
+			expr: "forbid_call(emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func emit() {}
+func Start() {
+	if false {
+		f := emit
+		f()
+	}
+}`},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}
