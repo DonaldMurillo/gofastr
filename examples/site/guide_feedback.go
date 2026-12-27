@@ -376,7 +376,7 @@ var feedbackGuides = map[string]componentGuide{
 	},
 	"commentthread": {
 		Use:     "Nested discussion tree where replies indent under their parent comment. Use Timeline for flat chronological activity logs.",
-		Notes:   "Label is required and sets aria-label on the root <ul role=\"list\">. Each Comment renders an <article> with optional ID, Byline, Body, and recursive Replies. The root declares container-type: inline-size so reply indentation automatically tightens from 16px to 4px below 30rem on narrow screens.",
+		Notes:   "Label is required and sets aria-label on the root <ul role=\"list\">. Each Comment renders an <article> with optional ID, Byline, Body, and recursive Replies. The root declares container-type: inline-size so reply indentation automatically tightens from 16px to 12px below 30rem on narrow screens.",
 		Symbols: []string{"CommentThread", "CommentThreadConfig", "Comment"},
 		Related: []string{"timeline", "entrylist", "changelist"},
 		Examples: []componentExample{
