@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -882,13 +883,16 @@ func (p *checkGoPkg) walkCallsMode(node ast.Node, file string, imp importAliases
 	if node == nil {
 		return
 	}
-	deadLits := map[ast.Node]bool{}
+	var deadLits map[*ast.FuncLit]bool
+	if skipDeadLit {
+		deadLits = collectDeadFuncLits(node)
+	}
 	ast.Inspect(node, func(n ast.Node) bool {
 		if isDeadFalseIf(n) {
 			p.walkDeadFalseIf(n.(*ast.IfStmt), file, imp, skipDeadLit, fn)
 			return false
 		}
-		if skipDeadLit && isSkippedDeadLit(n, deadLits) {
+		if fl, ok := n.(*ast.FuncLit); ok && deadLits[fl] {
 			return false
 		}
 		if call, ok := n.(*ast.CallExpr); ok {
@@ -907,42 +911,124 @@ func (p *checkGoPkg) walkDeadFalseIf(ifStmt *ast.IfStmt, file string, imp import
 	}
 }
 
-func isSkippedDeadLit(n ast.Node, deadLits map[ast.Node]bool) bool {
-	markBlankDiscardedLits(n, deadLits)
-	fl, ok := n.(*ast.FuncLit)
-	return ok && deadLits[fl]
+type deadLitScan struct {
+	dead      map[*ast.FuncLit]bool
+	localLits map[string][]*ast.FuncLit
+	aliases   map[string][]string
+	skipNodes map[ast.Node]bool
+	liveNames map[string]bool
 }
 
-func markBlankDiscardedLits(n ast.Node, dead map[ast.Node]bool) {
-	switch x := n.(type) {
-	case *ast.AssignStmt:
-		if len(x.Lhs) == len(x.Rhs) {
-			markBlankAssignLits(x.Lhs, x.Rhs, dead)
-		}
-	case *ast.ValueSpec:
-		markBlankValueSpecLits(x.Names, x.Values, dead)
+func collectDeadFuncLits(node ast.Node) map[*ast.FuncLit]bool {
+	s := &deadLitScan{
+		dead:      map[*ast.FuncLit]bool{},
+		localLits: map[string][]*ast.FuncLit{},
+		aliases:   map[string][]string{},
+		skipNodes: map[ast.Node]bool{},
+		liveNames: map[string]bool{},
 	}
+	s.collectBindings(node)
+	s.collectLiveUses(node)
+	s.clearLiveLocalLits()
+	return s.dead
 }
 
-func markBlankAssignLits(lhs, rhs []ast.Expr, dead map[ast.Node]bool) {
+func (s *deadLitScan) collectBindings(node ast.Node) {
+	ast.Inspect(node, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if len(x.Lhs) == len(x.Rhs) {
+				s.recordAssignBindings(x.Lhs, x.Rhs, x.Tok == token.DEFINE)
+			}
+		case *ast.ValueSpec:
+			s.recordValueSpecBindings(x.Names, x.Values)
+		}
+		return true
+	})
+}
+
+func (s *deadLitScan) recordAssignBindings(lhs, rhs []ast.Expr, isDef bool) {
 	for i := range lhs {
-		if id, ok := lhs[i].(*ast.Ident); ok && id.Name == "_" {
-			markFuncLitExpr(rhs[i], dead)
+		id, ok := lhs[i].(*ast.Ident)
+		if !ok {
+			continue
 		}
+		if id.Name == "_" {
+			s.recordDiscardRHS(rhs[i])
+			continue
+		}
+		if !isDef && len(s.localLits[id.Name]) == 0 {
+			continue
+		}
+		s.recordLocalBinding(id, rhs[i])
 	}
 }
 
-func markBlankValueSpecLits(names []*ast.Ident, vals []ast.Expr, dead map[ast.Node]bool) {
+func (s *deadLitScan) recordValueSpecBindings(names []*ast.Ident, vals []ast.Expr) {
 	for i, nm := range names {
-		if nm.Name == "_" && i < len(vals) {
-			markFuncLitExpr(vals[i], dead)
+		if i >= len(vals) {
+			continue
 		}
+		if nm.Name == "_" {
+			s.recordDiscardRHS(vals[i])
+			continue
+		}
+		s.recordLocalBinding(nm, vals[i])
 	}
 }
 
-func markFuncLitExpr(expr ast.Expr, dead map[ast.Node]bool) {
-	if fl, ok := unwrapCallFun(expr).(*ast.FuncLit); ok {
-		dead[fl] = true
+func (s *deadLitScan) recordDiscardRHS(rhs ast.Expr) {
+	if fl, ok := unwrapCallFun(rhs).(*ast.FuncLit); ok {
+		s.dead[fl] = true
+		return
+	}
+	if id, ok := unwrapCallFun(rhs).(*ast.Ident); ok {
+		s.skipNodes[id] = true
+	}
+}
+
+func (s *deadLitScan) recordLocalBinding(lhs *ast.Ident, rhs ast.Expr) {
+	if fl, ok := unwrapCallFun(rhs).(*ast.FuncLit); ok {
+		s.dead[fl] = true
+		s.localLits[lhs.Name] = append(s.localLits[lhs.Name], fl)
+		s.skipNodes[lhs] = true
+		return
+	}
+	if rid, ok := unwrapCallFun(rhs).(*ast.Ident); ok {
+		s.aliases[lhs.Name] = append(s.aliases[lhs.Name], rid.Name)
+		s.skipNodes[lhs] = true
+		s.skipNodes[rid] = true
+	}
+}
+
+func (s *deadLitScan) collectLiveUses(node ast.Node) {
+	ast.Inspect(node, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			s.collectLiveUses(sel.X)
+			return false
+		}
+		id, ok := n.(*ast.Ident)
+		if ok && !s.skipNodes[id] {
+			s.liveNames[id.Name] = true
+		}
+		return true
+	})
+}
+
+func (s *deadLitScan) clearLiveLocalLits() {
+	queue := slices.Collect(maps.Keys(s.liveNames))
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		for _, fl := range s.localLits[name] {
+			delete(s.dead, fl)
+		}
+		queue = append(queue, s.aliases[name]...)
 	}
 }
 
@@ -2023,8 +2109,7 @@ func (w *lockWalker) walkStmt(stmt ast.Stmt, held, deferred map[string]bool, sta
 		w.walkForStmt(s, held, deferred, stack)
 	case *ast.RangeStmt:
 		w.inspectExprCalls(s.X, held, deferred, stack)
-		after := w.walkBlock(s.Body, held, cloneStringBoolMap(deferred), stack)
-		mergeEscapingLocks(held, after, deferred, false)
+		w.walkLoopFixpoint(nil, s.Body, nil, held, deferred, stack)
 	case *ast.SwitchStmt:
 		w.walkSwitchStmt(s.Init, s.Tag, s.Body, held, deferred, stack)
 	case *ast.TypeSwitchStmt:
@@ -2040,15 +2125,37 @@ func (w *lockWalker) walkForStmt(s *ast.ForStmt, held, deferred map[string]bool,
 	if s.Init != nil {
 		w.walkStmt(s.Init, held, deferred, stack)
 	}
-	if s.Cond != nil {
-		w.inspectExprCalls(s.Cond, held, deferred, stack)
+	w.walkLoopFixpoint(s.Cond, s.Body, s.Post, held, deferred, stack)
+}
+
+func (w *lockWalker) walkLoopFixpoint(cond ast.Expr, body *ast.BlockStmt, post ast.Stmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
+	entry := cloneStringBoolMap(held)
+	for range 8 {
+		iterHeld := cloneStringBoolMap(entry)
+		loopDef := cloneStringBoolMap(deferred)
+		if cond != nil {
+			w.inspectExprCalls(cond, iterHeld, loopDef, stack)
+		}
+		after := w.walkBlock(body, iterHeld, loopDef, stack)
+		if post != nil {
+			w.walkStmt(post, after, loopDef, stack)
+		}
+		if !addMissingKeys(entry, after) && !addMissingKeys(entry, iterHeld) {
+			break
+		}
 	}
-	loopDef := cloneStringBoolMap(deferred)
-	after := w.walkBlock(s.Body, held, loopDef, stack)
-	if s.Post != nil {
-		w.walkStmt(s.Post, after, loopDef, stack)
+	mergeEscapingLocks(held, entry, deferred, false)
+}
+
+func addMissingKeys(dst, src map[string]bool) bool {
+	changed := false
+	for k := range src {
+		if !dst[k] {
+			dst[k] = true
+			changed = true
+		}
 	}
-	mergeEscapingLocks(held, after, deferred, false)
+	return changed
 }
 
 func (w *lockWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.BlockStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {

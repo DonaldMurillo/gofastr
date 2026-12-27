@@ -1085,6 +1085,63 @@ func Bad() {
 			wantFail: true,
 		},
 		{
+			name: "require-call-uninvoked-local-closure-not-counted",
+			expr: "require_call(mustRun) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+func mustRun() {}
+func Bad() {
+	f := func() { mustRun() }
+	g := f
+	_ = g
+}`},
+			wantFail: true,
+		},
+		{
+			name: "require-call-invoked-local-closure-passes",
+			expr: "require_call(mustRun) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+func mustRun() {}
+func Good() {
+	f := func() { mustRun() }
+	f()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-loop-carried-lock-caught-on-second-iteration",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) Bad() {
+	for i := 0; i < 2; i++ {
+		ioCall()
+		if i > 0 {
+			s.mu.Unlock()
+		}
+		s.mu.Lock()
+	}
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-range-loop-carried-lock-caught",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) Bad(xs []int) {
+	for range xs {
+		ioCall()
+		s.mu.Lock()
+	}
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a

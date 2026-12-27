@@ -355,9 +355,9 @@ func exportedAPISignature(src []byte) string {
 		items = append(items, ls...)
 		nodes = append(nodes, ns...)
 	}
-	embedLines, embedNodes := exportedEmbeddedStructFields(fset, f)
-	items = append(items, embedLines...)
-	nodes = append(nodes, embedNodes...)
+	refLines, refNodes := referencedUnexportedTypeDecls(fset, f, nodes)
+	items = append(items, refLines...)
+	nodes = append(nodes, refNodes...)
 	items = append(items, referencedExportImports(f, nodes)...)
 	slices.Sort(items)
 	return strings.Join(items, "\n")
@@ -465,8 +465,15 @@ func exprUsesIdent(expr ast.Expr, name string) bool {
 	return found
 }
 
-func exportedEmbeddedStructFields(fset *token.FileSet, f *ast.File) ([]string, []ast.Node) {
-	unexported, queue := collectUnexportedEmbeddedStructs(f)
+func referencedUnexportedTypeDecls(fset *token.FileSet, f *ast.File, seeds []ast.Node) ([]string, []ast.Node) {
+	unexported := indexUnexportedTypeSpecs(f)
+	if len(unexported) == 0 {
+		return nil, nil
+	}
+	var queue []string
+	for _, n := range seeds {
+		collectTypeIdentRefs(n, unexported, &queue)
+	}
 	visited := map[string]bool{}
 	var out []string
 	var nodes []ast.Node
@@ -477,124 +484,77 @@ func exportedEmbeddedStructFields(fset *token.FileSet, f *ast.File) ([]string, [
 			continue
 		}
 		visited[name] = true
-		st := unexported[name]
-		if st == nil || st.Fields == nil {
+		ts := unexported[name]
+		if ts == nil {
 			continue
 		}
-		ls, ns, more := promotedFieldsFromStruct(fset, name, st, unexported)
-		out = append(out, ls...)
-		nodes = append(nodes, ns...)
-		queue = append(queue, more...)
+		clean := &ast.TypeSpec{Name: ts.Name, TypeParams: ts.TypeParams, Assign: ts.Assign, Type: ts.Type}
+		out = append(out, "ref-type:"+formatASTNode(fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{clean}}))
+		nodes = append(nodes, clean)
+		collectTypeIdentRefs(clean, unexported, &queue)
 	}
 	return out, nodes
 }
 
-func collectUnexportedEmbeddedStructs(f *ast.File) (map[string]*ast.StructType, []string) {
-	unexported, exported := indexFileStructTypes(f)
-	return unexported, findEmbeddedUnexported(exported, unexported)
-}
-
-func indexFileStructTypes(f *ast.File) (map[string]*ast.StructType, []*ast.StructType) {
-	unexported := map[string]*ast.StructType{}
-	var exported []*ast.StructType
+func indexUnexportedTypeSpecs(f *ast.File) map[string]*ast.TypeSpec {
+	out := map[string]*ast.TypeSpec{}
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.TYPE {
 			continue
 		}
 		for _, sp := range gd.Specs {
-			ts, st := asStructTypeSpec(sp)
-			if st == nil {
-				continue
-			}
-			if ts.Name.IsExported() {
-				exported = append(exported, st)
-			} else {
-				unexported[ts.Name.Name] = st
+			if ts, ok := sp.(*ast.TypeSpec); ok && !ts.Name.IsExported() {
+				out[ts.Name.Name] = ts
 			}
 		}
 	}
-	return unexported, exported
+	return out
 }
 
-func asStructTypeSpec(sp ast.Spec) (*ast.TypeSpec, *ast.StructType) {
-	ts, ok := sp.(*ast.TypeSpec)
-	if !ok {
-		return nil, nil
+func collectTypeIdentRefs(node ast.Node, unexported map[string]*ast.TypeSpec, out *[]string) {
+	if node == nil {
+		return
 	}
-	st, ok := ts.Type.(*ast.StructType)
-	if !ok || st.Fields == nil {
-		return nil, nil
-	}
-	return ts, st
+	ast.Inspect(node, func(n ast.Node) bool {
+		return visitTypeIdentNode(n, unexported, out)
+	})
 }
 
-func findEmbeddedUnexported(exported []*ast.StructType, unexported map[string]*ast.StructType) []string {
-	var queue []string
-	for _, st := range exported {
-		for _, fld := range st.Fields.List {
-			if len(fld.Names) != 0 {
-				continue
-			}
-			if name := embeddedStructIdent(fld.Type); name != "" && unexported[name] != nil {
-				queue = append(queue, name)
-			}
-		}
-	}
-	return queue
-}
-
-func promotedFieldsFromStruct(fset *token.FileSet, owner string, st *ast.StructType, unexported map[string]*ast.StructType) ([]string, []ast.Node, []string) {
-	var out []string
-	var nodes []ast.Node
-	var more []string
-	for _, fld := range st.Fields.List {
-		ls, ns, next := promotedFieldLines(fset, owner, fld, unexported)
-		out = append(out, ls...)
-		nodes = append(nodes, ns...)
-		more = append(more, next...)
-	}
-	return out, nodes, more
-}
-
-func promotedFieldLines(fset *token.FileSet, owner string, fld *ast.Field, unexported map[string]*ast.StructType) ([]string, []ast.Node, []string) {
-	tag := ""
-	if fld.Tag != nil {
-		tag = fld.Tag.Value
-	}
-	if len(fld.Names) == 0 {
-		name := embeddedStructIdent(fld.Type)
-		if name != "" && unexported[name] != nil {
-			return nil, nil, []string{name}
-		}
-		if name != "" && ast.IsExported(name) {
-			return []string{fmt.Sprintf("embed:%s.<embed>:%s:%s", owner, formatASTNode(fset, fld.Type), tag)}, []ast.Node{fld.Type}, nil
-		}
-		return nil, nil, nil
-	}
-	var out []string
-	var nodes []ast.Node
-	for _, nm := range fld.Names {
-		if nm.IsExported() {
-			out = append(out, fmt.Sprintf("embed:%s.%s:%s:%s", owner, nm.Name, formatASTNode(fset, fld.Type), tag))
-			nodes = append(nodes, fld.Type)
-		}
-	}
-	return out, nodes, nil
-}
-
-func embeddedStructIdent(expr ast.Expr) string {
-	switch e := expr.(type) {
+func visitTypeIdentNode(n ast.Node, unexported map[string]*ast.TypeSpec, out *[]string) bool {
+	switch x := n.(type) {
+	case *ast.Field:
+		collectExprTypeRefs(x.Type, unexported, out)
+		return false
+	case *ast.SelectorExpr:
+		collectExprTypeRefs(x.X, unexported, out)
+		return false
+	case *ast.TypeSpec:
+		collectFieldListTypeRefs(x.TypeParams, unexported, out)
+		collectExprTypeRefs(x.Type, unexported, out)
+		return false
+	case *ast.FuncDecl:
+		collectFieldListTypeRefs(x.Recv, unexported, out)
+		collectExprTypeRefs(x.Type, unexported, out)
+		return false
 	case *ast.Ident:
-		return e.Name
-	case *ast.StarExpr:
-		return embeddedStructIdent(e.X)
-	case *ast.IndexExpr:
-		return embeddedStructIdent(e.X)
-	case *ast.IndexListExpr:
-		return embeddedStructIdent(e.X)
+		if unexported[x.Name] != nil {
+			*out = append(*out, x.Name)
+		}
 	}
-	return ""
+	return true
+}
+
+func collectExprTypeRefs(e ast.Expr, unexported map[string]*ast.TypeSpec, out *[]string) {
+	if e != nil {
+		collectTypeIdentRefs(e, unexported, out)
+	}
+}
+
+func collectFieldListTypeRefs(fl *ast.FieldList, unexported map[string]*ast.TypeSpec, out *[]string) {
+	if fl != nil {
+		collectTypeIdentRefs(fl, unexported, out)
+	}
 }
 
 func referencedExportImports(f *ast.File, nodes []ast.Node) []string {
