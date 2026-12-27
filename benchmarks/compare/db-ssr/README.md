@@ -30,7 +30,8 @@ Every stack seeds an identical SQLite database at startup (`WAL` mode, `synchron
 
 ## Committed Results
 
-- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it). That run used Astro 5.9.3 with `@astrojs/node` 9.2.2; the app has since moved to Astro 7.4.7 with `@astrojs/node` 11.1.12.
+- Latest 4-stack constrained run (1 vCPU / 1 GiB RAM, no swap, Docker `linux/amd64`, Astro 7.4.7): [`results/2026-12-27-docker-1vcpu-1gib/REPORT.md`](results/2026-12-27-docker-1vcpu-1gib/REPORT.md) (with raw `*.load.json` captures alongside it).
+- Earlier baseline run (Astro 5.9.3 / `@astrojs/node` 9.2.2): [`results/2026-12-12-docker-1vcpu-1gib/REPORT.md`](results/2026-12-12-docker-1vcpu-1gib/REPORT.md).
 - Unified results across all three suites: [`../RESULTS.md`](../RESULTS.md).
 
 ## Reproducing
