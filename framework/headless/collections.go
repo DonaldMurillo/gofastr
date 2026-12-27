@@ -105,9 +105,6 @@ func TagInput(p TagInputProps, s Classes) render.HTML {
 	attrsSet(field, "placeholder", p.Placeholder)
 	attrsSet(field, "aria-describedby", hintID)
 	Flag(field, "disabled", p.Disabled)
-	if p.MaxLength > 0 {
-		field["maxlength"] = strconv.Itoa(p.MaxLength)
-	}
 
 	add := html.Attrs{
 		"type":                   "button",
