@@ -209,12 +209,34 @@
     preloadAdjacent(st);
   }
 
+  // Returns true when target sits on the viewer's image, caption, or toolbar.
+  function insideContent(modal, target) {
+    if (!target || !target.closest) return false;
+    if (target.closest('[data-fui-lightbox-viewport], [data-fui-lightbox-image], figcaption, button, a')) return true;
+    const v = viewerOfModal(modal);
+    const closeBtn = v && v.querySelector('[data-cui-action="close"]');
+    const toolbar = closeBtn && closeBtn.parentElement;
+    return !!(toolbar && toolbar !== v && toolbar.contains(target));
+  }
+
   // Watch for modal open / close. The widget runtime toggles `hidden`
   // on the [data-cui-widget] element when the user opens / closes,
   // so a MutationObserver on `hidden` attr is the canonical hook.
   function watch(modal) {
     if (!modal || modal.dataset.cuiLightboxWatched === '1') return;
     modal.dataset.cuiLightboxWatched = '1';
+    let downTarget = null;
+    modal.addEventListener('pointerdown', function (ev) {
+      downTarget = ev.target;
+    });
+    modal.addEventListener('click', function (ev) {
+      if (!isOpen(modal) || ev.target === modal) return;
+      if (insideContent(modal, downTarget) || insideContent(modal, ev.target)) return;
+      const widgetName = modal.getAttribute('data-cui-widget');
+      if (widgetName && typeof NS.closeWidget === 'function') {
+        NS.closeWidget(widgetName, true);
+      }
+    });
     new MutationObserver(function (records) {
       for (const r of records) {
         if (r.attributeName === 'hidden') {
