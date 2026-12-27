@@ -2390,15 +2390,18 @@ func (w *lockWalker) walkDeclStmt(s *ast.DeclStmt, held map[string]bool, defers 
 }
 
 func (w *lockWalker) recordLocalBinding(name string, rhs ast.Expr) bool {
-	if w.tryLockVars != nil {
-		delete(w.tryLockVars, name)
+	var copiedFn *ast.FuncLit
+	if id, ok := unwrapCallFun(rhs).(*ast.Ident); ok && w.localFns != nil {
+		copiedFn = w.localFns[id.Name]
 	}
+	w.clearLocalBinding(name)
 	if fl, ok := unwrapCallFun(rhs).(*ast.FuncLit); ok {
-		if w.localFns == nil {
-			w.localFns = map[string]*ast.FuncLit{}
-		}
-		w.localFns[name] = fl
+		w.setLocalFn(name, fl)
 		return true
+	}
+	if copiedFn != nil {
+		w.setLocalFn(name, copiedFn)
+		return false
 	}
 	if lock := w.tryLockName(rhs); lock != "" {
 		if w.tryLockVars == nil {
@@ -2418,6 +2421,19 @@ func (w *lockWalker) recordLocalBinding(name string, rhs ast.Expr) bool {
 	return false
 }
 
+func (w *lockWalker) setLocalFn(name string, fl *ast.FuncLit) {
+	if w.localFns == nil {
+		w.localFns = map[string]*ast.FuncLit{}
+	}
+	w.localFns[name] = fl
+}
+
+func (w *lockWalker) clearLocalBinding(name string) {
+	delete(w.tryLockVars, name)
+	delete(w.localFns, name)
+	delete(w.localAliases, name)
+}
+
 func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
 	for _, lhs := range s.Lhs {
 		w.inspectExprCalls(lhs, held, defers, stack)
@@ -2430,6 +2446,11 @@ func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]bool, def
 			w.inspectExprCalls(s.Rhs[i], held, defers, stack)
 		}
 		return
+	}
+	for _, lhs := range s.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			w.clearLocalBinding(id.Name)
+		}
 	}
 	for _, rhs := range s.Rhs {
 		w.inspectExprCalls(rhs, held, defers, stack)
