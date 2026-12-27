@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
@@ -13,10 +14,39 @@ import (
 // runCreate runs fn inside inTx unless canSkipCreateTx allows a standalone
 // single-statement create directly on the pool.
 func (ch *CrudHandler) runCreate(ctx context.Context, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
-	if ch.canSkipCreateTx(ctx, body) {
-		return fn(withoutAuditOperation(ctx), ch)
+	if !ch.canSkipCreateTx(ctx, body) {
+		return ch.inTx(ctx, fn)
 	}
-	return ch.inTx(ctx, fn)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	unhooked := *ch
+	if ch.Hooks != nil {
+		unhooked.Hooks = &hook.HookRegistry{}
+	}
+	settled, stop := outliveCancel(withoutAuditOperation(ctx), createSettleTime)
+	defer stop()
+	return fn(settled, &unhooked)
+}
+
+// createSettleTime is how long a create without a transaction may run on
+// after its caller cancels.
+const createSettleTime = 5 * time.Second
+
+// outliveCancel is ctx, canceled grace after ctx is or by the returned stop.
+func outliveCancel(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	unwatch := context.AfterFunc(ctx, func() {
+		select {
+		case <-out.Done():
+		case <-time.After(grace):
+			cancel()
+		}
+	})
+	return out, func() {
+		unwatch()
+		cancel()
+	}
 }
 
 // canSkipCreateTx reports whether a single-row create needs no enclosing

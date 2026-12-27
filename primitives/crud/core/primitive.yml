@@ -296,6 +296,10 @@ invariants:
       - test: framework/crud.TestStrictInputRejectsUnknownBodyFields
       - test: framework/crud.TestStrictInputRejectsMalformedPagination
       - test: framework.TestAppWithStrictInput
+  - id: strict-tools-keep-cascade-arguments
+    rule: Under StrictInput the MCP create tool refuses arguments its schema does not list, except on an entity with a visible CascadeWrite relation, whose nested rows the schema does not describe and the route checks instead.
+    enforced_by:
+      - test: framework/crud.TestStrictCreateToolAndCascades
 decisions:
   - id: copy-on-write-field-snapshot
     date: 2026-11-15

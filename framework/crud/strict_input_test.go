@@ -2,6 +2,7 @@ package crud
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
@@ -292,4 +296,40 @@ func TestStrictInputCaseSnakeAndMCPSchema(t *testing.T) {
 	if ap, ok := writeToolSchema(ent, nil)["additionalProperties"].(bool); !ok || ap {
 		t.Fatalf("writeToolSchema additionalProperties = %v, want false", writeToolSchema(ent, nil)["additionalProperties"])
 	}
+}
+
+func TestStrictCreateToolAndCascades(t *testing.T) {
+	ctx := handler.SetUser(context.Background(), &testUser{id: "u1"})
+	open := strictTools(t, false)
+	if _, err := open.CallTool(ctx, "posts_create", map[string]any{"title": "a", "author": map[string]any{"name": "Ada"}}); err != nil {
+		t.Errorf("nested create through a visible cascade: %v", err)
+	}
+	if _, err := open.CallTool(ctx, "posts_create", map[string]any{"title": "a", "titel": "b"}); err == nil {
+		t.Error("the route accepted an unknown argument on an entity with a visible cascade")
+	}
+
+	closed := strictTools(t, true)
+	if _, err := closed.CallTool(ctx, "posts_create", map[string]any{"title": "a"}); err != nil {
+		t.Errorf("plain create: %v", err)
+	}
+	_, err := closed.CallTool(ctx, "posts_create", map[string]any{"title": "a", "author": map[string]any{"name": "Ada"}})
+	if err == nil || !strings.Contains(err.Error(), `unknown argument "author"`) {
+		t.Errorf("nested create through a hidden cascade = %v, want the schema to refuse author", err)
+	}
+}
+
+func strictTools(t *testing.T, hideAuthor bool) *mcp.Server {
+	t.Helper()
+	ch := setupStrictInputPosts(t, true)
+	for i := range ch.Entity.Config.Relations {
+		if ch.Entity.Config.Relations[i].Name == "author" {
+			ch.Entity.Config.Relations[i].Hidden = hideAuthor
+		}
+	}
+	r, srv := router.New(), mcp.NewServer()
+	RegisterCrudRoutes(r, ch, "/posts")
+	if err := RegisterEntityMCPTools(srv, ch, r); err != nil {
+		t.Fatalf("register mcp tools: %v", err)
+	}
+	return srv
 }

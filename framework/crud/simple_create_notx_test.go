@@ -3,11 +3,14 @@ package crud
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/db"
@@ -396,6 +399,85 @@ func testCreateUploadedFilesUsesTx(t *testing.T) {
 	}
 	if got := cdb.begins.Load(); got != 1 {
 		t.Fatalf("uploaded files BeginTx count = %d, want 1", got)
+	}
+}
+
+type afterInsertDB struct {
+	*sql.DB
+	after func()
+}
+
+func (d *afterInsertDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	row := d.DB.QueryRowContext(ctx, q, args...)
+	d.after()
+	return row
+}
+
+func simpleNotes(t *testing.T, after func()) (*CrudHandler, func() int) {
+	t.Helper()
+	rawDB := setupDB(t, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT, updated_at TEXT)`)
+	ent := entity.Define("notes", entity.EntityConfig{
+		Table:    "notes",
+		Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+		Exposure: &entity.ExposureConfig{Public: true},
+	})
+	ch := NewCrudHandler(ent, &afterInsertDB{DB: rawDB, after: after})
+	ch.Hooks = hook.NewHookRegistry()
+	return ch, func() int {
+		var n int
+		if err := rawDB.QueryRow(`SELECT COUNT(*) FROM notes`).Scan(&n); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return n
+	}
+}
+
+func TestSimpleCreateOutlivesCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, stored := simpleNotes(t, func() {
+		cancel()
+		time.Sleep(20 * time.Millisecond) // time for database/sql to act on the cancel
+	})
+	if _, err := ch.CreateOne(ctx, map[string]any{"title": "kept"}); err != nil {
+		t.Errorf("create canceled after its INSERT = %v with %d rows stored, want success", err, stored())
+	}
+	if _, err := ch.CreateOne(ctx, map[string]any{"title": "late"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("create on a canceled context = %v, want context.Canceled", err)
+	}
+	if n := stored(); n != 1 {
+		t.Errorf("rows stored = %d, want 1", n)
+	}
+}
+
+func TestSimpleCreateIgnoresAHookRegisteredMidway(t *testing.T) {
+	var ch *CrudHandler
+	register := sync.OnceFunc(func() {
+		ch.Hooks.RegisterHook(hook.AfterCreate, func(context.Context, any) error { return errors.New("refused") })
+	})
+	ch, stored := simpleNotes(t, func() { register() })
+	if _, err := ch.CreateOne(context.Background(), map[string]any{"title": "one"}); err != nil {
+		t.Errorf("create with a hook registered after its INSERT = %v with %d rows stored, want success", err, stored())
+	}
+	if _, err := ch.CreateOne(context.Background(), map[string]any{"title": "two"}); err == nil {
+		t.Error("the next create ignored the hook")
+	}
+	if n := stored(); n != 1 {
+		t.Errorf("rows stored = %d, want 1", n)
+	}
+}
+
+func TestOutliveCancelStopsAfterTheGrace(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	out, stop := outliveCancel(parent, 30*time.Millisecond)
+	defer stop()
+	cancel()
+	if out.Err() != nil {
+		t.Fatal("canceled with its parent, before the grace")
+	}
+	select {
+	case <-out.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("still running long after the grace")
 	}
 }
 

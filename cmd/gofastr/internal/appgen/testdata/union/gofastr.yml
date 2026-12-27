@@ -324,6 +324,7 @@ entities:
   # /api/blog_post, and the generated CLI and SDK must call that route.
   - name: BlogPost
     crud: true
+    strict_input: true
     fields:
       - name: title
         type: string
