@@ -75,7 +75,13 @@ func TestFullscreenTouchScroll(t *testing.T) {
 				t.Fatal(err)
 			}
 			if slug == "workbench" {
+				// Rounding can leave the box a pixel shorter than the Workbench. A
+				// box that scrolled would take the whole swipe for that pixel.
 				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`(() => {
+						const box = document.querySelector('dialog:modal .fui-box--bounded');
+						box.style.cssText = 'flex:none;height:' + (box.offsetHeight - 3) + 'px';
+					})()`),
 					chromedptest.Send(input.SynthesizeScrollGesture, input.SynthesizeScrollGestureParams{X: 170, Y: 420, YDistance: -220, GestureSourceType: input.GestureSourceTypeTouch}),
 					waitFor(`document.querySelector('dialog:modal [data-hui-fullscreen-body]').scrollTop > 0`),
 				); err != nil {

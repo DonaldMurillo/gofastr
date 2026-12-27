@@ -73,4 +73,9 @@
     block-size: 70vh;
     block-size: 70dvh;
   }
+  /* One scroller in fullscreen: a box a rounded pixel too short would
+     otherwise take the whole swipe and leave the page where it is. */
+  .fui-fullscreen__body .fui-box--bounded:has(> [data-cui-comp="ui-workbench"]) {
+    overflow: visible;
+  }
 }
