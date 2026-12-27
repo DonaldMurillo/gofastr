@@ -27,7 +27,7 @@ GoFastr ships accessible, server-first form primitives in `core-ui/html` and `fr
 | `ui.InputGroup` | ✗ (use `FormField`) | — | Prefix/suffix adornments |
 | `ui.NumberInput` | ✓ | ✓ (`headless-controls`) | Stepper +/− controls |
 | `ui.ColorPicker` / `ui.RatingInput` | ✓ | — | Native color input; star rating built on radios |
-| `ui.ColorField` | ✗ (use `FormField`; `SwatchLabel` is always required) | ✓ (`headless`) | Swatch beside a hex text input; `SwatchLabel` is the text input's `aria-label` unless `TextLabel` or `TextAttrs` names it, and wins over the `FormField` label; an empty one panics. The swatch is named "Pick" plus `Name` |
+| `ui.ColorField` | ✗ (use `FormField`; `SwatchLabel` is always required) | ✓ (`headless`) | Swatch beside a hex text input; `SwatchLabel` is the text input's `aria-label` unless `TextLabel` or `TextAttrs` names it, and wins over the `FormField` label; an empty one panics. The swatch is named by the localized `PickColor` string with `Name` filled in ("Pick" plus `Name` in English) |
 | `ui.TextArea` | ✓ | ✓ (`textarea`) | Optional `Autogrow: true` |
 | `ui.RadioGroup` / `ui.CheckboxGroup` | ✓ (`<fieldset>`) | — | Group-level legend and error |
 | `ui.ConditionalField` | — | ✓ (`headless-when`) | Show/hide + disable by `WhenValue` or `WhenValues` |
