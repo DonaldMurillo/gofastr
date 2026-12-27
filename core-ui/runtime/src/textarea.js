@@ -47,7 +47,12 @@
     Promise.resolve().then(grow);
   }
 
-  const scan = (root) => G._each?.(root, 'textarea[data-cui-autogrow]', wire);
+  const scan = (root) => {
+    if (G?._each) return G._each(root, 'textarea[data-cui-autogrow]', wire);
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.('textarea[data-cui-autogrow]')) wire(s);
+    s.querySelectorAll('textarea[data-cui-autogrow]').forEach(wire);
+  };
   scan(document);
 
   (G._moduleScanners ||= {}).textarea = scan;

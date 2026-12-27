@@ -131,16 +131,23 @@
   document.addEventListener('input', syncValidity);
   document.addEventListener('change', syncValidity);
 
+  const each = (root, sel, fn) => {
+    if (G?._each) return G._each(root, sel, fn);
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.(sel)) fn(s);
+    s.querySelectorAll(sel).forEach(fn);
+  };
+
   function scan(root) {
-    G._each(root, '[data-cui-tick-elapsed]', startTicker);
-    G._each(root, '[data-cui-persist-storage]', wirePersist);
-    G._each(root, '[data-cui-charcount-source]', wireCount);
-    G._each(root, '[data-cui-clear-on-esc]', wireClear);
-    G._each(root, 'form[data-cui-submit-on-enter]', wireEnter);
-    G._each(root, 'form[data-cui-disable-when-invalid]', wireValidity);
-    G._each(root, 'button[data-cui-disable-when-invalid],input[data-cui-disable-when-invalid]', (b) => { if (b.form) wireValidity(b.form); });
+    each(root, '[data-cui-tick-elapsed]', startTicker);
+    each(root, '[data-cui-persist-storage]', wirePersist);
+    each(root, '[data-cui-charcount-source]', wireCount);
+    each(root, '[data-cui-clear-on-esc]', wireClear);
+    each(root, 'form[data-cui-submit-on-enter]', wireEnter);
+    each(root, 'form[data-cui-disable-when-invalid]', wireValidity);
+    each(root, 'button[data-cui-disable-when-invalid],input[data-cui-disable-when-invalid]', (b) => { if (b.form) wireValidity(b.form); });
     const forms = new Set();
-    G._each(root, 'button,input,select,textarea', (el) => { if (el.form && validityWired.has(el.form)) forms.add(el.form); });
+    each(root, 'button,input,select,textarea', (el) => { if (el.form && validityWired.has(el.form)) forms.add(el.form); });
     forms.forEach(wireValidity);
   }
 

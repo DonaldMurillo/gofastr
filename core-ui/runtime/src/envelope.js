@@ -75,7 +75,7 @@
     const s = document.createElement('script');
     s.id = 'gofastr-signals-partial';
     s.type = 'application/json';
-    s.textContent = typeof data === 'string' ? data : JSON.stringify(data);
+    s.append(typeof data === 'string' ? data : JSON.stringify(data));
     const root = document.createElement('div');
     root.appendChild(s);
     NS._mergeSeed(root, part);
