@@ -1545,6 +1545,7 @@ func collectFuncVarTypes(pkg *checkGoPkg, fn *checkFuncInfo) map[string]string {
 	addFieldTypes(fn.decl.Recv, out)
 	if fn.decl.Type != nil {
 		addFieldTypes(fn.decl.Type.Params, out)
+		addFieldTypes(fn.decl.Type.Results, out)
 	}
 	return out
 }
@@ -2313,11 +2314,33 @@ func isIdentOrSelector(e ast.Expr) bool {
 	return ok
 }
 
+type recvTypeResolver struct {
+	pkg      *checkGoPkg
+	fn       *checkFuncInfo
+	varTypes map[string]string
+}
+
+func (w *requireCallWalker) recvResolver() recvTypeResolver {
+	return recvTypeResolver{pkg: w.pkg, fn: w.fn, varTypes: w.varTypes}
+}
+
 func (w *requireCallWalker) samePkgRequireCallees(call *ast.CallExpr, imp importAliases, boundRecv string) ([]*checkFuncInfo, bool) {
+	return w.recvResolver().samePkgCallees(call, imp, boundRecv)
+}
+
+func (w *requireCallWalker) inferExprType(e ast.Expr) string {
+	return w.recvResolver().inferExprType(e)
+}
+
+func (w *requireCallWalker) inferCallReturnTypes(e ast.Expr) []string {
+	return w.recvResolver().inferCallReturnTypes(e)
+}
+
+func (r recvTypeResolver) samePkgCallees(call *ast.CallExpr, imp importAliases, boundRecv string) ([]*checkFuncInfo, bool) {
 	switch fn := unwrapCallFun(call.Fun).(type) {
 	case *ast.Ident:
 		var out []*checkFuncInfo
-		for _, info := range w.pkg.funcsByDir[w.fn.dir][fn.Name] {
+		for _, info := range r.pkg.funcsByDir[r.fn.dir][fn.Name] {
 			if info.recv == "" {
 				out = append(out, info)
 			}
@@ -2329,14 +2352,14 @@ func (w *requireCallWalker) samePkgRequireCallees(call *ast.CallExpr, imp import
 				return nil, false
 			}
 		}
-		return w.resolveMethodCallees(fn, boundRecv)
+		return r.resolveMethodCallees(fn, boundRecv)
 	}
 	return nil, false
 }
 
-func (w *requireCallWalker) resolveMethodCallees(sel *ast.SelectorExpr, boundRecv string) ([]*checkFuncInfo, bool) {
+func (r recvTypeResolver) resolveMethodCallees(sel *ast.SelectorExpr, boundRecv string) ([]*checkFuncInfo, bool) {
 	var methods []*checkFuncInfo
-	for _, info := range w.pkg.funcsByDir[w.fn.dir][sel.Sel.Name] {
+	for _, info := range r.pkg.funcsByDir[r.fn.dir][sel.Sel.Name] {
 		if info.recv != "" {
 			methods = append(methods, info)
 		}
@@ -2346,9 +2369,9 @@ func (w *requireCallWalker) resolveMethodCallees(sel *ast.SelectorExpr, boundRec
 	}
 	recvType := boundRecv
 	if recvType == "" {
-		recvType = w.inferExprType(sel.X)
+		recvType = r.inferExprType(sel.X)
 	}
-	if recvType != "" && !w.pkg.ifaceNamesByDir[w.fn.dir][recvType] {
+	if recvType != "" && !r.pkg.ifaceNamesByDir[r.fn.dir][recvType] {
 		var matched []*checkFuncInfo
 		for _, info := range methods {
 			if info.recv == recvType {
@@ -2360,50 +2383,50 @@ func (w *requireCallWalker) resolveMethodCallees(sel *ast.SelectorExpr, boundRec
 	return methods, len(methods) > 1
 }
 
-func (w *requireCallWalker) inferExprType(e ast.Expr) string {
+func (r recvTypeResolver) inferExprType(e ast.Expr) string {
 	switch x := unwrapCallFun(e).(type) {
 	case *ast.CompositeLit:
 		return baseIdentName(x.Type)
 	case *ast.UnaryExpr:
 		if x.Op == token.AND {
-			return w.inferExprType(x.X)
+			return r.inferExprType(x.X)
 		}
 	case *ast.StarExpr:
-		return w.inferExprType(x.X)
+		return r.inferExprType(x.X)
 	case *ast.TypeAssertExpr:
 		return baseIdentName(x.Type)
 	case *ast.Ident:
-		return w.varTypes[x.Name]
+		return r.varTypes[x.Name]
 	case *ast.SelectorExpr:
-		if owner := w.inferExprType(x.X); owner != "" {
-			return w.pkg.structFieldsByDir[w.fn.dir][owner][x.Sel.Name]
+		if owner := r.inferExprType(x.X); owner != "" {
+			return r.pkg.structFieldsByDir[r.fn.dir][owner][x.Sel.Name]
 		}
 	case *ast.CallExpr:
-		return w.inferCallExprType(x)
+		return r.inferCallExprType(x)
 	}
 	return ""
 }
 
-func (w *requireCallWalker) inferCallExprType(call *ast.CallExpr) string {
+func (r recvTypeResolver) inferCallExprType(call *ast.CallExpr) string {
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "new" && len(call.Args) == 1 {
 		return baseIdentName(call.Args[0])
 	}
-	if tname := baseIdentName(call.Fun); tname != "" && w.pkg.typeNamesByDir[w.fn.dir][tname] {
+	if tname := baseIdentName(call.Fun); tname != "" && r.pkg.typeNamesByDir[r.fn.dir][tname] {
 		return tname
 	}
-	rets := w.inferCallReturnTypes(call)
+	rets := r.inferCallReturnTypes(call)
 	if len(rets) > 0 {
 		return rets[0]
 	}
 	return ""
 }
 
-func (w *requireCallWalker) inferCallReturnTypes(e ast.Expr) []string {
+func (r recvTypeResolver) inferCallReturnTypes(e ast.Expr) []string {
 	call, ok := unwrapCallFun(e).(*ast.CallExpr)
 	if !ok {
 		return nil
 	}
-	callees, ambiguous := w.samePkgRequireCallees(call, w.fn.imports, "")
+	callees, ambiguous := r.samePkgCallees(call, r.fn.imports, "")
 	if ambiguous || len(callees) != 1 || callees[0].decl.Type == nil || callees[0].decl.Type.Results == nil {
 		return nil
 	}
@@ -2416,6 +2439,48 @@ func (w *requireCallWalker) inferCallReturnTypes(e ast.Expr) []string {
 		}
 	}
 	return out
+}
+
+func setVarType(varTypes map[string]string, name, typ string) {
+	if varTypes == nil || name == "_" {
+		return
+	}
+	if typ != "" {
+		varTypes[name] = typ
+		return
+	}
+	delete(varTypes, name)
+}
+
+func (r recvTypeResolver) recordValueSpecTypes(vs *ast.ValueSpec) {
+	if r.varTypes == nil {
+		return
+	}
+	declType := baseIdentName(vs.Type)
+	if declType != "" && declType != "any" {
+		for _, nm := range vs.Names {
+			setVarType(r.varTypes, nm.Name, declType)
+		}
+		return
+	}
+	if len(vs.Values) == 1 && len(vs.Names) > 1 {
+		rets := r.inferCallReturnTypes(vs.Values[0])
+		for i, nm := range vs.Names {
+			var typ string
+			if i < len(rets) {
+				typ = rets[i]
+			}
+			setVarType(r.varTypes, nm.Name, typ)
+		}
+		return
+	}
+	for i, nm := range vs.Names {
+		var typ string
+		if i < len(vs.Values) {
+			typ = r.inferExprType(vs.Values[i])
+		}
+		setVarType(r.varTypes, nm.Name, typ)
+	}
 }
 
 func evalForbidTypeAssert(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
@@ -2762,6 +2827,7 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 			first:       spec.First,
 			second:      spec.Second[0],
 			env:         newEntryFuncEnv(fn),
+			varTypes:    collectFuncVarTypes(pkg, fn),
 			litStack:    map[*ast.FuncLit]bool{},
 			pkgVarStack: map[ast.Expr]bool{},
 			seenMsg:     map[string]bool{},
@@ -2798,11 +2864,12 @@ type callOrderMemoVal struct {
 }
 
 type callOrderDefer struct {
-	call     *ast.CallExpr
-	fl       *ast.FuncLit
-	targets  []localTarget
-	captured *callArgBindings
-	maybe    bool
+	call      *ast.CallExpr
+	fl        *ast.FuncLit
+	targets   []localTarget
+	boundRecv string
+	captured  *callArgBindings
+	maybe     bool
 }
 
 type callOrderDeferStack struct {
@@ -2850,6 +2917,7 @@ type callOrderWalker struct {
 	first          string
 	second         string
 	env            *localEnv
+	varTypes       map[string]string
 	defers         *callOrderDeferStack
 	targets        []*orderBranchTarget
 	gotoLabels     map[string]*orderGotoState
@@ -2869,6 +2937,10 @@ type callOrderWalker struct {
 	cycleMemo      map[callOrderMemoKey]callOrderMemoVal
 	cycleHits      map[*checkFuncInfo]bool
 	violations     []string
+}
+
+func (w *callOrderWalker) recvResolver() recvTypeResolver {
+	return recvTypeResolver{pkg: w.pkg, fn: w.fn, varTypes: w.varTypes}
 }
 
 func (w *callOrderWalker) pushOrderTarget(label string, isLoop bool) *orderBranchTarget {
@@ -2990,7 +3062,8 @@ func (w *callOrderWalker) evalRHSBinding(rhs ast.Expr) localVal {
 		}
 		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
 	case *ast.SelectorExpr:
-		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
+		recvType := w.recvResolver().inferExprType(x.X)
+		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports, recvType: recvType}}}
 	}
 	return localVal{}
 }
@@ -3013,11 +3086,13 @@ func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool)
 	prevDefers, prevTargets := w.defers, w.targets
 	prevGotos, prevVisited, prevBack := w.gotoLabels, w.visitedLabels, w.hasBackGoto
 	entryEnv := w.env.clone()
+	entryTypes := maps.Clone(w.varTypes)
 	w.gotoLabels, w.visitedLabels, w.hasBackGoto = nil, nil, false
 	fallSeen, exited := w.runFuncBodyPass(body, seen, sync)
 	if w.hasBackGoto {
 		w.visitedLabels, w.hasBackGoto = nil, false
 		w.env = entryEnv.clone()
+		w.varTypes = maps.Clone(entryTypes)
 		fallSeen, exited = w.runFuncBodyPass(body, seen, sync)
 	}
 	fallsThrough := !exited
@@ -3028,6 +3103,7 @@ func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool)
 	w.hasReturn, w.returnAllSeen, w.returnEnv, w.returnEnvDepth = prevHasRet, prevRetAll, prevRetEnv, prevRetDepth
 	w.defers, w.targets = prevDefers, prevTargets
 	w.gotoLabels, w.visitedLabels, w.hasBackGoto = prevGotos, prevVisited, prevBack
+	w.varTypes = entryTypes
 	w.env = finalizeExitEnv(w.env, retEnv, baseDepth, fallsThrough)
 	if !fallsThrough && !hasRet {
 		return false
@@ -3102,7 +3178,7 @@ func (w *callOrderWalker) execDeferredOrderCall(dc callOrderDefer, seen, sync bo
 	if len(dc.targets) > 0 {
 		return w.evalTargetsCall(dc.call, dc.targets, dc.captured, seen, sync)
 	}
-	return w.visitResolvedCall(dc.call, dc.call.Pos(), w.fn.imports, dc.captured, seen, sync)
+	return w.visitResolvedCall(dc.call, dc.call.Pos(), w.fn.imports, dc.boundRecv, dc.captured, seen, sync)
 }
 
 func (w *callOrderWalker) walkBlock(block *ast.BlockStmt, seen, sync bool) bool {
@@ -3115,7 +3191,11 @@ func (w *callOrderWalker) walkBlockExited(block *ast.BlockStmt, seen, sync bool)
 		return seen, false
 	}
 	w.pushEnv()
-	defer w.popEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
 	return w.walkStmtList(block.List, seen, sync)
 }
 
@@ -3306,9 +3386,18 @@ func (w *callOrderWalker) walkAssignStmt(s *ast.AssignStmt, seen, sync bool) boo
 		return w.walkParallelAssign(s.Lhs, s.Rhs, isDef, seen, sync)
 	}
 	seen = w.walkExprs(s.Rhs, seen, sync)
-	for _, lhs := range s.Lhs {
-		if id, ok := lhs.(*ast.Ident); ok {
+	var retTypes []string
+	if len(s.Rhs) == 1 && (isDef || s.Tok == token.ASSIGN) {
+		retTypes = w.recvResolver().inferCallReturnTypes(s.Rhs[0])
+	}
+	for i, lhs := range s.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
 			w.bindLocal(id.Name, localVal{}, isDef)
+			var typ string
+			if i < len(retTypes) {
+				typ = retTypes[i]
+			}
+			setVarType(w.varTypes, id.Name, typ)
 		}
 	}
 	return seen
@@ -3316,15 +3405,18 @@ func (w *callOrderWalker) walkAssignStmt(s *ast.AssignStmt, seen, sync bool) boo
 
 func (w *callOrderWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDef, seen, sync bool) bool {
 	vals := make([]localVal, len(rhsList))
+	types := make([]string, len(rhsList))
 	for i, rhs := range rhsList {
 		if !isFuncLitExpr(rhs) {
 			seen = w.walkExpr(rhs, seen, sync)
 		}
 		vals[i] = w.evalRHSBinding(rhs)
+		types[i] = w.recvResolver().inferExprType(rhs)
 	}
 	for i, lhs := range lhsList {
-		if id, ok := lhs.(*ast.Ident); ok {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
 			w.bindLocal(id.Name, vals[i], isDef)
+			setVarType(w.varTypes, id.Name, types[i])
 		}
 	}
 	return seen
@@ -3357,12 +3449,14 @@ func (w *callOrderWalker) walkValueSpec(vs *ast.ValueSpec, seen, sync bool) bool
 			}
 			w.bindLocal(vs.Names[i].Name, w.evalRHSBinding(val), true)
 		}
+		w.recvResolver().recordValueSpecTypes(vs)
 		return seen
 	}
 	seen = w.walkExprs(vs.Values, seen, sync)
 	for _, nm := range vs.Names {
 		w.bindLocal(nm.Name, localVal{}, true)
 	}
+	w.recvResolver().recordValueSpecTypes(vs)
 	return seen
 }
 
@@ -3378,24 +3472,33 @@ func (w *callOrderWalker) walkDeferStmt(call *ast.CallExpr, seen, sync bool) boo
 	var argVals []localVal
 	argVals, seen = w.evalCallArgs(call.Args, skipLits, seen, sync)
 	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
-	var targets []localTarget
-	if !isLit {
-		if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-			if found, ok := w.env.lookupBindings(id.Name); ok {
-				targets = slices.Clone(found)
-			}
-		}
-	}
+	targets, boundRecv := w.captureDeferTarget(call, isLit)
 	if w.defers == nil {
 		w.defers = &callOrderDeferStack{}
 	}
 	w.defers.items = append(w.defers.items, callOrderDefer{
-		call:     call,
-		fl:       fl,
-		targets:  targets,
-		captured: captured,
+		call:      call,
+		fl:        fl,
+		targets:   targets,
+		boundRecv: boundRecv,
+		captured:  captured,
 	})
 	return seen
+}
+
+func (w *callOrderWalker) captureDeferTarget(call *ast.CallExpr, isLit bool) ([]localTarget, string) {
+	if isLit {
+		return nil, ""
+	}
+	switch fn := unwrapCallFun(call.Fun).(type) {
+	case *ast.Ident:
+		if found, ok := w.env.lookupBindings(fn.Name); ok {
+			return slices.Clone(found), ""
+		}
+	case *ast.SelectorExpr:
+		return nil, w.recvResolver().inferExprType(fn.X)
+	}
+	return nil, ""
 }
 
 func (w *callOrderWalker) walkGoStmt(call *ast.CallExpr, seen, sync bool) bool {
@@ -3411,6 +3514,7 @@ func (w *callOrderWalker) walkGoStmt(call *ast.CallExpr, seen, sync bool) bool {
 	argVals, seen = w.evalCallArgs(call.Args, skipLits, seen, sync)
 	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
 	savedEnv := w.env.clone()
+	savedTypes := maps.Clone(w.varTypes)
 	savedDefers := w.defers
 	w.defers = &callOrderDeferStack{}
 	if isLit {
@@ -3419,13 +3523,18 @@ func (w *callOrderWalker) walkGoStmt(call *ast.CallExpr, seen, sync bool) bool {
 		w.visitCall(call, captured, seen, false)
 	}
 	w.env = savedEnv
+	w.varTypes = savedTypes
 	w.defers = savedDefers
 	return seen
 }
 
 func (w *callOrderWalker) walkIfStmtExited(s *ast.IfStmt, seen, sync bool) (bool, bool) {
 	w.pushEnv()
-	defer w.popEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
 	if s.Init != nil {
 		seen = w.walkStmt(s.Init, seen, sync)
 	}
@@ -3437,12 +3546,14 @@ func (w *callOrderWalker) walkIfStmtExited(s *ast.IfStmt, seen, sync bool) (bool
 	}
 	trueSeen, falseSeen := w.walkCondExpr(s.Cond, seen, sync)
 	postInitEnv := w.env.clone()
+	postInitTypes := maps.Clone(w.varTypes)
 	baseDef := w.defers.clone()
 	baseLen := len(baseDef.items)
 	w.defers = baseDef.clone()
 	thenSeen, thenStops := w.walkBlockExited(s.Body, trueSeen, sync)
 	thenEnv, thenDef := w.env, w.defers
 	w.env = postInitEnv
+	w.varTypes = postInitTypes
 	w.defers = baseDef.clone()
 	if s.Else == nil {
 		if thenStops {
@@ -3491,7 +3602,11 @@ func mergeIfSeen(before, thenSeen, elseSeen, thenStops, elseStops bool) bool {
 
 func (w *callOrderWalker) walkSwitchStmt(label string, init ast.Stmt, header ast.Node, body *ast.BlockStmt, seen, sync bool) bool {
 	w.pushEnv()
-	defer w.popEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
 	if init != nil {
 		seen = w.walkStmt(init, seen, sync)
 	}
@@ -3512,9 +3627,10 @@ func (w *callOrderWalker) walkClauses(label string, body *ast.BlockStmt, tagless
 	defer w.popOrderTarget()
 	clauses, ownSeen, afterHeaders, hasDefault := w.evalOrderSwitchHeaders(body, tagless, seen, sync)
 	headerEnv := w.env.clone()
+	headerTypes := maps.Clone(w.varTypes)
 	baseDef := w.defers.clone()
 	baseLen := len(baseDef.items)
-	st := &switchOrderState{headerEnv: headerEnv, baseDef: baseDef, hasDefault: hasDefault, allSeen: true, fallSeen: afterHeaders}
+	st := &switchOrderState{headerEnv: headerEnv, headerTypes: headerTypes, baseDef: baseDef, hasDefault: hasDefault, allSeen: true, fallSeen: afterHeaders}
 	for i, cc := range clauses {
 		w.walkOneSwitchClause(cc, ownSeen[i], st, sync)
 	}
@@ -3598,20 +3714,22 @@ func (w *callOrderWalker) finalizeSwitchState(st *switchOrderState, target *orde
 }
 
 type switchOrderState struct {
-	headerEnv  *localEnv
-	baseDef    *callOrderDeferStack
-	exitEnvs   []*localEnv
-	exitDefs   []*callOrderDeferStack
-	fallEnv    *localEnv
-	fallDef    *callOrderDeferStack
-	hasDefault bool
-	allSeen    bool
-	hasFall    bool
-	fallSeen   bool
+	headerEnv   *localEnv
+	headerTypes map[string]string
+	baseDef     *callOrderDeferStack
+	exitEnvs    []*localEnv
+	exitDefs    []*callOrderDeferStack
+	fallEnv     *localEnv
+	fallDef     *callOrderDeferStack
+	hasDefault  bool
+	allSeen     bool
+	hasFall     bool
+	fallSeen    bool
 }
 
 func (w *callOrderWalker) walkOneSwitchClause(cc *ast.CaseClause, entrySeen bool, st *switchOrderState, sync bool) {
 	w.env = combineFallthroughEnv(st.headerEnv, st.fallEnv, st.hasFall)
+	w.varTypes = maps.Clone(st.headerTypes)
 	w.defers = combineFallthroughOrderDefers(st.baseDef, st.fallDef, st.hasFall)
 	w.pushEnv()
 	cur := entrySeen
@@ -3640,7 +3758,11 @@ func (w *callOrderWalker) walkSelectStmt(label string, body *ast.BlockStmt, seen
 		return seen
 	}
 	w.pushEnv()
-	defer w.popEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
 	target := w.pushOrderTarget(label, false)
 	defer w.popOrderTarget()
 	var clauses []*ast.CommClause
@@ -3651,9 +3773,10 @@ func (w *callOrderWalker) walkSelectStmt(label string, body *ast.BlockStmt, seen
 		}
 	}
 	headerEnv := w.env.clone()
+	headerTypes := maps.Clone(w.varTypes)
 	baseDef := w.defers.clone()
 	baseLen := len(baseDef.items)
-	st := &switchOrderState{headerEnv: headerEnv, baseDef: baseDef, hasDefault: len(clauses) > 0, allSeen: true}
+	st := &switchOrderState{headerEnv: headerEnv, headerTypes: headerTypes, baseDef: baseDef, hasDefault: len(clauses) > 0, allSeen: true}
 	for _, cc := range clauses {
 		w.walkOneSelectClause(cc, seen, st, sync)
 	}
@@ -3679,6 +3802,7 @@ func (w *callOrderWalker) walkSelectCommOperands(comm ast.Stmt, seen, sync bool)
 
 func (w *callOrderWalker) walkOneSelectClause(cc *ast.CommClause, seen bool, st *switchOrderState, sync bool) {
 	w.env = st.headerEnv.clone()
+	w.varTypes = maps.Clone(st.headerTypes)
 	w.defers = st.baseDef.clone()
 	w.pushEnv()
 	cur := seen
@@ -3701,8 +3825,9 @@ func (w *callOrderWalker) walkSelectAssignLHS(assign *ast.AssignStmt, seen, sync
 	seen = w.walkExprs(assign.Lhs, seen, sync)
 	isDef := assign.Tok == token.DEFINE
 	for _, lhs := range assign.Lhs {
-		if id, ok := lhs.(*ast.Ident); ok {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
 			w.bindLocal(id.Name, localVal{}, isDef)
+			setVarType(w.varTypes, id.Name, "")
 		}
 	}
 	return seen
@@ -3759,7 +3884,11 @@ func clauseHasSwitchBreak(stmts []ast.Stmt) bool {
 
 func (w *callOrderWalker) walkForStmt(label string, s *ast.ForStmt, seen, sync bool) bool {
 	w.pushEnv()
-	defer w.popEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
 	if s.Init != nil {
 		seen = w.walkStmt(s.Init, seen, sync)
 	}
@@ -3871,7 +4000,11 @@ func (w *callOrderWalker) walkLoopBodyPostSeen(target *orderBranchTarget, body *
 
 func (w *callOrderWalker) walkRangeStmt(label string, s *ast.RangeStmt, seen, sync bool) bool {
 	w.pushEnv()
-	defer w.popEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
 	seen = w.walkExpr(s.X, seen, sync)
 	target := w.pushOrderTarget(label, true)
 	defer w.popOrderTarget()
@@ -3887,11 +4020,13 @@ func (w *callOrderWalker) bindRangeVars(s *ast.RangeStmt) {
 	if !isDef && s.Tok != token.ASSIGN {
 		return
 	}
-	if id, ok := s.Key.(*ast.Ident); ok {
+	if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
 		w.bindLocal(id.Name, localVal{}, isDef)
+		setVarType(w.varTypes, id.Name, "")
 	}
-	if id, ok := s.Value.(*ast.Ident); ok {
+	if id, ok := s.Value.(*ast.Ident); ok && id.Name != "_" {
 		w.bindLocal(id.Name, localVal{}, isDef)
+		setVarType(w.varTypes, id.Name, "")
 	}
 }
 
@@ -4052,7 +4187,8 @@ func (w *callOrderWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
 			return true
 		}
 	}
-	return len(w.pkg.samePkgCallees(w.fn.dir, call, w.fn.imports)) > 0
+	callees, _ := w.recvResolver().samePkgCallees(call, w.fn.imports, "")
+	return len(callees) > 0
 }
 
 func (w *callOrderWalker) visitCall(call *ast.CallExpr, captured *callArgBindings, seen, sync bool) bool {
@@ -4061,7 +4197,7 @@ func (w *callOrderWalker) visitCall(call *ast.CallExpr, captured *callArgBinding
 			return w.evalTargetsCall(call, targets, captured, seen, sync)
 		}
 	}
-	return w.visitResolvedCall(call, call.Pos(), w.fn.imports, captured, seen, sync)
+	return w.visitResolvedCall(call, call.Pos(), w.fn.imports, "", captured, seen, sync)
 }
 
 func (w *callOrderWalker) evalTargetsCall(call *ast.CallExpr, targets []localTarget, captured *callArgBindings, seen, sync bool) bool {
@@ -4072,16 +4208,19 @@ func (w *callOrderWalker) evalTargetsCall(call *ast.CallExpr, targets []localTar
 		return w.evalSingleTarget(call, targets[0], captured, seen, sync)
 	}
 	baseEnv := w.env.clone()
+	baseTypes := maps.Clone(w.varTypes)
 	allSeen := true
 	envs := make([]*localEnv, 0, len(targets))
 	for _, tgt := range targets {
 		w.env = baseEnv.clone()
+		w.varTypes = maps.Clone(baseTypes)
 		if !w.evalSingleTarget(call, tgt, captured, seen, sync) {
 			allSeen = false
 		}
 		envs = append(envs, w.env)
 	}
 	w.env = mergeLocalEnvs(envs)
+	w.varTypes = baseTypes
 	if !sync {
 		return seen
 	}
@@ -4103,7 +4242,7 @@ func (w *callOrderWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, 
 	if tgt.imp != nil {
 		imp = *tgt.imp
 	}
-	return w.visitResolvedCall(synth, call.Pos(), imp, captured, seen, sync)
+	return w.visitResolvedCall(synth, call.Pos(), imp, tgt.recvType, captured, seen, sync)
 }
 
 func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, captured *callArgBindings, seen, sync bool) bool {
@@ -4115,27 +4254,39 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 		w.litStack = map[*ast.FuncLit]bool{}
 	}
 	argVals := w.callArgVals(args, captured)
-	prevEnv, prevFn := w.env, w.fn
-	nextEnv, nextFn, argVals, swapped := prepareClosureScope(tgt, w.env, w.fn, nil, argVals)
+	prevEnv, prevFn, prevTypes := w.env, w.fn, w.varTypes
+	nextEnv, nextFn, argVals, swapped := prepareClosureScope(tgt, w.env, w.fn, w.varTypes, argVals)
 	if swapped {
 		w.env, w.fn = nextEnv, nextFn
+		w.varTypes = cloneOrEmptyVarTypes(tgt.closureVarTypes)
 	}
 	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
 	if fl.Type != nil {
+		addFieldTypes(fl.Type.Params, w.varTypes)
+		addFieldTypes(fl.Type.Results, w.varTypes)
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
 	}
 	w.litStack[fl] = true
 	exitSeen := w.walkFuncExitSeen(fl.Body, seen, sync)
 	delete(w.litStack, fl)
+	w.varTypes = savedTypes
 	w.popEnv()
 	if swapped {
 		updated := w.env
-		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
+		w.env, w.fn, w.varTypes = restoreClosureScope(tgt, prevEnv, updated), prevFn, prevTypes
 	}
 	if !sync {
 		return seen
 	}
 	return seen || exitSeen
+}
+
+func cloneOrEmptyVarTypes(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return map[string]string{}
+	}
+	return maps.Clone(src)
 }
 
 func (w *callOrderWalker) callArgVals(args []ast.Expr, captured *callArgBindings) []localVal {
@@ -4152,7 +4303,7 @@ func (w *callOrderWalker) callArgVals(args []ast.Expr, captured *callArgBindings
 	return out
 }
 
-func (w *callOrderWalker) visitResolvedCall(call *ast.CallExpr, callPos token.Pos, imp importAliases, captured *callArgBindings, seen, sync bool) bool {
+func (w *callOrderWalker) visitResolvedCall(call *ast.CallExpr, callPos token.Pos, imp importAliases, boundRecv string, captured *callArgBindings, seen, sync bool) bool {
 	if w.second != "" && callMatchesTarget(call, imp, w.second) {
 		w.sawSecond = true
 		if !seen {
@@ -4168,11 +4319,11 @@ func (w *callOrderWalker) visitResolvedCall(call *ast.CallExpr, callPos token.Po
 		}
 		return seen
 	}
-	return w.visitHelperCallees(call, callPos, imp, captured, seen, sync)
+	return w.visitHelperCallees(call, callPos, imp, boundRecv, captured, seen, sync)
 }
 
-func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, callPos token.Pos, imp importAliases, captured *callArgBindings, seen, sync bool) bool {
-	callees := w.pkg.samePkgCallees(w.fn.dir, call, imp)
+func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, callPos token.Pos, imp importAliases, boundRecv string, captured *callArgBindings, seen, sync bool) bool {
+	callees, _ := w.recvResolver().samePkgCallees(call, imp, boundRecv)
 	if len(callees) == 0 {
 		return w.visitPkgVarCallee(call, callPos, captured, seen, sync)
 	}
@@ -4246,7 +4397,7 @@ func (w *callOrderWalker) evalPkgVarTarget(call *ast.CallExpr, callPos token.Pos
 		return seen
 	}
 	synth := &ast.CallExpr{Fun: inner, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
-	return w.visitResolvedCall(synth, callPos, pv.imports, captured, seen, sync)
+	return w.visitResolvedCall(synth, callPos, pv.imports, "", captured, seen, sync)
 }
 
 func (w *callOrderWalker) mergeHelperCallOrder(res callOrderMemoVal) {
@@ -4289,6 +4440,7 @@ func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, call *ast.Ca
 		first:       w.first,
 		second:      w.second,
 		env:         subEnv,
+		varTypes:    collectFuncVarTypes(w.pkg, helper),
 		litStack:    w.litStack,
 		pkgVarStack: w.pkgVarStack,
 		seenMsg:     map[string]bool{},
@@ -4323,12 +4475,12 @@ func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, 
 			recv = w.evalCallRecv(call)
 		}
 		var hc bool
-		recv, hc = attachHelperClosureEnv(recv, w.fn, nil)
+		recv, hc = attachHelperClosureEnv(recv, w.fn, w.varTypes)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Recv, recv)
 	}
 	if decl.Type != nil {
-		args, hc := attachHelperClosureEnv(w.callArgVals(call.Args, captured), w.fn, nil)
+		args, hc := attachHelperClosureEnv(w.callArgVals(call.Args, captured), w.fn, w.varTypes)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Type.Params, args)
 	}

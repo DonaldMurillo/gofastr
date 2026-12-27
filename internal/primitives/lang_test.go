@@ -2127,3 +2127,142 @@ mod hidden_mod {
 		},
 	)
 }
+
+func TestLanguageAdapterRustPrivateModReexports(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`type TopAlias = u64;
+
+mod internal {
+    struct InnerPriv {
+        x: u32,
+    }
+
+    pub struct Options {
+        pub port: u32,
+        pub inner: InnerPriv,
+        pub top: super::TopAlias,
+    }
+
+    impl Options {
+        pub fn default_port() -> u32 {
+            8080
+        }
+    }
+
+    impl std::fmt::Display for Options {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.port)
+        }
+    }
+
+    pub fn build(opts: Options) -> u32 {
+        opts.port
+    }
+
+    pub struct Unused {
+        pub hidden: u32,
+    }
+
+    impl Unused {
+        pub fn ignored() -> u32 { 0 }
+    }
+
+    pub mod sub {
+        pub struct Deep {
+            pub id: u64,
+        }
+        pub struct SiblingUnused {
+            pub skip: bool,
+        }
+    }
+
+    mod leaf {
+        pub struct Leaf {
+            pub v: u8,
+        }
+    }
+    pub use leaf::*;
+}
+
+mod glob_mod {
+    pub struct Exported {
+        pub flag: bool,
+    }
+    pub fn helper(n: usize) -> usize {
+        n + 1
+    }
+}
+
+pub use internal::Options;
+pub use self::internal::{build as run_build, sub::Deep, Leaf};
+pub use glob_mod::*;
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"reexported-struct-field", "pub port: u32,", "pub port: u16,"},
+			{"reexported-struct-impl-sig", "pub fn default_port() -> u32", "pub fn default_port(fallback: u32) -> u32"},
+			{"reexported-struct-trait-impl", "impl std::fmt::Display for Options", "impl std::fmt::Debug for Options"},
+			{"reexported-struct-inner-priv-dep", "x: u32,", "x: u64,"},
+			{"reexported-struct-super-top-dep", "type TopAlias = u64;", "type TopAlias = u128;"},
+			{"reexported-aliased-fn-param", "pub fn build(opts: Options) -> u32", "pub fn build(opts: Options, strict: bool) -> u32"},
+			{"reexported-nested-submod-struct", "pub id: u64,", "pub id: String,"},
+			{"reexported-via-inner-glob", "pub v: u8,", "pub v: u16,"},
+			{"glob-reexported-struct", "pub flag: bool,", "pub flag: u8,"},
+			{"glob-reexported-fn", "pub fn helper(n: usize) -> usize", "pub fn helper(n: u64) -> u64"},
+		},
+		[]apiSurfaceCase{
+			{"reexported-fn-body", "        opts.port", "        opts.port + 1"},
+			{"reexported-impl-body", "            8080", "            9090"},
+			{"reexported-trait-impl-body", `write!(f, "{}", self.port)`, `write!(f, "p={}", self.port)`},
+			{"glob-reexported-fn-body", "        n + 1", "        n + 2"},
+			{"unexported-sibling-struct", "pub hidden: u32,", "pub hidden: u64,"},
+			{"unexported-sibling-impl", "pub fn ignored() -> u32 { 0 }", "pub fn ignored(x: u32) -> u32 { x }"},
+			{"unexported-nested-sibling", "pub skip: bool,", "pub skip: u8,"},
+		},
+	)
+}
+
+func TestLanguageAdapterRustOpeningLineTraitAndImplMembers(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`pub trait API { fn configure(&self, x: u32);
+    fn next(&self) -> bool;
+}
+
+pub trait DefaultOpen { #[must_use] fn init(&self, n: u32) {
+    let _ = n;
+}
+    fn tail(&self, ok: bool); }
+
+pub struct Svc;
+
+impl Svc { pub fn start(&self, port: u32) {
+    let _ = port;
+}
+    fn secret(&self) {}
+    pub fn stop(&self) { let _ = 1; } }
+
+impl std::fmt::Display for Svc { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "svc")
+}
+}
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"trait-opening-line-param", "fn configure(&self, x: u32);", "fn configure(&self, x: u32, y: u32);"},
+			{"trait-opening-line-remove", "pub trait API { fn configure(&self, x: u32);", "pub trait API {"},
+			{"trait-following-line-member", "fn next(&self) -> bool;", "fn next(&self) -> u32;"},
+			{"trait-opening-attr-default-fn", "#[must_use] fn init(&self, n: u32)", "#[must_use] fn init(&self, n: u64)"},
+			{"trait-closing-line-member", "fn tail(&self, ok: bool); }", "fn tail(&self, ok: u8); }"},
+			{"impl-opening-line-pub-fn", "pub fn start(&self, port: u32)", "pub fn start(&self, port: u16)"},
+			{"impl-closing-line-pub-fn", "pub fn stop(&self) { let _ = 1; } }", "pub fn stop(&self, force: bool) { let _ = 1; } }"},
+			{"trait-impl-opening-line-fn", "fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result", "fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error>"},
+		},
+		[]apiSurfaceCase{
+			{"trait-opening-default-body", "    let _ = n;", "    let _ = n + 1;"},
+			{"impl-opening-fn-body", "    let _ = port;", "    let _ = port + 1;"},
+			{"impl-priv-fn", "    fn secret(&self) {}", "    fn secret(&self, a: u8) {}"},
+			{"impl-closing-fn-body", "{ let _ = 1; } }", "{ let _ = 2; } }"},
+			{"trait-impl-opening-body", `    write!(f, "svc")`, `    write!(f, "svc2")`},
+		},
+	)
+}

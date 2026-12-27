@@ -716,9 +716,9 @@ func looksLikeNewDecl(line string) bool {
 		"module.exports", "exports.", "exports[",
 		"declare ", "abstract ", "function ", "async function ", "class ",
 		"interface ", "type ", "enum ", "namespace ", "module ", "const ", "let ", "var ",
-		"pub ", "use ", "fn ", "async fn ", "unsafe fn ",
-		"const fn ", "struct ", "trait ", "impl ", "impl<", "unsafe impl ",
-		"mod ", "macro_rules!", "#[",
+		"pub ", "pub(", "use ", "fn ", "async fn ", "unsafe fn ", "default ",
+		"const fn ", "extern ", "static ", "struct ", "trait ", "unsafe trait ",
+		"impl ", "impl<", "unsafe impl ", "mod ", "macro_rules!", "#[",
 	} {
 		if strings.HasPrefix(s, pref) {
 			return true
@@ -1964,14 +1964,9 @@ func jsNamespaceBodyLines(lines, structLines []string, openIdx, bodyCol, end, cl
 }
 
 func appendJSNamespaceEdgeLines(rawTail, structTail string, rawOut, structOut *[]string) {
-	if updateBraceDepth(0, structTail) == 0 {
-		r, s := splitJSInlineTopStmts(rawTail, structTail)
-		*rawOut = append(*rawOut, r...)
-		*structOut = append(*structOut, s...)
-		return
-	}
-	*rawOut = append(*rawOut, rawTail)
-	*structOut = append(*structOut, structTail)
+	r, s := splitJSInlineTopStmts(rawTail, structTail)
+	*rawOut = append(*rawOut, r...)
+	*structOut = append(*structOut, s...)
 }
 
 func splitJSInlineTopStmts(rawBody, structBody string) ([]string, []string) {
@@ -3484,10 +3479,13 @@ var (
 	reRsPrivConst      = regexp.MustCompile(`^\s*const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:`)
 	reRsPrivStructEnum = regexp.MustCompile(`^\s*(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivTrait      = regexp.MustCompile(`^\s*(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivMod        = regexp.MustCompile(`^\s*mod\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivUse        = regexp.MustCompile(`^\s*use\b`)
 	reRsPubValueOrType = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:type|const|static)\s+`)
+	reRsPubItemName    = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:(?:default|const|async|unsafe)\s+)*(?:extern\s+)?(?:struct|enum|union|trait|fn|type|const|static(?:\s+mut)?|mod)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsAssocItem      = regexp.MustCompile(`^\s*(?:type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsIdentToken     = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\b`)
+	reRsQualPath       = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+\b`)
 )
 
 func collectRustPrivateDecls(structLines []string) (map[string]bool, map[string]bool) {
@@ -3511,17 +3509,17 @@ func collectRustPrivateDecls(structLines []string) (map[string]bool, map[string]
 }
 
 type rustSurfaceState struct {
-	lines        []string
-	structLines  []string
-	privTypes    map[string]bool
-	privTraits   map[string]bool
-	out          []string
-	localDecls   map[string][]string
-	localUses    map[string][]string
-	pendingAttrs []string
-	curImpl      string
-	implEnd      int
-	depth        int
+	lines          []string
+	structLines    []string
+	modPath        string
+	privTypes      map[string]bool
+	privTraits     map[string]bool
+	out            *[]string
+	localDecls     map[string][]string
+	modExports     map[string][]string
+	modGlobTargets map[string][]string
+	pendingAttrs   []string
+	depth          int
 }
 
 func rustExportedSurface(lines, structLines []string) string {
@@ -3532,27 +3530,48 @@ func rustExportedSurface(lines, structLines []string) string {
 
 func rustExportedSurfaceItems(lines, structLines []string) []string {
 	privTypes, privTraits := collectRustPrivateDecls(structLines)
+	var out []string
 	st := &rustSurfaceState{
-		lines:       lines,
-		structLines: structLines,
-		privTypes:   privTypes,
-		privTraits:  privTraits,
-		localDecls:  map[string][]string{},
-		localUses:   map[string][]string{},
+		lines:          lines,
+		structLines:    structLines,
+		privTypes:      privTypes,
+		privTraits:     privTraits,
+		out:            &out,
+		localDecls:     map[string][]string{},
+		modExports:     map[string][]string{},
+		modGlobTargets: map[string][]string{},
 	}
 	for i := 0; i < len(lines); i++ {
 		i = st.stepLine(i)
 	}
-	return appendReferencedDecls(st.out, nil, st.localDecls, st.localUses, func(item string, enqueue func(string)) {
-		scanRustItemRefs(item, st.localDecls, st.localUses, enqueue)
+	return appendReferencedDecls(out, nil, st.localDecls, nil, func(item string, enqueue func(string)) {
+		scanRustItemRefs(item, st.localDecls, st.modExports, st.modGlobTargets, enqueue)
 	})
 }
 
-func (st *rustSurfaceState) stepLine(i int) int {
-	if i+1 > st.implEnd {
-		st.curImpl = ""
+func (st *rustSurfaceState) indexPrivateMod(modPath string, bodyLines, structBody []string) {
+	if _, exists := st.modExports[modPath]; !exists {
+		st.modExports[modPath] = nil
 	}
-	if st.curImpl == "" && st.depth != 0 {
+	privTypes, privTraits := collectRustPrivateDecls(structBody)
+	child := &rustSurfaceState{
+		lines:          bodyLines,
+		structLines:    structBody,
+		modPath:        modPath,
+		privTypes:      privTypes,
+		privTraits:     privTraits,
+		out:            st.out,
+		localDecls:     st.localDecls,
+		modExports:     st.modExports,
+		modGlobTargets: st.modGlobTargets,
+	}
+	for i := 0; i < len(bodyLines); i++ {
+		i = child.stepLine(i)
+	}
+}
+
+func (st *rustSurfaceState) stepLine(i int) int {
+	if st.depth != 0 {
 		st.depth = updateBraceDepth(st.depth, st.structLines[i])
 		return i
 	}
@@ -3590,49 +3609,116 @@ func (st *rustSurfaceState) stepInlineAttrDecl(i int) (int, bool) {
 }
 
 func (st *rustSurfaceState) stepDecl(i int, attrs []string) int {
-	if st.curImpl == "" {
-		if nextIdx, ok := st.stepTopLevelSpecial(i, attrs); ok {
-			return nextIdx
-		}
-	}
-	if reRsPub.MatchString(st.structLines[i]) {
-		limit := len(st.structLines)
-		if st.curImpl != "" {
-			limit = st.implEnd - 1
-		}
-		items, nextIdx := rustPubItemSurface(st.lines, st.structLines, i, st.curImpl, attrs, limit)
-		st.out = append(st.out, items...)
+	if nextIdx, ok := st.stepTopLevelSpecial(i, attrs); ok {
 		return nextIdx
 	}
-	if st.curImpl == "" {
-		if nextIdx, ok := rustRecordPrivateDecl(st.lines, st.structLines, i, attrs, st.localDecls, st.localUses); ok {
-			return nextIdx
-		}
-		st.depth = updateBraceDepth(st.depth, st.structLines[i])
+	if reRsPub.MatchString(st.structLines[i]) {
+		return st.stepPubDecl(i, attrs)
 	}
+	if nextIdx, ok := st.recordPrivateDecl(i, attrs); ok {
+		return nextIdx
+	}
+	st.depth = updateBraceDepth(st.depth, st.structLines[i])
 	return i
+}
+
+func (st *rustSurfaceState) stepPubDecl(i int, attrs []string) int {
+	if st.modPath == "" {
+		items, nextIdx := rustPubItemSurface(st.lines, st.structLines, i, "", attrs, len(st.structLines))
+		*st.out = append(*st.out, items...)
+		return nextIdx
+	}
+	return st.stepPrivateModPubDecl(i, attrs)
+}
+
+func (st *rustSurfaceState) stepPrivateModPubDecl(i int, attrs []string) int {
+	sline := st.structLines[i]
+	if m := reRsPubMod.FindStringSubmatch(sline); m != nil {
+		return st.recordPrivateModPubSubmod(i, m[1], attrs)
+	}
+	if reRsPubUse.MatchString(sline) {
+		return st.recordPrivateModPubUse(i, attrs)
+	}
+	items, nextIdx := rustPubItemSurface(st.lines, st.structLines, i, "", attrs, len(st.structLines))
+	name := ""
+	if m := reRsPubItemName.FindStringSubmatch(sline); m != nil {
+		name = m[1]
+	}
+	st.recordModExport(name, prefixRustModItems(st.modPath, items))
+	return nextIdx
+}
+
+func (st *rustSurfaceState) recordPrivateModPubSubmod(i int, subName string, attrs []string) int {
+	subPath := joinRustModPath(st.modPath, subName)
+	openIdx, ok := findBraceOpen(st.structLines, i)
+	if !ok {
+		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		st.recordModExport(subName, []string{st.modPath + "::" + prefixRustAttrs(attrs, stmt)})
+		return endIdx
+	}
+	header, _ := collectSigHeader(st.lines, st.structLines, i, '{')
+	bodyCol := strings.IndexByte(st.structLines[openIdx], '{')
+	end, closeCol := braceBlockEndPosAt(st.structLines, openIdx, bodyCol)
+	bodyLines, structBody := jsNamespaceBodyLines(st.lines, st.structLines, openIdx, bodyCol, end, closeCol)
+	st.indexPrivateMod(subPath, bodyLines, structBody)
+	st.recordModExport(subName, []string{st.modPath + "::" + prefixRustAttrs(attrs, header)})
+	return end - 1
+}
+
+func (st *rustSurfaceState) recordPrivateModPubUse(i int, attrs []string) int {
+	stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+	prefixed := st.modPath + "::" + prefixRustAttrs(attrs, stmt)
+	bindings, globs := parseRustPubUseExports(stmt)
+	for _, nm := range bindings {
+		st.recordModExport(nm, []string{prefixed})
+	}
+	for _, globMod := range globs {
+		targetMod := resolveRustModPath(st.modPath, globMod)
+		st.modGlobTargets[st.modPath] = append(st.modGlobTargets[st.modPath], targetMod)
+		st.recordModExport("*", []string{prefixed})
+	}
+	return endIdx
+}
+
+func (st *rustSurfaceState) recordModExport(name string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	if name == "" {
+		name = "*"
+	}
+	key := joinRustModPath(st.modPath, name)
+	st.localDecls[key] = append(st.localDecls[key], items...)
+	st.modExports[st.modPath] = append(st.modExports[st.modPath], key)
 }
 
 func (st *rustSurfaceState) stepTopLevelSpecial(i int, attrs []string) (int, bool) {
 	if _, openIdx, ok := rustImplHeader(st.lines, st.structLines, i); ok {
-		items, privTarget, curImpl, implEnd, nextIdx := rustImplBlockSurface(st.lines, st.structLines, i, openIdx, st.privTypes, st.privTraits)
-		if privTarget != "" {
-			st.localDecls[privTarget] = append(st.localDecls[privTarget], items...)
-		} else {
-			st.out = append(st.out, items...)
-		}
-		st.curImpl = curImpl
-		st.implEnd = implEnd
-		return nextIdx, true
+		return st.stepImplBlock(i, openIdx), true
 	}
 	if rustHasMacroExportAttr(attrs) {
 		if m := reRsMacroRules.FindStringSubmatch(st.structLines[i]); m != nil {
 			items, nextIdx := rustMacroExportSurface(st.lines, st.structLines, i, m[1], attrs)
-			st.out = append(st.out, items...)
+			*st.out = append(*st.out, prefixRustModItems(st.modPath, items)...)
 			return nextIdx, true
 		}
 	}
 	return i, false
+}
+
+func (st *rustSurfaceState) stepImplBlock(startIdx, openIdx int) int {
+	items, target, endIdx := rustImplBlockSurface(st.lines, st.structLines, startIdx, openIdx, st.privTypes, st.privTraits, st.modPath != "")
+	if len(items) == 0 {
+		return endIdx
+	}
+	prefixed := prefixRustModItems(st.modPath, items)
+	if target != "" {
+		key := joinRustModPath(st.modPath, target)
+		st.localDecls[key] = append(st.localDecls[key], prefixed...)
+		return endIdx
+	}
+	*st.out = append(*st.out, prefixed...)
+	return endIdx
 }
 
 var reRsMacroRules = regexp.MustCompile(`^\s*macro_rules!\s*([A-Za-z_][A-Za-z0-9_]*)\b`)
@@ -3769,49 +3855,256 @@ func skipBalancedRustDelim(s string, start int) int {
 	return len(s)
 }
 
-func rustRecordPrivateDecl(lines, structLines []string, i int, attrs []string, localDecls, localUses map[string][]string) (int, bool) {
-	sline := structLines[i]
+func (st *rustSurfaceState) recordPrivateDecl(i int, attrs []string) (int, bool) {
+	sline := st.structLines[i]
+	if m := reRsPrivMod.FindStringSubmatch(sline); m != nil {
+		return st.recordPrivateModDecl(i, m[1]), true
+	}
 	if reRsPrivUse.MatchString(sline) {
-		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
-		parseRustUseBindings(stmt, attrs, localUses)
+		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		parseRustUseBindings(stmt, attrs, st.modPath, st.localDecls)
 		return endIdx, true
 	}
 	if m := reRsPrivTypeAlias.FindStringSubmatch(sline); m != nil {
-		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
-		localDecls[m[1]] = append(localDecls[m[1]], prefixRustAttrs(attrs, stmt))
+		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		st.addPrivateDecl(m[1], prefixRustAttrs(attrs, stmt))
 		return endIdx, true
 	}
 	if m := reRsPrivConst.FindStringSubmatch(sline); m != nil {
-		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
-		localDecls[m[1]] = append(localDecls[m[1]], prefixRustAttrs(attrs, stmt))
+		stmt, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		st.addPrivateDecl(m[1], prefixRustAttrs(attrs, stmt))
 		return endIdx, true
 	}
 	if m := reRsPrivStructEnum.FindStringSubmatch(sline); m != nil {
-		item, nextIdx := rustStructEnumSurface(lines, structLines, i, "", attrs)
-		localDecls[m[1]] = append(localDecls[m[1]], item)
+		item, nextIdx := rustStructEnumSurface(st.lines, st.structLines, i, "", attrs)
+		st.addPrivateDecl(m[1], item)
 		return nextIdx, true
 	}
 	if m := reRsPrivTrait.FindStringSubmatch(sline); m != nil {
-		items, nextIdx := rustTraitDeclSurface(lines, structLines, i, "", attrs)
-		localDecls[m[1]] = append(localDecls[m[1]], items...)
+		items, nextIdx := rustTraitDeclSurface(st.lines, st.structLines, i, "", attrs)
+		for _, item := range items {
+			st.addPrivateDecl(m[1], item)
+		}
 		return nextIdx, true
 	}
 	return i, false
 }
 
-func scanRustItemRefs(item string, localDecls, localUses map[string][]string, enqueue func(string)) {
-	for _, idx := range reRsIdentToken.FindAllStringIndex(item, -1) {
-		tok := item[idx[0]:idx[1]]
-		if _, ok := localDecls[tok]; !ok {
-			if _, ok := localUses[tok]; !ok {
-				continue
-			}
+func (st *rustSurfaceState) addPrivateDecl(name, item string) {
+	key := joinRustModPath(st.modPath, name)
+	if st.modPath != "" {
+		item = st.modPath + "::" + item
+	}
+	st.localDecls[key] = append(st.localDecls[key], item)
+}
+
+func (st *rustSurfaceState) recordPrivateModDecl(i int, modName string) int {
+	openIdx, ok := findBraceOpen(st.structLines, i)
+	if !ok {
+		_, endIdx := collectStatementUntilSemiOrClose(st.lines, st.structLines, i)
+		return endIdx
+	}
+	bodyCol := strings.IndexByte(st.structLines[openIdx], '{')
+	end, closeCol := braceBlockEndPosAt(st.structLines, openIdx, bodyCol)
+	bodyLines, structBody := jsNamespaceBodyLines(st.lines, st.structLines, openIdx, bodyCol, end, closeCol)
+	st.indexPrivateMod(joinRustModPath(st.modPath, modName), bodyLines, structBody)
+	return end - 1
+}
+
+func prefixRustModItems(modPath string, items []string) []string {
+	if modPath == "" || len(items) == 0 {
+		return items
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = modPath + "::" + item
+	}
+	return out
+}
+
+func joinRustModPath(modPath, name string) string {
+	if modPath == "" {
+		return name
+	}
+	return modPath + "::" + name
+}
+
+func splitRustModPrefix(item string, modExports map[string][]string) (string, string) {
+	cur := item
+	var parts []string
+	for {
+		seg, rest, ok := strings.Cut(cur, "::")
+		if !ok || !isRustIdent(seg) {
+			break
 		}
-		if isRustNonSelfPathMember(item, idx[0]) {
+		cand := seg
+		if len(parts) > 0 {
+			cand = strings.Join(parts, "::") + "::" + seg
+		}
+		if _, isMod := modExports[cand]; !isMod {
+			break
+		}
+		parts = append(parts, seg)
+		cur = rest
+	}
+	return strings.Join(parts, "::"), cur
+}
+
+func scanRustItemRefs(item string, localDecls, modExports, modGlobTargets map[string][]string, enqueue func(string)) {
+	modPath, body := splitRustModPrefix(item, modExports)
+	_, _, declBody := splitLeadingRustAttrs(body, body)
+	if reRsPubUse.MatchString(declBody) || reRsPrivUse.MatchString(declBody) {
+		scanRustUseRefs(modPath, declBody, localDecls, modExports, modGlobTargets, enqueue)
+		return
+	}
+	scanRustQualPaths(modPath, body, localDecls, modExports, modGlobTargets, enqueue)
+	scanRustBareTokens(modPath, body, localDecls, enqueue)
+}
+
+func scanRustUseRefs(modPath, stmt string, localDecls, modExports, modGlobTargets map[string][]string, enqueue func(string)) {
+	for _, target := range parseRustUseTargets(stmt) {
+		resolved := resolveRustModPath(modPath, target)
+		enqueueRustPath(resolved, localDecls, modExports, modGlobTargets, enqueue)
+	}
+}
+
+func scanRustQualPaths(modPath, body string, localDecls, modExports, modGlobTargets map[string][]string, enqueue func(string)) {
+	for _, rawPath := range reRsQualPath.FindAllString(body, -1) {
+		resolved := resolveRustModPath(modPath, rawPath)
+		if enqueueRustPath(resolved, localDecls, modExports, modGlobTargets, enqueue) {
 			continue
 		}
-		enqueue(tok)
+		if idx := strings.LastIndex(resolved, "::"); idx > 0 {
+			parent := resolved[:idx]
+			if _, ok := localDecls[parent]; ok {
+				if _, isMod := modExports[parent]; !isMod {
+					enqueue(parent)
+				}
+			}
+		}
 	}
+}
+
+func scanRustBareTokens(modPath, body string, localDecls map[string][]string, enqueue func(string)) {
+	for _, idx := range reRsIdentToken.FindAllStringIndex(body, -1) {
+		tok := body[idx[0]:idx[1]]
+		if isRustNonSelfPathMember(body, idx[0]) {
+			continue
+		}
+		if modPath != "" && isRustSuperPrefixed(body, idx[0]) {
+			continue
+		}
+		key := joinRustModPath(modPath, tok)
+		if _, ok := localDecls[key]; ok {
+			enqueue(key)
+		}
+	}
+}
+
+func isRustSuperPrefixed(item string, start int) bool {
+	if start < len("super::") || item[start-2:start] != "::" {
+		return false
+	}
+	prev := start - 2
+	n := len("super")
+	return prev >= n && item[prev-n:prev] == "super" && (prev == n || !isIdentByte(item[prev-n-1]))
+}
+
+func enqueueRustPath(resolved string, localDecls, modExports, modGlobTargets map[string][]string, enqueue func(string)) bool {
+	if resolved == "" {
+		return false
+	}
+	if strings.HasSuffix(resolved, "::*") {
+		return enqueueRustModAll(strings.TrimSuffix(resolved, "::*"), modExports, modGlobTargets, enqueue, map[string]bool{})
+	}
+	found := false
+	if _, ok := localDecls[resolved]; ok {
+		enqueue(resolved)
+		found = true
+	}
+	if _, ok := modExports[resolved]; ok {
+		enqueueRustModAll(resolved, modExports, modGlobTargets, enqueue, map[string]bool{})
+		found = true
+	}
+	if found {
+		return true
+	}
+	if idx := strings.LastIndex(resolved, "::"); idx > 0 {
+		return enqueueRustViaGlobs(resolved[:idx], resolved[idx+2:], localDecls, modExports, modGlobTargets, enqueue)
+	}
+	return false
+}
+
+func enqueueRustModAll(modPath string, modExports, modGlobTargets map[string][]string, enqueue func(string), visited map[string]bool) bool {
+	if modPath == "" || visited[modPath] {
+		return false
+	}
+	visited[modPath] = true
+	keys, ok := modExports[modPath]
+	if !ok {
+		return false
+	}
+	for _, k := range keys {
+		enqueue(k)
+		if _, isSubMod := modExports[k]; isSubMod {
+			enqueueRustModAll(k, modExports, modGlobTargets, enqueue, visited)
+		}
+	}
+	for _, g := range modGlobTargets[modPath] {
+		enqueueRustModAll(g, modExports, modGlobTargets, enqueue, visited)
+	}
+	return true
+}
+
+func enqueueRustViaGlobs(parentMod, sym string, localDecls, modExports, modGlobTargets map[string][]string, enqueue func(string)) bool {
+	queue := slices.Clone(modGlobTargets[parentMod])
+	seen := map[string]bool{parentMod: true}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == "" || seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		cand := joinRustModPath(cur, sym)
+		if _, ok := localDecls[cand]; ok {
+			enqueue(cand)
+			return true
+		}
+		if _, ok := modExports[cand]; ok {
+			enqueueRustModAll(cand, modExports, modGlobTargets, enqueue, map[string]bool{})
+			return true
+		}
+		queue = append(queue, modGlobTargets[cur]...)
+	}
+	return false
+}
+
+func resolveRustModPath(modPath, rawPath string) string {
+	segs := strings.Split(strings.TrimPrefix(strings.TrimSpace(rawPath), "::"), "::")
+	var base []string
+	if modPath != "" {
+		base = strings.Split(modPath, "::")
+	}
+	i := 0
+	if len(segs) > 0 && segs[0] == "crate" {
+		base = nil
+		i = 1
+	}
+	for i < len(segs) {
+		switch segs[i] {
+		case "", "self":
+			i++
+		case "super":
+			if len(base) > 0 {
+				base = base[:len(base)-1]
+			}
+			i++
+		default:
+			return strings.Join(append(base, segs[i:]...), "::")
+		}
+	}
+	return strings.Join(base, "::")
 }
 
 func isRustNonSelfPathMember(item string, start int) bool {
@@ -3828,40 +4121,88 @@ func isRustNonSelfPathMember(item string, start int) bool {
 	return true
 }
 
-func parseRustUseBindings(stmt string, attrs []string, localUses map[string][]string) {
+func stripRustUseKeyword(stmt string) (string, bool) {
 	rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt), ";"))
-	if !strings.HasPrefix(rest, "use") {
-		return
+	if m := reRsPubUse.FindStringIndex(rest); m != nil {
+		return strings.TrimSpace(rest[m[1]:]), true
 	}
-	rest = strings.TrimSpace(rest[len("use"):])
-	parseRustUseTree("", rest, attrs, localUses)
+	if strings.HasPrefix(rest, "use") && (len(rest) == 3 || isSpaceByte(rest[3])) {
+		return strings.TrimSpace(rest[3:]), true
+	}
+	return "", false
 }
 
-func parseRustUseTree(prefix, tree string, attrs []string, localUses map[string][]string) {
+func walkRustUseTree(prefix, tree string, visit func(full, alias string, hasAlias bool)) {
 	t := strings.TrimSpace(tree)
-	if t == "" || t == "*" {
+	if t == "" {
 		return
 	}
 	if open := strings.IndexByte(t, '{'); open >= 0 {
 		if closeIdx := strings.LastIndexByte(t, '}'); closeIdx > open {
 			subPrefix := joinRustUsePath(prefix, strings.TrimSuffix(strings.TrimSpace(t[:open]), "::"))
 			for _, part := range splitTopLevelComma(t[open+1 : closeIdx]) {
-				parseRustUseTree(subPrefix, part, attrs, localUses)
+				walkRustUseTree(subPrefix, part, visit)
 			}
 			return
 		}
 	}
 	pathPart, alias, hasAlias := strings.Cut(t, " as ")
 	full := joinRustUsePath(prefix, strings.TrimSpace(pathPart))
-	local := rustUseBindingName(full, strings.TrimSpace(alias), hasAlias)
-	if local == "" {
+	visit(full, strings.TrimSpace(alias), hasAlias)
+}
+
+func parseRustUseTargets(stmt string) []string {
+	rest, ok := stripRustUseKeyword(stmt)
+	if !ok {
+		return nil
+	}
+	var targets []string
+	walkRustUseTree("", rest, func(full, _ string, _ bool) {
+		if full != "" {
+			targets = append(targets, full)
+		}
+	})
+	return targets
+}
+
+func parseRustPubUseExports(stmt string) (bindings, globs []string) {
+	rest, ok := stripRustUseKeyword(stmt)
+	if !ok {
+		return nil, nil
+	}
+	walkRustUseTree("", rest, func(full, alias string, hasAlias bool) {
+		if strings.HasSuffix(full, "::*") {
+			globs = append(globs, strings.TrimSuffix(full, "::*"))
+			return
+		}
+		if local := rustUseBindingName(full, alias, hasAlias); local != "" {
+			bindings = append(bindings, local)
+		}
+	})
+	return bindings, globs
+}
+
+func parseRustUseBindings(stmt string, attrs []string, modPath string, localDecls map[string][]string) {
+	rest, ok := stripRustUseKeyword(stmt)
+	if !ok {
 		return
 	}
-	entry := "use " + full
-	if hasAlias {
-		entry += " as " + local
-	}
-	localUses[local] = append(localUses[local], prefixRustAttrs(attrs, entry))
+	walkRustUseTree("", rest, func(full, alias string, hasAlias bool) {
+		local := rustUseBindingName(full, alias, hasAlias)
+		if local == "" {
+			return
+		}
+		entry := "use " + full
+		if hasAlias {
+			entry += " as " + local
+		}
+		item := prefixRustAttrs(attrs, entry)
+		if modPath != "" {
+			item = modPath + "::" + item
+		}
+		key := joinRustModPath(modPath, local)
+		localDecls[key] = append(localDecls[key], item)
+	})
 }
 
 func joinRustUsePath(prefix, seg string) string {
@@ -3963,23 +4304,23 @@ func prefixRustAttrs(attrs []string, item string) string {
 	return strings.Join(attrs, " ") + " " + item
 }
 
-func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, privTypes, privTraits map[string]bool) ([]string, string, string, int, int) {
+func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, privTypes, privTraits map[string]bool, inPrivMod bool) ([]string, string, int) {
 	implHeader, _ := collectSigHeader(lines, structLines, startIdx, '{')
-	end := braceBlockEnd(structLines, openIdx)
-	if isTrait, isPublic, privTarget := classifyRustTraitImpl(implHeader, privTypes, privTraits); isTrait {
+	openCol := strings.IndexByte(structLines[openIdx], '{')
+	end, closeCol := braceBlockEndPosAt(structLines, openIdx, openCol)
+	if isTrait, isPublic, target := classifyRustTraitImpl(implHeader, privTypes, privTraits, inPrivMod); isTrait {
 		var items []string
-		if isPublic || privTarget != "" {
-			items = rustTraitBlockSurface(implHeader, lines, structLines, openIdx, end)
+		if isPublic || target != "" {
+			items = rustTraitBlockSurface(implHeader, lines, structLines, openIdx, openCol, end, closeCol)
 		}
-		return items, privTarget, "", 0, end - 1
+		return items, target, end - 1
 	}
-	if end == openIdx+1 {
-		return rustInlineBlockItems(implHeader, lines[openIdx], structLines[openIdx], true), "", "", 0, openIdx
-	}
-	return nil, "", implHeader, end, openIdx
+	items := rustInherentImplBlockItems(implHeader, lines, structLines, openIdx, openCol, end, closeCol)
+	target := rustInherentImplTarget(implHeader, privTypes, inPrivMod)
+	return items, target, end - 1
 }
 
-func classifyRustTraitImpl(implHeader string, privTypes, privTraits map[string]bool) (isTrait, isPublic bool, privTarget string) {
+func rustImplClauseParts(implHeader string) string {
 	s := strings.TrimSpace(implHeader)
 	s = strings.TrimSpace(strings.TrimPrefix(s, "unsafe "))
 	s = strings.TrimSpace(strings.TrimPrefix(s, "impl"))
@@ -3987,17 +4328,28 @@ func classifyRustTraitImpl(implHeader string, privTypes, privTraits map[string]b
 	if idx := strings.Index(s, " where "); idx >= 0 {
 		s = strings.TrimSpace(s[:idx])
 	}
-	traitPart, targetPart, ok := splitTopLevelForBoth(s)
+	return s
+}
+
+func classifyRustTraitImpl(implHeader string, privTypes, privTraits map[string]bool, inPrivMod bool) (isTrait, isPublic bool, attachTarget string) {
+	traitPart, targetPart, ok := splitTopLevelForBoth(rustImplClauseParts(implHeader))
 	if !ok {
 		return false, false, ""
 	}
 	if localName, unqualified := rustUnqualifiedIdent(traitPart); unqualified && privTraits[localName] {
 		return true, false, ""
 	}
-	if localName, unqualified := rustUnqualifiedIdent(targetPart); unqualified && privTypes[localName] {
+	if localName, unqualified := rustUnqualifiedIdent(targetPart); unqualified && (inPrivMod || privTypes[localName]) {
 		return true, false, localName
 	}
 	return true, true, ""
+}
+
+func rustInherentImplTarget(implHeader string, privTypes map[string]bool, inPrivMod bool) string {
+	if localName, unqualified := rustUnqualifiedIdent(rustImplClauseParts(implHeader)); unqualified && (inPrivMod || privTypes[localName]) {
+		return localName
+	}
+	return ""
 }
 
 func rustUnqualifiedIdent(expr string) (string, bool) {
@@ -4038,18 +4390,25 @@ func stripRustRefPrefix(s string) string {
 	}
 }
 
-func rustTraitBlockSurface(blockHeader string, lines, structLines []string, openIdx, end int) []string {
-	out := []string{blockHeader}
-	if end == openIdx+1 {
-		return append(out, rustInlineBlockItems(blockHeader, lines[openIdx], structLines[openIdx], false)...)
-	}
+func walkRustBlockMembers(lines, structLines []string, handle func(j int, attrs []string) int) {
 	var pendingAttrs []string
-	for j := openIdx + 1; j < end-1; j++ {
+	for j := 0; j < len(structLines); j++ {
 		trimmed := strings.TrimSpace(structLines[j])
 		if trimmed == "" {
 			continue
 		}
 		if strings.HasPrefix(trimmed, "#[") {
+			lineAttrs, restRaw, restStruct := splitLeadingRustAttrs(lines[j], structLines[j])
+			if restStruct != "" && !strings.HasPrefix(restStruct, "#[") {
+				attrs := append(pendingAttrs, lineAttrs...)
+				pendingAttrs = nil
+				origRaw, origStruct := lines[j], structLines[j]
+				lines[j], structLines[j] = restRaw, restStruct
+				nextIdx := handle(j, attrs)
+				lines[j], structLines[j] = origRaw, origStruct
+				j = nextIdx
+				continue
+			}
 			attr, endIdx := collectRustAttr(lines, structLines, j)
 			if isRustAPIAttr(attr) {
 				pendingAttrs = append(pendingAttrs, attr)
@@ -4059,20 +4418,46 @@ func rustTraitBlockSurface(blockHeader string, lines, structLines []string, open
 		}
 		attrs := pendingAttrs
 		pendingAttrs = nil
-		if reRsAssocItem.MatchString(structLines[j]) {
-			stmt, nextIdx := collectStatementUntilSemiOrClose(lines, structLines, j)
-			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, stmt))
-			j = nextIdx
-			continue
-		}
-		if reRsFn.MatchString(structLines[j]) {
-			header, sigEnd := collectSigHeader(lines, structLines, j, '{')
-			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, header))
-			j = skipRustBlockAfter(structLines, sigEnd, end-1)
-			continue
-		}
-		j = skipRustBlockAfter(structLines, j, end-1)
+		j = handle(j, attrs)
 	}
+}
+
+func rustTraitBlockSurface(blockHeader string, lines, structLines []string, openIdx, openCol, end, closeCol int) []string {
+	out := []string{blockHeader}
+	if end == openIdx+1 {
+		return append(out, rustInlineBlockItems(blockHeader, lines[openIdx], structLines[openIdx], false)...)
+	}
+	bodyLines, structBody := jsNamespaceBodyLines(lines, structLines, openIdx, openCol, end, closeCol)
+	walkRustBlockMembers(bodyLines, structBody, func(j int, attrs []string) int {
+		if reRsAssocItem.MatchString(structBody[j]) {
+			stmt, nextIdx := collectStatementUntilSemiOrClose(bodyLines, structBody, j)
+			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, stmt))
+			return nextIdx
+		}
+		if reRsFn.MatchString(structBody[j]) {
+			header, sigEnd := collectSigHeader(bodyLines, structBody, j, '{')
+			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, header))
+			return skipRustBlockAfter(structBody, sigEnd, len(structBody))
+		}
+		return skipRustBlockAfter(structBody, j, len(structBody))
+	})
+	return out
+}
+
+func rustInherentImplBlockItems(implHeader string, lines, structLines []string, openIdx, openCol, end, closeCol int) []string {
+	if end == openIdx+1 {
+		return rustInlineBlockItems(implHeader, lines[openIdx], structLines[openIdx], true)
+	}
+	bodyLines, structBody := jsNamespaceBodyLines(lines, structLines, openIdx, openCol, end, closeCol)
+	var out []string
+	walkRustBlockMembers(bodyLines, structBody, func(j int, attrs []string) int {
+		if reRsPub.MatchString(structBody[j]) {
+			items, nextIdx := rustPubItemSurface(bodyLines, structBody, j, implHeader, attrs, len(structBody))
+			out = append(out, items...)
+			return nextIdx
+		}
+		return skipRustBlockAfter(structBody, j, len(structBody))
+	})
 	return out
 }
 
@@ -4087,8 +4472,9 @@ func rustTraitDeclSurface(lines, structLines []string, i int, prefix string, att
 	traitHeader, sigEnd := collectSigHeader(lines, structLines, i, '{')
 	header := prefixRustAttrs(attrs, prefix+traitHeader)
 	if openIdx, ok := findBraceOpen(structLines, sigEnd); ok {
-		end := braceBlockEnd(structLines, openIdx)
-		return rustTraitBlockSurface(header, lines, structLines, openIdx, end), end - 1
+		openCol := strings.IndexByte(structLines[openIdx], '{')
+		end, closeCol := braceBlockEndPosAt(structLines, openIdx, openCol)
+		return rustTraitBlockSurface(header, lines, structLines, openIdx, openCol, end, closeCol), end - 1
 	}
 	return []string{header}, sigEnd
 }
