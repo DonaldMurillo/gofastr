@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
@@ -129,22 +130,57 @@ func TestTypedQuery_DeleteAllScopesByOwner(t *testing.T) {
 }
 
 func TestTypedQuery_AdminCallerWithoutOwnerSeesAll(t *testing.T) {
-	// Typed queries are server-side; absent owner in ctx, no scope is
-	// applied. This is the deliberate carve-out for admin/background
-	// callers, the HTTP path fails closed (see owner_test.go), but Go
-	// callers can opt out of scoping by simply not providing an owner.
+	// Typed queries fail closed when owner context is absent; intentional
+	// cross-owner admin/background callers opt in explicitly with
+	// owner.AllowCrossOwner (matching crud.scope/in-process-scope-fails-closed).
 	installOwnerExtractor(t)
 	ch, db := setupOwnerScopedHandler(t)
 	seedRow(t, db, "log-a1", "alice", "x")
 	seedRow(t, db, "log-b1", "bob", "y")
 
 	q := NewTypedQuery[typedLog](ch)
-	out, err := q.Find(context.Background()) // no owner
+	out, err := q.Find(owner.AllowCrossOwner(context.Background()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(out) != 2 {
-		t.Errorf("admin Find len = %d, want 2 (no scope when no owner)", len(out))
+		t.Errorf("cross-owner Find len = %d, want 2", len(out))
+	}
+}
+
+func TestTypedQuery_MissingOwnerFailsClosed(t *testing.T) {
+	installOwnerExtractor(t)
+	ch, db := setupOwnerScopedHandler(t)
+	seedRow(t, db, "log-a1", "alice", "alice_orig")
+	seedRow(t, db, "log-b1", "bob", "bob_orig")
+
+	bare := context.Background()
+	q := NewTypedQuery[typedLog](ch)
+
+	if _, err := q.Find(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: Find without owner = %v, want errOwnerRequired", err)
+	}
+	if _, err := q.First(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: First without owner = %v, want errOwnerRequired", err)
+	}
+	if _, err := q.Count(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: Count without owner = %v, want errOwnerRequired", err)
+	}
+	if _, err := q.Exists(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: Exists without owner = %v, want errOwnerRequired", err)
+	}
+	if n, err := q.UpdateAll(bare, map[string]any{"notes": "pwned"}); !errors.Is(err, errOwnerRequired) || n != 0 {
+		t.Errorf("SECURITY: UpdateAll without owner = (%d, %v), want (0, errOwnerRequired)", n, err)
+	}
+	if n, err := q.DeleteAll(bare); !errors.Is(err, errOwnerRequired) || n != 0 {
+		t.Errorf("SECURITY: DeleteAll without owner = (%d, %v), want (0, errOwnerRequired)", n, err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM logs WHERE notes IN ('alice_orig', 'bob_orig')`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Errorf("SECURITY: ownerless TypedQuery mutated rows; only %d of 2 untouched", count)
 	}
 }
 

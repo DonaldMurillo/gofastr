@@ -13,7 +13,7 @@ import (
 )
 
 func TestPrototypeNamedWidgetsMount(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ document.addEventListener('fui:widget-close',function(event){window.__closes.pus
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	wait := chromedp.WithPollingTimeout(5 * time.Second)
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),

@@ -390,8 +390,8 @@ func frameworkHub() *TeachHubScreen {
 	return &TeachHubScreen{
 		Name:  "Framework",
 		Title: "Building an application",
-		Desc:  "GoFastr screens, themes, authentication, permissions, migrations and entities.",
-		Lede:  "Build a settings screen, apply your theme and decide who can change it.",
+		Desc:  "Screens, themes, auth, access control, migrations and entities.",
+		Lede:  "Build screens, apply your theme and control access.",
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",
@@ -421,7 +421,7 @@ site.WithTheme(t)`,
 			},
 			{
 				Title:    "Auth",
-				Body:     []render.HTML{hubP("Plugins add sign-in; SessionMiddleware finds the user.")},
+				Body:     []render.HTML{hubP("SessionMiddleware identifies the user.")},
 				CodeFile: "auth.go",
 				CodeLang: "go",
 				Code: `authMgr := auth.New(auth.AuthConfig{
@@ -439,7 +439,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Access control",
-				Body:     []render.HTML{hubP("Roles, permissions and per-user rows. Fails closed.")},
+				Body:     []render.HTML{hubP("Limit access by role and owner.")},
 				CodeFile: "entities.go",
 				CodeLang: "go",
 				Code: `app.Entity("notes", framework.EntityConfig{

@@ -12,12 +12,12 @@ import (
 // belongs to the candidate window, so data-cui-clear-on-esc leaves the
 // field alone. A plain Escape afterwards still clears it.
 func TestClearOnEscSkipsComposing(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>ime</title></head><body>
 <input id="clr" data-cui-clear-on-esc value="きょう">
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var composing, plain string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),

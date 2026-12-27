@@ -21,7 +21,7 @@ import (
 // dropped the forced fetch. The stale copy then landed. A forced
 // navigation must never join a cached one.
 func TestForcedNavigateNotDedupedByCacheReplay(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, outlet := range []bool{false, true} {
 		name := "plain"
 		if outlet {
@@ -81,7 +81,7 @@ func forcedNavigateNotDeduped(t *testing.T, outlet bool) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	mainHas := func(s string) chromedp.Action[chromedp.Void] {
 		return chromedptest.PollInto(`document.getElementById('main').textContent.includes('`+s+`')`, new(bool), chromedp.WithPollingTimeout(10*time.Second))
 	}

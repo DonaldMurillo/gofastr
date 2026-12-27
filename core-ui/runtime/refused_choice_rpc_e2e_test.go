@@ -173,7 +173,7 @@ func (c choiceCase) serve(t *testing.T) (*httptest.Server, *heldRequests) {
 
 func (c choiceCase) run(t *testing.T) {
 	srv, h := c.serve(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var seen []string
 	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -223,7 +223,7 @@ const (
 // The click is not cancelled, so nothing but the answer says whether the
 // server has the choice the page shows. One it did not take goes back.
 func TestRefusedCheckableRPCGoesBack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const island = `<div id="island">`
 	swap := `$('island').innerHTML = $('island').innerHTML;`
 	for _, tc := range []choiceCase{
@@ -455,7 +455,7 @@ $('x').click(); $('save').click(); await wait(600); see()`,
 // sends nothing and puts the choice back. A second click while the first
 // one's question loads is not a second answer.
 func TestConfirmedCheckableRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	askBox := `<input type="checkbox" id="x" name="x" data-cui-rpc="/act"` + askAttr
 	for _, tc := range []choiceCase{
 		{name: "checkbox accepted", page: inForm(askBox + `>`),
@@ -513,7 +513,7 @@ $('b').click(); await wait(100); $('c').click(); await asked(); await sent(1); a
 // rendered choice. The save is a PUT, which is never held back, so the
 // order requests leave in is the order they were made in.
 func TestCheckableRPCInAnyOrder(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	choiceCase{page: `<div id="page"></div>`, script: `
 const NS = window.__gofastr, out = [], turn = async () => { for (let i = 0; i < 9; i++) await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); };
 for (const m of ['rpc', 'confirm', 'formerrors']) await NS.loadModule(m);

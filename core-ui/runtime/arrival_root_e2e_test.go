@@ -14,7 +14,7 @@ import (
 // one inside a wrapper. textarea, widgethelpers and dropdown scanned
 // descendants only and left such a node dead.
 func TestModulesWireInsertedRoot(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><title>arrival</title></head><body>
 <textarea data-cui-autogrow></textarea>
 <div data-cui-dropdown-wrap><button data-cui-dropdown aria-expanded="false">a</button><div data-cui-dropdown-panel hidden>p</div></div>
@@ -22,7 +22,7 @@ func TestModulesWireInsertedRoot(t *testing.T) {
 <div id="slot"></div>
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	loaded := `(function(){var l=window.__gofastr&&window.__gofastr.loadedModules;return !!(l&&l.textarea&&l.dropdown&&l.widgethelpers);})()`
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),

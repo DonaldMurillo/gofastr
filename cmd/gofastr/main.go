@@ -235,7 +235,7 @@ var commands = []commandSpec{
 	{names: []string{"primitives"}, run: primitivescmd.RunPrimitives, ownsHelp: true, versionChecked: true, json: primitivescmd.JSONMode},
 	{names: []string{"desktop"}, run: desktopcmd.RunDesktop, ownsHelp: true, versionChecked: true},
 	{names: []string{"release"}, run: releasecmd.RunRelease, ownsHelp: true, versionChecked: true},
-	{names: []string{"audit"}, run: auditcmd.RunAudit, ownsHelp: true, versionChecked: true},
+	{names: []string{"audit"}, run: auditcmd.RunAudit, ownsHelp: true, versionChecked: true, json: auditcmd.JSONMode},
 	{names: []string{"telemetry"}, run: telemetrycmd.RunTelemetry, ownsHelp: true},
 	{names: []string{"deploy"}, run: deploycmd.RunDeploy, ownsHelp: true, versionChecked: true},
 	{names: []string{"verify"}, run: verifycmd.RunVerify, ownsHelp: true, versionChecked: true, json: func(args []string) bool {

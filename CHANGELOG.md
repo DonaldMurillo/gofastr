@@ -63,6 +63,27 @@ few lines, and link the PR or the docs page for the rest.
   `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
   `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
 
+- **BREAKING:** `TypedQuery` (`Find`, `First`, `Count`, `Exists`, `UpdateAll`,
+  `DeleteAll`) on owner-scoped entities (`Scope.OwnerField`) now fails closed
+  with an error when `ctx` carries no owner instead of reading or mutating
+  across all owners. Wrap `ctx` with `owner.AllowCrossOwner(ctx)` in background
+  jobs or admin Go callers when cross-owner access is intended. See
+  [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi-in-process-reads)
+  (PR #1279).
+
+- **BREAKING:** An API token that holds only `admin:access` no longer reads or
+  writes, through the admin, an entity that declares `Access`. Give the token
+  the permissions those entities name in `Access` too, such as `posts:read`. A
+  create, update or delete the entity leaves blank needs `<table>:write`.
+  Browser sessions are unaffected.
+  See [Admin](framework/docs/content/admin.md) (PR #1279).
+
+- **Tools wrapped with `mcp.Gated` no longer show their name to callers they
+  refuse.** `tools/list` and `list_changed` leave them out, as they already did
+  for `mcp.WithToolGate`. To show the name on purpose, check permission inside
+  the tool's handler instead of gating it. See
+  [MCP](framework/docs/content/mcp.md).
+
 ### Fixed
 
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a

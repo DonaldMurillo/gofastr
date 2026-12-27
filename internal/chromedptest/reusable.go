@@ -312,15 +312,24 @@ func (b *browser) resetSlot(slot *windowSlot, tracked *originTracker) (bool, err
 	if len(origins) > 1 || (len(origins) == 1 && currentOrigin != origins[0]) {
 		return false, nil
 	}
+	// Discard slots that gained OS-level focus before running full state reset:
+	// real focus survives navigation, so clearing storage/cookies/cache would be
+	// thrown away on disposal. Clear emulated focus first so emulation alone
+	// does not trigger a false discard.
+	var focused bool
+	if err := chromedp.Do(rctx,
+		Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: false}),
+		EvalInto(`document.hasFocus()`, &focused),
+	); err != nil {
+		return false, err
+	}
+	if focused {
+		return false, nil
+	}
 	if err := clearSlotState(rctx, origins); err != nil {
 		return false, err
 	}
-	// Discard slots that gained OS-level focus (survives navigation).
-	var focused bool
-	if err := chromedp.Do(rctx, EvalInto(`document.hasFocus()`, &focused)); err != nil {
-		return false, err
-	}
-	return !focused, nil
+	return true, nil
 }
 
 func hasExtraTargets(ctx context.Context, session *chromedp.Browser, bcID cdp.BrowserContextID, mainID target.ID) (bool, error) {
@@ -402,7 +411,6 @@ func clearSlotState(ctx context.Context, origins []string) error {
 		Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: false}),
 		Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{}),
 		Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: false}),
-		Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: false}),
 		Send(emulation.SetTimezoneOverride, emulation.SetTimezoneOverrideParams{}),
 		Send(emulation.ClearDeviceMetricsOverride, cdp.Empty{}),
 	)

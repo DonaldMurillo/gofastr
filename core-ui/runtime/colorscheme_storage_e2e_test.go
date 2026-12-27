@@ -13,7 +13,7 @@ import (
 )
 
 func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := ColorSchemeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +22,7 @@ func TestColorSchemeAndThemeFollowOtherTabs(t *testing.T) {
 		fmt.Fprint(w, "<!doctype html><html><head><script>"+js+"</script></head><body>Theme</body></html>")
 	}))
 	defer srv.Close()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](`__gofastr_colorScheme.set('light')`)); err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 // engine must never use eval/Function, reducers are real host functions
 // registered by name, not strings.
 func TestComputedModule_NoEval(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	src, err := os.ReadFile("src/computed.js")
 	if err != nil {
 		t.Fatal(err)
@@ -37,14 +37,14 @@ func TestComputedModule_NoEval(t *testing.T) {
 // signal; mutating the dependency recomputes and fans the result out to
 // the computed's consumer, no server round-trip.
 func TestComputed_RecomputesOnDepChange(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := computedServer(t, `<script type="application/json" id="gofastr-signals">{"org.company":"Acme"}</script>`, `
   <span id="company" data-cui-signal="org.company">Acme</span>
   <h1 id="greeting" data-cui-signal="org.greeting" data-cui-computed="greet" data-cui-computed-deps="org.company"></h1>
   <button id="rename" data-cui-signal-set="org.company:Globex">rename</button>`,
 		`R.greet = (v) => 'Hello ' + v['org.company'];`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var initial, afterRename string
 	if err := chromedp.Do(ctx,
@@ -117,7 +117,7 @@ func computedServer(t *testing.T, head, body, reducers string) string {
 // (2026-10-27 R7). A node never recomputes inside its own recompute, so
 // one write runs each reducer once.
 func TestComputed_CycleStops(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := computedServer(t, `<script type="application/json" id="gofastr-signals">{"c.x":0}</script>`, `
   <span id="a" data-cui-signal="c.a" data-cui-computed="ra" data-cui-computed-deps="c.x,c.b"></span>
   <span id="b" data-cui-signal="c.b" data-cui-computed="rb" data-cui-computed-deps="c.a"></span>
@@ -126,7 +126,7 @@ func TestComputed_CycleStops(t *testing.T) {
 R.ra = (v) => { window.__raCalls++; return String(v['c.x']) + 'a'; };
 R.rb = (v) => String(v['c.a']) + 'b';`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var before, after int
 	var a, b string
 	if err := chromedp.Do(ctx,

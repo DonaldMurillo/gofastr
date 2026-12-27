@@ -1,7 +1,7 @@
 {
   "hooks": {
     "PostToolUse": [
-      { "matcher": "%s", "hooks": [{ "type": "command", "command": "gofastr primitives hook" }] }
+      { "matcher": "%s", "hooks": [{ "type": "command", "command": "gofastr primitives hook" }, { "type": "command", "command": "gofastr audit code hook" }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "gofastr primitives stop", "timeout": 420 }] }

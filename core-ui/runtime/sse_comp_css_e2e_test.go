@@ -19,7 +19,7 @@ import (
 // a server-pushed island bringing in a styled
 // component rendered unstyled.
 func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var cssHits atomic.Int32
 	js, err := RuntimeJS()
 	if err != nil {
@@ -73,7 +73,7 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var hasLink, swapped bool
 	var rpcText string
 	if err := chromedp.Do(ctx,

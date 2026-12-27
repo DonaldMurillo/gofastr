@@ -760,6 +760,10 @@ func (u *UI) queueBulk(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		writeBulkError(w, r, http.StatusUnprocessableEntity, reasonBulkOverCap, map[string]any{"cap": InRequestCap})
 		return
 	}
+	if _, scoped := access.HeldScopes(ctx); scoped {
+		writeBulkError(w, r, http.StatusForbidden, reasonBulkNeedsSession)
+		return
+	}
 	creator := access.UserID(ctx)
 	if creator == "" {
 		writeBulkError(w, r, http.StatusUnprocessableEntity, reasonBulkNeedsUser, map[string]any{"cap": InRequestCap})

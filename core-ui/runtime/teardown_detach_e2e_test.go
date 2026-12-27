@@ -28,11 +28,11 @@ func detachPage(body string) string {
 // TestAnimate_TearsDownOnNonNavigateDetach: removing an animate node
 // without navigating MUST splice its listener out of the signal slot.
 func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `<div id="host"><div id="t" data-cui-animate-signal="a" data-cui-animate-class="on">x</div></div>`
 	base := startPollServer(t, detachPage(body), nil)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var before, after float64
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -59,11 +59,11 @@ func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
 // node, its recompute closure must leave the dependency signal's
 // listeners when the node is swapped away without a navigate.
 func TestComputed_TearsDownOnNonNavigateDetach(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	body := `<div id="host"><div id="c" data-cui-computed="echo" data-cui-computed-deps="a" data-cui-signal="total">0</div></div>`
 	base := startPollServer(t, detachPage(body), nil)
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var before, after float64
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),

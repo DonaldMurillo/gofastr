@@ -15,12 +15,12 @@ import (
 // markup. A trusted write to the dependency makes the result markup
 // again.
 func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := computedServer(t, ``, `
   <div id="out" data-cui-signal="page.out" data-cui-signal-mode="html" data-cui-computed="echo" data-cui-computed-deps="page.q"></div>`,
 		`R.echo = (v) => v['page.q'] == null ? '' : String(v['page.q']);`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var evil bool
 	var text string
 	var trusted bool

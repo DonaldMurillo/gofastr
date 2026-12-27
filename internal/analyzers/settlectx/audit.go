@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -322,9 +323,4 @@ func calleeName(info *types.Info, call *ast.CallExpr) string {
 	return "call"
 }
 
-func shortFile(path string) string {
-	if i := strings.LastIndexByte(path, '/'); i >= 0 {
-		return path[i+1:]
-	}
-	return path
-}
+func shortFile(path string) string { return filepath.Base(path) }
