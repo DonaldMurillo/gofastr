@@ -155,7 +155,7 @@ BEGIN
 	LOOP
 		EXECUTE format('ALTER TABLE %%s DROP CONSTRAINT %%I', %[1]s::regclass, r.conname);
 	END LOOP;
-END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(oldCol)), quoteSQLLiteral(asciicase.Lower(col)))
+END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(pgIdentCut(asciicase.Lower(oldCol))), quoteSQLLiteral(pgIdentCut(asciicase.Lower(col))))
 }
 
 func createNewUniqueIndexSQL(dialect Dialect, name, qtable, qcol string) string {
@@ -312,5 +312,5 @@ BEGIN
 	LOOP
 		EXECUTE format('DROP INDEX %%I.%%I', r.nspname, r.relname);
 	END LOOP;
-END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(col)))
+END $$`, quoteSQLLiteral(qtable), quoteSQLLiteral(pgIdentCut(asciicase.Lower(col))))
 }

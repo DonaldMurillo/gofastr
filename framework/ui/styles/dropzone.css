@@ -119,7 +119,7 @@
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-danger, #B91C1C);
 }
-.fui-drop.is-error .fui-drop__zone {
+.fui-drop:has(.fui-drop__input:is(:user-invalid, [aria-invalid="true"])) .fui-drop__zone {
   border-color: var(--color-danger, #B91C1C);
 }
 .fui-drop.is-disabled .fui-drop__label-wrap {

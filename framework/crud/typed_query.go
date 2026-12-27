@@ -109,6 +109,10 @@ func (q *TypedQuery[T]) requireTenantCtx(ctx context.Context) error {
 	return q.handler.requireTenantContext(ctx)
 }
 
+func (q *TypedQuery[T]) requireOwnerCtx(ctx context.Context) error {
+	return q.handler.requireOwnerContext(ctx)
+}
+
 // applyNested resolves and scopes the query's nested filters, if any, and
 // appends them to where, the Where method of the statement builder in use.
 func (q *TypedQuery[T]) applyNested(ctx context.Context, where func(sql string, args ...any)) error {
@@ -136,6 +140,9 @@ func (q *TypedQuery[T]) applyWheres(ctx context.Context, where func(sql string, 
 
 func (q *TypedQuery[T]) findRaw(ctx context.Context) ([]map[string]any, *http.Request, error) {
 	if err := q.requireTenantCtx(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := q.requireOwnerCtx(ctx); err != nil {
 		return nil, nil, err
 	}
 	qb, err := q.buildSelect(ctx)
@@ -227,6 +234,9 @@ func (q *TypedQuery[T]) First(ctx context.Context) (*T, error) {
 // Count returns the number of rows the query matches, ignoring Limit, Offset and Order.
 func (q *TypedQuery[T]) Count(ctx context.Context) (int, error) {
 	if err := q.requireTenantCtx(ctx); err != nil {
+		return 0, err
+	}
+	if err := q.requireOwnerCtx(ctx); err != nil {
 		return 0, err
 	}
 	if err := q.handler.refuseLegacyTimestampConditions(ctx, q.wheres); err != nil {
@@ -409,43 +419,67 @@ func (q *TypedQuery[T]) UpdateAll(ctx context.Context, fields map[string]any) (i
 	if err := q.requireTenantCtx(ctx); err != nil {
 		return 0, err
 	}
+	if err := q.requireOwnerCtx(ctx); err != nil {
+		return 0, err
+	}
+	body, sets, err := q.prepareUpdateBody(ctx, fields)
+	if err != nil {
+		return 0, err
+	}
+	ub, err := q.buildUpdateQuery(ctx, body, sets)
+	if err != nil {
+		return 0, err
+	}
+	if q.handler.Storage != nil && setsMediaColumn(q.handler.mediaFields(), body) {
+		return q.handler.updateReturningObjects(ctx, ub)
+	}
+	sqlStr, args := ub.Build()
+	res, err := q.exec(ctx).ExecContext(ctx, sqlStr, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+func (q *TypedQuery[T]) prepareUpdateBody(ctx context.Context, fields map[string]any) (map[string]any, func(schema.Field) bool, error) {
 	if len(fields) == 0 {
-		return 0, fmt.Errorf("UpdateAll: no fields to set")
+		return nil, nil, fmt.Errorf("UpdateAll: no fields to set")
 	}
 	if err := q.handler.refuseLegacyTimestampConditions(ctx, q.wheres); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	body := maps.Clone(fields)
 	if err := q.handler.bodyColumns(body); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	if err := q.handler.checkStateBulk(body); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-
 	if err := q.handler.validateMediaURLs(body); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	if err := q.handler.checkMediaProvenance(ctx, body, nil); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-
 	if err := q.handler.coerceNumberColumnValues(body); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-
 	vr := schema.ValidatePartial(q.handler.entitySchema(), body)
 	if !vr.Valid {
-		return 0, &ValidationError{fields: vr.Errors}
+		return nil, nil, &ValidationError{fields: vr.Errors}
 	}
 	if err := q.handler.refuseInexactDecimals(ctx, body); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
-
 	sets := func(f schema.Field) bool { return q.handler.updateSets(ctx, f, false) }
 	if err := q.handler.checkBelongsToScope(ctx, nil, fkWrite{body: body, sets: sets, holds: q.handler.scopedHeld(ctx)}); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
+	return body, sets, nil
+}
+
+func (q *TypedQuery[T]) buildUpdateQuery(ctx context.Context, body map[string]any, sets func(schema.Field) bool) (*query.UpdateBuilder, error) {
 	ub := query.Update(q.handler.Entity.GetTable())
 	anySet := false
 	for _, f := range q.handler.Entity.GetFields() {
@@ -468,10 +502,10 @@ func (q *TypedQuery[T]) UpdateAll(ctx context.Context, fields map[string]any) (i
 		}
 	}
 	if !anySet {
-		return 0, errNoFieldsToUpdate
+		return nil, errNoFieldsToUpdate
 	}
 	if err := q.applyWheres(ctx, func(sql string, args ...any) { ub.Where(sql, args...) }); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if q.handler.Entity.Config.Scope.SoftDelete {
 		ub.Where("deleted_at IS NULL")
@@ -479,17 +513,7 @@ func (q *TypedQuery[T]) UpdateAll(ctx context.Context, fields map[string]any) (i
 	req := syntheticRequest(ctx, "PATCH", "/")
 	q.handler.ApplyTenantScopeUpdate(ub, req)
 	q.handler.ApplyOwnerScopeUpdate(ub, req)
-
-	if q.handler.Storage != nil && setsMediaColumn(q.handler.mediaFields(), body) {
-		return q.handler.updateReturningObjects(ctx, ub)
-	}
-	sqlStr, args := ub.Build()
-	res, err := q.exec(ctx).ExecContext(ctx, sqlStr, args...)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return ub, nil
 }
 
 func (q *TypedQuery[T]) exec(ctx context.Context) DBExecutor {
@@ -500,6 +524,9 @@ func (q *TypedQuery[T]) exec(ctx context.Context) DBExecutor {
 // SoftDelete entities, sets deleted_at instead of issuing a DELETE.
 func (q *TypedQuery[T]) DeleteAll(ctx context.Context) (int, error) {
 	if err := q.requireTenantCtx(ctx); err != nil {
+		return 0, err
+	}
+	if err := q.requireOwnerCtx(ctx); err != nil {
 		return 0, err
 	}
 	if err := q.handler.refuseLegacyTimestampConditions(ctx, q.wheres); err != nil {

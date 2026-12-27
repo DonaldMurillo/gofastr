@@ -16,18 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-var entityAllowedKeys = map[string]bool{
-	"name": true, "table": true, "fields": true, "relations": true,
-	"endpoints": true, "scope": true, "pagination": true, "exposure": true,
-	"soft_delete": true, "multi_tenant": true, "tenant_field": true,
-	"owner_field": true, "cross_owner_read": true, "search_fields": true,
-	"strict_input": true, "access": true, "public": true, "timestamps": true,
-	"crud": true, "mcp": true, "cursor_field": true, "cursor_fields": true,
-	"max_list_limit": true, "indices": true, "properties": true,
-	"renames": true, "read_scope": true,
-	"display": true, "states": true, "primary_key": true,
-}
-
 func decodeAppSpecEntities(node *coreyaml.Node) ([]framework.EntityDeclaration, error) {
 	list, err := expectList(node, "entities")
 	if err != nil {
@@ -49,7 +37,18 @@ func decodeAppSpecEntity(item *coreyaml.Node, context string) (framework.EntityD
 	if err != nil {
 		return framework.EntityDeclaration{}, err
 	}
-	if err := rejectUnknownKeys(m, entityAllowedKeys, context); err != nil {
+	allowed := map[string]bool{
+		"name": true, "table": true, "fields": true, "relations": true,
+		"endpoints": true, "scope": true, "pagination": true, "exposure": true,
+		"soft_delete": true, "multi_tenant": true, "tenant_field": true,
+		"owner_field": true, "cross_owner_read": true, "search_fields": true,
+		"strict_input": true, "access": true, "public": true, "timestamps": true,
+		"crud": true, "mcp": true, "cursor_field": true, "cursor_fields": true,
+		"max_list_limit": true, "indices": true, "properties": true,
+		"renames": true, "read_scope": true,
+		"display": true, "states": true, "primary_key": true,
+	}
+	if err := rejectUnknownKeys(m, allowed, context); err != nil {
 		return framework.EntityDeclaration{}, err
 	}
 	decl, err := decodeEntityCore(m, context)

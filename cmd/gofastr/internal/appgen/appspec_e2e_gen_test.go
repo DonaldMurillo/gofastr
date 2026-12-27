@@ -172,3 +172,24 @@ func TestE2ETemplatePostgresCompiles(t *testing.T) {
 		t.Fatalf("postgres generated app did not compile: %v\n%s", err, output)
 	}
 }
+
+// A port the test picks and hands over can be taken before the server binds
+// it: CI lost one that way on 2026-12-27.
+func TestE2EServerPicksItsOwnPort(t *testing.T) {
+	const port, ready = `"PORT="+e2eAnyPort`, "e2eWaitReady(t, srv)"
+	for _, driver := range []string{"sqlite", "postgres"} {
+		var bp appspec.AppSpec
+		bp.App.DBDriver = driver
+		for name, src := range map[string]string{
+			"e2e_test.go": e2eTestGo(t, driver),
+			"axe_test.go": renderAppSpecAxeTest(bp),
+		} {
+			if strings.Contains(src, "net.Listen(") {
+				t.Errorf("%s %s picks a port before the server starts", driver, name)
+			}
+			if !strings.Contains(src, port) || !strings.Contains(src, ready) {
+				t.Errorf("%s %s does not take the address the server reports", driver, name)
+			}
+		}
+	}
+}

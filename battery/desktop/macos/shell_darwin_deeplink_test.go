@@ -45,6 +45,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv("GOFASTR_TEST_DOCK_CLICK") == "1" {
 		os.Exit(dockClickCheck())
 	}
+	if os.Getenv("GOFASTR_TEST_SHOW_FOLDER") == "1" {
+		os.Exit(showFolderCheck())
+	}
+	if os.Getenv("GOFASTR_TEST_UPDATE_LOOKUP") == "1" {
+		os.Exit(updateLookupCheck())
+	}
 	code := m.Run()
 	if !deepLinkIMPCheck() {
 		code = 1

@@ -95,7 +95,7 @@ func paidBar(sel ui.SelectionConfig, paid []string) render.HTML {
 	for _, number := range paid {
 		fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: sel.Name, Value: number}))
 	}
-	fields = append(fields, ui.Button(ui.ButtonConfig{Type: "submit", Label: "Mark paid", Size: ui.ButtonSizeSmall}))
+	fields = append(fields, ui.Button(ui.ButtonConfig{Type: "submit", Label: "Mark paid", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}))
 	return html.Form(html.FormConfig{ID: sel.Form, Method: "GET", Action: paidPath + "#example", ExtraAttrs: html.Attrs{"data-cui-spa": ""}}, fields...)
 }
 

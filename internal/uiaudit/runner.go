@@ -180,7 +180,7 @@ func probeRouteAcrossMatrix(ctx context.Context, sess *ProbeSession, pageCtx Pag
 						Reason: err.Error(),
 					})
 				}
-				break
+				return
 			}
 			node := EvaluateSnapshot(ctx, snap, axeViols, cfg)
 			graph.Nodes = append(graph.Nodes, node)

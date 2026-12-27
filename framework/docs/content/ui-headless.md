@@ -40,7 +40,7 @@ Passing `headless.FieldControl` guarantees that `id`, `aria-describedby`, `requi
 GoFastr draws a strict boundary between document state and in-page state:
 
 - **URL-owned list state:** A list page's `Pagination` and `Table` sort headers can render plain query-string links (`?p=2`, `?sort=name`) that work with no JS and are intercepted by the client router. When embedded inside another page, pass `Island: headless.Island{Endpoint: "...", Signal: "..."}` so paging/sorting swaps only that region (with `pushState`).
-- **In-page state requires an `Island`:** `ToolbarSearch`, dismissible `Alert`/`Tag`/`Toast`, and a `Repeater` with an `Action` refuse to render without an `Island` so non-navigational state never gets modeled as routes.
+- **In-page state requires an `Island`:** `DatePicker`, `Combobox` with `Pick`, `ToolbarSearch`, dismissible `Alert`/`Tag`/`Toast`, and a `Repeater`, `RepeaterAdd`, or `RepeaterRemove` with an `Action` refuse to render without an `Island` so non-navigational state never gets modeled as routes.
 - **Island forms:** Return `200 OK` with re-rendered form HTML on validation failure (so the runtime swaps the region and focuses the error summary); reserve non-2xx for transport or server errors.
 - **No-script fallbacks:** `ConditionalField` renders visible on SSR and hides via `headless-when` (disabling hidden controls). `Repeater` and `StepWizard` include hidden default submit controls so pressing Enter in a field submits cleanly instead of triggering Back or Remove. `Repeater` defaults to `Name+"_add"` / `Name+"_remove"` (overridable via `AddName`, `AddValue`, `RemoveName`).
 
@@ -61,6 +61,13 @@ A component that lays out its own file drop zone, as `ui.FileDropzone` does,
 takes the drop module's hooks from `DropHooks(inputID, strings)` on its root,
 `DropListHooks()` on the list of picked names and `DropStatusHooks()` on the
 status that announces them, the attributes `FileUpload` renders.
+
+Each pick or drop replaces the selection, even with `Multiple`. Both
+`ui.FileUpload` and `ui.FileDropzone` check each file against `MaxSizeMB`
+and `Accept` (extensions, MIME types or wildcards like `image/*`). One
+invalid file rejects the batch. A new selection clears the old error.
+The server must still verify size and content. Browser file types can be
+empty or inaccurate.
 
 A `Card` with `TitleHref` accepts audio and video in `TitleContent` when the
 media has no `controls` attribute. Interactive content belongs outside the title link.

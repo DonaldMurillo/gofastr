@@ -99,6 +99,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestE2ELoadsTheSeedPasswordWithoutGatedScreens
       - test: cmd/gofastr/internal/appgen.TestE2EExpects403ForRoleAdminLacks
+  - id: e2e-server-picks-its-own-port
+    rule: The generated e2e and axe tests start the app with PORT=127.0.0.1:0 and read the address from the "Listening:" line below the app's own PID, never from a port they picked and released, which another process can take first.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestE2EServerPicksItsOwnPort
+      - test: cmd/gofastr/internal/appgen.TestGeneratedE2ERequiresASession
   - id: phrase-scopes-are-distinct
     rule: Every screen and crud file gets its own phrase key scope, a lower-cased repeat numbered in spec order, so i18n.Define never sees one key with two texts.
     enforced_by:

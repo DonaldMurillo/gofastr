@@ -162,7 +162,7 @@ func TestGeneratedE2ESetsSemanticCoverageEnv(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
 			e2e := e2eTestGo(t, driver)
-			common := strings.Index(e2e, `srv.Env = append(os.Environ(), "PORT="+addr, "GOFASTR_SEMANTIC_COVERAGE=1")`)
+			common := strings.Index(e2e, `srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "GOFASTR_SEMANTIC_COVERAGE=1")`)
 			database := strings.Index(e2e, `srv.Env = append(srv.Env, "DATABASE_URL`)
 			if common < 0 || database < common {
 				t.Error("semantic coverage must be set before appending the driver-specific environment")
