@@ -914,3 +914,46 @@ class Config:
 		t.Fatalf("private method decorator edit should not bleed into API surface:\nbase=%s\ngot=%s", baseAPI, got)
 	}
 }
+
+func TestLanguageAdapterRustDeriveAndAPIAttributes(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`#[derive(Clone)]
+struct Hidden;
+
+#[allow(dead_code)]
+#[derive(
+    Debug,
+    Clone,
+)]
+#[non_exhaustive]
+#[repr(C)]
+pub struct A;
+`)
+	baseAPI, _ := rs.APISurface(TriggerExportedAPI, base)
+
+	muts := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"remove-derive-clone", "    Clone,\n", ""},
+		{"remove-non-exhaustive", "#[non_exhaustive]\n", ""},
+		{"change-repr", "#[repr(C)]", "#[repr(transparent)]"},
+	}
+	for _, m := range muts {
+		changed := bytes.Replace(base, []byte(m.old), []byte(m.new), 1)
+		if got, _ := rs.APISurface(TriggerExportedAPI, changed); got == baseAPI {
+			t.Fatalf("%s: expected API surface change, remained:\n%s", m.name, got)
+		}
+	}
+
+	allowEdit := bytes.Replace(base, []byte("#[allow(dead_code)]\n"), nil, 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, allowEdit); got != baseAPI {
+		t.Fatalf("removing non-API allow attribute should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+
+	privDeriveEdit := bytes.Replace(base, []byte("#[derive(Clone)]\nstruct Hidden;"), []byte("struct Hidden;"), 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, privDeriveEdit); got != baseAPI {
+		t.Fatalf("private struct derive edit should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+}

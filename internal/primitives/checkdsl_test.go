@@ -2395,6 +2395,127 @@ func Start() {
 			wantFail: true,
 		},
 		{
+			name: "call-order-for-body-first-then-post-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	for i := 0; i < 1; second() {
+		first()
+		i++
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-for-continue-before-first-then-post-second-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	for i := 0; i < 2; second() {
+		if b {
+			continue
+		}
+		first()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-for-continue-after-first-then-post-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	for i := 0; i < 2; second() {
+		first()
+		if b {
+			continue
+		}
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-switch-case-expr-first-then-body-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start() {
+	switch {
+	case first():
+		second()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-switch-multi-case-expr-short-circuit-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func cond() bool { return true }
+func first() bool { return true }
+func second() {}
+func Start() {
+	switch {
+	case cond(), first():
+		second()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-switch-earlier-case-expr-first-dominates-default-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return false }
+func second() {}
+func Start() {
+	switch {
+	case first():
+		return
+	default:
+		second()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-select-chan-operand-first-dominates-body-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() <-chan int { return nil }
+func second() {}
+func Start() {
+	select {
+	case <-first():
+		second()
+	default:
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-select-chan-operand-first-dominates-post-select-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() <-chan int { return nil }
+func second() {}
+func Start() {
+	select {
+	case <-first():
+	default:
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
