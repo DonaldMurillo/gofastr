@@ -2799,27 +2799,98 @@ func (d *callOrderDeferStack) appendMaybe(src *callOrderDeferStack, baseLen int)
 	}
 }
 
+type orderBranchTarget struct {
+	label        string
+	isLoop       bool
+	hasBreak     bool
+	breakAllSeen bool
+	breakEnvs    []*localEnv
+	breakDefs    []*callOrderDeferStack
+	hasCont      bool
+	contAllSeen  bool
+}
+
 type callOrderWalker struct {
-	pkg             *checkGoPkg
-	fn              *checkFuncInfo
-	first           string
-	second          string
-	env             *localEnv
-	defers          *callOrderDeferStack
-	litStack        map[*ast.FuncLit]bool
-	pkgVarStack     map[ast.Expr]bool
-	sawFirst        bool
-	sawSecond       bool
-	hasReturn       bool
-	returnAllSeen   bool
-	hasContinue     bool
-	continueAllSeen bool
-	seenMsg         map[string]bool
-	helperStack     map[*checkFuncInfo]bool
-	memo            map[callOrderMemoKey]callOrderMemoVal
-	cycleMemo       map[callOrderMemoKey]callOrderMemoVal
-	cycleHits       map[*checkFuncInfo]bool
-	violations      []string
+	pkg           *checkGoPkg
+	fn            *checkFuncInfo
+	first         string
+	second        string
+	env           *localEnv
+	defers        *callOrderDeferStack
+	targets       []*orderBranchTarget
+	litStack      map[*ast.FuncLit]bool
+	pkgVarStack   map[ast.Expr]bool
+	sawFirst      bool
+	sawSecond     bool
+	hasReturn     bool
+	returnAllSeen bool
+	seenMsg       map[string]bool
+	helperStack   map[*checkFuncInfo]bool
+	memo          map[callOrderMemoKey]callOrderMemoVal
+	cycleMemo     map[callOrderMemoKey]callOrderMemoVal
+	cycleHits     map[*checkFuncInfo]bool
+	violations    []string
+}
+
+func (w *callOrderWalker) pushOrderTarget(label string, isLoop bool) *orderBranchTarget {
+	t := &orderBranchTarget{
+		label:        label,
+		isLoop:       isLoop,
+		breakAllSeen: true,
+		contAllSeen:  true,
+	}
+	w.targets = append(w.targets, t)
+	return t
+}
+
+func (w *callOrderWalker) popOrderTarget() {
+	if len(w.targets) > 0 {
+		w.targets = w.targets[:len(w.targets)-1]
+	}
+}
+
+func (w *callOrderWalker) findOrderTarget(tok token.Token, label string) *orderBranchTarget {
+	for i := len(w.targets) - 1; i >= 0; i-- {
+		t := w.targets[i]
+		if tok == token.CONTINUE && !t.isLoop {
+			continue
+		}
+		if label == "" || t.label == label {
+			return t
+		}
+	}
+	return nil
+}
+
+func (w *callOrderWalker) recordOrderBranch(s *ast.BranchStmt, seen bool) {
+	label := ""
+	if s.Label != nil {
+		label = s.Label.Name
+	}
+	switch s.Tok {
+	case token.BREAK:
+		if t := w.findOrderTarget(token.BREAK, label); t != nil {
+			t.hasBreak = true
+			if !seen {
+				t.breakAllSeen = false
+			}
+			t.breakEnvs = append(t.breakEnvs, w.env.clone())
+			t.breakDefs = append(t.breakDefs, w.defers.clone())
+		}
+	case token.CONTINUE:
+		if t := w.findOrderTarget(token.CONTINUE, label); t != nil {
+			t.hasCont = true
+			if !seen {
+				t.contAllSeen = false
+			}
+		}
+	case token.GOTO:
+		if len(w.targets) > 0 {
+			t := w.targets[len(w.targets)-1]
+			t.hasBreak = true
+			t.breakAllSeen = false
+		}
+	}
 }
 
 func (w *callOrderWalker) ensureEnv() {
@@ -2880,15 +2951,15 @@ func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool)
 	}
 	w.pushEnv()
 	defer w.popEnv()
-	prevHasRet, prevRetAll, prevDefers := w.hasReturn, w.returnAllSeen, w.defers
-	w.hasReturn, w.returnAllSeen, w.defers = false, true, &callOrderDeferStack{}
+	prevHasRet, prevRetAll, prevDefers, prevTargets := w.hasReturn, w.returnAllSeen, w.defers, w.targets
+	w.hasReturn, w.returnAllSeen, w.defers, w.targets = false, true, &callOrderDeferStack{}, nil
 	fallSeen := w.walkBlockStmts(body, seen, sync)
 	fallsThrough := !stmtTerminates(body)
 	if fallsThrough {
 		fallSeen = w.runDefersAtExit(fallSeen, sync)
 	}
 	hasRet, retAll := w.hasReturn, w.returnAllSeen
-	w.hasReturn, w.returnAllSeen, w.defers = prevHasRet, prevRetAll, prevDefers
+	w.hasReturn, w.returnAllSeen, w.defers, w.targets = prevHasRet, prevRetAll, prevDefers, prevTargets
 	if !fallsThrough && !hasRet {
 		return false
 	}
@@ -2920,6 +2991,29 @@ func (w *callOrderWalker) runDefersAtExit(seen, sync bool) bool {
 	return cur
 }
 
+func (w *callOrderWalker) recordOrderPanic(seen, sync bool) {
+	afterDef := w.runDefersAtExit(seen, sync)
+	if !w.callOrderDefersHaveRecover() {
+		return
+	}
+	w.hasReturn = true
+	if !afterDef {
+		w.returnAllSeen = false
+	}
+}
+
+func (w *callOrderWalker) callOrderDefersHaveRecover() bool {
+	if w.defers == nil {
+		return false
+	}
+	for _, dc := range w.defers.items {
+		if w.pkg.deferredCallMayRecover(w.fn.dir, dc.call, w.fn.imports, dc.targets, dc.fl) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *callOrderWalker) execDeferredOrderCall(dc callOrderDefer, seen, sync bool) bool {
 	if dc.fl != nil {
 		return w.walkFuncLitSeen(localTarget{fn: dc.fl}, dc.call.Args, dc.captured, seen, sync)
@@ -2946,7 +3040,7 @@ func (w *callOrderWalker) walkBlockStmts(block *ast.BlockStmt, seen, sync bool) 
 	cur := seen
 	for _, st := range block.List {
 		cur = w.walkStmt(st, cur, sync)
-		if stmtTerminates(st) {
+		if stmtExitsFlow(st) {
 			break
 		}
 	}
@@ -2954,6 +3048,10 @@ func (w *callOrderWalker) walkBlockStmts(block *ast.BlockStmt, seen, sync bool) 
 }
 
 func (w *callOrderWalker) walkStmt(stmt ast.Stmt, seen, sync bool) bool {
+	return w.walkLabeledOrderStmt("", stmt, seen, sync)
+}
+
+func (w *callOrderWalker) walkLabeledOrderStmt(label string, stmt ast.Stmt, seen, sync bool) bool {
 	if stmt == nil {
 		return seen
 	}
@@ -2963,21 +3061,21 @@ func (w *callOrderWalker) walkStmt(stmt ast.Stmt, seen, sync bool) bool {
 	case *ast.IfStmt:
 		return w.walkIfStmt(s, seen, sync)
 	case *ast.SwitchStmt:
-		return w.walkSwitchStmt(s.Init, s.Tag, s.Body, seen, sync)
+		return w.walkSwitchStmt(label, s.Init, s.Tag, s.Body, seen, sync)
 	case *ast.TypeSwitchStmt:
-		return w.walkSwitchStmt(s.Init, s.Assign, s.Body, seen, sync)
+		return w.walkSwitchStmt(label, s.Init, s.Assign, s.Body, seen, sync)
 	case *ast.SelectStmt:
-		return w.walkSelectStmt(s.Body, seen, sync)
+		return w.walkSelectStmt(label, s.Body, seen, sync)
 	case *ast.ForStmt:
-		return w.walkForStmt(s, seen, sync)
+		return w.walkForStmt(label, s, seen, sync)
 	case *ast.RangeStmt:
-		return w.walkRangeStmt(s, seen, sync)
+		return w.walkRangeStmt(label, s, seen, sync)
 	case *ast.DeferStmt:
 		return w.walkDeferStmt(s.Call, seen, sync)
 	case *ast.GoStmt:
 		return w.walkGoStmt(s.Call, seen, sync)
 	case *ast.LabeledStmt:
-		return w.walkStmt(s.Stmt, seen, sync)
+		return w.walkLabeledOrderStmt(s.Label.Name, s.Stmt, seen, sync)
 	default:
 		return w.walkLeafStmt(stmt, seen, sync)
 	}
@@ -2986,7 +3084,11 @@ func (w *callOrderWalker) walkStmt(stmt ast.Stmt, seen, sync bool) bool {
 func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
 	switch s := stmt.(type) {
 	case *ast.ExprStmt:
-		return w.walkExpr(s.X, seen, sync)
+		seen = w.walkExpr(s.X, seen, sync)
+		if isPanicCall(s.X) {
+			w.recordOrderPanic(seen, sync)
+		}
+		return seen
 	case *ast.AssignStmt:
 		return w.walkAssignStmt(s, seen, sync)
 	case *ast.ReturnStmt:
@@ -2998,12 +3100,7 @@ func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
 		}
 		return seen
 	case *ast.BranchStmt:
-		if s.Tok == token.CONTINUE {
-			w.hasContinue = true
-			if !seen {
-				w.continueAllSeen = false
-			}
-		}
+		w.recordOrderBranch(s, seen)
 		return seen
 	case *ast.SendStmt:
 		seen = w.walkExpr(s.Chan, seen, sync)
@@ -3160,7 +3257,7 @@ func (w *callOrderWalker) walkIfStmt(s *ast.IfStmt, seen, sync bool) bool {
 	w.defers = baseDef.clone()
 	thenSeen := w.walkBlock(s.Body, seen, sync)
 	thenEnv, thenDef := w.env, w.defers
-	thenStops := stmtTerminates(s.Body)
+	thenStops := stmtExitsFlow(s.Body)
 	w.env = postInitEnv
 	w.defers = baseDef.clone()
 	if s.Else == nil {
@@ -3173,7 +3270,7 @@ func (w *callOrderWalker) walkIfStmt(s *ast.IfStmt, seen, sync bool) bool {
 	}
 	elseSeen := w.walkStmt(s.Else, seen, sync)
 	elseEnv, elseDef := w.env, w.defers
-	elseStops := stmtTerminates(s.Else)
+	elseStops := stmtExitsFlow(s.Else)
 	w.env = mergeIfElseEnv(thenEnv, elseEnv, thenStops, elseStops)
 	w.defers = mergeOrderIfDefers(baseDef, thenDef, elseDef, baseLen, thenStops, elseStops)
 	return mergeIfSeen(seen, thenSeen, elseSeen, thenStops, elseStops)
@@ -3207,7 +3304,7 @@ func mergeIfSeen(before, thenSeen, elseSeen, thenStops, elseStops bool) bool {
 	}
 }
 
-func (w *callOrderWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.BlockStmt, seen, sync bool) bool {
+func (w *callOrderWalker) walkSwitchStmt(label string, init ast.Stmt, header ast.Node, body *ast.BlockStmt, seen, sync bool) bool {
 	w.pushEnv()
 	defer w.popEnv()
 	if init != nil {
@@ -3219,13 +3316,15 @@ func (w *callOrderWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *a
 	case ast.Stmt:
 		seen = w.walkStmt(h, seen, sync)
 	}
-	return w.walkClauses(body, seen, sync)
+	return w.walkClauses(label, body, seen, sync)
 }
 
-func (w *callOrderWalker) walkClauses(body *ast.BlockStmt, seen, sync bool) bool {
+func (w *callOrderWalker) walkClauses(label string, body *ast.BlockStmt, seen, sync bool) bool {
 	if body == nil {
 		return seen
 	}
+	target := w.pushOrderTarget(label, false)
+	defer w.popOrderTarget()
 	clauses, ownSeen, afterHeaders, hasDefault := w.evalOrderSwitchHeaders(body, seen, sync)
 	headerEnv := w.env.clone()
 	baseDef := w.defers.clone()
@@ -3234,7 +3333,7 @@ func (w *callOrderWalker) walkClauses(body *ast.BlockStmt, seen, sync bool) bool
 	for i, cc := range clauses {
 		w.walkOneSwitchClause(cc, ownSeen[i], st, sync)
 	}
-	w.finalizeSwitchState(st, headerEnv, baseDef, baseLen)
+	w.finalizeSwitchState(st, target, headerEnv, baseDef, baseLen)
 	if st.hasDefault && st.allSeen {
 		return true
 	}
@@ -3280,7 +3379,14 @@ func (w *callOrderWalker) evalOrderCaseExprs(list []ast.Expr, cur, sync bool) (e
 	return firstSeen, step
 }
 
-func (w *callOrderWalker) finalizeSwitchState(st *switchOrderState, headerEnv *localEnv, baseDef *callOrderDeferStack, baseLen int) {
+func (w *callOrderWalker) finalizeSwitchState(st *switchOrderState, target *orderBranchTarget, headerEnv *localEnv, baseDef *callOrderDeferStack, baseLen int) {
+	if target != nil && target.hasBreak {
+		st.exitEnvs = append(st.exitEnvs, target.breakEnvs...)
+		st.exitDefs = append(st.exitDefs, target.breakDefs...)
+		if !target.breakAllSeen {
+			st.allSeen = false
+		}
+	}
 	if !st.hasDefault {
 		st.exitEnvs = append(st.exitEnvs, headerEnv)
 	}
@@ -3324,22 +3430,24 @@ func (w *callOrderWalker) walkOneSwitchClause(cc *ast.CaseClause, entrySeen bool
 		return
 	}
 	st.hasFall, st.fallEnv, st.fallDef = false, nil, nil
-	if !clauseContinuesAfterSwitch(cc.Body) {
+	if clauseStmtsExitFlow(cc.Body) {
 		return
 	}
 	st.exitEnvs = append(st.exitEnvs, w.env.clone())
 	st.exitDefs = append(st.exitDefs, w.defers.clone())
-	if clauseHasSwitchBreak(cc.Body) || !cur {
+	if !cur {
 		st.allSeen = false
 	}
 }
 
-func (w *callOrderWalker) walkSelectStmt(body *ast.BlockStmt, seen, sync bool) bool {
+func (w *callOrderWalker) walkSelectStmt(label string, body *ast.BlockStmt, seen, sync bool) bool {
 	if body == nil {
 		return seen
 	}
 	w.pushEnv()
 	defer w.popEnv()
+	target := w.pushOrderTarget(label, false)
+	defer w.popOrderTarget()
 	var clauses []*ast.CommClause
 	for _, stmt := range body.List {
 		if cc, ok := stmt.(*ast.CommClause); ok {
@@ -3354,7 +3462,7 @@ func (w *callOrderWalker) walkSelectStmt(body *ast.BlockStmt, seen, sync bool) b
 	for _, cc := range clauses {
 		w.walkOneSelectClause(cc, seen, st, sync)
 	}
-	w.finalizeSwitchState(st, headerEnv, baseDef, baseLen)
+	w.finalizeSwitchState(st, target, headerEnv, baseDef, baseLen)
 	if st.hasDefault && st.allSeen {
 		return true
 	}
@@ -3384,12 +3492,12 @@ func (w *callOrderWalker) walkOneSelectClause(cc *ast.CommClause, seen bool, st 
 	}
 	cur = w.walkClauseStmts(cc.Body, cur, sync)
 	w.popEnv()
-	if !clauseContinuesAfterSwitch(cc.Body) {
+	if clauseStmtsExitFlow(cc.Body) {
 		return
 	}
 	st.exitEnvs = append(st.exitEnvs, w.env.clone())
 	st.exitDefs = append(st.exitDefs, w.defers.clone())
-	if clauseHasSwitchBreak(cc.Body) || !cur {
+	if !cur {
 		st.allSeen = false
 	}
 }
@@ -3417,7 +3525,7 @@ func combineFallthroughOrderDefers(baseDef, fallDef *callOrderDeferStack, hasFal
 func (w *callOrderWalker) walkClauseStmts(stmts []ast.Stmt, cur, sync bool) bool {
 	for _, sub := range stmts {
 		cur = w.walkStmt(sub, cur, sync)
-		if stmtTerminates(sub) {
+		if stmtExitsFlow(sub) {
 			break
 		}
 	}
@@ -3430,6 +3538,10 @@ func clauseEndsWithFallthrough(stmts []ast.Stmt) bool {
 	}
 	br, ok := stmts[len(stmts)-1].(*ast.BranchStmt)
 	return ok && br.Tok == token.FALLTHROUGH
+}
+
+func clauseStmtsExitFlow(stmts []ast.Stmt) bool {
+	return slices.ContainsFunc(stmts, stmtExitsFlow)
 }
 
 func clauseContinuesAfterSwitch(stmts []ast.Stmt) bool {
@@ -3464,7 +3576,7 @@ func clauseHasSwitchBreak(stmts []ast.Stmt) bool {
 	return found
 }
 
-func (w *callOrderWalker) walkForStmt(s *ast.ForStmt, seen, sync bool) bool {
+func (w *callOrderWalker) walkForStmt(label string, s *ast.ForStmt, seen, sync bool) bool {
 	w.pushEnv()
 	defer w.popEnv()
 	if s.Init != nil {
@@ -3473,6 +3585,8 @@ func (w *callOrderWalker) walkForStmt(s *ast.ForStmt, seen, sync bool) bool {
 	if s.Cond != nil {
 		seen = w.walkExpr(s.Cond, seen, sync)
 	}
+	target := w.pushOrderTarget(label, true)
+	defer w.popOrderTarget()
 	loopEnv := w.env.clone()
 	baseDef := w.defers.clone()
 	baseLen := len(baseDef.items)
@@ -3480,15 +3594,7 @@ func (w *callOrderWalker) walkForStmt(s *ast.ForStmt, seen, sync bool) bool {
 	for range 2 {
 		w.env = loopEnv.clone()
 		w.defers = baseDef.clone()
-		postSeen, reachesPost := w.walkLoopBodyPostSeen(s.Body, seen, sync)
-		if reachesPost {
-			if s.Post != nil {
-				postSeen = w.walkStmt(s.Post, postSeen, sync)
-			}
-			if s.Cond != nil {
-				w.walkExpr(s.Cond, postSeen, sync)
-			}
-		}
+		w.walkLoopIterPost(target, s, seen, sync)
 		iterDef = w.defers
 		if !mergeEnvInto(loopEnv, w.env) {
 			break
@@ -3497,33 +3603,49 @@ func (w *callOrderWalker) walkForStmt(s *ast.ForStmt, seen, sync bool) bool {
 	w.env = loopEnv
 	baseDef.appendMaybe(iterDef, baseLen)
 	w.defers = baseDef
+	if s.Cond == nil && target.hasBreak {
+		return seen || target.breakAllSeen
+	}
 	return seen
 }
 
-func (w *callOrderWalker) walkLoopBodyPostSeen(body *ast.BlockStmt, seen, sync bool) (bool, bool) {
-	prevHasCont, prevContAll := w.hasContinue, w.continueAllSeen
-	w.hasContinue, w.continueAllSeen = false, true
+func (w *callOrderWalker) walkLoopIterPost(target *orderBranchTarget, s *ast.ForStmt, seen, sync bool) {
+	postSeen, reachesPost := w.walkLoopBodyPostSeen(target, s.Body, seen, sync)
+	if !reachesPost {
+		return
+	}
+	if s.Post != nil {
+		postSeen = w.walkStmt(s.Post, postSeen, sync)
+	}
+	if s.Cond != nil {
+		w.walkExpr(s.Cond, postSeen, sync)
+	}
+}
+
+func (w *callOrderWalker) walkLoopBodyPostSeen(target *orderBranchTarget, body *ast.BlockStmt, seen, sync bool) (bool, bool) {
+	target.hasCont, target.contAllSeen = false, true
 	bodySeen := w.walkBlock(body, seen, sync)
-	hasCont, contAll := w.hasContinue, w.continueAllSeen
-	w.hasContinue, w.continueAllSeen = prevHasCont, prevContAll
 	fallsThrough := !stmtExitsFlow(body)
-	if !fallsThrough && !hasCont {
+	if !fallsThrough && !target.hasCont {
 		return seen, false
 	}
 	postSeen := true
 	if fallsThrough {
 		postSeen = postSeen && bodySeen
 	}
-	if hasCont {
-		postSeen = postSeen && contAll
+	if target.hasCont {
+		postSeen = postSeen && target.contAllSeen
 	}
 	return postSeen, true
 }
 
-func (w *callOrderWalker) walkRangeStmt(s *ast.RangeStmt, seen, sync bool) bool {
+func (w *callOrderWalker) walkRangeStmt(label string, s *ast.RangeStmt, seen, sync bool) bool {
 	w.pushEnv()
 	defer w.popEnv()
 	seen = w.walkExpr(s.X, seen, sync)
+	target := w.pushOrderTarget(label, true)
+	defer w.popOrderTarget()
+	_ = target
 	loopEnv := w.env.clone()
 	baseDef := w.defers.clone()
 	baseLen := len(baseDef.items)
@@ -4553,6 +4675,85 @@ func (w *lockWalker) recordReturnLocks(held map[string]bool, defers *deferStack,
 	addMissingKeys(w.returnHeld, afterDef)
 }
 
+func (w *lockWalker) recordPanicLocks(held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	afterDef := w.runDefersAtExit(held, defers, stack)
+	if w.returnHeld != nil && w.deferStackHasRecover(defers) {
+		addMissingKeys(w.returnHeld, afterDef)
+	}
+}
+
+func (w *lockWalker) deferStackHasRecover(defers *deferStack) bool {
+	if defers == nil {
+		return false
+	}
+	for _, dc := range defers.items {
+		if w.pkg.deferredCallMayRecover(w.fn.dir, dc.call, w.fn.imports, dc.targets, nil) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPanicCall(e ast.Expr) bool {
+	call, ok := unwrapCallFun(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, ok := unwrapCallFun(call.Fun).(*ast.Ident)
+	return ok && id.Name == "panic"
+}
+
+func nodeContainsRecover(node ast.Node) bool {
+	if node == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "recover" {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func (p *checkGoPkg) deferredCallMayRecover(dir string, call *ast.CallExpr, imp importAliases, targets []localTarget, fl *ast.FuncLit) bool {
+	if (fl != nil && nodeContainsRecover(fl)) || (call != nil && nodeContainsRecover(call)) {
+		return true
+	}
+	for _, t := range targets {
+		if t.fn != nil && nodeContainsRecover(t.fn) {
+			return true
+		}
+		if t.expr != nil && p.calleeBodyContainsRecover(dir, &ast.CallExpr{Fun: t.expr}, imp) {
+			return true
+		}
+	}
+	return call != nil && p.calleeBodyContainsRecover(dir, call, imp)
+}
+
+func (p *checkGoPkg) calleeBodyContainsRecover(dir string, call *ast.CallExpr, imp importAliases) bool {
+	for _, fn := range p.samePkgCallees(dir, call, imp) {
+		if fn.decl.Body != nil && nodeContainsRecover(fn.decl.Body) {
+			return true
+		}
+	}
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		for _, pv := range p.pkgVarsByDir[dir][id.Name] {
+			if pv.expr != nil && nodeContainsRecover(pv.expr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *lockWalker) runDefersAtExit(held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) map[string]bool {
 	cur := cloneStringBoolMap(held)
 	if defers == nil {
@@ -4630,6 +4831,9 @@ func (w *lockWalker) walkLabeledOrStmt(label string, stmt ast.Stmt, held map[str
 		w.walkDeclStmt(s, held, defers, stack)
 	case *ast.ExprStmt:
 		w.handleCallEffects(s.X, held, defers, stack)
+		if isPanicCall(s.X) {
+			w.recordPanicLocks(held, defers, stack)
+		}
 	case *ast.IfStmt:
 		w.walkIfStmt(s, held, defers, stack)
 	case *ast.BlockStmt:
@@ -5352,11 +5556,7 @@ func stmtTerminates(stmt ast.Stmt) bool {
 	case *ast.IfStmt:
 		return s.Else != nil && stmtTerminates(s.Body) && stmtTerminates(s.Else)
 	case *ast.ExprStmt:
-		if call, ok := s.X.(*ast.CallExpr); ok {
-			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "panic" {
-				return true
-			}
-		}
+		return isPanicCall(s.X)
 	}
 	return false
 }
@@ -5374,11 +5574,7 @@ func stmtExitsFlow(stmt ast.Stmt) bool {
 	case *ast.IfStmt:
 		return s.Else != nil && stmtExitsFlow(s.Body) && stmtExitsFlow(s.Else)
 	case *ast.ExprStmt:
-		if call, ok := s.X.(*ast.CallExpr); ok {
-			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "panic" {
-				return true
-			}
-		}
+		return isPanicCall(s.X)
 	}
 	return false
 }
