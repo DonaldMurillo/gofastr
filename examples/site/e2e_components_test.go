@@ -951,7 +951,7 @@ func TestE2E_ComboboxEscapeDismisses(t *testing.T) {
 }
 
 func kanbanMove(key, arrow string) chromedp.Action[chromedp.Void] {
-	return evalVoid(`const item = document.querySelector('[data-hui-sort-key="` + key + `"]'); item.focus(); [' ', '` + arrow + `', ' '].forEach(k => item.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true})));`)
+	return evalVoid(`(() => { const item = document.querySelector('[data-hui-sort-key="` + key + `"]'); item.focus(); [' ', '` + arrow + `', ' '].forEach(k => item.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true}))); })()`)
 }
 
 func TestE2E_SortableKanbanDragPersist(t *testing.T) {
