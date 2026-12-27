@@ -1538,6 +1538,169 @@ func Start() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-conditional-reassignment-outer-func-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start(b bool) {
+	f := func() { mu.Unlock() }
+	if b {
+		f = noop
+	}
+	mu.Lock()
+	f()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-branch-local-shadowing-preserves-outer",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start(b bool) {
+	f := func() { mu.Unlock() }
+	if b {
+		f := noop
+		_ = f
+	}
+	if b {
+		var f func()
+		f = noop
+		_ = f
+	}
+	mu.Lock()
+	f()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-terminating-branch-reassignment-ignored",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start(b bool) {
+	f := func() { mu.Unlock() }
+	if b {
+		f = noop
+		return
+	}
+	mu.Lock()
+	f()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-switch-fallthrough-and-loop-reassignment",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start(n int) {
+	f := func() { mu.Unlock() }
+	switch n {
+	case 1:
+		f = noop
+		fallthrough
+	case 2:
+		mu.Lock()
+		f()
+		emit()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-loop-reassignment-next-iteration-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start() {
+	f := func() { mu.Unlock() }
+	for i := 0; i < 2; i++ {
+		mu.Lock()
+		f()
+		emit()
+		f = noop
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-transitive-local-func-alias-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func take() { mu.Lock() }
+func emit() {}
+func Start() {
+	f := take
+	g := f
+	g()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-transitive-alias-chain-value-semantics-and-swap",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func take() { mu.Lock() }
+func noop() {}
+func emit() {}
+func Start() {
+	f := take
+	g := f
+	h := g
+	f = noop
+	f, h = h, f
+	f()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-transitive-alias-deferred-and-conditional-defer-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func noop() {}
+func emit() {}
+func helper(b bool) {
+	f := func() { mu.Unlock() }
+	mu.Lock()
+	defer func() { f() }()
+	if b {
+		f = noop
+	}
+}
+func Start(b bool) {
+	helper(b)
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
