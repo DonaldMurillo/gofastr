@@ -130,6 +130,7 @@ type updater struct {
 
 	installMu sync.Mutex
 	installed bool
+	swapping  bool // an install in this process reached the swap
 }
 
 func (b *Battery) updaterFor() *updater {
@@ -382,6 +383,7 @@ func installLayout(platform update.Platform, name, bundleDir string) ([]update.U
 }
 
 func (u *updater) swap(newApp string, units []update.Unit) bool {
+	u.swapping = true
 	if !u.stageUnits(newApp, units) {
 		return false
 	}
@@ -541,6 +543,15 @@ func (u *updater) removeStaleOld() {
 	if !ok {
 		return
 	}
+	// An install the person started before this ran made the copy itself, and
+	// may have left it for them to put back by hand.
+	if !u.installMu.TryLock() {
+		return
+	}
+	defer u.installMu.Unlock()
+	if u.swapping {
+		return
+	}
 	// Under the install lock: another instance part way through an install
 	// holds the copy it moved aside, which its rollback needs. A busy lock
 	// leaves the leftover for a later launch.
@@ -550,6 +561,13 @@ func (u *updater) removeStaleOld() {
 	}
 	defer lock.Close()
 	units, _ := installLayout(platform, name, dir)
+	if anyMissing(units) {
+		return // the copies set aside may be the only ones left
+	}
+	u.removeOld(units)
+}
+
+func (u *updater) removeOld(units []update.Unit) {
 	removed := false
 	for _, unit := range units {
 		old := unit.Old()
@@ -565,6 +583,16 @@ func (u *updater) removeStaleOld() {
 	if removed {
 		u.b.logger.Info("desktop: removed the previous update's leftover bundle")
 	}
+}
+
+// anyMissing reports whether an installed path the app needs is not there.
+func anyMissing(units []update.Unit) bool {
+	for _, unit := range units {
+		if _, err := os.Lstat(unit.Current); err != nil && !unit.Absent(err) {
+			return true
+		}
+	}
+	return false
 }
 
 // stops the loop after one look so the
