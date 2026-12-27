@@ -36,6 +36,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/fieldtypeswitch"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/fixedtmp"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/floatnum"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/fmtformat"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/hygiene"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/intwrap"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/keytrim"
@@ -140,6 +141,7 @@ var repoAnalyzers = []*analysis.Analyzer{
 
 	allow.Guard(embedskip.Analyzer),
 	allow.Guard(floatnum.Analyzer),
+	allow.Guard(fmtformat.Analyzer),
 	allow.Guard(quoteident.Analyzer),
 
 	allow.Guard(keytrim.Analyzer),
@@ -188,7 +190,6 @@ var repoAnalyzers = []*analysis.Analyzer{
 	// Held back: fixture-tested and not registered, for the reason after
 	// each name.
 	//
-	//   fmtformat — 4 findings, all false positives on the consumer-side fix.
 	//   testgap — 40 findings; a test-quality heuristic, not an invariant.
 }
 
