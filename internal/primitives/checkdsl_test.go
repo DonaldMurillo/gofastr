@@ -4046,6 +4046,161 @@ func Start() {
 }`},
 			wantFail: false,
 		},
+		{
+			name: "no-call-under-lock-concrete-receiver-ignores-unrelated-type",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { emit() }
+func Start() {
+	a := A{}
+	mu.Lock()
+	a.Check()
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "no-call-under-lock-concrete-receiver-catches-matching-type",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { emit() }
+func Start() {
+	b := B{}
+	mu.Lock()
+	b.Check()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "no-call-under-lock-concrete-receiver-method-value-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { emit() }
+func Start(a A) {
+	fn := a.Check
+	mu.Lock()
+	fn()
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "no-call-under-lock-interface-receiver-stays-conservative",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { emit() }
+func Start(c Checker) {
+	mu.Lock()
+	c.Check()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-order-concrete-receiver-ignores-unrelated-type",
+			expr: "lock_order(a < b) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var a, b sync.Mutex
+type Safe struct{}
+func (Safe) Work() {}
+type Bad struct{}
+func (Bad) Work() { a.Lock(); a.Unlock() }
+func Start() {
+	s := Safe{}
+	b.Lock()
+	s.Work()
+	b.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-concrete-receiver-ignores-unrelated-type",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { _ = os.WriteFile("x", nil, 0600) }
+func Start() {
+	a := A{}
+	a.Check()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "forbid-call-concrete-receiver-catches-matching-type",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { _ = os.WriteFile("x", nil, 0600) }
+func Start() {
+	b := B{}
+	b.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-interface-receiver-stays-conservative",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check() { _ = os.WriteFile("x", nil, 0600) }
+func Start(c Checker) {
+	c.Check()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-type-assert-concrete-receiver-ignores-unrelated-type",
+			expr: "forbid_type_assert(Conn) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+type Conn struct{}
+type BadIface interface{ Close() }
+type A struct{}
+func (A) Check() {}
+type B struct{}
+func (B) Check(c *Conn) { _ = any(c).(BadIface) }
+func Start() {
+	a := A{}
+	a.Check()
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
