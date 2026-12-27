@@ -116,7 +116,7 @@ func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given
 	}
 	req := syntheticRequest(ctx, http.MethodPost, "/")
 	var result, out map[string]any
-	err := ch.inTx(ctx, func(ctx context.Context, ch *CrudHandler) error {
+	create := func(ctx context.Context, ch *CrudHandler) error {
 		res, err := ch.doCreate(context.WithValue(ctx, givenKeyKey{}, given), req, body)
 		if err != nil {
 			return err
@@ -124,7 +124,13 @@ func (ch *CrudHandler) createOne(ctx context.Context, body map[string]any, given
 		result = res
 		out, err = ch.scopedReadBack(ctx, res)
 		return err
-	})
+	}
+	var err error
+	if given != nil {
+		err = ch.inTx(ctx, create)
+	} else {
+		err = ch.runCreate(ctx, body, create)
+	}
 	if err != nil {
 		return nil, err
 	}

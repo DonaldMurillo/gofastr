@@ -33,6 +33,9 @@ var (
 	reasonEnvelopeBadKey       = i18n.Define("error.envelope.malformed_key", "malformed object key")
 	reasonEnvelopeDuplicateKey = i18n.Define("error.envelope.duplicate_key", "duplicate key {{key}}")
 	reasonEnvelopeUnknownKey   = i18n.Define("error.envelope.unknown_key", "unknown key {{key}} (expected {{expected}})")
+	reasonUnknownBodyField     = i18n.Define("error.unknown_field", "unknown field {{field}}")
+	reasonInvalidPagination    = i18n.Define("error.invalid_pagination", "{{param}} must be a positive integer")
+	reasonInvalidOffset        = i18n.Define("error.invalid_offset", "offset must be a non-negative integer")
 
 	reasonUnknownProjection = i18n.Define("error.unknown_projection_field", "unknown projection field")
 
