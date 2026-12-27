@@ -1987,10 +1987,13 @@ func evalLockRule(pkg *checkGoPkg, targetFiles []string, funcName string, makeWa
 	if funcName != "" && len(fns) == 0 {
 		return []string{fmt.Sprintf("target function %q not found", funcName)}
 	}
+	memo := map[helperMemoKey]helperMemoVal{}
 	seen := map[string]bool{}
 	var violations []string
 	for _, fn := range fns {
 		w := makeWalker(fn)
+		w.memo = memo
+		w.cycleMemo = map[helperMemoKey]helperMemoVal{}
 		w.walkFuncExitLocks(fn.decl.Body, map[string]bool{}, map[*checkFuncInfo]bool{fn: true})
 		for _, v := range w.violations {
 			if !seen[v] {
@@ -2025,6 +2028,17 @@ func allOrNamedFuncs(pkg *checkGoPkg, targetFiles []string, funcName string) []*
 	return out
 }
 
+type helperMemoKey struct {
+	helper  *checkFuncInfo
+	heldKey string
+	envKey  string
+}
+
+type helperMemoVal struct {
+	exit       map[string]bool
+	violations []string
+}
+
 type lockWalker struct {
 	pkg         *checkGoPkg
 	fn          *checkFuncInfo
@@ -2035,6 +2049,9 @@ type lockWalker struct {
 	env         *localEnv
 	targets     []*branchTarget
 	litStack    map[*ast.FuncLit]bool
+	memo        map[helperMemoKey]helperMemoVal
+	cycleMemo   map[helperMemoKey]helperMemoVal
+	cycleHits   map[*checkFuncInfo]bool
 	returnHeld  map[string]bool
 	violations  []string
 }
@@ -2877,11 +2894,26 @@ func (w *lockWalker) walkGoStmt(s *ast.GoStmt, held map[string]bool, defers *def
 	for _, arg := range s.Call.Args {
 		w.inspectExprCalls(arg, held, defers, stack)
 	}
+	w.walkGoBody(s.Call, fl, isLit, stack)
+}
+
+func (w *lockWalker) walkGoBody(call *ast.CallExpr, fl *ast.FuncLit, isLit bool, stack map[*checkFuncInfo]bool) {
+	savedEnv := w.env.clone()
+	defer func() { w.env = savedEnv }()
+	captured := w.captureCallArgs(call)
+	asyncHeld := map[string]bool{}
 	if isLit {
-		savedEnv := w.env.clone()
-		w.walkFuncLit(fl, s.Call.Args, nil, map[string]bool{}, stack)
-		w.env = savedEnv
+		w.walkFuncLit(fl, call.Args, captured, asyncHeld, stack)
+		return
 	}
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			w.evalTargetsCall(call, targets, captured, asyncHeld, stack)
+			return
+		}
+	}
+	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: w.fn.imports}
+	w.checkCallWhileHeld(h, captured, asyncHeld, stack)
 }
 
 func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, args []ast.Expr, captured *callArgBindings, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
@@ -2944,17 +2976,85 @@ func (w *lockWalker) resolveRecvVals(call *ast.CallExpr, captured *callArgBindin
 	return nil
 }
 
+type paramSpec struct {
+	name string
+	typ  ast.Expr
+}
+
+func fieldListParams(fl *ast.FieldList) []paramSpec {
+	if fl == nil {
+		return nil
+	}
+	var out []paramSpec
+	for _, field := range fl.List {
+		if len(field.Names) == 0 {
+			out = append(out, paramSpec{typ: field.Type})
+			continue
+		}
+		for _, nm := range field.Names {
+			out = append(out, paramSpec{name: nm.Name, typ: field.Type})
+		}
+	}
+	return out
+}
+
+func filterParamVal(typ ast.Expr, v localVal) localVal {
+	mayFn, mayLock, mayBool := classifyParamType(typ)
+	if !mayFn {
+		v.targets = nil
+	}
+	if !mayLock {
+		v.lockAliases = nil
+	}
+	if !mayBool {
+		v.tryLocks = nil
+	}
+	return v
+}
+
+func classifyParamType(typ ast.Expr) (mayFn, mayLock, mayBool bool) {
+	switch t := typ.(type) {
+	case *ast.FuncType:
+		return true, false, false
+	case *ast.StarExpr, *ast.StructType:
+		return false, true, false
+	case *ast.ArrayType, *ast.MapType, *ast.ChanType:
+		return false, false, false
+	case *ast.Ident:
+		return classifyIdentParamType(t.Name)
+	case *ast.SelectorExpr:
+		if id, ok := t.X.(*ast.Ident); ok && (id.Name == "context" || id.Name == "time") {
+			return false, false, false
+		}
+		return true, true, false
+	}
+	return true, true, false
+}
+
+func classifyIdentParamType(name string) (mayFn, mayLock, mayBool bool) {
+	if name == "bool" {
+		return false, false, true
+	}
+	switch name {
+	case "string", "error", "byte", "rune", "uintptr",
+		"int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64",
+		"float32", "float64", "complex64", "complex128":
+		return false, false, false
+	}
+	return true, true, false
+}
+
 func bindFieldListVals(env *localEnv, fl *ast.FieldList, vals []localVal) {
 	if env == nil || fl == nil {
 		return
 	}
-	names := fieldListParamNames(fl)
-	for i, name := range names {
+	for i, p := range fieldListParams(fl) {
 		var v localVal
 		if i < len(vals) {
-			v = vals[i]
+			v = filterParamVal(p.typ, vals[i])
 		}
-		env.declare(name, v)
+		env.declare(p.name, v)
 	}
 }
 
@@ -3382,7 +3482,7 @@ func (w *lockWalker) walkSelectClauses(label string, body *ast.BlockStmt, held m
 	defer w.popTarget()
 	for _, stmt := range body.List {
 		if cc, ok := stmt.(*ast.CommClause); ok && cc.Comm != nil {
-			w.inspectExprCalls(cc.Comm, held, defers, stack)
+			w.inspectSelectCommOperands(cc.Comm, held, defers, stack)
 		}
 	}
 	baseEnv := w.env.clone()
@@ -3416,18 +3516,35 @@ func (w *lockWalker) walkSelectClauses(label string, body *ast.BlockStmt, held m
 	}
 }
 
+func (w *lockWalker) inspectSelectCommOperands(comm ast.Stmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	switch c := comm.(type) {
+	case *ast.SendStmt:
+		w.inspectExprCalls(c.Chan, held, defers, stack)
+		w.inspectExprCalls(c.Value, held, defers, stack)
+	case *ast.AssignStmt:
+		for _, rhs := range c.Rhs {
+			w.inspectExprCalls(rhs, held, defers, stack)
+		}
+	default:
+		w.inspectExprCalls(comm, held, defers, stack)
+	}
+}
+
 func (w *lockWalker) walkSelectClause(cc *ast.CommClause, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) (map[string]bool, *deferStack, bool) {
 	w.pushEnv()
 	defer w.popEnv()
+	local := cloneStringBoolMap(held)
+	clauseDef := defers.clone()
 	if assign, ok := cc.Comm.(*ast.AssignStmt); ok {
 		isDef := assign.Tok == token.DEFINE
 		for _, lhs := range assign.Lhs {
+			w.inspectExprCalls(lhs, local, clauseDef, stack)
 			if id, ok := lhs.(*ast.Ident); ok {
 				w.bindLocal(id.Name, localVal{}, isDef)
 			}
 		}
 	}
-	return w.walkClauseStmts(cc.Body, held, defers, stack)
+	return w.walkClauseStmts(cc.Body, local, clauseDef, stack)
 }
 
 func (w *lockWalker) walkClauseBody(stmts []ast.Stmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) (map[string]bool, *deferStack, bool) {
@@ -3709,7 +3826,11 @@ func (w *lockWalker) checkCallWhileHeld(h callHit, captured *callArgBindings, he
 	w.recordForbiddenCallUnderLock(h, held)
 	var union map[string]bool
 	for _, helper := range w.pkg.samePkgCallees(w.fn.dir, h.call, h.imp) {
-		if stack[helper] || helper.decl.Body == nil {
+		if helper.decl.Body == nil {
+			continue
+		}
+		if stack[helper] {
+			w.markCycleHit(helper)
 			continue
 		}
 		exit := w.runHelperLockCheck(helper, h.call, captured, cloneStringBoolMap(held), stack)
@@ -3726,6 +3847,13 @@ func (w *lockWalker) checkCallWhileHeld(h callHit, captured *callArgBindings, he
 	}
 }
 
+func (w *lockWalker) markCycleHit(helper *checkFuncInfo) {
+	if w.cycleHits == nil {
+		w.cycleHits = map[*checkFuncInfo]bool{}
+	}
+	w.cycleHits[helper] = true
+}
+
 func (w *lockWalker) recordForbiddenCallUnderLock(h callHit, held map[string]bool) {
 	if w.heldLock == "" || !hasHeldLock(held, w.heldLock) {
 		return
@@ -3738,6 +3866,16 @@ func (w *lockWalker) recordForbiddenCallUnderLock(h callHit, held map[string]boo
 }
 
 func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+	subEnv := w.bindHelperEnv(helper.decl, call, captured)
+	key := helperMemoKey{
+		helper:  helper,
+		heldKey: sortedBoolKeys(held),
+		envKey:  frameMemoKey(subEnv.frames[0]),
+	}
+	if cached, ok := w.lookupHelperMemo(key); ok {
+		w.violations = append(w.violations, cached.violations...)
+		return cloneStringBoolMap(cached.exit)
+	}
 	stack[helper] = true
 	sub := &lockWalker{
 		pkg:         w.pkg,
@@ -3746,13 +3884,130 @@ func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExp
 		orderAfter:  w.orderAfter,
 		heldLock:    w.heldLock,
 		forbidCalls: w.forbidCalls,
-		env:         w.bindHelperEnv(helper.decl, call, captured),
+		env:         subEnv,
 		litStack:    w.litStack,
+		memo:        w.memo,
+		cycleMemo:   w.cycleMemo,
 	}
 	exit := sub.walkFuncExitLocks(helper.decl.Body, held, stack)
 	w.violations = append(w.violations, sub.violations...)
 	delete(stack, helper)
+	w.storeHelperMemo(helper, key, exit, sub)
 	return exit
+}
+
+func (w *lockWalker) lookupHelperMemo(key helperMemoKey) (helperMemoVal, bool) {
+	if cached, ok := w.memo[key]; ok {
+		return cached, true
+	}
+	if cached, ok := w.cycleMemo[key]; ok {
+		return cached, true
+	}
+	return helperMemoVal{}, false
+}
+
+func (w *lockWalker) storeHelperMemo(helper *checkFuncInfo, key helperMemoKey, exit map[string]bool, sub *lockWalker) {
+	closedSelf := sub.cycleHits[helper]
+	delete(sub.cycleHits, helper)
+	if closedSelf {
+		clear(w.cycleMemo)
+	}
+	val := helperMemoVal{
+		exit:       cloneStringBoolMap(exit),
+		violations: slices.Clone(sub.violations),
+	}
+	if len(sub.cycleHits) == 0 {
+		if w.memo != nil {
+			w.memo[key] = val
+		}
+		return
+	}
+	for hit := range sub.cycleHits {
+		w.markCycleHit(hit)
+	}
+	if w.cycleMemo != nil {
+		w.cycleMemo[key] = val
+	}
+}
+
+func sortedBoolKeys(m map[string]bool) string {
+	if len(m) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, ",")
+}
+
+func frameMemoKey(f localFrame) string {
+	if len(f.bindings) == 0 && len(f.lockAliases) == 0 && len(f.tryVars) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	writeBindingsKey(&b, f.bindings)
+	writeStringSliceMapKey(&b, "L:", f.lockAliases)
+	writeStringSliceMapKey(&b, "T:", f.tryVars)
+	return b.String()
+}
+
+func writeBindingsKey(b *strings.Builder, m map[string][]localTarget) {
+	if len(m) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k, targets := range m {
+		if len(targets) == 1 && targets[0].unknown {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		b.WriteString("B:")
+		b.WriteString(k)
+		b.WriteByte('=')
+		for i, t := range m[k] {
+			if i > 0 {
+				b.WriteByte('|')
+			}
+			b.WriteString(localTargetKey(t))
+		}
+		b.WriteByte(';')
+	}
+}
+
+func localTargetKey(t localTarget) string {
+	if t.unknown {
+		return "?"
+	}
+	if t.fn != nil {
+		return fmt.Sprintf("fn:%p", t.fn)
+	}
+	if len(t.lockOps) > 0 {
+		return fmt.Sprintf("op:%t:%s", t.isUnlock, strings.Join(t.lockOps, ","))
+	}
+	return "ex:" + lockExprName(t.expr)
+}
+
+func writeStringSliceMapKey(b *strings.Builder, prefix string, m map[string][]string) {
+	if len(m) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		b.WriteString(prefix)
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(strings.Join(m[k], ","))
+		b.WriteByte(';')
+	}
 }
 
 func (w *lockWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captured *callArgBindings) *localEnv {
@@ -3802,23 +4057,6 @@ func (w *lockWalker) lockOps(call *ast.CallExpr) ([]string, bool) {
 
 func (w *lockWalker) tryLockNames(e ast.Expr) []string {
 	return w.resolveLockNames(tryLockNameInExpr(e))
-}
-
-func fieldListParamNames(fl *ast.FieldList) []string {
-	if fl == nil {
-		return nil
-	}
-	var out []string
-	for _, field := range fl.List {
-		if len(field.Names) == 0 {
-			out = append(out, "")
-			continue
-		}
-		for _, nm := range field.Names {
-			out = append(out, nm.Name)
-		}
-	}
-	return out
 }
 
 func lockArgName(e ast.Expr) string {
