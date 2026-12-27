@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
@@ -41,6 +42,7 @@ func registerStringsDirect(phrases ...i18n.Phrase) {
 
 // RegisteredStrings returns the registered phrases by key.
 func RegisteredStrings() map[string]i18n.Phrase {
+	registry.Prepare()
 	ensureBuiltinStrings()
 	stringsMu.RLock()
 	defer stringsMu.RUnlock()
@@ -52,6 +54,7 @@ func StringsJSON(ctx context.Context) []byte {
 	if ctx == nil {
 		return nil
 	}
+	registry.Prepare()
 	ensureBuiltinStrings()
 	stringsMu.RLock()
 	keys := slices.Sorted(maps.Keys(sayPhrases))

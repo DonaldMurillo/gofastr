@@ -1117,9 +1117,10 @@ Register at package init: the host builds the behaviours block once, so
 `RegisterBehavior` panics after the host has frozen the registry (its
 first manifest), the same rule `RegisterStyle` keeps. To put off the
 work instead, call `registry.OnPrepare(fn)` from `init` and register
-inside `fn`: it runs once, before the first read of the registry, and
-every other reader waits for it, so `fn` must not read the registry
-itself. The built-in kit registers this way (`ui.EnsureRegistered`,
+inside `fn`: it runs once, before the first read of the registry or of
+the phrases `runtime.RegisterStrings` holds, and every other reader waits
+for it, so `fn` must not read either itself. Code that keeps its own list
+filled by such a function calls `registry.Prepare()` before reading it. The built-in kit registers this way (`ui.EnsureRegistered`,
 `headless.EnsureRegistered`, `interactive.EnsureRegistered`).
 `registry.RegisterBuiltins` is for the kit only: it registers past the
 freeze, where a name the manifest already left out stays out until the

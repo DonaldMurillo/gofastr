@@ -66,7 +66,7 @@ func scanNames(html string, skip []string) []string {
 
 // EagerNames returns the sorted names of every LoadAlways entry.
 func EagerNames() []string {
-	prepare()
+	Prepare()
 	mu.RLock()
 	if eagerCache != nil {
 		out := slices.Clone(eagerCache)
