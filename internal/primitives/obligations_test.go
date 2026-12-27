@@ -394,35 +394,16 @@ func findingStrings(fs []Finding) []string {
 	return out
 }
 
-func TestGoExportedFuncLitVarBodiesExcluded(t *testing.T) {
-	baseSrc := `package api
+type goAPISigCase struct {
+	name       string
+	old        string
+	new        string
+	wantChange bool
+}
 
-func bodyHelper(x int) int { return x }
-
-var privImpl = func(x int) int { return bodyHelper(x) }
-
-var Configure = func(x int) int { return x + 1 }
-var Alias = privImpl
-var PairA, PairB = func() (int, string) { return 1, "a" }()
-var Handlers = map[string]func(int) int{"a": func(x int) int { return x + 10 }}
-`
+func assertGoAPISigCases(t *testing.T, baseSrc string, cases []goAPISigCase) {
+	t.Helper()
 	baseSig := exportedAPISignature([]byte(baseSrc))
-	cases := []struct {
-		name       string
-		old        string
-		new        string
-		wantChange bool
-	}{
-		{"exported-funclit-body-only", "return x + 1 }", "return x + 2 }", false},
-		{"private-funclit-body-only", "return bodyHelper(x) }", "return bodyHelper(x) + 1 }", false},
-		{"helper-called-only-in-funclit-body", "func bodyHelper(x int) int", "func bodyHelper(x int, y int) int", false},
-		{"tuple-iife-body-only", `return 1, "a" }()`, `return 2, "b" }()`, false},
-		{"composite-funclit-body-only", "return x + 10 }}", "return x + 20 }}", false},
-		{"exported-funclit-sig-change", "var Configure = func(x int) int", "var Configure = func(x, y int) int", true},
-		{"private-funclit-sig-change", "var privImpl = func(x int) int", "var privImpl = func(x int) string", true},
-		{"tuple-iife-sig-change", "func() (int, string)", "func() (int64, string)", true},
-		{"composite-funclit-sig-change", `map[string]func(int) int{"a": func(x int) int`, `map[string]func(int) string{"a": func(x int) string`, true},
-	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			after := strings.Replace(baseSrc, tc.old, tc.new, 1)
@@ -437,5 +418,81 @@ var Handlers = map[string]func(int) int{"a": func(x int) int { return x + 10 }}
 				t.Fatalf("expected stable API signature:\nbase=%s\ngot=%s", baseSig, gotSig)
 			}
 		})
+	}
+}
+
+func TestGoExportedFuncLitVarBodiesExcluded(t *testing.T) {
+	baseSrc := `package api
+
+func bodyHelper(x int) int { return x }
+
+var privImpl = func(x int) int { return bodyHelper(x) }
+
+var Configure = func(x int) int { return x + 1 }
+var Alias = privImpl
+var PairA, PairB = func() (int, string) { return 1, "a" }()
+var Handlers = map[string]func(int) int{"a": func(x int) int { return x + 10 }}
+`
+	assertGoAPISigCases(t, baseSrc, []goAPISigCase{
+		{"exported-funclit-body-only", "return x + 1 }", "return x + 2 }", false},
+		{"private-funclit-body-only", "return bodyHelper(x) }", "return bodyHelper(x) + 1 }", false},
+		{"helper-called-only-in-funclit-body", "func bodyHelper(x int) int", "func bodyHelper(x int, y int) int", false},
+		{"tuple-iife-body-only", `return 1, "a" }()`, `return 2, "b" }()`, false},
+		{"composite-funclit-body-only", "return x + 10 }}", "return x + 20 }}", false},
+		{"exported-funclit-sig-change", "var Configure = func(x int) int", "var Configure = func(x, y int) int", true},
+		{"private-funclit-sig-change", "var privImpl = func(x int) int", "var privImpl = func(x int) string", true},
+		{"tuple-iife-sig-change", "func() (int, string)", "func() (int64, string)", true},
+		{"composite-funclit-sig-change", `map[string]func(int) int{"a": func(x int) int`, `map[string]func(int) string{"a": func(x int) string`, true},
+	})
+}
+
+func TestGoPrivateMethodDepsAndNonBasenameImports(t *testing.T) {
+	baseSrc := `package api
+
+import (
+	"fmt"
+	"gopkg.in/yaml.v2"
+)
+
+type item int
+type maker struct{}
+type other struct{}
+
+func newMaker() *maker { return &maker{} }
+func (maker) make() int { return 1 }
+func (*maker) build() item { return 0 }
+func (other) make() int { return 9 }
+func (maker) unused() int { return 2 }
+
+var m = newMaker()
+var Public = maker{}.make()
+var PublicFromVar = m.build()
+
+func Configure(n yaml.Unmarshaler) {
+	_ = fmt.Sprint(n)
+}
+`
+	assertGoAPISigCases(t, baseSrc, []goAPISigCase{
+		{"private-method-return-change", "func (maker) make() int", "func (maker) make() string", true},
+		{"private-method-receiver-change", "func (maker) make() int", "func (*maker) make() int", true},
+		{"var-receiver-method-return-change", "func (*maker) build() item", "func (*maker) build() string", true},
+		{"var-receiver-method-transitive-type", "type item int", "type item string", true},
+		{"gopkg-dot-version-import-swap", `"gopkg.in/yaml.v2"`, `"gopkg.in/yaml.v3"`, true},
+		{"private-method-body-only", "func (maker) make() int { return 1 }", "func (maker) make() int { return 2 }", false},
+		{"unrelated-receiver-same-method-name", "func (other) make() int", "func (other) make() string", false},
+		{"unused-private-method", "func (maker) unused() int", "func (maker) unused() string", false},
+		{"unused-body-only-import", `"fmt"`, `"strings"`, false},
+	})
+
+	customA := `package api
+import "github.com/acme/custom-codec"
+func Decode(c codec.Decoder) {}
+`
+	customB := `package api
+import "github.com/acme/custom-codec-v2"
+func Decode(c codec.Decoder) {}
+`
+	if exportedAPISignature([]byte(customA)) == exportedAPISignature([]byte(customB)) {
+		t.Fatalf("non-basename custom import path swap missed:\n%s", exportedAPISignature([]byte(customA)))
 	}
 }

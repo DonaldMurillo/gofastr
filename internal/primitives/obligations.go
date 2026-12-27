@@ -494,9 +494,10 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 		}
 	}
 	unexported := indexPackageUnexportedDecls(fset, parsed)
+	pkgDecls := indexPackageDeclNames(parsed)
 	items = append(items, referencedUnexportedDecls(unexported, seeds, nodesByFile)...)
 	for _, f := range parsed {
-		items = append(items, referencedExportImports(f, nodesByFile[f])...)
+		items = append(items, referencedExportImports(f, nodesByFile[f], pkgDecls)...)
 	}
 	slices.Sort(items)
 	return strings.Join(items, "\n")
@@ -682,18 +683,46 @@ func indexPackageUnexportedDecls(fset *token.FileSet, files []*ast.File) map[str
 	return out
 }
 
+func indexPackageDeclNames(files []*ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			recordDeclNames(decl, out)
+		}
+	}
+	return out
+}
+
+func recordDeclNames(decl ast.Decl, out map[string]bool) {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		if d.Recv == nil && d.Name.Name != "_" {
+			out[d.Name.Name] = true
+		}
+	case *ast.GenDecl:
+		for _, sp := range d.Specs {
+			recordSpecNames(sp, out)
+		}
+	}
+}
+
+func recordSpecNames(sp ast.Spec, out map[string]bool) {
+	switch s := sp.(type) {
+	case *ast.TypeSpec:
+		out[s.Name.Name] = true
+	case *ast.ValueSpec:
+		for _, nm := range s.Names {
+			if nm.Name != "_" {
+				out[nm.Name] = true
+			}
+		}
+	}
+}
+
 func indexUnexportedFileDecl(fset *token.FileSet, owner *ast.File, decl ast.Decl, out map[string][]unexportedDecl) {
 	switch d := decl.(type) {
 	case *ast.FuncDecl:
-		if d.Recv != nil || d.Name.IsExported() || d.Name.Name == "init" || d.Name.Name == "_" {
-			return
-		}
-		stub := &ast.FuncDecl{Name: d.Name, Type: d.Type}
-		out[d.Name.Name] = append(out[d.Name.Name], unexportedDecl{
-			owner: owner,
-			line:  "ref-func:" + formatASTNode(fset, stub),
-			nodes: []ast.Node{stub},
-		})
+		indexUnexportedFuncDecl(fset, owner, d, out)
 	case *ast.GenDecl:
 		switch d.Tok {
 		case token.TYPE:
@@ -702,6 +731,87 @@ func indexUnexportedFileDecl(fset *token.FileSet, owner *ast.File, decl ast.Decl
 			indexUnexportedConsts(fset, owner, d, out)
 		case token.VAR:
 			indexUnexportedVars(fset, owner, d, out)
+		}
+	}
+}
+
+func indexUnexportedFuncDecl(fset *token.FileSet, owner *ast.File, d *ast.FuncDecl, out map[string][]unexportedDecl) {
+	if d.Name.IsExported() || d.Name.Name == "_" {
+		return
+	}
+	if d.Recv == nil && d.Name.Name == "init" {
+		return
+	}
+	stub := &ast.FuncDecl{Recv: d.Recv, Name: d.Name, Type: d.Type}
+	if d.Recv == nil {
+		out[d.Name.Name] = append(out[d.Name.Name], unexportedDecl{
+			owner: owner,
+			line:  "ref-func:" + formatASTNode(fset, stub),
+			nodes: []ast.Node{stub},
+		})
+		return
+	}
+	entry := unexportedDecl{
+		owner: owner,
+		line:  "ref-method:" + formatASTNode(fset, stub),
+		nodes: []ast.Node{stub},
+	}
+	if recv := recvBaseTypeName(d.Recv); recv != "" {
+		recvKey := "method:" + recv + "." + d.Name.Name
+		out[recvKey] = append(out[recvKey], entry)
+	}
+	fallbackKey := "method:" + d.Name.Name
+	out[fallbackKey] = append(out[fallbackKey], entry)
+}
+
+func recvBaseTypeName(fl *ast.FieldList) string {
+	if fl == nil || len(fl.List) == 0 {
+		return ""
+	}
+	return exprTypeName(fl.List[0].Type)
+}
+
+func exprTypeName(e ast.Expr) string {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
+		case *ast.Ident:
+			return x.Name
+		default:
+			return ""
+		}
+	}
+}
+
+func selectorReceiverTypeName(e ast.Expr) string {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.UnaryExpr:
+			if x.Op == token.AND {
+				e = x.X
+				continue
+			}
+			return ""
+		case *ast.CompositeLit:
+			return exprTypeName(x.Type)
+		case *ast.CallExpr:
+			if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 {
+				return exprTypeName(x.Args[0])
+			}
+			return ""
+		case *ast.StarExpr, *ast.IndexExpr, *ast.IndexListExpr:
+			return exprTypeName(x)
+		default:
+			return ""
 		}
 	}
 }
@@ -784,6 +894,7 @@ func visitDeclIdentNode(n ast.Node, unexported map[string][]unexportedDecl, out 
 		return false
 	case *ast.SelectorExpr:
 		collectExprDeclRefs(x.X, unexported, out)
+		collectSelectorMethodRef(x, unexported, out)
 		return false
 	case *ast.TypeSpec:
 		collectFieldListDeclRefs(x.TypeParams, unexported, out)
@@ -801,6 +912,30 @@ func visitDeclIdentNode(n ast.Node, unexported map[string][]unexportedDecl, out 
 	return true
 }
 
+func collectSelectorMethodRef(sel *ast.SelectorExpr, unexported map[string][]unexportedDecl, out *[]string) {
+	if sel.Sel.IsExported() {
+		return
+	}
+	if recv := selectorReceiverTypeName(sel.X); recv != "" {
+		recvKey := "method:" + recv + "." + sel.Sel.Name
+		if _, ok := unexported[recvKey]; ok {
+			*out = append(*out, recvKey)
+			return
+		}
+	}
+	if id, ok := sel.X.(*ast.Ident); ok {
+		recvKey := "method:" + id.Name + "." + sel.Sel.Name
+		if _, ok := unexported[recvKey]; ok {
+			*out = append(*out, recvKey)
+			return
+		}
+	}
+	fallbackKey := "method:" + sel.Sel.Name
+	if _, ok := unexported[fallbackKey]; ok {
+		*out = append(*out, fallbackKey)
+	}
+}
+
 func collectExprDeclRefs(e ast.Expr, unexported map[string][]unexportedDecl, out *[]string) {
 	if e != nil {
 		collectDeclIdentRefs(e, unexported, out)
@@ -813,18 +948,33 @@ func collectFieldListDeclRefs(fl *ast.FieldList, unexported map[string][]unexpor
 	}
 }
 
-func referencedExportImports(f *ast.File, nodes []ast.Node) []string {
-	byName, out := fileImportMap(f)
+func referencedExportImports(f *ast.File, nodes []ast.Node, pkgDecls map[string]bool) []string {
+	byName, unaliased, out := fileImportMap(f)
+	matchedUnaliased := map[string]bool{}
+	unresolved := false
 	for name := range usedSelectorIdents(nodes) {
 		if impPath, ok := byName[name]; ok {
 			out = append(out, "import:"+name+"="+impPath)
+			matchedUnaliased[impPath] = true
+			continue
+		}
+		if !pkgDecls[name] {
+			unresolved = true
+		}
+	}
+	if unresolved {
+		for _, impPath := range unaliased {
+			if !matchedUnaliased[impPath] {
+				out = append(out, "import:?="+impPath)
+			}
 		}
 	}
 	return out
 }
 
-func fileImportMap(f *ast.File) (map[string]string, []string) {
+func fileImportMap(f *ast.File) (map[string]string, []string, []string) {
 	byName := map[string]string{}
+	var unaliased []string
 	var dotImports []string
 	for _, imp := range f.Imports {
 		impPath, err := strconv.Unquote(imp.Path.Value)
@@ -833,6 +983,7 @@ func fileImportMap(f *ast.File) (map[string]string, []string) {
 		}
 		if imp.Name == nil {
 			byName[defaultImportName(impPath)] = impPath
+			unaliased = append(unaliased, impPath)
 			continue
 		}
 		switch imp.Name.Name {
@@ -843,7 +994,7 @@ func fileImportMap(f *ast.File) (map[string]string, []string) {
 			byName[imp.Name.Name] = impPath
 		}
 	}
-	return byName, dotImports
+	return byName, unaliased, dotImports
 }
 
 func usedSelectorIdents(nodes []ast.Node) map[string]bool {
@@ -863,15 +1014,24 @@ func usedSelectorIdents(nodes []ast.Node) map[string]bool {
 
 func defaultImportName(impPath string) string {
 	base := path.Base(impPath)
-	if len(base) >= 2 && base[0] == 'v' {
-		if _, err := strconv.Atoi(base[1:]); err == nil {
-			parent := path.Dir(impPath)
-			if parent != "." && parent != "/" {
-				return path.Base(parent)
-			}
+	if isGoVersionTag(base) {
+		parent := path.Dir(impPath)
+		if parent != "." && parent != "/" {
+			base = path.Base(parent)
 		}
 	}
+	if dot := strings.LastIndexByte(base, '.'); dot > 0 && isGoVersionTag(base[dot+1:]) {
+		base = base[:dot]
+	}
 	return base
+}
+
+func isGoVersionTag(s string) bool {
+	if len(s) < 2 || s[0] != 'v' {
+		return false
+	}
+	_, err := strconv.Atoi(s[1:])
+	return err == nil
 }
 
 func structFieldsSignature(src []byte) string {
