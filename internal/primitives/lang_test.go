@@ -1885,6 +1885,52 @@ export class InlineAPI { run<T extends Record<string, unknown>>(x: T): T { retur
 				{"inline-nested-generic-method-body", "InlineAPI { run<T extends Record<string, unknown>>(x: T): T { return x; } }", "InlineAPI { run<T extends Record<string, unknown>>(x: T): T { return { ...x }; } }"},
 			},
 		},
+		{
+			name: "ts-namespaces",
+			base: `import type { Shared } from './v1';
+export namespace InlineNS { export interface Options { size: number; } export function run(x: number): void { console.log(x); } }
+export namespace API {
+  interface Internal { tag: string; }
+  function helper(): number { return 1; }
+  export interface Options {
+    size: number;
+    shared: Shared;
+  }
+  export function configure(opts: Options, inner: Internal): void {
+    console.log(opts, inner);
+  }
+  export namespace V2 {
+    export type Mode = "fast" | "safe";
+  }
+}
+export declare namespace Ambient {
+  interface Config {
+    host: string;
+  }
+  function connect(cfg: Config): void;
+  namespace Sub {
+    type Flag = boolean;
+  }
+}
+`,
+			expectChange: []apiSurfaceCase{
+				{"inline-ns-interface-field-type", "export namespace InlineNS { export interface Options { size: number; }", "export namespace InlineNS { export interface Options { size: string; }"},
+				{"inline-ns-fn-add-param", "export function run(x: number): void", "export function run(x: number, y: number): void"},
+				{"multiline-ns-interface-field", "    size: number;", "    size: string;"},
+				{"multiline-ns-fn-param", "export function configure(opts: Options, inner: Internal): void", "export function configure(opts: Options, inner: Internal, strict: boolean): void"},
+				{"multiline-ns-referenced-internal-type", "interface Internal { tag: string; }", "interface Internal { tag: number; }"},
+				{"multiline-ns-outer-import", "from './v1';", "from './v2';"},
+				{"nested-ns-type-change", `export type Mode = "fast" | "safe";`, `export type Mode = "fast";`},
+				{"ambient-ns-interface-field", "    host: string;", "    host: number;"},
+				{"ambient-ns-fn-param", "function connect(cfg: Config): void;", "function connect(cfg: Config, retries: number): void;"},
+				{"ambient-nested-ns-type", "    type Flag = boolean;", "    type Flag = number;"},
+			},
+			expectStable: []apiSurfaceCase{
+				{"inline-ns-fn-body", "{ console.log(x); }", "{ console.warn(x); }"},
+				{"multiline-ns-fn-body", "    console.log(opts, inner);", "    console.warn(opts, inner);"},
+				{"multiline-ns-private-helper", "function helper(): number { return 1; }", "function helper(n: number): number { return n; }"},
+			},
+		},
 	}
 	for _, s := range suites {
 		t.Run(s.name, func(t *testing.T) {
@@ -1973,6 +2019,47 @@ macro_rules! internal_only {
 			{"edit-exported-macro-expansion-body", "() => { 1 };", "() => { 2 };"},
 			{"edit-inline-exported-macro-body", "{ 10 }", "{ 20 }"},
 			{"edit-internal-non-exported-macro", "() => { 99 };", "($a:expr) => { $a };"},
+		},
+	)
+}
+
+func TestLanguageAdapterPythonGenericFunctions(t *testing.T) {
+	py := PythonAdapter()
+	onlyGen := []byte("def configure[T](x: T) -> T:\n    return x\n")
+	if got, ok := py.APISurface(TriggerExportedAPI, onlyGen); !ok || got == "" {
+		t.Fatalf("expected non-empty API surface for generic def, got ok=%v surface=%q", ok, got)
+	}
+	if spans := py.FuncSpans("mod.py", onlyGen); len(spans) != 1 || spans[0].Name != "configure" {
+		t.Fatalf("expected FuncSpans to include generic def configure, got %+v", spans)
+	}
+	base := []byte(`type Mapping[K, V: list[int]] = dict[K, V]
+
+def configure[T](x: T) -> T:
+    return x
+
+async def fetch[T: dict[str, list[int]], **P](item: T) -> list[T]:
+    return [item]
+
+class Box[T: list[int]]:
+    def map[U](self, val: T) -> U:
+        return val
+
+    def _hidden[U](self, val: U) -> U:
+        return val
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"generic-fn-add-param", "def configure[T](x: T) -> T:", "def configure[T](x: T, y: T) -> T:"},
+			{"generic-fn-remove", "def configure[T](x: T) -> T:\n    return x\n\n", ""},
+			{"generic-async-nested-bound", "T: dict[str, list[int]]", "T: dict[str, list[str]]"},
+			{"generic-method-add-param", "def map[U](self, val: T) -> U:", "def map[U](self, val: T, extra: U) -> U:"},
+			{"generic-type-alias-nested-bound", "type Mapping[K, V: list[int]] = dict[K, V]", "type Mapping[K, V: list[str]] = dict[K, V]"},
+		},
+		[]apiSurfaceCase{
+			{"generic-fn-body", "    return x", "    return x or x"},
+			{"generic-async-body", "    return [item]", "    return [item, item]"},
+			{"generic-method-body", "        return val", "        return val or val"},
+			{"generic-private-method", "    def _hidden[U](self, val: U) -> U:", "    def _hidden[U](self, val: U, n: int) -> U:"},
 		},
 	)
 }
