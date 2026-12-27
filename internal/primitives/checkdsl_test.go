@@ -4364,3 +4364,88 @@ func Start() {
 	}
 	runCheckDSLCases(t, cases, scope)
 }
+
+func TestCheckDSLVersionedImportBindings(t *testing.T) {
+	scope := []string{"pkg/a/"}
+	cases := []checkDSLCase{
+		{
+			name: "gopkg-dot-version-forbid-call",
+			expr: "forbid_call(gopkg.in/yaml.v3.Unmarshal) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "gopkg.in/yaml.v3"
+func Start() { _ = yaml.Unmarshal(nil, nil) }`},
+			wantFail: true,
+		},
+		{
+			name: "major-version-suffix-forbid-call",
+			expr: "forbid_call(github.com/acme/parser/v2.Parse) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "github.com/acme/parser/v2"
+func Start() { _ = parser.Parse(nil) }`},
+			wantFail: true,
+		},
+		{
+			name: "go-prefixed-versioned-forbid-call",
+			expr: "forbid_call(github.com/redis/go-redis/v9.NewClient) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "github.com/redis/go-redis/v9"
+func Start() { _ = redis.NewClient(nil) }`},
+			wantFail: true,
+		},
+		{
+			name: "hyphenated-custom-external-import-forbid-call",
+			expr: "forbid_call(github.com/acme/custom-codec.Decode) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "github.com/acme/custom-codec"
+func Start() { _ = codec.Decode(nil) }`},
+			wantFail: true,
+		},
+		{
+			name: "in-repo-custom-pkg-name-forbid-call",
+			expr: "forbid_call(github.com/acme/app/pkg/my-util.Run) func=Start",
+			files: map[string]string{
+				"go.mod":           "module github.com/acme/app\n\ngo 1.24\n",
+				"pkg/my-util/u.go": "package myutil\nfunc Run() {}\n",
+				"pkg/a/a.go":       "package a\nimport \"github.com/acme/app/pkg/my-util\"\nfunc Start() { myutil.Run() }\n",
+			},
+			wantFail: true,
+		},
+		{
+			name: "gopkg-dot-version-require-call-passes",
+			expr: "require_call(gopkg.in/yaml.v3.Unmarshal) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "gopkg.in/yaml.v3"
+func Start() { _ = yaml.Unmarshal(nil, nil) }`},
+			wantFail: false,
+		},
+		{
+			name: "gopkg-dot-version-aliased-short-target-forbid-call",
+			expr: "forbid_call(yaml.Unmarshal) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import y "gopkg.in/yaml.v3"
+func Start() { _ = y.Unmarshal(nil, nil) }`},
+			wantFail: true,
+		},
+		{
+			name: "gopkg-dot-version-wildcard-forbid-call",
+			expr: "forbid_call(gopkg.in/yaml.v3.*) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "gopkg.in/yaml.v3"
+func Start() { _ = yaml.Marshal(nil) }`},
+			wantFail: true,
+		},
+		{
+			name: "gopkg-dot-version-does-not-false-positive-same-pkg-func",
+			expr: "forbid_call(yaml) func=Start",
+			files: map[string]string{
+				"pkg/a/yaml.go": `package a
+func yaml() {}`,
+				"pkg/a/a.go": `package a
+import "gopkg.in/yaml.v3"
+func Start() { _ = yaml.Unmarshal(nil, nil) }`,
+			},
+			wantFail: false,
+		},
+	}
+	runCheckDSLCases(t, cases, scope)
+}

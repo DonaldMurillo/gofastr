@@ -487,6 +487,8 @@ type pkgVarInit struct {
 
 type checkGoPkg struct {
 	fset              *token.FileSet
+	modPath           string
+	importPkgNames    map[string]string
 	files             map[string]*ast.File
 	fileImports       map[string]importAliases
 	funcsByDir        map[string]map[string][]*checkFuncInfo
@@ -507,6 +509,8 @@ func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []strin
 	}
 	pkg := &checkGoPkg{
 		fset:              token.NewFileSet(),
+		modPath:           readGoModulePath(fsys),
+		importPkgNames:    map[string]string{},
 		files:             map[string]*ast.File{},
 		fileImports:       map[string]importAliases{},
 		funcsByDir:        map[string]map[string][]*checkFuncInfo{},
@@ -566,7 +570,7 @@ func (p *checkGoPkg) loadFile(fsys fs.FS, dir, rel string) error {
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", rel, err)
 	}
-	aliases := parseImportAliases(f)
+	aliases := p.parseImportAliases(fsys, f)
 	p.files[rel] = f
 	p.fileImports[rel] = aliases
 	for _, decl := range f.Decls {
@@ -650,8 +654,9 @@ func (p *checkGoPkg) recordPkgVarInits(dir, rel string, d *ast.GenDecl, aliases 
 	}
 }
 
-func parseImportAliases(f *ast.File) importAliases {
+func (p *checkGoPkg) parseImportAliases(fsys fs.FS, f *ast.File) importAliases {
 	out := importAliases{byAlias: map[string]string{}}
+	var unaliased []string
 	for _, spec := range f.Imports {
 		impPath, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -667,9 +672,127 @@ func parseImportAliases(f *ast.File) importAliases {
 			}
 			continue
 		}
-		out.byAlias[path.Base(impPath)] = impPath
+		unaliased = append(unaliased, impPath)
+	}
+	if len(unaliased) == 0 {
+		return out
+	}
+	var usedSels map[string]bool
+	for _, impPath := range unaliased {
+		name := p.resolveImportBindingName(fsys, f, impPath, &usedSels, out.byAlias)
+		out.byAlias[name] = impPath
 	}
 	return out
+}
+
+func (p *checkGoPkg) resolveImportBindingName(fsys fs.FS, f *ast.File, impPath string, usedSels *map[string]bool, taken map[string]string) string {
+	if inRepo := p.resolveInRepoPkgName(fsys, impPath); inRepo != "" {
+		return inRepo
+	}
+	base := defaultImportName(impPath)
+	if token.IsIdentifier(base) {
+		return base
+	}
+	if s, ok := strings.CutPrefix(base, "go-"); ok && token.IsIdentifier(s) {
+		return s
+	}
+	if s, ok := strings.CutSuffix(base, "-go"); ok && token.IsIdentifier(s) {
+		return s
+	}
+	if *usedSels == nil {
+		*usedSels = usedSelectorIdents([]ast.Node{f})
+	}
+	for _, cand := range nonIdentImportCandidates(base) {
+		if (*usedSels)[cand] && taken[cand] == "" {
+			return cand
+		}
+	}
+	return base
+}
+
+func nonIdentImportCandidates(base string) []string {
+	var out []string
+	add := func(s string) {
+		if token.IsIdentifier(s) && s != "go" && !isGoVersionTag(s) {
+			out = append(out, s)
+		}
+	}
+	add(strings.NewReplacer("-", "", ".", "").Replace(base))
+	add(strings.NewReplacer("-", "_", ".", "_").Replace(base))
+	parts := strings.FieldsFunc(base, func(r rune) bool { return r == '-' || r == '.' })
+	for i := len(parts) - 1; i >= 0; i-- {
+		add(parts[i])
+	}
+	return out
+}
+
+func readGoModulePath(fsys fs.FS) string {
+	data, err := fs.ReadFile(fsys, "go.mod")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "module "); ok {
+			if i := strings.Index(rest, "//"); i >= 0 {
+				rest = rest[:i]
+			}
+			rest = strings.TrimSpace(rest)
+			if unq, err := strconv.Unquote(rest); err == nil {
+				return unq
+			}
+			return rest
+		}
+	}
+	return ""
+}
+
+func (p *checkGoPkg) resolveInRepoPkgName(fsys fs.FS, impPath string) string {
+	if p.modPath == "" {
+		return ""
+	}
+	relDir, ok := inRepoImportDir(p.modPath, impPath)
+	if !ok {
+		return ""
+	}
+	if cached, found := p.importPkgNames[relDir]; found {
+		return cached
+	}
+	name := readDirGoPackageName(fsys, relDir)
+	p.importPkgNames[relDir] = name
+	return name
+}
+
+func inRepoImportDir(modPath, impPath string) (string, bool) {
+	if impPath == modPath {
+		return ".", true
+	}
+	if rest, ok := strings.CutPrefix(impPath, modPath+"/"); ok {
+		return rest, true
+	}
+	return "", false
+}
+
+func readDirGoPackageName(fsys fs.FS, dir string) string {
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.IsDir() || !isNonTestGoFile(e.Name()) {
+			continue
+		}
+		rel := path.Join(dir, e.Name())
+		src, err := fs.ReadFile(fsys, rel)
+		if err != nil || extractGoFileBuildConstraint(rel, src) == "ignore" {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.PackageClauseOnly)
+		if err == nil && f.Name != nil && f.Name.Name != "" {
+			return f.Name.Name
+		}
+	}
+	return ""
 }
 
 func recvTypeName(fn *ast.FuncDecl) string {
@@ -821,12 +944,19 @@ func callMatchesTarget(call *ast.CallExpr, imp importAliases, target string) boo
 	return matchesUnqualifiedPkgCall(raw, canonical, imp, target)
 }
 
+func importPathMatchesShortPkg(impPath, pkg string) bool {
+	if impPath == pkg || strings.HasSuffix(impPath, "/"+pkg) {
+		return true
+	}
+	return !strings.Contains(pkg, "/") && (path.Base(impPath) == pkg || defaultImportName(impPath) == pkg)
+}
+
 func matchesDotPkgWildcard(call *ast.CallExpr, imp importAliases, pkg string) bool {
 	if _, ok := unwrapCallFun(call.Fun).(*ast.Ident); !ok {
 		return false
 	}
 	for _, dot := range imp.dotPkgs {
-		if dot == pkg || path.Base(dot) == pkg || strings.HasSuffix(dot, "/"+pkg) {
+		if importPathMatchesShortPkg(dot, pkg) {
 			return true
 		}
 	}
@@ -839,11 +969,13 @@ func matchesUnqualifiedPkgCall(raw, canonical string, imp importAliases, target 
 		return false
 	}
 	pkg, fn := target[:idx], target[idx+1:]
-	if !strings.Contains(pkg, "/") && (strings.HasSuffix(canonical, "/"+pkg+"."+fn) || canonical == pkg+"."+fn) {
-		return true
+	if !strings.Contains(pkg, "/") {
+		if cIdx := strings.LastIndexByte(canonical, '.'); cIdx > 0 && canonical[cIdx+1:] == fn && importPathMatchesShortPkg(canonical[:cIdx], pkg) {
+			return true
+		}
 	}
 	for _, dot := range imp.dotPkgs {
-		if (dot == pkg || path.Base(dot) == pkg || strings.HasSuffix(dot, "/"+pkg)) && raw == fn {
+		if importPathMatchesShortPkg(dot, pkg) && raw == fn {
 			return true
 		}
 	}
@@ -855,8 +987,7 @@ func matchesPkgPrefix(canonical, pkg string) bool {
 	if i <= 0 {
 		return false
 	}
-	prefix := canonical[:i]
-	return prefix == pkg || strings.HasSuffix(prefix, "/"+pkg)
+	return importPathMatchesShortPkg(canonical[:i], pkg)
 }
 
 func matchingTargetFuncs(pkg *checkGoPkg, targetFiles []string, name string) []*checkFuncInfo {
