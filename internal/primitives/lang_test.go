@@ -263,8 +263,15 @@ invariants:
 	v := c.EvaluateCoChange([]string{"app/auth.py"},
 		func(string) ([]byte, error) { return beforePy, nil },
 		func(string) ([]byte, error) { return fieldEdit, nil })
-	if len(v) != 1 || v[0].When != TriggerStructField {
-		t.Fatalf("Python struct_field_changed mismatch: %+v", v)
+	if len(v) != 2 || v[0].When != TriggerExportedAPI || v[1].When != TriggerStructField {
+		t.Fatalf("Python public field change mismatch: %+v", v)
+	}
+	privEdit := []byte(strings.Replace(string(beforePy), "issuer: str", "issuer: str\n    _internal: int", 1))
+	vp := c.EvaluateCoChange([]string{"app/auth.py"},
+		func(string) ([]byte, error) { return beforePy, nil },
+		func(string) ([]byte, error) { return privEdit, nil })
+	if len(vp) != 1 || vp[0].When != TriggerStructField {
+		t.Fatalf("Python private field struct_field_changed mismatch: %+v", vp)
 	}
 }
 
@@ -725,5 +732,23 @@ export default defaultFn;
 		if gotAPI == baseAPI {
 			t.Fatalf("%s: expected API surface change, remained:\n%s", m.name, gotAPI)
 		}
+	}
+}
+
+func TestLanguageAdapterRustImplReceiverSurface(t *testing.T) {
+	rs := RustAdapter()
+	implA := []byte("pub struct A;\npub struct B;\nimpl A {\n    pub fn new() -> Self { Self }\n}\n")
+	implB := []byte("pub struct A;\npub struct B;\nimpl B {\n    pub fn new() -> Self { Self }\n}\n")
+	apiA, _ := rs.APISurface(TriggerExportedAPI, implA)
+	apiB, _ := rs.APISurface(TriggerExportedAPI, implB)
+	if apiA == apiB || !strings.Contains(apiA, "impl A::pub fn new() -> Self") {
+		t.Fatalf("Rust impl receiver API surface mismatch: A=%q B=%q", apiA, apiB)
+	}
+	inlineA := []byte("pub struct A;\npub struct B;\nimpl A { pub fn new() -> Self { Self } }\n")
+	inlineB := []byte("pub struct A;\npub struct B;\nimpl B { pub fn new() -> Self { Self } }\n")
+	inA, _ := rs.APISurface(TriggerExportedAPI, inlineA)
+	inB, _ := rs.APISurface(TriggerExportedAPI, inlineB)
+	if inA == inB || !strings.Contains(inA, "impl A::pub fn new() -> Self") {
+		t.Fatalf("Rust inline impl receiver API surface mismatch: A=%q B=%q", inA, inB)
 	}
 }

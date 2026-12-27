@@ -2351,10 +2351,14 @@ func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held, deferred map[string
 }
 
 func (w *lockWalker) walkGoStmt(s *ast.GoStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
+	fl, isLit := unwrapCallFun(s.Call.Fun).(*ast.FuncLit)
+	if !isLit {
+		w.inspectExprCalls(s.Call.Fun, held, deferred, stack)
+	}
 	for _, arg := range s.Call.Args {
 		w.inspectExprCalls(arg, held, deferred, stack)
 	}
-	if fl, ok := unwrapCallFun(s.Call.Fun).(*ast.FuncLit); ok {
+	if isLit {
 		w.walkFuncLit(fl, s.Call.Args, map[string]bool{}, stack)
 	}
 }

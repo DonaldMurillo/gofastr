@@ -1798,30 +1798,71 @@ func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
 
 func rustExportedSurface(lines, structLines []string) string {
 	var out []string
+	curImpl := ""
+	implEnd := 0
 	for i := 0; i < len(lines); i++ {
+		if i+1 > implEnd {
+			curImpl = ""
+		}
+		if _, openIdx, ok := rustImplHeader(lines, structLines, i); ok {
+			implHeader, _ := collectSigHeader(lines, structLines, i, '{')
+			end := braceBlockEnd(structLines, openIdx)
+			if end == openIdx+1 {
+				out = append(out, rustInlineImplPubItems(implHeader, lines[openIdx], structLines[openIdx])...)
+				i = openIdx
+				continue
+			}
+			curImpl = implHeader
+			implEnd = end
+			i = openIdx
+			continue
+		}
 		if !reRsPub.MatchString(structLines[i]) {
 			continue
 		}
-		if reRsPubUse.MatchString(structLines[i]) {
-			stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
-			out = append(out, stmt)
-			i = endIdx
-			continue
-		}
-		if reRsAPIBlock.MatchString(structLines[i]) {
-			if openIdx, ok := findBraceOpen(structLines, i); ok {
-				end := braceBlockEnd(structLines, openIdx)
-				out = append(out, normalizeBlockLines(lines[i:end]))
-				i = end - 1
-				continue
-			}
-		}
-		header, endIdx := collectSigHeader(lines, structLines, i, '{')
-		out = append(out, header)
-		i = endIdx
+		item, nextIdx := rustPubItemSurface(lines, structLines, i, curImpl)
+		out = append(out, item)
+		i = nextIdx
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
+}
+
+func rustPubItemSurface(lines, structLines []string, i int, curImpl string) (string, int) {
+	prefix := ""
+	if curImpl != "" {
+		prefix = curImpl + "::"
+	}
+	if reRsPubUse.MatchString(structLines[i]) {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		return prefix + stmt, endIdx
+	}
+	if reRsAPIBlock.MatchString(structLines[i]) {
+		if openIdx, ok := findBraceOpen(structLines, i); ok {
+			end := braceBlockEnd(structLines, openIdx)
+			return prefix + normalizeBlockLines(lines[i:end]), end - 1
+		}
+	}
+	header, endIdx := collectSigHeader(lines, structLines, i, '{')
+	return prefix + header, endIdx
+}
+
+func rustInlineImplPubItems(implHeader, rawLine, structLine string) []string {
+	open := strings.IndexByte(structLine, '{')
+	close := strings.LastIndexByte(structLine, '}')
+	if open < 0 || close <= open {
+		return nil
+	}
+	bodyRaw := strings.TrimSpace(rawLine[open+1 : close])
+	bodyStruct := strings.TrimSpace(structLine[open+1 : close])
+	if !reRsPub.MatchString(bodyStruct) {
+		return nil
+	}
+	header, _ := collectSigHeader([]string{bodyRaw}, []string{bodyStruct}, 0, '{')
+	if header == "" {
+		return nil
+	}
+	return []string{implHeader + "::" + header}
 }
 
 func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allowTuple bool) string {

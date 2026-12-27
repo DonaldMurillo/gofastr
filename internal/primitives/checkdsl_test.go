@@ -1399,6 +1399,35 @@ func Start() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-go-callee-expr-evaluated-synchronously",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func launch() func() { mu.Lock(); return func() {} }
+func Start() {
+	go launch()()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-go-launched-func-body-stays-separate",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func worker() { mu.Lock() }
+func Start() {
+	go worker()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
