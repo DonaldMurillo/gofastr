@@ -574,7 +574,8 @@ func exportedValueSpecItems(fset *token.FileSet, tok token.Token, specIdx int, s
 
 func exportedValueRHS(fset *token.FileSet, tok token.Token, specIdx int, effType ast.Expr, effVals []ast.Expr, numNames, idx int) (string, ast.Node) {
 	if tok == token.VAR && effType == nil && len(effVals) == 1 && numNames > 1 {
-		return fmt.Sprintf("=(%s)[%d]", formatASTNode(fset, effVals[0]), idx), effVals[0]
+		clean := stripFuncLitBodies(effVals[0])
+		return fmt.Sprintf("=(%s)[%d]", formatASTNode(fset, clean), idx), clean
 	}
 	if idx >= len(effVals) {
 		return "", nil
@@ -587,9 +588,39 @@ func exportedValueRHS(fset *token.FileSet, tok token.Token, specIdx int, effType
 		return val, effVals[idx]
 	}
 	if tok == token.VAR && effType == nil {
-		return "=" + formatASTNode(fset, effVals[idx]), effVals[idx]
+		clean := stripFuncLitBodies(effVals[idx])
+		return "=" + formatASTNode(fset, clean), clean
 	}
 	return "", nil
+}
+
+func stripFuncLitBodies(expr ast.Expr) ast.Expr {
+	switch e := expr.(type) {
+	case *ast.FuncLit:
+		return &ast.FuncLit{Type: e.Type, Body: &ast.BlockStmt{}}
+	case *ast.ParenExpr:
+		return &ast.ParenExpr{X: stripFuncLitBodies(e.X)}
+	case *ast.CallExpr:
+		args := make([]ast.Expr, len(e.Args))
+		for i, a := range e.Args {
+			args[i] = stripFuncLitBodies(a)
+		}
+		return &ast.CallExpr{Fun: stripFuncLitBodies(e.Fun), Args: args, Ellipsis: e.Ellipsis}
+	case *ast.CompositeLit:
+		elts := make([]ast.Expr, len(e.Elts))
+		for i, el := range e.Elts {
+			elts[i] = stripFuncLitBodies(el)
+		}
+		return &ast.CompositeLit{Type: e.Type, Elts: elts, Incomplete: e.Incomplete}
+	case *ast.KeyValueExpr:
+		return &ast.KeyValueExpr{Key: stripFuncLitBodies(e.Key), Value: stripFuncLitBodies(e.Value)}
+	case *ast.UnaryExpr:
+		return &ast.UnaryExpr{Op: e.Op, X: stripFuncLitBodies(e.X)}
+	case *ast.SelectorExpr:
+		return &ast.SelectorExpr{X: stripFuncLitBodies(e.X), Sel: e.Sel}
+	default:
+		return expr
+	}
 }
 
 func exprUsesIdent(expr ast.Expr, name string) bool {

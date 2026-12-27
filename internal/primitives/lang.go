@@ -1001,6 +1001,7 @@ var (
 	reJSVarDecl            = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
 	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSAnonDefaultClass   = regexp.MustCompile(`^\s*export\s+default\s+(?:abstract\s+)?class(?:\s*(?:<|\{)|\s+(?:extends|implements)\b)`)
 	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
 	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor|async|get|set)\s+)*(?:private\b|#)`)
 	reJSPrivateMethod      = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*#[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(`)
@@ -1784,12 +1785,22 @@ func jsTopLevelDeclInfo(sline string) (string, bool) {
 	return "", false
 }
 
+func jsDeclClassName(sline string) (string, bool) {
+	if reJSAnonDefaultClass.MatchString(sline) {
+		return "default", true
+	}
+	if m := reJSClass.FindStringSubmatch(sline); m != nil && m[1] != "extends" && m[1] != "implements" {
+		return m[1], true
+	}
+	return "", false
+}
+
 func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
 	sline := structLines[i]
-	if m := reJSClass.FindStringSubmatch(sline); m != nil {
+	if className, ok := jsDeclClassName(sline); ok {
 		header, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 		if bodyCol >= 0 {
-			items, end := jsExportedClassSurface(lines, structLines, header, openIdx, bodyCol, m[1])
+			items, end := jsExportedClassSurface(lines, structLines, header, openIdx, bodyCol, className)
 			return items, end - 1
 		}
 	}
