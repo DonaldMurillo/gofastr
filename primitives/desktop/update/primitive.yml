@@ -28,6 +28,10 @@ invariants:
     enforced_by:
       - test: battery/desktop.TestInstallRefusedWhileAnotherProcessInstalls
       - test: battery/desktop.TestLinuxStaleCleanupWaitsForTheInstallLock
+  - id: darwin-lookup-runs-inline-on-the-main-thread
+    rule: On macOS the updater reads the app's bundle in place when it is already on the main thread, loading the frameworks first, because launch cleanup runs there before the run loop that a main-queue hop waits for.
+    enforced_by:
+      - test: battery/desktop/macos.TestUpdaterFindsTheAppBeforeTheRunLoop
   - id: only-a-strictly-newer-release
     rule: Check and install treat the feed release as an update only when it is strictly newer than the running version by semver precedence, so an equal or older feed is never offered or installed.
     enforced_by:

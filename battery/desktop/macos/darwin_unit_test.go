@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/ffi"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/objc"
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/update"
 )
 
 // TestMain runs the suite, then the main-thread Apple-event check,
@@ -34,6 +36,8 @@ func TestMain(m *testing.M) {
 		"GOFASTR_TEST_GLASS_CONTENT":      glassContentCheck,
 		"GOFASTR_TEST_NOTIFICATION_CLICK": notificationClickCheck,
 		"GOFASTR_TEST_DOCK_CLICK":         dockClickCheck,
+		"GOFASTR_TEST_SHOW_FOLDER":        showFolderCheck,
+		"GOFASTR_TEST_UPDATE_LOOKUP":      updateLookupCheck,
 	}
 	for env, fn := range checks {
 		if os.Getenv(env) == "1" {
@@ -52,12 +56,22 @@ func nativeCheck(t *testing.T, envVar, failure string) {
 	runNativeCheck(t, envVar, failure, 30*time.Second, "")
 }
 
+func nativeCheckIn(t *testing.T, executable, envVar, failure string) {
+	t.Helper()
+	runNativeCheckIn(t, executable, envVar, failure, 30*time.Second, "")
+}
+
 func runNativeCheck(t *testing.T, envVar, failure string, timeout time.Duration, skip77 string) {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	runNativeCheckIn(t, executable, envVar, failure, timeout, skip77)
+}
+
+func runNativeCheckIn(t *testing.T, executable, envVar, failure string, timeout time.Duration, skip77 string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "-test.run=^$")
@@ -527,4 +541,32 @@ func TestNotificationsWaitTheirTurnUntilCancelled(t *testing.T) {
 			t.Fatalf("the turn did not come back: %v", err)
 		}
 	})
+}
+
+func TestUpdaterFindsTheAppBeforeTheRunLoop(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inApp := filepath.Join(t.TempDir(), "Notes.app", "Contents", "MacOS", "Notes")
+	if err := os.MkdirAll(filepath.Dir(inApp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inApp, binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nativeCheckIn(t, inApp, "GOFASTR_TEST_UPDATE_LOOKUP", "update lookup")
+}
+
+func updateLookupCheck() int {
+	name, dir, ok := update.DefaultPlatform(nil, nil).Bundle()
+	if !ok || name != "Notes.app" {
+		fmt.Printf("the updater found %q in %q, %t; want Notes.app\n", name, dir, ok)
+		return 1
+	}
+	return 0
 }
