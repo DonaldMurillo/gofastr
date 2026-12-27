@@ -106,6 +106,38 @@ func TestVerifyRejectsCrossSiteNoBody(t *testing.T) {
 	}
 }
 
+// A same-origin scripted client that POSTs the query-string token with no
+// body and no Content-Type, as the v0.45 upgrade note advised, still signs
+// in; a body without a Content-Type is still refused.
+func TestVerifyAcceptsSameOriginBodylessQueryToken(t *testing.T) {
+	r, plugin := magicLinkCSRFRouter(t)
+
+	token, err := createPurposeToken(context.Background(), plugin.tokenStore, purposeMagicLink, "alice@example.com", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify?token="+token, nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if got := mintedSession(rec); got == "" {
+		t.Fatalf("same-origin bodyless POST with ?token= minted no session (status %d, body %q)",
+			rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+
+	token2, err := createPurposeToken(context.Background(), plugin.tokenStore, purposeMagicLink, "alice@example.com", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	withBody := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify?token="+token2, strings.NewReader("x"))
+	withBody.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, withBody)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("POST with a body and no Content-Type = %d, want 415", rec.Code)
+	}
+}
+
 // A cross-origin JSON caller is NOT forgeable, it needs a preflight the
 // framework never answers, and legitimate cross-origin SPAs depend on
 // reaching these routes through a configured CORS middleware. Widening
