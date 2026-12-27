@@ -54,7 +54,12 @@
     }
   };
 
-  const scan = (root) => G?._each?.(root, ANIMATE_SEL, wire);
+  const scan = (root) => {
+    if (G?._each) return G._each(root, ANIMATE_SEL, wire);
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.(ANIMATE_SEL)) wire(s);
+    s.querySelectorAll(ANIMATE_SEL).forEach(wire);
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => scan(document));
   else scan(document);

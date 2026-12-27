@@ -1324,13 +1324,8 @@ func TestEnvelopeFallsBackWithoutNavCore(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`delete window.__gofastr._navCore; window.__preDeploy = 1`),
 		chromedp.Click(chromedp.CSS("#goMixed")),
 	)
-	if err := chromedptest.Poll(ctx, `location.pathname === '/mixed' && !!document.getElementById('screen-mixed')`, 10*time.Second); err != nil {
-		t.Fatalf("pre-deploy kernel navigation did not land on /mixed: %v", err)
-	}
-	var upgraded bool
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`!window.__preDeploy && !!window.__gofastr._navCore`, &upgraded))
-	if !upgraded {
-		t.Fatal("expected clean full-page upgrade restoring _navCore on pre-deploy kernel")
+	if err := chromedptest.Poll(ctx, `location.pathname === '/mixed' && !!document.getElementById('screen-mixed') && !window.__preDeploy && !!window.__gofastr?._navCore`, 10*time.Second); err != nil {
+		t.Fatalf("pre-deploy kernel navigation did not land cleanly on /mixed with _navCore restored: %v", err)
 	}
 }
 

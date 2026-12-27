@@ -31,7 +31,13 @@
     observer.observe(el);
   };
 
-  const scan = (root, painted) => G._each?.(root, '[' + REVEAL_ATTR + ']', (el) => setupOne(el, painted));
+  const scan = (root, painted) => {
+    const sel = '[' + REVEAL_ATTR + ']';
+    if (G?._each) return G._each(root, sel, (el) => setupOne(el, painted));
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.(sel)) setupOne(s, painted);
+    s.querySelectorAll(sel).forEach((el) => setupOne(el, painted));
+  };
 
   scan(document, true);
   (G.loadedModules ||= {}).reveal = true;

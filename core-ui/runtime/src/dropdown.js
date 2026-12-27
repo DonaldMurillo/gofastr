@@ -67,7 +67,12 @@
     if (!trigger || !panel) return;
     w.hasAttribute(IS_OPEN) ? open(trigger, panel) : close(trigger, panel);
   };
-  const scan = (root) => NS._each?.(root, '[data-cui-dropdown-wrap]', wire);
+  const scan = (root) => {
+    if (NS._each) return NS._each(root, '[data-cui-dropdown-wrap]', wire);
+    const s = root?.querySelectorAll ? root : document;
+    if (s.matches?.('[data-cui-dropdown-wrap]')) wire(s);
+    s.querySelectorAll('[data-cui-dropdown-wrap]').forEach(wire);
+  };
 
   scan(document);
   (NS.loadedModules ||= {}).dropdown = true;
