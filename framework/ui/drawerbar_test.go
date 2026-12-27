@@ -51,3 +51,20 @@ func TestDrawerBarOpenPageUsesExternalLinkIcon(t *testing.T) {
 		t.Errorf("DrawerBar PageURL should use external-link icon (not maximize), want path from %s in:\n%s", wantSVG, out)
 	}
 }
+
+func TestDrawerBarCloseAtInlineEnd(t *testing.T) {
+	t.Parallel()
+	out := string(DrawerBar(DrawerBarConfig{
+		Path:    "/r/2",
+		Prev:    "/r/1",
+		Next:    "/r/3",
+		CopyURL: "http://x/r/2",
+		PageURL: "/r/2",
+	}))
+	pathAt := strings.Index(out, "fui-drawer-bar__path")
+	pageAt := strings.Index(out, "data-cui-intercept-page")
+	closeAt := strings.Index(out, "data-cui-intercept-close")
+	if !(pathAt >= 0 && pathAt < pageAt && pageAt < closeAt) {
+		t.Errorf("close button should sit at inline end after path and page link (path=%d page=%d close=%d):\n%s", pathAt, pageAt, closeAt, out)
+	}
+}
