@@ -684,10 +684,18 @@ func looksLikeNewDecl(line string) bool {
 }
 
 func braceBlockEnd(structLines []string, startIdx int) int {
+	return braceBlockEndAt(structLines, startIdx, 0)
+}
+
+func braceBlockEndAt(structLines []string, startIdx, startCol int) int {
 	depth := 0
 	opened := false
 	for i := startIdx; i < len(structLines); i++ {
-		for j := 0; j < len(structLines[i]); j++ {
+		col := 0
+		if i == startIdx && startCol > 0 {
+			col = startCol
+		}
+		for j := col; j < len(structLines[i]); j++ {
 			switch structLines[i][j] {
 			case '{':
 				depth++
@@ -733,7 +741,7 @@ func headerContinuesNextLine(structLines []string, i int, stopChar byte) bool {
 	if next == "" || looksLikeNewDecl(next) {
 		return false
 	}
-	if stopChar == '{' && (strings.HasPrefix(next, "->") || strings.HasPrefix(next, "where ") || next == "where" || strings.HasPrefix(next, "{")) {
+	if stopChar == '{' && (strings.HasPrefix(next, "->") || strings.HasPrefix(next, "where ") || next == "where" || strings.HasPrefix(next, "{") || strings.HasPrefix(next, "|") || strings.HasPrefix(next, "&")) {
 		return true
 	}
 	for _, suf := range []string{"->", "=>", "where", ",", "|", "&", ":"} {
@@ -766,6 +774,198 @@ func scanHeaderLine(raw, structural string, stopChar byte, paren *int) (string, 
 		}
 	}
 	return raw, false
+}
+
+type jsHeaderState struct {
+	paren     int
+	bracket   int
+	angle     int
+	typeBrace int
+	inType    bool
+	seenTopEq bool
+	prevTok   string
+}
+
+func (s *jsHeaderState) atTop() bool {
+	return s.paren == 0 && s.bracket == 0 && s.angle == 0 && s.typeBrace == 0
+}
+
+func collectJSSigHeader(lines, structLines []string, start int) (string, int, int) {
+	var parts []string
+	var st jsHeaderState
+	for i := start; i < len(lines); i++ {
+		chunk, bodyCol, done := scanJSHeaderLine(lines[i], structLines[i], &st)
+		if norm := strings.Join(strings.Fields(chunk), " "); norm != "" {
+			parts = append(parts, norm)
+		}
+		if done {
+			return strings.Join(parts, " "), i, bodyCol
+		}
+		if st.atTop() && !headerContinuesNextLine(structLines, i, '{') {
+			return strings.Join(parts, " "), i, -1
+		}
+	}
+	return strings.Join(parts, " "), len(lines) - 1, -1
+}
+
+func scanJSHeaderLine(raw, structural string, st *jsHeaderState) (string, int, bool) {
+	n := min(len(raw), len(structural))
+	for j := 0; j < n; j++ {
+		ch := structural[j]
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			continue
+		}
+		if next, ok := st.consumeWord(structural, j, n); ok {
+			j = next
+			continue
+		}
+		if ch == '=' && j+1 < n && structural[j+1] == '>' {
+			st.stepArrow()
+			j++
+			continue
+		}
+		if bodyCol, stop := st.stepPunct(structural, j); stop {
+			return jsHeaderStopChunk(raw, j, bodyCol), bodyCol, true
+		}
+	}
+	return raw, -1, false
+}
+
+func (s *jsHeaderState) consumeWord(structural string, j, n int) (int, bool) {
+	if !isJSWordByte(structural[j]) {
+		return j, false
+	}
+	end := j + 1
+	for end < n && isJSWordByte(structural[end]) {
+		end++
+	}
+	s.setTopTok(structural[j:end])
+	return end - 1, true
+}
+
+func jsHeaderStopChunk(raw string, j, bodyCol int) string {
+	if bodyCol >= 0 {
+		return raw[:j]
+	}
+	return raw[:j+1]
+}
+
+func (s *jsHeaderState) stepArrow() {
+	if !s.atTop() {
+		return
+	}
+	if s.inType && !s.seenTopEq {
+		s.prevTok = "type=>"
+		return
+	}
+	s.inType = false
+	s.prevTok = "=>"
+}
+
+func (s *jsHeaderState) stepPunct(structural string, j int) (int, bool) {
+	switch ch := structural[j]; ch {
+	case '(':
+		s.paren++
+	case ')':
+		if s.paren > 0 {
+			s.paren--
+		}
+		s.setTopTok(")")
+	case '[':
+		s.bracket++
+	case ']':
+		if s.bracket > 0 {
+			s.bracket--
+		}
+		s.setTopTok("]")
+	case '<':
+		if s.canOpenAngle() {
+			s.angle++
+		}
+	case '>':
+		if s.paren == 0 && s.bracket == 0 && s.typeBrace == 0 && s.angle > 0 {
+			s.angle--
+		}
+		s.setTopTok(">")
+	case ';':
+		if s.atTop() {
+			return -1, true
+		}
+	case '{':
+		return s.stepOpenBrace(j)
+	case '}':
+		if s.typeBrace > 0 {
+			s.typeBrace--
+			s.setTopTok("}")
+		}
+	default:
+		s.stepTopSymbol(structural, j, ch)
+	}
+	return -1, false
+}
+
+func (s *jsHeaderState) setTopTok(tok string) {
+	if s.atTop() {
+		s.prevTok = tok
+	}
+}
+
+func (s *jsHeaderState) canOpenAngle() bool {
+	if s.paren != 0 || s.bracket != 0 || s.typeBrace != 0 {
+		return false
+	}
+	return !s.seenTopEq || s.inType || s.prevTok == "=" || s.prevTok == "async"
+}
+
+func (s *jsHeaderState) stepOpenBrace(j int) (int, bool) {
+	if s.typeBrace > 0 {
+		s.typeBrace++
+		return -1, false
+	}
+	if !s.atTop() {
+		return -1, false
+	}
+	if s.isTypeLiteralBrace() {
+		s.typeBrace = 1
+		return -1, false
+	}
+	return j, true
+}
+
+func (s *jsHeaderState) stepTopSymbol(structural string, j int, ch byte) {
+	if !s.atTop() {
+		return
+	}
+	if ch == ':' {
+		s.inType = true
+		s.prevTok = ":"
+		return
+	}
+	if ch == '=' && !isArrowOrCompareEq(structural, j) {
+		s.seenTopEq = true
+		s.inType = false
+		s.prevTok = "="
+		return
+	}
+	s.prevTok = string(ch)
+}
+
+func (s *jsHeaderState) isTypeLiteralBrace() bool {
+	if s.prevTok == ":" {
+		return true
+	}
+	if !s.inType {
+		return false
+	}
+	switch s.prevTok {
+	case "|", "&", "?", "type=>", "is", "readonly", "keyof":
+		return true
+	}
+	return false
+}
+
+func isJSWordByte(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '$'
 }
 
 var (
@@ -814,7 +1014,7 @@ func (a jsAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 		}
 		if m := reJSClass.FindStringSubmatch(structLines[i]); m != nil {
 			curClass = m[1]
-			classEnd = jsDeclBlockEnd(structLines, i)
+			classEnd = jsDeclBlockEnd(lines, structLines, i)
 			methodEnd = 0
 			out = append(out, FuncSpan{Name: curClass, Start: lineNo, End: classEnd})
 			continue
@@ -839,16 +1039,17 @@ func jsNonClassSpan(lines, structLines []string, i int, curClass string, methodE
 	if nm == "" {
 		return FuncSpan{}, false
 	}
-	end := jsDeclBlockEnd(structLines, i)
+	end := jsDeclBlockEnd(lines, structLines, i)
 	if classForMethod != "" && strings.HasPrefix(nm, curClass+".") {
 		*methodEnd = end
 	}
 	return FuncSpan{Name: nm, Start: lineNo, End: end}, true
 }
 
-func jsDeclBlockEnd(structLines []string, i int) int {
-	if openIdx, ok := findBraceOpen(structLines, i); ok {
-		return braceBlockEnd(structLines, openIdx)
+func jsDeclBlockEnd(lines, structLines []string, i int) int {
+	_, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
+	if bodyCol >= 0 {
+		return braceBlockEndAt(structLines, openIdx, bodyCol)
 	}
 	return i + 1
 }
@@ -901,9 +1102,12 @@ func jsArrowSpan(lines, structLines []string, i int) (string, int, bool) {
 	if !strings.HasPrefix(rhs, "(") {
 		return "", 0, false
 	}
-	header, endIdx := collectSigHeader(lines, structLines, i, '{')
+	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 	if !strings.Contains(header, "=>") {
 		return "", 0, false
+	}
+	if bodyCol >= 0 {
+		return name, braceBlockEndAt(structLines, endIdx, bodyCol), true
 	}
 	return name, jsArrowEnd(structLines, endIdx), true
 }
@@ -968,8 +1172,9 @@ func jsExportedSurface(lines, structLines []string) string {
 			continue
 		}
 		if m := reJSClass.FindStringSubmatch(structLines[i]); m != nil {
-			if openIdx, ok := findBraceOpen(structLines, i); ok {
-				items, end := jsExportedClassSurface(lines, structLines, i, openIdx, m[1])
+			header, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
+			if bodyCol >= 0 {
+				items, end := jsExportedClassSurface(lines, structLines, header, openIdx, bodyCol, m[1])
 				out = append(out, items...)
 				i = end - 1
 				continue
@@ -982,7 +1187,7 @@ func jsExportedSurface(lines, structLines []string) string {
 				continue
 			}
 		}
-		header, endIdx := collectSigHeader(lines, structLines, i, '{')
+		header, endIdx, _ := collectJSSigHeader(lines, structLines, i)
 		out = append(out, header)
 		i = endIdx
 	}
@@ -1027,12 +1232,11 @@ func collectStatementUntilSemiOrClose(lines, structLines []string, start int) (s
 	return normalizeBlockLines(lines[start:]), len(lines) - 1
 }
 
-func jsExportedClassSurface(lines, structLines []string, start, openIdx int, className string) ([]string, int) {
-	end := braceBlockEnd(structLines, openIdx)
-	header, _ := collectSigHeader(lines, structLines, start, '{')
+func jsExportedClassSurface(lines, structLines []string, header string, openIdx, bodyCol int, className string) ([]string, int) {
+	end := braceBlockEndAt(structLines, openIdx, bodyCol)
 	out := []string{header}
 	if end == openIdx+1 {
-		out = append(out, jsInlineClassMembers(lines[openIdx], structLines[openIdx], className)...)
+		out = append(out, jsInlineClassMembers(lines[openIdx], structLines[openIdx], bodyCol, className)...)
 		return out, end
 	}
 	for j := openIdx + 1; j < end-1; j++ {
@@ -1045,8 +1249,7 @@ func jsExportedClassSurface(lines, structLines []string, start, openIdx int, cla
 	return out, end
 }
 
-func jsInlineClassMembers(line, sline, className string) []string {
-	open := strings.IndexByte(sline, '{')
+func jsInlineClassMembers(line, sline string, open int, className string) []string {
 	close := strings.LastIndexByte(sline, '}')
 	if open < 0 || close <= open {
 		return nil
@@ -1071,10 +1274,12 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 		return "", j
 	}
 	if jsClassMethodName(sline) != "" {
-		mHeader, endIdx := collectSigHeader(lines, structLines, j, '{')
+		mHeader, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
 		next := endIdx
-		if bodyEnd := jsDeclBlockEnd(structLines, j); bodyEnd > endIdx+1 {
-			next = bodyEnd - 1
+		if bodyCol >= 0 {
+			if bodyEnd := braceBlockEndAt(structLines, endIdx, bodyCol); bodyEnd > endIdx+1 {
+				next = bodyEnd - 1
+			}
 		}
 		if reJSPrivate.MatchString(sline) {
 			return "", next
