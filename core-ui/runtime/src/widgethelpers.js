@@ -134,8 +134,10 @@
   const each = (root, sel, fn) => {
     if (G?._each) return G._each(root, sel, fn);
     const s = root?.querySelectorAll ? root : document;
-    if (s.matches?.(sel)) fn(s);
-    s.querySelectorAll(sel).forEach(fn);
+    try {
+      if (s.matches?.(sel)) fn(s);
+      s.querySelectorAll(sel).forEach(fn);
+    } catch (_) {}
   };
 
   function scan(root) {
