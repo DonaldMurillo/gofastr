@@ -80,6 +80,12 @@ invariants:
     rule: On Unix a go command cut off by stopBudget or a stop signal takes the test binaries it started with it and removes its temporary directory.
     enforced_by:
       - test: cmd/primitives.TestACutOffGoTestLeavesNothingBehind
+  - id: temp-dir-is-used-as-configured
+    rule: A go command's temporary directory is made in, handed to go and removed from the one place its GOTMPDIR, go env or TMPDIR setting names; a relative setting is made absolute without cleaning, so link/../tmp still goes through the link, and a trailing space is kept.
+    enforced_by:
+      - test: cmd/primitives.TestARelativeTempDirThroughASymlinkIsUsedAndCleaned
+      - test: cmd/primitives.TestTempBaseKeepsParentSegments
+      - test: cmd/primitives.TestGoEnvTmpDirKeepsATrailingSpace
   - id: failures-keep-what-failed
     rule: A failing go vet or go test run is reported by its failing-test, message, package and diagnostic lines, capped, or by its tail when it names none.
     enforced_by:

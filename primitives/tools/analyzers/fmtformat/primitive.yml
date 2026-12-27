@@ -11,6 +11,14 @@ invariants:
     rule: A tainted concatenation or builder call that does not reach a fmt format argument (including handed-onward fields and returns), a value that went through any other call (a strings.ReplaceAll doubling % included), and _test.go files are not reported.
     enforced_by:
       - test: internal/analyzers/fmtformat.TestFmtFormat
+  - id: literal-effects-need-a-possible-call
+    rule: An assignment inside a function literal taints the enclosing function's variables unless the literal is only ever discarded (assigned to _, or to a local that is only assigned to _), and a literal never clears a taint its enclosing function already had.
+    enforced_by:
+      - test: internal/analyzers/fmtformat.TestFmtFormat
+  - id: a-body-is-walked-once
+    rule: One pass walks each function body once and keeps a literal's return summary for the call around it, so nesting literals never repeats the work.
+    enforced_by:
+      - test: internal/analyzers/fmtformat.TestDeeplyNestedLiteralsAreWalkedOnce
 decisions:
   - id: local-concat-stays-quiet
     date: 2026-11-29

@@ -37,7 +37,7 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 		"/light-only": {before: builtinSkipLink + `<a class="light-only" href="#main-content">skip in light</a>`,
 			want: []string{`a.light-only[href="#main-content"] "skip in light"`, "App.WithSkipLabel"}},
 		"/mixed": {before: builtinSkipLink + own + `<a class="light-only" href="#main-content">skip in light</a>`,
-			want: []string{"a.mine", "a.light-only", "counted across every color scheme"}},
+			want: []string{"a.mine", "a.light-only", "counted across the color schemes scanned"}},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := pages[r.URL.Path]
@@ -89,5 +89,20 @@ func checkSkipLinkReport(t *testing.T, path, report string, want []string) {
 		if !strings.Contains(report, part) {
 			t.Errorf("%s: report lacks %q:\n%s", path, part, report)
 		}
+	}
+}
+
+func TestAxeReportNotesSchemesOnlyForSkipLinks(t *testing.T) {
+	report := func(id string) string {
+		return formatAxeReport(axeAuditRun{Pages: []string{"/"}, Results: []AxePageResult{
+			{Page: "/", Scheme: "dark", Violations: []axetest.Violation{{ID: id, Impact: "serious"}}},
+		}})
+	}
+	const note = "counted across the color schemes scanned"
+	if got := report(duplicateSkipLinkID); !strings.Contains(got, note) {
+		t.Errorf("skip link report lacks %q:\n%s", note, got)
+	}
+	if got := report("color-contrast"); !strings.Contains(got, "color-contrast") || strings.Contains(got, note) {
+		t.Errorf("ordinary violation: want it reported without %q, got:\n%s", note, got)
 	}
 }

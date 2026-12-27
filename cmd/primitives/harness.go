@@ -320,14 +320,17 @@ func resolveRelativeToDir(dir, p string) string {
 }
 
 func absUncleaned(target string) string {
-	if filepath.IsAbs(target) {
+	if isRootedPath(target) {
+		if abs, err := filepath.Abs(target); err == nil && !filepath.IsAbs(target) {
+			return abs
+		}
 		return target
 	}
-	abs, err := filepath.Abs(target)
+	wd, err := os.Getwd()
 	if err != nil {
 		return target
 	}
-	return abs
+	return wd + string(filepath.Separator) + target
 }
 
 func resolveGoEnvPath(dir, ge string) string {
@@ -356,7 +359,7 @@ func readGoEnvTmpDir(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 func runGoCommand(ctx context.Context, dir string, args ...string) (string, error) {
