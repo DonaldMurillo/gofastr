@@ -2,15 +2,14 @@ package uihost
 
 import (
 	"bytes"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // shortenSheets joins served sheets for a page that also carries the app sheet
@@ -74,32 +73,20 @@ func plainTokens(theme style.Theme, app string) map[string]bool {
 }
 
 var (
-	shortenReOnce sync.Once
-	unsureValue   *regexp.Regexp
-	cssEscape     *regexp.Regexp
-	cssToken      *regexp.Regexp
-	keyframes     *regexp.Regexp
-	declared      *regexp.Regexp
+	// unsureValue matches a value that can send var() to its fallback.
+	unsureValue = lazyre.Pattern{Expr: `(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`}
+	cssEscape   = lazyre.Pattern{Expr: `\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`}
+	// cssToken matches a whole string, escape, comment or unquoted URL.
+	cssToken  = lazyre.Pattern{Expr: `(?s)^(?:"(?:[^"\\\n\r\f]|\\.)*"|'(?:[^'\\\n\r\f]|\\.)*'|\\[^;\n\r\f]|/\*.*?\*/|(?i:url)\(\s*(?:[^\s"'(\\)\x00-\x1f\x7f]|\\[^\n\r\f])*\s*\))`}
+	keyframes = lazyre.Pattern{Expr: `(?is)@(?:-\w+-)?keyframes\b(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|/\*.*?\*/|[^{"'])*`}
+	declared  = lazyre.Pattern{Expr: `(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`}
 )
-
-func initShortenRegexes() {
-	shortenReOnce.Do(func() {
-		// unsureValue matches a value that can send var() to its fallback.
-		unsureValue = regexp.MustCompile(`(?i)^\s*(?:$|initial|inherit|unset|revert)|(?:var|env|attr|if)\(|--[\w-]+\(`)
-		cssEscape = regexp.MustCompile(`\\(?:[0-9a-fA-F]{1,6}(?:\r\n|\s)?|[^0-9a-fA-F])`)
-		// cssToken matches a whole string, escape, comment or unquoted URL.
-		cssToken = regexp.MustCompile(`(?s)^(?:"(?:[^"\\\n\r\f]|\\.)*"|'(?:[^'\\\n\r\f]|\\.)*'|\\[^;\n\r\f]|/\*.*?\*/|(?i:url)\(\s*(?:[^\s"'(\\)\x00-\x1f\x7f]|\\[^\n\r\f])*\s*\))`)
-		keyframes = regexp.MustCompile(`(?is)@(?:-\w+-)?keyframes\b(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|/\*.*?\*/|[^{"'])*`)
-		declared = regexp.MustCompile(`(?s)--([\w-]+)(?:\s|/\*.*?\*/)*:`)
-	})
-}
 
 // plainNames writes each escaped name character in css as itself.
 func plainNames(css string) string {
 	if strings.IndexByte(css, '\\') < 0 {
 		return css
 	}
-	initShortenRegexes()
 	return cssEscape.ReplaceAllStringFunc(css, func(escape string) string {
 		code, err := strconv.ParseUint(strings.TrimSpace(escape[1:]), 16, 32)
 		if err != nil {
@@ -127,7 +114,6 @@ func wellFormed(css string) bool {
 			}
 			closers = closers[:len(closers)-1]
 		case c == '"' || c == '\'' || c == '\\' || strings.HasPrefix(css[i:], "/*") || urlEnd(css, i) > i:
-			initShortenRegexes()
 			token := cssToken.FindString(css[i:])
 			if token == "" {
 				return false
@@ -159,8 +145,7 @@ func markAnimated(css string, unsure map[string]bool) {
 	if !containsASCIIFold(css, "keyframes") {
 		return
 	}
-	initShortenRegexes()
-	for _, at := range keyframes.FindAllStringIndex(css, -1) {
+	for _, at := range keyframes.Get().FindAllStringIndex(css, -1) {
 		end, _ := matchPair(css, at[1], '{', '}')
 		for _, m := range declared.FindAllStringSubmatch(css[at[1]:max(end, at[1])], -1) {
 			unsure[m[1]] = true
@@ -199,7 +184,6 @@ func markUnsure(css string, unsure map[string]bool) bool {
 
 // sureValue reports whether the declaration value css starts with stands alone.
 func sureValue(css string) bool {
-	initShortenRegexes()
 	for i := 0; i < len(css); {
 		switch css[i] {
 		case ';', '}':
@@ -226,7 +210,6 @@ func sureValue(css string) bool {
 }
 
 func dropFallbacks(css string, hasValue map[string]bool) string {
-	initShortenRegexes()
 	b := borrowBuilder()
 	defer returnBuilder(b)
 	last := 0

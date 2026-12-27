@@ -3,22 +3,17 @@ package style
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"sort"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
-var componentKeyRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`)
-})
+var componentKeyRe = lazyre.Pattern{Expr: `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`}
 
-var componentValueRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-})
+var componentValueRe = lazyre.Pattern{Expr: `^[a-z][a-z0-9-]*$`}
 
-var customPropNameRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^--[a-zA-Z][a-zA-Z0-9-]*$`)
-})
+var customPropNameRe = lazyre.Pattern{Expr: `^--[a-zA-Z][a-zA-Z0-9-]*$`}
 
 func validateComponents(m map[string]string) (err error) {
 	keys := make([]string, 0, len(m))
@@ -47,10 +42,10 @@ func validateComponents(m map[string]string) (err error) {
 }
 
 func validateComponentEntry(key, value string) error {
-	if !componentKeyRe().MatchString(key) {
+	if !componentKeyRe.MatchString(key) {
 		return fmt.Errorf("theme: Components key %q: want lowercase dot-separated words (\"density\", \"button.treatment\")", key)
 	}
-	if !componentValueRe().MatchString(value) {
+	if !componentValueRe.MatchString(value) {
 		return fmt.Errorf("theme: Components[%q]: value %q: want one lowercase word (\"compact\", \"outline\")", key, value)
 	}
 	return nil
@@ -124,7 +119,7 @@ func componentOptionDecls(components map[string]string) []string {
 func validatedDeclLines(decls []Declaration) []string {
 	lines := make([]string, 0, len(decls))
 	for _, d := range decls {
-		if !customPropNameRe().MatchString(d.Name) {
+		if !customPropNameRe.MatchString(d.Name) {
 			panic(fmt.Sprintf("style: component-options compiler returned name %q: not a custom property name (--name, letters/digits/dashes)", d.Name))
 		}
 		if d.Value == "" {

@@ -7,17 +7,16 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // ScreenLLMMDWithMeta renders the screen's llm.md after an optional caller-supplied metadata block.
@@ -251,16 +250,14 @@ func localizeLinks(ctx context.Context, content render.HTML) render.HTML {
 		content = render.HTML(urlprefix.HTML([]byte(content), rule))
 	}
 	if base := linkBase(ctx); base != "" {
-		content = render.HTML(baseLinkAttr().ReplaceAllString(string(content), "${1}"+strings.ReplaceAll(base, "$", "$$")+"/${2}"))
+		content = render.HTML(baseLinkAttr.ReplaceAllString(string(content), "${1}"+strings.ReplaceAll(base, "$", "$$")+"/${2}"))
 	}
 	return content
 }
 
 // baseLinkAttr finds the root-relative href and src values htmlToMarkdown turns into link and
 // image destinations; a static export puts its base path on every one, as its HTML rewrite does.
-var baseLinkAttr = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)(\s(?:href|src)=")/([^/"]|")`)
-})
+var baseLinkAttr = lazyre.Pattern{Expr: `(?i)(\s(?:href|src)=")/([^/"]|")`}
 
 type linkBaseKey struct{}
 
