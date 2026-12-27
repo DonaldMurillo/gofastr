@@ -82,6 +82,7 @@
       content.setAttribute('data-hui-fullscreen-open', '');
       trigger.setAttribute('aria-expanded', 'true');
       lock(root);
+      dialog.returnValue = '';
       try {
         dialog.showModal();
       } catch {
@@ -119,9 +120,8 @@
     }
 
     // History copies the open attribute, but cannot restore the top layer.
-    if (dialog.open && !dialog.matches(':modal')) {
-      dialog.close();
-    }
+    // The value tells a nested pane host that no reader closed this.
+    if (dialog.open && !dialog.matches(':modal')) dialog.close('restored');
 
     trigger.addEventListener('click', open);
     closeBtn.addEventListener('click', close);

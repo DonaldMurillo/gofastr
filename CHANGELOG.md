@@ -134,7 +134,8 @@ few lines, and link the PR or the docs page for the rest.
     type for passes a MIME type, so the server must still check files.
     The message is a new phrase, `ui.fileUpload.wrongType`: add it to your own
     translations.
-  - Choosing another file clears the error the server left on the field.
+  - Choosing another file clears the error the server left on the field. The message
+    about a refused file now stays on a form the server has refused before.
   - Going back to a page left in fullscreen shows it closed and lets it scroll.
     `ui.Workbench` scrolls by touch in fullscreen, and a `ui.PaneHost` drawer no
     longer covers the exit button.

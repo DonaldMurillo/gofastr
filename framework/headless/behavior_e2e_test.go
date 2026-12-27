@@ -655,9 +655,14 @@ func TestE2E_EveryRefusedFileHoldsTheForm(t *testing.T) {
 			Name: id, ID: id, Label: "Drag " + id, Accept: ".zip", Clearable: clearable,
 		}, nil)) + `</div>`
 	}
-	b := startBehaviorServer(t, `<form id="f" onsubmit="event.preventDefault(); window.__sent = 1">`+field("one", false)+field("two", true)+`<button>Send</button></form>`)
+	// The third field belongs to the form from outside it.
+	outside := strings.Replace(field("three", true), `<input `, `<input form="f" `, 1)
+	b := startBehaviorServer(t, `<form id="f" onsubmit="event.preventDefault(); window.__sent = 1">`+field("one", false)+field("two", true)+`<button>Send</button></form>`+outside)
 	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+	// formerrors clears a field's error as the reader changes it, and must
+	// leave the one this pick just caused.
+	if !pollTrue(ctx, `(window.__gofastr.loadModule('formerrors'), true)`) ||
+		!pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload'] && !!window.__gofastr.loadedModules.formerrors`) {
 		t.Fatal("the modules never loaded")
 	}
 	got := evalString(t, ctx, `(() => {
@@ -671,16 +676,21 @@ func TestE2E_EveryRefusedFileHoldsTheForm(t *testing.T) {
 		};
 		pick('one');
 		pick('two');
-		document.getElementById('f').requestSubmit();
-		const held = window.__sent;
+		const f = document.getElementById('f');
+		f.requestSubmit();
+		const errors = document.querySelectorAll('[data-hui-drop-error]').length;
+		document.querySelector('#f [data-hui-drop-clear]:not([hidden])')?.click();
+		pick('three');
+		f.requestSubmit();
+		const held = errors + '|' + window.__sent;
 		// A release behind this module never sent the type sentence.
 		document.getElementById('one').closest('[data-hui-drop]').removeAttribute('data-hui-drop-type');
 		let threw = '';
 		window.addEventListener('error', e => { threw = e.message; });
 		return [held, pick('one').files.length, threw].join('|');
 	})()`)
-	if got != "0|1|" {
-		t.Errorf("sent|files kept by a field with no type sentence|its error = %s, want 0|1|", got)
+	if got != "2|0|1|" {
+		t.Errorf("errors|sent|files kept by a field with no type sentence|its error = %s, want 2|0|1|", got)
 	}
 }
 
