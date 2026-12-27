@@ -34,6 +34,10 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 			after: `<footer><a href="#main-content">Back to the content</a></footer>`},
 		"/no-tab-stop": {before: builtinSkipLink + `<a href="#main-content" hidden>a</a><a href="#main-content" style="visibility:hidden">b</a><a href="#main-content" tabindex="-1">c</a><div inert><a href="#main-content">d</a></div>` +
 			`<a href="#main-content" data-hui-back-to-top="">Back to top</a>`},
+		"/light-only": {before: builtinSkipLink + `<a class="light-only" href="#main-content">skip in light</a>`,
+			want: []string{`a.light-only[href="#main-content"] "skip in light"`, "App.WithSkipLabel"}},
+		"/mixed": {before: builtinSkipLink + own + `<a class="light-only" href="#main-content">skip in light</a>`,
+			want: []string{"a.mine", "a.light-only", "counted across the color schemes scanned"}},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := pages[r.URL.Path]
@@ -42,7 +46,7 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><head><title>Page</title></head><body>%s
+		fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><head><title>Page</title><style>html[data-color-scheme="dark"] .light-only{display:none}</style></head><body>%s
 <main id="main-content" tabindex="-1"><h1>Page</h1><p>one</p><p>two</p><p>three</p><p>four</p>%s</main>%s</body></html>`, p.before, p.inside, p.after)
 	}))
 	defer srv.Close()
@@ -55,16 +59,20 @@ func TestAuditA11yURLReportsASecondSkipLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auditA11yURL: %v", err)
 	}
-	reports := skipLinkReports(run)
+	reports := skipLinkReports(t, run)
 	for path, p := range pages {
 		checkSkipLinkReport(t, path, reports[path], p.want)
 	}
 }
 
-func skipLinkReports(run axeAuditRun) map[string]string {
+func skipLinkReports(t *testing.T, run axeAuditRun) map[string]string {
+	t.Helper()
 	reports := map[string]string{}
 	for _, r := range run.Results {
 		if slices.ContainsFunc(r.Violations, func(v axetest.Violation) bool { return v.ID == duplicateSkipLinkID }) {
+			if _, dup := reports[r.Page]; dup {
+				t.Errorf("%s: %s reported more than once across color schemes", r.Page, duplicateSkipLinkID)
+			}
 			reports[r.Page] = formatAxeReport(axeAuditRun{Pages: []string{r.Page}, Results: []AxePageResult{r}})
 		}
 	}
@@ -81,5 +89,20 @@ func checkSkipLinkReport(t *testing.T, path, report string, want []string) {
 		if !strings.Contains(report, part) {
 			t.Errorf("%s: report lacks %q:\n%s", path, part, report)
 		}
+	}
+}
+
+func TestAxeReportNotesSchemesOnlyForSkipLinks(t *testing.T) {
+	report := func(id string) string {
+		return formatAxeReport(axeAuditRun{Pages: []string{"/"}, Results: []AxePageResult{
+			{Page: "/", Scheme: "dark", Violations: []axetest.Violation{{ID: id, Impact: "serious"}}},
+		}})
+	}
+	const note = "counted across the color schemes scanned"
+	if got := report(duplicateSkipLinkID); !strings.Contains(got, note) {
+		t.Errorf("skip link report lacks %q:\n%s", note, got)
+	}
+	if got := report("color-contrast"); !strings.Contains(got, "color-contrast") || strings.Contains(got, note) {
+		t.Errorf("ordinary violation: want it reported without %q, got:\n%s", note, got)
 	}
 }

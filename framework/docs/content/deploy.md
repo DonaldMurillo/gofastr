@@ -8,7 +8,7 @@ GoFastr apps compile to a single static binary with templates, runtime JS, and o
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o app ./
-./app                 # listens on :8080 (or $PORT)
+./app                 # scaffolds default to localhost:8080 (or $PORT when read in main.go; App.Start takes an explicit addr)
 ```
 
 `gofastr build` runs code generation, project-wide `go vet`, and the accessibility check before building. Pass `--pkg` when `main` lives under `cmd/`:
@@ -45,7 +45,7 @@ Useful flags: `--keep` (releases retained, default 5), `--bin <file>` (deploy a 
 What it configures on the host:
 
 - `/opt/<name>/releases/<UTC-time>/<name>` and `/opt/<name>/current` symlink, plus per-release unit snapshots under `units/`.
-- A non-login system user `<name>` and writable data directory `/var/lib/<name>` (`HOME` and `XDG_STATE_HOME` point here, so relative SQLite paths and [telemetry](telemetry.md) stay contained).
+- A non-login system user `<name>` and writable data directory `/var/lib/<name>` (`HOME` is `/var/lib/<name>` and `XDG_STATE_HOME` is `/var/lib/<name>/state`, so relative SQLite paths and [telemetry](telemetry.md) stay contained).
 - `/opt/<name>/releases/<UTC-time>/env` from `--env-file`, readable only by root and the app's group. systemd reads `/opt/<name>/current/env`.
 - `/etc/systemd/system/<name>.service` (auto-restarts on crash, starts on boot, forces `GOFASTR_ENV=production`) and `<name>.socket`.
 
@@ -85,11 +85,11 @@ Using CGO `mattn/go-sqlite3`? Build with `CGO_ENABLED=1` and run on `gcr.io/dist
 
 ## Environment & secrets
 
-GoFastr reads config from real process environment variables. `NewApp` also loads `.env` files at boot in every environment; real env vars always win, and you can disable file loading with `GOFASTR_DOTENV=off` (see [dotenv](dotenv.md)). Never commit `.env` files or bake them into container images—inject production secrets from your platform's secret store (Kubernetes Secrets, AWS Secrets Manager/SSM, Vault).
+GoFastr reads config from real process environment variables. `NewApp` also loads `.env` files at boot in every environment; real env vars always win, and you can disable `NewApp`'s file loading with `GOFASTR_DOTENV=off` (see [dotenv](dotenv.md)). Note that database, app-spec, and barebones scaffolds call `dotenv.LoadAndApply` directly in `main.go` before `NewApp` so `DATABASE_URL` is loaded before opening the DB—direct `dotenv.LoadAndApply` calls ignore `GOFASTR_DOTENV=off` unless your `main.go` guards them. Never commit `.env` files or bake them into container images—inject production secrets from your platform's secret store (Kubernetes Secrets, AWS Secrets Manager/SSM, Vault).
 
 | Variable | Purpose |
 |---|---|
-| `PORT` | Listen port. Bare values like `8080` normalize to `:8080`. |
+| `PORT` | Read by scaffolded `main.go` (defaults to `localhost:8080` when unset; bare values like `8080` normalize to `:8080`). `App.Start` itself listens on the address passed to it and does not read `$PORT`. |
 | `DATABASE_URL` | Read by your app and passed to `framework.WithDB`. |
 | `APP_ENV` | Adds `.env.<APP_ENV>` to the dotenv load order whenever set. |
 | `GOFASTR_SECRET` | HMAC signing key (≥32 chars) for `uihost` session tokens. Set it (or `framework.WithSecret`) before running multiple replicas; required with `WithFanout`. |
@@ -98,6 +98,17 @@ GoFastr reads config from real process environment variables. `NewApp` also load
 | `GOFASTR_TLS_EMAIL`, `GOFASTR_TLS_STAGING` | Optional ACME contact and staging switch. Set the switch to `true` or `1` for staging, or `false`, `0`, or unset for production. |
 | `GOFASTR_REPLICAS`, `GOFASTR_DISK`, `GOFASTR_SCALE_TO_ZERO` | The [deploy shape](#deploy-shape-check-the-setup-against-the-host) the boot checks the setup against. |
 | `AuthConfig.JWTSecret` | Required in production (`DevMode=false`) when using `battery/auth`; `Init` fails closed if empty. |
+
+### Memory limits and garbage collection
+
+Outside dev mode, `NewApp` changes two Go runtime settings and `Run` returns unused boot memory to the operating system before it starts serving:
+
+| Setting | Value | Left alone when |
+|---|---|---|
+| GC percent | `50` instead of Go's `100`: a smaller heap for more CPU time spent collecting | `GOGC` is set, or the app called `debug.SetGCPercent` before `NewApp` |
+| Memory limit | On Linux, 80% of the container's cgroup limit when that limit is 64 MiB or more | `GOMEMLIMIT` is set, or the app called `debug.SetMemoryLimit` before `NewApp` |
+
+Set `GOGC=100` to get Go's own collection rate back, and `GOMEMLIMIT=off` to run without a memory limit. `GOMEMLIMIT` is a target the collector works towards, not a cap, so still give the container its own limit.
 
 ### Rotating secrets without logging everyone out
 
@@ -471,7 +482,7 @@ func TestStoreDeployShape(t *testing.T) {
 
 ## Common mistakes
 
-- **Shipping `.env` files in container images.** `.env` is for local dev only—inject production secrets via real environment variables and set `GOFASTR_DOTENV=off` if you want file loading disabled entirely.
+- **Shipping `.env` files in container images.** `.env` is for local dev only—inject production secrets via real environment variables, set `GOFASTR_DOTENV=off` to disable `NewApp`'s dotenv loader, and remove or guard any direct `dotenv.LoadAndApply` call in `main.go`.
 - **Expecting boot auto-migrate to drop or rename columns.** Auto-migrate is additive only. Destructive changes require `./app migrate generate <name>` (or `gofastr migrate generate --from=gofastr.yml`) and `./app migrate` / `gofastr migrate up`.
 - **CGO flag and base image mismatch.** `CGO_ENABLED=0` fails with `mattn/go-sqlite3`, and a `CGO_ENABLED=1` binary crashes on `distroless/static` (missing libc—use `base-debian12`).
 - **Booting production auth without `JWTSecret`.** With `DevMode=false`, `auth.Init` fails closed instead of minting an ephemeral key.

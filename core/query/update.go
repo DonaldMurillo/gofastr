@@ -57,7 +57,15 @@ func selectVerb(cols []string) string {
 func columnList(cols []string) string {
 	safe := make([]string, len(cols))
 	for i, c := range cols {
-		safe[i] = identSlot(sanitizeColumn(c))
+		safe[i] = sanitizeColumn(c)
+	}
+	return strings.Join(safe, ", ")
+}
+
+func singleColumnList(cols []string) string {
+	safe := make([]string, len(cols))
+	for i, c := range cols {
+		safe[i] = sanitizeSingleIdent(c)
 	}
 	return strings.Join(safe, ", ")
 }
@@ -72,7 +80,7 @@ func (ub *UpdateBuilder) Build() (string, []any) {
 	var sb strings.Builder
 
 	sb.WriteString("UPDATE ")
-	sb.WriteString(identSlot(sanitizeFragment(ub.table)))
+	sb.WriteString(sanitizeOrderIdent(ub.table))
 
 	sb.WriteString(" SET ")
 	paramIdx := 1
@@ -81,7 +89,7 @@ func (ub *UpdateBuilder) Build() (string, []any) {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		fmt.Fprintf(&sb, "%s = $%d", identSlot(sanitizeColumn(s.column)), paramIdx)
+		fmt.Fprintf(&sb, "%s = $%d", sanitizeSingleIdent(s.column), paramIdx)
 		paramIdx++
 		args = append(args, s.value)
 	}

@@ -20,7 +20,7 @@ package main
 // with its items); until then a customer names their own price.
 //
 // Sibling harness: seed_guard_test.go (bootSeededStorefront /
-// e2eAuthedClient / e2eDo), e2e_test.go (e2eFreeAddr / e2eWaitReady).
+// e2eAuthedClient / e2eDo), e2e_test.go (e2eWaitReady).
 //
 // Maintainer answer (round 5): recompute/refuse — subtotal/total derive
 // from order_items rows via the lifecycle hooks in order_totals.go.

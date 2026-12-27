@@ -15,11 +15,11 @@ Pass column names directly for equality, or append an operator suffix (`<field>_
 | `_like` | Contains the text, ignoring case (`%` and `_` match themselves) | `?title_like=invoice` |
 | `_in` | Comma-separated set | `?status_in=draft,sent` |
 
-Multiple query parameters combine with `AND`. Repeating the same parameter or using `_in` matches any listed value. Unknown fields, `Hidden` fields, and `NoQuery` fields are rejected with `400`.
+Multiple query parameters combine with `AND`. Use `_in` to match any listed value; repeating a non-`_in` parameter returns `400`. Unknown fields, `Hidden` fields, and `NoQuery` fields are rejected with `400`.
 
 ### Columns named like a list control
 
-The bare keys `page`, `limit`, `per_page`, `offset`, `sort`, `cursor`, `direction`, `where`, `fields`, `include`, `trashed` and `stream` always mean the list control, even when the entity has a column of the same name. `?direction=desc` sets the cursor direction; it does not filter a `direction` column. Filter that column with the bracket key: `?direction[eq]=in`. The other operators keep their suffix keys (`?direction_ne=out`). `q` follows the same rule only when the entity has `SearchFields` (see below); without them, `?q=` filters a column named `q`.
+The bare keys `page`, `limit`, `per_page`, `offset`, `sort`, `cursor`, `direction`, `where`, `fields`, `include`, `trashed` and `stream` always mean the list control, even when the entity has a column of the same name. `?direction=forward` or `?direction=backward` sets the cursor direction when `cursor` is present (`?direction=desc` returns `400` with `cursor`; without `cursor`, offset pagination ignores `direction`); it does not filter a `direction` column. Filter that column with the bracket key: `?direction[eq]=in`. The other operators keep their suffix keys (`?direction_ne=out`). `q` follows the same rule only when the entity has `SearchFields` (see below); without them, `?q=` filters a column named `q`.
 
 Every surface that names filter keys spells such a column's equality filter in bracket form, so you can see why a bare key did not filter:
 
@@ -66,7 +66,7 @@ When cursor pagination is active, `?sort=` is validated and then ignored—curso
 
 ## Sparse fieldsets (`?fields=`)
 
-Request a subset of columns with `?fields=id,title,status` (primary key fields are always included when needed for links/cursors; `Hidden` fields remain excluded).
+Request a subset of columns with `?fields=id,title,status` (primary key fields and `Required` non-`Hidden` fields are always included; requesting a `Hidden` or unknown field returns `400`).
 
 ## Programmatic DSL (`framework/dsl`)
 
@@ -83,7 +83,7 @@ Use `.order(created_at)` for ascending order. Both `.order(-created_at)`
 and `.order(created_at desc)` sort newest first. A descending sort cannot
 be combined with `.after(...)`.
 
-> **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user.
+> **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user, or use `crud.TypedQuery`, which enforces `OwnerField`, `MultiTenant`, and `SoftDelete` automatically (failing closed when `ctx` carries no owner on an `OwnerField` entity unless opted in with `owner.AllowCrossOwner(ctx)`).
 
 ## SQL builders (`core/query`)
 
@@ -101,9 +101,13 @@ With no assignments, `UpdateBuilder.Build` panics with
 SQL. When building updates from optional fields, handle the no-fields case
 before calling `Build`.
 
-### Sort, cursor, and column identifiers
+### Table, column, sort and cursor names
 
-`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`), keyword-quoting every unquoted keyword part and scrubbing raw expressions to keyword-quoted identifiers. Column lists preserve comment markers inside closed double-quoted identifiers while iteratively stripping unquoted `--`, `/*`, and `*/`.
+`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`). Every unquoted keyword part is quoted for you.
+
+Table names take the same forms, and `From` and `Join` also take an alias (`posts AS p`). `Select`, `Matching` and `Returning` also take `*`, `posts.*`, an integer literal, and a name followed by `||''`, such as `created_at||''`. `Columns` and `Set` take one name with no dot.
+
+The builders refuse any other name, including one with a stray space: it is written as `!`, and the database reports a syntax error when the statement runs. Earlier releases removed the bad characters and used what was left, which could be another table or column. Write an expression such as `lower(name)` in SQL yourself instead of passing it as a name.
 
 ## MCP tool arguments
 

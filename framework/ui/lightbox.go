@@ -115,7 +115,9 @@ type lightboxSlot struct {
 	extraAttrs    html.Attrs
 }
 
-var lightboxClasses = lazyClasses{fn: func() headless.Classes {
+var lightboxClasses = lazyClasses{fn: lightboxClassTable}
+
+func lightboxClassTable() headless.Classes {
 	return headless.Classes{
 		headless.PartRoot:           "fui-lightbox cui-slot-bare",
 		headless.PartVisuallyHidden: "fui-visually-hidden",
@@ -128,8 +130,9 @@ var lightboxClasses = lazyClasses{fn: func() headless.Classes {
 		headless.PartPrev:           "fui-lightbox__nav fui-lightbox__nav--prev",
 		headless.PartNext:           "fui-lightbox__nav fui-lightbox__nav--next",
 		headless.PartDownload:       "fui-lightbox__download",
+		headless.PartDismiss:        "fui-lightbox__close",
 	}
-}}
+}
 
 // Render is RenderCtx with no reader: the English viewer.
 func (s *lightboxSlot) Render() render.HTML { return s.RenderCtx(context.Background()) }
@@ -145,9 +148,11 @@ func (s *lightboxSlot) RenderCtx(ctx context.Context) render.HTML {
 		Nav:          s.navArrows,
 		Caption:      s.showCaption,
 		Download:     s.allowDownload,
+		Close:        true,
 		PrevIcon:     Icon("chevron-left", IconConfig{Size: "22"}),
 		NextIcon:     Icon("chevron-right", IconConfig{Size: "22"}),
 		DownloadIcon: Icon("download", IconConfig{Size: "22"}),
+		CloseIcon:    Icon("close", IconConfig{Size: "22"}),
 		Wiring:       headless.LightboxWiring{Viewer: s.name, Nav: s.navArrows},
 		ExtraAttrs:   s.extraAttrs,
 		Strings:      stringsForReadOnly(ctx),

@@ -899,7 +899,7 @@ func entityRules() []Rule {
 			"auth makes signed-in callers reach the API. This complements GOFASTR1903 (auth configured " +
 			"but never mounted): 1903 fires when an auth.New exists with no reader; this fires when no " +
 			"auth battery is present at all.",
-		Fix: "Wire battery/auth, auth.New(auth.AuthConfig{…}) plus fwApp.Use(auth.SessionMiddleware(mgr)) (or auth.BFF), so authenticated callers reach the routes. If the entity is genuinely public data, set Exposure.Public (GOFASTR1702 then applies). Run `gofastr docs auth`.",
+		Fix: "Wire battery/auth, auth.New(auth.AuthConfig{…}) plus fwApp.Use(auth.SessionMiddleware(mgr)) (or the auth.WithBFFPosture app option), so authenticated callers reach the routes. If the entity is genuinely public data, set Exposure.Public (GOFASTR1702 then applies). Run `gofastr docs auth`.",
 		Doc: "auth",
 		Examples: example("app.Entity(\"posts\", entity.EntityConfig{Exposure: &entity.ExposureConfig{}}) // CRUD on, not public, no auth wired",
 			"// Wire auth so signed-in callers can reach the API.\nimport \"github.com/DonaldMurillo/gofastr/battery/auth\"\n\nfunc wire(app *framework.App) {\n\tmgr := auth.New(auth.AuthConfig{})\n\tapp.Use(auth.SessionMiddleware(mgr))\n\tapp.Entity(\"posts\", entity.EntityConfig{})\n}"),
@@ -922,7 +922,7 @@ func renderingRules() []Rule {
 		Doc: "ui-getting-started",
 		Examples: []Example{{
 			Bad:  "const baseCSS = `.my-card { padding: 16px; border-radius: 8px; }`",
-			Good: `ui.Card(ui.CardConfig{Padding: style.SpaceMD})`,
+			Good: `ui.Card(ui.CardConfig{Heading: "Totals"}, body)`,
 		}, {
 			Bad:  "const btnCSS = `.btn { padding: var(--spacing-md); }`",
 			Good: "fill := \"var(--color-surface)\" // a token reference assigned in Go is the encouraged shape",
@@ -1134,8 +1134,8 @@ func renderingRules() []Rule {
 			"min-/max- forms, display, position, inset*, top, right, bottom, left, z-index, visibility. Put the rest on the " +
 			"content you pass into the component's slots, use the component's config, or add the option upstream.",
 		Doc: "contracts",
-		Examples: example("/* board.style.css */ .column { grid-column: span 2; padding: var(--spacing-md); }\n// view.go\nui.Card(ui.CardConfig{Class: board.Style.Column()})",
-			"/* board.style.css */ .column { grid-column: span 2; }\n// view.go\nui.Card(ui.CardConfig{Class: board.Style.Column(), Padding: style.SpaceMD})"),
+		Examples: example("/* board.style.css */ .column { grid-column: span 2; padding: var(--spacing-md); }\n// view.go\nui.Card(ui.CardConfig{Class: board.Style.Column()}, body)",
+			"/* board.style.css */ .column { grid-column: span 2; }\n// view.go\nui.Card(ui.CardConfig{Class: board.Style.Column()}, body)"),
 	}, {
 		ID: RuleOwnedHandleLeak, Slug: "rendering/owned-style-outside-owner",
 		Title: "Screen or layout style used outside its owner's package", Severity: SeverityError,
@@ -1344,7 +1344,7 @@ func permissionRules() []Rule {
 			"never mounted the middleware. In a module with several binaries each is checked " +
 			"separately, by import reachability: one app's mount says nothing about another app's " +
 			"manager, which its binary never links.",
-		Fix: "Add `fwApp.Use(auth.SessionMiddleware(authMgr))` for cookie sessions, or `auth.RequireAuth` on the routes that take bearer tokens. `auth.BFF` mounts the session middleware for you.",
+		Fix: "Add `fwApp.Use(auth.SessionMiddleware(authMgr))` for cookie sessions, or `auth.RequireAuth` on the routes that take bearer tokens. The `auth.WithBFFPosture` app option mounts the session middleware for you.",
 		Doc: "auth",
 		Examples: captioned("a manager nothing reads from",
 			"authMgr := auth.New(authCfg) // and no Use(auth.SessionMiddleware(authMgr)) anywhere",
@@ -1363,10 +1363,10 @@ func permissionRules() []Rule {
 		Title: "Sensitive GET route or screen registered without an access guard", Severity: SeverityWarn,
 		Summary: "A `GET` route or screen on a sensitive path (`/admin`, `/settings`, `/billing`, `/account`, `/users`, `/invoices`, `/audit-log`, `/api-keys`, `/secrets`, `/tenants`) has no access guard on its group or handler.",
 		Why:     "`GOFASTR1902` catches unguarded mutating routes, but read endpoints expose just as much damage when an admin console, billing ledger, or user directory ships without `RequireAuth` or `WithAccess`. Promote to `error` in `gofastr.settings.yml` (`contracts.rules.GOFASTR1906: error`) or annotate intentionally public routes with `//gofastr:allow(GOFASTR1906) <why>`.",
-		Fix:     "Mount the route inside a guarded group (`app.Group(\"/admin\", routegroup.WithAccess(access.RequireRole(\"admin\")))`) or wrap its handler with `auth.RequireAuth`.",
+		Fix:     "Mount the route inside a guarded group (`app.Group(\"/admin\", routegroup.WithAccess(auth.RequireRole(\"admin\")))`) or wrap its handler with `auth.RequireAuth`.",
 		Doc:     "access-control",
 		Examples: example(`r.Get("/admin/users", listUsers)`,
-			`admin := app.Group("/admin", routegroup.WithAccess(access.RequireRole("admin")))`+"\n"+`admin.Get("/users", listUsers)`),
+			`admin := app.Group("/admin", routegroup.WithAccess(auth.RequireRole("admin")))`+"\n"+`admin.Get("/users", listUsers)`),
 	}, {
 		ID: RuleUnverifiedWebhook, Slug: "permissions/unverified-webhook",
 		Title: "Inbound webhook endpoint without signature verification or battery/webhook", Severity: SeverityWarn,
@@ -1450,7 +1450,7 @@ func aiRules() []Rule {
 		Title: "Hand-rolled HTML page bypassing Screens and Layout API", Severity: SeverityInfo,
 		Summary: "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Stack` and `framework/ui`.",
 		Why:     "Raw HTML handlers and `html/template` pages bypass the GoFastr theme token graph, CSP nonces, client-side navigation router, dark mode, dev hot-swap, and UI auditor introspection.",
-		Fix:     "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Stack` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
+		Fix:     "Register the page as a GoFastr screen (`app.NewScreen`) composing `ui.Stack` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
 		Doc:     "ui-capability-map",
 		Examples: example(`w.Header().Set("Content-Type", "text/html")`+"\n"+`fmt.Fprint(w, "<!doctype html><html><body><h1>Orders</h1></body></html>")`,
 			`_ = ui.PageHeader(ui.PageHeaderConfig{Title: "Orders"})`),
@@ -1459,7 +1459,7 @@ func aiRules() []Rule {
 		Title: "Hand-rolled authentication or session cookies bypassing battery/auth", Severity: SeverityInfo,
 		Summary: "Code imports a third-party JWT/session library (`golang-jwt`, `jwx`, `gorilla/sessions`), sets manual session/auth cookies via `http.SetCookie`, or mounts raw `/login` handlers without `battery/auth`.",
 		Why:     "Hand-rolled session cookies and JWT validators routinely miss rotation, CSRF binding, constant-time token comparison, and GoFastr `dev_session` / `TestHarness` integration.",
-		Fix:     "Wire `battery/auth` (`auth.New` + `auth.SessionMiddleware` or `auth.BFF`) instead of managing sessions or tokens by hand. Promote to blocking via `contracts.rules.GOFASTR2008: error`.",
+		Fix:     "Wire `battery/auth` (`auth.New` + `auth.SessionMiddleware` or `auth.WithBFFPosture`) instead of managing sessions or tokens by hand. Promote to blocking via `contracts.rules.GOFASTR2008: error`.",
 		Doc:     "auth",
 		Examples: example(`http.SetCookie(w, &http.Cookie{Name: "session_id", Value: "tok", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})`,
 			`app.Use(auth.SessionMiddleware(authMgr))`),
@@ -1477,7 +1477,7 @@ func aiRules() []Rule {
 		Title: "Hand-rolled UI widget pattern where framework/ui ships a primitive", Severity: SeverityInfo,
 		Summary: "Markup hand-builds a modal backdrop, filter toolbar, tab bar, pagination strip, or toast container with bespoke `class=` names instead of composing the matching `framework/ui` component.",
 		Why:     "Bespoke modal/tab/filter/toast divs lack focus trapping, keyboard navigation, responsive breakpoints, and GoFastr token theming — and are the #1 source of layout regressions caught in `gofastr audit ui`.",
-		Fix:     "Replace bespoke widget wrappers with `ui.FilterToolbar`, `ui.Tabs`, `ui.Pagination`, `ui.Toast`, `ui.ConfirmAction`, or `preset.Modal` (or `framework/headless` for custom visuals).",
+		Fix:     "Replace bespoke widget wrappers with `ui.FilterToolbar`, `ui.Tabs`, `ui.Pagination`, `ui.Notification`, `ui.ConfirmAction`, or `preset.Modal` (or `framework/headless` for custom visuals).",
 		Doc:     "ui-capability-map",
 		Examples: example(`_ = html.Div(html.DivConfig{Class: "modal-backdrop"})`,
 			`_ = ui.FilterToolbar(ui.FilterToolbarConfig{})`),

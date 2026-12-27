@@ -35,12 +35,12 @@ What each part records:
 ## Health, metrics, and runtime stats
 
 - **Probes:** `/healthz` (liveness) and `/readyz` (parallel dependency checks with 5s deadline; see [Health checks](health-checks.md)).
-- **Prometheus metrics:** enable app HTTP RED metrics with `framework.WithMetrics()`, which also serves the DB pool and the [statement cache](statement-cache.md) counters (and expose `battery/log` drop/delivery counters via `logp.MetricsHandler()`) on an internal ops route. (`battery/telemetry` writes local log/trace files on disk and does not mount Prometheus or OTLP exporters.)
+- **Prometheus metrics:** enable app HTTP RED metrics with `framework.WithMetrics()`, which mounts an **unauthenticated `/metrics`** endpoint directly on the main app router (serving DB pool and [statement cache](statement-cache.md) counters as well; incompatible with `WithoutDefaultMiddleware`). Block `/metrics` at your reverse proxy or mount `middleware.MetricsHandler` (and `battery/log`'s `logp.MetricsHandler()`) on a separate internal listener instead. (`battery/telemetry` writes local log/trace files on disk and does not mount Prometheus or OTLP exporters.)
 - **Dev & admin introspection:** `AppConfig.DebugEndpoints` mounts `/.debug/stats` and `/.debug/goroutineleak` (admin-gated), `framework.WithMCPIntrospection()` lets connected dev agents inspect routes, readiness, and routines via `/mcp`, and `framework.WithLiveAdminIntrospection(cfg)` provides a separate, explicit production opt-in for authenticated system administrators with redacted read-only diagnostics (`/.admin/introspect` and `admin_introspect` MCP tool) and audit logging (see [Agent-readiness](agent-ready.md)).
 
 ## Common mistakes
 
 - **Using `context.Background()` inside handlers or hooks:** breaks the trace chain so SQL queries, jobs, and logs lose their `trace_id`. Always thread `r.Context()`.
 - **Using raw request URLs as span or metric names:** `/users/123` and `/users/456` create unbounded cardinality. Stick to matched route templates (`/users/{id}`).
-- **Exposing `/metrics` or `/.debug/*` publicly without auth:** mount metrics on an internal listener or behind admin authentication.
+- **Exposing `/metrics` or `/.debug/*` publicly without auth:** `framework.WithMetrics()` mounts `/metrics` unauthenticated on the main router, so block it from public ingress or serve `middleware.MetricsHandler` on an internal listener or behind admin authentication.
 - **Enabling tracing without calling `TracerProvider.Shutdown(ctx)` on exit:** buffered spans are lost on shutdown. Register shutdown via `app.OnStop` (handled automatically by `battery/telemetry`).

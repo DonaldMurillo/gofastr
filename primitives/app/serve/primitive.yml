@@ -23,6 +23,11 @@ docs:
 on_change:
   - "A change to start or shutdown order is a change to what every battery sees at boot: run the battery start and stop tests, not only this package's."
 invariants:
+  - id: memory-defaults-yield-to-tuning
+    rule: In production the framework sets GC percent 50 and a memory limit of 80% of the cgroup limit, each only when its environment variable (GOGC, GOMEMLIMIT) is unset and the process still has Go's own default.
+    enforced_by:
+      - test: framework.TestProdMemoryPolicyKeepsTheAppsOwnTuning
+      - test: framework.TestParseCgroupMemoryLimit
   - id: serving-keeps-argv0
     rule: Serving leaves os.Args[0] as it was; a test that re-runs its own binary reads it, and rewriting it in Go never changed the process name ps shows.
     enforced_by:

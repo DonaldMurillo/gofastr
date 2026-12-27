@@ -115,8 +115,8 @@ func TestE2E_FilterGuides(t *testing.T) {
 		chromedp.Navigate(base+"/components/filterchipbar?q=studio&status=Overdue&order=amount-desc"), pageReady(),
 		waitFor(`document.querySelectorAll('#filter-chip-bar .fui-tag__dismiss').length === 3 &&
 			Array.from(document.querySelectorAll('#filter-chip-bar .fui-tag__dismiss')).every(link => {
-			const rect = link.getBoundingClientRect();
-			return rect.width >= 44 && rect.height >= 44;
+			const target = getComputedStyle(link, '::after');
+			return parseFloat(target.width) >= 44 && parseFloat(target.height) >= 44;
 		})`),
 		chromedp.Click(chromedp.CSS(`#filter-chip-bar a[aria-label*="Status"]`)),
 		waitFor(`!location.search.includes('status') && location.search.includes('q=studio') &&

@@ -47,7 +47,7 @@ func TestBootHealthzReachable(t *testing.T) {
 	}
 }
 
-func bootAndProbeHealthz(t *testing.T, app string) {
+func bootAndProbeHealthz(t *testing.T, app string) string {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "app")
 	if runtime.GOOS == "windows" {
@@ -85,7 +85,7 @@ func bootAndProbeHealthz(t *testing.T, app string) {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				return
+				return "http://127.0.0.1:" + port
 			}
 		}
 		select {

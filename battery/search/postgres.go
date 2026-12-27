@@ -104,11 +104,26 @@ func NewPostgres(db *sql.DB, cfg PostgresConfig) (*PostgresSearch, error) {
 	}, nil
 }
 
-func pgName(s string) string {
-	if len(s) > 63 {
-		return s[:63]
+func splitPGIdent(s string) (schema, base string) {
+	if i := strings.LastIndexByte(s, '.'); i >= 0 {
+		return s[:i], s[i+1:]
 	}
-	return s
+	return "", s
+}
+
+func joinPGIdent(schema, base string) string {
+	if schema == "" {
+		return base
+	}
+	return schema + "." + base
+}
+
+func pgName(s string) string {
+	schema, base := splitPGIdent(s)
+	if len(base) > 63 {
+		base = base[:63]
+	}
+	return joinPGIdent(schema, base)
 }
 
 func storedTriggerName(s string) string {
@@ -118,25 +133,34 @@ func storedTriggerName(s string) string {
 	return strings.ToLower(s)
 }
 
-func pgTsvIndexName(base string) string {
+func pgTsvIndexName(s string) string {
+	schema, base := splitPGIdent(s)
 	name := base + "_tsv_idx"
 	if len(name) > 63 {
 		name = name[:63]
 	}
-	if name == base {
-		return pgRelName(base, "_tsv_idx")
+	if name == base[:min(len(base), 63)] { // the name Postgres stores the table under
+		return pgRelName(s, "_tsv_idx")
 	}
-	return name
+	return joinPGIdent(schema, name)
 }
 
-func pgRelName(base, suffix string) string {
+func pgRelName(s, suffix string) string {
+	schema, base := splitPGIdent(s)
 	if len(base)+len(suffix) <= 63 {
-		return base + suffix
+		return joinPGIdent(schema, base+suffix)
 	}
 	h := fnv.New32a()
 	h.Write([]byte(base))
 	tag := fmt.Sprintf("_%08x", h.Sum32())
-	return base[:63-len(tag)-len(suffix)] + tag + suffix
+	prefixLen := 63 - len(tag) - len(suffix)
+	if prefixLen < 0 {
+		prefixLen = 0
+	}
+	if prefixLen > len(base) {
+		prefixLen = len(base)
+	}
+	return joinPGIdent(schema, base[:prefixLen]+tag+suffix)
 }
 
 // EnsureSchema creates the table and its GIN index if they do not already
@@ -163,6 +187,12 @@ func (p *PostgresSearch) EnsureSchema(ctx context.Context) error {
 		return fmt.Errorf("search: add owner column: %w", err)
 	}
 	if err := p.ensurePrefixColumn(ctx); err != nil {
+		return err
+	}
+	if err := p.dropLegacyPrefixTrigger(ctx); err != nil {
+		return err
+	}
+	if err := p.adoptLegacyIndexNames(ctx); err != nil {
 		return err
 	}
 	for _, idx := range [][2]string{{p.quotedIndex, "tsv"}, {p.prefixIndex, "tsv_prefix"}} {
@@ -301,6 +331,85 @@ func (p *PostgresSearch) ensurePrefixTrigger(ctx context.Context) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("search: tsv_prefix trigger: %w", err)
+	}
+	return nil
+}
+
+// legacyPgName, legacyPgTsvIndexName and legacyPgRelName name objects the
+// way releases before the schema-aware names did: by cutting the whole
+// schema.table+suffix string to 63 bytes.
+func legacyPgName(s string) string {
+	return s[:min(len(s), 63)]
+}
+
+func legacyPgTsvIndexName(s string) string {
+	name := legacyPgName(s + "_tsv_idx")
+	if name == s {
+		return legacyPgRelName(s, "_tsv_idx")
+	}
+	return name
+}
+
+func legacyPgRelName(s, suffix string) string {
+	if len(s)+len(suffix) <= 63 {
+		return s + suffix
+	}
+	h := fnv.New32a()
+	h.Write([]byte(s))
+	tag := fmt.Sprintf("_%08x", h.Sum32())
+	return s[:min(max(63-len(tag)-len(suffix), 0), len(s))] + tag + suffix
+}
+
+// adoptLegacyIndexNames keeps a schema-qualified table's GIN indexes under
+// their pre-upgrade names when they exist and the current names do not, so
+// an upgrade never builds a second pair beside them.
+func (p *PostgresSearch) adoptLegacyIndexNames(ctx context.Context) error {
+	schema, _ := splitPGIdent(p.table)
+	if schema == "" {
+		return nil
+	}
+	legacyTsv := legacyQuotedIndex(legacyPgTsvIndexName(p.table), p.quotedIndex)
+	legacyPrefix := legacyQuotedIndex(legacyPgRelName(p.table, "_tsv_prefix_idx"), p.prefixIndex)
+	if legacyTsv == p.quotedIndex && legacyPrefix == p.prefixIndex {
+		return nil
+	}
+	qs := query.QuoteFolded(schema) + "."
+	var hasLegacyTsv, hasTsv, hasLegacyPrefix, hasPrefix bool
+	if err := p.db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL,
+		to_regclass($3) IS NOT NULL, to_regclass($4) IS NOT NULL`,
+		qs+legacyTsv, qs+p.quotedIndex, qs+legacyPrefix, qs+p.prefixIndex,
+	).Scan(&hasLegacyTsv, &hasTsv, &hasLegacyPrefix, &hasPrefix); err != nil {
+		return fmt.Errorf("search: probe index names: %w", err)
+	}
+	if hasLegacyTsv && !hasTsv {
+		p.quotedIndex = legacyTsv
+	}
+	if hasLegacyPrefix && !hasPrefix {
+		p.prefixIndex = legacyPrefix
+	}
+	return nil
+}
+
+// legacyQuotedIndex quotes a pre-upgrade index name as CREATE INDEX spelled
+// it, or returns current when the old cut left no name.
+func legacyQuotedIndex(legacy, current string) string {
+	if _, base := splitPGIdent(legacy); base == "" {
+		return current
+	}
+	return query.QuoteIndexName(legacy)
+}
+
+// dropLegacyPrefixTrigger drops the tsv_prefix trigger a release before the
+// schema-aware names created under the old cut name, so a row write fires one
+// trigger after the upgrade, not two.
+func (p *PostgresSearch) dropLegacyPrefixTrigger(ctx context.Context) error {
+	legacy := storedTriggerName(legacyPgName(p.table + "_tsv_prefix"))
+	if legacy == "" || legacy == p.prefixTrg {
+		return nil
+	}
+	if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON %s`,
+		query.QuoteIndexName(legacy), p.quotedTable)); err != nil {
+		return fmt.Errorf("search: drop pre-upgrade tsv_prefix trigger: %w", err)
 	}
 	return nil
 }

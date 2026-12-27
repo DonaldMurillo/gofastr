@@ -19,6 +19,14 @@ func TestE2E_ResizablePresetsKeyboardAndPointerDrag(t *testing.T) {
 	t.Run("horizontal", func(t *testing.T) { testResizableHorizontal(t, ctx) })
 	t.Run("vertical", func(t *testing.T) { testResizableVertical(t, ctx) })
 	t.Run("split", func(t *testing.T) { testResizableSplit(t, ctx) })
+	t.Run("initial preset in a narrow parent", func(t *testing.T) {
+		if !pollTrue(ctx, `document.querySelector('#rz-init [data-hui-resizable-size]')?.textContent === '380px'`) {
+			t.Fatal("the pane did not settle at its parent's width")
+		}
+		if got := evalString(t, ctx, `[...document.querySelectorAll('#rz-init [aria-pressed=true]')].map(b => b.textContent).join()`); got != "500px" {
+			t.Errorf("pressed presets = %q, want 500px", got)
+		}
+	})
 }
 
 func resizableE2EMarkup() string {
@@ -36,6 +44,7 @@ func resizableE2EMarkup() string {
 		.r-stage { display: flex; width: 100%; }
 		.r-pane { flex: 0 1 auto; width: min(var(--hui-resizable-size, 100%), 100%); box-sizing: border-box; }
 		.r-handle { flex: 0 0 20px; width: 20px; cursor: col-resize; touch-action: none; }
+		#rz-init { width: 400px; }
 		#rz-v .r-stage { flex-direction: column; }
 		#rz-v .r-pane { width: 100%; height: var(--hui-resizable-size, 180px); }
 		#rz-v .r-handle { width: 100%; height: 20px; cursor: row-resize; }
@@ -53,6 +62,13 @@ func resizableE2EMarkup() string {
 				{Width: 0},
 			},
 		}, classes, render.HTML("<p>Body</p>"))) +
+		string(Resizable(ResizableProps{
+			ID:       "rz-init",
+			Min:      240,
+			Initial:  500,
+			ShowSize: true,
+			Presets:  []ResizablePreset{{Label: "500px", Width: 500}, {Label: "600px", Width: 600}, {Width: 0}},
+		}, classes, render.HTML("<p>Initial</p>"))) +
 		string(Resizable(ResizableProps{
 			ID:       "rz-v",
 			Axis:     "vertical",

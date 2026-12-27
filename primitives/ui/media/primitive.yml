@@ -269,6 +269,19 @@ invariants:
     rule: The collapsible chevron's turn transition sits only inside a prefers-reduced-motion no-preference block, so a reader who asked for reduced motion sees it flip without animating.
     enforced_by:
       - test: framework/ui.TestCollapsibleChevronTurnsOnlyWithoutReducedMotion
+  - id: lightbox-closes-beside-the-image
+    rule: The Lightbox ends its toolbar with a named close button, its panel is as wide as its content, and a click beside the image, caption and toolbar closes it, even before the lightbox module loads.
+    enforced_by:
+      - test: framework/ui.TestE2E_LightboxPanelAndClose
+      - test: framework/ui.TestE2E_LightboxClosesBeforeItsModuleLoads
+  - id: overlay-caption-lets-clicks-through
+    rule: A Gallery overlay caption takes the pointer only on its words, so a click on the rest of the bar opens the item and selecting the words does not.
+    enforced_by:
+      - test: framework/ui.TestE2E_GalleryOverlayCaptionClicks
+  - id: replies-stay-indented-on-phones
+    rule: A CommentThread keeps a visible indent and thread line on each reply level in a narrow container.
+    enforced_by:
+      - test: framework/ui.TestCommentThreadNarrowIndentVisible
 decisions:
   - id: placeholder-is-an-img
     date: 2026-11-16

@@ -425,8 +425,9 @@ type grantChange struct {
 }
 
 // applyGrants checks every change against the caller's own permissions
-// (a Wildcard change needs the Decider's allow, as on assignment), and
-// every grant against GrantStore.CheckGrant, before writing any, then
+// (a Wildcard change needs the Decider's allow, as on assignment),
+// requires every target role to be assignable by the caller, and checks
+// every grant against GrantStore.CheckGrant before writing any.
 func (b *Battery) applyGrants(w http.ResponseWriter, r *http.Request, page string, changes []grantChange) bool {
 	ctx := r.Context()
 	actor := adminActorID(ctx)
@@ -436,6 +437,11 @@ func (b *Battery) applyGrants(w http.ResponseWriter, r *http.Request, page strin
 			b.refuse(w, r, page, http.StatusForbidden, "grant-refused")
 			return false
 		}
+	}
+	if offending, c := b.nonAssignableGrantTarget(ctx, changes); offending != "" {
+		b.appendAudit(ctx, "access", c.op()+"-refused", c.role, actor, map[string]any{"permission": string(c.perm), "refused_role": offending})
+		b.refuse(w, r, page, http.StatusForbidden, "grant-refused")
+		return false
 	}
 	if c, lost := b.ownPermissionLost(ctx, changes); lost {
 		b.appendAudit(ctx, "access", c.op()+"-refused", c.role, actor, map[string]any{"permission": string(c.perm), "own_permission": true})
@@ -458,6 +464,25 @@ func (b *Battery) applyGrants(w http.ResponseWriter, r *http.Request, page strin
 		b.appendAudit(ctx, "access", c.op(), c.role, actor, map[string]any{"permission": string(c.perm)})
 	}
 	return true
+}
+
+func (b *Battery) nonAssignableGrantTarget(ctx context.Context, changes []grantChange) (string, grantChange) {
+	var targetRoles []string
+	for _, c := range changes {
+		if !slices.Contains(targetRoles, c.role) {
+			targetRoles = append(targetRoles, c.role)
+		}
+	}
+	offending := b.nonAssignableRole(ctx, targetRoles)
+	if offending == "" {
+		return "", grantChange{}
+	}
+	for _, c := range changes {
+		if c.role == offending {
+			return offending, c
+		}
+	}
+	return offending, grantChange{role: offending}
 }
 
 func (b *Battery) grantAccepted(w http.ResponseWriter, r *http.Request, page string, c grantChange, err error) bool {

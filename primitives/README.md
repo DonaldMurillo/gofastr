@@ -38,9 +38,8 @@ for the starter registry and its limits. The rest of this section describes
 the framework checkout.
 
 `.githooks/pre-commit` enforces lint and generated-file freshness through
-`primitives check --staged` on every commit and feeds its packet into the
-3-way pre-commit model review (`.claude/skills/review-gate/review3.py`), so
-every harness and human hits the same gate at commit time.
+`primitives check --staged` on every commit, so every harness and human hits
+the same gate at commit time.
 
 `check --staged` takes one snapshot of the index, including a temporary
 `GIT_INDEX_FILE` supplied by `git commit <paths>`. It reads the registry,
@@ -265,7 +264,7 @@ in `.claude/settings.json`).
   module, and the build leaves no program in the tree. A testdata module is
   skipped: those trees exist to be wrong, so `go build ./...` there is not a
   session failure. The checks get five minutes; what still runs then is
-  stopped, with the test programs it started, and reported as a warning. A
+  stopped (on Unix, with the test programs it started) and reported as a warning. A
   failure sends the agent back once, with the
   output, as a block decision on stdout: the hook runs through `go run`,
   which cannot pass on the exit code Claude Code treats as blocking. A tree that already passed is not tested again. Once the
