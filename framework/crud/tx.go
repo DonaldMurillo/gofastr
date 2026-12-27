@@ -112,7 +112,8 @@ func (ch *CrudHandler) needsCreateScopeReads(ctx context.Context) bool {
 	if ch.Registry != nil && len(ch.referenceRelations()) > 0 {
 		return true
 	}
-	return len(readScopeFilters(ctx, ch.Entity, ch.Registry)) > 0
+	rs := entityReadScope(ch.Entity)
+	return rs != nil && len(rs.Filter) > 0
 }
 
 // conn is the transaction ctx carries, else ch.DB, through the cache.
