@@ -1,7 +1,7 @@
 // Package suite is the set of go/analysis analyzers GoFastr runs under go
 // vet -vettool: the repo's own type-aware analyzers, each wrapped in
 // allow.Guard, then stock x/tools passes. cmd/vettool runs it over this
-// repo through make analyze, the pre-commit hook and CI; the gofastr CLI
+// repo through make analyze, the pre-push hook and CI; the gofastr CLI
 // carries the same set so gofastr verify runs it over an app.
 package suite
 

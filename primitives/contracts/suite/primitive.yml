@@ -1,5 +1,5 @@
 primitive: contracts.suite
-summary: The registered analyzer set in internal/analyzers/suite, which cmd/vettool runs over this repo (make analyze, the pre-commit hook, CI) and gofastr verify runs over an app with the gofastr binary as the vettool.
+summary: The registered analyzer set in internal/analyzers/suite, which cmd/vettool runs over this repo (make analyze, the pre-push hook, CI) and gofastr verify runs over an app with the gofastr binary as the vettool.
 code:
   - internal/analyzers/suite/
 on_change:

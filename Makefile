@@ -87,7 +87,8 @@ primitives:
 	go run ./cmd/primitives gen --check
 
 # Repo-local go/analysis analyzers (internal/analyzers): AGENTS.md hard
-# rules as vet checks. Runs in CI's vet step and the pre-commit hook.
+# rules as vet checks. Runs in CI's vet step; the pre-push hook
+# runs them over the packages you changed, on the host OS.
 # Affected packages, except that a change under internal/analyzers or
 # cmd/vettool vets everything: a new rule can flag code nobody touched.
 # The host OS first, then windows and darwin (as CI does), so the
@@ -96,7 +97,7 @@ primitives:
 # (-files-differ-from, cmd/affected): ANALYZE_HOST is the first pass's
 # environment as go reports it, cgo included. affected runs as a built
 # binary so its go list reads each GOOS's own files; `go run` would build
-# it for the target OS. The pre-commit hook runs the host OS only.
+# it for the target OS.
 ANALYZE_AFFECTED = -all-if-changed internal/analyzers/ -all-if-changed cmd/vettool/
 ANALYZE_HOST = GOOS=$(shell go env GOOS) GOARCH=$(shell go env GOARCH) CGO_ENABLED=$(shell go env CGO_ENABLED)
 analyze: $(DIST_DIR)
