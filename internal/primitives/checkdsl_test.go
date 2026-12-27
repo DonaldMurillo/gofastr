@@ -3233,6 +3233,67 @@ func Start(items []int) {
 }`},
 			wantFail: false,
 		},
+		{
+			name: "lock-walker-for-trylock-body-holds-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	for mu.TryLock() {
+		emit()
+		mu.Unlock()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-for-not-trylock-exit-holds-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	for !mu.TryLock() {
+	}
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-for-not-trylock-body-does-not-hold-lock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	for !mu.TryLock() {
+		emit()
+	}
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-for-trylock-break-holds-lock-after-loop-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	for mu.TryLock() {
+		break
+	}
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
