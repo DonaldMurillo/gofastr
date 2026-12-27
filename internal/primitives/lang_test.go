@@ -571,6 +571,17 @@ func TestLanguageAdapterAdversarialReviewJS(t *testing.T) {
 	if apiA == apiB || fldA == "" || fldA == fldB {
 		t.Fatalf("JS barrel/single-line interface missed change: apiA=%q apiB=%q fldA=%q fldB=%q", apiA, apiB, fldA, fldB)
 	}
+	tsClassA := []byte("export class Config {\n  port: number;\n  private secret: string;\n  #hidden = 1;\n}\nexport class OneLineCfg { host: string; }\n")
+	tsClassPub := []byte(strings.Replace(string(tsClassA), "port: number;", "port: string;", 1))
+	tsClassOne := []byte(strings.Replace(string(tsClassA), "host: string;", "host: number;", 1))
+	tsClassPriv := []byte(strings.Replace(string(tsClassA), "private secret: string;", "private secret: number;", 1))
+	ca, _ := js.APISurface(TriggerExportedAPI, tsClassA)
+	cp, _ := js.APISurface(TriggerExportedAPI, tsClassPub)
+	co, _ := js.APISurface(TriggerExportedAPI, tsClassOne)
+	cpriv, _ := js.APISurface(TriggerExportedAPI, tsClassPriv)
+	if ca == cp || ca == co || ca != cpriv || strings.Contains(ca, "secret") || strings.Contains(ca, "hidden") {
+		t.Fatalf("TS class property API surface mismatch: base=%q pub=%q one=%q priv=%q", ca, cp, co, cpriv)
+	}
 }
 
 func TestLanguageAdapterAdversarialReviewPyRust(t *testing.T) {

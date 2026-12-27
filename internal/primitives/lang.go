@@ -774,7 +774,8 @@ var (
 	reJSIdentArrow = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass      = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSMethod     = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSPrivate    = regexp.MustCompile(`^\s*(?:private\b|#)`)
+	reJSPrivate    = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor)\s+)*(?:private\b|#)`)
+	reJSClassProp  = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType       = regexp.MustCompile(`^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSExport     = regexp.MustCompile(`^\s*export\s+`)
 	reJSBarrel     = regexp.MustCompile(`^\s*export\s*(?:type\s+)?(?:\{|\*)`)
@@ -1030,21 +1031,67 @@ func jsExportedClassSurface(lines, structLines []string, start, openIdx int, cla
 	end := braceBlockEnd(structLines, openIdx)
 	header, _ := collectSigHeader(lines, structLines, start, '{')
 	out := []string{header}
+	if end == openIdx+1 {
+		out = append(out, jsInlineClassMembers(lines[openIdx], structLines[openIdx], className)...)
+		return out, end
+	}
 	for j := openIdx + 1; j < end-1; j++ {
-		if jsClassMethodName(structLines[j]) == "" {
-			continue
+		member, nextIdx := jsClassMemberSurface(lines, structLines, j, className)
+		if member != "" {
+			out = append(out, member)
 		}
-		mHeader, endIdx := collectSigHeader(lines, structLines, j, '{')
-		if !reJSPrivate.MatchString(structLines[j]) {
-			out = append(out, className+"."+mHeader)
-		}
-		if bodyEnd := jsDeclBlockEnd(structLines, j); bodyEnd > endIdx+1 {
-			j = bodyEnd - 1
-		} else {
-			j = endIdx
-		}
+		j = nextIdx
 	}
 	return out, end
+}
+
+func jsInlineClassMembers(line, sline, className string) []string {
+	open := strings.IndexByte(sline, '{')
+	close := strings.LastIndexByte(sline, '}')
+	if open < 0 || close <= open {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(line[open+1:close], ";") {
+		p := strings.TrimSpace(part)
+		if p == "" || reJSPrivate.MatchString(p) {
+			continue
+		}
+		if jsClassMethodName(p) != "" || reJSClassProp.MatchString(p) {
+			out = append(out, className+"."+normalizeBlockLines([]string{p}))
+		}
+	}
+	return out
+}
+
+func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int) {
+	sline := structLines[j]
+	trimmed := strings.TrimSpace(sline)
+	if trimmed == "" || strings.HasPrefix(trimmed, "@") {
+		return "", j
+	}
+	if jsClassMethodName(sline) != "" {
+		mHeader, endIdx := collectSigHeader(lines, structLines, j, '{')
+		next := endIdx
+		if bodyEnd := jsDeclBlockEnd(structLines, j); bodyEnd > endIdx+1 {
+			next = bodyEnd - 1
+		}
+		if reJSPrivate.MatchString(sline) {
+			return "", next
+		}
+		return className + "." + mHeader, next
+	}
+	if strings.HasPrefix(trimmed, "static") && strings.Contains(sline, "{") {
+		return "", max(j, braceBlockEnd(structLines, j)-1)
+	}
+	if reJSClassProp.MatchString(sline) {
+		prop, endIdx := collectStatementUntilSemiOrClose(lines, structLines, j)
+		if reJSPrivate.MatchString(sline) {
+			return "", endIdx
+		}
+		return className + "." + prop, endIdx
+	}
+	return "", j
 }
 
 var (
