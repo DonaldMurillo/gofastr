@@ -55,8 +55,10 @@ func TestRuntimeModule_FormErrors(t *testing.T) {
 	// (TestARefusalTakesTheSavedNoticeAway).
 	// 5240 → 5290: a field the browser or its own check still refuses stays
 	// marked as the reader types (TestAChangedFieldKeepsAnotherChecksMark).
-	if size := ModuleSize("formerrors"); size > 5290 {
-		t.Errorf("formerrors module is %d bytes, budget is 5290", size)
+	// 5290 → 5330: a file field's own refusal stays when the pick that
+	// caused it changes the field (TestE2E_EveryRefusedFileHoldsTheForm).
+	if size := ModuleSize("formerrors"); size > 5330 {
+		t.Errorf("formerrors module is %d bytes, budget is 5330", size)
 	}
 	trimmed := strings.TrimSpace(src)
 	if !strings.HasPrefix(trimmed, "(()=>{'use strict'") && !strings.HasPrefix(trimmed, "(() => {") {

@@ -38,18 +38,10 @@
   let isVisible = false;
   const links = new Set();
 
-  // A link leaves the set when it leaves the page. Its armed marker goes
-  // with it, so the same node put back (a moved or re-inserted island)
-  // arms again when the insertion scan reaches it.
-  function forget(link) {
-    links.delete(link);
-    delete link.dataset.huiBttArmed;
-  }
-
   function updateThreshold() {
     let t = 0;
     for (const l of links) {
-      if (!l.isConnected) { forget(l); continue; }
+      if (!l.isConnected) { links.delete(l); continue; }
       t = Math.max(t, parseInt(ga(l, 'data-hui-back-to-top-threshold'), 10) || 0);
     }
     if (sentinel) sentinel.style.height = t + 'px';
@@ -58,7 +50,7 @@
   function applyVisible(v) {
     isVisible = v;
     for (const l of [...links]) {
-      if (!l.isConnected) { forget(l); continue; }
+      if (!l.isConnected) { links.delete(l); continue; }
       if (v) sa(l, 'data-hui-back-to-top-visible', '');
       else l.removeAttribute('data-hui-back-to-top-visible');
     }
@@ -87,8 +79,7 @@
   }
 
   function armLink(link) {
-    if (link.dataset.huiBttArmed === '1') return;
-    link.dataset.huiBttArmed = '1';
+    if (links.has(link)) return;
     links.add(link);
     link.toggleAttribute('data-hui-back-to-top-visible', isVisible);
     ensureSentinel();

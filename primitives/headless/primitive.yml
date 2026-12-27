@@ -10,6 +10,14 @@ on_change:
   - A change to a component's markup moves its nil-Classes golden; regenerate it in the same change and read the diff.
   - Screenshot the rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and look at it; a DOM dump or computed style cannot show layout.
 invariants:
+  - id: one-resizable-preset
+    rule: A narrow Resizable marks only the chosen preset pressed when several sizes hit the same limit.
+    enforced_by:
+      - test: examples/site.TestGuideLayouts
+  - id: fullscreen-history-is-closed
+    rule: Restored fullscreen markup starts closed with its trigger ready to open a new modal.
+    enforced_by:
+      - test: examples/site.TestFullscreenHistory
   - id: nil-classes-render-no-class
     rule: A component rendered at a nil Classes carries no class attribute anywhere in its markup.
     enforced_by:

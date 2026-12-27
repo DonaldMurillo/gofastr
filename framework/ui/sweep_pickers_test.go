@@ -70,7 +70,7 @@ func TestSweepPickersDropRootsShareTheHooks(t *testing.T) {
 	for _, multiple := range []bool{false, true} {
 		upload := string(FileUpload(FileUploadConfig{Name: "docs", Label: "Docs", Multiple: multiple}))
 		zone := string(FileDropzone(FileDropzoneConfig{Name: "docs", Label: "Docs", Multiple: multiple}))
-		if u, z := hooks(upload), hooks(zone); !maps.Equal(u, z) || len(u) != 7 {
+		if u, z := hooks(upload), hooks(zone); !maps.Equal(u, z) || len(u) != 8 {
 			t.Errorf("FileDropzone's drop hooks drifted from headless.FileUpload's:\nupload %v\nzone   %v", u, z)
 		}
 		for name, h := range map[string]string{"FileUpload": upload, "FileDropzone": zone} {

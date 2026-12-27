@@ -66,6 +66,8 @@
       return { lower, upper };
     }
 
+    let selected = null;
+
     function sync() {
       const { lower, upper } = bounds();
       const cur = measurePane();
@@ -78,16 +80,12 @@
         if (sizeEl) sizeEl.textContent = label;
       }
       const explicit = pane.style.getPropertyValue('--hui-resizable-size');
-      for (const btn of presets) {
-        const pv = parseInt(btn.dataset.huiResizablePreset, 10) || 0;
-        const active = pv === 0
-          ? !explicit
-          : !!explicit && Math.abs(cur - Math.min(pv, upper)) <= 2;
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
+      const active = selected || presets.find(btn => Number(btn.dataset.huiResizablePreset) === (explicit ? cur : 0));
+      for (const btn of presets) btn.setAttribute('aria-pressed', String(btn === active));
     }
 
-    function apply(px) {
+    function apply(px, preset = null) {
+      selected = preset;
       if (!px || px <= 0) {
         pane.style.removeProperty('--hui-resizable-size');
       } else {
@@ -180,7 +178,7 @@
     for (const btn of presets) {
       btn.addEventListener('click', () => {
         const pv = parseInt(btn.dataset.huiResizablePreset, 10) || 0;
-        apply(pv);
+        apply(pv, btn);
       });
     }
 
@@ -190,12 +188,14 @@
           ro.disconnect();
           return;
         }
-        sync();
+        if (selected) apply(Number(selected.dataset.huiResizablePreset), selected);
+        else sync();
       });
       ro.observe(pane);
+      ro.observe(pane.parentElement);
     }
 
-    if (initCfg > 0) apply(initCfg);
+    if (initCfg > 0) apply(initCfg, presets.find(btn => Number(btn.dataset.huiResizablePreset) === initCfg));
     else sync();
   }
 
