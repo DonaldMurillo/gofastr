@@ -14,11 +14,12 @@ invariants:
     enforced_by:
       - test: internal/hookenv.TestPreCommitBuildSkipsVCSStamp
   - id: staged-checks-leave-git-directory-alone
-    rule: The hook gives the registry check and the review a private copy of the commit index and disables split-index writes for those commands. Otherwise git write-tree can refresh the index or create sharedindex files in .git and invalidate cached tests.
+    rule: The hook checks, scans and reviews one private copy of the commit index and rejects a change to the staged entries before finishing. The registry check and review disable split-index writes so git write-tree cannot refresh the live index or create sharedindex files in .git and invalidate cached tests.
     applies:
       - .githooks/pre-commit
     enforced_by:
       - test: cmd/primitives.TestPreCommitPrimitivesGateUsesCommitIndex
+      - test: internal/reviewgate.TestHookReviewUsesPrivateIndex
 decisions:
   - id: strip-the-exec-path
     date: 2026-11-29

@@ -282,6 +282,38 @@ while read -r line; do echo "$line"; done < "$review_out"
 	}
 }
 
+//gofastr:test-reads /.githooks/pre-commit
+func TestHookReviewUsesPrivateIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a POSIX shell script")
+	}
+	repo := t.TempDir()
+	skill := stageReviewFixture(t, repo)
+	env := reviewHookEnv(t, repo, t.TempDir())
+	const probe = `import os, subprocess, sys
+if "--check" in sys.argv:
+    print("probe")
+    sys.exit(0)
+assert os.environ["GIT_INDEX_FILE"] == "private/index"
+assert subprocess.check_output(["git", "config", "--bool", "core.splitIndex"]).strip() == b"false"
+print("checked private index")
+`
+	if err := os.WriteFile(filepath.Join(skill, "review3.py"), []byte(probe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const prelude = `index_dir=private
+staged_git() { git "$@"; }
+mktemp() { echo review.log; }
+`
+	cmd := exec.Command("sh", "-ec", prelude+reviewStart(t)+"\nwait \"$review_pid\"")
+	cmd.Dir, cmd.Env = repo, env
+	out, err := cmd.CombinedOutput()
+	log, readErr := os.ReadFile(filepath.Join(repo, "review.log"))
+	if err != nil || readErr != nil || !strings.Contains(string(log), "checked private index") {
+		t.Fatalf("review probe: %v, log: %v\n%s\n%s", err, readErr, out, log)
+	}
+}
+
 // With neither Codex nor the Claude CLI the hook has no reviewer: it warns
 // and lets the commit through, and never fails it.
 func TestHookWarnsWithoutReviewer(t *testing.T) {

@@ -413,18 +413,19 @@ func TestPreCommitPrimitivesGateUsesCommitIndex(t *testing.T) {
 	hook := mustRead(t, "../../.githooks/pre-commit")
 	capture := hookSection(t, hook, "commit_index=", "# Temp files")
 	gate := hookSection(t, hook, "# ---- 2c.", "# ---- 3.")
+	finish := hookSection(t, hook, "# ---- 9.", `pass "All pre-commit checks passed"`)
 	script := `set -e
 pass() { :; }
 fail() { printf '%s\n' "$1"; }
 go() { shift 2; "$PRIMITIVES_BIN" "$@"; }
 ` + capture + "\nunset $(git rev-parse --local-env-vars)\n" + gate
-	runGate := func() ([]byte, error) {
-		cmd := exec.Command("sh", "-c", script)
+	runGate := func(after string) ([]byte, error) {
+		cmd := exec.Command("sh", "-c", script+after+"\n"+finish)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "PRIMITIVES_BIN="+bin)
 		return cmd.CombinedOutput()
 	}
-	out, err := runGate()
+	out, err := runGate("")
 	if err == nil || !strings.Contains(string(out), "a/primitives_imports_test.go") {
 		t.Fatalf("pre-commit accepted an alternate index missing its generated guard: err=%v\n%s", err, out)
 	}
@@ -434,7 +435,7 @@ go() { shift 2; "$PRIMITIVES_BIN" "$@"; }
 	if err := os.Chtimes(gitDir, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runGate(); err != nil {
+	if out, err := runGate(""); err != nil {
 		t.Fatalf("pre-commit refused a complete alternate index: %v\n%s", err, out)
 	}
 	info, err := os.Stat(gitDir)
@@ -443,6 +444,12 @@ go() { shift 2; "$PRIMITIVES_BIN" "$@"; }
 	}
 	if !info.ModTime().Equal(old) {
 		t.Fatal("pre-commit registry check changed .git's timestamp")
+	}
+	// Another process stages a different blob after validation.
+	putFixture(t, root, manifest, original)
+	out, err = runGate(`GIT_INDEX_FILE="$source_index" git add primitives/a/primitive.yml`)
+	if err == nil || !strings.Contains(string(out), "Staged files changed") {
+		t.Fatalf("pre-commit did not catch concurrent staging: err=%v\n%s", err, out)
 	}
 }
 
