@@ -3,30 +3,47 @@ package admin
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/queue"
 	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/chromedp/chromedp"
 )
 
 type text string
@@ -241,7 +258,10 @@ func TestPagePartIsServedAloneBehindTheSameGates(t *testing.T) {
 	built := 0
 	p := page("/reports", "Reports", says("whole page"))
 	p.Access = func(ctx context.Context) bool { return adminActorID(ctx) == "boss-1" }
-	p.Part = func(r *http.Request) (component.Component, error) { built++; return text("rows for " + r.URL.Query().Get("show")), nil }
+	p.Part = func(r *http.Request) (component.Component, error) {
+		built++
+		return text("rows for " + r.URL.Query().Get("show")), nil
+	}
 	x := setup(t, nil, Config{Pages: []Page{p, page("/plain", "Plain", says("no part"))}}, nil)
 	path := PagePartPath("/admin/", "/reports")
 	if path != "/admin/_part/reports" {
@@ -433,7 +453,9 @@ func (m *listRedis) HSet(_ context.Context, key string, values ...any) error {
 	return nil
 }
 
-func (m *listRedis) HGetAll(_ context.Context, key string) (map[string]string, error) { return m.hashes[key], nil }
+func (m *listRedis) HGetAll(_ context.Context, key string) (map[string]string, error) {
+	return m.hashes[key], nil
+}
 
 func (m *listRedis) HDel(_ context.Context, key string, fields ...string) error {
 	for _, f := range fields {
@@ -641,5 +663,1310 @@ func TestRefusedModuleLeverIsNotAuditedAsDone(t *testing.T) {
 				t.Errorf("calls=%v audit=%v", f.calls, x.auditOps("module"))
 			}
 		})
+	}
+}
+
+type fakeQueue struct {
+	jobs         []queue.Job
+	stats        queue.JobStats
+	listErr      error
+	statsErr     error
+	replayErr    error
+	held         map[string]bool
+	statuses     []string
+	replayed     []string
+	ignoreOffset bool
+}
+
+func (q *fakeQueue) ListJobs(_ context.Context, status string, limit, offset int) ([]queue.Job, error) {
+	q.statuses = append(q.statuses, status)
+	if q.listErr != nil {
+		return nil, q.listErr
+	}
+	if q.ignoreOffset {
+		offset = 0
+	}
+	from := min(offset, len(q.jobs))
+	return q.jobs[from:min(from+limit, len(q.jobs))], nil
+}
+
+func (q *fakeQueue) Stats(context.Context) (queue.JobStats, error) { return q.stats, q.statsErr }
+
+func (q *fakeQueue) Replay(_ context.Context, id string) error {
+	if q.replayErr != nil {
+		return q.replayErr
+	}
+	if q.held[id] {
+		return fmt.Errorf("%w: replay %s", queue.ErrDuplicateJob, id)
+	}
+	q.replayed = append(q.replayed, id)
+	return nil
+}
+
+type browseOnly struct{ q *fakeQueue }
+
+func (b browseOnly) ListJobs(ctx context.Context, s string, n, off int) ([]queue.Job, error) {
+	return b.q.ListJobs(ctx, s, n, off)
+}
+func (b browseOnly) Stats(ctx context.Context) (queue.JobStats, error) { return b.q.Stats(ctx) }
+
+func failedJobs(ids ...string) []queue.Job {
+	out := make([]queue.Job, len(ids))
+	for i, id := range ids {
+		out[i] = queue.Job{ID: id, Type: "send.email", MaxAttempts: 3, Attempts: 3, CreatedAt: time.Now(), Status: "failed"}
+	}
+	return out
+}
+
+func queueEnv(t *testing.T, q queue.Browsable) *env { return setup(t, nil, Config{Queue: q}, nil) }
+
+func TestQueuePageListsJobsWithCounts(t *testing.T) {
+	q := newDBQueue(t, newDB(t))
+	for range 3 {
+		mustNoErr(t, q.Enqueue(context.Background(), queue.Job{Type: "send.email", ScheduledAt: time.Now()}))
+	}
+	mustContain(t, get(queueEnv(t, q).as(theAdmin), "/admin/queue").Body.String(), "send.email", `Pending<span class="fui-seglinks__count">3</span>`)
+}
+
+func TestQueueStatusIsOneOfTheKnownSet(t *testing.T) {
+	q := &fakeQueue{}
+	h := queueEnv(t, q).as(theAdmin)
+	get(h, "/admin/queue?status=failed")
+	get(h, "/admin/queue?status="+url.QueryEscape("x' OR 1=1"))
+	if !slices.Equal(q.statuses, []string{"failed", ""}) {
+		t.Fatalf("ListJobs saw %q", q.statuses)
+	}
+}
+
+func TestQueueLoadFailureHidesDriverText(t *testing.T) {
+	h := queueEnv(t, &fakeQueue{listErr: errors.New("dial tcp db.internal:5432: secret-dsn")}).as(theAdmin)
+	for _, p := range []string{"/admin/queue", "/admin"} {
+		body := get(h, p).Body.String()
+		mustNotContain(t, body, "secret-dsn", "db.internal")
+		mustContain(t, body, "Could not load jobs")
+	}
+}
+
+func TestDashboardFailedJobsLoadFailureIsTitledCard(t *testing.T) {
+	dash := get(setup(t, nil, Config{Queue: &fakeQueue{listErr: errors.New("dial tcp db.internal:5432")}}, nil).as(theAdmin), "/admin").Body.String()
+	mustContain(t, dash, "Could not load jobs", ">Failed jobs</h2>")
+}
+
+func TestQueueStatsErrorDropsCounts(t *testing.T) {
+	q := &fakeQueue{stats: queue.JobStats{"pending": 7, "failed": 4}, statsErr: errors.New("rows error mid-scan")}
+	h := queueEnv(t, q).as(theAdmin)
+	mustNotContain(t, get(h, "/admin/queue").Body.String(), `class="fui-seglinks__count"`)
+	q.jobs = failedJobs("j1")
+	mustNotContain(t, get(h, "/admin").Body.String(), ">4<")
+}
+
+func TestQueueReplayOffersOnFailedRows(t *testing.T) {
+	jobs := append(failedJobs("j1", "j2"), queue.Job{ID: "p1", Type: "send.email", Status: "pending", CreatedAt: time.Now()})
+	q := &fakeQueue{jobs: jobs, stats: queue.JobStats{"failed": 2, "pending": 1}}
+	h := queueEnv(t, q).as(theAdmin)
+	for _, page := range []string{"/admin/queue?status=failed", "/admin/queue"} {
+		body := get(h, page).Body.String()
+		mustContain(t, body, `action="/admin/queue/_replay/j1"`, `action="/admin/queue/_replay_all"`, "Replay 2 failed")
+		mustNotContain(t, body, "/_replay/p1")
+	}
+	q.stats, q.jobs = queue.JobStats{"pending": 1}, jobs[2:]
+	mustNotContain(t, get(h, "/admin/queue").Body.String(), "/_replay")
+	y := queueEnv(t, browseOnly{&fakeQueue{jobs: failedJobs("j1"), stats: queue.JobStats{"failed": 1}}})
+	mustNotContain(t, get(y.as(theAdmin), "/admin/queue?status=failed").Body.String(), "/_replay")
+}
+
+func TestQueueReplayOffersBoundedBatch(t *testing.T) {
+	h := queueEnv(t, &fakeQueue{stats: queue.JobStats{"failed": maxReplayAll + 3}}).as(theAdmin)
+	for _, path := range []string{"/admin/queue", "/admin/queue?status=failed"} {
+		mustContain(t, get(h, path).Body.String(), ">Replay 10,000 failed</button>", "Replay 10,000 failed jobs? More failed jobs will remain.")
+	}
+}
+
+func TestQueueColumnsAndFilters(t *testing.T) {
+	q := &fakeQueue{
+		jobs:  []queue.Job{{ID: "j1", Type: "webhook.deliver", Status: "failed", Attempts: 5, MaxAttempts: 5, UpdatedAt: time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC), LastError: "webhook: 502 from https://hooks.example.com"}},
+		stats: queue.JobStats{"pending": 1, "claimed": 2, "failed": 1, "done": 9},
+	}
+	h := queueEnv(t, q).as(theAdmin)
+	mustContain(t, get(h, "/admin/queue").Body.String(),
+		`Pending<span class="fui-seglinks__count">1</span>`, `Running<span class="fui-seglinks__count">2</span>`,
+		`Failed<span class="fui-seglinks__count">1</span>`, `Done<span class="fui-seglinks__count">9</span>`,
+		`All<span class="fui-seglinks__count">13</span>`, `href="/admin/queue?status=claimed"`,
+		">Status<", ">Updated<", ">Last error<", "webhook: 502 from https://hooks.example.com", `datetime="2026-10-09T12:00:00Z"`, ">Failed<")
+	get(h, "/admin/queue?status=done")
+	get(h, "/admin/queue?status=claimed")
+	if got := q.statuses[len(q.statuses)-2:]; !slices.Equal(got, []string{"done", "claimed"}) {
+		t.Errorf("ListJobs saw %q", got)
+	}
+}
+
+func TestQueueReplayAuditsTheActor(t *testing.T) {
+	q := &fakeQueue{jobs: failedJobs("job-911")}
+	x := queueEnv(t, q)
+	if resultOf(t, post(x.as(theAdmin), "/admin/queue/_replay/job-911", nil)) != "replayed" || !slices.Equal(q.replayed, []string{"job-911"}) {
+		t.Fatalf("replay failed: %v", q.replayed)
+	}
+	var actor, record string
+	mustNoErr(t, x.db.QueryRow(`SELECT actor_id, record_id FROM audit_log WHERE entity = 'queue' AND op = 'replay'`).Scan(&actor, &record))
+	if actor != theAdmin.id || record != "job-911" {
+		t.Fatalf("audit row = %s/%s", actor, record)
+	}
+}
+
+func TestQueueReplayRPCAnswersAToast(t *testing.T) {
+	q := &fakeQueue{jobs: failedJobs("j1")}
+	h := queueEnv(t, q).as(theAdmin)
+	rr := rpc(h, "/admin/queue/_replay/j1", map[string]any{})
+	if rr.Code != http.StatusNoContent || !strings.Contains(rr.Header().Get("X-Gofastr-Toast"), `"success"`) {
+		t.Fatalf("RPC replay = %d %q", rr.Code, rr.Header().Get("X-Gofastr-Toast"))
+	}
+	q.replayErr = errors.New("db down: secret")
+	body := mustStatus(t, rpc(h, "/admin/queue/_replay/j1", map[string]any{}), http.StatusInternalServerError)
+	mustNotContain(t, body, "secret")
+	mustContain(t, body, `"error"`)
+}
+
+func TestQueueReplayAllAuditsEachJob(t *testing.T) {
+	q := &fakeQueue{jobs: failedJobs("j1", "j2", "j3")}
+	x := queueEnv(t, q)
+	if resultOf(t, post(x.as(theAdmin), "/admin/queue/_replay_all", nil)) != "replayed-all" || !slices.Equal(q.replayed, []string{"j1", "j2", "j3"}) || q.statuses[len(q.statuses)-1] != "failed" || len(x.auditOps("queue")) != 3 {
+		t.Fatalf("replay_all mismatch: replayed=%v statuses=%v ops=%v", q.replayed, q.statuses, x.auditOps("queue"))
+	}
+}
+
+func TestReplayAllSkipsHeldKey(t *testing.T) {
+	q := &fakeQueue{jobs: failedJobs("j1", "j2", "j3"), held: map[string]bool{"j2": true}}
+	x := queueEnv(t, q)
+	if resultOf(t, post(x.as(theAdmin), "/admin/queue/_replay_all", nil)) != "replayed-some" || !slices.Equal(q.replayed, []string{"j1", "j3"}) || len(x.auditOps("queue")) != 2 {
+		t.Fatalf("replay_all held mismatch: replayed=%v ops=%v", q.replayed, x.auditOps("queue"))
+	}
+}
+
+func TestReplayHeldKeyIsConflict(t *testing.T) {
+	q := &fakeQueue{jobs: failedJobs("j1"), held: map[string]bool{"j1": true}}
+	x := queueEnv(t, q)
+	if resultOf(t, post(x.as(theAdmin), "/admin/queue/_replay/j1", nil)) != "replay-duplicate" {
+		t.Fatal("expected replay-duplicate")
+	}
+	mustStatus(t, rpc(x.as(theAdmin), "/admin/queue/_replay/j1", map[string]any{}), http.StatusConflict)
+	if len(x.auditOps("queue")) != 0 {
+		t.Fatalf("refused replay audited %v", x.auditOps("queue"))
+	}
+}
+
+func TestReplayNoLongerFailedIsTranslated(t *testing.T) {
+	const spanish = "Ese trabajo ya no está en estado fallido. No se puso nada en cola."
+	cat := i18n.NewMapCatalog()
+	cat.Set("es", "ui.admin.replayNothing", i18n.Message{Text: spanish})
+	q := struct {
+		*fakeQueue
+		queue.ReplayReporter
+	}{&fakeQueue{}, reporterFunc(func(context.Context, string) (bool, error) { return false, nil })}
+	h := inSpanish(queueEnv(t, q).as(theAdmin), cat)
+	mustContain(t, mustStatus(t, rpc(h, "/admin/queue/_replay/j1", map[string]any{}), http.StatusConflict), spanish)
+	rr := post(h, "/admin/queue/_replay/j1", nil)
+	if resultOf(t, rr) != "replay-nothing" {
+		t.Fatal("expected replay-nothing")
+	}
+	mustContain(t, get(h, rr.Header().Get("Location")).Body.String(), spanish)
+}
+
+func TestQueueReplayWithoutReplayable(t *testing.T) {
+	x := queueEnv(t, browseOnly{&fakeQueue{}})
+	if resultOf(t, post(x.as(theAdmin), "/admin/queue/_replay/j1", nil)) != "replay-unsupported" || len(x.auditOps("queue")) != 0 {
+		t.Fatal("unexpected replay-unsupported behavior")
+	}
+}
+
+func TestQueueUnwiredHasNoPage(t *testing.T) {
+	h := setup(t, nil, Config{}, nil).as(theAdmin)
+	mustStatus(t, get(h, "/admin/queue"), http.StatusNotFound)
+	if rr := post(h, "/admin/queue/_replay/j1", nil); rr.Code != http.StatusNotFound && rr.Code != http.StatusMethodNotAllowed {
+		t.Errorf("unwired replay = %d", rr.Code)
+	}
+	mustNotContain(t, get(h, "/admin").Body.String(), `href="/admin/queue"`)
+}
+
+func TestDashboardFailedJobsFigure(t *testing.T) {
+	x := setup(t, nil, Config{Queue: &fakeQueue{jobs: failedJobs("j1", "j2"), stats: queue.JobStats{"failed": 2}}}, nil)
+	dash := get(x.as(theAdmin), "/admin").Body.String()
+	mustContain(t, dash, "Failed jobs", `href="/admin/queue?status=failed"`, "Needs a replay", "fui-stat-card__trend--down", `data-cui-poll-src="/admin/_metric/jobs"`)
+	mustContain(t, dash[strings.Index(dash, "Needs attention"):], "/admin/queue/_replay/j1")
+	mustNotContain(t, dash, ">Failed jobs</h2>")
+	mustContain(t, get(x.as(theAdmin), "/admin/_metric/jobs").Body.String(), ">2<")
+	mustStatus(t, get(x.as(aReader), "/admin/_metric/jobs"), http.StatusForbidden)
+}
+
+func TestQueueReplayRefusesUnstorableID(t *testing.T) {
+	q := &fakeQueue{}
+	x := queueEnv(t, q)
+	for _, id := range []string{"a%FFb", "a%00b"} {
+		if resultOf(t, post(x.as(theAdmin), "/admin/queue/_replay/"+id, nil)) != "bad-input" {
+			t.Errorf("replay %s not bad-input", id)
+		}
+	}
+	if len(q.replayed) != 0 || len(x.auditOps("queue")) != 0 {
+		t.Fatalf("unstorable id reached queue/audit")
+	}
+}
+
+type llenRedis struct{ *listRedis }
+
+func (m llenRedis) LLen(_ context.Context, key string) (int64, error) {
+	return int64(len(m.lists[key])), nil
+}
+
+func TestRedisQueueJobsPageCountsOnlyWithLLEN(t *testing.T) {
+	for _, llen := range []bool{true, false} {
+		t.Run(fmt.Sprintf("llen=%v", llen), func(t *testing.T) {
+			ctx := context.Background()
+			bare := &listRedis{lists: map[string][]string{}, hashes: map[string]map[string]string{}}
+			var client queue.RedisClient = bare
+			if llen {
+				client = llenRedis{bare}
+			}
+			q := queue.NewRedisQueue(client, "jobs")
+			t.Cleanup(func() { _ = q.Close() })
+			for _, id := range []string{"j1", "j2"} {
+				mustNoErr(t, q.Enqueue(ctx, queue.Job{ID: id, Type: "send.email", MaxAttempts: 1}))
+				job, err := q.Dequeue(ctx)
+				mustNoErr(t, err)
+				mustNoErr(t, q.Nack(ctx, job))
+			}
+			body := get(queueEnv(t, q).as(theAdmin), "/admin/queue").Body.String()
+			mustContain(t, body, `<tr id="j1"`, `<tr id="j2"`)
+			if strings.Contains(body, `class="fui-seglinks__count"`) != llen || strings.Contains(body, "Replay 2 failed") != llen {
+				t.Errorf("llen=%v count/replay mismatch", llen)
+			}
+		})
+	}
+}
+
+var jobRowIDRe = regexp.MustCompile(`<tr id="(q[0-9])"`)
+
+func jobIDsShown(body string) []string {
+	var out []string
+	for _, m := range jobRowIDRe.FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+func TestQueuePagesOlderJobs(t *testing.T) {
+	q := newDBQueue(t, newDB(t))
+	now := time.Now().UTC()
+	for i, id := range []string{"q1", "q2", "q3", "q4", "q5"} {
+		mustNoErr(t, q.Enqueue(context.Background(), queue.Job{ID: id, Type: "send.email", CreatedAt: now.Add(time.Duration(i) * time.Second), ScheduledAt: now.Add(time.Hour)}))
+	}
+	h := setup(t, nil, Config{Queue: q, QueueListLimit: 2}, nil).as(theAdmin)
+	for _, c := range []struct {
+		query string
+		want  []string
+	}{
+		{"status=pending", []string{"q5", "q4"}}, {"status=pending&p=2", []string{"q3", "q2"}},
+		{"status=pending&p=3", []string{"q1"}}, {"status=pending&p=99", []string{"q1"}}, {"status=claimed&p=2", nil},
+	} {
+		if got := jobIDsShown(get(h, "/admin/queue?"+c.query).Body.String()); !slices.Equal(got, c.want) {
+			t.Errorf("%s shows %v, want %v", c.query, got, c.want)
+		}
+	}
+	next := regexp.MustCompile(`<a[^>]*href="([^"]*)"[^>]*>3</a>`).FindStringSubmatch(get(h, "/admin/queue?status=pending").Body.String())
+	if next == nil {
+		t.Fatal("missing page 3 link")
+	}
+	mustContain(t, html.UnescapeString(next[1]), "status=pending", "p=3")
+}
+
+func TestQueueKeepsPageWhenCountFails(t *testing.T) {
+	q := &fakeQueue{jobs: []queue.Job{{ID: "q3", Status: "pending"}, {ID: "q2", Status: "pending"}, {ID: "q1", Status: "pending"}}, stats: queue.JobStats{"pending": 10}, statsErr: errors.New("counts unavailable")}
+	body := get(setup(t, nil, Config{Queue: q, QueueListLimit: 2}, nil).as(theAdmin), "/admin/queue?status=pending&p=2").Body.String()
+	if got := jobIDsShown(body); !slices.Equal(got, []string{"q1"}) {
+		t.Errorf("page 2 shows %v", got)
+	}
+	mustContain(t, body, "Job counts and page navigation are unavailable.")
+	mustNotContain(t, body, `class="fui-seglinks__count"`, `class="fui-pagination`)
+}
+
+func TestQueueReplayAllPassesOnePage(t *testing.T) {
+	ids := []string{"j0", "j1", "j2", "j3", "j4"}
+	q := &fakeQueue{jobs: failedJobs(ids...)}
+	if resultOf(t, post(setup(t, nil, Config{Queue: q, QueueListLimit: 2}, nil).as(theAdmin), "/admin/queue/_replay_all", nil)) != "replayed-all" || !slices.Equal(q.replayed, ids) {
+		t.Fatalf("replayed %v, want %v", q.replayed, ids)
+	}
+}
+
+func TestQueueReplayAllStopsOnARepeat(t *testing.T) {
+	q := &fakeQueue{jobs: failedJobs("j1", "j2"), ignoreOffset: true}
+	if resultOf(t, post(setup(t, nil, Config{Queue: q, QueueListLimit: 2}, nil).as(theAdmin), "/admin/queue/_replay_all", nil)) != "replayed-all" || !slices.Equal(q.replayed, []string{"j1", "j2"}) {
+		t.Fatalf("replayed %v", q.replayed)
+	}
+}
+
+func TestQueueReplayAllIsBounded(t *testing.T) {
+	ids := make([]string, maxReplayAll+3)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("j%d", i)
+	}
+	q := &fakeQueue{jobs: failedJobs(ids...)}
+	if resultOf(t, post(setup(t, nil, Config{Queue: q, QueueListLimit: 7}, nil).as(theAdmin), "/admin/queue/_replay_all", nil)) != "replayed-all" || len(q.replayed) != maxReplayAll {
+		t.Fatalf("replayed %d, want %d", len(q.replayed), maxReplayAll)
+	}
+}
+
+func TestQueueHugePageWithoutCountsShowsNoJobs(t *testing.T) {
+	q := &fakeQueue{jobs: []queue.Job{{ID: "q2", Status: "pending"}, {ID: "q1", Status: "pending"}}, statsErr: errors.New("counts unavailable")}
+	body := mustStatus(t, get(setup(t, nil, Config{Queue: q}, nil).as(theAdmin), "/admin/queue?p=4611686018427387905&limit=2"), http.StatusOK)
+	if len(jobIDsShown(body)) != 0 {
+		t.Errorf("huge page showed jobs")
+	}
+}
+
+func TestQueueCountsUseLocale(t *testing.T) {
+	assertQueueCountsUseLocale(t, queue.JobStats{"pending": 1234}, []string{"/admin/queue"}, ".fui-seglinks__count")
+}
+
+func assertQueueCountsUseLocale(t *testing.T, stats queue.JobStats, paths []string, selector string) {
+	t.Helper()
+	executable, ok := browserpath.Find()
+	if !ok {
+		t.Skip("Chrome required")
+	}
+	h := queueEnv(t, &fakeQueue{stats: stats}).as(theAdmin)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(i18n.WithContext(r.Context(), i18n.Locale{Tag: "ar-EG"})))
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(executable))), 30*time.Second)
+	defer cancel()
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			var count string
+			var image []byte
+			mustNoErr(t, chromedp.Do(ctx, chromedp.Navigate(server.URL+path), chromedptest.Into(&count, chromedp.Text(chromedp.CSS(selector))), chromedptest.Into(&image, chromedp.FullScreenshot(90))))
+			if out := os.Getenv("GOFASTR_TEST_SCREENSHOT"); out != "" {
+				mustNoErr(t, os.WriteFile(out, image, 0600))
+			}
+			if count != "١٬٢٣٤" {
+				t.Errorf("ar-EG count=%q, want ١٬٢٣٤", count)
+			}
+		})
+	}
+}
+
+type rbacEnv struct {
+	*env
+	policy *access.RolePolicy
+	store  *access.GrantStore
+	mgr    *auth.AuthManager
+	editor auth.User
+}
+
+func newRBACEnv(t *testing.T, cfg Config) *rbacEnv {
+	t.Helper()
+	ctx := context.Background()
+	r := &rbacEnv{}
+	r.env = setup(t, nil, cfg, func(x *env, c *Config) {
+		r.policy = access.NewRolePolicy()
+		_ = r.policy.Grant("admin", access.Wildcard)
+		_ = r.policy.Grant("editor", "posts:read")
+		_ = r.policy.Grant("support", "queue:read")
+		r.store = access.NewGrantStore(x.db, r.policy)
+		mustNoErr(t, r.store.EnsureSchema(ctx))
+		users := auth.NewEntityUserStore(x.db, "users")
+		mustNoErr(t, users.EnsureSchema(ctx))
+		_, err := users.CreateUser(ctx, "admin@example.com", "$2a$10$hash", []string{"admin"})
+		mustNoErr(t, err)
+		r.editor, err = users.CreateUser(ctx, "editor@example.com", "$2a$10$hash", []string{"editor"})
+		mustNoErr(t, err)
+		r.mgr = auth.New(auth.AuthConfig{JWTSecret: "test-secret", UserStore: users})
+		c.Policy, c.GrantStore, c.Auth = r.policy, r.store, r.mgr
+	})
+	return r
+}
+
+func (r *rbacEnv) rolesOf(id string) []string {
+	r.t.Helper()
+	u, err := r.mgr.UserStore().FindByID(context.Background(), id)
+	mustNoErr(r.t, err)
+	return u.GetRoles()
+}
+
+func canAs(p *access.RolePolicy, role string, perm access.Permission) bool {
+	return access.Can(access.WithRoles(access.WithPolicy(context.Background(), p), []string{role}), perm)
+}
+
+func TestRolesPageListsGrants(t *testing.T) {
+	mustContain(t, get(newRBACEnv(t, Config{}).as(theAdmin), "/admin/rbac/roles").Body.String(), "editor", "posts:read", `action="/admin/rbac/_grant"`, `action="/admin/rbac/_permissions"`)
+}
+
+func TestRolesGridMarksHeldPermissions(t *testing.T) {
+	body := get(newRBACEnv(t, Config{}).as(theAdmin), "/admin/rbac/roles").Body.String()
+	input := func(id string) string {
+		m := regexp.MustCompile(`<input[^>]*id="` + id + `"[^>]*>`).FindString(body)
+		if m == "" {
+			t.Fatalf("no box %s", id)
+		}
+		return m
+	}
+	in0 := input("admin-grant-0-0")
+	mustContain(t, in0, "checked", "disabled")
+	mustNotContain(t, in0, "value=")
+	in1 := input("admin-grant-1-0")
+	mustContain(t, in1, "checked", `value="0:0"`)
+	mustNotContain(t, in1, "disabled")
+	in2 := input("admin-grant-1-1")
+	mustNotContain(t, in2, "checked")
+	mustContain(t, in2, `value="0:1"`)
+	if !strings.Contains(body, `aria-label="editor holds posts:read"`) && !strings.Contains(body, ">editor holds posts:read<") {
+		t.Error("box missing role/permission label")
+	}
+	mustContain(t, body, `name="role" type="hidden" value="editor"`, `name="role" type="hidden" value="support"`, `name="permission" type="hidden" value="queue:read"`)
+	mustNotContain(t, body, `name="role" type="hidden" value="admin"`)
+}
+
+func TestRolesGridReadOnlyWithoutStore(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	r.b.cfg.GrantStore = nil
+	body := get(r.as(theAdmin), "/admin/rbac/roles").Body.String()
+	mustNotContain(t, body, "/rbac/_permissions", "/rbac/_grant")
+	for _, in := range regexp.MustCompile(`<input[^>]*name="grant"[^>]*>`).FindAllString(body, -1) {
+		mustContain(t, in, "disabled")
+	}
+}
+
+func TestRolesPageOffersDeclaredCapabilities(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	free := get(r.as(theAdmin), "/admin/rbac/roles").Body.String()
+	mustContain(t, free, `name="permission"`)
+	mustNotContain(t, free, `<select`)
+	r.policy.Register("posts:read", "posts:write")
+	_ = r.store.Grant(context.Background(), "editor", "legacy:dead")
+	mustContain(t, get(r.as(theAdmin), "/admin/rbac/roles").Body.String(), `<select`, `value="posts:write"`, "legacy:dead", "Not declared")
+}
+
+func TestGrantUpdatesPolicyAndAudits(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_grant", url.Values{"role": {"editor"}, "permission": {"posts:write"}})) != "granted" || !canAs(r.policy, "editor", "posts:write") {
+		t.Fatal("grant failed")
+	}
+	var actor, record string
+	mustNoErr(t, r.db.QueryRow(`SELECT actor_id, record_id FROM audit_log WHERE entity = 'access' AND op = 'grant'`).Scan(&actor, &record))
+	if actor != theAdmin.id || record != "editor" {
+		t.Fatalf("audit = %s/%s", actor, record)
+	}
+}
+
+func TestPermissionsSaveAppliesChangedBoxes(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	_ = r.policy.Grant("admin", "posts:write")
+	vals := url.Values{"role": {"editor", "admin"}, "permission": {"posts:read", "posts:write"}, "grant": {"0:1"}}
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_permissions", vals)) != "permissions-saved" {
+		t.Fatal("save failed")
+	}
+	if canAs(r.policy, "editor", "posts:read") || !canAs(r.policy, "editor", "posts:write") || !slices.Equal(r.policy.PermissionsOf("admin"), []access.Permission{access.Wildcard, "posts:write"}) || !canAs(r.policy, "support", "queue:read") || !slices.Equal(r.auditOps("access"), []string{"revoke", "grant"}) {
+		t.Fatal("grid save state mismatch")
+	}
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_permissions", vals)) != "permissions-saved" || len(r.auditOps("access")) != 2 {
+		t.Error("unchanged save mutated audit")
+	}
+}
+
+func TestPermissionsSaveRefusesBadInput(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	for _, vals := range []url.Values{
+		{"permission": {"posts:read"}}, {"role": {"editor"}}, {"role": {"editor", "editor"}, "permission": {"posts:read"}},
+		{"role": {"editor", " "}, "permission": {"posts:read"}}, {"role": {"editor"}, "permission": {"posts:read"}, "grant": {"1:0"}},
+		{"role": {"editor"}, "permission": {"posts:read"}, "grant": {"0:-1"}}, {"role": {"editor"}, "permission": {"posts:read"}, "grant": {"0"}},
+		{"role": {"editor"}, "permission": {"posts:read"}, "grant": {"a:b"}},
+	} {
+		if got := resultOf(t, post(r.as(theAdmin), "/admin/rbac/_permissions", vals)); got != "bad-input" {
+			t.Errorf("%v: %q", vals, got)
+		}
+	}
+	many := url.Values{}
+	for i := range 100 {
+		many.Add("role", "r"+strconv.Itoa(i))
+	}
+	for i := range maxGridCells/100 + 1 {
+		many.Add("permission", "p:"+strconv.Itoa(i))
+	}
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_permissions", many)) != "bad-input" || !canAs(r.policy, "editor", "posts:read") {
+		t.Error("cell cap check failed")
+	}
+}
+
+func TestGrantRefusesBadInput(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	for _, vals := range []url.Values{{"role": {"editor"}}, {"permission": {"x:y"}}, {"role": {" "}, "permission": {"x:y"}}} {
+		if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_grant", vals)) != "bad-input" {
+			t.Errorf("%v not bad-input", vals)
+		}
+	}
+	mustStatus(t, rpc(r.as(theAdmin), "/admin/rbac/_grant", map[string]any{"role": 7, "permission": "x:y"}), http.StatusBadRequest)
+	mustStatus(t, rpc(r.as(theAdmin), "/admin/rbac/_grant", map[string]any{"role": "editor", "permission": "posts:write", "note": map[string]any{"x": 1}}), http.StatusBadRequest)
+	if canAs(r.policy, "editor", "posts:write") {
+		t.Error("refused post granted permission")
+	}
+}
+
+func TestGrantStrictTypoIsRefused(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	r.policy.StrictCapabilities()
+	r.policy.Register("teams:admin")
+	mustContain(t, mustStatus(t, rpc(r.as(theAdmin), "/admin/rbac/_grant", map[string]any{"role": "editor", "permission": "temas:admin"}), http.StatusBadRequest), "not one the app declares")
+}
+
+func TestGrantUnderWildcardRevokeIsRefused(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	r.policy.Register("teams:read", "teams:write")
+	mustNoErr(t, r.store.Revoke(context.Background(), "editor", "teams:*"))
+	mustContain(t, mustStatus(t, rpc(r.as(theAdmin), "/admin/rbac/_grant", map[string]any{"role": "editor", "permission": "teams:read"}), http.StatusConflict), "wildcard revocation")
+	if canAs(r.policy, "editor", "teams:read") {
+		t.Fatal("refused grant reached policy")
+	}
+	vals := url.Values{"role": {"editor"}, "permission": {"posts:read", "teams:read"}, "grant": {"0:1"}}
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_permissions", vals)) != "revoked-by-wildcard" || !canAs(r.policy, "editor", "posts:read") || len(r.auditOps("access")) != 0 {
+		t.Fatal("wildcard revoke grid refusal mismatch")
+	}
+}
+
+func TestGrantRevokeRequireCallerTier(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	support := roleUser{id: "sup-1", roles: []string{"support"}}
+	mustStatus(t, rpc(r.as(support), "/admin/rbac/_grant", map[string]any{"role": "support", "permission": "queue:read"}), http.StatusNoContent)
+	for _, perm := range []string{string(access.Wildcard), "users:delete"} {
+		mustStatus(t, rpc(r.as(support), "/admin/rbac/_grant", map[string]any{"role": "support", "permission": perm}), http.StatusForbidden)
+	}
+	if slices.Contains(r.policy.PermissionsOf("support"), access.Wildcard) {
+		t.Fatal("SECURITY: support holds Wildcard")
+	}
+	mustStatus(t, rpc(r.as(support), "/admin/rbac/_permissions", map[string]any{"role": "editor", "permission": "posts:read"}), http.StatusForbidden)
+	if !canAs(r.policy, "editor", "posts:read") {
+		t.Error("SECURITY: revoked outside tier")
+	}
+	mustStatus(t, rpc(r.as(support), "/admin/rbac/_permissions", map[string]any{"role": "editor", "permission": []any{"queue:read", "users:delete"}, "grant": []any{"0:0", "0:1"}}), http.StatusForbidden)
+	if canAs(r.policy, "editor", "queue:read") {
+		t.Error("SECURITY: partial grid save applied")
+	}
+	refused := 0
+	for _, op := range r.auditOps("access") {
+		if strings.HasSuffix(op, "-refused") {
+			refused++
+		}
+	}
+	if refused != 4 {
+		t.Errorf("audited %d refusals, want 4", refused)
+	}
+}
+
+func TestTierIgnoresContextRoles(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	inner := r.as(roleUser{id: "sup-1", roles: []string{"support"}})
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		inner.ServeHTTP(w, req.WithContext(access.WithRoles(req.Context(), []string{"admin"})))
+	})
+	mustStatus(t, rpc(h, "/admin/rbac/_grant", map[string]any{"role": "support", "permission": string(access.Wildcard)}), http.StatusForbidden)
+	fresh, err := r.mgr.UserStore().CreateUser(context.Background(), "ctx@example.com", "$2a$10$hash", nil)
+	mustNoErr(t, err)
+	mustStatus(t, rpc(h, "/admin/rbac/_assign", map[string]any{"user_id": fresh.GetID(), "roles": "user,admin"}), http.StatusForbidden)
+	if slices.Contains(r.policy.PermissionsOf("support"), access.Wildcard) || slices.Contains(r.rolesOf(fresh.GetID()), "admin") {
+		t.Fatal("SECURITY: refused change written")
+	}
+}
+
+func TestUsersPageListsRoles(t *testing.T) {
+	var asked []string
+	r := newRBACEnv(t, Config{EffectiveRoles: func(_ context.Context, id string) []access.RoleWithOrigin {
+		asked = append(asked, id)
+		return []access.RoleWithOrigin{{Role: "org-admin", Origin: "resolved"}}
+	}})
+	body := get(r.as(theAdmin), "/admin/rbac/users").Body.String()
+	mustContain(t, body, "editor@example.com", "editor (direct)", "org-admin (resolved)", `action="/admin/rbac/_assign"`)
+	if len(asked) == 0 || !regexp.MustCompile(`<details[^>]*id="admin-roles-edit-[^"]+"[^>]*>\s*<summary[^>]*>[\s\S]*?Edit roles[\s\S]*?action="/admin/rbac/_assign"`).MatchString(body) {
+		t.Error("users page roles/edit dropdown mismatch")
+	}
+	mustNotContain(t, get(newRBACEnv(t, Config{}).as(theAdmin), "/admin/rbac/users").Body.String(), "(direct)")
+}
+
+func TestAssignSetsRoles(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	id := r.editor.GetID()
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_assign", url.Values{"user_id": {id}, "selected_roles": {"editor"}, "roles": {"support,editor"}})) != "roles-saved" || !slices.Equal(r.rolesOf(id), []string{"editor", "support"}) {
+		t.Fatal("assign failed")
+	}
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_assign", url.Values{"user_id": {id}})) != "roles-saved" || len(r.rolesOf(id)) != 0 || !slices.Equal(r.auditOps("access"), []string{"assign-roles", "assign-roles"}) {
+		t.Fatal("clear failed")
+	}
+	if resultOf(t, post(r.as(theAdmin), "/admin/rbac/_assign", url.Values{"roles": {"editor"}})) != "bad-input" {
+		t.Fatal("no user_id not bad-input")
+	}
+}
+
+func TestAssignKeepsCommaInRoleCheckbox(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	const role = "billing,read"
+	u, err := r.mgr.UserStore().CreateUser(context.Background(), "billing@example.com", "$2a$10$hash", []string{role})
+	mustNoErr(t, err)
+	h := r.as(theAdmin)
+	checkbox := regexp.MustCompile(`<input[^>]*value="billing,read"[^>]*>`).FindString(get(h, "/admin/rbac/users").Body.String())
+	field := regexp.MustCompile(`\bname="([^"]+)"`).FindStringSubmatch(checkbox)
+	if field == nil || !strings.Contains(checkbox, `type="checkbox"`) || !strings.Contains(checkbox, " checked") {
+		t.Fatal("missing checked checkbox")
+	}
+	if resultOf(t, post(h, "/admin/rbac/_assign", url.Values{"user_id": {u.GetID()}, field[1]: {role}})) != "roles-saved" || !slices.Equal(r.rolesOf(u.GetID()), []string{role}) {
+		t.Fatal("comma role save failed")
+	}
+}
+
+func TestAssignAndGrantChangesHonorDeciderDeny(t *testing.T) {
+	for _, c := range []struct {
+		name, path string
+		data       map[string]any
+		before     []string
+	}{
+		{"assign", "_assign", map[string]any{"roles": "editor"}, nil},
+		{"remove", "_assign", map[string]any{"roles": ""}, []string{"editor"}},
+		{"grant", "_grant", map[string]any{"role": "support", "permission": "posts:read"}, nil},
+		{"revoke", "_permissions", map[string]any{"role": "editor", "permission": "posts:read"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRBACEnv(t, Config{})
+			id := r.editor.GetID()
+			mustNoErr(t, r.mgr.SetUserRoles(context.Background(), id, c.before))
+			h := r.asAdminDeciding(func(p access.Permission) access.Decision {
+				if p == "posts:read" {
+					return access.DecisionDeny
+				}
+				return access.DecisionAbstain
+			})
+			c.data["user_id"] = id
+			mustStatus(t, rpc(h, "/admin/rbac/"+c.path, c.data), http.StatusForbidden)
+			if !slices.Equal(r.rolesOf(id), c.before) || canAs(r.policy, "support", "posts:read") || !canAs(r.policy, "editor", "posts:read") {
+				t.Error("denied change mutated RBAC state")
+			}
+		})
+	}
+}
+
+func (r *rbacEnv) asAdminDeciding(decide func(access.Permission) access.Decision) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := access.WithDecider(req.Context(), func(_ context.Context, _ []string, p access.Permission, _ access.Ref) access.Decision {
+			return decide(p)
+		})
+		r.as(theAdmin).ServeHTTP(w, req.WithContext(ctx))
+	})
+}
+
+func voteOnWildcard(vote access.Decision) func(access.Permission) access.Decision {
+	return func(p access.Permission) access.Decision {
+		switch p {
+		case access.Wildcard:
+			return vote
+		case "posts:read":
+			return access.DecisionDeny
+		default:
+			return access.DecisionAbstain
+		}
+	}
+}
+
+var wildcardVotes = []struct {
+	name string
+	vote access.Decision
+	want int
+}{
+	{"abstain", access.DecisionAbstain, http.StatusForbidden},
+	{"deny", access.DecisionDeny, http.StatusForbidden},
+	{"allow", access.DecisionAllow, http.StatusNoContent},
+}
+
+func TestWildcardRoleChangesRequireDeciderAllow(t *testing.T) {
+	const wildcardRole = "platform"
+	for _, change := range []struct {
+		name          string
+		before, after []string
+	}{{"assign", nil, []string{wildcardRole}}, {"remove", []string{wildcardRole}, nil}} {
+		for _, decision := range wildcardVotes {
+			t.Run(change.name+"/"+decision.name, func(t *testing.T) {
+				r := newRBACEnv(t, Config{})
+				mustNoErr(t, r.policy.Grant(wildcardRole, access.Wildcard))
+				id := r.editor.GetID()
+				mustNoErr(t, r.mgr.SetUserRoles(t.Context(), id, change.before))
+				mustStatus(t, rpc(r.asAdminDeciding(voteOnWildcard(decision.vote)), "/admin/rbac/_assign", map[string]any{"user_id": id, "roles": strings.Join(change.after, ",")}), decision.want)
+				want := change.before
+				if decision.vote == access.DecisionAllow {
+					want = change.after
+				}
+				if !slices.Equal(r.rolesOf(id), want) {
+					t.Errorf("roles = %v, want %v", r.rolesOf(id), want)
+				}
+			})
+		}
+	}
+}
+
+func TestWildcardGrantRequiresDeciderAllow(t *testing.T) {
+	for _, route := range []struct {
+		path   string
+		fields map[string]any
+	}{
+		{"/admin/rbac/_grant", map[string]any{"role": "editor", "permission": "*"}},
+		{"/admin/rbac/_permissions", map[string]any{"role": "editor", "permission": []any{"posts:read", "*"}, "grant": []any{"0:0", "0:1"}}},
+	} {
+		for _, decision := range wildcardVotes {
+			t.Run(route.path+"/"+decision.name, func(t *testing.T) {
+				r := newRBACEnv(t, Config{})
+				mustStatus(t, rpc(r.asAdminDeciding(voteOnWildcard(decision.vote)), route.path, route.fields), decision.want)
+				if slices.Contains(r.policy.PermissionsOf("editor"), access.Wildcard) != (decision.vote == access.DecisionAllow) {
+					t.Errorf("wildcard grant mismatch for %s", decision.name)
+				}
+			})
+		}
+	}
+}
+
+func TestRoleAssignmentConflictsWithInterveningRevocation(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	targetID := r.editor.GetID()
+	mustNoErr(t, r.mgr.SetUserRoles(t.Context(), targetID, []string{"admin"}))
+	support, operator := roleUser{id: "support-1", roles: []string{"support"}}, roleUser{id: theAdmin.id, roles: []string{"admin", "support"}}
+	revoked := false
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := access.WithDecider(req.Context(), func(_ context.Context, _ []string, p access.Permission, _ access.Ref) access.Decision {
+			if p == "queue:read" && !revoked {
+				mustStatus(t, rpc(r.as(operator), "/admin/rbac/_assign", map[string]any{"user_id": targetID, "roles": ""}), http.StatusNoContent)
+				revoked = true
+			}
+			return access.DecisionAbstain
+		})
+		r.as(support).ServeHTTP(w, req.WithContext(ctx))
+	})
+	mustStatus(t, rpc(h, "/admin/rbac/_assign", map[string]any{"user_id": targetID, "roles": "admin,support"}), http.StatusConflict)
+	if !revoked || len(r.rolesOf(targetID)) != 0 || !slices.Equal(r.auditOps("access"), []string{"assign-roles"}) {
+		t.Fatal("intervening revocation conflict mismatch")
+	}
+}
+
+func TestAssignKeepsPaddedUserID(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	id := r.editor.GetID()
+	before := r.rolesOf(id)
+	post(r.as(theAdmin), "/admin/rbac/_assign", url.Values{"user_id": {" " + id + " "}, "roles": {"support"}})
+	if !slices.Equal(r.rolesOf(id), before) || resultOf(t, post(r.as(theAdmin), "/admin/rbac/_assign", url.Values{"user_id": {"  "}, "roles": {"editor"}})) != "bad-input" {
+		t.Fatal("padded/blank user_id check failed")
+	}
+}
+
+func TestAssignRequiresCallerTier(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	support := roleUser{id: "sup-1", roles: []string{"support"}}
+	fresh, err := r.mgr.UserStore().CreateUser(context.Background(), "fresh@example.com", "$2a$10$hash", nil)
+	mustNoErr(t, err)
+	id := fresh.GetID()
+	mustStatus(t, rpc(r.as(support), "/admin/rbac/_assign", map[string]any{"user_id": id, "roles": "user,support"}), http.StatusNoContent)
+	for _, roles := range []any{"user,support,admin", []any{"user", "support", "editor"}} {
+		mustStatus(t, rpc(r.as(support), "/admin/rbac/_assign", map[string]any{"user_id": id, "roles": roles}), http.StatusForbidden)
+	}
+	if !slices.Equal(r.rolesOf(id), []string{"user", "support"}) || !slices.Equal(r.auditOps("access"), []string{"assign-roles", "assign-roles-refused", "assign-roles-refused"}) {
+		t.Fatal("tier check mismatch")
+	}
+}
+
+var wildSupport = roleUser{id: "top-1", roles: []string{"support", "admin"}}
+
+func TestAssignRefusesStrippingHigherRoles(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	support := roleUser{id: "sup-1", roles: []string{"support"}}
+	top, _, err := r.mgr.UserStore().FindByEmail(context.Background(), "admin@example.com")
+	mustNoErr(t, err)
+	for _, c := range []struct {
+		id, roles string
+		want      []string
+	}{{r.editor.GetID(), "", []string{"editor"}}, {top.GetID(), "support", []string{"admin"}}} {
+		mustStatus(t, rpc(r.as(support), "/admin/rbac/_assign", map[string]any{"user_id": c.id, "roles": c.roles}), http.StatusForbidden)
+		if !slices.Equal(r.rolesOf(c.id), c.want) {
+			t.Errorf("SECURITY: roles of %s mutated", c.id)
+		}
+	}
+	mustStatus(t, rpc(r.as(wildSupport), "/admin/rbac/_assign", map[string]any{"user_id": r.editor.GetID(), "roles": ""}), http.StatusNoContent)
+	mustStatus(t, rpc(r.as(wildSupport), "/admin/rbac/_assign", map[string]any{"user_id": "nobody", "roles": "support"}), http.StatusBadRequest)
+}
+
+func TestAssignRefusesPermissionlessRole(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	support := roleUser{id: "sup-1", roles: []string{"support"}}
+	_ = r.policy.Grant("auditor")
+	fresh, err := r.mgr.UserStore().CreateUser(context.Background(), "fresh@example.com", "$2a$10$hash", []string{"support"})
+	mustNoErr(t, err)
+	for _, role := range []string{"billing-admin", "auditor"} {
+		mustStatus(t, rpc(r.as(support), "/admin/rbac/_assign", map[string]any{"user_id": fresh.GetID(), "roles": "support," + role}), http.StatusForbidden)
+	}
+	if !slices.Equal(r.rolesOf(fresh.GetID()), []string{"support"}) {
+		t.Fatal("SECURITY: roles mutated")
+	}
+	mustStatus(t, rpc(r.as(wildSupport), "/admin/rbac/_assign", map[string]any{"user_id": fresh.GetID(), "roles": "support,billing-admin"}), http.StatusNoContent)
+}
+
+func TestRBACUnwiredHasNoPages(t *testing.T) {
+	h := setup(t, nil, Config{}, nil).as(theAdmin)
+	for _, p := range []string{"/admin/rbac/roles", "/admin/rbac/users"} {
+		mustStatus(t, get(h, p), http.StatusNotFound)
+	}
+	for _, p := range []string{"/admin/rbac/_grant", "/admin/rbac/_permissions", "/admin/rbac/_assign"} {
+		if rr := post(h, p, url.Values{"role": {"a"}}); rr.Code == http.StatusSeeOther || rr.Code == http.StatusNoContent {
+			t.Errorf("unwired %s = %d", p, rr.Code)
+		}
+	}
+}
+
+func TestWildcardHolderMayRevokeAnyPermission(t *testing.T) {
+	p := access.NewRolePolicy()
+	_ = p.Grant("admin", access.Wildcard, "posts:write")
+	if c, lost := (&Battery{cfg: Config{Policy: p}}).ownPermissionLost(handler.SetUser(context.Background(), theAdmin), []grantChange{{role: "admin", perm: "posts:write"}}); lost {
+		t.Errorf("Wildcard holder refused revoking %s", c.perm)
+	}
+}
+
+func TestIDlessAdminIsAuditedAsUnknown(t *testing.T) {
+	if got := adminActorID(handler.SetUser(context.Background(), "a user with no id")); got != "unknown" {
+		t.Errorf("adminActorID = %q", got)
+	}
+}
+
+func TestPermissionCheckAsksDecider(t *testing.T) {
+	p := access.NewRolePolicy()
+	_ = p.Grant("admin", access.Wildcard)
+	b := &Battery{cfg: Config{Policy: p}}
+	ctx := access.WithDecider(handler.SetUser(context.Background(), theAdmin), func(_ context.Context, _ []string, c access.Permission, _ access.Ref) access.Decision {
+		if c == modulesManage {
+			return access.DecisionDeny
+		}
+		return access.DecisionAbstain
+	})
+	if b.callerHoldsPermission(ctx, modulesManage) || !b.callerHoldsPermission(ctx, "posts:write") {
+		t.Error("Decider deny/abstain mismatch")
+	}
+	allow := func(context.Context, []string, access.Permission, access.Ref) access.Decision {
+		return access.DecisionAllow
+	}
+	if (&Battery{cfg: Config{Policy: access.NewRolePolicy()}}).callerHoldsPermission(access.WithDecider(handler.SetUser(context.Background(), theAdmin), allow), modulesManage) {
+		t.Error("Decider allow bypassed empty policy")
+	}
+}
+
+func TestAssignRefusesOwnAdminRemoval(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	stored, _, err := r.mgr.UserStore().FindByEmail(context.Background(), "admin@example.com")
+	mustNoErr(t, err)
+	self := roleUser{id: stored.GetID(), roles: []string{"admin"}}
+	if resultOf(t, post(r.as(self), "/admin/rbac/_assign", url.Values{"user_id": {self.id}, "roles": {"editor"}})) != "own-admin-refused" || !slices.Equal(r.rolesOf(self.id), []string{"admin"}) || !slices.Equal(r.auditOps("access"), []string{"assign-roles-refused"}) {
+		t.Fatal("self-demotion refusal failed")
+	}
+	if resultOf(t, post(r.as(self), "/admin/rbac/_assign", url.Values{"user_id": {self.id}, "roles": {"admin,editor"}})) != "roles-saved" {
+		t.Fatal("self-assign keeping admin failed")
+	}
+	if resultOf(t, post(r.as(roleUser{id: "admin-2", roles: []string{"admin"}}), "/admin/rbac/_assign", url.Values{"user_id": {self.id}, "roles": {"editor"}})) != "roles-saved" {
+		t.Fatal("other admin removal failed")
+	}
+}
+
+func TestRevokeRefusesOwnLastPermission(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	ctx := context.Background()
+	r.policy.Revoke("admin", access.Wildcard)
+	_ = r.policy.Grant("admin", "posts:read", "queue:read")
+	mustNoErr(t, r.store.LoadInto(ctx, r.policy))
+	stored, _, err := r.mgr.UserStore().FindByEmail(ctx, "admin@example.com")
+	mustNoErr(t, err)
+	self := roleUser{id: stored.GetID(), roles: []string{"admin"}}
+	grid := url.Values{"role": {"admin"}, "permission": {"posts:read", "queue:read"}, "grant": {"0:0"}}
+	if resultOf(t, post(r.as(self), "/admin/rbac/_permissions", grid)) != "own-permission-refused" || !canAs(r.policy, "admin", "queue:read") {
+		t.Fatal("own last permission revoke refusal failed")
+	}
+	mustNoErr(t, r.store.LoadInto(ctx, r.policy))
+	if !canAs(r.policy, "admin", "queue:read") || !slices.Equal(r.auditOps("access"), []string{"revoke-refused"}) {
+		t.Fatal("refused revoke left tombstone or bad audit")
+	}
+	_ = r.policy.Grant("support", "queue:read")
+	if resultOf(t, post(r.as(roleUser{id: self.id, roles: []string{"admin", "support"}}), "/admin/rbac/_permissions", grid)) != "permissions-saved" {
+		t.Fatal("covered revoke failed")
+	}
+}
+
+func TestRBACRefusesUnstorableNames(t *testing.T) {
+	for _, op := range []string{"_grant", "_permissions"} {
+		for _, field := range []string{"role", "permission"} {
+			for _, invalid := range []string{"prefix\x00suffix", "invalid\xff", "truncated\xc3"} {
+				t.Run(op+"/"+field+"/"+url.QueryEscape(invalid), func(t *testing.T) { checkRBACUnstorable(t, op, field, invalid) })
+			}
+		}
+	}
+	w := newRBACEnv(t, Config{})
+	rr := rpc(w.as(theAdmin), "/admin/rbac/_grant", map[string]any{"role": "new\x00role", "permission": "posts:read"})
+	mustStatus(t, rr, http.StatusBadRequest)
+	var refusal struct {
+		Fields map[string]string `json:"fields"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &refusal); err != nil || refusal.Fields["role"] == "" {
+		t.Errorf("RPC missing keyed role refusal")
+	}
+	for _, invalid := range []string{"role\x00suffix", "bad\xff", "short\xc3"} {
+		before := w.rolesOf(w.editor.GetID())
+		if resultOf(t, post(w.as(theAdmin), "/admin/rbac/_assign", url.Values{"user_id": {w.editor.GetID()}, "roles": {"support", invalid}})) != "bad-input" || !reflect.DeepEqual(before, w.rolesOf(w.editor.GetID())) {
+			t.Errorf("accepted unstorable role %q", invalid)
+		}
+	}
+}
+
+func checkRBACUnstorable(t *testing.T, op, field, invalid string) {
+	w := newRBACEnv(t, Config{})
+	before := w.policy.Snapshot()
+	vals := url.Values{"role": {"editor"}, "permission": {"posts:read"}}
+	if op == "_permissions" {
+		vals["role"], vals["permission"] = []string{"editor", "support"}, []string{"posts:read", "queue:read"}
+	}
+	vals[field][len(vals[field])-1] = invalid
+	if resultOf(t, post(w.as(theAdmin), "/admin/rbac/"+op, vals)) != "bad-input" || !reflect.DeepEqual(before, w.policy.Snapshot()) || len(w.auditOps("access")) != 0 {
+		t.Errorf("accepted unstorable %s", field)
+	}
+}
+
+type assignLookupStore struct {
+	auth.UserStore
+	lookups int
+}
+
+func (s *assignLookupStore) FindByID(ctx context.Context, id string) (auth.User, error) {
+	s.lookups++
+	if !textsafe.Storable(id) {
+		return nil, errors.New("unstorable identifier reached storage")
+	}
+	return s.UserStore.FindByID(ctx, id)
+}
+
+func TestAssignRefusesUnstorableID(t *testing.T) {
+	w := newRBACEnv(t, Config{})
+	store := &assignLookupStore{UserStore: w.mgr.UserStore()}
+	w.mgr.SetUserStore(store)
+	before := w.rolesOf(w.editor.GetID())
+	for _, invalid := range []string{"id\x00tail", "id\xff", "id\xe2\x82"} {
+		lookups := store.lookups
+		if resultOf(t, post(w.as(theAdmin), "/admin/rbac/_assign", url.Values{"user_id": {invalid}, "roles": {"support"}})) != "bad-input" {
+			t.Errorf("id %q not bad-input", invalid)
+		}
+		if invalid == "id\x00tail" {
+			rr := rpc(w.as(theAdmin), "/admin/rbac/_assign", map[string]any{"user_id": invalid, "roles": "support"})
+			var refusal struct {
+				Fields map[string]string `json:"fields"`
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &refusal); err != nil || rr.Code != http.StatusBadRequest || refusal.Fields["user_id"] == "" {
+				t.Errorf("RPC user_id 400 mismatch")
+			}
+		}
+		if store.lookups != lookups {
+			t.Error("unstorable id reached FindByID")
+		}
+	}
+	if !reflect.DeepEqual(before, w.rolesOf(w.editor.GetID())) || len(w.auditOps("access")) != 0 {
+		t.Error("invalid id mutated roles/audit")
+	}
+}
+
+var userRowRe = regexp.MustCompile(`<tr id="[^"]+" role="row"><td data-label="User" role="cell">([^<]+)</td>`)
+
+func usersShown(body string) []string {
+	var out []string
+	for _, m := range userRowRe.FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+func TestUsersHugePageOffsetStays(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/admin/rbac/users?limit=500&p=9223372036854775807", nil)
+	if opts, _ := listUsersOpts(r.URL.Query()); opts.Offset < 0 {
+		t.Errorf("negative offset %d", opts.Offset)
+	}
+}
+
+func TestUsersPageClampsLimit(t *testing.T) {
+	opts, page := listUsersOpts(httptest.NewRequest(http.MethodGet, "/admin/rbac/users?limit=501&p=2", nil).URL.Query())
+	if opts.Limit != 500 || opts.Offset != 500 || page != 2 {
+		t.Errorf("paging = %+v page=%d", opts, page)
+	}
+}
+
+func TestUsersPagePagesAccounts(t *testing.T) {
+	r := newRBACEnv(t, Config{})
+	lister := r.mgr.UserStore().(interface {
+		CreateUser(context.Context, string, string, []string) (auth.User, error)
+	})
+	for _, email := range []string{"c@example.com", "d@example.com", "e@example.com"} {
+		_, err := lister.CreateUser(context.Background(), email, "$2a$10$hash", nil)
+		mustNoErr(t, err)
+	}
+	var seen []string
+	for _, c := range []struct {
+		query string
+		n     int
+	}{{"limit=2", 2}, {"limit=2&p=2", 2}, {"limit=2&p=3", 1}} {
+		got := usersShown(get(r.as(theAdmin), "/admin/rbac/users?"+c.query).Body.String())
+		if len(got) != c.n {
+			t.Errorf("%s shows %v", c.query, got)
+		}
+		seen = append(seen, got...)
+	}
+	slices.Sort(seen)
+	if !slices.Equal(seen, []string{"admin@example.com", "c@example.com", "d@example.com", "e@example.com", "editor@example.com"}) {
+		t.Errorf("seen = %v", seen)
+	}
+	last := usersShown(get(r.as(theAdmin), "/admin/rbac/users?limit=2&p=3").Body.String())
+	for _, p := range []string{"99", "9223372036854775807"} {
+		if !slices.Equal(usersShown(get(r.as(theAdmin), "/admin/rbac/users?limit=2&p="+p).Body.String()), last) {
+			t.Errorf("page %s mismatch", p)
+		}
+	}
+	link := regexp.MustCompile(`<a[^>]*href="([^"]*)"[^>]*>3</a>`).FindStringSubmatch(get(r.as(theAdmin), "/admin/rbac/users?limit=2").Body.String())
+	if link == nil {
+		t.Fatal("missing page 3 link")
+	}
+	mustContain(t, html.UnescapeString(link[1]), "limit=2", "p=3")
+}
+
+func TestUsersLimitIsBounded(t *testing.T) {
+	for raw, want := range map[string]int{"": usersPageSize, "0": usersPageSize, "501": 500, "500": 500, "7": 7} {
+		if opts, _ := listUsersOpts(url.Values{"limit": {raw}}); opts.Limit != want {
+			t.Errorf("?limit=%s = %d, want %d", raw, opts.Limit, want)
+		}
+	}
+}
+
+type savedViewsEnv struct {
+	*env
+	store entityui.SavedViewStore
+}
+
+func newSavedViewsEnv(t *testing.T) *savedViewsEnv {
+	t.Helper()
+	x := setup(t, map[string]entity.EntityConfig{"posts": postsConfig()}, Config{Entities: []string{"posts"}, SavedViews: true}, nil)
+	if x.b.SavedViews() == nil {
+		t.Fatal("SavedViews nil")
+	}
+	return &savedViewsEnv{env: x, store: x.b.SavedViews()}
+}
+
+func ownerCtx(id, ten string) context.Context {
+	ctx := context.Background()
+	if id != "" {
+		ctx = handler.SetUser(ctx, roleUser{id: id})
+	}
+	if ten != "" {
+		ctx = tenant.SetTenantID(ctx, ten)
+	}
+	return ctx
+}
+
+func mustCreateView(t *testing.T, ctx context.Context, s entityui.SavedViewStore, name string) entityui.SavedView {
+	t.Helper()
+	v, err := s.Create(ctx, entityui.SavedView{Entity: "posts", Name: name, Filter: "status = published"})
+	mustNoErr(t, err)
+	return v
+}
+
+func TestSavedViewsOwnerIsolation(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	mine, other := mustCreateView(t, ownerCtx("u1", ""), x.store, "Mine"), mustCreateView(t, ownerCtx("u2", ""), x.store, "Theirs")
+	u1 := ownerCtx("u1", "")
+	views, err := x.store.List(u1, "posts")
+	mustNoErr(t, err)
+	for _, v := range views {
+		if v.ID == other.ID {
+			t.Fatal("SECURITY: u1 listed u2's view")
+		}
+	}
+	if _, err := x.store.Get(u1, "posts", other.ID); !errors.Is(err, entityui.ErrSavedViewNotFound) {
+		t.Fatalf("SECURITY: u1 Get u2's view = %v", err)
+	}
+	if err := x.store.Delete(u1, "posts", other.ID); !errors.Is(err, entityui.ErrSavedViewNotFound) {
+		t.Fatalf("SECURITY: u1 Delete u2's view = %v", err)
+	}
+	_, err = x.store.Get(ownerCtx("u2", ""), "posts", other.ID)
+	mustNoErr(t, err)
+	_, err = x.store.Get(u1, "posts", mine.ID)
+	mustNoErr(t, err)
+}
+
+func TestSavedViewsTenantIsolation(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	home := mustCreateView(t, ownerCtx("u1", "t1"), x.store, "Home")
+	peer := ownerCtx("u1", "t2")
+	views, err := x.store.List(peer, "posts")
+	mustNoErr(t, err)
+	if len(views) != 0 {
+		t.Fatalf("SECURITY: t2 listed t1's views")
+	}
+	if _, err := x.store.Get(peer, "posts", home.ID); !errors.Is(err, entityui.ErrSavedViewNotFound) {
+		t.Fatalf("SECURITY: t2 read t1's view: %v", err)
+	}
+	if err := x.store.Delete(peer, "posts", home.ID); !errors.Is(err, entityui.ErrSavedViewNotFound) {
+		t.Fatalf("SECURITY: t2 deleted t1's view: %v", err)
+	}
+	_, err = x.store.Get(ownerCtx("u1", "t1"), "posts", home.ID)
+	mustNoErr(t, err)
+}
+
+func TestSavedViewsRefuseNoUser(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	ctx := context.Background()
+	if _, err := x.store.List(ctx, "posts"); err == nil {
+		t.Error("SECURITY: List ran without user")
+	}
+	if _, err := x.store.Get(ctx, "posts", "any"); err == nil {
+		t.Error("SECURITY: Get ran without user")
+	}
+	if _, err := x.store.Create(ctx, entityui.SavedView{Entity: "posts", Name: "X"}); err == nil {
+		t.Error("SECURITY: Create ran without user")
+	}
+	if err := x.store.Delete(ctx, "posts", "any"); err == nil {
+		t.Error("SECURITY: Delete ran without user")
+	}
+}
+
+func TestSavedViewsCapPerOwnerEntity(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	ctx := ownerCtx("u1", "")
+	for i := range entityui.SavedViewCap {
+		mustCreateView(t, ctx, x.store, "view-"+string(rune('a'+i%26))+string(rune('a'+i/26)))
+	}
+	if _, err := x.store.Create(ctx, entityui.SavedView{Entity: "posts", Name: "one too many"}); !errors.Is(err, entityui.ErrSavedViewCap) {
+		t.Fatalf("over-cap = %v", err)
+	}
+	_, err := x.store.Create(ownerCtx("u2", ""), entityui.SavedView{Entity: "posts", Name: "fine"})
+	mustNoErr(t, err)
+}
+
+func TestSavedViewsContractLimits(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	ctx := ownerCtx("u1", "")
+	mustCreateView(t, ctx, x.store, "Mine")
+	cols := make([]string, entityui.SavedViewColumnsMax+1)
+	for i := range cols {
+		cols[i] = "c"
+	}
+	for _, tc := range []struct {
+		v    entityui.SavedView
+		want error
+	}{
+		{entityui.SavedView{Entity: "posts", Name: "  "}, entityui.ErrSavedViewBlank},
+		{entityui.SavedView{Entity: "posts", Name: "Mine"}, entityui.ErrSavedViewExists},
+		{entityui.SavedView{Entity: "posts", Name: strings.Repeat("n", entityui.SavedViewNameMax+1)}, entityui.ErrSavedViewTooLong},
+		{entityui.SavedView{Entity: "posts", Name: "ok", Filter: strings.Repeat("f", entityui.SavedViewFilterMax+1)}, entityui.ErrSavedViewTooLong},
+		{entityui.SavedView{Entity: "posts", Name: "ok", Columns: cols}, entityui.ErrSavedViewTooLong},
+	} {
+		if _, err := x.store.Create(ctx, tc.v); !errors.Is(err, tc.want) {
+			t.Fatalf("Create(%+v) = %v, want %v", tc.v, err, tc.want)
+		}
+	}
+	_, err := x.store.Create(ctx, entityui.SavedView{Entity: "notes", Name: "Mine"})
+	mustNoErr(t, err)
+}
+
+func TestSavedViewsRoundTrip(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	ctx := ownerCtx("u1", "")
+	odd := "mine'; DROP TABLE admin_saved_views; --"
+	v, err := x.store.Create(ctx, entityui.SavedView{Entity: "posts", Name: odd, Filter: "title ~ 'x'", Columns: []string{"status", "title"}})
+	mustNoErr(t, err)
+	got, err := x.store.Get(ctx, "posts", v.ID)
+	mustNoErr(t, err)
+	if got.Name != odd || got.Filter != "title ~ 'x'" || strings.Join(got.Columns, ",") != "status,title" {
+		t.Fatalf("round-trip = %+v", got)
+	}
+	var one int
+	mustNoErr(t, x.db.QueryRow(`SELECT 1 FROM admin_saved_views WHERE name = ?`, odd).Scan(&one))
+	mustCreateView(t, ctx, x.store, "aaa")
+	views, err := x.store.List(ctx, "posts")
+	mustNoErr(t, err)
+	if len(views) != 2 || views[0].Name != "aaa" {
+		t.Fatalf("List order = %v", views)
+	}
+	mustNoErr(t, x.store.Delete(ctx, "posts", v.ID))
+	if _, err := x.store.Get(ctx, "posts", v.ID); !errors.Is(err, entityui.ErrSavedViewNotFound) {
+		t.Fatalf("deleted view = %v", err)
+	}
+	plain := mustCreateView(t, ctx, x.store, "plain")
+	if got, err := x.store.Get(ctx, "posts", plain.ID); err != nil || len(got.Columns) != 0 {
+		t.Fatalf("no-columns = %+v %v", got, err)
+	}
+}
+
+func TestSavedViewsRefuseAUserWithNoID(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	if _, err := x.store.Create(handler.SetUser(context.Background(), roleUser{id: "", roles: []string{"admin"}}), entityui.SavedView{Entity: "posts", Name: "X"}); err == nil {
+		t.Error("SECURITY: Create ran for idless user")
+	}
+}
+
+func TestSavedViewLockKeysDoNotAlias(t *testing.T) {
+	if savedViewLockKey("t", "a:b", "c", "posts") == savedViewLockKey("t", "a", "b:c", "posts") {
+		t.Error("advisory lock keys alias")
+	}
+}
+
+func TestEraseRemovesSavedViews(t *testing.T) {
+	x := newSavedViewsEnv(t)
+	mustCreateView(t, ownerCtx("u1", ""), x.store, "Mine")
+	mustCreateView(t, ownerCtx("u1", "t1"), x.store, "Tenant copy")
+	mustCreateView(t, ownerCtx("u2", ""), x.store, "Theirs")
+	count := func(owner string) int {
+		var n int
+		mustNoErr(t, x.db.QueryRow(`SELECT COUNT(*) FROM admin_saved_views WHERE owner = ?`, owner).Scan(&n))
+		return n
+	}
+	ctx, dir := context.Background(), t.TempDir()
+	mustNoErr(t, x.app.ExportData(ctx, dir))
+	_, err := os.Stat(filepath.Join(dir, "admin_saved_views.ndjson"))
+	mustNoErr(t, err)
+	_, err = x.app.EraseUserData(ctx, "u1")
+	mustNoErr(t, err)
+	if count("u1") != 0 || count("u2") != 1 {
+		t.Errorf("counts u1=%d u2=%d", count("u1"), count("u2"))
+	}
+}
+
+func TestSavedViewsCapHoldsUnderConcurrency(t *testing.T) {
+	db := pgtest.DB(t)
+	db.SetMaxOpenConns(32)
+	store, err := newSavedViews(context.Background(), db, "admin_saved_views")
+	mustNoErr(t, err)
+	ctx := ownerCtx("u1", "t1")
+	for i := range entityui.SavedViewCap - 1 {
+		mustCreateView(t, ctx, store, fmt.Sprintf("seed-%02d", i))
+	}
+	db.SetMaxIdleConns(32)
+	conns := make([]*sql.Conn, 24)
+	for i := range conns {
+		conns[i], err = db.Conn(context.Background())
+		mustNoErr(t, err)
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = store.Create(ctx, entityui.SavedView{Entity: "posts", Name: fmt.Sprintf("race-%02d", i)})
+		}()
+	}
+	close(start)
+	wg.Wait()
+	views, err := store.List(ctx, "posts")
+	mustNoErr(t, err)
+	if len(views) != entityui.SavedViewCap {
+		t.Fatalf("SECURITY: %d views, want %d", len(views), entityui.SavedViewCap)
 	}
 }

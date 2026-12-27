@@ -4,8 +4,11 @@ package ffi
 
 import (
 	"runtime"
+	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // The FFI self-test, the guard on the go:linkname runtime hooks: it
@@ -134,5 +137,144 @@ func TestFirstCallbackReturnOnFreshM(t *testing.T) {
 		case msg := <-fail:
 			t.Fatal(msg)
 		}
+	}
+}
+
+// A callback delivered on a thread Go never created (a dispatch global
+// queue worker) enters the runtime through needm on the extra M the
+// fake-cgo layer had it allocate at startup. UNUserNotificationCenter's
+// completion handlers arrive exactly this way in a bundled app, and the
+// first bundled build died there because every slot asserted the main
+// thread. This pins both halves: NewCallbackAnyThread skips the
+// assertion, and the runtime survives thousands of such entries under
+// GC pressure.
+func TestCallbackFromForeignThread(t *testing.T) {
+	ThreadCheck = func() { panic("ffi: ThreadCheck ran for an any-thread slot") }
+	defer func() { ThreadCheck = nil }()
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	caller, _, _ := Call(libc_pthread_self_trampoline_addr, nil, nil)
+
+	var ran atomic.Int64
+	var foreign atomic.Int64
+	done := make(chan struct{}, 4096)
+	cb := NewCallbackAnyThread(func(a *Args) uintptr {
+		tid, _, _ := Call(libc_pthread_self_trampoline_addr, nil, nil)
+		if tid != caller {
+			foreign.Add(1)
+		}
+		ran.Add(1)
+		done <- struct{}{}
+		return 0
+	})
+
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				runtime.GC()
+				debug.FreeOSMemory()
+			}
+		}
+	}()
+	defer close(stop)
+
+	q, _, _ := Call(libc_dispatch_get_global_queue_trampoline_addr, []uintptr{0, 0}, nil)
+	if q == 0 {
+		t.Fatal("dispatch_get_global_queue returned nil")
+	}
+	const n = 2000
+	for i := 0; i < n; i++ {
+		Call(libc_dispatch_async_f_trampoline_addr, []uintptr{q, uintptr(i), cb}, nil)
+	}
+	deadline := time.After(30 * time.Second)
+	for i := 0; i < n; i++ {
+		select {
+		case <-done:
+		case <-deadline:
+			t.Fatalf("only %d of %d foreign-thread callbacks arrived", ran.Load(), n)
+		}
+	}
+	if got := ran.Load(); got != n {
+		t.Fatalf("ran %d callbacks, want %d", got, n)
+	}
+	if foreign.Load() == 0 {
+		t.Fatal("every callback ran on the dispatching thread; the global queue did not deliver on a foreign thread")
+	}
+}
+
+// TestGCCallbackSurvival is the regression test for the spike's GC
+// hazard: a C call that parks the goroutine must be compatible with
+// the garbage collector shrinking that goroutine's stack while a
+// native callback runs Go code on it.
+//
+// The shape: one locked thread sorts 4096 int64s through libc qsort,
+// so ONE C call invokes the Go comparator ~50k times; the comparator
+// allocates several KB and grows the goroutine stack through a
+// recursive helper, so both stack growth (morestack inside the
+// callback) and stack shrink (GC scan of the parked, in-syscall
+// goroutine) happen repeatedly. While the sort runs, one goroutine
+// cycles runtime.GC() + debug.FreeOSMemory() and another allocates
+// garbage.
+//
+// On the old syscall.syscall9/libcCall path this throws
+//
+//	runtime: shrinking stack in libcall
+//
+// from runtime/stack.go:1305: libcCall records m.libcallsp for the
+// duration of the C call, the GC scan of the parked goroutine sets
+// preemptShrink, and the comparator's next stack check resolves it
+// with the record still live — before any GODEBUG escape is consulted.
+// runtime.cgocall keeps no libcall record, and asmcgocall re-derives
+// the goroutine SP from the stack bound after the call, so copies
+// during callbacks are designed for. The throw was reproduced against
+// syscall9 in this same test file (temporary linkname, since deleted;
+// output in the phase report) before the path was removed.
+//
+// Run with -count=3 before believing any change here.
+func TestGCCallbackSurvival(t *testing.T) {
+	runGCCallbackSurvival(t, libc_qsort_trampoline_addr)
+}
+
+// growStack recurses depth frames with a per-frame live slice so the
+// compiler cannot tail-call it away; the last frame reports the depth
+// it reached.
+func growStack(depth int) int {
+	if depth <= 0 {
+		return 0
+	}
+	var pad [64]byte // keeps a frame alive
+	pad[0] = byte(depth)
+	return growStack(depth-1) + 1
+}
+
+// TestCallRejectsTooManyArgs pins the other half of the stackargs fix
+// proven per-arch by TestStackArgsReachC: past the MaxIntArgs integer
+// or MaxFloatArgs float slots the callArgs block can carry, Call says
+// so instead of silently dropping arguments on the floor. The limits
+// are per-arch constants (IntRegs registers plus the eight stack words;
+// eight float registers); the contract is one, so the test lives once.
+// The trampoline address is never reached — the panic fires first.
+func TestCallRejectsTooManyArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		ints   []uintptr
+		floats []float64
+	}{
+		{"ints", make([]uintptr, MaxIntArgs+1), nil},
+		{"floats", nil, make([]float64, MaxFloatArgs+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Error("Call accepted more arguments than the block can carry")
+				}
+			}()
+			Call(libc_pthread_self_trampoline_addr, tc.ints, tc.floats)
+		})
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// syntheticRequest is an in-process call's placeholder request.
 func syntheticRequest(ctx context.Context, method, path string) *http.Request {
 	r := &http.Request{
 		Method: method, URL: &url.URL{Path: path}, RequestURI: path,
@@ -31,10 +30,6 @@ func syntheticRequest(ctx context.Context, method, path string) *http.Request {
 	return r.WithContext(context.WithValue(ctx, inProcessKey{}, true))
 }
 
-// bodyColumns renames, in place, each key of an in-process body to the
-// column it names: a wire key, or a key MarshalEntity derived, by its
-// camel then its snake form. Two keys naming one column are refused. A
-// Date column's Go midnight becomes its YYYY-MM-DD, a whole-float key its integer.
 func (ch *CrudHandler) bodyColumns(body map[string]any) error {
 	snap := ch.snapshot()
 	named := make(map[string]string, len(body))
@@ -65,7 +60,6 @@ func (ch *CrudHandler) bodyColumns(body map[string]any) error {
 	return nil
 }
 
-// goDate is v as YYYY-MM-DD when v is a Go time at midnight, else v.
 func goDate(v any) any {
 	var t time.Time
 	switch x := v.(type) {
@@ -88,7 +82,6 @@ func goDate(v any) any {
 
 type inProcessKey struct{}
 
-// inProcess reports whether r was built by syntheticRequest.
 func inProcess(r *http.Request) bool {
 	v, _ := r.Context().Value(inProcessKey{}).(bool)
 	return v
@@ -340,8 +333,6 @@ func (ch *CrudHandler) validateListOptions(ctx context.Context, op string, opts 
 	return out, nil
 }
 
-// scopedSelect builds SELECT cols under every scope and filter a list
-// read runs; op names the caller in refusals.
 func (ch *CrudHandler) scopedSelect(ctx context.Context, op string, opts ListOptions, cols []string) (*query.QueryBuilder, *http.Request, error) {
 	if err := ch.checkInProcessScope(ctx); err != nil {
 		return nil, nil, err
@@ -459,13 +450,10 @@ func (ch *CrudHandler) countSelect(ctx context.Context, op string, opts ListOpti
 	return qb, nil
 }
 
-// validateWherePredicate returns a validated, resolved copy of p.
 func (ch *CrudHandler) validateWherePredicate(p *filter.Predicate) (*filter.Predicate, error) {
 	return filter.ValidatePredicate(p, ch.queryFields())
 }
 
-// validateFilters checks hand-built filters as ParseFilters checks URL
-// ones and returns a copy keyed by column.
 func (ch *CrudHandler) validateFilters(filters []filter.ParsedFilter) ([]filter.ParsedFilter, error) {
 	if len(filters) == 0 {
 		return nil, nil
@@ -500,14 +488,10 @@ func (ch *CrudHandler) validateFilters(filters []filter.ParsedFilter) ([]filter.
 	return out, nil
 }
 
-// projectListFields resolves ListOptions.Fields through the ?fields=
-// parser.
 func (ch *CrudHandler) projectListFields(names []string) ([]string, error) {
 	return ch.projectFromRequestQ(url.Values{"fields": {joinNonEmpty(names, ",")}})
 }
 
-// buildIncludeNodesFromNames parses include names through the ?include=
-// parser.
 func buildIncludeNodesFromNames(ent *entity.Entity, registry entity.Registry, names []string) ([]*IncludeNode, error) {
 	if len(names) == 0 {
 		return nil, nil
@@ -515,7 +499,6 @@ func buildIncludeNodesFromNames(ent *entity.Entity, registry entity.Registry, na
 	return parseIncludeTreeQ(url.Values{"include": {joinNonEmpty(names, ",")}}, ent, registry)
 }
 
-// joinNonEmpty is strings.Join dropping empty parts.
 func joinNonEmpty(parts []string, sep string) string {
 	out := ""
 	for _, p := range parts {

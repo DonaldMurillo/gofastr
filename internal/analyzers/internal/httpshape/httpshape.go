@@ -13,13 +13,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/rwcall"
 )
 
-// IsRequest reports whether t is net/http.Request or a pointer to it.
 func IsRequest(t types.Type) bool {
 	return astx.IsNamedDeref(t, "net/http", "Request")
 }
 
-// IsResponseWriter reports whether t is net/http.ResponseWriter or an
-// interface with Header, Write, and WriteHeader methods.
 func IsResponseWriter(t types.Type) bool {
 	if t == nil {
 		return false
@@ -45,9 +42,6 @@ func IsResponseWriter(t types.Type) bool {
 	return header && write && writeHeader
 }
 
-// ResponseWriterIface returns net/http.ResponseWriter's underlying
-// *types.Interface from pass's transitive imports, or nil when net/http
-// is not imported.
 func ResponseWriterIface(pass *analysis.Pass) *types.Interface {
 	return findResponseWriter(pass.Pkg, map[*types.Package]bool{})
 }
@@ -72,9 +66,6 @@ func findResponseWriter(p *types.Package, seen map[*types.Package]bool) *types.I
 	return nil
 }
 
-// IsHandlerSig reports whether sig has at least two parameters whose
-// first is an http.ResponseWriter and second is an *http.Request (or
-// http.Request).
 func IsHandlerSig(sig *types.Signature) bool {
 	if sig == nil || sig.Params().Len() < 2 {
 		return false
@@ -82,16 +73,10 @@ func IsHandlerSig(sig *types.Signature) bool {
 	return IsResponseWriter(sig.Params().At(0).Type()) && IsRequest(sig.Params().At(1).Type())
 }
 
-// IsWriterSink reports whether call directly writes an HTTP response
-// (WriteHeader, Write, http.Error/Redirect/NotFound/Serve*, fmt.Fprint*,
-// io.WriteString/Copy, json.NewEncoder(w).Encode, template.Execute*).
 func IsWriterSink(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return rwcall.Target(pass, call, nil) != nil
 }
 
-// HeaderKeyCall reports whether call invokes Get, Set, Add, Del, or
-// Values on a net/http.Header (including w.Header().Set(...)), returning
-// the method name and the header-name argument expression.
 func HeaderKeyCall(pass *analysis.Pass, call *ast.CallExpr) (method string, keyExpr ast.Expr, ok bool) {
 	if call == nil || len(call.Args) == 0 {
 		return "", nil, false
@@ -125,9 +110,6 @@ var reqValueMethods = map[string]bool{
 	"UserAgent": true, "Referer": true, "Cookie": true,
 }
 
-// RequestSource reports whether e directly reads caller-controlled data
-// from an *http.Request, its URL, or an http.Header/url.Values derived
-// from it.
 func RequestSource(pass *analysis.Pass, e ast.Expr) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.SelectorExpr:

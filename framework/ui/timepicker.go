@@ -2,7 +2,6 @@ package ui
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -54,11 +53,7 @@ func TimePicker(cfg TimePickerConfig) render.HTML {
 	if id == "" {
 		id = cfg.Name
 	}
-	parts := headless.Parts{}
-	if rootClass := strings.TrimSpace(modifierClass("is-error", cfg.Error != "") +
-		" " + modifierClass("is-disabled", cfg.Disabled) + " " + cfg.Class); rootClass != "" {
-		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(rootClass)}}
-	}
+	parts := fieldStateParts(cfg.Error != "", cfg.Disabled, cfg.Class)
 
 	owned := html.Attrs{}
 	if cfg.Min != "" {

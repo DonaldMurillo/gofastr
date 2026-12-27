@@ -157,21 +157,18 @@ func hookDocumented(doc, hook string) bool {
 }
 
 func TestHookDocsMatchNamesAndFamilies(t *testing.T) {
-	for _, tc := range []struct {
-		row, hook string
-		want      bool
-	}{
-		{"| `data-hui-*` | ownership only |", "data-hui-json", false},
-		{"| `data-hui-json-extra` | text |", "data-hui-json", false},
-		{"| `data-hui-json` | text |", "data-hui-json", true},
-		{"| `data-hui-combobox*` | text |", "data-hui-combobox-listbox", true},
-		{"| `data-hui-sortable-s-*` | text |", "data-hui-sortable-live", false},
-		{"| `data-hui-sortable-s-*` | text |", "data-hui-sortable-s-saved", true},
-	} {
-		if got := hookDocumented(tc.row, tc.hook); got != tc.want {
-			t.Errorf("hookDocumented(%q, %q) = %v; want %v", tc.row, tc.hook, got, tc.want)
+	check := func(row, hook string, want bool) {
+		t.Helper()
+		if got := hookDocumented(row, hook); got != want {
+			t.Errorf("hookDocumented(%q, %q) = %v; want %v", row, hook, got, want)
 		}
 	}
+	check("| `data-hui-*` | ownership only |", "data-hui-json", false)
+	check("| `data-hui-json-extra` | text |", "data-hui-json", false)
+	check("| `data-hui-json` | text |", "data-hui-json", true)
+	check("| `data-hui-combobox*` | text |", "data-hui-combobox-listbox", true)
+	check("| `data-hui-sortable-s-*` | text |", "data-hui-sortable-live", false)
+	check("| `data-hui-sortable-s-*` | text |", "data-hui-sortable-s-saved", true)
 }
 
 func extractHeadlessHooks(js string) []string {

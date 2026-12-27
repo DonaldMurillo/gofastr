@@ -74,8 +74,6 @@ func appSpecHasStatesEntity(bp appspec.AppSpec) bool {
 	return false
 }
 
-// appSpecMainPlan is what RenderAppSpecMain derives from the app spec
-// before writing main.go.
 type appSpecMainPlan struct {
 	staticDir  string
 	dbURL      string

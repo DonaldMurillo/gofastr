@@ -149,7 +149,6 @@ func TransitionFromContext(ctx context.Context) string {
 	return k
 }
 
-// enforcedStates is the entity's states unless absent or Advisory.
 func (ch *CrudHandler) enforcedStates() *entity.StatesConfig {
 	st := ch.Entity.Config.States
 	if st == nil || st.Advisory {
@@ -158,8 +157,6 @@ func (ch *CrudHandler) enforcedStates() *entity.StatesConfig {
 	return st
 }
 
-// writesStateDefault reports whether a create writes f's Default though
-// f is ReadOnly or Hidden: only the state field's.
 func (ch *CrudHandler) writesStateDefault(f schema.Field) bool {
 	st := ch.Entity.Config.States
 	return st != nil && f.Name == st.Field
@@ -190,8 +187,6 @@ func openMoves(st *entity.StatesConfig, value string) []string {
 	return keys
 }
 
-// checkStateCreate refuses a create that sets the state field to a value
-// outside Initial, or sets a stamp, unless an override allows it.
 func (ch *CrudHandler) checkStateCreate(ctx context.Context, body map[string]any) error {
 	st := ch.enforcedStates()
 	if st == nil {
@@ -233,9 +228,6 @@ func stateCreateChanged(st *entity.StatesConfig, initial []string, body map[stri
 	return changed
 }
 
-// checkStateUpdate refuses an update that changes a guarded column of row
-// id unless an override allows it, and drops one sent with its stored
-// value from body.
 func (ch *CrudHandler) checkStateUpdate(ctx context.Context, r *http.Request, id string, body map[string]any) (context.Context, error) {
 	st := ch.enforcedStates()
 	if st == nil {
@@ -284,8 +276,6 @@ func (ch *CrudHandler) changedGuardedCols(guarded []string, stored, body map[str
 	return changed
 }
 
-// checkStateUpsert checks an upsert as an update of the visible row its
-// key names, else as a create, and marks ctx as ch's upsert.
 func (ch *CrudHandler) checkStateUpsert(ctx context.Context, r *http.Request, body map[string]any) (context.Context, error) {
 	ctx = withUpsert(ctx, ch)
 	if ch.enforcedStates() == nil {
@@ -300,8 +290,6 @@ func (ch *CrudHandler) checkStateUpsert(ctx context.Context, r *http.Request, bo
 	return ctx, ch.checkStateCreate(ctx, body)
 }
 
-// upsertSetsGuarded reports whether UpsertOne's DO UPDATE SET may name
-// col: a guarded column only when sent under an override that passes.
 func (ch *CrudHandler) upsertSetsGuarded(ctx context.Context, col string, sent bool) bool {
 	st := ch.enforcedStates()
 	if st == nil || !slices.Contains(st.Guarded(), col) {
@@ -310,8 +298,6 @@ func (ch *CrudHandler) upsertSetsGuarded(ctx context.Context, col string, sent b
 	return sent && hasStateOverride(ctx) && ch.allowStateOverride(ctx) == nil
 }
 
-// checkStateBulk refuses a TypedQuery.UpdateAll body that names a guarded
-// column.
 func (ch *CrudHandler) checkStateBulk(body map[string]any) error {
 	st := ch.enforcedStates()
 	if st == nil {
@@ -334,8 +320,6 @@ func (ch *CrudHandler) fieldByName(name string) schema.Field {
 	return schema.Field{Name: name}
 }
 
-// sameGuardedValue reports whether given is stored written back, however
-// the driver and the client spell a date or instant.
 func sameGuardedValue(f schema.Field, stored, given any) bool {
 	if stored == nil || given == nil {
 		return stored == nil && given == nil
@@ -574,8 +558,6 @@ func (ch *CrudHandler) selectMoveTarget(ctx context.Context, r *http.Request, id
 	return row, err
 }
 
-// refusalState is the stored state and open moves a refusal names, or
-// hidden when the caller may not read the field or the record.
 func (ch *CrudHandler) refusalState(ctx context.Context, r *http.Request, id string, st *entity.StatesConfig, current string) (string, []string, bool) {
 	if ch.fieldByName(st.Field).Hidden {
 		return "", nil, true

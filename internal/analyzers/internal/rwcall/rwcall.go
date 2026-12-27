@@ -14,8 +14,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/facts"
 )
 
-// IsWriter reports whether t is an http.ResponseWriter by its method
-// set.
 func IsWriter(t types.Type) bool {
 	if t == nil {
 		return false
@@ -69,12 +67,8 @@ func isTemplate(t types.Type) bool {
 	return n.Obj().Pkg().Path() == "html/template" || n.Obj().Pkg().Path() == "text/template"
 }
 
-// HelperIndex returns, for a callee, the argument indexes it writes as a
-// response writer (from the analyzer's fact or local computation).
 type HelperIndex func(fn *types.Func) []int
 
-// Target returns the writer expression a call writes a response to, nil
-// when the call writes none.
 func Target(pass *analysis.Pass, call *ast.CallExpr, helpers HelperIndex) ast.Expr {
 	fun := ast.Unparen(call.Fun)
 	if w := selectorTarget(pass, call, fun); w != nil {
@@ -133,9 +127,6 @@ func helperTarget(pass *analysis.Pass, call *ast.CallExpr, fun ast.Expr, helpers
 	return nil
 }
 
-// Writers computes, to a fixed point over the package's function
-// declarations, the writer-parameter indexes each function writes,
-// seeded by imported facts through imported.
 func Writers(pass *analysis.Pass, imported HelperIndex) map[*types.Func][]int {
 	out := map[*types.Func][]int{}
 	decls := astx.FuncDecls(pass)

@@ -11,8 +11,6 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// Fixpoint calls step repeatedly until it returns false. When maxRounds
-// is positive, iteration stops after at most maxRounds calls.
 func Fixpoint(maxRounds int, step func() bool) {
 	for round := 0; maxRounds <= 0 || round < maxRounds; round++ {
 		if !step() {
@@ -21,8 +19,6 @@ func Fixpoint(maxRounds int, step func() bool) {
 	}
 }
 
-// ExportSorted exports every object fact in items belonging to pass.Pkg
-// in deterministic source-position order.
 func ExportSorted[O interface {
 	comparable
 	types.Object
@@ -40,8 +36,6 @@ func ExportSorted[O interface {
 	}
 }
 
-// HasFact imports an object fact of type *T attached to obj, normalizing
-// generic function instantiations to their origin.
 func HasFact[T any, F interface {
 	*T
 	analysis.Fact

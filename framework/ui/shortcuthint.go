@@ -145,34 +145,30 @@ func displayKey(ctx context.Context, k string) string {
 	return k
 }
 
+func shortcutKbd(extraClass string, children ...render.HTML) render.HTML {
+	return html.Kbd(html.TextConfig{
+		Class:      joinNonEmpty("fui-shortcut-hint__key", extraClass),
+		ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
+	}, children...)
+}
+
+func shortcutDualKbd(modClass, mac, other string) render.HTML {
+	return shortcutKbd(modClass,
+		html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-mac"}, render.Text(mac)),
+		html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-other"}, render.Text(other)),
+	)
+}
+
 func renderChordPart(ctx context.Context, p chordPart) render.HTML {
 	switch p.kind {
 	case "mod":
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key fui-shortcut-hint__key--mod",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		},
-			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-mac"}, render.Text("⌘")),
-			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-other"}, render.Text(i18nui.KeyCtrl.Text(ctx))),
-		)
+		return shortcutDualKbd("fui-shortcut-hint__key--mod", "⌘", i18nui.KeyCtrl.Text(ctx))
 	case "shift":
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		}, render.Text("⇧"))
+		return shortcutKbd("", render.Text("⇧"))
 	case "alt":
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key fui-shortcut-hint__key--alt",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		},
-			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-mac"}, render.Text("⌥")),
-			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-other"}, render.Text(i18nui.KeyAlt.Text(ctx))),
-		)
+		return shortcutDualKbd("fui-shortcut-hint__key--alt", "⌥", i18nui.KeyAlt.Text(ctx))
 	default:
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		}, render.Text(p.key))
+		return shortcutKbd("", render.Text(p.key))
 	}
 }
 

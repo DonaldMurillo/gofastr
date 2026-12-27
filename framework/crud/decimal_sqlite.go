@@ -18,7 +18,6 @@ func decimalStringArg(v any) (string, bool) {
 	return "", false
 }
 
-// refuseInexactDecimals refuses, on SQLite only, a Decimal its column would not store as sent.
 func (ch *CrudHandler) refuseInexactDecimals(ctx context.Context, body map[string]any) error {
 	var fields map[string][]schema.Violation
 	for _, f := range ch.entitySchema().Fields {

@@ -334,9 +334,13 @@ func (p *PasskeyPlugin) Init(mgr *AuthManager) error {
 	if err := p.checkSecondStep(mgr); err != nil {
 		return err
 	}
-	if se, ok := p.store.(interface{ EnsureSchema(context.Context) error }); ok {
+	return ensureStoreSchema(p.store, "passkey")
+}
+
+func ensureStoreSchema(store any, kind string) error {
+	if se, ok := store.(interface{ EnsureSchema(context.Context) error }); ok {
 		if err := se.EnsureSchema(context.Background()); err != nil {
-			return fmt.Errorf("auth: passkey store EnsureSchema: %w", err)
+			return fmt.Errorf("auth: %s store EnsureSchema: %w", kind, err)
 		}
 	}
 	return nil

@@ -58,15 +58,13 @@ func runGenerateCLIFromOpenAPI(opts CliOptions) {
 }
 
 type cliOpParam struct {
-	Name     string
-	Flag     string
-	GoType   string
-	Required bool
-	Repeated bool
-	Joined   bool
-	In       string
-	// Description is the spec's description folded to one line; it
-	// leads the flag's usage text.
+	Name        string
+	Flag        string
+	GoType      string
+	Required    bool
+	Repeated    bool
+	Joined      bool
+	In          string
 	Description string
 }
 
@@ -78,29 +76,21 @@ type cliOpBodyField struct {
 }
 
 type cliOp struct {
-	ID           string
-	GoName       string
-	Command      string
-	Summary      string
-	Method       string
-	PathTemplate string
-	PathParams   []cliOpParam
-	QueryParams  []cliOpParam
-	HeaderParams []cliOpParam
-	// BodyKind: "" (none), "json" (object with field flags + --json),
-	// "raw" (--json only), "binary" (--file).
-	BodyKind   string
-	BodyFields []cliOpBodyField
-	// NoFlagFields are the body fields only --json can set.
-	NoFlagFields    []cliOpBodyField
-	Download        bool
-	BodyContentType string
-	// BodyRequired mirrors requestBody.required: the runner refuses to
-	// send nothing.
-	BodyRequired bool
-	// AuthHeader and AuthPrefix carry the token for an operation whose
-	// own security names another scheme than the client's default; both
-	// empty sends it the default way.
+	ID                     string
+	GoName                 string
+	Command                string
+	Summary                string
+	Method                 string
+	PathTemplate           string
+	PathParams             []cliOpParam
+	QueryParams            []cliOpParam
+	HeaderParams           []cliOpParam
+	BodyKind               string
+	BodyFields             []cliOpBodyField
+	NoFlagFields           []cliOpBodyField
+	Download               bool
+	BodyContentType        string
+	BodyRequired           bool
 	AuthHeader, AuthPrefix string
 	node                   map[string]any
 }
@@ -377,9 +367,6 @@ func oaParamJoined(pm map[string]any, name, in string, repeated bool) (bool, err
 	return in == "query" && repeated && !explode, nil
 }
 
-// oaSchemaTypeName extracts the single non-null JSON Schema type from s["type"]
-// (either a string or a 3.1 type array). Returns ok=false for ambiguous or
-// null-only type arrays.
 func oaSchemaTypeName(s map[string]any) (string, bool) {
 	if t, ok := s["type"].(string); ok {
 		return t, true

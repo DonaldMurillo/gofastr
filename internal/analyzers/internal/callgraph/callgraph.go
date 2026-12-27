@@ -11,8 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
-// Graph holds a package's top-level function declarations, static call
-// adjacency lists, and deterministic declaration order.
 type Graph struct {
 	Decls   map[*types.Func]*ast.FuncDecl
 	Callees map[*types.Func][]*types.Func
@@ -20,12 +18,10 @@ type Graph struct {
 	Order   []*types.Func
 }
 
-// Build constructs the static call graph for pass's production files.
 func Build(pass *analysis.Pass) *Graph {
 	return BuildFromFiles(pass, astx.ProdFiles(pass))
 }
 
-// BuildFromFiles constructs the static call graph for the given files.
 func BuildFromFiles(pass *analysis.Pass, files []*ast.File) *Graph {
 	g := &Graph{
 		Decls:   map[*types.Func]*ast.FuncDecl{},
@@ -78,14 +74,10 @@ func (g *Graph) collectEdges(pass *analysis.Pass, caller *types.Func, fd *ast.Fu
 	})
 }
 
-// Reachable returns all functions reachable from roots following Callees
-// (including roots themselves).
 func (g *Graph) Reachable(roots []*types.Func) map[*types.Func]bool {
 	return bfs(roots, g.Callees)
 }
 
-// ReverseReachable returns all functions that can reach targets
-// following Callers (including targets themselves).
 func (g *Graph) ReverseReachable(targets []*types.Func) map[*types.Func]bool {
 	return bfs(targets, g.Callers)
 }
@@ -112,8 +104,6 @@ func bfs(seeds []*types.Func, adj map[*types.Func][]*types.Func) map[*types.Func
 	return seen
 }
 
-// InterfaceImpls returns all package-defined named types in pass.Pkg
-// whose value or pointer type implements iface, in sorted name order.
 func InterfaceImpls(pass *analysis.Pass, iface *types.Interface) []*types.Named {
 	if iface == nil || pass.Pkg == nil {
 		return nil

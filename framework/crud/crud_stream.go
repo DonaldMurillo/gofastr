@@ -14,7 +14,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 )
 
-// streamListThreshold is the limit at which List streams its rows.
 const streamListThreshold = 1000
 
 // ServeStreamingList writes the list envelope List answers, encoding the

@@ -278,7 +278,6 @@ func RegistryLLMMD(registry entity.Registry, appName string, crudMount func(*ent
 	return registryLLMMD(registry, appName, nil, crudMount, pagesIndex)
 }
 
-// registryLLMMD renders the index of the entities keep accepts (nil keeps all).
 func registryLLMMD(registry entity.Registry, appName string, keep func(*entity.Entity) bool, crudMount func(*entity.Entity) MountInfo, pagesIndex string) string {
 	var b strings.Builder
 	title := appName
@@ -390,15 +389,11 @@ func RegistryLLMMDHandler(registry entity.Registry, appName string, crudMount fu
 	})
 }
 
-// canListEntity reports whether ctx passes the read gates of ent's List
-// route other than the session check.
 func canListEntity(ctx context.Context, ent *entity.Entity) bool {
 	ch := &CrudHandler{Entity: ent}
 	return ch.checkInProcessScope(ctx) == nil && access.ScopeAllows(ctx, access.Permission(ent.GetTable()+":read")) && ch.CanRead(ctx)
 }
 
-// sanitizeDefault renders a default value: a scalar as itself, a string cut
-// to 50 runes, anything else as its type name.
 func sanitizeDefault(v any) string {
 	switch val := v.(type) {
 	case string:
@@ -435,8 +430,6 @@ func relationTypeLabel(t entity.RelationType) string {
 	return "unknown"
 }
 
-// llmOpSample is an operator's text sample value for the llm.md table;
-// writeLLMOpRow retypes it for the field the example names.
 func llmOpSample(op filter.FilterOp) string {
 	switch op {
 	case filter.OpGt, filter.OpGte, filter.OpLt, filter.OpLte:
@@ -459,7 +452,6 @@ var llmTypeSamples = map[schema.FieldType][2]string{
 	schema.Date:      {"2026-01-01", "2026-01-01,2026-02-01"},
 }
 
-// llmFilterSample is a sample value of type t that filter.CoerceValue accepts.
 func llmFilterSample(t schema.FieldType, op filter.FilterOp, text string) string {
 	pair, ok := llmTypeSamples[t]
 	if !ok {
@@ -477,8 +469,6 @@ var llmAllFieldTypes = []schema.FieldType{
 	schema.JSON, schema.Relation, schema.Image, schema.File,
 }
 
-// writeLLMOpRow writes op's filter-table row, its example naming the first
-// visible field op suits.
 func writeLLMOpRow(b *strings.Builder, suffix string, op filter.FilterOp, label, sample string, visible []schema.Field, spell filter.KeySpeller) {
 	var applies []string
 	for _, t := range llmAllFieldTypes {
@@ -497,8 +487,6 @@ func writeLLMOpRow(b *strings.Builder, suffix string, op filter.FilterOp, label,
 	fmt.Fprintf(b, "| `%s` | %s | %s | `%s=%s` |\n", suffix, label, strings.Join(applies, ", "), key, sample)
 }
 
-// writeLLMAmbiguousKeys gives the bracket spellings of each bare key that
-// reads two ways.
 func writeLLMAmbiguousKeys(b *strings.Builder, fields []schema.Field, spell filter.KeySpeller) {
 	for _, f := range fields {
 		if f.Hidden {

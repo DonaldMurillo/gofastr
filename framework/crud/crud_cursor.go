@@ -19,8 +19,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 )
 
-// cursorFields returns the keyset columns: CursorFields, else CursorField,
-// then every key column they do not name.
 func (ch *CrudHandler) cursorFields() []string {
 	var fields []string
 	switch p := ch.Entity.Config.Pagination; {
@@ -37,8 +35,6 @@ func (ch *CrudHandler) cursorFields() []string {
 	return fields
 }
 
-// serveCursorList serves a keyset page ordered by cursorFields. extraWhere
-// is every clause the page applies; hookWhere is its BeforeList part.
 func (ch *CrudHandler) serveCursorList(ctx context.Context, w http.ResponseWriter, r *http.Request, q url.Values, cols []string, includes []*IncludeNode, filters []filter.ParsedFilter, nested []nestedFilter, limit int, extraWhere, hookWhere []hook.WhereClause) {
 	w.Header().Set("Cache-Control", "no-store")
 	cursor, direction := q.Get("cursor"), q.Get("direction")
@@ -217,8 +213,6 @@ func (ch *CrudHandler) finishCursorList(ctx context.Context, w http.ResponseWrit
 	writeJSONStatus(w, r, http.StatusOK, page)
 }
 
-// decodeCursorFor decodes a cursor naming every cursor field or the key
-// columns alone; one that fits neither answers the full shape's refusal.
 func decodeCursorFor(cursor string, fields, keys []string) (map[string]string, error) {
 	vals, err := decodeCursorAny(cursor, fields)
 	if err == nil || len(fields) == len(keys) {
@@ -230,8 +224,6 @@ func decodeCursorFor(cursor string, fields, keys []string) (map[string]string, e
 	return nil, err
 }
 
-// decodeCursorAny decodes the single-field encoding when fields has one
-// entry and the multi-field one otherwise, keyed by column name.
 func decodeCursorAny(cursor string, fields []string) (map[string]string, error) {
 	if out, ok, err := decodeMultiCursorFields(cursor, fields); ok {
 		return out, err
@@ -274,9 +266,6 @@ func decodeMultiCursorFields(cursor string, fields []string) (map[string]string,
 
 var errCursorAnchorGone = errors.New("cursor anchor row not found")
 
-// cursorAnchor returns the keyset values the next page starts after: the
-// carried ones, or for a key-only cursor the anchor row's, read under the
-// page's scopes and hookWhere.
 func (ch *CrudHandler) cursorAnchor(ctx context.Context, r *http.Request, q url.Values, fields, keys []string, carried map[string]any, hookWhere []hook.WhereClause, isDate func(string) bool, textKeys map[string]string) ([]any, error) {
 	args, complete := collectCarriedArgs(fields, carried)
 	if complete {
@@ -338,7 +327,6 @@ func (ch *CrudHandler) queryCursorAnchorRow(ctx context.Context, r *http.Request
 	return found[0], nil
 }
 
-// keysetValues reads fields from row for a cursor; a NULL is an error.
 func keysetValues(row map[string]any, fields []string, convertKey func(string) string, isDate func(string) bool, textKeys map[string]string) (map[string]any, error) {
 	out := map[string]any{}
 	for _, f := range fields {
@@ -361,8 +349,6 @@ func keysetValues(row map[string]any, fields []string, convertKey func(string) s
 	return out, nil
 }
 
-// buildCursorPage assembles the CursorPage envelope, its cursor naming
-// every cursor field when that fits the decoder's cap, else the key alone.
 func buildCursorPage(data []map[string]any, fields, keys []string, convertKey func(string) string, isDate func(string) bool, textKeys map[string]string, limit int) (pagination.CursorPage, error) {
 	hasMore := len(data) > limit
 	if hasMore {

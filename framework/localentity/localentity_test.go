@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/localdb"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
@@ -338,5 +340,91 @@ func TestFormBehaviourRetainsSaveClicks(t *testing.T) {
 	if !ok || len(e.Interactions) != 1 || e.Interactions[0].Event != "click" ||
 		e.Interactions[0].Selector != `[data-fui-local-form] [type="submit"]` {
 		t.Fatalf("localentity-form interactions = %+v", e)
+	}
+}
+
+// #669 parked bug: the shared subset admitted \s, \S and a bare ., which
+// Go and JavaScript read differently — JS u-mode \s is Unicode
+// whitespace where Go's is ASCII [ \t\n\f\r], and . skips all four JS
+// line terminators (\n \r \u2028 \u2029) but only \n in Go. They are
+// refused; the class spelling that names its characters is accepted on
+// both sides.
+func TestCheckPatternRefusesJSGoAmbiguous(t *testing.T) {
+	for _, p := range []string{
+		`\s+`,           // JS: Unicode whitespace; Go: ASCII only
+		`\S`,            // the complement of a different set
+		`a.b`,           // . outside a class: different line-terminator sets
+		`.*\s`,          // both in one pattern
+		`[[:alpha:]]\s`, // a POSIX class beside \s (the class is its own refusal)
+	} {
+		if err := checkPattern(p); err == nil {
+			t.Errorf("checkPattern(%q) accepted a pattern Go and JS read differently", p)
+		}
+	}
+	for _, p := range []string{
+		`[ \t\n\r\f\v]+`, // the explicit whitespace class, identical in both
+		`a\.b`,           // an escaped literal dot
+		`a[.b]`,          // a dot inside a class is a literal
+		`\d{4}-\d{2}`,    // the rest of the subset stands
+	} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+}
+
+// JavaScript's u mode compiles neither shape, so the browser refused every
+// value of such a field.
+func TestCheckPatternRefusesWhatOnlyGoCompiles(t *testing.T) {
+	for _, p := range []string{
+		`^[\w-.]+$`, `[\d-x]`, `[^\W-_]`, `[\p{L}-']`, `[a\w-\d]`,
+		`^*a`, `a$?`, `\b+a`, `\B{2}a`,
+	} {
+		if err := checkPattern(p); err == nil {
+			t.Errorf("checkPattern(%q) accepted a pattern JavaScript does not compile", p)
+		}
+	}
+	for _, p := range []string{
+		`^[\w.-]+$`, `[\w\-.]`, `[-\w]`, `[^-\d]`, `[a-z\d]`, `[\\-a]`, `\d-x`,
+		`^a*$`, `\$?`, `(?:^)*a`, `[$^]*`, `[\d^]+`,
+	} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+}
+
+func TestPatternQuantifierForms(t *testing.T) {
+	for _, p := range []string{`a{2}`, `a{2,}`, `a{2,5}`} {
+		if err := checkPattern(p); err != nil {
+			t.Errorf("checkPattern(%q) = %v, want accepted", p, err)
+		}
+	}
+	if checkPattern(`a{,5}`) == nil {
+		t.Error("checkPattern accepted a { that is not a quantifier")
+	}
+}
+
+var sweepFail = Define(testDB, "sweepfail", []schema.Field{{Name: "n", Type: schema.String}}, WithMessages(Messages{Failed: "Not saved"}))
+
+func TestListCarriesFailedMessage(t *testing.T) {
+	l := sweepFail.List(ListConfig{})
+	h := l.Render(l.Row(func(Row) render.HTML { return "<div></div>" }), l.Empty("<p></p>"))
+	if got := attr(t, h, "data-fui-local-fail"); got != "Not saved" {
+		t.Fatalf("fail attribute = %q, want the Failed message", got)
+	}
+}
+
+func TestBehavioursAndCarrierStyle(t *testing.T) {
+	form, _ := registry.LookupBehavior("localentity-form")
+	if !slices.Equal(form.Requires, []string{"localdb", "formerrors"}) {
+		t.Errorf("localentity-form requires %v, want [localdb formerrors]", form.Requires)
+	}
+	list, _ := registry.LookupBehavior("localentity")
+	if !slices.Equal(list.Requires, []string{"localdb"}) {
+		t.Errorf("localentity requires %v, want [localdb]", list.Requires)
+	}
+	if css := carrierStyle.Entry().StyleFn(style.Theme{}); !strings.Contains(css, "display:contents") {
+		t.Errorf("carrier style %q does not lay the carriers out as absent", css)
 	}
 }

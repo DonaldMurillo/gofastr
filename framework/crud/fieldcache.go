@@ -9,7 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
-// fieldCacheData is one derived-field snapshot, never written after publish.
 type fieldCacheData struct {
 	fields           []schema.Field
 	visible          []string
@@ -28,7 +27,6 @@ type fieldCacheData struct {
 	jsonCase         JSONCase
 }
 
-// fieldCache is held by pointer so inTx's handler copies share it.
 type fieldCache struct {
 	mu  sync.RWMutex
 	cur *fieldCacheData
@@ -55,7 +53,6 @@ func newFieldCache(ch *CrudHandler) *fieldCache {
 
 var fieldCacheInitMu sync.Mutex
 
-// snapshot builds the cache lazily for struct-literal handlers, and rebuilds it when JSONCase was assigned after construction.
 func (ch *CrudHandler) snapshot() *fieldCacheData {
 	if fc := ch.fcache; fc != nil {
 		if s := fc.load(); s != nil && s.jsonCase == ch.JSONCase {
@@ -73,7 +70,6 @@ func (ch *CrudHandler) snapshot() *fieldCacheData {
 	return ch.fcache.load()
 }
 
-// republishFieldSnapshot is for single-threaded host reads (VisibleFields), never the request path.
 func (ch *CrudHandler) republishFieldSnapshot() {
 	if ch.fcache == nil {
 		return
@@ -138,7 +134,6 @@ func (ch *CrudHandler) snapshotFields() []schema.Field {
 	return ch.snapshot().fields
 }
 
-// queryFields types a Relation to an integer key as schema.Int, per call because Registry is set after NewCrudHandler.
 func (ch *CrudHandler) queryFields() []schema.Field {
 	fields := ch.snapshot().fields
 	if ch.Registry == nil || ch.Entity == nil {
@@ -166,8 +161,6 @@ func (ch *CrudHandler) queryField(name string) schema.Field {
 	return schema.Field{Name: name}
 }
 
-// markKey maps key to field, blanking it when another field already
-// claimed the key: a blank means the key is ambiguous, not absent.
 func markKey(m map[string]string, key, field string) {
 	if prev, exists := m[key]; exists && prev != field {
 		m[key] = ""

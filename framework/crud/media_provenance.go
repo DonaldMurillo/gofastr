@@ -98,9 +98,6 @@ func (ch *CrudHandler) bodyMediaRefs(body map[string]any) []mediaRef {
 	return out
 }
 
-// checkMediaProvenance refuses a storage key in body that this write did not
-// save and the row does not already hold. current reads the row's keys (nil
-// for a create); it is called at most once.
 func (ch *CrudHandler) checkMediaProvenance(ctx context.Context, body map[string]any, current func() (map[string]bool, error)) error {
 	if ch.Entity == nil || serverWrites(ctx) {
 		return nil
@@ -137,8 +134,6 @@ func storedObjectKeySet(objs []storedObject) map[string]bool {
 	return keys
 }
 
-// currentMediaKeys returns a reader for the storage keys on the row keyed by
-// key, read as rowObjects reads it; id is "" for an upsert.
 func (ch *CrudHandler) currentMediaKeys(ctx context.Context, r *http.Request, id string, key []any) func() (map[string]bool, error) {
 	return func() (map[string]bool, error) {
 		objs, err := ch.rowObjects(ctx, r, id, key, false)
@@ -173,8 +168,6 @@ func hasEmptyKeyPart(key []any) bool {
 	return false
 }
 
-// rowObjects reads the stored objects on the row keyed by key under the
-// write's scope; trashed reads the soft-deleted row.
 func (ch *CrudHandler) rowObjects(ctx context.Context, r *http.Request, id string, key []any, trashed bool) ([]storedObject, error) {
 	fields := ch.mediaFields()
 	cols := mediaColumns(fields)

@@ -40,10 +40,7 @@ const (
 // satisfied by *outbox.Outbox. Its consumers receive the raw staged row,
 // with no AfterGet pass.
 type EventOutbox interface {
-	// AppendFor writes an event row through ex; owner is the record's
-	// owner id, "" on an entity with no owner field.
 	AppendFor(ctx context.Context, ex DBExecutor, owner, eventType string, data any) (string, error)
-	// Nudge wakes the relay ahead of its poll interval.
 	Nudge()
 }
 
@@ -96,8 +93,6 @@ func (ch *CrudHandler) recordColumn(record any, col string) (any, bool) {
 	return v, ok
 }
 
-// withoutCascadeChildren returns a copy of record minus its cascade-written
-// relations, leaving the caller's map intact.
 func (ch *CrudHandler) withoutCascadeChildren(record any) any {
 	row, ok := record.(map[string]any)
 	if !ok || ch.Entity == nil {
@@ -157,7 +152,6 @@ func publish(ctx context.Context, bus *event.EventBus, eventType string, data an
 	bus.EmitAsync(subscriberCtx{ctx}, event.Event{Type: eventType, Data: data})
 }
 
-// subscriberCtx is a writer's context without the marks put on it for the write.
 type subscriberCtx struct{ context.Context }
 
 var markPkgs = []string{
@@ -217,12 +211,8 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 	}
 }
 
-// eventStreamBuffer is how many undelivered events one stream holds.
 const eventStreamBuffer = 32
 
-// requireStream runs the gates the _events route answers before it opens a
-// stream: owner, the session unless the entity is Public, tenant, the read
-// permission, then the event bus. ownerID is RequireOwner's.
 func (ch *CrudHandler) requireStream(w http.ResponseWriter, r *http.Request) (ownerID any, ok bool) {
 	ownerID, ok = ch.RequireOwner(w, r)
 	if !ok {
@@ -247,8 +237,6 @@ func (ch *CrudHandler) requireStream(w http.ResponseWriter, r *http.Request) (ow
 	return ownerID, true
 }
 
-// admitStreamSeat takes a stream seat for the caller or answers 429 with
-// Retry-After.
 func (ch *CrudHandler) admitStreamSeat(w http.ResponseWriter, r *http.Request, ownerID any) (*streamSeat, bool) {
 	rc := http.NewResponseController(w)
 	seat, admitted := ch.seatRegistry().admit(
@@ -262,8 +250,6 @@ func (ch *CrudHandler) admitStreamSeat(w http.ResponseWriter, r *http.Request, o
 	return seat, admitted
 }
 
-// streamScope is what an open stream is scoped to: its entity and version,
-// and the caller's tenant and owner where the entity has them.
 type streamScope struct {
 	entity, version string
 	tenant          string
@@ -283,9 +269,6 @@ func (ch *CrudHandler) streamScope(r *http.Request, ownerID any) streamScope {
 	}
 }
 
-// admits reports whether ev is one of this entity's events, at its version,
-// inside the caller's tenant, owner and ReadScope; live is the context of
-// the stream's last re-check.
 func (s streamScope) admits(ch *CrudHandler, live context.Context, ev event.Event) bool {
 	data, ok := ev.Data.(map[string]any)
 	if !ok {
@@ -303,8 +286,6 @@ func (s streamScope) admits(ch *CrudHandler, live context.Context, ev event.Even
 	return readScopeUnrestricted(live, ch.Entity) || ch.readScopeAllowsRecord(data[eventKeyRecord])
 }
 
-// streamAuthz re-checks the caller of an open stream on each delivery and
-// each re-auth tick, keeping the context the next delivery reads from.
 type streamAuthz struct {
 	ch           *CrudHandler
 	r            *http.Request
@@ -327,14 +308,12 @@ func (ch *CrudHandler) newStreamAuthz(r *http.Request) *streamAuthz {
 	}
 }
 
-// liveCtx is the context of the last held re-check.
 func (a *streamAuthz) liveCtx() context.Context {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.live
 }
 
-// held re-checks the caller and reports whether the stream may go on.
 func (a *streamAuthz) held() bool {
 	fresh, ok := handler.RecheckPrincipal(a.r.Context())
 	if !ok {
@@ -352,8 +331,6 @@ func (a *streamAuthz) held() bool {
 	return a.ch.accessAllows(fresh, a.readPerm, "")
 }
 
-// eventQueue is one stream's bounded event buffer; offer drops the oldest
-// event when the buffer is full.
 type eventQueue struct {
 	mu sync.Mutex
 	ch chan event.Event
@@ -377,8 +354,6 @@ func (q *eventQueue) offer(ev event.Event) {
 	}
 }
 
-// streamFilter is the bus filter of one open stream: it queues each event
-// the caller is scoped to.
 func (ch *CrudHandler) streamFilter(scope streamScope, a *streamAuthz, q *eventQueue) func(context.Context, event.Event) error {
 	return func(_ context.Context, ev event.Event) error {
 		if scope.admits(ch, a.liveCtx(), ev) {
@@ -388,8 +363,6 @@ func (ch *CrudHandler) streamFilter(scope streamScope, a *streamAuthz, q *eventQ
 	}
 }
 
-// subscribeStream subscribes filter to the three lifecycle events and
-// returns what cancels the subscriptions.
 func (ch *CrudHandler) subscribeStream(filter func(context.Context, event.Event) error) (cancel func()) {
 	cancels := []func(){
 		ch.Events.Subscribe(event.EntityCreated, filter),
@@ -403,10 +376,6 @@ func (ch *CrudHandler) subscribeStream(filter func(context.Context, event.Event)
 	}
 }
 
-// serveStream is the stream's delivery loop: every buffered event and every
-// re-auth tick re-checks the caller, and the stream closes once it is
-// refused. A tick that holds writes a comment, so a proxy sees traffic on an
-// idle stream.
 func (ch *CrudHandler) serveStream(r *http.Request, seat *streamSeat, sse *stream.SSEWriter, a *streamAuthz, q *eventQueue, reauth <-chan time.Time) {
 	for {
 		select {
@@ -429,9 +398,6 @@ func (ch *CrudHandler) serveStream(r *http.Request, seat *streamSeat, sse *strea
 	}
 }
 
-// deliver sends ev to the stream's caller as r may see it, and reports
-// whether the stream may go on: false once a write fails. An event the
-// caller may not see, or one that cannot be encoded, is skipped.
 func (ch *CrudHandler) deliver(r *http.Request, sse *stream.SSEWriter, ev event.Event) bool {
 	seen, ok := ch.viewEvent(r, ev)
 	if !ok {
@@ -444,10 +410,6 @@ func (ch *CrudHandler) deliver(r *http.Request, sse *stream.SSEWriter, ev event.
 	return sse.WriteEvent(seen.Type, string(payload)) == nil
 }
 
-// viewEvent returns ev as r's caller may see it: withheld when a GET of the
-// record would refuse the caller or the caller's ReadScope or
-// BeforeList/BeforeGet hooks hide the row, otherwise masked and run through
-// AfterGet.
 func (ch *CrudHandler) viewEvent(r *http.Request, ev event.Event) (event.Event, bool) {
 	data, _ := ev.Data.(map[string]any)
 	if !ch.eventReadable(r.Context(), data) {
@@ -464,16 +426,11 @@ func (ch *CrudHandler) viewEvent(r *http.Request, ev event.Event) (event.Event, 
 	return ch.redactEventRecord(r, ev), true
 }
 
-// eventVersion is the entity version a CRUD event's data names, "" for an
-// unversioned entity.
 func eventVersion(data map[string]any) string {
 	v, _ := data[eventKeyVersion].(string)
 	return v
 }
 
-// eventReadable runs the gates a GET of the event's record runs before its
-// query, including the caller's table read scope, authentication, read
-// permission on the record, and the record's owner and tenant.
 func (ch *CrudHandler) eventReadable(ctx context.Context, data map[string]any) bool {
 	if !access.ScopeAllows(ctx, access.Permission(ch.Entity.GetTable()+":read")) {
 		return false
@@ -518,8 +475,6 @@ func (ch *CrudHandler) ProjectEvent(ctx context.Context, ev event.Event) (event.
 	return ch.viewEvent(r, ev)
 }
 
-// eventHookScopeHides reports whether the subscriber's BeforeList or
-// BeforeGet scope hides the row ev is about.
 func (ch *CrudHandler) eventHookScopeHides(r *http.Request, ev event.Event) bool {
 	if ch.Hooks == nil || (len(ch.Hooks.HooksFor(hook.BeforeList)) == 0 && len(ch.Hooks.HooksFor(hook.BeforeGet)) == 0) {
 		return false
@@ -548,8 +503,6 @@ func (ch *CrudHandler) eventHookScopeHides(r *http.Request, ev event.Event) bool
 	return beforeScopeHidesKey(ctx, ch.conn(ctx), ch.Entity.GetTable(), ch.keyCols(), vals, clauses)
 }
 
-// redactEventRecord returns a copy of ev whose record has been masked and
-// run through AfterGet, as a GET would return it.
 func (ch *CrudHandler) redactEventRecord(r *http.Request, ev event.Event) event.Event {
 	hooked := ch.Hooks != nil && len(ch.Hooks.HooksFor(hook.AfterGet)) > 0
 	if !hooked && !ch.hasMasks() {
@@ -597,9 +550,6 @@ var unconfirmedWarnOnce sync.Once
 
 var probeWarnOnce sync.Once
 
-// emitAfterAmbientTx publishes a live-bus event only once the ambient
-// transaction tx has committed: through its commit queue when one is on
-// ctx, else by waiting for tx to end and checking the write landed.
 func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, eventType string, record any) {
 	if q, ok := db.CommitQueueFromContext(ctx); ok {
 		data := ch.eventData(ctx, record)
@@ -661,8 +611,6 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 	}()
 }
 
-// waitTxDone reports true once tx has committed or rolled back, false if
-// ctx ends first.
 func waitTxDone(ctx context.Context, tx *sql.Tx) bool {
 	for {
 		res := make(chan error, 1)
@@ -686,8 +634,6 @@ func waitTxDone(ctx context.Context, tx *sql.Tx) bool {
 	}
 }
 
-// landed reports whether the write an event of eventType describes is
-// visible on base.
 func landed(ctx context.Context, base *sql.DB, eventType, table string, pk []string, id []any, match map[string]any, softDelete bool) (bool, error) {
 	safeTable, err := query.SafeIdent(table)
 	if err != nil {
@@ -732,8 +678,6 @@ func applyLandedMatch(cb *query.CountBuilder, match map[string]any) {
 	}
 }
 
-// comparableColumns maps a record's non-key scalar values, NULL included,
-// onto their columns.
 func (ch *CrudHandler) comparableColumns(record any) map[string]any {
 	m, ok := record.(map[string]any)
 	if !ok {

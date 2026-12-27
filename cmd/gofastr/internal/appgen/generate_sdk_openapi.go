@@ -25,24 +25,15 @@ type oaSDKSpec struct {
 
 type oaSDKOp struct {
 	cliOp
-	// JSName is the client.js method: the operationId when it is a JS
-	// identifier, else the Go name with its first letter lowered.
-	JSName string
-	// Fields name the Go field of each path, query and header parameter,
-	// in cliOp order.
+	JSName                                string
 	PathFields, QueryFields, HeaderFields []string
-	// ParamsType is the Go and TS type holding the parameters, "" for none.
-	ParamsType string
-	// Body types a JSON request body; nil for none or a binary one.
-	Body         *oaType
-	BodyNullable bool
-	// Result is "", "json" or "binary"; ResultType types a JSON one.
-	Result         string
-	ResultType     *oaType
-	ResultNullable bool
-	// Accept is the Accept header the operation sends: the JSON type it
-	// reads, or the binary types it takes; "" sends none.
-	Accept string
+	ParamsType                            string
+	Body                                  *oaType
+	BodyNullable                          bool
+	Result                                string
+	ResultType                            *oaType
+	ResultNullable                        bool
+	Accept                                string
 }
 
 var oaGoClientMembers = []string{"BaseURL", "HTTP", "Token", "Do", "DoRaw", "DoStream"}

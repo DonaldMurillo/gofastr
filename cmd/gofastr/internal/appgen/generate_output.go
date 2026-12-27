@@ -53,8 +53,6 @@ func exitOnErr(jsonMode bool, err error, hints ...string) bool {
 	return true
 }
 
-// resolveModuleImportBase returns dir's absolute path and Go import path
-// relative to its enclosing go.mod (empty importBase when no go.mod encloses dir).
 func resolveModuleImportBase(dir string) (abs, importBase string, err error) {
 	abs, err = filepath.Abs(dir)
 	if err != nil {
@@ -71,8 +69,6 @@ func resolveModuleImportBase(dir string) (abs, importBase string, err error) {
 	return abs, importBase, nil
 }
 
-// discoverGeneratorEntries finds gofastr.settings.yml rooted at dir and decodes
-// every non-extension generator entry matching name.
 func discoverGeneratorEntries[T any](dir, name string, decode func(int, codegen.GeneratorConfig) (T, error)) (codegen.Discovery, []T, bool, error) {
 	discovery, err := codegen.DiscoverConfig(dir)
 	if err != nil {

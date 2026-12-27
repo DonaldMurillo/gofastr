@@ -3,9 +3,8 @@ package mapwriter_test
 import (
 	"testing"
 
-	"golang.org/x/tools/go/analysis/analysistest"
-
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/mapwriter"
+	"golang.org/x/tools/go/analysis/analysistest"
 )
 
 // TestGateFlagsAllMapWriteSpellings pins the completeness side of the
@@ -45,4 +44,12 @@ func TestGateFlagsHiddenMapOrderRangeSources(t *testing.T) {
 // map is a different, unbounded one.
 func TestGuardExemptionResolvesIdentifiers(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "guardmatch")
+}
+
+func TestMapWriter(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "a", "joined", "returned", "literalkeys", "more")
+}
+
+func TestReviewLiteralAliases(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), mapwriter.Analyzer, "review")
 }

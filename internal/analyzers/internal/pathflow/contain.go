@@ -13,14 +13,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/localflow"
 )
 
-// SymlinkResolved reports whether the sink's path is an EvalSymlinks
-// result checked against its root before the sink.
 func SymlinkResolved(pass *analysis.Pass, pathArg ast.Expr, bound map[types.Object]ast.Expr, body *ast.BlockStmt, sink ast.Node) bool {
 	return resolvedContained(pass, pathArg, bound, body, sink)
 }
 
-// ContainedParent reports whether the sink's path is filepath.Join(dir,
-// filepath.Base(x)) under a contained dir (for os.Mkdir only).
 func ContainedParent(pass *analysis.Pass, pathArg ast.Expr, bound map[types.Object]ast.Expr, body *ast.BlockStmt, sink ast.Node) bool {
 	call, ok := Resolve(pass, pathArg, bound, 0).(*ast.CallExpr)
 	if !ok || astx.QualifiedFunc(pass, call.Fun) != "path/filepath.Join" || baseArg(pass, call, bound) == nil {
@@ -188,9 +184,6 @@ type containCtx struct {
 	w            *writeSites
 }
 
-// ContainmentChecked reports whether body tests one of objs against its
-// root, after the resolution at after and before sink, in an if that
-// refuses an outside path.
 func ContainmentChecked(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr, objs map[types.Object]bool, roots map[string]bool, joinObjs map[types.Object]bool, after token.Pos, sink ast.Node) bool {
 	if body == nil {
 		return false

@@ -10,17 +10,14 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// IsTestFile reports whether f is a _test.go file.
 func IsTestFile(pass *analysis.Pass, f *ast.File) bool {
 	return InTestFile(pass, f)
 }
 
-// InTestFile reports whether n's position sits in a _test.go file.
 func InTestFile(pass *analysis.Pass, n ast.Node) bool {
 	return n != nil && strings.HasSuffix(pass.Fset.Position(n.Pos()).Filename, "_test.go")
 }
 
-// InGOROOT reports whether f lives under GOROOT/src.
 func InGOROOT(pass *analysis.Pass, f *ast.File) bool {
 	root := build.Default.GOROOT
 	if root == "" {
@@ -30,8 +27,6 @@ func InGOROOT(pass *analysis.Pass, f *ast.File) bool {
 	return strings.HasPrefix(name, filepath.Join(root, "src")+string(filepath.Separator))
 }
 
-// IsStdlib reports whether pass analyzes a Go standard library package
-// (excluding analysistest fixture packages under testdata/).
 func IsStdlib(pass *analysis.Pass) bool {
 	first, _, _ := strings.Cut(pass.Pkg.Path(), "/")
 	if strings.Contains(first, ".") {
@@ -43,7 +38,6 @@ func IsStdlib(pass *analysis.Pass) bool {
 	return false
 }
 
-// ProdFiles returns all non-_test.go files in pass.
 func ProdFiles(pass *analysis.Pass) []*ast.File {
 	out := make([]*ast.File, 0, len(pass.Files))
 	for _, f := range pass.Files {
@@ -54,8 +48,6 @@ func ProdFiles(pass *analysis.Pass) []*ast.File {
 	return out
 }
 
-// FuncsWithBodies returns every top-level FuncDecl with a non-nil body
-// in pass's production files.
 func FuncsWithBodies(pass *analysis.Pass) []*ast.FuncDecl {
 	var out []*ast.FuncDecl
 	for _, f := range ProdFiles(pass) {
@@ -68,8 +60,6 @@ func FuncsWithBodies(pass *analysis.Pass) []*ast.FuncDecl {
 	return out
 }
 
-// EachTopFunc calls fn for every top-level function or method declaration
-// with a body in pass's production files.
 func EachTopFunc(pass *analysis.Pass, fn func(*ast.FuncDecl, *types.Func)) {
 	for _, fd := range FuncsWithBodies(pass) {
 		obj, _ := pass.TypesInfo.Defs[fd.Name].(*types.Func)
@@ -77,8 +67,6 @@ func EachTopFunc(pass *analysis.Pass, fn func(*ast.FuncDecl, *types.Func)) {
 	}
 }
 
-// CollectFuncs indexes pass's non-test function and method declarations
-// with bodies by name.
 func CollectFuncs(pass *analysis.Pass) map[string][]*ast.FuncDecl {
 	out := map[string][]*ast.FuncDecl{}
 	for _, fd := range FuncsWithBodies(pass) {

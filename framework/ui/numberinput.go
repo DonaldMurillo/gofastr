@@ -63,11 +63,7 @@ func NumberInput(cfg NumberInputConfig) render.HTML {
 		max = &m
 	}
 
-	parts := headless.Parts{}
-	if rootClass := strings.TrimSpace(modifierClass("is-error", cfg.Error != "") +
-		" " + modifierClass("is-disabled", cfg.Disabled) + " " + cfg.Class); rootClass != "" {
-		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(rootClass)}}
-	}
+	parts := fieldStateParts(cfg.Error != "", cfg.Disabled, cfg.Class)
 
 	return numberInputStyle.WrapHTML(headless.NumberInput(headless.NumberInputProps{
 		Name:     cfg.Name,
@@ -95,6 +91,15 @@ func modifierClass(name string, on bool) string {
 		return ""
 	}
 	return name
+}
+
+func fieldStateParts(hasErr, disabled bool, class string) headless.Parts {
+	parts := headless.Parts{}
+	if rootClass := strings.TrimSpace(modifierClass("is-error", hasErr) +
+		" " + modifierClass("is-disabled", disabled) + " " + class); rootClass != "" {
+		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": rootClass}}
+	}
+	return parts
 }
 
 var numberInputStyle = registry.RegisterStyle("ui-number-input", numberInputCSS)

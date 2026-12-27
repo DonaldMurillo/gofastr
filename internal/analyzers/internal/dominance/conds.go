@@ -2,17 +2,11 @@ package dominance
 
 import "go/ast"
 
-// Cond is a condition expression known to hold with the given polarity
-// (WantTrue == true means Expr evaluated true; false means Expr evaluated
-// false) on every path reaching a node.
 type Cond struct {
 	Expr     ast.Expr
 	WantTrue bool
 }
 
-// DominatingConds returns every condition known to hold at node within
-// body: enclosing if then/else branches, tagless switch cases, and
-// preceding sibling if-statements whose taken or else branch diverges.
 func DominatingConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) []Cond {
 	out := enclosingBranchConds(node, parents, body)
 	for _, list := range Prefix(node, parents, body) {
@@ -90,10 +84,6 @@ func divergingIfCond(st ast.Stmt) (Cond, bool) {
 	return Cond{}, false
 }
 
-// Dominates reports whether check executes before sink on every path
-// through body: check sits inside the spine of a statement in Prefix or
-// of an enclosing statement on the path from sink to body. A nil sink
-// or nil body keeps the unordered posture (returns true).
 func Dominates(check, sink ast.Node, parents map[ast.Node]ast.Node, body ast.Node) bool {
 	if sink == nil || body == nil {
 		return true

@@ -65,18 +65,16 @@ func (o CliOptions) selectionSource(flag string) string {
 }
 
 type cliField struct {
-	Snake    string
-	Wire     string
-	Flag     string
-	Type     string
-	GoType   string
-	ReadOnly bool
-	NoQuery  bool
-	// FilterOps are the suffixed operator flags the list verb offers.
+	Snake     string
+	Wire      string
+	Flag      string
+	Type      string
+	GoType    string
+	ReadOnly  bool
+	NoQuery   bool
 	FilterOps []cliFilterOp
-	// NoEq marks a type that refuses equality, so the list verb offers no bare flag.
-	NoEq   bool
-	Values []string
+	NoEq      bool
+	Values    []string
 }
 
 type cliFilterOp struct {
@@ -129,9 +127,8 @@ type cliEntity struct {
 	Endpoints   []cliEndpoint
 	Search      bool
 	SoftDelete  bool
-	// StateField names the enforced state column, which has a create flag only.
-	StateField string
-	filterKeys filter.KeySpeller
+	StateField  string
+	filterKeys  filter.KeySpeller
 }
 
 type cliEndpoint struct {
@@ -159,7 +156,6 @@ type cliSpec struct {
 	ClientImport string
 	Entities     []cliEntity
 
-	// Ops, SelfClient, DefaultURL, TokenHeader and TokenPrefix are the --from-openapi mode.
 	Ops         []cliOp
 	SelfClient  bool
 	DefaultURL  string
@@ -456,7 +452,6 @@ func checkCLIOptions(opts CliOptions) error {
 	return nil
 }
 
-// apiMountPrefix spells an API prefix the way framework.App mounts the entity API under it.
 func apiMountPrefix(p string) string {
 	return mountpath.NormalizePrefix(strings.TrimSpace(p))
 }
