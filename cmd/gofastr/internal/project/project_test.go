@@ -97,18 +97,20 @@ func TestCanonicalDBDriver(t *testing.T) {
 }
 
 func TestUnmountedBehindNeedsTwoReleases(t *testing.T) {
-	check := func(version, against string, want bool) {
-		t.Helper()
-		if got := UnmountedBehind(version, against); got != want {
-			t.Errorf("UnmountedBehind(%q, %q) = %v, want %v", version, against, got, want)
+	if !UnmountedBehind("v0.90.0", "v0.95.0") {
+		t.Error("UnmountedBehind(v0.90.0, v0.95.0) = false, want true")
+	}
+	for _, pair := range [][2]string{
+		{"v0.95.0", "v0.95.0"},
+		{"v0.96.0", "v0.95.0"},
+		{"dev", "v0.95.0"},
+		{"v0.90.0", "dev"},
+		{"v0.0.0-20260101120000-abcdefabcdef", "v0.95.0"},
+	} {
+		if UnmountedBehind(pair[0], pair[1]) {
+			t.Errorf("UnmountedBehind(%q, %q) = true, want false", pair[0], pair[1])
 		}
 	}
-	check("v0.90.0", "v0.95.0", true)
-	check("v0.95.0", "v0.95.0", false)
-	check("v0.96.0", "v0.95.0", false)
-	check("dev", "v0.95.0", false)
-	check("v0.90.0", "dev", false)
-	check("v0.0.0-20260101120000-abcdefabcdef", "v0.95.0", false)
 }
 
 func TestUnmountedSettingsWithNoFileNamesTheRootFile(t *testing.T) {

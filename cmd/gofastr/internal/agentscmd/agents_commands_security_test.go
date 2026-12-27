@@ -574,3 +574,10 @@ func escLinkInsideFollowed(t *testing.T) {
 		t.Fatalf("in-project AGENTS.md link replaced: %v, %v", fi, err)
 	}
 }
+
+func TestBuildAgentsMDTeachesUIAudit(t *testing.T) {
+	guide := string(BuildAgentsMD(t.TempDir()))
+	for _, want := range []string{"gofastr audit ui", "browser_audit_ui"} {
+		mustContain(t, guide, want)
+	}
+}

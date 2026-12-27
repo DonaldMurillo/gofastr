@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/uiaudit"
 	"io"
 	"net"
 	"net/http"
@@ -1532,7 +1533,7 @@ func init() {
 }
 
 var bridgeOwn = []string{
-	"browser_act", "browser_audit", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "dev_call", "dev_output", "dev_restart", "dev_status",
+	"browser_act", "browser_audit", "browser_audit_ui", "browser_eval", "browser_open", "browser_page", "browser_screenshot", "browser_taste_profile", "dev_call", "dev_output", "dev_recipes", "dev_restart", "dev_status", "dev_verify",
 }
 
 type bridgeClient struct {
@@ -2115,8 +2116,9 @@ func TestBrowserHoldsItsBounds(t *testing.T) {
 
 func TestBridgesHintsSayWhatACallChanges(t *testing.T) {
 	want := map[string]effect{
-		"dev_status": reads, "dev_output": reads, "browser_page": reads, "browser_screenshot": reads,
-		"browser_open": movesBrowser, "browser_audit": movesBrowser,
+		"dev_status": reads, "dev_output": reads, "dev_recipes": reads, "dev_verify": reads,
+		"browser_page": reads, "browser_screenshot": reads, "browser_taste_profile": reads,
+		"browser_open": movesBrowser, "browser_audit": movesBrowser, "browser_audit_ui": movesBrowser,
 		"dev_restart": acts, "dev_call": acts, "browser_act": acts, "browser_eval": acts,
 	}
 	listed := testBridge(t).srv.ListTools()
@@ -2140,5 +2142,62 @@ func TestBridgesOwnNamesAreReserved(t *testing.T) {
 	}
 	if devstate.Reserved("dev_request") {
 		t.Error("dev_request is reserved")
+	}
+}
+
+func TestBrowserTasteProfileResolvesFromProjectRoot(t *testing.T) {
+	root := t.TempDir()
+	profilePath := filepath.Join(root, ".gofastr", "taste-profile.yml")
+	if err := os.MkdirAll(filepath.Dir(profilePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profilePath, []byte("name: custom-studio\nextends: swiss-editorial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := newDevBridge(devstate.Dir(root), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := b.browserTasteProfile(t.Context(), map[string]any{})
+	if err != nil {
+		t.Fatalf("browserTasteProfile: %v", err)
+	}
+	out, ok := res.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected result type %T", res)
+	}
+	if got, _ := out["source"].(string); got != profilePath {
+		t.Fatalf("source = %q, want %q", got, profilePath)
+	}
+	prof, _ := out["profile"].(*uiaudit.TasteProfile)
+	if prof == nil || prof.Name != "custom-studio" {
+		t.Fatalf("profile = %+v, want custom-studio", prof)
+	}
+}
+
+func TestDevVerifyResolvesProjectRootFromDevStateDir(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "go.mod"), []byte("module example.com/devverify\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestMain(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := newDevBridge(devstate.Dir(project), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.projectRoot(); got != filepath.Clean(project) {
+		t.Fatalf("projectRoot() = %q, want %q (devstate.Dir=%q)", got, project, devstate.Dir(project))
+	}
+	ans, err := b.verifyCode(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("dev_verify failed when initialized from devstate.Dir(project): %v", err)
+	}
+	if ans == nil {
+		t.Fatal("dev_verify returned nil answer")
 	}
 }

@@ -130,6 +130,7 @@ When `Theme.DarkColors` is populated, GoFastr emits dark overrides under `:root[
 
 - Never gate custom CSS on `@media (prefers-color-scheme: dark)`—it ignores `ui.ThemeToggle`. Use `DarkColors` or `:root[data-color-scheme="dark"]`.
 - Lock a single section to dark or light regardless of page mode with `ui.ColorScheme(ui.SchemeDark, ...)`.
+- In an [owned style](layouts.md#owned-styles-stylecss), write dark rules in `@media (--dark)`. They apply on a dark page and in a dark section, and stop at a light section. A dark section inside the markup of a layout, screen or component takes that owner's dark rules on a light page, or inside a light section, only when you scope the section too: `BoardStyle.Scope(ui.ColorScheme(ui.SchemeDark, ...))`.
 
 ### Section overrides: `ui.Themed`
 
@@ -167,7 +168,7 @@ Build overrides from your app theme (not bare `theme.Default()`) so custom fonts
 
 **Component options** (`theme.Overrides.Components`) change how component families draw across the whole theme (or inside a `ui.Themed` scope):
 
-- `Density`: `theme.Comfortable` (44px controls via `--spacing-touch-target`) or `theme.Compact` (36px). Explicit component `Size` always wins over density.
+- `Density`: `theme.Comfortable` (44px controls via `--spacing-touch-target`) or `theme.Compact` (36px). Explicit component `Size` always wins over density. On coarse pointers, `ui.ButtonSizeSmall` keeps both dimensions at least `--spacing-touch-target` (44px by default), including icon-only buttons.
 - `Button.Treatment`: `theme.Filled`, `theme.Outline`, or `theme.Soft` — controls *how* semantic variants (`ButtonPrimary`, `ButtonDanger`) draw without changing what they mean.
 - `Button.Radius`: `theme.Round`, `theme.Square`, `theme.Pill`.
 - `Field.Layout`: `theme.Stacked` or `theme.Inline` (stacks automatically on narrow widths); `Field.Radius`: `theme.FieldRound` or `theme.FieldSquare`.

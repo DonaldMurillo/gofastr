@@ -319,7 +319,9 @@ func TestStackScriptAddsPRsToAStack(t *testing.T) {
 	if code != 0 || strings.TrimSpace(out) != "stack #5 on main: #1 -> #2 -> #3 -> #4" || !strings.Contains(calls, "-X POST repos/DonaldMurillo/gofastr/stacks/5/add") {
 		t.Fatalf("add: %d %s\n%s", code, out, calls)
 	}
-	var sent struct{ PullRequests []int `json:"pull_requests"` }
+	var sent struct {
+		PullRequests []int `json:"pull_requests"`
+	}
 	if err := json.Unmarshal([]byte(stdinText), &sent); err != nil || !slices.Equal(sent.PullRequests, []int{3, 4}) {
 		t.Fatalf("sent %q (%v)", stdinText, err)
 	}

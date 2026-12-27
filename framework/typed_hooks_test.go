@@ -2160,10 +2160,28 @@ func TestAgentSkillsIndex_WithSkills(t *testing.T) {
 }
 
 func TestOAuthAuthorizationServer(t *testing.T) {
-	a := startedApp(t, NewApp(WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{Issuer: "https://auth.example", AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: "https://auth.example/token", ScopesSupported: []string{"openid", "read"}})))
+	a := startedApp(t, NewApp(WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{
+		Issuer: "https://auth.example", AuthorizationEndpoint: "https://auth.example/authorize", TokenEndpoint: "https://auth.example/token",
+		DeviceAuthorizationEndpoint: "https://auth.example/device", CodeChallengeMethodsSupported: []string{"S256"}, ScopesSupported: []string{"openid", "read"},
+	})))
 	doc := getOKJSON(t, a, "/.well-known/oauth-authorization-server")
 	checkAnyEq(t, doc["issuer"], "https://auth.example")
+	if got, ok := doc["code_challenge_methods_supported"].([]any); !ok || len(got) != 1 || got[0] != "S256" || doc["device_authorization_endpoint"] != "https://auth.example/device" {
+		t.Fatalf("agent metadata: %v", doc)
+	}
 	checkAnyEq(t, doc["token_endpoint"], "https://auth.example/token")
+}
+
+func TestOAuthAuthorizationServerDeviceOnly(t *testing.T) {
+	a := startedApp(t, NewApp(WithOAuthAuthorizationServer(OAuthAuthorizationServerConfig{
+		Issuer: "https://auth.example", DeviceAuthorizationEndpoint: "https://auth.example/device", ResponseTypesSupported: []string{},
+	})))
+	rec := httptest.NewRecorder()
+	a.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || string(doc["response_types_supported"]) != "[]" {
+		t.Fatalf("device-only metadata: %s", rec.Body.String())
+	}
 }
 
 func TestOAuthAuthorizationServer_NotMountedByDefault(t *testing.T) {

@@ -100,7 +100,7 @@ func TestFindUnmarkedTreeSearchesStartOnly(t *testing.T) {
 func TestParseRefusesUnknownSection(t *testing.T) {
 	_, err := Parse("s.yml", []byte("codegen:\n  output: gen\nentities:\n  - name: x\n"))
 	if err == nil || !strings.Contains(err.Error(), `unknown section "entities"`) ||
-		!strings.Contains(err.Error(), "codegen, contracts, endpoints, isolation, plugins, primitives, unmounted") {
+		!strings.Contains(err.Error(), "code_audit, codegen, contracts, endpoints, isolation, plugins, primitives, ui_audit, unmounted") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestSectionLockStaysInStateDir(t *testing.T) {
 }
 
 func TestSweepSettingsIsSectionLeavesOutVersion(t *testing.T) {
-	for name, want := range map[string]bool{"version": false, "codegen": true, "endpoints": true, "plugins": true, "primitives": true, "unmounted": true, "nope": false} {
+	for name, want := range map[string]bool{"version": false, "code_audit": true, "codegen": true, "endpoints": true, "plugins": true, "primitives": true, "ui_audit": true, "unmounted": true, "nope": false} {
 		if got := IsSection(name); got != want {
 			t.Errorf("IsSection(%q) = %v, want %v", name, got, want)
 		}

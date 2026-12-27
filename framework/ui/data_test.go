@@ -1187,6 +1187,7 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 	mustContainS(t, css, `[data-cui-comp="ui-record-summary"]`, `border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--ui-record-summary-accent,`, `inline-size: fit-content`, `grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.55fr)`, `border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)`, `@media (max-width: 720px)`, `container-type: inline-size`, `@container (max-width: 36rem)`, `overflow-wrap: anywhere`, `font-size: var(--ui-record-summary-title-size-mobile, var(--text-2xl, 1.5rem))`, `order: -1`)
 	mbCSS := metricBandCSS(style.Theme{})
 	mustContainS(t, mbCSS, `@container (max-width: 32rem)`)
+	mustNotContainS(t, mbCSS, `container-type: inline-size`)
 	mustNotContainS(t, css, "4px solid")
 }
 
@@ -1696,4 +1697,21 @@ func TestTimelineLeadReplacesTitle(t *testing.T) {
 		fatalIf(t, recover() == nil, "an event with both Title and Lead should panic")
 	}()
 	Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "x", Lead: "<b>y</b>"}}})
+}
+
+func TestDetailListSpreadValueDoesNotClipFocusOutline(t *testing.T) {
+	t.Parallel()
+	css := sheetCSS(detailListStyle)
+	marker := `[data-cui-comp="ui-detail-list"].fui-detail-list--spread .fui-detail-list__value {`
+	idx := strings.Index(css, marker)
+	if idx < 0 {
+		t.Fatalf("missing spread value rule in CSS:\n%s", css)
+	}
+	block := css[idx:]
+	if end := strings.Index(block, "}"); end > 0 {
+		block = block[:end]
+	}
+	if strings.Contains(block, "overflow: hidden") {
+		t.Fatalf("spread value container must not clip child focus outlines:\n%s", block)
+	}
 }

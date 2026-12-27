@@ -63,7 +63,9 @@ func TestGenerateProjectDryRunJSONValidatesOutputBeforeExtensions(t *testing.T) 
 	}
 	var got struct {
 		Files  []any `json:"files"`
-		Errors []struct{ Message string `json:"message"` } `json:"errors"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || len(got.Files) != 0 || len(got.Errors) != 1 || !strings.Contains(got.Errors[0].Message, "would target the working directory") {
 		t.Fatalf("dry-run JSON (%v): %#v\nstderr: %s", err, got, stderr.String())
@@ -109,7 +111,9 @@ func TestGenerateScreenFromA11yBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out string
-	if code := clitest.CovT_capExit(t, func() { out = clitest.CovT_capStdout(t, func() { generatecmd.RunGenerate([]string{"screen", "signup", "--from-a11y=" + snap}) }) }); code != -1 {
+	if code := clitest.CovT_capExit(t, func() {
+		out = clitest.CovT_capStdout(t, func() { generatecmd.RunGenerate([]string{"screen", "signup", "--from-a11y=" + snap}) })
+	}); code != -1 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
 	src := inlinePhrases(clitest.ReadFile(t, dir, "screen_signup.go"))

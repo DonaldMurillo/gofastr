@@ -760,3 +760,90 @@ func TestFragmentConstsNeverReassigned(t *testing.T) {
 		t.Errorf("consts=%d writes=%v", consts, writes)
 	}
 }
+
+func TestRegisteredBehaviorSources_TarNegativeCases(t *testing.T) {
+	behSrc := "package a\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n\nvar js = behaviorsFS.MustString(\"beh.js\")\nvar _ = registry.RegisterBehavior(\"a\", js)\n"
+
+	for name, archiveGo := range map[string]string{
+		"comment only":           "package a\n\n// not real: //go:embed behaviors.tar.gz\nvar x int\n",
+		"string literal only":    "package a\n\nvar s = \"//go:embed behaviors.tar.gz\"\n",
+		"non-targz embed + text": "package a\n\nimport _ \"embed\"\n\n//go:embed beh.js\nvar raw string\nvar note = \"behaviors.tar.gz\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, write := scratchTree(t)
+			write("a/archive.go", archiveGo)
+			write("a/beh.go", behSrc)
+			write("a/beh.js", "(function () {})();\n")
+			if _, err := RegisteredBehaviorSources(root); err == nil {
+				t.Fatalf("%s: expected error without a real //go:embed *.tar.gz directive", name)
+			}
+		})
+	}
+
+	t.Run("entry is directory", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\nvar archiveGZ []byte\n")
+		write("a/beh.go", "package a\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n\nvar js = behaviorsFS.MustString(\"sub\")\nvar _ = registry.RegisterBehavior(\"a\", js)\n")
+		write("a/sub/file.js", "")
+		if _, err := RegisteredBehaviorSources(root); err == nil {
+			t.Fatal("MustString naming a directory returned no error")
+		}
+	})
+
+	t.Run("intervening decl breaks blank-separated embed", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/archive.go", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\n\nfunc nope() {}\nvar archiveGZ []byte\n")
+		write("a/beh.go", behSrc)
+		write("a/beh.js", "(function () {})();\n")
+		if _, err := RegisteredBehaviorSources(root); err == nil {
+			t.Fatal("directive separated by an intervening decl returned no error")
+		}
+	})
+}
+
+func TestRegisteredBehaviorSources_AcceptedArchiveEmbedLayouts(t *testing.T) {
+	behSrc := "package a\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n\nvar js = behaviorsFS.MustString(\"beh.js\")\nvar _ = registry.RegisterBehavior(\"a\", js)\n"
+	for _, tc := range []struct{ name, archive string }{
+		{"blank line between directive and var", "package a\n\nimport _ \"embed\"\n\n//go:embed behaviors.tar.gz\n\nvar archiveGZ []byte\n"},
+		{"directive between standalone var keyword and spec", "package a\n\nimport _ \"embed\"\n\nvar\n//go:embed behaviors.tar.gz\narchiveGZ []byte\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, write := scratchTree(t)
+			write("a/archive.go", tc.archive)
+			write("a/beh.go", behSrc)
+			write("a/beh.js", "(function () { 'use strict'; })();\n")
+			files, err := RegisteredBehaviorSources(root)
+			if err != nil {
+				t.Fatalf("archive //go:embed rejected: %v", err)
+			}
+			if got := relSet(t, root, files); len(got) != 1 || !got["a/beh.js"] {
+				t.Fatalf("found %v, want only a/beh.js", files)
+			}
+		})
+	}
+}
+
+func TestRegisteredBehaviorSources_EmbedDirectivePhysicalLines(t *testing.T) {
+	t.Run("line directive reset before embed is accepted", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/beh.go", "package a\n\nimport (\n\t_ \"embed\"\n\n\t\"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n)\n\n//line source.tmpl:1\n//go:embed beh.js\nvar js string\n\nvar _ = registry.RegisterBehavior(\"a\", js)\n")
+		write("a/beh.js", "(function () { 'use strict'; })();\n")
+		files, err := RegisteredBehaviorSources(root)
+		if err != nil {
+			t.Fatalf("//line-preceded //go:embed rejected: %v", err)
+		}
+		got := relSet(t, root, files)
+		if len(got) != 1 || !got["a/beh.js"] {
+			t.Fatalf("found %v, want only a/beh.js", files)
+		}
+	})
+
+	t.Run("trailing same-line embed directive is rejected", func(t *testing.T) {
+		root, write := scratchTree(t)
+		write("a/beh.go", "package a\n\nimport (\n\t_ \"embed\"\n\n\t\"github.com/DonaldMurillo/gofastr/core-ui/registry\"\n)\n\nvar other = 1 //go:embed beh.js\nvar js string\n\nvar _ = registry.RegisterBehavior(\"a\", js)\nvar _ = other\n")
+		write("a/beh.js", "(function () {})();\n")
+		if _, err := RegisteredBehaviorSources(root); err == nil {
+			t.Fatal("trailing same-line //go:embed directive returned no error")
+		}
+	})
+}

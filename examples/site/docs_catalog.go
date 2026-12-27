@@ -59,6 +59,7 @@ var docIntents = []docIntent{
 		{"seo", "SEO", "Meta tags, Open Graph, JSON-LD, sitemaps, robots, and app icons."},
 		{"pwa", "PWA", "Installable web manifest, versioned offline shell, and service worker."},
 		{"accessibility", "Accessibility", "Built-in ARIA guarantees, live axe audits, and static a11y checks."},
+		{"audit-ui", "Audits", "Live UI, taste, and code audits."},
 		{"static-export", "Static-site export", "Render every route in-process to static HTML and assets."},
 		{"site-search", "Site search", "Full-text search over rendered pages, live or in static exports."},
 		{"consent", "Cookie consent", "A cookie notice or opt-in banner, and scripts that load only after consent."},
@@ -96,6 +97,7 @@ var docIntents = []docIntent{
 	}},
 	{"04", "serving", "Application services", "Add authentication, background jobs, storage and other services as you need them.", []docEntry{
 		{"auth", "Auth", "Sessions, login, OAuth, magic links, 2FA, passkeys, and password resets."},
+		{"agent-permissions", "Agent permissions", "Limit delegation, collect owner consent and audit agent actions."},
 		{"access-control", "Access control", "Roles, wildcard scopes, permissions, and custom policies."},
 		{"dotenv", "Env / .env", "Automatic .env loading via core/dotenv."},
 		{"health-checks", "Health checks", "/healthz and /readyz probes with plugin readiness hooks."},

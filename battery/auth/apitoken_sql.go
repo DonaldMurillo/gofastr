@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 const apiTokenSelectCols = `id, name, owner_kind, owner_id, prefix, scopes, expires_at, last_used_at, revoked_at, created_at`
@@ -78,9 +79,13 @@ func registerAPITokens(table string) {
 
 // Create inserts a token row under its sha256 hash.
 func (s *SQLAPITokenStore) Create(ctx context.Context, t APIToken, sha256Hash string) error {
+	name := t.Name
+	if !textsafe.Storable(name) {
+		return invalidTokenField("name", reasonInvalidTokenName, map[string]any{"max": maxTokenNameBytes})
+	}
 	q := s.qTable(`INSERT INTO %s (id, name, owner_kind, owner_id, prefix, hash, scopes, expires_at, last_used_at, revoked_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`)
 	_, err := s.db.ExecContext(ctx, q,
-		t.ID, t.Name, t.OwnerKind, t.OwnerID, t.Prefix, sha256Hash,
+		t.ID, name, t.OwnerKind, t.OwnerID, t.Prefix, sha256Hash,
 		marshalStringList(t.Scopes),
 		nullableTime(t.ExpiresAt), nullableTime(t.LastUsedAt), nullableTime(t.RevokedAt),
 		t.CreatedAt,

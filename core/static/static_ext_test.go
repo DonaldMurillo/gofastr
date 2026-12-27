@@ -112,16 +112,16 @@ type errorReadFile struct{}
 type errFileInfo struct{}
 type errorReadFS struct{}
 
-func (errorReadFile) Stat() (fs.FileInfo, error)        { return errFileInfo{}, nil }
-func (errorReadFile) Read([]byte) (int, error)          { return 0, errors.New("simulated read failure") }
-func (errorReadFile) Seek(int64, int) (int64, error)    { return 0, errors.New("simulated read failure") }
-func (errorReadFile) Close() error                      { return nil }
-func (errFileInfo) Name() string                        { return "boom.bin" }
-func (errFileInfo) Size() int64                         { return 100 }
-func (errFileInfo) Mode() fs.FileMode                   { return 0o644 }
-func (errFileInfo) ModTime() time.Time                  { return time.Time{} }
-func (errFileInfo) IsDir() bool                         { return false }
-func (errFileInfo) Sys() any                            { return nil }
+func (errorReadFile) Stat() (fs.FileInfo, error)     { return errFileInfo{}, nil }
+func (errorReadFile) Read([]byte) (int, error)       { return 0, errors.New("simulated read failure") }
+func (errorReadFile) Seek(int64, int) (int64, error) { return 0, errors.New("simulated read failure") }
+func (errorReadFile) Close() error                   { return nil }
+func (errFileInfo) Name() string                     { return "boom.bin" }
+func (errFileInfo) Size() int64                      { return 100 }
+func (errFileInfo) Mode() fs.FileMode                { return 0o644 }
+func (errFileInfo) ModTime() time.Time               { return time.Time{} }
+func (errFileInfo) IsDir() bool                      { return false }
+func (errFileInfo) Sys() any                         { return nil }
 func (errorReadFS) Open(name string) (fs.File, error) {
 	if name == "boom.bin" {
 		return errorReadFile{}, nil

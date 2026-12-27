@@ -121,8 +121,12 @@ func TestAuthorizeCannotLiftAScopelessToken(t *testing.T) {
 }
 
 func TestGateHonorsADeciderDeny(t *testing.T) {
-	deny := func(context.Context, []string, access.Permission, access.Ref) access.Decision { return access.DecisionDeny }
-	abstain := func(context.Context, []string, access.Permission, access.Ref) access.Decision { return access.DecisionAbstain }
+	deny := func(context.Context, []string, access.Permission, access.Ref) access.Decision {
+		return access.DecisionDeny
+	}
+	abstain := func(context.Context, []string, access.Permission, access.Ref) access.Decision {
+		return access.DecisionAbstain
+	}
 	ctx := access.WithDecider(handler.SetUser(context.Background(), theAdmin), deny)
 	if (&Battery{}).authorized(ctx) || (&Battery{cfg: Config{Authorize: func(context.Context) bool { return true }}}).authorized(ctx) {
 		t.Error("Decider deny admitted admin")
@@ -411,10 +415,10 @@ func TestTenantAdminRefusedPlatformPages(t *testing.T) {
 	}
 	posts := map[string]url.Values{
 		"/admin/queue/_replay/job-1": {}, "/admin/queue/_replay_all": {},
-		"/admin/rbac/_grant": {"role": {"editor"}, "permission": {"posts:write"}},
+		"/admin/rbac/_grant":       {"role": {"editor"}, "permission": {"posts:write"}},
 		"/admin/rbac/_permissions": {"role": {"editor"}, "permission": {"posts:write"}, "grant": {"editor|posts:write"}},
-		"/admin/rbac/_assign": {"user_id": {r.editor.GetID()}, "roles": {"admin"}},
-		"/admin/modules/_enable": {"name": {"billing"}}, "/admin/modules/_disable": {"name": {"billing"}},
+		"/admin/rbac/_assign":      {"user_id": {r.editor.GetID()}, "roles": {"admin"}},
+		"/admin/modules/_enable":   {"name": {"billing"}}, "/admin/modules/_disable": {"name": {"billing"}},
 		"/admin/modules/_bump": {"name": {"billing"}}, "/admin/modules/_revoke": {"name": {"billing"}, "grant": {"posts:read"}},
 	}
 	for _, p := range slices.Sorted(maps.Keys(posts)) {

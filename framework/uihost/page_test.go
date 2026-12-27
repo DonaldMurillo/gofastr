@@ -504,6 +504,20 @@ func TestHeadScrubReadsRealAttributesOnly(t *testing.T) {
 		{"handler-after-closing-quote", `<link rel="stylesheet"onload="alert(1)" href="/a.css">`, `onload=`},
 		{"handler-after-single-quote", `<meta name='x'onfocus='alert(1)'>`, `onfocus=`},
 		{"autofocus-after-closing-quote", `<meta name="x"autofocus>`, `autofocus`},
+		{"unclosed-script-src", `<script src="/evil.js">`, `/evil.js`},
+		{"unclosed-script-inline", `<script>alert(1)`, `alert(1)`},
+		{"script-closing-tag-attrs", `<script>alert(1)</script x>`, `alert(1)`},
+		{"quoted-gt-in-link-preload", `<link data-x=">" rel="preload" as="script" href="https://evil.example/x.js">`, `evil.example`},
+		{"quoted-gt-in-meta-refresh", `<meta data-x=">" http-equiv="refresh" content="0;url=https://evil.example">`, `evil.example`},
+		{"charref-meta-refresh-dec", `<meta http-equiv="&#114;efresh" content="0;url=https://evil.example">`, `evil.example`},
+		{"charref-meta-refresh-hex", `<meta http-equiv="&#x72;efresh" content="0;url=https://evil.example">`, `evil.example`},
+		{"meta-csp-blocked", `<meta http-equiv="Content-Security-Policy" content="default-src *">`, `content-security-policy`},
+		{"meta-set-cookie-blocked", `<meta http-equiv="&#115;et-cookie" content="a=1">`, `set-cookie`},
+		{"self-closing-template", `<template/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
+		{"nested-self-closing-template", `<template><template/><link rel="stylesheet" href="https://evil.example/x.css"></template><link rel="stylesheet" href="https://evil.example/after.css">`, `evil.example`},
+		{"self-closing-style", `<style/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
+		{"self-closing-noscript", `<noscript/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
+		{"self-closing-title", `<title/><link rel="stylesheet" href="https://evil.example/x.css">`, `evil.example`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertHeadScrubKeepsOut(t, tc.payload, tc.forbidden, "spoofed attribute slipped past")
@@ -546,9 +560,17 @@ func nestedRefresh(depth int) string {
 }
 
 func TestHeadScrubFailsClosedAtPassCap(t *testing.T) {
-	deep := nestedRefresh(headScrubMaxPasses+4) + `<meta name="description" content="kept?">`
-	wantEqual(t, stripInlineScripts(deep), "", "past pass cap")
-	wantAbsent(t, serveHomeWithComp(t, "HeadSec", htmlComp("home"), WithHeadHTML(deep)), "kept?", "evil.example")
+	grows := func(s string) string { return s + `<meta name="x" content="y">` }
+	wantEqual(t, scrubToFixpoint(`<meta name="description" content="kept?">`, grows), "", "past pass cap")
+	deep := nestedRefresh(12) + `<meta name="description" content="kept?">`
+	got := stripInlineScripts(deep)
+	if strings.Contains(strings.ToLower(got), `http-equiv="refresh"`) {
+		t.Errorf("SECURITY: [uihost] deeply nested payload reassembled refresh: %q", got)
+	}
+	wantEqual(t, stripInlineScriptsOnce(got), got, "allow-list scrub fixpoint")
+	if strings.Contains(strings.ToLower(serveHomeWithComp(t, "HeadSec", htmlComp("home"), WithHeadHTML(deep))), `http-equiv="refresh"`) {
+		t.Errorf("SECURITY: [uihost] WithHeadHTML reassembled refresh")
+	}
 	wantAbsent(t, stripInlineScripts(nestedRefresh(2)), "refresh")
 	const honest = `<meta name="description" content="Plain page"><link rel="canonical" href="https://example.com/x"><meta property="og:title" content="X">`
 	wantEqual(t, stripInlineScripts(honest), honest, "honest head HTML")

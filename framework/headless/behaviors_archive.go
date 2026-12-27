@@ -11,4 +11,4 @@ import (
 //go:embed behaviors.tar.gz
 var behaviorsTarGZ []byte
 
-var behaviorsFS = gzembed.TarFS{Data: behaviorsTarGZ}
+var behaviorsFS = &gzembed.TarFS{DataPtr: &behaviorsTarGZ}

@@ -1307,3 +1307,120 @@ func TestSweepStylingTestFilesAreNotLinked(t *testing.T) {
 func TestSweepStylingImportantIsNotPartOfTheEasing(t *testing.T) {
 	assertHas(t, fixture1(t, "framework/ui/card.go", "package ui\nvar css = `.card { transition-timing-function: ease!important; }`\n"), contracts.RuleBareThemeLiteral)
 }
+
+func TestBareThemeLiteralInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleBareThemeLiteral,
+		rel:    "framework/ui/styles/card.css",
+		css:    "/* .a { border: 1px solid red; } */\n.a { border: 1px solid var(--color-border); }\n.b { padding: var(--spacing-md, 8px); }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "--stroke-thin"}},
+		devRel: "framework/dev/styles/panel.css",
+		devCSS: ".a { padding: 6px; color: #fff; }\n",
+	})
+}
+
+func TestFallbackDriftInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/card.css",
+		css: "/* .a { padding: var(--spacing-md, 12px); } */\n" +
+			".card { padding: var(--spacing-md, 12px); }\n" +
+			"[data-color-scheme=\"dark\"] .card { color: var(--color-danger, #F87171); }\n" +
+			"@media (prefers-color-scheme: dark) {\n" +
+			"  .card::after { content: \"}\"; }\n" +
+			"  .card { color: var(--color-danger, #B91C1C); }\n" +
+			"}\n",
+		want: []stylesheetFindingExpect{
+			{line: 2, sub: "--spacing-md"},
+			{line: 6, sub: "#F87171"},
+		},
+	})
+}
+
+func TestFallbackDriftStylesheetMultilineDarkPreludeAndDeclStrings(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/url.css",
+		css: "@media (prefers-color-scheme: dark) {\n" +
+			"  .icon { background-image: url(\"icons/}.svg\"); }\n" +
+			"  .card { color: var(--color-danger, #F87171); }\n" +
+			"}\n",
+	})
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/dark.css",
+		css: "@media (prefers-color-scheme: dark)\n" +
+			"{\n" +
+			"  .card { color: var(--color-danger, #F87171); }\n" +
+			"}\n" +
+			"@media (prefers-color-scheme: dark) { .same { color: var(--color-danger, #F87171); } }\n" +
+			"[data-theme=\"dark\"] .sel { color: var(--color-danger, #F87171); }\n" +
+			".note::after { content: \"data-theme=dark\"; } .light {\n" +
+			"  color: var(--color-danger, #B91C1C);\n" +
+			"}\n",
+	})
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFallbackDrift,
+		rel:    "framework/ui/styles/dark_bad.css",
+		css: "@media (prefers-color-scheme: dark)\n" +
+			"{\n" +
+			"  .card { color: var(--color-danger, #B91C1C); }\n" +
+			"}\n",
+		want: []stylesheetFindingExpect{{line: 3, sub: "#F87171"}},
+	})
+}
+
+func TestFallbackDriftGoLiteralsScopePendingDarkPreludes(t *testing.T) {
+	ds := designFixture(t, "framework/ui/card.go", "package ui\n\n"+
+		"const darkSelector = \"[data-theme=dark]\"\n"+
+		"const css = `.card { color: var(--color-danger, #B91C1C); }`\n"+
+		"var multiline = `\n"+
+		"@media (prefers-color-scheme: dark)\n"+
+		"{\n"+
+		"  .dark { color: var(--color-danger, #F87171); }\n"+
+		"}`\n"+
+		"func media(ss *style.StyleSheet) {\n"+
+		"\tss.Media(\"(prefers-color-scheme: dark)\", func(inner *style.StyleSheet) {\n"+
+		"\t\tinner.Rule(\".card\").\n"+
+		"\t\t\tSet(\"color\", \"var(--color-danger, #F87171)\").End()\n"+
+		"\t})\n"+
+		"}\n"+
+		"func build(b *strings.Builder) {\n"+
+		"\tb.WriteString(\"@media (prefers-color-scheme: dark) {\")\n"+
+		"\tb.WriteString(\".x { color: var(--color-danger, #F87171); }\")\n"+
+		"\tb.WriteByte('}')\n"+
+		"}\n"+
+		"const after = `.y { color: var(--color-danger, #B91C1C); }`\n")
+	if found := countRule(t, ds, contracts.RuleFallbackDrift); len(found) != 0 {
+		t.Fatalf("separate dark selector literal must not leak pending dark state, multiline raw literals and Media callbacks must stay dark, and WriteByte('}') must close the block: %v", found)
+	}
+	bad := designFixture(t, "framework/ui/bad.go", "package ui\n\n"+
+		"var multiline = `\n"+
+		"@media (prefers-color-scheme: dark)\n"+
+		"{\n"+
+		"  .dark { color: var(--color-danger, #B91C1C); }\n"+
+		"}`\n")
+	if found := countRule(t, bad, contracts.RuleFallbackDrift); len(found) != 1 || !strings.Contains(found[0].Message, "#F87171") {
+		t.Fatalf("want 1 GOFASTR1808 naming #F87171 for light fallback in multiline Go dark block, got %v", found)
+	}
+}
+
+func TestFlexReverseInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleFlexReverse,
+		rel:    "framework/ui/styles/rating.css",
+		css:    "/* flex-direction: row-reverse; */\n.a { flex-direction: row-reverse; }\n.b { flex-direction: row; }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "row-reverse"}},
+		devRel: "framework/dev/styles/panel.css",
+		devCSS: ".a { flex-direction: row-reverse; }\n",
+	})
+}
+
+func TestHardcodedTokenValueInDesignSystemStylesheetIsReported(t *testing.T) {
+	assertDesignStylesheetRule(t, stylesheetRuleCheck{
+		ruleID: contracts.RuleHardcodedTokenValue,
+		rel:    "framework/ui/styles/card.css",
+		css:    "/* .comment { font-size: 0.75rem; } */\n.eyebrow { font-size: 0.75rem; }\n.ok { font-size: var(--text-xs, 0.75rem); }\n",
+		want:   []stylesheetFindingExpect{{line: 2, sub: "text-xs"}},
+	})
+}

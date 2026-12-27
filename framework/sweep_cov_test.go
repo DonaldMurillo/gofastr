@@ -2400,7 +2400,7 @@ func TestSweepServeServingCoverageFlushesPerRoute(t *testing.T) {
 
 func TestServingCoverageFlushesPerScreen(t *testing.T) {
 	dir := setupSemcovDir(t)
-	t.Cleanup(func() { uihost.SetObserver(nil) })
+	t.Cleanup(func() { uihost.SetObserver(nil); semcov.SetScreenObserver(nil) })
 	t.Setenv(semanticCoverageEnv, "1")
 	site := uiapp.NewApp("serving-flush")
 	site.RegisterScreen(uiapp.NewScreen("/reports/:id", covScreen{}), nil)
