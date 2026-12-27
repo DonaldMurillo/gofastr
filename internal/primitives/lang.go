@@ -1013,15 +1013,16 @@ func isJSWordByte(ch byte) bool {
 }
 
 var (
-	reJSFunc               = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSFunc               = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([A-Za-z_$][A-Za-z0-9_$]*)\s*[<(]`)
 	reJSVarDecl            = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
+	reJSVarDeclPrefix      = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+`)
 	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSAnonDefaultClass   = regexp.MustCompile(`^\s*export\s+default\s+(?:abstract\s+)?class(?:\s*(?:<|\{)|\s+(?:extends|implements)\b)`)
 	jsMemberNamePat        = `[A-Za-z_$][A-Za-z0-9_$]*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])+\]|"(?:[^"\n\\]|\\.)*"|'(?:[^'\n\\]|\\.)*'|0[xXbBoO][0-9A-Fa-f_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?n?`
-	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*(?:\*\s*)?(` + jsMemberNamePat + `)\s*(?:<[^>]*>)?\s*\(`)
+	reJSMethodHead         = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*(?:\*\s*)?(` + jsMemberNamePat + `)`)
 	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor|async|get|set)\s+)*(?:private\b|(?:\*\s*)?#)`)
-	reJSPrivateMethod      = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*(?:\*\s*)?#[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(`)
+	reJSPrivateMethodHead  = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*(?:\*\s*)?(#[A-Za-z_$][A-Za-z0-9_$]*)`)
 	reJSStaticBlock        = regexp.MustCompile(`^\s*static\s*\{`)
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*(` + jsMemberNamePat + `)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
@@ -1189,11 +1190,34 @@ func jsSpanName(line, curClass string) string {
 }
 
 func jsClassMethodName(line string) string {
-	m := reJSMethod.FindStringSubmatch(line)
-	if m == nil || slices.Contains(jsMethodSkip, m[1]) {
+	nm := jsMatchMethodHead(reJSMethodHead, line)
+	if nm == "" || slices.Contains(jsMethodSkip, nm) {
 		return ""
 	}
-	return m[1]
+	return nm
+}
+
+func jsIsPrivateMethod(line string) bool {
+	return jsMatchMethodHead(reJSPrivateMethodHead, line) != ""
+}
+
+func jsMatchMethodHead(re *regexp.Regexp, line string) string {
+	loc := re.FindStringSubmatchIndex(line)
+	if loc == nil {
+		return ""
+	}
+	rest := strings.TrimSpace(line[loc[1]:])
+	if strings.HasPrefix(rest, "<") {
+		after, closed := stripLeadingAngleGroupChecked(rest)
+		if !closed {
+			return line[loc[2]:loc[3]]
+		}
+		rest = after
+	}
+	if !strings.HasPrefix(rest, "(") {
+		return ""
+	}
+	return line[loc[2]:loc[3]]
 }
 
 func (a jsAdapter) IndexSymbols(rel string, src []byte) []IndexedSymbol {
@@ -1278,6 +1302,14 @@ func (st *jsSurfaceState) stepDecl(i int, sline string) int {
 		return nextIdx
 	}
 	if name, items, isType, nextIdx, ok := jsLocalDeclSurface(st.lines, st.structLines, i); ok {
+		if !isType && len(items) > 1 && reJSVarDecl.MatchString(sline) {
+			for _, item := range items {
+				if m := reJSVarDecl.FindStringSubmatch(item); m != nil {
+					st.localDecls[m[1]] = append(st.localDecls[m[1]], item)
+				}
+			}
+			return nextIdx
+		}
 		st.localDecls[name] = append(st.localDecls[name], items...)
 		if isType {
 			st.localTypeDecls[name] = append(st.localTypeDecls[name], items...)
@@ -1547,14 +1579,18 @@ func jsComputedMemberKeyExpr(item string) string {
 		return ""
 	}
 	rest := item[dot+1:]
-	for _, re := range []*regexp.Regexp{reJSMethod, reJSClassProp} {
-		if m := re.FindStringSubmatch(rest); m != nil && strings.HasPrefix(m[1], "[") {
-			inner := m[1][1 : len(m[1])-1]
-			if findTopLevelColon(inner) < 0 {
-				return inner
-			}
-			return ""
+	name := jsClassMethodName(rest)
+	if name == "" {
+		if m := reJSClassProp.FindStringSubmatch(rest); m != nil {
+			name = m[1]
 		}
+	}
+	if !strings.HasPrefix(name, "[") {
+		return ""
+	}
+	inner := name[1 : len(name)-1]
+	if findTopLevelColon(inner) < 0 {
+		return inner
 	}
 	return ""
 }
@@ -1849,6 +1885,9 @@ func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
 }
 
 func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
+	if items, stmtEnd, ok := jsMultiVarDeclSurface(lines, structLines, i); ok {
+		return items, stmtEnd
+	}
 	sline := structLines[i]
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 	nextIdx := endIdx
@@ -1871,6 +1910,108 @@ func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
 		}
 	}
 	return []string{header}, nextIdx
+}
+
+func jsMultiVarDeclSurface(lines, structLines []string, i int) ([]string, int, bool) {
+	if !reJSVarDecl.MatchString(structLines[i]) {
+		return nil, i, false
+	}
+	_, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
+	rawStmt := strings.Join(lines[i:stmtEnd+1], " ")
+	structStmt := strings.Join(structLines[i:stmtEnd+1], " ")
+	loc := reJSVarDeclPrefix.FindStringIndex(structStmt)
+	if loc == nil || loc[1] > len(rawStmt) {
+		return nil, i, false
+	}
+	prefix := strings.Join(strings.Fields(rawStmt[:loc[1]]), " ")
+	rawRest, structRest := trimAlignedPair(rawStmt[loc[1]:], structStmt[loc[1]:])
+	if strings.HasSuffix(structRest, ";") {
+		rawRest = rawRest[:len(rawRest)-1]
+		structRest = structRest[:len(structRest)-1]
+	}
+	spans := splitJSVarDeclaratorSpans(structRest)
+	if len(spans) <= 1 {
+		return nil, i, false
+	}
+	var out []string
+	for _, sp := range spans {
+		rawD, structD := trimAlignedPair(rawRest[sp[0]:sp[1]], structRest[sp[0]:sp[1]])
+		if structD == "" {
+			continue
+		}
+		out = append(out, jsSingleVarDeclaratorSurface(prefix, rawD, structD))
+	}
+	return out, stmtEnd, true
+}
+
+func splitJSVarDeclaratorSpans(s string) [][2]int {
+	var spans [][2]int
+	var st jsHeaderState
+	brace := 0
+	start := 0
+	for j := 0; j < len(s); j++ {
+		if isSpaceByte(s[j]) {
+			continue
+		}
+		if next, ok := st.consumeWord(s, j, len(s)); ok {
+			j = next
+			continue
+		}
+		if isJSArrowAt(s, j, len(s)) {
+			st.stepArrow()
+			j++
+			continue
+		}
+		if brace == 0 && st.atTop() && s[j] == ',' {
+			spans = append(spans, [2]int{start, j})
+			start = j + 1
+			st = jsHeaderState{}
+			continue
+		}
+		stepJSVarDeclDelim(&st, &brace, s, j)
+	}
+	if start < len(s) {
+		spans = append(spans, [2]int{start, len(s)})
+	}
+	return spans
+}
+
+func stepJSVarDeclDelim(st *jsHeaderState, brace *int, s string, j int) {
+	switch s[j] {
+	case '{':
+		if st.atTop() && *brace == 0 && st.isTypeLiteralBrace() {
+			st.stepPunct(s, j)
+			return
+		}
+		*brace++
+	case '}':
+		if *brace > 0 {
+			*brace--
+			return
+		}
+		st.stepPunct(s, j)
+	default:
+		if *brace == 0 {
+			st.stepPunct(s, j)
+		}
+	}
+}
+
+func jsSingleVarDeclaratorSurface(prefix, rawD, structD string) string {
+	fullRaw := prefix + " " + rawD
+	fullStruct := prefix + " " + structD
+	var st jsHeaderState
+	chunk, bodyCol, _ := scanJSHeaderLine(fullRaw, fullStruct, &st)
+	if bodyCol >= 0 && jsStructHasFuncExpr(fullStruct[:bodyCol]) {
+		if stripped, ok := jsStripTypedExprArrow(fullRaw[:bodyCol], fullStruct[:bodyCol]); ok {
+			return stripped
+		}
+		return normalizeBlockLines([]string{chunk})
+	}
+	if stripped, ok := jsStripTypedExprArrow(fullRaw, fullStruct); ok {
+		return stripped
+	}
+	return normalizeBlockLines([]string{fullRaw})
 }
 
 func jsStripTypedExprArrowLines(lines, structLines []string) (string, bool) {
@@ -2176,7 +2317,7 @@ func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool)
 			return "", pos + end, closed
 		}
 	}
-	if jsMatchesClassMethod(rawRest, structRest) || reJSPrivateMethod.MatchString(structRest) {
+	if jsMatchesClassMethod(rawRest, structRest) || jsIsPrivateMethod(structRest) {
 		return jsInlineMethodMember(rawRest, structRest, pos, len(structBody))
 	}
 	if jsMatchesClassProp(rawRest, structRest) {
@@ -2340,7 +2481,7 @@ func jsClassPropStopsBefore(cur, next string) bool {
 	}
 	return strings.HasPrefix(trimmedNext, "@") ||
 		jsClassMethodName(next) != "" ||
-		reJSPrivateMethod.MatchString(next) ||
+		jsIsPrivateMethod(next) ||
 		reJSStaticBlock.MatchString(next) ||
 		reJSClassProp.MatchString(next)
 }
@@ -3083,8 +3224,13 @@ func rustImplTarget(line string) string {
 }
 
 func stripLeadingAngleGroup(s string) string {
+	after, _ := stripLeadingAngleGroupChecked(s)
+	return after
+}
+
+func stripLeadingAngleGroupChecked(s string) (string, bool) {
 	if !strings.HasPrefix(s, "<") {
-		return s
+		return s, false
 	}
 	depth := 0
 	for i := 0; i < len(s); i++ {
@@ -3093,11 +3239,11 @@ func stripLeadingAngleGroup(s string) string {
 		} else if s[i] == '>' && (i == 0 || (s[i-1] != '-' && s[i-1] != '=')) {
 			depth--
 			if depth == 0 {
-				return strings.TrimSpace(s[i+1:])
+				return strings.TrimSpace(s[i+1:]), true
 			}
 		}
 	}
-	return s
+	return s, false
 }
 
 func splitTopLevelFor(s string) (string, bool) {
@@ -3234,6 +3380,9 @@ func (st *rustSurfaceState) stepLine(i int) int {
 		return i
 	}
 	if strings.HasPrefix(trimmed, "#[") {
+		if nextIdx, ok := st.stepInlineAttrDecl(i); ok {
+			return nextIdx
+		}
 		attr, endIdx := collectRustAttr(st.lines, st.structLines, i)
 		if isRustAPIAttr(attr) {
 			st.pendingAttrs = append(st.pendingAttrs, attr)
@@ -3245,17 +3394,23 @@ func (st *rustSurfaceState) stepLine(i int) int {
 	return st.stepDecl(i, attrs)
 }
 
+func (st *rustSurfaceState) stepInlineAttrDecl(i int) (int, bool) {
+	lineAttrs, restRaw, restStruct := splitLeadingRustAttrs(st.lines[i], st.structLines[i])
+	if restStruct == "" || strings.HasPrefix(restStruct, "#[") {
+		return i, false
+	}
+	attrs := append(st.pendingAttrs, lineAttrs...)
+	st.pendingAttrs = nil
+	origRaw, origStruct := st.lines[i], st.structLines[i]
+	st.lines[i], st.structLines[i] = restRaw, restStruct
+	nextIdx := st.stepDecl(i, attrs)
+	st.lines[i], st.structLines[i] = origRaw, origStruct
+	return nextIdx, true
+}
+
 func (st *rustSurfaceState) stepDecl(i int, attrs []string) int {
 	if st.curImpl == "" {
-		if _, openIdx, ok := rustImplHeader(st.lines, st.structLines, i); ok {
-			items, privTarget, curImpl, implEnd, nextIdx := rustImplBlockSurface(st.lines, st.structLines, i, openIdx, st.privTypes, st.privTraits)
-			if privTarget != "" {
-				st.localDecls[privTarget] = append(st.localDecls[privTarget], items...)
-			} else {
-				st.out = append(st.out, items...)
-			}
-			st.curImpl = curImpl
-			st.implEnd = implEnd
+		if nextIdx, ok := st.stepTopLevelSpecial(i, attrs); ok {
 			return nextIdx
 		}
 	}
@@ -3275,6 +3430,162 @@ func (st *rustSurfaceState) stepDecl(i int, attrs []string) int {
 		st.depth = updateBraceDepth(st.depth, st.structLines[i])
 	}
 	return i
+}
+
+func (st *rustSurfaceState) stepTopLevelSpecial(i int, attrs []string) (int, bool) {
+	if _, openIdx, ok := rustImplHeader(st.lines, st.structLines, i); ok {
+		items, privTarget, curImpl, implEnd, nextIdx := rustImplBlockSurface(st.lines, st.structLines, i, openIdx, st.privTypes, st.privTraits)
+		if privTarget != "" {
+			st.localDecls[privTarget] = append(st.localDecls[privTarget], items...)
+		} else {
+			st.out = append(st.out, items...)
+		}
+		st.curImpl = curImpl
+		st.implEnd = implEnd
+		return nextIdx, true
+	}
+	if rustHasMacroExportAttr(attrs) {
+		if m := reRsMacroRules.FindStringSubmatch(st.structLines[i]); m != nil {
+			items, nextIdx := rustMacroExportSurface(st.lines, st.structLines, i, m[1], attrs)
+			st.out = append(st.out, items...)
+			return nextIdx, true
+		}
+	}
+	return i, false
+}
+
+var reRsMacroRules = regexp.MustCompile(`^\s*macro_rules!\s*([A-Za-z_][A-Za-z0-9_]*)\b`)
+
+func rustMacroExportSurface(lines, structLines []string, startIdx int, name string, attrs []string) ([]string, int) {
+	out := []string{prefixRustAttrs(attrs, "macro_rules! "+name)}
+	openIdx, openCol, openCh := findRustMacroOpen(structLines, startIdx)
+	if openIdx < 0 {
+		return out, startIdx
+	}
+	end, closeCol := rustDelimBlockEndPos(structLines, openIdx, openCol, openCh)
+	rawInner, structInner := rustSliceBetween(lines, structLines, openIdx, openCol, end-1, closeCol)
+	out = append(out, rustMacroMatchers(name, rawInner, structInner)...)
+	return out, end - 1
+}
+
+func findRustMacroOpen(structLines []string, startIdx int) (int, int, byte) {
+	for i := startIdx; i < len(structLines) && i <= startIdx+2; i++ {
+		for j := 0; j < len(structLines[i]); j++ {
+			switch ch := structLines[i][j]; ch {
+			case '{', '(', '[':
+				return i, j, ch
+			}
+		}
+	}
+	return -1, -1, 0
+}
+
+func rustDelimBlockEndPos(structLines []string, startIdx, startCol int, openCh byte) (int, int) {
+	closeCh := rustMatchingDelim(openCh)
+	depth := 0
+	opened := false
+	for i := startIdx; i < len(structLines); i++ {
+		col := 0
+		if i == startIdx && startCol > 0 {
+			col = startCol
+		}
+		for j := col; j < len(structLines[i]); j++ {
+			switch structLines[i][j] {
+			case openCh:
+				depth++
+				opened = true
+			case closeCh:
+				depth--
+				if opened && depth <= 0 {
+					return i + 1, j
+				}
+			}
+		}
+	}
+	return startIdx + 1, -1
+}
+
+func rustMatchingDelim(openCh byte) byte {
+	switch openCh {
+	case '(':
+		return ')'
+	case '[':
+		return ']'
+	default:
+		return '}'
+	}
+}
+
+func rustSliceBetween(lines, structLines []string, openIdx, openCol, closeIdx, closeCol int) (string, string) {
+	if openIdx == closeIdx {
+		if closeCol <= openCol || closeCol > len(lines[openIdx]) || closeCol > len(structLines[openIdx]) {
+			return "", ""
+		}
+		return lines[openIdx][openCol+1 : closeCol], structLines[openIdx][openCol+1 : closeCol]
+	}
+	var rawParts, structParts []string
+	rawParts = append(rawParts, lines[openIdx][openCol+1:])
+	structParts = append(structParts, structLines[openIdx][openCol+1:])
+	for i := openIdx + 1; i < closeIdx; i++ {
+		rawParts = append(rawParts, lines[i])
+		structParts = append(structParts, structLines[i])
+	}
+	if closeIdx < len(lines) && closeCol >= 0 {
+		limit := min(closeCol, len(lines[closeIdx]), len(structLines[closeIdx]))
+		rawParts = append(rawParts, lines[closeIdx][:limit])
+		structParts = append(structParts, structLines[closeIdx][:limit])
+	}
+	return strings.Join(rawParts, " "), strings.Join(structParts, " ")
+}
+
+func rustMacroMatchers(name, rawInner, structInner string) []string {
+	n := min(len(rawInner), len(structInner))
+	var out []string
+	for pos := 0; pos < n; {
+		pos = skipJSSpaceAndSemi(structInner, pos)
+		if pos >= n {
+			break
+		}
+		end := skipBalancedRustDelim(structInner, pos)
+		if end <= pos {
+			break
+		}
+		out = append(out, name+"."+normalizeBlockLines([]string{rawInner[pos:end]}))
+		pos = skipJSSpaceAndSemi(structInner, end)
+		if !isJSArrowAt(structInner, pos, n) {
+			break
+		}
+		pos = skipJSSpaceAndSemi(structInner, pos+2)
+		next := skipBalancedRustDelim(structInner, pos)
+		if next <= pos {
+			break
+		}
+		pos = next
+	}
+	return out
+}
+
+func skipBalancedRustDelim(s string, start int) int {
+	if start >= len(s) {
+		return start
+	}
+	openCh := s[start]
+	if openCh != '(' && openCh != '[' && openCh != '{' {
+		return start
+	}
+	closeCh := rustMatchingDelim(openCh)
+	depth := 0
+	for i := start; i < len(s); i++ {
+		if s[i] == openCh {
+			depth++
+		} else if s[i] == closeCh {
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(s)
 }
 
 func rustRecordPrivateDecl(lines, structLines []string, i int, attrs []string, localDecls, localUses map[string][]string) (int, bool) {
@@ -3431,19 +3742,32 @@ func collectRustAttr(lines, structLines []string, startIdx int) (string, int) {
 	return normalizeBlockLines(lines[startIdx : endIdx+1]), endIdx
 }
 
-func isRustAPIAttr(attr string) bool {
+func rustAttrName(attr string) string {
 	s := strings.TrimSpace(attr)
 	if !strings.HasPrefix(s, "#[") || !strings.HasSuffix(s, "]") {
-		return false
+		return ""
 	}
-	inner := strings.TrimSpace(s[2 : len(s)-1])
-	name := inner
+	name := strings.TrimSpace(s[2 : len(s)-1])
 	if idx := strings.IndexAny(name, "(="); idx >= 0 {
 		name = strings.TrimSpace(name[:idx])
 	}
-	switch name {
-	case "derive", "non_exhaustive", "repr", "must_use", "deprecated", "cfg", "cfg_attr", "serde":
+	return name
+}
+
+func isRustAPIAttr(attr string) bool {
+	switch rustAttrName(attr) {
+	case "derive", "non_exhaustive", "repr", "must_use", "deprecated", "cfg", "cfg_attr", "serde", "macro_export":
 		return true
+	}
+	return false
+}
+
+func rustHasMacroExportAttr(attrs []string) bool {
+	for _, a := range attrs {
+		nm := rustAttrName(a)
+		if nm == "macro_export" || (nm == "cfg_attr" && strings.Contains(a, "macro_export")) {
+			return true
+		}
 	}
 	return false
 }
