@@ -126,6 +126,20 @@ few lines, and link the PR or the docs page for the rest.
   `headless.Gallery` now wraps each caption's text in a `<span>`, and
   `headless.LightboxViewerProps` gains `Close` and `CloseIcon`.
 
+- **Component fixes from a second round of manual testing** (#1200):
+  - `ui.TagInput` splits typed and pasted commas into tags, on phone keyboards too.
+  - `ui.FileUpload` and `ui.FileDropzone` refuse a file outside `Accept`, picked or
+    dropped. If you list only MIME types, add the extensions (`.csv,text/csv`):
+    Windows can report a CSV as a spreadsheet. The server must still check files.
+  - Choosing another file clears the error the server left on the field.
+  - Going back to a page left in fullscreen shows it closed and lets it scroll.
+    `ui.Workbench` scrolls by touch in fullscreen, and a `ui.PaneHost` drawer no
+    longer covers the exit button.
+  - `ui.BackToTop` keeps working after Back and Forward.
+  - `ui.Resizable` marks only the preset you chose when several hit the same limit.
+  - The floating bar of selected rows shows its action as a button in both themes.
+  - `ui.TabNav` no longer shows a stray scrollbar.
+
 - **A generated app's tests no longer fail when another program takes their
   port.** The server in `e2e_test.go` and `axe_test.go` now picks its own. Your
   copies are yours to keep: `gofastr generate app gofastr.yml --force` rewrites

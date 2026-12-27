@@ -63,8 +63,21 @@ func TestUploadPickAndDrop(t *testing.T) {
 				input.accept = '.tar.gz, text/csv, image/*';
 				choose(false, 'backup.TAR.GZ', '');
 				if (!input.files.length) return 'empty MIME';
-				choose(false, 'backup.gz', '');
+				choose(false, 'backup.gz', 'application/gzip');
 				if (input.files.length) return 'partial extension';
+				for (const [accept, name, type, kept] of [
+					['image/*', 'photo.heic', '', true],
+					['image/*', 'notes.txt', 'text/plain', false],
+					['.pdf', 'notes', '', false],
+					['*/*', 'notes.txt', 'text/plain', true],
+					['pdf', 'notes.txt', 'text/plain', true],
+					['pdf, .png', 'notes.txt', 'text/plain', false],
+				]) {
+					input.accept = accept;
+					choose(false, name, type);
+					if (!!input.files.length !== kept) return accept + ' with ' + name + ' kept ' + !kept;
+				}
+				input.accept = 'text/csv';
 				const fresh = input.cloneNode();
 				input.replaceWith(fresh);
 				const dt = new DataTransfer();
