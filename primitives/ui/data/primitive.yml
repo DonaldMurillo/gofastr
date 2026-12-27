@@ -21,7 +21,7 @@ code:
   - framework/ui/selection.go
 invariants:
   - id: floating-selection-action-contrast
-    rule: Primary buttons have a distinct fill on the floating Selection bar in light and dark themes.
+    rule: A secondary button, the variant the floating Selection bar takes, has a distinct fill on it in light and dark themes.
     enforced_by:
       - test: examples/site.TestGuideLayouts
   - id: diff-is-one-scroller
