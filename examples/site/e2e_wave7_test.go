@@ -352,23 +352,15 @@ func TestE2E_BackToTop_ClickScrollsToTop(t *testing.T) {
 	t.Parallel()
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	var scrollY int64
-	var anchorTop float64
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/backtotop"),
 		pageReady(),
 		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 800)`),
 		waitFor(`!!document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')`),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')?.click()`),
-		// The guide configures ScrollTarget: "guide-btt-anchor", so clicking scrolls that landmark into view.
-		waitFor(`window.scrollY < 500 && Math.abs(document.getElementById('guide-btt-anchor').getBoundingClientRect().top) <= 120`),
-		chromedptest.EvalInto(`window.scrollY`, &scrollY),
-		chromedptest.EvalInto(`document.getElementById('guide-btt-anchor').getBoundingClientRect().top`, &anchorTop),
+		waitFor(`window.scrollY === 0 && !document.querySelector('[data-hui-back-to-top-visible]')`),
 	)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if scrollY >= 500 {
-		t.Errorf("expected scrollY to move up toward guide-btt-anchor (< 500), got %d (anchorTop=%.1f)", scrollY, anchorTop)
 	}
 }

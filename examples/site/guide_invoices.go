@@ -185,7 +185,7 @@ func invoiceSelection(table render.HTML, query url.Values) render.HTML {
 			fields = append(fields, html.Input(html.InputConfig{Type: "hidden", Name: key, Value: query.Get(key)}))
 		}
 	}
-	fields = append(fields, ui.Button(ui.ButtonConfig{Type: "submit", Label: "Total selected", Size: ui.ButtonSizeSmall}))
+	fields = append(fields, ui.Button(ui.ButtonConfig{Type: "submit", Label: "Total selected", Variant: ui.ButtonSecondary, Size: ui.ButtonSizeSmall}))
 	sel := invoicePick
 	sel.Body = table
 	sel.Bar = html.Form(html.FormConfig{ID: sel.Form, Method: "GET", Action: invoicePath, ExtraAttrs: html.Attrs{"data-cui-spa": ""}}, fields...)

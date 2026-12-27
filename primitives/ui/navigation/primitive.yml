@@ -28,6 +28,10 @@ twins:
       - path: core-ui/runtime/src/activelink.js
         note: The data-cui-match-prefix sweep after a client navigation.
 invariants:
+  - id: tab-nav-no-vertical-overflow
+    rule: The TabNav links fit the height of their strip beside an end control.
+    enforced_by:
+      - test: examples/site.TestGuideLayouts
   - id: sidebar-match-path-segment-boundary
     rule: A MatchPath lights the current path when it equals the prefix or lies under it on a segment boundary, both compared without a trailing slash, and a "/" prefix lights only the root page.
     enforced_by:
