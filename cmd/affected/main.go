@@ -10,6 +10,7 @@
 //	go run ./cmd/affected -- go test -short       # run with the set appended
 //	go run ./cmd/affected -exclude 'examples/site$' -match '/framework(/|$)'
 //	go run ./cmd/affected -max-line 24000 -- go vet  # ./relative/dir paths when the line is longer
+//	go run ./cmd/affected -direct -- go vet       # only the packages that hold a changed file
 //	go run ./cmd/affected -coverage-dir           # where wrapped commands keep coverage manifests
 //	GOOS=windows affected -files-differ-from 'GOOS=linux CGO_ENABLED=1' -- go vet
 //
@@ -57,6 +58,7 @@ type options struct {
 	all          bool     // skip the graph, list everything
 	files        []string // change set override (repo-relative); nil = ask git
 	allIfChanged []string // extra prefixes that widen to everything
+	direct       bool     // keep only packages holding a changed file
 	differFrom   []string // KEY=VALUE environment; keep packages whose Go files differ under it
 	differing    map[string]bool
 	exclude      *regexp.Regexp
@@ -106,6 +108,7 @@ func main() {
 		match    = flag.String("match", "", "keep only import paths matching this regexp")
 		format   = flag.String("format", "import", "output form: import (import paths) or dir (./relative dirs)")
 		covDir   = flag.Bool("coverage-dir", false, "print the coverage-manifest directory a wrapped command gets, then exit")
+		direct   = flag.Bool("direct", false, "keep only the packages that hold a changed file: no importers, no test-reads, and no file widens to every package")
 		differ   = flag.String("files-differ-from", "", "keep only packages whose Go files differ from those built under this space-separated KEY=VALUE environment, e.g. 'GOOS=linux CGO_ENABLED=1'")
 		maxLine  = flag.Int("max-line", defaultMaxLine(), "longest command line, in characters, that may hold import paths; a longer one gets ./relative/dir paths (0: no limit)")
 		allIf    stringList
@@ -119,6 +122,7 @@ func main() {
 		tags:         *tags,
 		all:          *all || testscope.All(),
 		allIfChanged: allIf,
+		direct:       *direct,
 		format:       *format,
 		stderr:       os.Stderr,
 		exclude:      regexpFlag("exclude", *exclude),
@@ -320,6 +324,9 @@ func selectPackages(o options) ([]pkg, []string, error) {
 			return keep(o, all, nil), nil, nil
 		}
 	}
+	if o.direct {
+		return keep(o, all, holders(all, ownerDirs(o.root, files, all))), files, nil
+	}
 	if trigger := widensToAll(files, o.allIfChanged); trigger != "" {
 		fmt.Fprintf(o.stderr, "affected: %s changed; testing everything\n", trigger)
 		return keep(o, all, nil), nil, nil
@@ -334,6 +341,17 @@ func selectPackages(o options) ([]pkg, []string, error) {
 		}
 	}
 	return keep(o, all, affected), files, nil
+}
+
+// holders is the import paths of the packages in dirs.
+func holders(all []pkg, dirs map[string]bool) map[string]bool {
+	set := map[string]bool{}
+	for _, p := range all {
+		if dirs[p.Dir] {
+			set[p.ImportPath] = true
+		}
+	}
+	return set
 }
 
 func widensToAll(files []string, extra []string) string {
@@ -414,12 +432,7 @@ func embeds(p pkg, file string) bool {
 }
 
 func closure(all []pkg, dirs map[string]bool, extra []string) map[string]bool {
-	changed := map[string]bool{}
-	for _, p := range all {
-		if dirs[p.Dir] {
-			changed[p.ImportPath] = true
-		}
-	}
+	changed := holders(all, dirs)
 	for _, e := range extra {
 		changed[e] = true
 	}

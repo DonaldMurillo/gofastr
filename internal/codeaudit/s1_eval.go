@@ -222,7 +222,8 @@ func evalBorderlineRoutes(mask *CodeMask, hasAuth, hasTenant bool, alreadyFlagge
 	}
 	var findings []CodeFinding
 	var escalations []CodeEscalation
-	for slot, r := range mask.Routes {
+	for _, slot := range sortedMapKeys(mask.Routes) {
+		r := mask.Routes[slot]
 		if settledSlots[slot] || !isCandidateGETRoute(r, alreadyFlagged) {
 			continue
 		}
@@ -320,11 +321,11 @@ func evalUIKitUnderuse(p *contracts.Pass, mask *CodeMask, usage analyzers.Usage,
 func densestHTMLFileSlot(p *contracts.Pass, mask *CodeMask, settledSlots map[string]bool) (string, int) {
 	bestSlot := ""
 	bestScore := 0
-	for slot, rel := range mask.Files {
+	for _, slot := range sortedMapKeys(mask.Files) {
 		if settledSlots[slot] {
 			continue
 		}
-		body, ok := p.Source(rel)
+		body, ok := p.Source(mask.Files[slot])
 		if !ok {
 			continue
 		}

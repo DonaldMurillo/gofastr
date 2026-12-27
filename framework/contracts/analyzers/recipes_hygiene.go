@@ -1313,8 +1313,8 @@ var (
 		{"filter-bar", "ui.FilterToolbar"},
 		{"tab-strip", "ui.Tabs"},
 		{"tab-bar", "ui.Tabs"},
-		{"toast-container", "ui.Toast"},
-		{"toast-notification", "ui.Toast"},
+		{"toast-container", "preset.ToastStack"},
+		{"toast-notification", "ui.Notification"},
 		{"pagination-bar", "ui.Pagination"},
 		{"dropdown-menu", "ui.Dropdown or ui.Menu"},
 	}
@@ -1338,11 +1338,9 @@ func checkHandrolledRecipes(p *contracts.Pass) []contracts.Diagnostic {
 		if !ok {
 			continue
 		}
-		if importsAny(file, "battery/email") {
-			continue
+		if !importsAny(file, "battery/email") {
+			out = append(out, checkHandrolledHTMLPage(p, f.Rel, file)...)
 		}
-
-		out = append(out, checkHandrolledHTMLPage(p, f.Rel, file)...)
 		out = append(out, checkHandrolledAuth(p, f.Rel, file, appUsesBatteryAuth)...)
 		out = append(out, checkHandrolledMiddleware(p, f.Rel, file)...)
 		out = append(out, checkHandrolledUIPattern(p, f.Rel, file)...)
@@ -1357,14 +1355,14 @@ func checkHandrolledHTMLPage(p *contracts.Pass, rel string, file *ast.File) []co
 	if pos, ok := findDirectHTMLTemplateImport(file); ok {
 		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, pos,
 			"imports html/template directly instead of rendering through GoFastr Screens + ui.Stack")
-		d.Suggestion = "register a GoFastr screen (uihost.Screen / app.NewScreen) with ui.Stack and framework/ui components"
+		d.Suggestion = "register a GoFastr screen (app.NewScreen) with ui.Stack and framework/ui components"
 		d.Evidence = map[string]string{"pattern": "html/template"}
 		return []contracts.Diagnostic{d}
 	}
 	if pos, ok := findRawHTMLDocLiteral(file); ok {
 		d := diag(p, contracts.RuleHandrolledHTMLPage, rel, pos,
 			"writes a raw HTML document string instead of using GoFastr Screens + ui.Stack")
-		d.Suggestion = "render pages via uihost.Screen + ui.Stack so theme tokens, CSP nonces, dark mode, and client routing apply automatically"
+		d.Suggestion = "render pages as an app.NewScreen with ui.Stack so theme tokens, CSP nonces, dark mode, and client routing apply automatically"
 		d.Evidence = map[string]string{"pattern": "raw_html_document"}
 		return []contracts.Diagnostic{d}
 	}
@@ -1430,7 +1428,7 @@ func checkHandrolledAuthImport(p *contracts.Pass, rel string, file *ast.File) (c
 		if bad := matchHandrolledAuthImport(target); bad != "" {
 			d := diag(p, contracts.RuleHandrolledAuth, rel, imp.Pos(), fmt.Sprintf(
 				"imports %s directly for auth/sessions instead of battery/auth", bad))
-			d.Suggestion = "use battery/auth (auth.New + auth.SessionMiddleware or auth.BFF) for sessions, tokens, CSRF binding, and dev_session support"
+			d.Suggestion = "use battery/auth (auth.New + auth.SessionMiddleware or auth.WithBFFPosture) for sessions, tokens, CSRF binding, and dev_session support"
 			d.Evidence = map[string]string{"import": target}
 			return d, true
 		}
@@ -1440,7 +1438,7 @@ func checkHandrolledAuthImport(p *contracts.Pass, rel string, file *ast.File) (c
 
 func matchHandrolledAuthImport(target string) string {
 	for _, bad := range handrolledAuthImports {
-		if target == bad || strings.HasPrefix(target, bad+"/") {
+		if inModule(target, bad) {
 			return bad
 		}
 	}

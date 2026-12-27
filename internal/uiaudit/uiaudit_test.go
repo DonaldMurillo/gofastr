@@ -979,7 +979,8 @@ func TestLiveBrowserHTTP500AndTableClipPriority(t *testing.T) {
 			BaseURL: srv.URL,
 			Pages:   []string{"/boom", "/two-tables"},
 		},
-		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}},
+		// Two viewports: a failing route is listed once, not once for each.
+		Viewports: []uiaudit.ViewportSpec{{Name: "desktop", Width: 1280, Height: 900}, {Name: "mobile", Width: 390, Height: 844, Mobile: true}},
 		Schemes:   []string{"light"},
 	})
 	if err != nil {
