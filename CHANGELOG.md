@@ -106,6 +106,9 @@ few lines, and link the PR or the docs page for the rest.
   `<Name>.app.old`. The window now opens at once and the next launch removes
   that copy. Rebuild your app to get this.
 
+- **`ShowFolder` works on an `.app` on macOS.** It answered `internal`
+  instead of opening the folder in Finder.
+
 - **`gofastr verify` gives advice that compiles, and misses less.** Its rule
   texts named functions that do not exist, such as `auth.BFF` and `ui.Toast`.
   An app that wires auth with `auth.WithBFFPosture` is no longer told that auth
