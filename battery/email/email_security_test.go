@@ -1023,8 +1023,11 @@ type testSMTP struct {
 	gotData  bool
 }
 
-func newTestSMTP(t *testing.T, addr string, cfg testSMTP) *testSMTP {
+func newTestSMTP(t *testing.T, addr string, cfg *testSMTP) *testSMTP {
 	t.Helper()
+	if cfg == nil {
+		cfg = &testSMTP{}
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatalf("listen %s: %v", addr, err)
@@ -1252,7 +1255,7 @@ func newStallingSMTP(t *testing.T) int {
 
 func sendAuthTest(t *testing.T, mechs string) (*testSMTP, error) {
 	t.Helper()
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{authMechs: mechs, requireAuth: true})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{authMechs: mechs, requireAuth: true})
 	err := srv.sender(SMTPConfig{
 		Username: "user", Password: "pw", AllowCleartext: true, // not-a-secret: test fixture
 	}).Send(context.Background(), Email{From: "a@b.test", To: []string{"x@y.test"}, Subject: "hi", TextBody: "body"})
@@ -1354,7 +1357,7 @@ func TestSMTPAuthErrorDropsOddWords(t *testing.T) {
 }
 
 func TestSMTPRequiresAdvertisedAuth(t *testing.T) {
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 	err := srv.sender(SMTPConfig{Username: "user", Password: "pw", AllowCleartext: true}).Send(t.Context(), simpleMail()) // not-a-secret: test fixture
 	if !errors.Is(err, ErrSendFailed) || !strings.Contains(err.Error(), "AUTH") {
 		t.Errorf("got %v, want ErrSendFailed naming AUTH", err)
@@ -1437,7 +1440,7 @@ func TestDefaultDialTimeoutIs10Seconds(t *testing.T) {
 }
 
 func TestSendIgnoresQuitAfterAccept(t *testing.T) {
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{dropOnQuit: true})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{dropOnQuit: true})
 	if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), simpleMail()); err != nil {
 		t.Fatalf("Send after accepted DATA = %v", err)
 	}
@@ -1446,7 +1449,7 @@ func TestSendIgnoresQuitAfterAccept(t *testing.T) {
 func TestSendRejectedDataWrapsErrSendFailed(t *testing.T) {
 	for _, reply := range []string{"rejected", "something went wrong"} {
 		t.Run(reply, func(t *testing.T) {
-			srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{dataReply: "554 " + reply})
+			srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{dataReply: "554 " + reply})
 			err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), simpleMail())
 			if !errors.Is(err, ErrSendFailed) || !strings.Contains(err.Error(), "email: send failed") || !strings.Contains(err.Error(), reply) {
 				t.Fatalf("Send error = %v", err)
@@ -1456,7 +1459,7 @@ func TestSendRejectedDataWrapsErrSendFailed(t *testing.T) {
 }
 
 func TestSMTP_NoCleartextWhenSTARTTLSUnavailable(t *testing.T) {
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 	err := srv.sender(SMTPConfig{}).Send(context.Background(), Email{From: "a@b.test", To: []string{"x@y.test"}, Subject: "secret", TextBody: "confidential body"})
 	if _, _, _, _, _, _, gotData := srv.snapshot(); err == nil || gotData {
 		t.Fatalf("SECURITY: [email] cleartext without STARTTLS: err=%v gotData=%v", err, gotData)
@@ -1465,7 +1468,7 @@ func TestSMTP_NoCleartextWhenSTARTTLSUnavailable(t *testing.T) {
 
 func TestSMTP_FailedSTARTTLSEndsTheSend(t *testing.T) {
 	for _, allow := range []bool{false, true} {
-		srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{advertise: "STARTTLS"})
+		srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{advertise: "STARTTLS"})
 		err := srv.sender(SMTPConfig{AllowCleartext: allow}).Send(context.Background(), Email{From: "a@b.test", To: []string{"x@y.test"}, Subject: "secret", TextBody: "confidential body"})
 		_, _, _, _, _, gotMail, _ := srv.snapshot()
 		if err == nil || !strings.Contains(err.Error(), "starttls failed") || gotMail {
@@ -1489,7 +1492,7 @@ func TestSMTP_StalledServerDoesNotWedge(t *testing.T) {
 }
 
 func TestSmtpEnvelopeParsesRecipients(t *testing.T) {
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 	to := []string{"alice@example.com, attacker@evil.com"}
 	if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), Email{
 		From: "noreply@example.test", To: to, Subject: "envelope", TextBody: "body",
@@ -1510,7 +1513,7 @@ func TestSmtpEnvelopeQuotesLocalPart(t *testing.T) {
 	}
 	for to, want := range cases {
 		t.Run(to, func(t *testing.T) {
-			srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+			srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 			if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), Email{
 				From: "noreply@example.test", To: []string{to}, Subject: "quoted", TextBody: "body",
 			}); err != nil {
@@ -1533,7 +1536,7 @@ func TestSmtpEnvelopeRefusesPathBreak(t *testing.T) {
 				{From: "noreply@example.test", To: []string{"ok@x.test"}, BCC: []string{addr}},
 				{From: addr, To: []string{"ok@x.test"}},
 			} {
-				srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+				srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 				e.Subject, e.TextBody = "break", "body"
 				if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), e); err == nil {
 					t.Errorf("Send(%+v) = nil, want refused", e)
@@ -1547,7 +1550,7 @@ func TestSmtpEnvelopeRefusesPathBreak(t *testing.T) {
 }
 
 func TestSmtpEnvelopeParsesDisplayNames(t *testing.T) {
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 	from, to := "Acme <no-reply@example.com>", []string{"Bob <bob@example.com>"}
 	if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), Email{
 		From: from, To: to, Subject: "display names", TextBody: "body",
@@ -1564,7 +1567,7 @@ func TestSmtpEnvelopeParsesDisplayNames(t *testing.T) {
 }
 
 func TestSmtpDoesNotMutateCallerTo(t *testing.T) {
-	srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+	srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 	to := make([]string, 1, 4)
 	to[0] = "alice@example.com"
 	if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), Email{
@@ -1598,7 +1601,7 @@ func TestSingleMailboxRefusesGroupAndComma(t *testing.T) {
 			if err := ValidateAddress(atk.addr); err == nil {
 				t.Errorf("ValidateAddress accepted %q", atk.addr)
 			}
-			srv := newTestSMTP(t, "127.0.0.1:0", testSMTP{})
+			srv := newTestSMTP(t, "127.0.0.1:0", &testSMTP{})
 			if err := srv.sender(SMTPConfig{AllowCleartext: true, DialTimeout: 5 * time.Second}).Send(context.Background(), Email{
 				From: atk.addr, To: []string{"user@example.com"}, Subject: "hi", TextBody: "body",
 			}); err == nil {

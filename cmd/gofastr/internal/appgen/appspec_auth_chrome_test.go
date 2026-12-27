@@ -30,7 +30,7 @@ func authBaseSpec(base string) appspec.AppSpec {
 	bp.App.Auth.Enabled = true
 	bp.App.Auth.BasePath = base
 	bp.App.Admin.SeedEmail = "admin@example.com"
-	bp.App.Admin.SeedPassword = "admin-pw-123"
+	bp.App.Admin.SeedPassword = "admin-pw-123" // not-a-secret: synthetic test fixture
 	bp.Nav = []appspec.AppSpecNavItem{{Label: "Dashboard", Href: "/dashboard"}}
 	bp.Screens = []appspec.AppSpecScreen{
 		{Name: "login", Route: "/login", Layout: "marketing", Body: []appspec.AppSpecBlock{{Kind: "login_form"}}},

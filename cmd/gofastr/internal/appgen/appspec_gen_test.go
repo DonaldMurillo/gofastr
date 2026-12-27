@@ -1179,7 +1179,7 @@ func TestAppSpecEmitsAxeTest(t *testing.T) {
 
 func TestAppSpecAxeTestScansGatedWithSeparateAuthedBrowser(t *testing.T) {
 	bp := appspec.AppSpec{
-		App:     appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}, Admin: appspec.AppSpecAdmin{Enabled: true, SeedEmail: "a@x.io", SeedPassword: "pw123456"}},
+		App:     appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}, Admin: appspec.AppSpecAdmin{Enabled: true, SeedEmail: "a@x.io", SeedPassword: "pw123456"}}, // not-a-secret: synthetic test fixture
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/", Title: "Home"}, {Name: "board", Route: "/board", Title: "Board", Access: appspec.AppSpecAccess{Auth: true}}},
 	}
 	assertContains(t, renderAppSpecAxeTest(bp), `"/board"`, `authed := axetest.NewBrowser`, `func axeLogin(`, "gated[page]")

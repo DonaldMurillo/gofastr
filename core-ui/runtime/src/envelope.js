@@ -6,7 +6,7 @@
   window.__gofastr = window.__gofastr || {};
   const NS = window.__gofastr;
   const H = NS._navHooks;
-  const C = NS._navCore || {};
+  const C = NS._navCore;
 
   const findFillTarget = (addr) => {
     if (!addr) return null;
@@ -69,7 +69,17 @@
     if (!part) _pageSeedP = n ? { p } : null;
     else if (n) _pageSeedP = { p: Object.assign({}, _pageSeedP?.p, p) };
   };
-  const applyPartialSeed = (data, part) => C.applyPartialSeed(data, part);
+  const applyPartialSeed = (data, part) => {
+    if (C) return C.applyPartialSeed(data, part);
+    if (!NS._mergeSeed || !data) return;
+    const s = document.createElement('script');
+    s.id = 'gofastr-signals-partial';
+    s.type = 'application/json';
+    s.textContent = typeof data === 'string' ? data : JSON.stringify(data);
+    const root = document.createElement('div');
+    root.appendChild(s);
+    NS._mergeSeed(root, part);
+  };
   const swapAtSlot = (slot, html) => C.swapAtSlot(slot, html);
   const swapShell = (newRoot) => C.swapShell(newRoot);
 
@@ -344,6 +354,7 @@
 
   const nav = async (path, o) => {
     if (!NS._originOK(path)) return;
+    if (!C) { location.replace(path); return; }
     const { bypassCache = false, forceFull = false, from, restore } = o || {};
     if (_pend.get(path) === NS._navEpoch) return;
     const myEpoch = ++NS._navEpoch;
@@ -684,7 +695,7 @@
   if (document.querySelector('template[data-cui-loading]')) NS.loadModule('loading').catch(() => null);
 
   {
-    const m = C.mainEl ? C.mainEl() : (document.querySelector('[role="main"]') ?? document.querySelector('main'));
+    const m = C?.mainEl ? C.mainEl() : (document.querySelector('[role="main"]') ?? document.querySelector('main'));
     if (m && NS._cached?.(_liveDomPath) === false) _liveStale = 1;
     if (m && _liveDomPath && !_liveStale) {
       const snap = captureEnvelopeSnapshot(m);
