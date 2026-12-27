@@ -1463,11 +1463,12 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 }
 
 var (
-	rePyDef   = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	rePyClass = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	rePyField = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
-	rePyConst = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)\s*(?::[^=]+)?=\s*(.+)$`)
-	pyKWSkip  = []string{
+	rePyDef       = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	rePyClass     = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	rePyField     = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
+	rePyPubVar    = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
+	rePyTypeAlias = regexp.MustCompile(`^type\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*=`)
+	pyKWSkip      = []string{
 		"try", "finally", "else", "except", "pass", "return", "raise",
 		"yield", "break", "continue", "del", "assert", "import", "from",
 		"if", "elif", "for", "while", "with", "match", "case", "class", "def",
@@ -1572,7 +1573,7 @@ func pyExportedSurface(lines, structLines []string) string {
 			continue
 		}
 		if strings.HasPrefix(line, "@") {
-			dec, endIdx := collectPyDecorator(lines, structLines, i)
+			dec, endIdx := collectPyBalancedStmt(lines, structLines, i)
 			if isPyAPIDecorator(dec) {
 				pendingDecs = append(pendingDecs, dec)
 			}
@@ -1605,13 +1606,22 @@ func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string) ([
 		var out []string
 		out = append(out, prefixPyDecorators(decs, header))
 		out = append(out, pyClassPublicMethods(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end])...)
-		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], true)...)
+		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], true, true)...)
 		return out, headerEnd
 	}
-	if rePyConst.MatchString(line) {
-		return []string{strings.Join(strings.Fields(lines[i]), " ")}, i
+	if isPyPublicTopLevelVar(line) {
+		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		return []string{stmt}, endIdx
 	}
 	return nil, i
+}
+
+func isPyPublicTopLevelVar(line string) bool {
+	if rePyTypeAlias.MatchString(line) {
+		return true
+	}
+	m := rePyPubVar.FindStringSubmatch(line)
+	return m != nil && !slices.Contains(pyKWSkip, m[1])
 }
 
 func pyClassPublicMethods(className string, bodyLines, structBody []string) []string {
@@ -1631,7 +1641,7 @@ func pyClassPublicMethods(className string, bodyLines, structBody []string) []st
 			continue
 		}
 		if strings.HasPrefix(trimmed, "@") {
-			dec, endIdx := collectPyDecorator(bodyLines, structBody, i)
+			dec, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 			if isPyAPIDecorator(dec) {
 				pendingDecs = append(pendingDecs, dec)
 			}
@@ -1649,26 +1659,72 @@ func pyClassPublicMethods(className string, bodyLines, structBody []string) []st
 	return out
 }
 
-func collectPyDecorator(lines, structLines []string, startIdx int) (string, int) {
+func collectPyBalancedStmt(lines, structLines []string, startIdx int) (string, int) {
 	depth := 0
+	var quote byte
+	triple := false
 	endIdx := startIdx
 	for j := startIdx; j < len(structLines); j++ {
 		endIdx = j
-		for k := 0; k < len(structLines[j]); k++ {
-			switch structLines[j][k] {
-			case '(', '[', '{':
-				depth++
-			case ')', ']', '}':
-				if depth > 0 {
-					depth--
-				}
-			}
-		}
-		if depth == 0 {
+		depth, quote, triple = scanPyLineBalance(structLines[j], depth, quote, triple)
+		if depth == 0 && quote == 0 && !strings.HasSuffix(strings.TrimRight(structLines[j], " \t\r"), `\`) {
 			break
 		}
 	}
 	return normalizeBlockLines(lines[startIdx : endIdx+1]), endIdx
+}
+
+func scanPyLineBalance(line string, depth int, quote byte, triple bool) (int, byte, bool) {
+	for k := 0; k < len(line); k++ {
+		if quote != 0 {
+			k, quote, triple = advancePyQuote(line, k, quote, triple)
+			continue
+		}
+		if line[k] == '"' || line[k] == '\'' {
+			k, quote, triple = openPyQuote(line, k)
+			continue
+		}
+		depth = max(0, depth+pyDelimDelta(line[k]))
+	}
+	if !triple && !strings.HasSuffix(strings.TrimRight(line, "\r"), `\`) {
+		quote = 0
+	}
+	return depth, quote, triple
+}
+
+func openPyQuote(line string, k int) (int, byte, bool) {
+	c := line[k]
+	if k+2 < len(line) && line[k+1] == c && line[k+2] == c {
+		return k + 2, c, true
+	}
+	return k, c, false
+}
+
+func pyDelimDelta(c byte) int {
+	switch c {
+	case '(', '[', '{':
+		return 1
+	case ')', ']', '}':
+		return -1
+	default:
+		return 0
+	}
+}
+
+func advancePyQuote(line string, k int, quote byte, triple bool) (int, byte, bool) {
+	if line[k] == '\\' {
+		return k + 1, quote, triple
+	}
+	if triple {
+		if line[k] == quote && k+2 < len(line) && line[k+1] == quote && line[k+2] == quote {
+			return k + 2, 0, false
+		}
+		return k, quote, triple
+	}
+	if line[k] == quote {
+		return k, 0, false
+	}
+	return k, quote, triple
 }
 
 func isPyAPIDecorator(dec string) bool {
@@ -1711,36 +1767,64 @@ func pyClassFieldsSurface(lines, structLines []string) string {
 			continue
 		}
 		_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
-		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], false)...)
+		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], false, false)...)
 		i = headerEnd
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func pyBodyFields(className string, bodyLines, structBody []string, publicOnly bool) []string {
+func pyBodyFields(className string, bodyLines, structBody []string, publicOnly, includeDefaults bool) []string {
 	var out []string
 	fieldIndent := -1
-	for i, body := range structBody {
-		trimmed := strings.TrimSpace(body)
+	for i := 0; i < len(structBody); i++ {
+		trimmed := strings.TrimSpace(structBody[i])
 		if trimmed == "" {
 			continue
 		}
-		ind := leadingSpaces(body)
+		ind := leadingSpaces(structBody[i])
 		if fieldIndent < 0 {
 			fieldIndent = ind
 		}
-		if ind != fieldIndent || strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ") {
+		if ind != fieldIndent {
 			continue
 		}
-		if fm := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); fm != nil && !slices.Contains(pyKWSkip, fm[1]) {
-			if publicOnly && strings.HasPrefix(fm[1], "_") {
-				continue
-			}
-			out = append(out, className+"."+fm[1]+":"+strings.Join(strings.Fields(fm[2]), " "))
+		if strings.HasPrefix(trimmed, "@") {
+			_, i = collectPyBalancedStmt(bodyLines, structBody, i)
+			continue
 		}
+		if strings.HasPrefix(trimmed, "def ") || strings.HasPrefix(trimmed, "async def ") || strings.HasPrefix(trimmed, "class ") {
+			continue
+		}
+		entry, nextIdx := pyBodyFieldEntry(className, bodyLines, structBody, i, trimmed, publicOnly, includeDefaults)
+		if entry != "" {
+			out = append(out, entry)
+		}
+		i = nextIdx
 	}
 	return out
+}
+
+func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, trimmed string, publicOnly, includeDefaults bool) (string, int) {
+	if fm := rePyField.FindStringSubmatch(trimmed); fm != nil && !slices.Contains(pyKWSkip, fm[1]) {
+		if publicOnly && strings.HasPrefix(fm[1], "_") {
+			_, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+			return "", endIdx
+		}
+		if includeDefaults {
+			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+			_, rest, _ := strings.Cut(stmt, ":")
+			return className + "." + fm[1] + ":" + strings.Join(strings.Fields(rest), " "), endIdx
+		}
+		return className + "." + fm[1] + ":" + strings.Join(strings.Fields(fm[2]), " "), i
+	}
+	if includeDefaults {
+		if m := rePyPubVar.FindStringSubmatch(trimmed); m != nil && !slices.Contains(pyKWSkip, m[1]) {
+			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+			return className + "." + stmt, endIdx
+		}
+	}
+	return "", i
 }
 
 func leadingSpaces(line string) int {

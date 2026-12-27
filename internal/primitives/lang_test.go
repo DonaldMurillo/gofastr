@@ -957,3 +957,101 @@ pub struct A;
 		t.Fatalf("private struct derive edit should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
 	}
 }
+
+type apiSurfaceCase struct {
+	name string
+	old  string
+	new  string
+}
+
+func assertAPISurfaceCases(t *testing.T, adapter LanguageAdapter, base []byte, expectChange []apiSurfaceCase, expectStable []apiSurfaceCase) {
+	t.Helper()
+	baseAPI, ok := adapter.APISurface(TriggerExportedAPI, base)
+	if !ok {
+		t.Fatalf("%s adapter returned ok=false for TriggerExportedAPI", adapter.Name())
+	}
+	for _, tc := range expectChange {
+		changed := bytes.Replace(base, []byte(tc.old), []byte(tc.new), 1)
+		if bytes.Equal(changed, base) {
+			t.Fatalf("%s: test fixture substring %q not found", tc.name, tc.old)
+		}
+		if got, _ := adapter.APISurface(TriggerExportedAPI, changed); got == baseAPI {
+			t.Fatalf("%s: expected API surface change, remained:\n%s", tc.name, got)
+		}
+	}
+	for _, tc := range expectStable {
+		changed := bytes.Replace(base, []byte(tc.old), []byte(tc.new), 1)
+		if bytes.Equal(changed, base) {
+			t.Fatalf("%s: test fixture substring %q not found", tc.name, tc.old)
+		}
+		if got, _ := adapter.APISurface(TriggerExportedAPI, changed); got != baseAPI {
+			t.Fatalf("%s: expected stable API surface:\nbase=%s\ngot=%s", tc.name, baseAPI, got)
+		}
+	}
+}
+
+func TestLanguageAdapterPythonModuleVars(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`__all__ = ["default_port", "default_host"]
+type UserID = int
+default_port: int = 8080  # default port
+default_host = "localhost"
+default_delim = "("
+default_headers = {
+    "accept": "application/json",  # content type
+}
+_internal_port: int = 9000
+
+if __name__ == "__main__":
+    print(default_port)
+`)
+	baseAPI, _ := py.APISurface(TriggerExportedAPI, base)
+	if strings.Contains(baseAPI, "__main__") || strings.Contains(baseAPI, "_internal_port") {
+		t.Fatalf("unexpected non-public symbol in Python API surface:\n%s", baseAPI)
+	}
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"retype-var", "default_port: int = 8080", `default_port: str = "http"`},
+			{"delete-var", "default_port: int = 8080  # default port\n", ""},
+			{"change-unannotated", `default_host = "localhost"`, `default_host = "0.0.0.0"`},
+			{"change-multiline-dict", `"accept": "application/json",`, `"accept": "text/plain",`},
+			{"change-type-alias", "type UserID = int", "type UserID = str"},
+			{"change-dunder-all", `"default_host"`, `"default_headers"`},
+		},
+		[]apiSurfaceCase{
+			{"edit-private-var", "_internal_port: int = 9000", "_internal_port: int = 9001"},
+			{"delete-private-var", "_internal_port: int = 9000\n", ""},
+			{"comment-only-inline", "# default port", "# updated port"},
+			{"comment-only-dict", "# content type", "# updated header"},
+			{"main-guard-body", "print(default_port)", "print(default_host)"},
+		},
+	)
+}
+
+func TestLanguageAdapterPythonDataclassFieldDefaults(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`from dataclasses import dataclass, field
+
+@dataclass
+class Config:
+    port: int = 8080  # listen port
+    tags: list[str] = field(
+        default_factory=list,
+        repr=True,
+    )
+    mode = "fast"
+    _secret: str = "a"
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"remove-default", "port: int = 8080", "port: int"},
+			{"change-default", "port: int = 8080", "port: int = 9090"},
+			{"change-field-option", "repr=True,", "init=False,"},
+			{"change-class-attr", `mode = "fast"`, `mode = "safe"`},
+		},
+		[]apiSurfaceCase{
+			{"comment-only", "# listen port", "# changed comment"},
+			{"edit-private-field", `_secret: str = "a"`, `_secret: str = "b"`},
+		},
+	)
+}
