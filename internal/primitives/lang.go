@@ -714,7 +714,7 @@ func looksLikeNewDecl(line string) bool {
 	for _, pref := range []string{
 		"import ", "import{", "import*", "export ", "export{", "export*",
 		"module.exports", "exports.", "exports[",
-		"declare ", "abstract ", "function ", "async function ", "class ",
+		"declare ", "abstract ", "function ", "function*", "async function ", "async function*", "class ",
 		"interface ", "type ", "enum ", "namespace ", "module ", "const ", "let ", "var ",
 		"pub ", "pub(", "use ", "fn ", "async fn ", "unsafe fn ", "default ",
 		"const fn ", "extern ", "static ", "struct ", "union ", "trait ", "unsafe trait ",
@@ -1265,6 +1265,7 @@ func jsExportedSurface(lines, structLines []string) string {
 }
 
 func jsExportedSurfaceItems(lines, structLines []string, ambient bool) []string {
+	lines, structLines = expandJSInlineTopStmts(lines, structLines)
 	st := &jsSurfaceState{
 		lines:          lines,
 		structLines:    structLines,
@@ -1977,19 +1978,34 @@ func appendJSNamespaceEdgeLines(rawTail, structTail string, rawOut, structOut *[
 	*structOut = append(*structOut, s...)
 }
 
-func splitJSInlineTopStmts(rawBody, structBody string) ([]string, []string) {
-	n := min(len(rawBody), len(structBody))
+func expandJSInlineTopStmts(lines, structLines []string) ([]string, []string) {
 	var rawOut, structOut []string
 	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(lines) && i < len(structLines); i++ {
+		rParts, sParts := splitJSLineTopStmts(lines[i], structLines[i], &paren, &bracket, &brace, false)
+		rawOut = append(rawOut, rParts...)
+		structOut = append(structOut, sParts...)
+	}
+	return rawOut, structOut
+}
+
+func splitJSInlineTopStmts(rawBody, structBody string) ([]string, []string) {
+	paren, bracket, brace := 0, 0, 0
+	return splitJSLineTopStmts(rawBody, structBody, &paren, &bracket, &brace, true)
+}
+
+func splitJSLineTopStmts(rawLine, structLine string, paren, bracket, brace *int, trimSingle bool) ([]string, []string) {
+	n := min(len(rawLine), len(structLine))
+	var rawOut, structOut []string
 	start := 0
 	for j := 0; j < n; j++ {
-		ch := structBody[j]
-		updateRustDelims(ch, &paren, &bracket, &brace)
-		if paren != 0 || bracket != 0 || brace != 0 {
+		ch := structLine[j]
+		updateRustDelims(ch, paren, bracket, brace)
+		if *paren != 0 || *bracket != 0 || *brace != 0 {
 			continue
 		}
-		if ch == ';' || (ch == '}' && jsInlineStmtBreaksAfterBrace(structBody[j+1:n])) {
-			rawPart, structPart := trimAlignedPair(rawBody[start:j+1], structBody[start:j+1])
+		if isJSInlineStmtBreak(ch, structLine[j+1:n]) {
+			rawPart, structPart := trimAlignedPair(rawLine[start:j+1], structLine[start:j+1])
 			if rawPart != "" {
 				rawOut = append(rawOut, rawPart)
 				structOut = append(structOut, structPart)
@@ -1997,16 +2013,22 @@ func splitJSInlineTopStmts(rawBody, structBody string) ([]string, []string) {
 			start = j + 1
 		}
 	}
-	if rawPart, structPart := trimAlignedPair(rawBody[start:n], structBody[start:n]); rawPart != "" {
+	if start == 0 && !trimSingle {
+		return []string{rawLine}, []string{structLine}
+	}
+	if rawPart, structPart := trimAlignedPair(rawLine[start:n], structLine[start:n]); rawPart != "" {
 		rawOut = append(rawOut, rawPart)
 		structOut = append(structOut, structPart)
 	}
 	return rawOut, structOut
 }
 
-func jsInlineStmtBreaksAfterBrace(rest string) bool {
+func isJSInlineStmtBreak(ch byte, rest string) bool {
 	trimmed := strings.TrimSpace(rest)
-	return trimmed == "" || looksLikeNewDecl(trimmed)
+	if trimmed == "" {
+		return false
+	}
+	return ch == ';' || (ch == '}' && looksLikeNewDecl(trimmed))
 }
 
 func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
@@ -2865,16 +2887,18 @@ type pySurfaceState struct {
 	barrelCandidates []string
 	localDecls       map[string][]string
 	localImports     map[string][]string
+	importAliases    map[string]string
 	pendingDecs      []string
 	hasNonImportCode bool
 }
 
 func pyExportedSurface(lines, structLines []string) string {
 	st := &pySurfaceState{
-		lines:        lines,
-		structLines:  structLines,
-		localDecls:   map[string][]string{},
-		localImports: map[string][]string{},
+		lines:         lines,
+		structLines:   structLines,
+		localDecls:    map[string][]string{},
+		localImports:  map[string][]string{},
+		importAliases: map[string]string{},
 	}
 	for i := 0; i < len(lines); i++ {
 		i = st.stepLine(i)
@@ -2896,7 +2920,7 @@ func (st *pySurfaceState) stepLine(i int) int {
 	}
 	if strings.HasPrefix(line, "@") {
 		dec, endIdx := collectPyBalancedStmt(st.lines, st.structLines, i)
-		if isPyAPIDecorator(dec) {
+		if isPyAPIDecorator(dec, st.importAliases) {
 			st.pendingDecs = append(st.pendingDecs, dec)
 		}
 		st.hasNonImportCode = true
@@ -2905,11 +2929,11 @@ func (st *pySurfaceState) stepLine(i int) int {
 	decs := st.pendingDecs
 	st.pendingDecs = nil
 	if rePyTypeChecking.MatchString(line) {
-		return pyCollectTypeCheckingBlock(st.lines, st.structLines, i, st.localDecls, st.localImports)
+		return pyCollectTypeCheckingBlock(st.lines, st.structLines, i, st.localDecls, st.localImports, st.importAliases)
 	}
 	if rePyImportStart.MatchString(line) {
 		stmt, endIdx := collectPyBalancedStmt(st.lines, st.structLines, i)
-		reexports, barrel := parsePyImportStmt(stmt, st.localImports, true)
+		reexports, barrel := parsePyImportStmt(stmt, st.localImports, st.importAliases, true)
 		st.out = append(st.out, reexports...)
 		st.barrelCandidates = append(st.barrelCandidates, barrel...)
 		return endIdx
@@ -2917,7 +2941,7 @@ func (st *pySurfaceState) stepLine(i int) int {
 	if !isPyDocstringStart(line) {
 		st.hasNonImportCode = true
 	}
-	items, nextIdx := pyTopLevelItemSurface(st.lines, st.structLines, i, decs, st.localDecls)
+	items, nextIdx := pyTopLevelItemSurface(st.lines, st.structLines, i, decs, st.localDecls, st.importAliases)
 	st.out = append(st.out, items...)
 	return nextIdx
 }
@@ -2927,7 +2951,7 @@ func isPyDocstringStart(line string) bool {
 	return strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, `'`)
 }
 
-func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls map[string][]string) ([]string, int) {
+func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
 	line := structLines[i]
 	if _, name, ok := matchPyDef(line); ok {
 		header, endIdx := collectSigHeader(lines, structLines, i, ':')
@@ -2941,14 +2965,14 @@ func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, lo
 	if m := rePyClass.FindStringSubmatch(line); m != nil {
 		header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
 		bodyLines, structBody := pyClassBodyLines(lines, structLines, i, headerEnd, end)
-		items := pyClassSurfaceItems(m[2], header, decs, bodyLines, structBody)
+		items := pyClassSurfaceItems(m[2], header, decs, bodyLines, structBody, aliases)
 		if strings.HasPrefix(m[2], "_") {
 			localDecls[m[2]] = append(localDecls[m[2]], items...)
 			return nil, headerEnd
 		}
 		return items, headerEnd
 	}
-	return pyTopLevelVarSurface(lines, structLines, i, localDecls)
+	return pyTopLevelVarSurface(lines, structLines, i, localDecls, aliases)
 }
 
 func pyClassBodyLines(lines, structLines []string, startIdx, headerEnd, end int) ([]string, []string) {
@@ -3012,15 +3036,15 @@ func splitPyInlineSuite(rawTail, structTail string) ([]string, []string) {
 	return rawOut, structOut
 }
 
-func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []string) []string {
+func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []string, aliases map[string]string) []string {
 	var out []string
 	out = append(out, prefixPyDecorators(decs, header))
-	out = append(out, pyClassPublicMembers(name, bodyLines, structBody)...)
+	out = append(out, pyClassPublicMembers(name, bodyLines, structBody, aliases)...)
 	out = append(out, pyBodyFields(name, bodyLines, structBody, true, true)...)
 	return out
 }
 
-func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[string][]string) ([]string, int) {
+func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[string][]string, aliases map[string]string) ([]string, int) {
 	line := structLines[i]
 	if name, ok := matchPyTypeAlias(line); ok {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
@@ -3032,17 +3056,47 @@ func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[str
 	}
 	if isPyPublicTopLevelVar(line) || rePyDunderAllAug.MatchString(line) {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		recordPyVarAlias(stmt, aliases)
 		return []string{stmt}, endIdx
 	}
 	if m := rePyPrivVar.FindStringSubmatch(line); m != nil {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		recordPyVarAlias(stmt, aliases)
 		localDecls[m[1]] = append(localDecls[m[1]], stmt)
 		return nil, endIdx
 	}
 	return nil, i
 }
 
-func pyCollectTypeCheckingBlock(lines, structLines []string, i int, localDecls, localImports map[string][]string) int {
+func recordPyVarAlias(stmt string, aliases map[string]string) {
+	if aliases == nil {
+		return
+	}
+	lhs, rhs, ok := strings.Cut(stmt, "=")
+	if !ok || strings.HasPrefix(rhs, "=") {
+		return
+	}
+	lhs, _, _ = strings.Cut(lhs, ":")
+	name := strings.TrimSpace(lhs)
+	target := strings.TrimSpace(rhs)
+	if isRustIdent(name) && isPyDottedName(target) {
+		aliases[name] = target
+	}
+}
+
+func isPyDottedName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(s, ".") {
+		if !isRustIdent(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func pyCollectTypeCheckingBlock(lines, structLines []string, i int, localDecls, localImports map[string][]string, aliases map[string]string) int {
 	end := pyBlockEnd(structLines, i, 0)
 	blockIndent := -1
 	for j := i + 1; j < end; j++ {
@@ -3059,7 +3113,7 @@ func pyCollectTypeCheckingBlock(lines, structLines []string, i int, localDecls, 
 		}
 		if rePyImportStart.MatchString(trimmed) {
 			stmt, endIdx := collectPyBalancedStmt(lines, structLines, j)
-			parsePyImportStmt(stmt, localImports, false)
+			parsePyImportStmt(stmt, localImports, aliases, false)
 			j = endIdx
 			continue
 		}
@@ -3102,18 +3156,18 @@ func scanPyItemRefs(item string, localDecls, localImports map[string][]string, e
 	}
 }
 
-func parsePyImportStmt(stmt string, localImports map[string][]string, allowReexports bool) ([]string, []string) {
+func parsePyImportStmt(stmt string, localImports map[string][]string, aliases map[string]string, allowReexports bool) ([]string, []string) {
 	cleaned := strings.ReplaceAll(stmt, `\`, " ")
 	if m := rePyFromImport.FindStringSubmatch(cleaned); m != nil {
-		return parsePyFromImportItems(m[1], m[2], localImports, allowReexports)
+		return parsePyFromImportItems(m[1], m[2], localImports, aliases, allowReexports)
 	}
 	if m := rePyImport.FindStringSubmatch(cleaned); m != nil {
-		return parsePyPlainImportItems(m[1], localImports, allowReexports)
+		return parsePyPlainImportItems(m[1], localImports, aliases, allowReexports)
 	}
 	return nil, nil
 }
 
-func parsePyFromImportItems(mod, rawItems string, localImports map[string][]string, allowReexports bool) ([]string, []string) {
+func parsePyFromImportItems(mod, rawItems string, localImports map[string][]string, aliases map[string]string, allowReexports bool) ([]string, []string) {
 	items := strings.TrimSpace(rawItems)
 	if strings.HasPrefix(items, "(") && strings.HasSuffix(items, ")") {
 		items = items[1 : len(items)-1]
@@ -3125,59 +3179,66 @@ func parsePyFromImportItems(mod, rawItems string, localImports map[string][]stri
 			reexports = append(reexports, "from "+mod+" import *")
 			continue
 		}
-		if local, entry, explicit, ok := parsePyFromImportSpec(mod, p); ok {
+		if local, target, entry, explicit, ok := parsePyFromImportSpec(mod, p); ok {
+			if aliases != nil {
+				aliases[local] = target
+			}
 			recordPyImportBinding(local, entry, explicit, allowReexports, mod != "__future__", localImports, &reexports, &barrel)
 		}
 	}
 	return reexports, barrel
 }
 
-func parsePyFromImportSpec(mod, p string) (local, entry string, explicit, ok bool) {
+func parsePyFromImportSpec(mod, p string) (local, target, entry string, explicit, ok bool) {
 	if p == "" || p == "*" {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
 	orig, alias, hasAlias := strings.Cut(p, " as ")
 	orig = strings.TrimSpace(orig)
 	alias = strings.TrimSpace(alias)
 	if !isRustIdent(orig) {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
+	target = mod + "." + orig
 	if !hasAlias {
-		return orig, "from " + mod + " import " + orig, false, true
+		return orig, target, "from " + mod + " import " + orig, false, true
 	}
 	if !isRustIdent(alias) {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
-	return alias, "from " + mod + " import " + orig + " as " + alias, orig == alias, true
+	return alias, target, "from " + mod + " import " + orig + " as " + alias, orig == alias, true
 }
 
-func parsePyPlainImportItems(rawItems string, localImports map[string][]string, allowReexports bool) ([]string, []string) {
+func parsePyPlainImportItems(rawItems string, localImports map[string][]string, aliases map[string]string, allowReexports bool) ([]string, []string) {
 	var reexports, barrel []string
 	for part := range strings.SplitSeq(rawItems, ",") {
-		if local, entry, explicit, ok := parsePyPlainImportSpec(strings.TrimSpace(part)); ok {
+		if local, target, entry, explicit, ok := parsePyPlainImportSpec(strings.TrimSpace(part)); ok {
+			if aliases != nil {
+				aliases[local] = target
+			}
 			recordPyImportBinding(local, entry, explicit, allowReexports, true, localImports, &reexports, &barrel)
 		}
 	}
 	return reexports, barrel
 }
 
-func parsePyPlainImportSpec(p string) (local, entry string, explicit, ok bool) {
+func parsePyPlainImportSpec(p string) (local, target, entry string, explicit, ok bool) {
 	if p == "" {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
 	mod, alias, hasAlias := strings.Cut(p, " as ")
 	mod = strings.TrimSpace(mod)
 	alias = strings.TrimSpace(alias)
 	if mod == "" {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
 	if !hasAlias {
-		return mod, "import " + mod, false, true
+		return mod, mod, "import " + mod, false, true
 	}
 	if !isRustIdent(alias) {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
-	return alias, "import " + mod + " as " + alias, mod == alias, true
+	return alias, mod, "import " + mod + " as " + alias, mod == alias, true
 }
 
 func recordPyImportBinding(local, entry string, explicit, allowReexports, allowBarrel bool, localImports map[string][]string, reexports, barrel *[]string) {
@@ -3200,7 +3261,7 @@ func isPyPublicTopLevelVar(line string) bool {
 	return m != nil && !slices.Contains(pyKWSkip, m[1])
 }
 
-func pyClassPublicMembers(className string, bodyLines, structBody []string) []string {
+func pyClassPublicMembers(className string, bodyLines, structBody []string, aliases map[string]string) []string {
 	var out []string
 	var pendingDecs []string
 	memberIndent := -1
@@ -3218,7 +3279,7 @@ func pyClassPublicMembers(className string, bodyLines, structBody []string) []st
 		}
 		if strings.HasPrefix(trimmed, "@") {
 			dec, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
-			if isPyAPIDecorator(dec) {
+			if isPyAPIDecorator(dec, aliases) {
 				pendingDecs = append(pendingDecs, dec)
 			}
 			i = endIdx
@@ -3226,14 +3287,14 @@ func pyClassPublicMembers(className string, bodyLines, structBody []string) []st
 		}
 		decs := pendingDecs
 		pendingDecs = nil
-		items, nextIdx := pyClassMemberAt(className, bodyLines, structBody, i, memberIndent, decs)
+		items, nextIdx := pyClassMemberAt(className, bodyLines, structBody, i, memberIndent, decs, aliases)
 		out = append(out, items...)
 		i = nextIdx
 	}
 	return out
 }
 
-func pyClassMemberAt(className string, bodyLines, structBody []string, i, memberIndent int, decs []string) ([]string, int) {
+func pyClassMemberAt(className string, bodyLines, structBody []string, i, memberIndent int, decs []string, aliases map[string]string) ([]string, int) {
 	if _, name, ok := matchPyDef(structBody[i]); ok {
 		header, endIdx := collectSigHeader(bodyLines, structBody, i, ':')
 		if !isPyPublicMethod(name) {
@@ -3249,7 +3310,7 @@ func pyClassMemberAt(className string, bodyLines, structBody []string, i, member
 		}
 		qual := className + "." + m[2]
 		subRaw, subStruct := pyClassBodyLines(bodyLines, structBody, i, headerEnd, end)
-		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), nil, subRaw, subStruct)
+		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), nil, subRaw, subStruct, aliases)
 		return nested, next
 	}
 	return nil, i
@@ -3323,11 +3384,35 @@ func advancePyQuote(line string, k int, quote byte, triple bool) (int, byte, boo
 	return k, quote, triple
 }
 
-func isPyAPIDecorator(dec string) bool {
+func resolvePyDecoratorName(name string, aliases map[string]string) string {
+	if len(aliases) == 0 {
+		return name
+	}
+	cur := name
+	for range 8 {
+		if target, ok := aliases[cur]; ok && target != "" && target != cur {
+			cur = target
+			continue
+		}
+		head, tail, hasDot := strings.Cut(cur, ".")
+		if !hasDot {
+			break
+		}
+		if target, ok := aliases[head]; ok && target != "" && target != head {
+			cur = target + "." + tail
+			continue
+		}
+		break
+	}
+	return cur
+}
+
+func isPyAPIDecorator(dec string, aliases map[string]string) bool {
 	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(dec), "@"))
 	if idx := strings.IndexByte(s, '('); idx >= 0 {
 		s = strings.TrimSpace(s[:idx])
 	}
+	s = resolvePyDecoratorName(s, aliases)
 	switch s {
 	case "classmethod", "staticmethod", "property",
 		"cached_property", "functools.cached_property",
