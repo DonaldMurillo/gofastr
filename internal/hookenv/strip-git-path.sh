@@ -1,4 +1,4 @@
-# Sourced by .githooks/pre-commit.
+# Sourced by .githooks/pre-commit and .githooks/pre-push.
 #
 # Git runs hooks with its own libexec/git-core at the front of PATH. Tests
 # that run go or git record PATH in their Go test cache key, so with that

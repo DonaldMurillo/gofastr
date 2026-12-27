@@ -92,6 +92,12 @@ few lines, and link the PR or the docs page for the rest.
   the tool's handler instead of gating it. See
   [MCP](framework/docs/content/mcp.md).
 
+- **Contributors: this repository's git hooks run no tests.** Pre-commit takes
+  seconds. Pre-push runs vet, the analyzers and the contracts on what you
+  changed, in about half a minute. CI runs the tests. The three-run model
+  review, its skill and the `GOFASTR_SKIP_COMMIT_*` and `GOFASTR_SKIP_PUSH_TESTS`
+  variables are gone.
+
 ### Fixed
 
 - **`gofastr verify` gives advice that compiles, and misses less.** Its rule

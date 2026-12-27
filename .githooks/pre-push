@@ -1,7 +1,10 @@
 #!/bin/sh
-# GoFastr pre-push hook: refuses to publish a commit whose message links a
-# Claude session, because this repository is public and a pushed link cannot
-# be recalled. CI runs the tests, govulncheck and module integrity.
+# GoFastr pre-push hook. It refuses to publish a commit whose message links
+# a Claude session, because this repository is public and a pushed link
+# cannot be recalled. Then it runs the checks that find a broken rule in
+# seconds, side by side: go vet and the repo analyzers over the packages you
+# changed, and the contracts over the files you changed. CI runs the tests,
+# and these three over everything the change reaches.
 #
 # Enable once per clone: make hooks
 
@@ -20,9 +23,58 @@ if ! git remote get-url "$1" >/dev/null 2>&1; then
   done
 fi
 ZERO=0000000000000000000000000000000000000000
+head=$(git rev-parse -q --verify HEAD) || head=""
+pushes_head=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   if [ -z "$local_sha" ] || [ "$local_sha" = "$ZERO" ]; then continue; fi
   # What the branch already holds there, when this clone has that commit.
   there=$(git rev-parse -q --verify "$remote_sha^{commit}") || there=--remotes=$remote
   "${0%/*}/../scripts/session-links.sh" commits "$local_sha" --not "--remotes=$remote" "$there" || exit 1
+  if [ "$local_sha" = "$head" ]; then pushes_head=yes; fi
 done
+
+# The checks read the files on disk, which are only what is being pushed
+# when the pushed commit is the one checked out.
+if [ -z "$pushes_head" ]; then exit 0; fi
+
+. "${0%/*}/../internal/hookenv/strip-git-path.sh"
+# Git points its location variables at this repository; go's own git calls
+# must read the checkout they run in.
+unset $(git rev-parse --local-env-vars)
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/gofastr-pre-push.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+analyzers() {
+  vettool="$tmp/vettool$(go env GOEXE)" # Windows runs only a .exe
+  go build -buildvcs=false -o "$vettool" ./cmd/vettool || return 1
+  go run ./cmd/affected -direct -- go vet -vettool="$vettool"
+}
+contracts() {
+  base=origin/main
+  git rev-parse -q --verify "$base^{commit}" >/dev/null || base=main
+  go run ./cmd/gofastr verify --no-vet --strict --changed="$base"
+}
+echo "  → vet, analyzers and contracts on what you changed..."
+go run ./cmd/affected -direct -- go vet >"$tmp/vet" 2>&1 &
+vet_pid=$!
+analyzers >"$tmp/analyzers" 2>&1 &
+analyzers_pid=$!
+contracts >"$tmp/contracts" 2>&1 &
+contracts_pid=$!
+
+failed=""
+report() {
+  if wait "$2"; then
+    printf '  \033[32m✓\033[0m %s\n' "$1"
+  else
+    cat "$tmp/$1"
+    printf '  \033[31m✗\033[0m %s\n' "$1"
+    failed=yes
+  fi
+}
+report vet "$vet_pid"
+report analyzers "$analyzers_pid"
+report contracts "$contracts_pid"
+if [ -n "$failed" ]; then exit 1; fi

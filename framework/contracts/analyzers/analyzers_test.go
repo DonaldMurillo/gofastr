@@ -1937,7 +1937,7 @@ func TestAuthMountedInEveryRecognisedForm(t *testing.T) {
 	for _, mount := range []string{
 		"fwApp.Use(auth.SessionMiddleware(authMgr))",
 		"_ = auth.RequireAuth",
-		"_ = auth.WithBFFPosture(authMgr, auth.BFFPostureConfig{})",
+		"_ = auth.WithBFFPosture(authMgr, auth.BFFPostureConfig{AllowedOrigins: []string{\"https://app.example.com\"}})",
 	} {
 		t.Run(mount, func(t *testing.T) {
 			ds := fixture(t, map[string]string{"main.go": authSource(mount)})

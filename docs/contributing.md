@@ -85,7 +85,8 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   and the merge queue always run everything in CI.
 - **Repo analyzers (type-aware invariants as vet checks)**: `make
   analyze` builds `cmd/vettool` and runs it over the tree; it also runs
-  in CI's vet step, not in a git hook. `make analyze` and CI vet
+  in CI's vet step, and the pre-push hook runs it over the packages you
+  changed (`cmd/affected -direct`), on the host OS only. `make analyze` and CI vet
   each affected package on the host OS, then on windows and darwin the
   packages whose Go files differ from the ones that first pass read
   (`cmd/affected -files-differ-from`), so `_windows.go` and `_darwin.go`
