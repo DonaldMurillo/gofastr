@@ -1513,7 +1513,7 @@ func newRequireCallWalker(pkg *checkGoPkg, fn *checkFuncInfo, targets []string, 
 		pkg:         pkg,
 		fn:          fn,
 		targets:     targets,
-		env:         newLocalEnv(),
+		env:         newEntryFuncEnv(fn),
 		varTypes:    collectFuncVarTypes(pkg, fn),
 		found:       map[string]bool{},
 		litStack:    map[*ast.FuncLit]bool{},
@@ -1522,6 +1522,19 @@ func newRequireCallWalker(pkg *checkGoPkg, fn *checkFuncInfo, targets []string, 
 		memo:        memo,
 		cycleMemo:   map[requireMemoKey]requireMemoVal{},
 	}
+}
+
+func newEntryFuncEnv(fn *checkFuncInfo) *localEnv {
+	env := newLocalEnv()
+	if fn == nil || fn.decl == nil {
+		return env
+	}
+	bindFieldListVals(env, fn.decl.Recv, nil)
+	if fn.decl.Type != nil {
+		bindFieldListVals(env, fn.decl.Type.Params, nil)
+		bindFieldListVals(env, fn.decl.Type.Results, nil)
+	}
+	return env
 }
 
 func collectFuncVarTypes(pkg *checkGoPkg, fn *checkFuncInfo) map[string]string {
@@ -2748,7 +2761,7 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 			fn:          fn,
 			first:       spec.First,
 			second:      spec.Second[0],
-			env:         newLocalEnv(),
+			env:         newEntryFuncEnv(fn),
 			litStack:    map[*ast.FuncLit]bool{},
 			pkgVarStack: map[ast.Expr]bool{},
 			seenMsg:     map[string]bool{},
@@ -4347,6 +4360,7 @@ func evalLockRule(pkg *checkGoPkg, targetFiles []string, funcName string, makeWa
 	var violations []string
 	for _, fn := range fns {
 		w := makeWalker(fn)
+		w.env = newEntryFuncEnv(fn)
 		w.pkgVarStack = map[ast.Expr]bool{}
 		w.memo = memo
 		w.cycleMemo = map[helperMemoKey]helperMemoVal{}

@@ -2063,3 +2063,67 @@ class Box[T: list[int]]:
 		},
 	)
 }
+
+func TestLanguageAdapterRustPubMod(t *testing.T) {
+	rs := RustAdapter()
+	inlineBefore := []byte("pub mod api { pub fn configure(x: u32) {} }\n")
+	inlineAfter := []byte("pub mod api { pub fn configure(x: u32, y: u32) {} }\n")
+	s1, ok1 := rs.APISurface(TriggerExportedAPI, inlineBefore)
+	s2, ok2 := rs.APISurface(TriggerExportedAPI, inlineAfter)
+	if !ok1 || !ok2 || s1 == s2 {
+		t.Fatalf("expected inline pub mod signature change to change surface: s1=%q s2=%q", s1, s2)
+	}
+	base := []byte(`type ParentType = u64;
+
+pub mod external;
+
+pub mod inline_api { pub fn configure(x: u32) { let _ = x; } pub struct Tag { pub id: u32 } fn priv_fn() {} }
+
+pub mod api {
+    use crate::v1::Config;
+    type LocalAlias = i32;
+    fn secret() -> i32 { 1 }
+
+    pub struct Options {
+        pub cfg: Config,
+        pub count: LocalAlias,
+        pub parent: super::ParentType,
+    }
+
+    pub fn run(opts: Options) -> u32 {
+        let _ = secret();
+        opts.count as u32
+    }
+
+    pub mod v2 {
+        pub fn exec(flag: bool) -> bool {
+            flag
+        }
+    }
+}
+
+mod hidden_mod {
+    pub fn invisible(x: u32) -> u32 { x }
+}
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"inline-mod-add-param", "pub fn configure(x: u32)", "pub fn configure(x: u32, y: u32)"},
+			{"inline-mod-delete-fn", " pub fn configure(x: u32) { let _ = x; }", ""},
+			{"inline-mod-struct-field", "pub struct Tag { pub id: u32 }", "pub struct Tag { pub id: String }"},
+			{"external-mod-rename", "pub mod external;", "pub mod external_v2;"},
+			{"multiline-mod-fn-param", "pub fn run(opts: Options) -> u32", "pub fn run(opts: Options, strict: bool) -> u32"},
+			{"multiline-mod-inner-use", "use crate::v1::Config;", "use crate::v2::Config;"},
+			{"multiline-mod-local-alias", "type LocalAlias = i32;", "type LocalAlias = i64;"},
+			{"multiline-mod-parent-super-type", "type ParentType = u64;", "type ParentType = u128;"},
+			{"nested-mod-fn-param", "pub fn exec(flag: bool) -> bool", "pub fn exec(flag: bool, mode: u8) -> bool"},
+		},
+		[]apiSurfaceCase{
+			{"inline-mod-fn-body", "{ let _ = x; }", "{ let _ = x + 1; }"},
+			{"inline-mod-priv-fn", "fn priv_fn() {}", "fn priv_fn(a: i32) {}"},
+			{"multiline-mod-fn-body", "        opts.count as u32", "        (opts.count + 1) as u32"},
+			{"multiline-mod-priv-fn", "fn secret() -> i32 { 1 }", "fn secret(a: i32) -> i32 { a }"},
+			{"hidden-mod-edit", "pub fn invisible(x: u32) -> u32 { x }", "pub fn invisible(x: u64) -> u64 { x }"},
+		},
+	)
+}

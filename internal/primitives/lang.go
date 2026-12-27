@@ -718,6 +718,7 @@ func looksLikeNewDecl(line string) bool {
 		"interface ", "type ", "enum ", "namespace ", "module ", "const ", "let ", "var ",
 		"pub ", "use ", "fn ", "async fn ", "unsafe fn ",
 		"const fn ", "struct ", "trait ", "impl ", "impl<", "unsafe impl ",
+		"mod ", "macro_rules!", "#[",
 	} {
 		if strings.HasPrefix(s, pref) {
 			return true
@@ -3524,6 +3525,12 @@ type rustSurfaceState struct {
 }
 
 func rustExportedSurface(lines, structLines []string) string {
+	out := rustExportedSurfaceItems(lines, structLines)
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
+func rustExportedSurfaceItems(lines, structLines []string) []string {
 	privTypes, privTraits := collectRustPrivateDecls(structLines)
 	st := &rustSurfaceState{
 		lines:       lines,
@@ -3536,11 +3543,9 @@ func rustExportedSurface(lines, structLines []string) string {
 	for i := 0; i < len(lines); i++ {
 		i = st.stepLine(i)
 	}
-	st.out = appendReferencedDecls(st.out, nil, st.localDecls, st.localUses, func(item string, enqueue func(string)) {
+	return appendReferencedDecls(st.out, nil, st.localDecls, st.localUses, func(item string, enqueue func(string)) {
 		scanRustItemRefs(item, st.localDecls, st.localUses, enqueue)
 	})
-	slices.Sort(st.out)
-	return strings.Join(st.out, "\n")
 }
 
 func (st *rustSurfaceState) stepLine(i int) int {
@@ -3814,8 +3819,11 @@ func isRustNonSelfPathMember(item string, start int) bool {
 		return false
 	}
 	prev := start - 2
-	if prev >= 4 && item[prev-4:prev] == "self" && (prev == 4 || !isIdentByte(item[prev-5])) {
-		return false
+	for _, kw := range []string{"self", "super"} {
+		n := len(kw)
+		if prev >= n && item[prev-n:prev] == kw && (prev == n || !isIdentByte(item[prev-n-1])) {
+			return false
+		}
 	}
 	return true
 }
@@ -4094,12 +4102,35 @@ func rustStructEnumSurface(lines, structLines []string, i int, prefix string, at
 	return prefixRustAttrs(attrs, prefix+stmt), endIdx
 }
 
+var reRsPubMod = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+
+func rustPubModSurface(lines, structLines []string, i int, modName, prefix string, attrs []string) ([]string, int) {
+	openIdx, ok := findBraceOpen(structLines, i)
+	if !ok {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		return []string{prefixRustAttrs(attrs, prefix+stmt)}, endIdx
+	}
+	header, _ := collectSigHeader(lines, structLines, i, '{')
+	bodyCol := strings.IndexByte(structLines[openIdx], '{')
+	end, closeCol := braceBlockEndPosAt(structLines, openIdx, bodyCol)
+	out := []string{prefixRustAttrs(attrs, prefix+header)}
+	bodyLines, structBody := jsNamespaceBodyLines(lines, structLines, openIdx, bodyCol, end, closeCol)
+	modPrefix := prefix + modName + "::"
+	for _, item := range rustExportedSurfaceItems(bodyLines, structBody) {
+		out = append(out, modPrefix+item)
+	}
+	return out, end - 1
+}
+
 func rustPubItemSurface(lines, structLines []string, i int, curImpl string, attrs []string, limit int) ([]string, int) {
 	prefix := ""
 	if curImpl != "" {
 		prefix = curImpl + "::"
 	}
 	sline := structLines[i]
+	if m := reRsPubMod.FindStringSubmatch(sline); m != nil {
+		return rustPubModSurface(lines, structLines, i, m[1], prefix, attrs)
+	}
 	if reRsPubUse.MatchString(sline) || (reRsPubValueOrType.MatchString(sline) && !reRsFn.MatchString(sline)) {
 		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
 		return []string{prefixRustAttrs(attrs, prefix+stmt)}, endIdx
