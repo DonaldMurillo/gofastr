@@ -16,12 +16,23 @@ func TestGuideLayouts(t *testing.T) {
 		document.querySelector('.fui-selection__body input[type=checkbox]:not([data-hui-table-select-all])').click();
 		const bar = document.querySelector('.fui-selection__bar');
 		const button = bar.querySelector('button.fui-button--primary');
+		const canvas = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+		const luminance = (color) => {
+			canvas.fillStyle = color;
+			canvas.fillRect(0, 0, 1, 1);
+			const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+			return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+		};
+		const ratio = (a, b) => {
+			const [x, y] = [luminance(a), luminance(b)];
+			return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+		};
 		for (const scheme of ['dark', 'light']) {
 			document.documentElement.setAttribute('data-color-scheme', scheme);
 			for (const transition of button.getAnimations()) transition.finish();
 			const style = getComputedStyle(button);
-			if (!button.offsetWidth || style.backgroundColor === getComputedStyle(bar).backgroundColor ||
-				style.backgroundColor === style.color) return false;
+			if (!button.offsetWidth || ratio(style.backgroundColor, getComputedStyle(bar).backgroundColor) < 3 ||
+				ratio(style.backgroundColor, style.color) < 4.5) return false;
 		}
 		return true;`
 	for _, tc := range []struct{ slug, check string }{

@@ -18,6 +18,9 @@ invariants:
     rule: Each pick or drop replaces the list and checks size and accepted types. Only the replaced field loses its error.
     enforced_by:
       - test: examples/site.TestUploadPickAndDrop
+    applies:
+      - framework/headless/upload.js
+      - framework/headless/behavior.js
   - id: form-action-is-required-and-safe
     rule: Form panics when Action is empty or is a URL the anchor policy refuses.
     enforced_by:
