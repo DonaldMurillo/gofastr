@@ -335,9 +335,9 @@ func (s *SQLInboundStore) UpdateEnvelope(ctx context.Context, e InboundEnvelope)
 }
 
 // RegisterDedupeKey sets the envelope's dedupe key and nothing else; a missing
-// id matches no row.
+// or fenced id matches no row.
 func (s *SQLInboundStore) RegisterDedupeKey(ctx context.Context, id, key string) error {
-	q := fmt.Sprintf("UPDATE %s SET dedupe_key = %s, dedupe_claimed_until = 0 WHERE id = %s",
+	q := fmt.Sprintf("UPDATE %s SET dedupe_key = %s, dedupe_claimed_until = 0 WHERE id = %s AND dedupe_claimed_until >= 0",
 		s.table, s.placeholder(1), s.placeholder(2))
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, q, key, id)
