@@ -1415,6 +1415,7 @@ func pyExportedSurface(lines, structLines []string) string {
 			header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
 			out = append(out, header)
 			out = append(out, pyClassPublicMethods(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end])...)
+			out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], true)...)
 			i = headerEnd
 		} else if rePyConst.MatchString(line) {
 			out = append(out, strings.Join(strings.Fields(lines[i]), " "))
@@ -1460,14 +1461,14 @@ func pyClassFieldsSurface(lines, structLines []string) string {
 			continue
 		}
 		_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
-		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end])...)
+		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], false)...)
 		i = headerEnd
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func pyBodyFields(className string, bodyLines, structBody []string) []string {
+func pyBodyFields(className string, bodyLines, structBody []string, publicOnly bool) []string {
 	var out []string
 	fieldIndent := -1
 	for i, body := range structBody {
@@ -1483,7 +1484,10 @@ func pyBodyFields(className string, bodyLines, structBody []string) []string {
 			continue
 		}
 		if fm := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); fm != nil && !slices.Contains(pyKWSkip, fm[1]) {
-			out = append(out, className+"."+fm[1]+":"+strings.TrimSpace(fm[2]))
+			if publicOnly && strings.HasPrefix(fm[1], "_") {
+				continue
+			}
+			out = append(out, className+"."+fm[1]+":"+strings.Join(strings.Fields(fm[2]), " "))
 		}
 	}
 	return out

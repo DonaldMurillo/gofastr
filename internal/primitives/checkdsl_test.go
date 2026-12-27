@@ -1259,6 +1259,85 @@ func (s *S) Start() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-loop-conditional-break-preserves-lock-after-loop",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start(ready bool) {
+	for {
+		s.mu.Lock()
+		if ready {
+			break
+		}
+		s.mu.Unlock()
+	}
+	emit()
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-loop-break-after-unlock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start(ready bool) {
+	for {
+		s.mu.Lock()
+		s.mu.Unlock()
+		if ready {
+			break
+		}
+	}
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-loop-conditional-continue-carries-lock",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start(skip bool) {
+	for i := 0; i < 2; i++ {
+		emit()
+		s.mu.Lock()
+		if skip {
+			continue
+		}
+		s.mu.Unlock()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-labeled-break-out-of-switch-preserves-lock",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start(x int) {
+Loop:
+	for {
+		s.mu.Lock()
+		switch x {
+		case 1:
+			break Loop
+		}
+		s.mu.Unlock()
+	}
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a

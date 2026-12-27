@@ -597,6 +597,15 @@ func TestLanguageAdapterAdversarialReviewPyRust(t *testing.T) {
 	if pyFlds, _ := py.APISurface(TriggerStructField, pySrc); strings.Contains(pyFlds, "try") || !strings.Contains(pyFlds, "TestAuth.user_id:int") {
 		t.Fatalf("Python struct fields mismatch: %q", pyFlds)
 	}
+	pyCfgA := []byte("@dataclass\nclass Config:\n    port: int = 8080\n    _secret: str = 'x'\n")
+	pyCfgPub := []byte("@dataclass\nclass Config:\n    port: str = '8080'\n    _secret: str = 'x'\n")
+	pyCfgPriv := []byte("@dataclass\nclass Config:\n    port: int = 8080\n    _secret: int = 1\n")
+	pa, _ := py.APISurface(TriggerExportedAPI, pyCfgA)
+	pp, _ := py.APISurface(TriggerExportedAPI, pyCfgPub)
+	ppriv, _ := py.APISurface(TriggerExportedAPI, pyCfgPriv)
+	if pa == pp || pa != ppriv || !strings.Contains(pa, "Config.port:int") || strings.Contains(pa, "_secret") {
+		t.Fatalf("Python class field exported API mismatch: base=%q pub=%q priv=%q", pa, pp, ppriv)
+	}
 
 	rs := RustAdapter()
 	rsSrc := []byte("pub const fn make_id() -> u64 { 1 }\npub struct UserId(pub u64);\npub use crate::sub::{Alpha, Beta};\nunsafe impl<F: Fn() -> i32> Trait for Box<std::io::Error> {\n    pub fn run(&self) {\n        let c1 = 'é';\n        let c2 = '\\u{1F600}';\n        let c3 = cr#\"/* not comment */\"#;\n        unsafeCall();\n    }\n}\n")
