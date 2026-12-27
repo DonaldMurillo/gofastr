@@ -364,10 +364,14 @@ fi
 
 echo ""
 # ---- 9. Check for concurrent staging ----
-# Git can pick up a concurrent git add after our snapshot. Compare staged
-# modes, object IDs and paths, ignoring stat-cache and split-index changes.
-staged_git ls-files --stage -z >"$index_dir/checked"
-GIT_INDEX_FILE="$source_index" git ls-files --stage -z >"$index_dir/current"
+# Compare what would be committed, ignoring index housekeeping. Unlike
+# ls-files --stage, the cached diff distinguishes git add -N from a staged
+# empty file. Keep full object IDs, modes and NUL-separated paths.
+staged_changes() {
+  GIT_INDEX_FILE="$1" git diff --cached --raw -z --no-abbrev --no-renames --ignore-submodules=none --
+}
+staged_changes "$index_dir/index" >"$index_dir/checked"
+staged_changes "$source_index" >"$index_dir/current"
 if ! cmp -s "$index_dir/checked" "$index_dir/current"; then
   fail "Staged files changed during pre-commit. Check git diff --cached and retry."
   exit 1
