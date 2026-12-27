@@ -926,6 +926,50 @@ func (s *S) Bad(b bool) {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-deferred-helper-unlock-keeps-lock-until-return",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) release() { s.mu.Unlock() }
+func (s *S) Bad() {
+	s.mu.Lock()
+	defer s.release()
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-deferred-closure-unlock-keeps-lock-until-return",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) Bad() {
+	s.mu.Lock()
+	defer func() { s.mu.Unlock() }()
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-short-circuit-rhs-unlock-does-not-clear-lock",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) release() bool { s.mu.Unlock(); return true }
+func (s *S) Bad(b bool) {
+	s.mu.Lock()
+	_ = b && s.release()
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "lock-walker-unconditional-if-else-defer-unlock-clears-caller-lock",
 			expr: "no_call_under_lock(mu -> ioCall) func=Good",
 			files: map[string]string{"pkg/a/a.go": `package a
