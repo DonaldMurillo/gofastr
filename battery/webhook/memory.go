@@ -179,6 +179,25 @@ func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, lim
 	return out, nil
 }
 
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (m *MemoryStore) LastDeliveryForEvent(_ context.Context, subscriberID, event string) (*Delivery, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var latest *Delivery
+	for _, d := range m.deliveries {
+		if d.SubscriberID != subscriberID || d.Event != event {
+			continue
+		}
+		if latest == nil || d.CreatedAt.After(latest.CreatedAt) {
+			cp := d
+			cp.Payload = cloneBytes(d.Payload)
+			latest = &cp
+		}
+	}
+	return latest, nil
+}
+
 // ListDeadDeliveries implements ReplayableStore.
 func (m *MemoryStore) ListDeadDeliveries(_ context.Context, limit int) ([]Delivery, error) {
 	m.mu.RLock()

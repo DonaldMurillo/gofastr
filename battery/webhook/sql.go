@@ -599,6 +599,23 @@ func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limi
 	return scanDeliveries(rows)
 }
 
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (s *SQLStore) LastDeliveryForEvent(ctx context.Context, subscriberID, event string) (*Delivery, error) {
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE subscriber_id = %s AND event = %s ORDER BY created_at DESC LIMIT 1",
+		deliveryColumns, s.delTable, s.placeholder(1), s.placeholder(2))
+	rows, err := s.db.QueryContext(ctx, q, subscriberID, event)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ds, err := scanDeliveries(rows)
+	if err != nil || len(ds) == 0 {
+		return nil, err
+	}
+	return &ds[0], nil
+}
+
 // ListDeadDeliveries implements ReplayableStore.
 func (s *SQLStore) ListDeadDeliveries(ctx context.Context, limit int) ([]Delivery, error) {
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE status = %s ORDER BY created_at DESC",
