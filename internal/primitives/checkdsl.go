@@ -5920,7 +5920,7 @@ func applyTryLockRefs(held map[string]int, refs []string) {
 
 func acquireLockCount(held map[string]int, name string, isRead bool) {
 	if isRead {
-		if held[name] < maxLockDepth {
+		if held[name] < saturatedLockDepth {
 			held[name]++
 		}
 		return
@@ -5928,6 +5928,19 @@ func acquireLockCount(held map[string]int, name string, isRead bool) {
 	if held[name] == 0 {
 		held[name] = 1
 	}
+}
+
+func releaseLockCount(held map[string]int, name string, isRead bool) {
+	if isRead {
+		if held[name] >= saturatedLockDepth {
+			return
+		}
+		if held[name] > 1 {
+			held[name]--
+			return
+		}
+	}
+	delete(held, name)
 }
 
 func encodeTryLockRef(name string, isRead bool) string {
@@ -6063,7 +6076,10 @@ func tryLockNameInExpr(e ast.Expr) (string, bool, bool) {
 	return name, sel.Sel.Name == "TryRLock", name != ""
 }
 
-const maxLockDepth = 8
+const (
+	maxLockDepth       = 8
+	saturatedLockDepth = maxLockDepth + 1
+)
 
 func mergeIfElseLocks(held, thenHeld, elseHeld map[string]int, thenStops, elseStops bool) {
 	switch {
@@ -6410,11 +6426,7 @@ func (w *lockWalker) applyLockOps(call *ast.CallExpr, names []string, isUnlock, 
 
 func (w *lockWalker) applyLockOp(call *ast.CallExpr, name string, isUnlock, isRead bool, held map[string]int) {
 	if isUnlock {
-		if isRead && held[name] > 1 {
-			held[name]--
-			return
-		}
-		delete(held, name)
+		releaseLockCount(held, name, isRead)
 		return
 	}
 	if w.orderFirst != "" && matchesFirstLock(name, w.orderFirst, w.orderAfter) {
