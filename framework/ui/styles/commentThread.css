@@ -49,12 +49,12 @@
   margin-block-start: var(--ui-comment-thread-gap, var(--spacing-lg, 16px));
   padding: 0;
   padding-inline-start: var(--ui-comment-thread-indent, var(--spacing-lg, 16px));
-  border-inline-start: var(--stroke-thin, 1px) solid var(--color-border);
+  border-inline-start: var(--stroke-thick, 2px) solid var(--color-border-strong, var(--color-border));
   list-style: none;
   min-width: 0;
 }
 @container (max-width: 30rem) {
   [data-cui-comp="ui-comment-thread"] .fui-comment-thread__replies {
-    padding-inline-start: var(--ui-comment-thread-indent-compact, var(--spacing-sm, 4px));
+    padding-inline-start: var(--ui-comment-thread-indent-compact, calc(var(--spacing-md, 8px) + var(--spacing-sm, 4px)));
   }
 }

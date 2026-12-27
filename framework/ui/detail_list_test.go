@@ -74,7 +74,7 @@ func TestDetailListSpreadVariant(t *testing.T) {
 // knob and keeps the page default without it.
 func TestDetailListLabelTrackKnob(t *testing.T) {
 	t.Parallel()
-	if !strings.Contains(detailListCSS(style.Theme{}), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) 1fr;") {
+	if !strings.Contains(detailListCSS(style.Theme{}), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) minmax(0, 1fr);") {
 		t.Error("detail list label column does not read the knob with the old default")
 	}
 }

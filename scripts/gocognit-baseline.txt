@@ -2014,7 +2014,6 @@
 26 framework/headless/datepicker.go (DatePickerProps).check
 17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
 21 framework/headless/feedback.go Alert
-19 framework/headless/gallery.go galleryItem
 16 framework/headless/harness_test.go TestATextBindNeedsAFillablePart
 16 framework/headless/harness_test.go TestEveryCaseMeetsTheUniversalContract
 31 framework/headless/harness_test.go TestEveryControlHasAName
@@ -2360,7 +2359,6 @@
 67 framework/ui/extraattrs_contract_test.go TestExtraAttrsForwardingIsSanitized
 20 framework/ui/filtertoolbar_test.go TestFacetKeepsUnlistedValue
 26 framework/ui/gallery.go Gallery
-20 framework/ui/gauge.go Gauge
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 18 framework/ui/highlight.go classifyWord
 42 framework/ui/highlight.go tokenize
@@ -2983,7 +2981,6 @@
 19 internal/telemetry/writer_review_internal_test.go TestWindowEndKeepsTheNewestLongLines
 17 internal/telemetry/writer_test.go TestWriterHoldsTheDiskCap
 20 internal/telemetry/writer_test.go TestWriterWritesDayFilesTheStoreReads
-22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
 21 internal/testapps/ecommerce/app/entities/client/client.go sseLineSplitter

@@ -27,6 +27,7 @@ func TestGeneratedE2ERejectsRecoveredRenderPanic(t *testing.T) {
 	clitest.WriteTestFile(t, filepath.Join(dir, "main.go"), `package main
 import (
  "fmt"
+ "net"
  "net/http"
  "os"
  "strings"
@@ -41,7 +42,10 @@ func main() {
   html, _ := component.SafeRenderCtx(r.Context(), brokenSidebar{})
   fmt.Fprint(w, html, strings.Repeat("padding", 30))
  })
- if err := http.ListenAndServe(os.Getenv("PORT"), nil); err != nil { panic(err) }
+ ln, err := net.Listen("tcp", os.Getenv("PORT"))
+ if err != nil { panic(err) }
+ fmt.Printf("Now Listening: Podcasts server ready\nPID: %d\nListening: http://%s\n", os.Getpid(), ln.Addr())
+ if err := http.Serve(ln, nil); err != nil { panic(err) }
 }
 `)
 	for _, broken := range []string{"0", "1"} {

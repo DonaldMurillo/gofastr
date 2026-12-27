@@ -1,5 +1,6 @@
 [data-cui-comp="ui-tag"] {
   display: inline-flex;
+  vertical-align: middle;
   /* A chip keeps its own width in a flex column too (a Card header,
      a Stack), where a flex item with an auto width stretches. */
   inline-size: fit-content;
@@ -22,6 +23,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+[data-cui-comp="ui-tag"] .fui-tag__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: var(--ui-tag-line-height, 1rem);
 }
 [data-cui-comp="ui-tag"] .fui-tag__icon,
 [data-cui-comp="ui-tag"] .fui-tag__dismiss {
@@ -76,11 +83,12 @@
   outline-offset: var(--stroke-focus-offset, 2px);
 }
 [data-cui-comp="ui-tag"] .fui-tag__dismiss {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: var(--ui-tag-dismiss-size, 1.1rem);
-  block-size:  var(--ui-tag-dismiss-size, 1.1rem);
+  inline-size: var(--ui-tag-dismiss-size, var(--ui-tag-line-height, 1rem));
+  block-size:  var(--ui-tag-dismiss-size, var(--ui-tag-line-height, 1rem));
   margin-inline-end: calc(var(--spacing-sm, 4px) * -1);
   border: 0;
   background: transparent;

@@ -30,9 +30,11 @@ type LightboxViewerProps struct {
 	Nav          bool        // the prev/next buttons
 	Caption      bool        // a figcaption bound to the caption signal
 	Download     bool        // an anchor whose href is bound to the src signal
+	Close        bool        // a close button at the end of the toolbar wired with data-cui-action="close"
 	PrevIcon     render.HTML // decorative; the names come from Strings
 	NextIcon     render.HTML
 	DownloadIcon render.HTML
+	CloseIcon    render.HTML
 	Wiring       LightboxWiring // renders the framework module's attributes instead of the hooks
 
 	ID         string
@@ -106,7 +108,7 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 			b.El("figcaption", PartCaption, Bind{Signal: "caption"}.attrs()))
 	}
 	kids := []render.HTML{b.El("figure", PartFigure, Internal(nil), figKids...)}
-	if p.Nav || p.Download {
+	if p.Nav || p.Download || p.Close {
 		kids = append(kids, lightboxToolbar(p, w, b, wired))
 	}
 	return b.El("div", PartRoot, own, kids...)
@@ -150,6 +152,17 @@ func lightboxToolbar(p LightboxViewerProps, w *Strings, b Box, wired bool) rende
 		}
 		tools = append(tools, b.El("a", PartDownload, dlAttrs, p.DownloadIcon))
 	}
+	if p.Close {
+		cls := Attrs(map[string]string{
+			"type":            "button",
+			"aria-label":      w.OverlayClose,
+			"data-cui-action": "close",
+		})
+		if p.CloseIcon == "" {
+			cls = Internal(cls)
+		}
+		tools = append(tools, b.El("button", PartDismiss, cls, p.CloseIcon))
+	}
 
 	return b.El("div", PartToolbar, nil, tools...)
 }
@@ -158,7 +171,7 @@ func registerSpec_lightbox_1() {
 	registerBuiltin(Spec{
 		Name: "LightboxViewer",
 		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartStatus, PartCaption,
-			PartToolbar, PartPrev, PartNext, PartDownload},
+			PartToolbar, PartPrev, PartNext, PartDownload, PartDismiss},
 		Hooks: []string{
 			"data-hui-lightbox",
 			"data-hui-lightbox-nav",
@@ -168,8 +181,8 @@ func registerSpec_lightbox_1() {
 		},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return LightboxViewer(LightboxViewerProps{
-				Name: "specimen", Nav: true, Caption: true, Download: true,
-				PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph,
+				Name: "specimen", Nav: true, Caption: true, Download: true, Close: true,
+				PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph, CloseIcon: SpecimenGlyph,
 				Wiring: LightboxWiring{Viewer: "specimen", Nav: true},
 				Parts:  parts,
 			}, s)
@@ -181,8 +194,8 @@ func registerSpec_lightbox_1() {
 				Why: "the working end of a gallery: nav, caption and download all on, so every hook, " +
 					"binding and button a module or a signal could lose is on the page",
 				HTML: LightboxViewer(LightboxViewerProps{
-					Name: "photos", Nav: true, Caption: true, Download: true,
-					PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph,
+					Name: "photos", Nav: true, Caption: true, Download: true, Close: true,
+					PrevIcon: SpecimenGlyph, NextIcon: SpecimenGlyph, DownloadIcon: SpecimenGlyph, CloseIcon: SpecimenGlyph,
 				}, s),
 			}, {
 				Name: "bare",
@@ -196,7 +209,7 @@ func registerSpec_lightbox_1() {
 					"zoom target as data-fui-lightbox*, for the framework module a styled lightbox ships — the hui " +
 					"twins are suppressed here; they render exactly when the host's own module is the intended binder",
 				HTML: LightboxViewer(LightboxViewerProps{
-					Name: "photos", Nav: true, Download: true,
+					Name: "photos", Nav: true, Download: true, Close: true,
 					Wiring: LightboxWiring{Viewer: "photos", Nav: true},
 				}, s),
 			}}
