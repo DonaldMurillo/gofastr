@@ -32,6 +32,12 @@ invariants:
     rule: startUpdater removes the previous version's leftover on a goroutine of its own and returns at once, because on macOS the bundle lookup waits for the run loop, which starts on the same thread only after startUpdater returns.
     enforced_by:
       - test: battery/desktop.TestStartUpdaterRemovesStaleOldBundle
+      - test: battery/desktop.TestCleanupRecoversFromPanic
+  - id: launch-cleanup-keeps-recovery-copies
+    rule: Launch cleanup removes nothing once an install in the same process has reached the swap, or while an installed path the app needs is missing, because the copy set aside may then be the only one to go back to.
+    enforced_by:
+      - test: battery/desktop.TestCleanupKeepsThisProcessesOldBundle
+      - test: battery/desktop.TestCleanupKeepsTheOnlyCopy
   - id: only-a-strictly-newer-release
     rule: Check and install treat the feed release as an update only when it is strictly newer than the running version by semver precedence, so an equal or older feed is never offered or installed.
     enforced_by:
