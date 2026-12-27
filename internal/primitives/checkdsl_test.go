@@ -1504,6 +1504,40 @@ func Start() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-reassigned-closure-var-clears-stale-unlock",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func Start() {
+	f := func() { mu.Unlock() }
+	f = noop
+	mu.Lock()
+	f()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-multireturn-reassignment-clears-stale-closure",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func getNoop() (func(), error) { return func() {}, nil }
+func Start() {
+	f := func() { mu.Unlock() }
+	f, _ = getNoop()
+	mu.Lock()
+	f()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a

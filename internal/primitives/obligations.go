@@ -355,7 +355,7 @@ func exportedAPISignature(src []byte) string {
 		items = append(items, ls...)
 		nodes = append(nodes, ns...)
 	}
-	refLines, refNodes := referencedUnexportedTypeDecls(fset, f, nodes)
+	refLines, refNodes := referencedUnexportedDecls(fset, f, nodes)
 	items = append(items, refLines...)
 	nodes = append(nodes, refNodes...)
 	items = append(items, referencedExportImports(f, nodes)...)
@@ -465,14 +465,19 @@ func exprUsesIdent(expr ast.Expr, name string) bool {
 	return found
 }
 
-func referencedUnexportedTypeDecls(fset *token.FileSet, f *ast.File, seeds []ast.Node) ([]string, []ast.Node) {
-	unexported := indexUnexportedTypeSpecs(f)
+type unexportedDecl struct {
+	line  string
+	nodes []ast.Node
+}
+
+func referencedUnexportedDecls(fset *token.FileSet, f *ast.File, seeds []ast.Node) ([]string, []ast.Node) {
+	unexported := indexUnexportedDecls(fset, f)
 	if len(unexported) == 0 {
 		return nil, nil
 	}
 	var queue []string
 	for _, n := range seeds {
-		collectTypeIdentRefs(n, unexported, &queue)
+		collectDeclIdentRefs(n, unexported, &queue)
 	}
 	visited := map[string]bool{}
 	var out []string
@@ -484,76 +489,127 @@ func referencedUnexportedTypeDecls(fset *token.FileSet, f *ast.File, seeds []ast
 			continue
 		}
 		visited[name] = true
-		ts := unexported[name]
-		if ts == nil {
+		decl, ok := unexported[name]
+		if !ok {
 			continue
 		}
-		clean := &ast.TypeSpec{Name: ts.Name, TypeParams: ts.TypeParams, Assign: ts.Assign, Type: ts.Type}
-		out = append(out, "ref-type:"+formatASTNode(fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{clean}}))
-		nodes = append(nodes, clean)
-		collectTypeIdentRefs(clean, unexported, &queue)
+		out = append(out, decl.line)
+		nodes = append(nodes, decl.nodes...)
+		for _, dn := range decl.nodes {
+			collectDeclIdentRefs(dn, unexported, &queue)
+		}
 	}
 	return out, nodes
 }
 
-func indexUnexportedTypeSpecs(f *ast.File) map[string]*ast.TypeSpec {
-	out := map[string]*ast.TypeSpec{}
+func indexUnexportedDecls(fset *token.FileSet, f *ast.File) map[string]unexportedDecl {
+	out := map[string]unexportedDecl{}
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.TYPE {
+		if !ok {
 			continue
 		}
-		for _, sp := range gd.Specs {
-			if ts, ok := sp.(*ast.TypeSpec); ok && !ts.Name.IsExported() {
-				out[ts.Name.Name] = ts
-			}
+		if gd.Tok == token.TYPE {
+			indexUnexportedTypes(fset, gd, out)
+		} else if gd.Tok == token.CONST {
+			indexUnexportedConsts(fset, gd, out)
 		}
 	}
 	return out
 }
 
-func collectTypeIdentRefs(node ast.Node, unexported map[string]*ast.TypeSpec, out *[]string) {
+func indexUnexportedTypes(fset *token.FileSet, gd *ast.GenDecl, out map[string]unexportedDecl) {
+	for _, sp := range gd.Specs {
+		ts, ok := sp.(*ast.TypeSpec)
+		if !ok || ts.Name.IsExported() {
+			continue
+		}
+		clean := &ast.TypeSpec{Name: ts.Name, TypeParams: ts.TypeParams, Assign: ts.Assign, Type: ts.Type}
+		out[ts.Name.Name] = unexportedDecl{
+			line:  "ref-type:" + formatASTNode(fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{clean}}),
+			nodes: []ast.Node{clean},
+		}
+	}
+}
+
+func indexUnexportedConsts(fset *token.FileSet, gd *ast.GenDecl, out map[string]unexportedDecl) {
+	var prevType ast.Expr
+	var prevVals []ast.Expr
+	for idx, sp := range gd.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		effType, effVals := effectiveConstSpec(token.CONST, vs, prevType, prevVals)
+		if len(vs.Values) > 0 {
+			prevType, prevVals = vs.Type, vs.Values
+		}
+		recordUnexportedConstSpec(fset, idx, vs, effType, effVals, out)
+	}
+}
+
+func recordUnexportedConstSpec(fset *token.FileSet, specIdx int, vs *ast.ValueSpec, effType ast.Expr, effVals []ast.Expr, out map[string]unexportedDecl) {
+	for i, nm := range vs.Names {
+		if nm.Name == "_" || nm.IsExported() {
+			continue
+		}
+		val, valNode := exportedValueRHS(fset, token.CONST, specIdx, effType, effVals, i)
+		var ns []ast.Node
+		if effType != nil {
+			ns = append(ns, effType)
+		}
+		if valNode != nil {
+			ns = append(ns, valNode)
+		}
+		out[nm.Name] = unexportedDecl{
+			line:  fmt.Sprintf("ref-const:%s:%s%s", nm.Name, formatASTNode(fset, effType), val),
+			nodes: ns,
+		}
+	}
+}
+
+func collectDeclIdentRefs(node ast.Node, unexported map[string]unexportedDecl, out *[]string) {
 	if node == nil {
 		return
 	}
 	ast.Inspect(node, func(n ast.Node) bool {
-		return visitTypeIdentNode(n, unexported, out)
+		return visitDeclIdentNode(n, unexported, out)
 	})
 }
 
-func visitTypeIdentNode(n ast.Node, unexported map[string]*ast.TypeSpec, out *[]string) bool {
+func visitDeclIdentNode(n ast.Node, unexported map[string]unexportedDecl, out *[]string) bool {
 	switch x := n.(type) {
 	case *ast.Field:
-		collectExprTypeRefs(x.Type, unexported, out)
+		collectExprDeclRefs(x.Type, unexported, out)
 		return false
 	case *ast.SelectorExpr:
-		collectExprTypeRefs(x.X, unexported, out)
+		collectExprDeclRefs(x.X, unexported, out)
 		return false
 	case *ast.TypeSpec:
-		collectFieldListTypeRefs(x.TypeParams, unexported, out)
-		collectExprTypeRefs(x.Type, unexported, out)
+		collectFieldListDeclRefs(x.TypeParams, unexported, out)
+		collectExprDeclRefs(x.Type, unexported, out)
 		return false
 	case *ast.FuncDecl:
-		collectFieldListTypeRefs(x.Recv, unexported, out)
-		collectExprTypeRefs(x.Type, unexported, out)
+		collectFieldListDeclRefs(x.Recv, unexported, out)
+		collectExprDeclRefs(x.Type, unexported, out)
 		return false
 	case *ast.Ident:
-		if unexported[x.Name] != nil {
+		if _, ok := unexported[x.Name]; ok {
 			*out = append(*out, x.Name)
 		}
 	}
 	return true
 }
 
-func collectExprTypeRefs(e ast.Expr, unexported map[string]*ast.TypeSpec, out *[]string) {
+func collectExprDeclRefs(e ast.Expr, unexported map[string]unexportedDecl, out *[]string) {
 	if e != nil {
-		collectTypeIdentRefs(e, unexported, out)
+		collectDeclIdentRefs(e, unexported, out)
 	}
 }
 
-func collectFieldListTypeRefs(fl *ast.FieldList, unexported map[string]*ast.TypeSpec, out *[]string) {
+func collectFieldListDeclRefs(fl *ast.FieldList, unexported map[string]unexportedDecl, out *[]string) {
 	if fl != nil {
-		collectTypeIdentRefs(fl, unexported, out)
+		collectDeclIdentRefs(fl, unexported, out)
 	}
 }
 

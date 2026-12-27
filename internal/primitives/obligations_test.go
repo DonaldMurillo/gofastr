@@ -220,17 +220,23 @@ obligations:
 		t.Fatalf("non-test TS verified_by should fail lint, got: %s", got)
 	}
 
-	baseAPI := "package p\nimport \"time\"\ntype hidden struct{ Promoted int }\ntype privAlias int\ntype PublicAlias = privAlias\ntype Public struct{ hidden }\nconst (\n\tFirst = iota\n\tSecond\n)\nvar Default = 1\nfunc Now() time.Time { return time.Time{} }\n"
+	baseAPI := "package p\nimport \"time\"\ntype hidden struct{ Promoted int }\ntype privAlias int\ntype PublicAlias = privAlias\ntype Public struct{ hidden }\nconst privBase = 1\nconst privDerived = privBase + 1\nconst privLen = 8\nconst privUnused = 99\nconst PublicConst = privDerived\ntype PublicBuf [privLen]byte\nconst (\n\tFirst = iota\n\tSecond\n)\nvar Default = 1\nfunc Now() time.Time { return time.Time{} }\n"
 	for name, edited := range map[string]string{
 		"iota-shift":       strings.Replace(baseAPI, "\tFirst = iota\n", "\tZero = iota\n\tFirst\n", 1),
 		"untyped-var":      strings.Replace(baseAPI, "var Default = 1", "var Default = 1.5", 1),
 		"embedded-hidden":  strings.Replace(baseAPI, "Promoted int", "Promoted string", 1),
 		"alias-underlying": strings.Replace(baseAPI, "type privAlias int", "type privAlias string", 1),
+		"private-const":    strings.Replace(baseAPI, "const privBase = 1", `const privBase = "x"`, 1),
+		"const-array-len":  strings.Replace(baseAPI, "const privLen = 8", "const privLen = 16", 1),
 		"import-swap":      strings.Replace(baseAPI, `import "time"`, `import time "example.org/faketime"`, 1),
 	} {
 		if exportedAPISignature([]byte(baseAPI)) == exportedAPISignature([]byte(edited)) {
 			t.Errorf("exportedAPISignature missed %s change", name)
 		}
+	}
+	unusedEdit := strings.Replace(baseAPI, "const privUnused = 99", "const privUnused = 100", 1)
+	if exportedAPISignature([]byte(baseAPI)) != exportedAPISignature([]byte(unusedEdit)) {
+		t.Errorf("unreferenced private const edit should not change exportedAPISignature")
 	}
 }
 
