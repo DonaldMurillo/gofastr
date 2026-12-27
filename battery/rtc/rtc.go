@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mountpath"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
@@ -380,7 +381,10 @@ func (s *Signaler) originAllowed(r *http.Request) bool {
 	if len(r.Header.Values("Origin")) > 1 {
 		return false
 	}
-	return netguard.OriginAllowed(r, nil)
+	if !netguard.OriginAllowed(r, nil) {
+		return false
+	}
+	return !handler.IsCrossOriginFetchMetadata(r)
 }
 
 func (s *Signaler) refuse(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, params map[string]any) {

@@ -20,6 +20,10 @@ code:
   - framework/ui/sortablelist.go
   - framework/ui/selection.go
 invariants:
+  - id: floating-selection-action-contrast
+    rule: A secondary button, the variant the floating Selection bar takes, has a distinct fill on it in light and dark themes.
+    enforced_by:
+      - test: examples/site.TestGuideLayouts
   - id: diff-is-one-scroller
     rule: DiffViewer is one named Tab stop that scrolls sideways as a whole, every row as wide as the longest line, so a keyboard user passes a long patch in one step and the lines stay aligned.
     enforced_by:
@@ -195,6 +199,10 @@ invariants:
     enforced_by:
       - test: framework/ui.TestJSONViewerEllipsizeStringsKeepsTheFullValue
       - test: framework/ui.TestJSONViewerEllipsizesRootAndMemberStrings
+  - id: detail-list-values-wrap
+    rule: A DetailList value with no space to break at wraps inside its column at every width.
+    enforced_by:
+      - test: framework/ui.TestDetailListLongValueWraps
 decisions:
   - id: filter-toolbar-is-a-get-form
     date: 2026-11-16

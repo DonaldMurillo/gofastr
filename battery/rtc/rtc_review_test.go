@@ -22,11 +22,11 @@ func TestMigratingPeerGetsNoSpuriousLeave(t *testing.T) {
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
 
-	oldX, _ := join(t, base2, "room1", "pX")
+	oldX, _ := joinAs(t, base2, "room1", "pX", "u1")
 	defer oldX.close()
 	waitFor(t, 3*time.Second, func() bool { return hasPeer(s1, "room1", "pX") }, "S1 sees remote pX")
 
-	newX, _ := join(t, base1, "room1", "pX")
+	newX, _ := joinAs(t, base1, "room1", "pX", "u1")
 	defer newX.close()
 
 	// The remote join mirror and the local join, in either order.
@@ -57,7 +57,7 @@ func TestReconnectSnapshotOutrunsAppliedEvents(t *testing.T) {
 	s := newTestSignaler(t, Config{})
 	base := startSignaler(t, s)
 
-	a, _ := join(t, base, "room1", "pA")
+	a, _ := joinAs(t, base, "room1", "pA", "uA")
 	b, _ := join(t, base, "room1", "pB")
 	defer b.close()
 
@@ -66,7 +66,7 @@ func TestReconnectSnapshotOutrunsAppliedEvents(t *testing.T) {
 	last := a.expectEnv(t, "status")
 
 	a.close()
-	re, snap2 := join(t, base, "room1", "pA")
+	re, snap2 := joinAs(t, base, "room1", "pA", "uA")
 	defer re.close()
 	if snap2.Sequence <= last.Sequence {
 		t.Fatalf("reconnect snapshot sequence %d must exceed the last applied event %d", snap2.Sequence, last.Sequence)

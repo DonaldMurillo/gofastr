@@ -286,11 +286,11 @@ type lazyStyle struct {
 }
 
 var (
-	prepareInteractiveOnce sync.Once
-	interactiveRegOnce     sync.Once
+	interactiveRegOnce sync.Once
 )
 
 func init() {
+	registry.OnPrepare(EnsureRegistered)
 	registry.OnResolveBehavior(resolveBuiltinBehavior)
 }
 
@@ -330,9 +330,6 @@ func (s *lazyStyle) ensure() *registry.Style {
 		registry.RegisterBuiltins(func() {
 			s.reg = registry.RegisterStyle(s.name, s.fn)
 		})
-	})
-	prepareInteractiveOnce.Do(func() {
-		registry.OnPrepare(EnsureRegistered)
 	})
 	return s.reg
 }

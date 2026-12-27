@@ -263,6 +263,14 @@ func refuseUndecodedMediaType(w http.ResponseWriter, r *http.Request, forms bool
 	return true
 }
 
+// queryTokenOnly reports a bodyless POST with no Content-Type that carries
+// its magic-link token in the query string, the form the v0.45 upgrade note
+// told scripted clients to send. There is no body to misparse, and
+// rejectCrossSiteForm has already refused a cross-site sender.
+func queryTokenOnly(r *http.Request) bool {
+	return r.ContentLength == 0 && r.Header.Get("Content-Type") == "" && r.URL.Query().Get("token") != ""
+}
+
 func allowAddress(ctx context.Context, rl *RateLimiter, email string) bool {
 	if rl == nil {
 		return true
@@ -548,6 +556,9 @@ func (p *MagicLinkPlugin) confirmHandler(w http.ResponseWriter, r *http.Request)
 
 func (p *MagicLinkPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
 	if rejectCrossSiteForm(w, r) {
+		return
+	}
+	if !queryTokenOnly(r) && refuseUndecodedMediaType(w, r, true) {
 		return
 	}
 	if p.verifyLimit != nil && !p.verifyLimit.guard(w, r) {

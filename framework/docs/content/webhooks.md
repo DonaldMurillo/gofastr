@@ -262,8 +262,15 @@ bodyless `test`, `replay` and `rotate-secret` posts included.
 A replay re-queues one dead delivery for a fresh run of the retry
 schedule, so each replay costs at most `MaxAttempts` sends; only a dead
 delivery can be replayed. The test cooldown, like the caps, is checked
-before the write: parallel tests can pass it by a few. A user can resume
-(`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
+before the write: parallel tests can pass it by a few. The Manager finds
+the last test with the store's `LastDeliveryForEvent(ctx, subscriberID,
+event)`, which `MemoryStore` and `SQLStore` have: the newest delivery by
+`CreatedAt` for that exact event, or `(nil, nil)` when there is none. A
+custom store without it still works, but each test then calls
+`ListDeliveries(ctx, subscriberID, 0)`, where a limit of 0 must return every
+delivery. A store that returns none for 0 lets tests skip the cooldown.
+
+A user can resume (`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
 suspension. To suspend a user, have `Options.AuthorizeScoped` refuse them,
 or delete their webhooks.
 
@@ -360,7 +367,7 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 
 Because customers supply webhook destination URLs, outbound delivery enforces strict network guards (`core/netguard`):
 - **HTTPS:** the `webhookapi` routes refuse a URL that is not `https://` unless `AllowHTTP` is set. `Manager.Subscribe` called from Go also accepts `http://`, except for a subscriber with a stored credential (`Subscriber.Auth`), which needs `https://` unless `Options.AllowPlaintextAuth` is set.
-- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), IPv6 ULA, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/96`, and `64:ff9b:1::/48`), SIIT (`::ffff:0:0:0/96`), 6to4, and Teredo addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU). Registration and `ResolveGuard` run `netguard.CheckHostLiteral` before DNS (refusing trailing-dot and Unicode IDNA internal names, ambiguous leading-zero IPv4 hosts, IPv6 zone IDs, and legacy internal IPv4 spellings, while skipping DNS only for canonical public IP literals so non-canonical public spellings still resolve through the guarded lookup). A delivery refused in the dial hook stores the last error "refused: the URL points to a private or internal address", without the address.
+- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), IPv6 ULA, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/96`, and `64:ff9b:1::/48`), SIIT (`::ffff:0:0:0/96`), 6to4, and Teredo addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU). Registration and `ResolveGuard` run `netguard.CheckHostLiteral` before DNS (refusing trailing-dot and Unicode IDNA internal names, ambiguous leading-zero IPv4 hosts, internal IPv6 zone IDs, and legacy internal IPv4 spellings, while skipping DNS only for canonical public IP literals so non-canonical public spellings still resolve through the guarded lookup). A delivery refused in the dial hook stores the last error "refused: the URL points to a private or internal address", without the address.
 - **Redirects refused:** `3xx` responses are not followed on the default client, on a caller-supplied `Options.HTTPClient` whose `CheckRedirect` is `nil`, on deliveries carrying `Subscriber.Auth`, or on any owner/tenant subscriber (even if the global client sets a custom `CheckRedirect`), preventing redirect-to-localhost bypasses and secret or signed-payload leakage.
 - **Timeouts & response caps:** short per-attempt timeouts and small response body caps prevent slowloris or memory-exhaustion attacks from hostile receivers.
 

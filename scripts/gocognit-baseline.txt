@@ -25,14 +25,11 @@
 29 battery/admin/rbac_text_security_test.go TestRBACRefusesUnstorableNames
 37 battery/admin/readhook_parity_security_test.go TestReadHookParityAdmin
 22 battery/admin/shell.go (*Battery).navGroups
-16 battery/auth/account_claim.go (*AuthManager).claimAccount
 20 battery/auth/apitoken_identity_test.go TestSQLAPITokenStore_AdminListAndRevoke
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
-27 battery/auth/apitoken_routes.go (*TokensPlugin).requireSessionUserID
 30 battery/auth/apitoken_scope_envelope_test.go TestScopesRoundTripEveryReadSurface
-17 battery/auth/apitoken_test.go TestTokensPlugin_CreateListRevoke
 23 battery/auth/bff.go bffOriginGuard
 23 battery/auth/bff_security_test.go TestBFFOriginEchoAllowlistOnly
 35 battery/auth/e2e_happy_path_test.go TestE2E_HappyPath_FullAuthLifecycle
@@ -324,8 +321,6 @@
 21 battery/queue/queue_security_test.go TestUnknownTypeJobDropIsObservable
 18 battery/queue/queue_test.go (*mockRedis).evalMove
 20 battery/queue/reclaim_fence_security_test.go TestReclaimRedDoesNotDeleteNewerClaim
-66 battery/queue/redis.go (*RedisQueue).Dequeue
-34 battery/queue/redis.go (*RedisQueue).promoteDue
 20 battery/queue/redis_erase_test.go TestEraseRemovesRedisJobs
 17 battery/queue/redis_live_test.go (*liveRedis).read
 16 battery/queue/redis_live_test.go TestEraseDeepPayloadOnLiveRedis
@@ -360,7 +355,6 @@
 26 battery/rtc/peer_recheck_security_test.go TestTURNRefreshSkipsRevokedPeer
 19 battery/rtc/rtc.go New
 19 battery/rtc/seat_flood_security_test.go TestSeatFloodRedCapsSocketsPerUser
-21 battery/rtc/seat_replica_security_test.go TestCapEvictionKeepsRemotePeer
 17 battery/rtc/turn.go validEndpointPort
 23 battery/rtc/turn.go validICEURLs
 28 battery/rtc/wsclient_test.go (*wsClient).recv
@@ -499,7 +493,6 @@
 52 battery/webhook/zero_due_test.go TestZeroAttemptIsDue
 21 benchmarks/apps/registration_test.go TestBenchRejectsInvalidEntities
 24 cmd/affected/main.go (*testReadSet).parse
-18 cmd/affected/main.go closure
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
 45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
@@ -1373,7 +1366,6 @@
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
-20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
 25 core/webbotauth/sfv.go (*sfParser).parseNumber
 18 core/webbotauth/webbotauth.go (*Verifier).VerifyRequest
 17 core/webbotauth/webbotauth.go agentRefFor
@@ -1667,7 +1659,6 @@
 27 framework/crud/mask_security_test.go TestMaskChangedAfterConstructionAppliesOnRepublish
 20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
 34 framework/crud/mcp.go bodyToolSchema
-22 framework/crud/mcp.go runToolRequest
 18 framework/crud/mcp.go toolFieldsOf
 26 framework/crud/mcp_filter_shapes_test.go TestMCPListToolFilterShapes
 17 framework/crud/mcp_int_reference_test.go TestMCPToolSchemasTypeAReferenceByItsTargetKey
@@ -1716,7 +1707,6 @@
 59 framework/crud/text_storage_security_test.go TestTextWritesRefuseBadBytes
 36 framework/crud/timestamp_layout_test.go TestLegacyTimestampLayouts
 17 framework/crud/timestamp_layout_test.go TestTypedQueryRefusesLegacyTimestamps
-26 framework/crud/typed_query.go (*TypedQuery).UpdateAll
 19 framework/crud/typed_query.go widenDates
 45 framework/crud/typed_query.go widenStructDates
 22 framework/crud/upload_orphan_security_test.go TestFailedCreateLeavesNoOrphanUpload
@@ -2015,7 +2005,6 @@
 22 framework/headless/confirm_wording_test.go TestConfirmWordingRefusals
 26 framework/headless/datepicker.go (DatePickerProps).check
 17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
-19 framework/headless/gallery.go galleryItem
 16 framework/headless/harness_test.go TestATextBindNeedsAFillablePart
 16 framework/headless/harness_test.go TestEveryCaseMeetsTheUniversalContract
 31 framework/headless/harness_test.go TestEveryControlHasAName
@@ -2355,7 +2344,6 @@
 67 framework/ui/extraattrs_contract_test.go TestExtraAttrsForwardingIsSanitized
 20 framework/ui/filtertoolbar_test.go TestFacetKeepsUnlistedValue
 26 framework/ui/gallery.go Gallery
-20 framework/ui/gauge.go Gauge
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 42 framework/ui/highlight.go tokenize
 134 framework/ui/icon_usage_test.go TestSiteAndFrameworkIconNamesAreVendored
@@ -2577,11 +2565,6 @@
 19 internal/analyzers/floatnum/floatnum.go decodeTarget
 36 internal/analyzers/floatnum/floatnum.go passthroughs
 22 internal/analyzers/floatnum/floatnum.go recordUseNumberOptions
-53 internal/analyzers/fmtformat/fmtformat.go diagnose
-22 internal/analyzers/fmtformat/fmtformat.go fnReturnsTainted
-18 internal/analyzers/fmtformat/fmtformat.go isEncoder
-18 internal/analyzers/fmtformat/fmtformat.go run
-30 internal/analyzers/fmtformat/fmtformat.go taint
 74 internal/analyzers/growmap/growmap.go checkBody
 18 internal/analyzers/growmap/growmap.go deferReleased
 23 internal/analyzers/growmap/growmap.go derivesFrom
@@ -2930,10 +2913,6 @@
 36 internal/retired/scan.go scanAttrs
 18 internal/retired/set.go (*Set).Check
 26 internal/retired/set.go (*Set).checkBody
-20 internal/reviewgate/find_codex_test.go TestCodexFoundOffPath
-40 internal/reviewgate/find_codex_test.go TestHookWarnsWithoutReviewer
-80 internal/reviewgate/review3_test.go TestClaudeReviewsWhenCodexIsMissing
-20 internal/reviewgate/review3_test.go setup
 16 internal/scratchdir/scratchdir.go removeTree
 17 internal/sdlisten/sdlisten_test.go TestInheritedReadsTheProtocol
 58 internal/sourcewalk/walk.go Walk
@@ -2982,7 +2961,6 @@
 19 internal/telemetry/writer_review_internal_test.go TestWindowEndKeepsTheNewestLongLines
 17 internal/telemetry/writer_test.go TestWriterHoldsTheDiskCap
 20 internal/telemetry/writer_test.go TestWriterWritesDayFilesTheStoreReads
-22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
 21 internal/testapps/ecommerce/app/entities/client/client.go sseLineSplitter

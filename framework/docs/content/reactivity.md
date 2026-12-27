@@ -46,7 +46,7 @@ Polling refreshes passive UI without holding an open connection or needing cross
 - `data-cui-poll` takes a Go duration (minimum `5s`) with automatic jitter.
 - Identical HTML responses skip DOM writes so focus and scroll stay untouched; swaps pause while a user is typing or navigating inside the region, and restore focus by `id` or `href` afterward.
 - Polls pause automatically when off-screen or when the browser tab is hidden, and back off on errors.
-- **Stop on completion:** return header `X-Gofastr-Poll-Stop: 1` (or remove the `data-cui-poll` marker) when a job reaches a terminal state.
+- **Stop on completion:** return header `X-Gofastr-Poll-Stop: 1` (or remove the polling element itself from the DOM) when a job reaches a terminal state; removing only the `data-cui-poll` attribute from a mounted element does not stop an active poll.
 
 **Widget level:** call `Builder.Poll(interval)` (and optionally `Builder.PollTerminal(fn)`) to refresh a widget's `/state` signals on a cadence:
 

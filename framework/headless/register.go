@@ -7,11 +7,11 @@ import (
 )
 
 var (
-	builtinsOnce        sync.Once
-	prepareHeadlessOnce sync.Once
+	builtinsOnce sync.Once
 )
 
 func init() {
+	uiregistry.OnPrepare(EnsureRegistered)
 	uiregistry.OnResolveBehavior(resolveBuiltinBehavior)
 }
 
@@ -96,9 +96,6 @@ func resolveBuiltinBehavior(name string) bool {
 }
 
 func registerLazyBehavior(once *sync.Once, fn func()) {
-	prepareHeadlessOnce.Do(func() {
-		uiregistry.OnPrepare(EnsureRegistered)
-	})
 	once.Do(func() {
 		uiregistry.RegisterBuiltins(fn)
 	})

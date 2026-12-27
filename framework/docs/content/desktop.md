@@ -82,7 +82,7 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 
 | Capability | Methods | Permission |
 | --- | --- | --- |
-| `window` | `title`, `setTitle`, `snapshot`, `startDrag`, `setChrome`, `setPath` | none |
+| `window` | `title`, `setTitle`, `snapshot`, `startDrag` *(WebView-only helper; not an HTTP bridge route)*, `setChrome`, `setPath` | none |
 | `windows` | `open`, `openSettings`, `focus`, `close`, `list`, `post`, `broadcast`, `self` | none (`close` refuses `"main"`) |
 | `dialogs` | `openFile`, `saveFile`, `openFolder` | none (user-mediated) |
 | `clipboard` | `readText`, `writeText` | `clipboard:read`, `clipboard:write` |
@@ -112,7 +112,9 @@ err = fm.ShowFolder(ctx, exportsDir)  // opens the folder itself
 
 Both take an absolute path that exists. They answer `invalid_input` for a relative path or a `ShowFolder` target that is not a folder, `not_found` for a missing one and `cancelled` when the context ends. Go code needs no grant; a page calls `fs.reveal` or `fs.showFolder` with a granted path. Neither ever opens the file or starts an app bundle.
 
-> **Not tested yet:** opening Finder on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) and Explorer on a real Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)). Linux is tested.
+When the folder is an `.app` or another package, Finder opens it with the first item inside selected. A package with nothing visible inside is selected in its parent folder instead.
+
+> **Not tested yet:** `ShowFolder` on an `.app` in a Finder window ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) and Explorer on a real Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)). `Reveal` in Finder and Linux are tested.
 
 On Linux the shell asks the file manager over the session bus (`org.freedesktop.FileManager1`: GNOME Files, Dolphin, Nemo, Caja and others). When none answers, both calls open the folder in the default folder app, without selecting the file, and answer `unsupported` when there is no such app.
 
@@ -161,7 +163,7 @@ A shell of your own reports a click by calling `WindowConfig.OnNotificationClick
 
 Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
 
-Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`) and fails with one of a closed set of error codes: `denied` (`desktop.CodeDenied`), `unsupported`, `invalid_input`, `cancelled`, `not_found`, or `internal`. A 5xx body never carries internal error text.
+Every HTTP bridge call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`)—except `window.startDrag`, which posts directly over the WebView native message channel (calling `/__gofastr/desktop/call/window/startDrag` returns `404`)—and fails with one of a closed set of error codes: `denied` (`desktop.CodeDenied`), `unsupported`, `invalid_input`, `cancelled`, `not_found`, or `internal`. A 5xx body never carries internal error text.
 
 `state` keys a page can reach start with `page.`; the battery's own `windows` and `settings` entries are never page-reachable. Every `state.set` and `state.delete` broadcasts a `state_changed` event with the key, so other windows can listen with `__gofastr.desktop.on('state_changed', fn)`.
 
@@ -212,7 +214,7 @@ if err != nil {
 out, err := exec.CommandContext(ctx, filepath.Join(dir, "bin", "converter"), input).Output()
 ```
 
-> **Not tested yet:** a packaged app with this folder on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)) or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)), its signing and its updates included. Linux is tested.
+> **Not tested yet:** a notarized app with this folder on a second Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)), and any packaged app with it on a real Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210)), its signing and its updates included. On a Mac, building, signing, running and updating are tested. Linux is tested.
 
 - **Where it goes:** `Contents/Resources/resources` in a macOS bundle, `<Name>.resources` beside `<Name>.exe`, `resources/` in a Linux archive. A `.deb` keeps the Linux layout under `/usr/lib/<package>`. Linux needs `--format=deb` or `--format=tar.gz`: a plain executable carries no folder.
 - **While developing:** `gofastr desktop run` packages nothing. Set `GOFASTR_DESKTOP_RESOURCES` to the absolute path of the folder. A packaged app ignores the variable, so nothing in a user's environment can point it at other programs.

@@ -39,9 +39,9 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 | **Suite 2: Full-UI** | Post-optimization `gofastr` (`render.Node` single-buffer streaming) | 2026-12-12 | `c23c175a0`\* | [`REPORT.md`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/REPORT.md) | [`full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/`](full-ui/results/2026-12-12-docker-1vcpu-1gib-gofastr-node/) | [`full-ui/run.ps1`](full-ui/run.ps1) |
 | **Suite 2: Full-UI** | 4-stack post-nav optimization + visual parity (with painted / behaviours / quiet phase splits, Docker `arm64`) | 2026-12-19 | `fedcc1d0a`\* | [Section 3.4](#34-post-navigation-optimization--visual-parity-2026-12-19-docker-arm64) | [`full-ui/results/2026-12-19-docker-1vcpu-1gib/`](full-ui/results/2026-12-19-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 3: DB + Markdown SSR** | 4-stack FieldNotes (`gofastr`, `htmx`, `nextjs`, `astro`) — SQLite WAL + live GFM Markdown | 2026-12-12 | `58b58b3a2`\* | [`REPORT.md`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/REPORT.md) | [`db-ssr/results/2026-12-12-docker-1vcpu-1gib/`](db-ssr/results/2026-12-12-docker-1vcpu-1gib/) | [`db-ssr/run.ps1`](db-ssr/run.ps1) |
-| **Suite 1: Barebones** | 3-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [`REPORT.md`](results/2026-12-27-docker-1vcpu-1gib/REPORT.md) | [`results/2026-12-27-docker-1vcpu-1gib/`](results/2026-12-27-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
-| **Suite 2: Full-UI** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [`REPORT.md`](full-ui/results/2026-12-27-docker-1vcpu-1gib/REPORT.md) | [`full-ui/results/2026-12-27-docker-1vcpu-1gib/`](full-ui/results/2026-12-27-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
-| **Suite 3: DB + Markdown SSR** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [`REPORT.md`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/REPORT.md) | [`db-ssr/results/2026-12-27-docker-1vcpu-1gib/`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
+| **Suite 1: Barebones** | 3-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`results/2026-12-27-docker-1vcpu-1gib/`](results/2026-12-27-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
+| **Suite 2: Full-UI** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`full-ui/results/2026-12-27-docker-1vcpu-1gib/`](full-ui/results/2026-12-27-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
+| **Suite 3: DB + Markdown SSR** | 4-stack post-memory optimization (`gofastr`, `htmx`, `nextjs`, `astro` 7, Docker `linux/amd64`) | 2026-12-27 | `0feb2922a` | [Section 3.5](#35-production-memory--runtime-footprint-pass-2026-12-27-docker-linuxamd64) | [`db-ssr/results/2026-12-27-docker-1vcpu-1gib/`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
 
 *\*Transparency note on recorded `HEAD` provenance:* Each capture's `env.json` / `REPORT.md` stamps `git rev-parse --short HEAD` at the moment the benchmark ran, while the corresponding benchmark suite or optimization work was still uncommitted in the working tree before being committed later on this branch:
 - `6e6dc10b8` was `HEAD` when Suites 1 and 2 were authored and captured (committed together in `55125a5f5`).
@@ -119,7 +119,12 @@ Following the production runtime memory pass (`0feb2922a`: production `GOGC=50` 
 | **DB-SSR — Astro 7 SSR** | — | 93.20 MiB | 117.73 MiB | 26.28 MiB | 647.7 / 705.3 req/s | Leads GoFastr on `ssr_catalog_db` (`678.2` vs. `585.6 req/s`) via native C `node:sqlite` |
 | **DB-SSR — Next.js 15** | — | 93.56 MiB | 140.35 MiB | 36.42 MiB | 93.9 / 106.7 req/s | 3.8× higher idle RSS, 2.0× higher peak RSS, 6.4×–11.6× slower than GoFastr |
 
-*(Full per-workload tables and raw JSON captures: [`results/2026-12-27-docker-1vcpu-1gib/REPORT.md`](results/2026-12-27-docker-1vcpu-1gib/REPORT.md), [`full-ui/results/2026-12-27-docker-1vcpu-1gib/REPORT.md`](full-ui/results/2026-12-27-docker-1vcpu-1gib/REPORT.md), and [`db-ssr/results/2026-12-27-docker-1vcpu-1gib/REPORT.md`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/REPORT.md).)*
+Raw JSON captures: [`results/2026-12-27-docker-1vcpu-1gib/`](results/2026-12-27-docker-1vcpu-1gib/), [`full-ui/results/2026-12-27-docker-1vcpu-1gib/`](full-ui/results/2026-12-27-docker-1vcpu-1gib/), and [`db-ssr/results/2026-12-27-docker-1vcpu-1gib/`](db-ssr/results/2026-12-27-docker-1vcpu-1gib/). To print the per-workload tables for the first two from the committed JSON, run from `benchmarks/compare/`:
+
+```bash
+node harness/browser/report.mjs --dir results/2026-12-27-docker-1vcpu-1gib
+node full-ui/harness/report-full.mjs --dir full-ui/results/2026-12-27-docker-1vcpu-1gib
+```
 
 ---
 

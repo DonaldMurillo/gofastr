@@ -20,6 +20,19 @@ invariants:
       - test: core-ui/registry.TestRegisterAfterFreezePanics
       - test: core-ui/registry.TestRegisterBehaviorAfterFreezePanics
       - test: core-ui/registry.TestRuntimeStyleRegistersAfterFreeze
+  - id: preparers-finish-before-a-read
+    rule: Every function OnPrepare registered runs to its end before any read of the catalog or Freeze returns, for the reader that starts them and for every reader that arrives meanwhile, so no caller sees a half-registered catalog.
+    enforced_by:
+      - test: core-ui/registry.TestReadersWaitForPreparers
+    judge: Does this change read the catalog (Lookup, All, Behaviors, Template, IsMarkerAttr) inside an OnPrepare function, or inside a sync.Once body one of them runs?
+  - id: kit-is-listed-before-any-render
+    rule: framework/ui, framework/headless and core-ui/interactive queue their registration with OnPrepare from init, so a manifest built before the first page render, as when manifest.js is the first request after a deploy, lists every kit style and behaviour.
+    enforced_by:
+      - test: benchmarks/apps.TestManifestBeforeAnyPageListsTheKit
+  - id: freeze-outlives-builtin-registration
+    rule: Freeze waits for a RegisterBuiltins already running, so the catalog is frozen once both return.
+    enforced_by:
+      - test: core-ui/registry.TestFreezeOutlivesBuiltinRegistration
   - id: version-addresses-served-bytes
     rule: An entry's CSS, served CSS and version are cached per theme hash, the version is the hash of the theme hash and the served (minified when Enabled) bytes, and EvictTheme drops all three for that hash from every entry.
     enforced_by:

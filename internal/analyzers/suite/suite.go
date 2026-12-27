@@ -1,7 +1,7 @@
 // Package suite is the set of go/analysis analyzers GoFastr runs under go
 // vet -vettool: the repo's own type-aware analyzers, each wrapped in
 // allow.Guard, then stock x/tools passes. cmd/vettool runs it over this
-// repo through make analyze, the pre-commit hook and CI; the gofastr CLI
+// repo through make analyze, the pre-push hook and CI; the gofastr CLI
 // carries the same set so gofastr verify runs it over an app.
 package suite
 
@@ -36,6 +36,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/fieldtypeswitch"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/fixedtmp"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/floatnum"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/fmtformat"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/hygiene"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/intwrap"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/keytrim"
@@ -140,6 +141,7 @@ var repoAnalyzers = []*analysis.Analyzer{
 
 	allow.Guard(embedskip.Analyzer),
 	allow.Guard(floatnum.Analyzer),
+	allow.Guard(fmtformat.Analyzer),
 	allow.Guard(quoteident.Analyzer),
 
 	allow.Guard(keytrim.Analyzer),
@@ -188,7 +190,6 @@ var repoAnalyzers = []*analysis.Analyzer{
 	// Held back: fixture-tested and not registered, for the reason after
 	// each name.
 	//
-	//   fmtformat — 4 findings, all false positives on the consumer-side fix.
 	//   testgap — 40 findings; a test-quality heuristic, not an invariant.
 }
 

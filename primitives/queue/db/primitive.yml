@@ -60,6 +60,10 @@ invariants:
     rule: Close of a queue that never started returns at once.
     enforced_by:
       - test: battery/queue.TestCloseWithoutStartReturns
+  - id: sqlite-index-names-stay
+    rule: On SQLite an index name is still cut and hashed over the whole schema.table string, so reopening a queue with a long schema-qualified table builds no second copy of an index.
+    enforced_by:
+      - test: battery/queue.TestSQLiteQueueKeepsReleasedIndexNames
   - id: enqueue-tx-follows-its-transaction
     rule: EnqueueTx inserts the job on the caller's transaction, so a rollback leaves no job and a commit leaves one.
     enforced_by:

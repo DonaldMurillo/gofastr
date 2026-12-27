@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +113,7 @@ func setupP17WithMagicLink(t *testing.T) (*AuthManager, *TwoFAPlugin, *MagicLink
 		t.Fatalf("HashPassword: %v", err)
 	}
 	user := &BasicUser{ID: "u-1", Email: "alice@example.com", Roles: []string{"user"}}
-	userStore.users["alice@example.com"] = &storeEntry{user: user, hash: hash}
+	userStore.users["alice@example.com"] = &storeEntry{user: user, hash: hash, emailVerified: true}
 	userStore.byID[user.ID] = userStore.users["alice@example.com"]
 	if err := twofa.store.SetTwoFA(context.Background(), user.ID, &TwoFAState{
 		Enabled: true, Secret: GenerateSecret(), Verified: true,
@@ -329,5 +331,82 @@ func TestMagicLinkConfirmRejectsCrossSite(t *testing.T) {
 		if c.Name == "session_id" && c.Value != "" {
 			t.Errorf("SECURITY: [csrf] a cross-site POST redeemed the magic link, bypassing the confirmation step entirely")
 		}
+	}
+}
+
+// On a 2FA-enabled account, both /auth/send-verification and
+// /auth/verify-email must enforce positive TwoFactorVerified (refusing
+// pre-enrollment sessions with 403 and failing closed with 500 on a 2FA
+// store lookup error).
+func TestEmailVerification_RequiresSteppedUpSessionOn2FAAccount(t *testing.T) {
+	mgr, twofa, _, r := setupP17WithMagicLink(t)
+	ctx := context.Background()
+
+	// Pre-enrollment session: PendingTwoFactor=false, TwoFactorVerified=false.
+	preEnroll, err := mgr.SessionStore().Create(ctx, "u-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stepped-up session: TwoFactorVerified=true.
+	stepped, err := mgr.SessionStore().Create(ctx, "u-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SessionStore().(SessionTwoFAMarker).MarkTwoFactorVerified(ctx, stepped.Token); err != nil {
+		t.Fatal(err)
+	}
+
+	evPlugin, err := PluginAs[*EmailVerificationPlugin](mgr, "email-verification")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawTok, err := createPurposeToken(ctx, evPlugin.store, purposeVerify, "u-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedTok := evPlugin.linkToken(rawTok, "alice@example.com")
+
+	sendReq := func(cookie string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/auth/send-verification", nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(&http.Cookie{Name: "session_id", Value: cookie})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	verifyReq := func(cookie string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/auth/verify-email?token="+url.QueryEscape(signedTok), nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(&http.Cookie{Name: "session_id", Value: cookie})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := sendReq(preEnroll.Token); w.Code != http.StatusForbidden {
+		t.Errorf("SECURITY: /auth/send-verification accepted pre-enrollment session: %d %s", w.Code, w.Body.String())
+	}
+	if w := verifyReq(preEnroll.Token); w.Code != http.StatusForbidden {
+		t.Errorf("SECURITY: /auth/verify-email accepted pre-enrollment session: %d %s", w.Code, w.Body.String())
+	}
+
+	// Store failure must fail closed with 500 on both endpoints.
+	errStore := &toggleErrTwoFAStore{TwoFAStore: twofa.store, err: errors.New("2fa store down")}
+	errStore.failing.Store(true)
+	twofa.store = errStore
+	if w := sendReq(preEnroll.Token); w.Code != http.StatusInternalServerError {
+		t.Errorf("SECURITY: /auth/send-verification did not fail closed on 2FA lookup error: %d %s", w.Code, w.Body.String())
+	}
+	if w := verifyReq(preEnroll.Token); w.Code != http.StatusInternalServerError {
+		t.Errorf("SECURITY: /auth/verify-email did not fail closed on 2FA lookup error: %d %s", w.Code, w.Body.String())
+	}
+	errStore.failing.Store(false)
+
+	// Control: stepped-up session passes both.
+	if w := sendReq(stepped.Token); w.Code != http.StatusOK {
+		t.Errorf("stepped-up /auth/send-verification = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if w := verifyReq(stepped.Token); w.Code != http.StatusOK {
+		t.Errorf("stepped-up /auth/verify-email = %d %s, want 200", w.Code, w.Body.String())
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,6 +67,21 @@ func importsAny(f *ast.File, suffixes ...string) bool {
 			if p == s || strings.HasSuffix(p, "/"+s) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// inModule reports whether an import path is module or a package under it, a major version such as /v2 included.
+func inModule(path, module string) bool {
+	return path == module || strings.HasPrefix(path, module+"/")
+}
+
+func importsModule(f *ast.File, modules ...string) bool {
+	for _, imp := range f.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err == nil && slices.ContainsFunc(modules, func(m string) bool { return inModule(p, m) }) {
+			return true
 		}
 	}
 	return false

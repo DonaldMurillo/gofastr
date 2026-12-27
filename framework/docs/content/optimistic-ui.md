@@ -99,7 +99,7 @@ ui.SortableList(ui.SortableListConfig{
 
 ### 7. Live field options (`live.Field.Option`)
 
-A button built from `field.Option(ctx, row, mutation, value)` posts `{e, id, field, value, v, k}` to `/__gofastr/live/m/<name>` and paints `data-cui-live-html` at once. A 200 carries the field as the server rendered it, which replaces the prediction; a 409 (the mutation returned `live.ErrConflict`) carries the authoritative value and version with `"error":"Updated elsewhere"`; a 4xx rolls the field back. Other tabs and other users get a bump on the channels the write feeds and sync; the writing tab applies the same bump from the answer's `X-Gofastr-Live-Changes` receipt first and skips it when the stream delivers it. With scripting off the same button is a form post that lands back on the page. See [Live data](live-data.md).
+A button built from `field.Option(ctx, row, mutation, value)` posts `{e, id, field, value, v, fs}` to `/__gofastr/live/m/<name>` and paints `data-cui-live-html` at once. A 200 carries the field as the server rendered it, which replaces the prediction; a 409 (the mutation returned `live.ErrConflict`) carries the authoritative value and version with `"error":"Updated elsewhere"`; a 4xx rolls the field back. Other tabs and other users get a bump on the channels the write feeds and sync; the writing tab applies the same bump from the answer's `X-Gofastr-Live-Changes` receipt first and skips it when the stream delivers it. With scripting off the same button is a form post that lands back on the page. See [Live data](live-data.md).
 
 ### 8. Slow networks & offline state (`ui.NetworkRetryBanner`)
 
@@ -113,7 +113,7 @@ Optimistic primitives never auto-retry—they roll back and let the user retry (
 | Binary toggle or mutually-exclusive group | `ui.ToggleAction` |
 | Drag/keyboard reorder with concurrency | Versioned `ui.SortableList` |
 | Form payload submission | `interactive.OnSubmit` (+ signal swap or `AfterText`) |
-| One field of a record, kept current for every viewer | `live.Field.Option` + `App.Live().Mutation` |
+| One field of a record, kept current for every viewer | `live.Field.Option` + `live.Field.Mutation` |
 
 All button primitives emit `action:start`, `action:committed`, `action:rolled-back`, and `action:untoggle` events if you want to hook custom `aria-live` announcements (`SortableList` announces automatically via `aria-live="polite"`, and `framework/headless` action buttons include a failure status span). Note that a failed `ToggleAction` untoggle stays `committed` silently (nothing to roll back to).
 

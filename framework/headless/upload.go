@@ -28,7 +28,9 @@ type FileUploadProps struct {
 	// Hint is the accepted types and size, described as ID+"-accept".
 	Hint string
 	// MaxMB refuses a larger file as it is chosen; the server still checks. 0 is no limit.
-	MaxMB    int
+	MaxMB int
+	// Accept lists extensions and MIME types; a file outside them is refused as it is chosen.
+	// Windows can report a CSV as a spreadsheet, so list the extension too: ".csv,text/csv".
 	Accept   string
 	Multiple bool
 	Required bool
@@ -107,6 +109,7 @@ func DropHooks(inputID string, s *Strings) html.Attrs {
 	w := s.readOnly()
 	return Mark(Attrs(map[string]string{
 		"data-hui-drop-input": inputID,
+		"data-hui-drop-type":  w.FileWrongType,
 		"data-hui-drop-one":   w.FileSelected,
 		"data-hui-drop-many":  w.FilesSelected,
 	}), "data-hui-drop")
@@ -156,7 +159,7 @@ func registerSpec_upload_1() {
 		Anatomy: []Part{PartRoot, PartDropZone, PartText, PartDropCTA, PartDropHint, PartDropInput, PartDropList, PartDropClear, PartStatus},
 		Hooks: []string{"data-hui-drop", "data-hui-drop-input", "data-hui-drop-list",
 			"data-hui-drop-status", "data-hui-drop-one", "data-hui-drop-many",
-			"data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
+			"data-hui-drop-type", "data-hui-drop-max", "data-hui-drop-big", "data-hui-drop-clear"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return FileUpload(FileUploadProps{Name: "seam-upload", ID: "seam-upload",
 				Label: "Drag an archive here, or ", CTA: "choose a file", Clearable: true, Parts: parts}, s)

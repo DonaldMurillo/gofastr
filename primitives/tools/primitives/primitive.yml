@@ -73,7 +73,6 @@ invariants:
       - test: cmd/primitives.TestPreCommitPrimitivesGateUsesCommitIndex
       - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
       - test: cmd/primitives.TestCodexHookAndStopWireFormat
-      - test: internal/reviewgate.TestPromptIncludesPrimitivesCheckPacket
   - id: check-and-stop-flag-rule-edits
     rule: check and stop flag diffs that edit, remove, or supersede an existing invariant or accepted decision in a primitive.yml or northstar file, so rule weakening is escalated rather than slipped past lint.
     enforced_by:

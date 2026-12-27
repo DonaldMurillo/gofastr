@@ -627,6 +627,38 @@ var schedulerSuffixes = []string{
 }
 
 func (q *DBQueue) schedulerName(suffix string) string {
+	if q.schedulerLegacy[suffix] {
+		return q.legacySchedulerName(suffix)
+	}
+	schema, base := splitSchemaTable(q.table)
+	name := base + suffix
+	if q.dialect != dialectPostgres || len(name) <= maxIdentLen {
+		return joinSchemaTable(schema, name)
+	}
+	cut := pgCut(name)
+	index := strings.HasSuffix(suffix, "_idx")
+	for _, other := range schedulerSuffixes {
+		if other == suffix || pgCut(base+other) != cut {
+			continue
+		}
+		if index || !strings.HasSuffix(other, "_idx") {
+			return q.indexName(suffix)
+		}
+	}
+	return joinSchemaTable(schema, cut)
+}
+
+func pgCut(name string) string {
+	if len(name) > maxIdentLen {
+		return name[:maxIdentLen]
+	}
+	return name
+}
+
+// legacySchedulerName is the name schedulerName gave before it cut only the
+// table part of a schema-qualified queue table: the whole schema.table+suffix
+// string cut to 63 bytes, falling back to legacyIndexName on a collision.
+func (q *DBQueue) legacySchedulerName(suffix string) string {
 	name := q.table + suffix
 	if q.dialect != dialectPostgres || len(name) <= maxIdentLen {
 		return name
@@ -638,20 +670,71 @@ func (q *DBQueue) schedulerName(suffix string) string {
 			continue
 		}
 		if index || !strings.HasSuffix(other, "_idx") {
-			return q.indexName(suffix)
+			return legacyIndexName(q.table, suffix)
 		}
 	}
 	return cut
 }
 
-func pgCut(name string) string {
-	if len(name) > maxIdentLen {
-		return name[:maxIdentLen]
+func legacyIndexName(table, suffix string) string {
+	name := table + suffix
+	if len(name) <= maxIdentLen {
+		return name
 	}
-	return name
+	sum := sha256.Sum256([]byte(table))
+	tag := "_" + hex.EncodeToString(sum[:4])
+	prefixLen := min(max(maxIdentLen-len(suffix)-len(tag), 0), len(table))
+	return table[:prefixLen] + tag + suffix
+}
+
+// keepLegacySchedulerTables makes schedulerName return the pre-upgrade name for
+// each scheduler table and index that exists only under it, so an upgrade keeps
+// its schedules, history and leases instead of starting from empty tables.
+func (s *DurableScheduler) keepLegacySchedulerTables() error {
+	q := s.queue
+	schema, _ := splitSchemaTable(q.table)
+	if q.dialect != dialectPostgres || schema == "" || q.schedulerLegacy != nil {
+		return nil
+	}
+	legacy := make(map[string]bool, len(schedulerSuffixes))
+	indexSchema := schema
+	for _, suffix := range schedulerSuffixes { // tables come before their indexes
+		keep, err := q.keepLegacySchedulerName(schema, indexSchema, suffix)
+		if err != nil {
+			return err
+		}
+		legacy[suffix] = keep
+		if keep && suffix == "_scheduler_occurrences" {
+			indexSchema, _ = splitSchemaTable(q.legacySchedulerName(suffix))
+		}
+	}
+	q.schedulerLegacy = legacy
+	return nil
+}
+
+// keepLegacySchedulerName reports whether only the pre-upgrade name exists. The
+// old cut could drop the schema from a name: such a table was created through
+// the search path, while an index always sits in its table's schema.
+func (q *DBQueue) keepLegacySchedulerName(schema, indexSchema, suffix string) (bool, error) {
+	current, old := q.schedulerName(suffix), q.legacySchedulerName(suffix)
+	oldSchema, base := splitSchemaTable(old)
+	if current == old || base == "" {
+		return false, nil
+	}
+	if strings.HasSuffix(suffix, "_idx") {
+		schema, oldSchema = indexSchema, indexSchema
+	}
+	if has, err := q.pgRelExists(oldSchema, old); err != nil || !has {
+		return false, err
+	}
+	has, err := q.pgRelExists(schema, current)
+	return !has, err
 }
 
 func (s *DurableScheduler) ensureTables() error {
+	if err := s.keepLegacySchedulerTables(); err != nil {
+		return err
+	}
 	tsType := "DATETIME"
 	if s.queue.dialect == dialectPostgres {
 		tsType = "TIMESTAMPTZ"

@@ -67,6 +67,13 @@ func elevated(ctx context.Context, entity string) bool {
 func (ch *CrudHandler) accessAllows(ctx context.Context, perm, id string) bool {
 	ref := access.Ref{Type: ch.Entity.GetName(), ID: id}
 	if elevated(ctx, ref.Type) {
+		scopePerm := access.Permission(perm)
+		if perm == permRefused {
+			scopePerm = access.Permission(ch.Entity.GetTable() + ":write")
+		}
+		if !access.ScopeAllows(ctx, scopePerm) {
+			return false
+		}
 		d := access.GetDecider(ctx)
 		return d == nil || d(ctx, access.GetRoles(ctx), access.Permission(perm), ref) != access.DecisionDeny
 	}

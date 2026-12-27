@@ -61,12 +61,12 @@ func (c *lazyClasses) get() headless.Classes {
 }
 
 var (
-	coreUIOnce    sync.Once
-	prepareUIOnce sync.Once
-	builtinsOnce  sync.Once
+	coreUIOnce   sync.Once
+	builtinsOnce sync.Once
 )
 
 func init() {
+	registry.OnPrepare(EnsureRegistered)
 	registry.OnResolveTemplate(resolveBuiltinTemplate)
 	registry.OnResolveBehavior(resolveBuiltinBehavior)
 }
@@ -126,9 +126,6 @@ func ensureCoreUI() {
 			_ = registry.RegisterTemplate(preset.ConfirmTemplate, confirmDialogTemplate)
 			_ = registry.RegisterTemplate(preset.ToastTemplate, toastTemplate)
 		})
-	})
-	prepareUIOnce.Do(func() {
-		registry.OnPrepare(EnsureRegistered)
 	})
 }
 

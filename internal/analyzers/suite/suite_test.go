@@ -16,8 +16,8 @@ import (
 // TestEveryAnalyzerIsWiredOrExplained closes the hole that let four
 // finished analyzers (reqparamlimit, fmtformat, testgap, discardmutator)
 // sit in internal/analyzers with fixture tests and no line in the registry:
-// they passed their own tests forever while `make analyze`, the
-// pre-commit hook, and CI's vet step never ran them over the repo, and
+// they passed their own tests forever while `make analyze`
+// and CI's vet step never ran them over the repo, and
 // nothing said why. A package here is either registered in
 // suite.go or named in suite.go's prose with the measurement
 // that justifies holding it back. Silence is the one thing it can't be.

@@ -59,12 +59,12 @@ Quick iteration: `go test ./path/to/pkg/` on the packages you touched, plus
 no coverage percentage (for example, `[no test files]`). It names the
 package and continues checking subsequent floors, then exits nonzero.
 
-`make test`, the git hooks and CI run through `cmd/affected`, which
+`make test` and CI run through `cmd/affected`, which
 records the axe and semantic-coverage manifests in a per-checkout
 directory under your user cache instead of the module's `.gofastr/`. A
 manifest the sweep rewrote inside the module was a test input that moved
 on every run, so Go's test cache could never replay the tests that read
-it. The pre-commit hook's `gofastr verify` reads from the same directory.
+it.
 To run a strict `gofastr dev` against what the sweep recorded, export it
 in that shell first; `make clean` removes it:
 
@@ -169,14 +169,16 @@ go vet ./...
 Run the binary audit above, and `./scripts/test-all.sh` if your change is
 more than a local tweak.
 
-The pre-commit hook also runs a model review of the staged change: three
-independent reviews, and the commit fails only when all three request
-changes. The reviewer is the Codex CLI (`codex` on `PATH`, or `CODEX_BIN`);
-without Codex it is the Claude Code CLI on Haiku (`claude` on `PATH`, or
-`CLAUDE_BIN`). With neither, the hook warns and lets the commit through.
-To commit without the review, or to overrule a block after reading
-it, commit with `GOFASTR_SKIP_COMMIT_REVIEW=1` and say why in the commit
-message. `.claude/skills/review-gate/SKILL.md` covers the rest.
+The hooks are short on purpose. Pre-commit builds, checks formatting, the
+complexity gate and the primitives registry, and refuses a secret or a
+credentials file. Commit-msg checks the message. Pre-push runs `go vet` and
+the repo analyzers over the packages you changed and `gofastr verify` over
+the files you changed, about half a minute in all; it reads the files on
+disk, and skips the three when you push a commit you have not checked out.
+Neither hook runs tests, so run `make test` for what you changed. CI runs
+the tests, the coverage floors and the vulnerability scan on every pull
+request, and vet, the analyzers and the contracts over everything your
+change reaches. A failure there blocks the merge.
 
 The hooks and CI refuse a link to a Claude Code session in a commit message
 or a PR description: this repository is public. If a hook stops you, reword

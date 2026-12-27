@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"math"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -12,6 +13,7 @@ import (
 )
 
 const (
+	goDefaultGCPercent       = 100
 	prodDefaultGCPercent     = 50
 	prodCgroupMemFractionNum = 4
 	prodCgroupMemFractionDen = 5
@@ -30,9 +32,11 @@ func applyProdMemoryPolicy() {
 
 func configureProdRuntimeMemory() {
 	if _, set := os.LookupEnv("GOGC"); !set {
-		debug.SetGCPercent(prodDefaultGCPercent)
+		if prev := debug.SetGCPercent(prodDefaultGCPercent); prev != goDefaultGCPercent {
+			debug.SetGCPercent(prev)
+		}
 	}
-	if _, set := os.LookupEnv("GOMEMLIMIT"); !set {
+	if _, set := os.LookupEnv("GOMEMLIMIT"); !set && debug.SetMemoryLimit(-1) == math.MaxInt64 {
 		if limit, ok := detectCgroupMemoryLimit(); ok {
 			soft := (limit / prodCgroupMemFractionDen) * prodCgroupMemFractionNum
 			if soft >= minCgroupMemoryLimit/2 {

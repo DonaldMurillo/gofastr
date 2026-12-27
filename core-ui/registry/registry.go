@@ -226,6 +226,7 @@ var (
 	markerIndexCache map[string][]BehaviorMarkerMatch
 	frozen           bool
 
+	prepareRunMu        sync.Mutex
 	prepareMu           sync.Mutex
 	preparers           []func()
 	hasPreparers        atomic.Bool
@@ -236,7 +237,9 @@ var (
 )
 
 // OnPrepare registers a lazy initializer invoked before the first read or
-// Freeze of the catalog.
+// Freeze of the catalog; concurrent readers wait until it returns, so fn may
+// register but must not read the catalog. Call it from init: a catalog built
+// before the call never lists what fn registers.
 func OnPrepare(fn func()) {
 	if fn == nil {
 		return
@@ -312,6 +315,8 @@ func prepare() {
 	if !hasPreparers.Load() {
 		return
 	}
+	prepareRunMu.Lock()
+	defer prepareRunMu.Unlock()
 	for {
 		prepareMu.Lock()
 		if len(preparers) == 0 {
@@ -321,7 +326,6 @@ func prepare() {
 		}
 		fns := preparers
 		preparers = nil
-		hasPreparers.Store(false)
 		prepareMu.Unlock()
 		for _, fn := range fns {
 			fn()
@@ -332,6 +336,8 @@ func prepare() {
 // Freeze marks the catalog built; RegisterStyle and RegisterBehavior then refuse new names.
 func Freeze() {
 	prepare()
+	prepareMu.Lock()
+	defer prepareMu.Unlock()
 	mu.Lock()
 	frozen = true
 	mu.Unlock()

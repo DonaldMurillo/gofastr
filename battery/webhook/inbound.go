@@ -77,8 +77,33 @@ type dedupeKeyRegistrar interface {
 	RegisterDedupeKey(ctx context.Context, id, key string) error
 }
 
+type inboundDedupeClaimer interface {
+	ClaimEnvelope(ctx context.Context, e InboundEnvelope) error
+	CommitDedupeKey(ctx context.Context, id string) error
+	ReleaseDedupeKey(ctx context.Context, id, lastError string, now time.Time) error
+}
+
+const (
+	defaultInboundClaimTTL = 30 * time.Second
+	inboundEnqueueTimeout  = defaultInboundClaimTTL / 2
+	// inboundClaimExpired fences an envelope whose in-flight ingest claim
+	// timed out and was reclaimed by a retry, so any late-arriving worker or
+	// commit for the abandoned attempt is refused.
+	inboundClaimExpired int64 = -1
+)
+
 // InboundVerifier verifies an inbound request's authenticity.
 type InboundVerifier func(r *http.Request, body []byte) error
+
+// ErrDuplicateDedupeKey is returned by InboundStore.AddEnvelope when a
+// non-empty (source, dedupe_key) pair is already persisted.
+var ErrDuplicateDedupeKey = errors.New("webhook: duplicate inbound dedupe key")
+
+var errDedupeInFlight = errors.New("webhook: inbound dedupe key in flight")
+
+// errDedupeClaimLost reports a commit for an envelope whose claim a retry
+// already took over, or whose row is gone: its queued job will not run.
+var errDedupeClaimLost = errors.New("webhook: inbound dedupe claim lost")
 
 var errVerifyFailed = i18n.NewError(reasonVerifyFailed)
 
@@ -194,8 +219,7 @@ func serveIngestRequest(w http.ResponseWriter, r *http.Request, cfg IngestConfig
 	if !ok {
 		return
 	}
-	if perr := cfg.Store.AddEnvelope(r.Context(), env); perr != nil {
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+	if !persistInboundEnvelope(w, r, cfg, env) {
 		return
 	}
 	if cfg.Queue != nil && !enqueueInboundEnvelope(w, r, cfg, env, dedupeKey, logf) {
@@ -204,6 +228,48 @@ func serveIngestRequest(w http.ResponseWriter, r *http.Request, cfg IngestConfig
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": env.ID})
+}
+
+func persistInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestConfig, env InboundEnvelope) bool {
+	var perr error
+	if claimer, ok := cfg.Store.(inboundDedupeClaimer); ok && cfg.Queue != nil {
+		perr = claimer.ClaimEnvelope(r.Context(), env)
+	} else {
+		perr = addUnclaimedEnvelope(r.Context(), cfg.Store, env)
+	}
+	if perr == nil {
+		return true
+	}
+	if errors.Is(perr, ErrDuplicateDedupeKey) {
+		w.WriteHeader(http.StatusOK)
+		return false
+	}
+	if errors.Is(perr, errDedupeInFlight) {
+		writeInboundRetry(w, r)
+		return false
+	}
+	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+	return false
+}
+
+// addUnclaimedEnvelope adds env without holding its dedupe key. A duplicate can
+// be another endpoint's uncommitted claim, so ClaimEnvelope judges it: a live
+// claim is errDedupeInFlight, and an expired one gives its key to env.
+func addUnclaimedEnvelope(ctx context.Context, store InboundStore, env InboundEnvelope) error {
+	err := store.AddEnvelope(ctx, env)
+	claimer, ok := store.(inboundDedupeClaimer)
+	if !ok || !errors.Is(err, ErrDuplicateDedupeKey) {
+		return err
+	}
+	if err := claimer.ClaimEnvelope(ctx, env); err != nil {
+		return err
+	}
+	settleCtx, cancel := settle.Context(ctx)
+	defer cancel()
+	if err := claimer.CommitDedupeKey(settleCtx, env.ID); err != nil {
+		return errors.Join(errDedupeInFlight, err)
+	}
+	return nil
 }
 
 func readAndVerifyInbound(w http.ResponseWriter, r *http.Request, cfg IngestConfig, maxBody int64) ([]byte, bool) {
@@ -263,7 +329,8 @@ func buildInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestConf
 		}
 		env.Owner = owner
 	}
-	if cfg.Queue == nil {
+	_, canClaimDedupe := cfg.Store.(inboundDedupeClaimer)
+	if cfg.Queue == nil || canClaimDedupe {
 		env.DedupeKey = dedupeKey
 	}
 	return env, true
@@ -274,24 +341,64 @@ func enqueueInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 		"envelope_id": env.ID,
 		"source":      cfg.Source,
 	})
-	qerr := cfg.Queue.Enqueue(r.Context(), queue.Job{
+	enqueueCtx, enqueueCancel := context.WithTimeout(r.Context(), inboundEnqueueTimeout)
+	defer enqueueCancel()
+	qerr := cfg.Queue.Enqueue(enqueueCtx, queue.Job{
 		Type:    cfg.JobType,
 		Payload: payload,
 	})
 	ctx, cancel := settle.Context(r.Context())
 	defer cancel()
 	if qerr != nil {
-		env.Status = InboundStatusFailed
-		env.LastError = "enqueue failed: " + textsafe.StorableText(qerr.Error())
-		env.UpdatedAt = time.Now().UTC()
-		if uerr := cfg.Store.UpdateEnvelope(ctx, env); uerr != nil {
-			logf("webhook: envelope %s: marking enqueue failure failed too (row stays received): %v", env.ID, uerr)
-		}
+		recordInboundEnqueueFailure(ctx, cfg.Store, env, qerr, logf)
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return false
 	}
-	if dedupeKey != "" {
-		registerInboundDedupeKey(ctx, cfg.Store, env, dedupeKey, logf)
+	if !commitOrRegisterInboundDedupe(ctx, cfg.Store, env, dedupeKey, logf) {
+		writeInboundRetry(w, r)
+		return false
+	}
+	return true
+}
+
+func writeInboundRetry(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "1")
+	i18n.HTTPError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
+}
+
+func recordInboundEnqueueFailure(ctx context.Context, store InboundStore, env InboundEnvelope, qerr error, logf func(string, ...any)) {
+	lastErr := "enqueue failed: " + textsafe.StorableText(qerr.Error())
+	now := time.Now().UTC()
+	if claimer, ok := store.(inboundDedupeClaimer); ok && env.DedupeKey != "" {
+		if err := claimer.ReleaseDedupeKey(ctx, env.ID, lastErr, now); err != nil {
+			logf("webhook: envelope %s: releasing dedupe key after enqueue failure failed: %v", env.ID, err)
+		}
+		return
+	}
+	env.Status = InboundStatusFailed
+	env.LastError = lastErr
+	env.UpdatedAt = now
+	if uerr := store.UpdateEnvelope(ctx, env); uerr != nil {
+		logf("webhook: envelope %s: marking enqueue failure failed too (row stays received): %v", env.ID, uerr)
+	}
+}
+
+// commitOrRegisterInboundDedupe settles the dedupe key of a queued envelope.
+// It reports false when the claim was not committed: a later retry can still
+// fence this envelope, so the sender must not be told it was accepted.
+func commitOrRegisterInboundDedupe(ctx context.Context, store InboundStore, env InboundEnvelope, dedupeKey string, logf func(string, ...any)) bool {
+	if dedupeKey == "" {
+		return true
+	}
+	if claimer, ok := store.(inboundDedupeClaimer); ok && env.DedupeKey != "" {
+		if err := claimer.CommitDedupeKey(ctx, env.ID); err != nil {
+			logf("webhook: envelope %s: committing dedupe key after enqueue failed: %v", env.ID, err)
+			return false
+		}
+		return true
+	}
+	if env.DedupeKey == "" {
+		registerInboundDedupeKey(ctx, store, env, dedupeKey, logf)
 	}
 	return true
 }
@@ -333,7 +440,9 @@ type inboundJobPayload struct {
 }
 
 // ProcessInbound adapts fn into a queue.Handler that loads the job's envelope
-// and drives its lifecycle.
+// and drives its lifecycle. Pass the built-in store itself: behind a wrapper that
+// has only the InboundStore methods, a job whose delivery a retry already
+// replaced still runs fn.
 func ProcessInbound(store InboundStore, fn func(ctx context.Context, e InboundEnvelope) error, opts ...ProcessInboundOption) queue.Handler {
 	o := processInboundOpts{logger: log.Printf}
 	for _, opt := range opts {

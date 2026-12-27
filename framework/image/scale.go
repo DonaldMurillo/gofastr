@@ -74,11 +74,11 @@ func scaleNearestRGBA(dst, src *stdimage.RGBA) {
 	dw, dh := dr.Dx(), dr.Dy()
 	sw, sh := sr.Dx(), sr.Dy()
 	for y := range dh {
-		sy := (y * sh) / dh
+		sy := (2*y + 1) * sh / (2 * dh)
 		srcRow := src.Pix[sy*src.Stride:]
 		dstRow := dst.Pix[y*dst.Stride:]
 		for x := range dw {
-			sx := (x * sw) / dw
+			sx := (2*x + 1) * sw / (2 * dw)
 			si, di := sx*4, x*4
 			copy(dstRow[di:di+4], srcRow[si:si+4])
 		}
@@ -169,9 +169,9 @@ func vertPass(dst *stdimage.RGBA, tmp []float32, yTaps []tapSpan, dw, dh int) {
 				a += tmp[ti+3] * w
 			}
 			di := x * 4
-			dRow[di] = clampByte(r)
-			dRow[di+1] = clampByte(g)
-			dRow[di+2] = clampByte(b)
+			dRow[di] = clampByte(min(r, a))
+			dRow[di+1] = clampByte(min(g, a))
+			dRow[di+2] = clampByte(min(b, a))
 			dRow[di+3] = clampByte(a)
 		}
 	}

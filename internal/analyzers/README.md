@@ -18,8 +18,9 @@ sortslice, sqlrowserr, unusedwrite, waitgroup).
 - `make analyze` builds `cmd/vettool` and, through `cmd/affected`, runs
   `go vet -vettool` over the packages a change affects, then again for
   Windows and darwin where their files differ. A change under
-  `internal/analyzers/` or `cmd/vettool/` vets every package. The
-  pre-commit hook and CI run the same thing.
+  `internal/analyzers/` or `cmd/vettool/` vets every package. CI
+  runs the same thing, and the pre-push hook runs it over the packages you
+  changed.
 - `gofastr verify` runs the same set over an app, with the gofastr
   binary as the vettool.
 
@@ -76,6 +77,7 @@ the package is in brackets.
 | fieldtypeswitch | A switch on `schema.FieldType` or `schema.AutoGenerate` that misses a constant and has no default. |
 | fixedtmp | A constant or pid-based path under the shared temp directory that is created, made or run. |
 | floatnum | JSON decoded into `any` without UseNumber, so integers past 2^53 lose digits. |
+| fmtformat | URL-encoder output (`url.Values.Encode`, `url.QueryEscape`, `url.PathEscape`) used as a `fmt` format string, where `%XX` escapes are read as verbs. |
 | growmap | A long-lived map a request grows by caller identity with no cap, sweep or release. |
 | guardbypass | A direct call to an interface method that a recover guard already wraps. |
 | hookedread | A crud read or write in framework/entityui or battery/admin without `crud.WithReadHooks`. |
@@ -128,12 +130,11 @@ the package is in brackets.
 | worldreadable | State or secret files and directories created with group or other permission bits. |
 | wrapwriter | A ResponseWriter wrapper with no Unwrap, one that latches on some send paths only, or a header changed after the next handler ran. |
 
-Two analyzers have fixture tests and are not registered. The reasons
-are the `held-back-analyzers` decision on `contracts.suite`:
+One analyzer has fixture tests and is not registered. The reason is the
+`fmtformat-promoted-testgap-held-back` decision on `contracts.suite`:
 
 | Name | What it catches | Why it is held back |
 | --- | --- | --- |
-| fmtformat | URL-encoder output used as a fmt format string, where `%XX` reads as a verb. | Its 4 findings were all false positives on the consumer-side fix. |
 | testgap | A validator's enumerated values that no test literal exercises. | 40 findings; it measures test quality and is not an invariant. |
 
 ## Lints and gates outside this directory
