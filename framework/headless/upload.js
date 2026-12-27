@@ -93,7 +93,9 @@
   // another, or take this one back.
   doc.addEventListener('submit', (e) => {
     let box, clear;
-    for (const no of e.target.querySelectorAll?.('[data-hui-drop-error]') || []) {
+    for (const no of doc.querySelectorAll('[data-hui-drop-error]')) {
+      // The input knows its form, which may be one it sits outside of.
+      if (doc.getElementById(no.id.slice(0, -6))?.form !== e.target) continue;
       box = no.closest('[data-hui-field],[data-hui-drop]');
       clear = box?.querySelector('[data-hui-drop-clear]:not([hidden])');
       if (clear) break;
