@@ -203,7 +203,6 @@
 27 battery/webhook/bridge.go BridgeWithOptions
 21 benchmarks/apps/registration_test.go TestBenchRejectsInvalidEntities
 24 cmd/affected/main.go (*testReadSet).parse
-18 cmd/affected/main.go closure
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
 45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
@@ -1154,9 +1153,6 @@
 36 internal/retired/scan.go scanAttrs
 18 internal/retired/set.go (*Set).Check
 26 internal/retired/set.go (*Set).checkBody
-20 internal/reviewgate/find_codex_test.go TestCodexFoundOffPath
-80 internal/reviewgate/review3_test.go TestClaudeReviewsWhenCodexIsMissing
-20 internal/reviewgate/review3_test.go setup
 16 internal/scratchdir/scratchdir.go removeTree
 17 internal/sdlisten/sdlisten_test.go TestInheritedReadsTheProtocol
 58 internal/sourcewalk/walk.go Walk

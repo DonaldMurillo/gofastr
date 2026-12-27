@@ -552,7 +552,7 @@ func runPermissions(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 type authWiring struct {
 	// Configured is one `auth.New(...)` site per package that calls it.
 	Configured []authConfigureSite
-	// Mounted is the set of packages installing SessionMiddleware, RequireAuth or BFF.
+	// Mounted is the set of packages installing SessionMiddleware, RequireAuth or WithBFFPosture.
 	Mounted map[string]bool
 	// Imports is the module-internal import graph over every app package.
 	Imports map[string]map[string]bool
@@ -565,7 +565,11 @@ type authConfigureSite struct {
 	Pos     token.Pos
 }
 
-var authReaders = map[string]bool{"SessionMiddleware": true, "RequireAuth": true, "BFF": true}
+var authReaders = map[string]bool{
+	"SessionMiddleware": true,
+	"RequireAuth":       true,
+	"WithBFFPosture":    true,
+}
 
 // AuthWiring reports whether the module configures auth and whether
 // anything reads it.
