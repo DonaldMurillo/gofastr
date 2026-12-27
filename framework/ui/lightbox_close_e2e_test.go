@@ -20,7 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
-func lightboxPanelTestServer(t *testing.T) *httptest.Server {
+func lightboxPanelTestServer(t *testing.T, noModule bool) *httptest.Server {
 	t.Helper()
 	lb := ui.Lightbox(ui.LightboxConfig{
 		Name:          "lb",
@@ -40,6 +40,8 @@ func lightboxPanelTestServer(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		switch {
+		case noModule && req.URL.Path == "/__gofastr/runtime/lightbox.js":
+			http.NotFound(w, req)
 		case req.URL.Path == "/img-square.svg":
 			w.Header().Set("Content-Type", "image/svg+xml")
 			fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300"><rect width="300" height="300" fill="#2563eb"/></svg>`)
@@ -110,7 +112,7 @@ func TestE2E_LightboxPanelAndClose(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
-	srv := lightboxPanelTestServer(t)
+	srv := lightboxPanelTestServer(t, false)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800))
 	if !pollJS(ctx, `!!window.__gofastr`) {
 		t.Fatal("runtime did not boot")
@@ -156,21 +158,50 @@ func TestE2E_LightboxPanelAndClose(t *testing.T) {
 	lightboxWaitClosed(t, ctx, "backdrop click outside image")
 
 	lightboxOpenTrigger(t, ctx, "open-wide")
-	var wide struct {
-		SideX float64 `json:"sideX"`
-		SideY float64 `json:"sideY"`
-	}
-	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
-		const m = document.querySelector('[data-cui-widget="lb"]');
-		const panel = m.querySelector('.cui-panel').getBoundingClientRect();
-		const tb = m.querySelector('.fui-lightbox__toolbar').getBoundingClientRect();
-		return {sideX: panel.left + 20, sideY: tb.top + tb.height / 2};
-	})()`, &wide))
-	chromedptest.MustDo(t, ctx, chromedp.MouseClickXY(wide.SideX, wide.SideY))
+	lightboxClickBesideToolbar(t, ctx)
 	lightboxWaitClosed(t, ctx, "click beside toolbar")
 
 	lightboxOpenTrigger(t, ctx, "open-wide")
 	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
 	lightboxWaitClosed(t, ctx, "Escape")
 	lightboxAssertFocus(t, ctx, "open-wide", "Escape")
+}
+
+func lightboxClickBesideToolbar(t *testing.T, ctx context.Context) {
+	t.Helper()
+	var at struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
+		const m = document.querySelector('[data-cui-widget="lb"]');
+		const panel = m.querySelector('.cui-panel').getBoundingClientRect();
+		const tb = m.querySelector('.fui-lightbox__toolbar').getBoundingClientRect();
+		return {x: panel.left + 20, y: tb.top + tb.height / 2};
+	})()`, &at))
+	chromedptest.MustDo(t, ctx, chromedp.MouseClickXY(at.X, at.Y))
+}
+
+// The viewer shows before its own module arrives, and a click beside the
+// image must close it then too.
+func TestE2E_LightboxClosesBeforeItsModuleLoads(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	srv := lightboxPanelTestServer(t, true)
+	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800))
+	if !pollJS(ctx, `!!window.__gofastr`) {
+		t.Fatal("runtime did not boot")
+	}
+	lightboxOpenTrigger(t, ctx, "open-wide")
+	var open bool
+	chromedptest.MustDo(t, ctx,
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="lb"] figcaption`)),
+		chromedptest.EvalInto(`!window.__gofastr.loadedModules.lightbox && document.querySelector('[data-cui-widget="lb"]').matches(':modal')`, &open))
+	if !open {
+		t.Fatal("a click on the caption closed the lightbox, or its module loaded")
+	}
+	lightboxClickBesideToolbar(t, ctx)
+	lightboxWaitClosed(t, ctx, "click beside toolbar without the module")
 }

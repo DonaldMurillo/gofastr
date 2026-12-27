@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -160,10 +161,12 @@ func TestE2E(t *testing.T) {
 // handed over can go to another process in between.
 const e2eAnyPort = "127.0.0.1:0"
 
-// e2eListening is the base URL srv prints once it listens, or "" before that.
+// e2eListening is the base URL srv prints below its own PID once it listens,
+// or "" before that.
 func e2eListening(srv *exec.Cmd) string {
 	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
-	_, rest, _ := strings.Cut(string(data), "Listening: ")
+	_, own, _ := strings.Cut(string(data), "PID: "+strconv.Itoa(srv.Process.Pid)+"\n")
+	_, rest, _ := strings.Cut(own, "Listening: ")
 	base, _, _ := strings.Cut(rest, "\n")
 	return strings.TrimSpace(base)
 }

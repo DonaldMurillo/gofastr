@@ -61,10 +61,10 @@ func TestDrawerBarCloseAtInlineEnd(t *testing.T) {
 		CopyURL: "http://x/r/2",
 		PageURL: "/r/2",
 	}))
-	pathAt := strings.Index(out, "fui-drawer-bar__path")
-	pageAt := strings.Index(out, "data-cui-intercept-page")
 	closeAt := strings.Index(out, "data-cui-intercept-close")
-	if !(pathAt >= 0 && pathAt < pageAt && pageAt < closeAt) {
-		t.Errorf("close button should sit at inline end after path and page link (path=%d page=%d close=%d):\n%s", pathAt, pageAt, closeAt, out)
+	for _, part := range []string{"fui-drawer-bar__path", `href="/r/1"`, `href="/r/3"`, `http://x/r/2`, "data-cui-intercept-page"} {
+		if at := strings.LastIndex(out, part); at < 0 || at > closeAt {
+			t.Errorf("%s is at %d, want before the close button at %d:\n%s", part, at, closeAt, out)
+		}
 	}
 }

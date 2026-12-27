@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=bec4ab6d5b8361d5
+//gofastr:generated generator=app kind=scaffold version=dev sum=3630d234ccbb86b1
 
 package main
 
@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,10 +102,12 @@ var e2eClient = &http.Client{Timeout: 10 * time.Second}
 // handed over can go to another process in between.
 const e2eAnyPort = "127.0.0.1:0"
 
-// e2eListening is the base URL srv prints once it listens, or "" before that.
+// e2eListening is the base URL srv prints below its own PID once it listens,
+// or "" before that.
 func e2eListening(srv *exec.Cmd) string {
 	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
-	_, rest, _ := strings.Cut(string(data), "Listening: ")
+	_, own, _ := strings.Cut(string(data), "PID: "+strconv.Itoa(srv.Process.Pid)+"\n")
+	_, rest, _ := strings.Cut(own, "Listening: ")
 	base, _, _ := strings.Cut(rest, "\n")
 	return strings.TrimSpace(base)
 }

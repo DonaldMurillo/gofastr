@@ -5,6 +5,10 @@
   inline-size: fit-content;
   max-inline-size: min(90vw, var(--ui-lightbox-max-width, 1200px));
 }
+/* Clicks in the panel's empty space reach the dialog, which takes them as
+   backdrop clicks and closes; only the parts below take the pointer. */
+.cui-panel:has(> .cui-slot > [data-cui-comp="ui-lightbox"]) { pointer-events: none; }
+[data-cui-comp="ui-lightbox"] :is(.fui-lightbox__viewport, .fui-lightbox__caption, .fui-lightbox__toolbar) { pointer-events: auto; }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__figure {
   margin: 0;
   inline-size: fit-content;
