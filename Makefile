@@ -87,7 +87,8 @@ primitives:
 	go run ./cmd/primitives gen --check
 
 # Repo-local go/analysis analyzers (internal/analyzers): AGENTS.md hard
-# rules as vet checks. Runs in CI's vet step.
+# rules as vet checks. Runs in CI's vet step; the pre-push hook
+# runs them over the packages you changed, on the host OS.
 # Affected packages, except that a change under internal/analyzers or
 # cmd/vettool vets everything: a new rule can flag code nobody touched.
 # The host OS first, then windows and darwin (as CI does), so the

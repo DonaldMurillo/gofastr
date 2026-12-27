@@ -19,7 +19,8 @@ sortslice, sqlrowserr, unusedwrite, waitgroup).
   `go vet -vettool` over the packages a change affects, then again for
   Windows and darwin where their files differ. A change under
   `internal/analyzers/` or `cmd/vettool/` vets every package. CI
-  runs the same thing.
+  runs the same thing, and the pre-push hook runs it over the packages you
+  changed.
 - `gofastr verify` runs the same set over an app, with the gofastr
   binary as the vettool.
 

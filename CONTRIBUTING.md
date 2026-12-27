@@ -171,18 +171,14 @@ more than a local tweak.
 
 The hooks are short on purpose. Pre-commit builds, checks formatting, the
 complexity gate and the primitives registry, and refuses a secret or a
-credentials file. Commit-msg checks the message, and pre-push refuses a
-link to a Claude Code session. They run no tests, so run `make test` and
-`make analyze` for what you changed. CI runs the tests, vet, the
-analyzers, the contracts, the coverage floors and the vulnerability scan
-on every pull request, and a failure there blocks the merge.
-
-To have a model review the staged change before you commit, run
-`python3 .claude/skills/review-gate/review3.py --staged`: three
-independent reviews, which block only when all three request
-changes. The reviewer is the Codex CLI (`codex` on `PATH`, or `CODEX_BIN`);
-without Codex it is the Claude Code CLI on Haiku (`claude` on `PATH`, or
-`CLAUDE_BIN`). `.claude/skills/review-gate/SKILL.md` covers the rest.
+credentials file. Commit-msg checks the message. Pre-push runs `go vet` and
+the repo analyzers over the packages you changed and `gofastr verify` over
+the files you changed, about half a minute in all; it reads the files on
+disk, and skips the three when you push a commit you have not checked out.
+Neither hook runs tests, so run `make test` for what you changed. CI runs
+the tests, the coverage floors and the vulnerability scan on every pull
+request, and vet, the analyzers and the contracts over everything your
+change reaches. A failure there blocks the merge.
 
 The hooks and CI refuse a link to a Claude Code session in a commit message
 or a PR description: this repository is public. If a hook stops you, reword

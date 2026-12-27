@@ -1,34 +1,200 @@
-//gofastr:test-reads /.githooks/pre-commit /.githooks/pre-push
+//gofastr:test-reads /.githooks/pre-commit /.githooks/pre-push /scripts/session-links.sh
 
 package hookenv
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-// The hooks leave the slow checks to CI.
-func TestHooksRunNoSuite(t *testing.T) {
-	slow := []string{
-		"go test", "go vet", "vettool", "cmd/affected", "test-all.sh",
-		"coverage-floors.sh", "govulncheck", "go mod verify", "gofastr verify",
-		"cmd/gofastr", "review3.py", "make ",
+func readHook(t *testing.T, name string) string {
+	t.Helper()
+	body, err := os.ReadFile("../../.githooks/" + name)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range []string{"pre-commit", "pre-push"} {
-		body, err := os.ReadFile("../../.githooks/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, line := range strings.Split(string(body), "\n") {
+	return string(body)
+}
+
+// The hooks leave the slow checks to CI, and a commit waits for none of
+// the checks a push runs.
+func TestHooksRunNoSuite(t *testing.T) {
+	const suites = `\bgo\b.*\btest\b|test-all\.sh|coverage-floors\.sh|govulncheck|\bmod verify\b|\bmake\b`
+	for name, slow := range map[string]*regexp.Regexp{
+		"pre-commit": regexp.MustCompile(suites + `|\bvet\b|vettool|cmd/affected|cmd/gofastr|gofastr verify`),
+		"pre-push":   regexp.MustCompile(suites),
+	} {
+		for i, line := range strings.Split(readHook(t, name), "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
-			for _, s := range slow {
-				if strings.Contains(line, s) {
-					t.Errorf(".githooks/%s:%d runs %q, which tools.hookenv/slow-checks-belong-to-ci leaves out", name, i+1, s)
-				}
+			if m := slow.FindString(line); m != "" {
+				t.Errorf(".githooks/%s:%d runs %q, which tools.hookenv/slow-checks-belong-to-ci leaves out", name, i+1, m)
 			}
+		}
+	}
+}
+
+// repo is a git repository with one commit and copies of the hooks.
+type repo struct {
+	t   *testing.T
+	dir string
+	env []string
+}
+
+func newRepo(t *testing.T) repo {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the hooks are POSIX shell scripts")
+	}
+	for _, tool := range []string{"sh", "git", "file"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+	r := repo{t: t, dir: t.TempDir()}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			r.env = append(r.env, kv)
+		}
+	}
+	r.env = append(r.env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.com", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.com")
+	for _, f := range []string{".githooks/pre-commit", ".githooks/pre-push", "scripts/session-links.sh", "internal/hookenv/strip-git-path.sh"} {
+		body, err := os.ReadFile("../../" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.write(f, string(body))
+	}
+	r.git("init", "-q", "-b", "main")
+	r.git("add", ".")
+	r.git("commit", "-q", "-m", "fix: base")
+	return r
+}
+
+func (r repo) write(name, body string) {
+	r.t.Helper()
+	path := filepath.Join(r.dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r repo) run(stdin string, args ...string) (string, error) {
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir, cmd.Env, cmd.Stdin = r.dir, r.env, strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (r repo) git(args ...string) string {
+	r.t.Helper()
+	out, err := r.run("", append([]string{"git"}, args...)...)
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(out)
+}
+
+// scanScript is the pre-commit hook without its build, format, complexity
+// and registry steps, which need the whole repository.
+func scanScript(t *testing.T) string {
+	t.Helper()
+	hook := readHook(t, "pre-commit")
+	start, end := strings.Index(hook, "commit_index="), strings.Index(hook, "# ---- 1.")
+	scan := strings.Index(hook, "# ---- 3.")
+	if start < 0 || end < start || scan < end {
+		t.Fatal("pre-commit lost its commit_index=, step 1 or step 3 marker")
+	}
+	return "set -e\npass() { :; }\nfail() { echo \"$1\"; }\n" + hook[start:end] + hook[scan:]
+}
+
+// The secret scan reads every staged text file, whatever its name or type.
+func TestSecretScanReadsEveryStagedFile(t *testing.T) {
+	script := scanScript(t)
+	secret := "ghp_" + strings.Repeat("a1", 18) + "\n"
+	for name, tc := range map[string]struct {
+		file, body, want string
+		setup            func(repo)
+	}{
+		"plain":           {file: "a.txt", body: secret, want: "a.txt:1"},
+		"space in name":   {file: "local config.txt", body: secret, want: "local config.txt:1"},
+		"glob in name":    {file: "a[b]*.txt", body: secret, want: "a[b]*.txt:1"},
+		"non-ASCII name":  {file: "clé.txt", body: secret, want: "clé.txt:1"},
+		"JSON":            {file: "a.json", body: "{\"t\": \"" + strings.TrimSpace(secret) + "\"}\n", want: "a.json:1"},
+		"credential file": {file: "my key.pem", body: "x\n", want: "Sensitive file in commit: my key.pem"},
+		"clean":           {file: "b c.txt", body: "hello\n"},
+		"renamed": {file: "new.txt", body: strings.Repeat("same line\n", 40) + secret, want: "new.txt:41", setup: func(r repo) {
+			r.write("old.txt", strings.Repeat("same line\n", 40))
+			r.git("add", "old.txt")
+			r.git("commit", "-q", "-m", "fix: old")
+			r.git("rm", "-q", "old.txt")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRepo(t)
+			if tc.setup != nil {
+				tc.setup(r)
+			}
+			r.write(tc.file, tc.body)
+			r.git("add", "--", ":(literal)"+tc.file)
+			out, err := r.run("", "sh", "-c", script)
+			if refused := err != nil; refused != (tc.want != "") || !strings.Contains(out, tc.want) {
+				t.Fatalf("err %v, want a refusal naming %q, or none when that is empty\n%s", err, tc.want, out)
+			}
+		})
+	}
+}
+
+// A push of the checked-out commit waits for vet, the repo analyzers and
+// the contracts, and any one of them failing stops it.
+func TestPushRunsTheQuickChecks(t *testing.T) {
+	r := newRepo(t)
+	r.git("init", "-q", "--bare", "remote")
+	r.git("remote", "add", "origin", "remote")
+	// The stub go fails the one call whose arguments hold $FAIL_ON.
+	r.write("bin/go", "#!/bin/sh\necho \"go $*\" >>\"$GO_LOG\"\ncase \" $* \" in *\"$FAIL_ON\"*) echo \"broke: $*\"; exit 1;; esac\n")
+	log := filepath.Join(r.dir, "go.log")
+	r.env = append(r.env, "GO_LOG="+log, "PATH="+filepath.Join(r.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const zero = "0000000000000000000000000000000000000000"
+	push := func(failOn, sha string) (string, string, error) {
+		_ = os.Remove(log)
+		r.env = append(r.env, "FAIL_ON="+failOn)
+		out, err := r.run("refs/heads/x "+sha+" refs/heads/x "+zero+"\n", "sh", ".githooks/pre-push", "origin", "remote")
+		calls, _ := os.ReadFile(log)
+		return out, string(calls), err
+	}
+	first := r.git("rev-parse", "HEAD")
+	r.git("commit", "-q", "--allow-empty", "-m", "fix: next")
+	head := r.git("rev-parse", "HEAD")
+
+	out, calls, err := push("nothing", head)
+	if err != nil {
+		t.Fatalf("a clean push is refused: %v\n%s", err, out)
+	}
+	for _, want := range []string{"-direct -- go vet\n", "-direct -- go vet -vettool=", "verify --no-vet --strict --changed="} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("the push never ran %q:\n%s", want, calls)
+		}
+	}
+	for _, failOn := range []string{"-- go vet ", "-- go vet -vettool=", "./cmd/vettool", " verify "} {
+		if out, _, err := push(failOn, head); err == nil || !strings.Contains(out, "broke: ") {
+			t.Errorf("%q failing: err %v, want a refusal with its output\n%s", failOn, err, out)
+		}
+	}
+	// The tree on disk is not what these push, so there is nothing to check.
+	for _, sha := range []string{first, zero} {
+		if out, calls, err := push("nothing", sha); err != nil || calls != "" {
+			t.Errorf("push of %s: err %v, ran %q\n%s", sha, err, calls, out)
 		}
 	}
 }

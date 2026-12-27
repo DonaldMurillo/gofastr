@@ -39,8 +39,7 @@ the framework checkout.
 
 `.githooks/pre-commit` enforces lint and generated-file freshness through
 `primitives check --staged` on every commit, so every harness and human hits
-the same gate at commit time. `.claude/skills/review-gate/review3.py` puts
-the packet in its review prompt when you run it.
+the same gate at commit time.
 
 `check --staged` takes one snapshot of the index, including a temporary
 `GIT_INDEX_FILE` supplied by `git commit <paths>`. It reads the registry,

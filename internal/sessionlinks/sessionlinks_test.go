@@ -1,6 +1,6 @@
 package sessionlinks
 
-//gofastr:test-reads /scripts/session-links.sh /.githooks/commit-msg /.githooks/pre-push /.claude/settings.json /.github/workflows/ci.yml
+//gofastr:test-reads /scripts/session-links.sh /.githooks/commit-msg /.githooks/pre-push /internal/hookenv/strip-git-path.sh /.claude/settings.json /.github/workflows/ci.yml
 
 import (
 	"encoding/json"
@@ -53,15 +53,17 @@ func newClone(t *testing.T) clone {
 	}
 	root := t.TempDir()
 	c := clone{t: t, dir: filepath.Join(root, "work")}
-	for _, f := range []string{".githooks/commit-msg", ".githooks/pre-push", "scripts/session-links.sh"} {
+	for _, f := range []string{".githooks/commit-msg", ".githooks/pre-push", "scripts/session-links.sh", "internal/hookenv/strip-git-path.sh"} {
 		write(t, filepath.Join(c.dir, f), read(t, f))
 	}
+	write(t, filepath.Join(root, "bin", "go"), "#!/bin/sh\n") // the push hook's other checks pass
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
+		if !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "PATH=") {
 			c.env = append(c.env, kv)
 		}
 	}
-	c.env = append(c.env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+	c.env = append(c.env, "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.com", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.com")
 	c.must("git", "init", "-q", "-b", "main")
 	c.must("git", "init", "-q", "--bare", filepath.Join(root, "remote"))
