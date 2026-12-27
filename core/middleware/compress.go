@@ -550,9 +550,11 @@ func (w *compressWriter) finish() {
 		_ = w.decide(big && w.eligible())
 	}
 	if w.held {
-		body := gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
+		var body []byte
 		if w.cacheable {
 			body = cachedGzip(w.buf.Bytes())
+		} else {
+			body = gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
 		}
 		w.buf.Reset()
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
