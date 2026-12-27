@@ -1581,6 +1581,7 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 	if len(fns) == 0 {
 		return []string{fmt.Sprintf("target function %q not found", spec.Func)}
 	}
+	memo := map[callOrderMemoKey]callOrderMemoVal{}
 	var violations []string
 	for _, fn := range fns {
 		w := &callOrderWalker{
@@ -1590,8 +1591,10 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 			second:      spec.Second[0],
 			seenMsg:     map[string]bool{},
 			helperStack: map[*checkFuncInfo]bool{fn: true},
+			memo:        memo,
+			cycleMemo:   map[callOrderMemoKey]callOrderMemoVal{},
 		}
-		w.walkBlock(fn.decl.Body, false, true)
+		w.walkFuncExitSeen(fn.decl.Body, false, true)
 		switch {
 		case len(w.violations) > 0:
 			violations = append(violations, w.violations...)
@@ -1604,16 +1607,34 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 	return violations
 }
 
+type callOrderMemoKey struct {
+	helper *checkFuncInfo
+	seen   bool
+	sync   bool
+}
+
+type callOrderMemoVal struct {
+	exitSeen   bool
+	sawFirst   bool
+	sawSecond  bool
+	violations []string
+}
+
 type callOrderWalker struct {
-	pkg         *checkGoPkg
-	fn          *checkFuncInfo
-	first       string
-	second      string
-	sawFirst    bool
-	sawSecond   bool
-	seenMsg     map[string]bool
-	helperStack map[*checkFuncInfo]bool
-	violations  []string
+	pkg           *checkGoPkg
+	fn            *checkFuncInfo
+	first         string
+	second        string
+	sawFirst      bool
+	sawSecond     bool
+	hasReturn     bool
+	returnAllSeen bool
+	seenMsg       map[string]bool
+	helperStack   map[*checkFuncInfo]bool
+	memo          map[callOrderMemoKey]callOrderMemoVal
+	cycleMemo     map[callOrderMemoKey]callOrderMemoVal
+	cycleHits     map[*checkFuncInfo]bool
+	violations    []string
 }
 
 func (w *callOrderWalker) addViolation(msg string) {
@@ -1623,6 +1644,29 @@ func (w *callOrderWalker) addViolation(msg string) {
 	}
 }
 
+func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool) bool {
+	if body == nil {
+		return seen
+	}
+	prevHasRet, prevRetAll := w.hasReturn, w.returnAllSeen
+	w.hasReturn, w.returnAllSeen = false, true
+	fallSeen := w.walkBlock(body, seen, sync)
+	hasRet, retAll := w.hasReturn, w.returnAllSeen
+	w.hasReturn, w.returnAllSeen = prevHasRet, prevRetAll
+	fallsThrough := !stmtTerminates(body)
+	if !fallsThrough && !hasRet {
+		return false
+	}
+	res := true
+	if fallsThrough {
+		res = res && fallSeen
+	}
+	if hasRet {
+		res = res && retAll
+	}
+	return res
+}
+
 func (w *callOrderWalker) walkBlock(block *ast.BlockStmt, seen, sync bool) bool {
 	if block == nil {
 		return seen
@@ -1630,6 +1674,9 @@ func (w *callOrderWalker) walkBlock(block *ast.BlockStmt, seen, sync bool) bool 
 	cur := seen
 	for _, st := range block.List {
 		cur = w.walkStmt(st, cur, sync)
+		if stmtTerminates(st) {
+			break
+		}
 	}
 	return cur
 }
@@ -1672,7 +1719,12 @@ func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
 		seen = w.walkExprs(s.Lhs, seen, sync)
 		return w.walkExprs(s.Rhs, seen, sync)
 	case *ast.ReturnStmt:
-		return w.walkExprs(s.Results, seen, sync)
+		seen = w.walkExprs(s.Results, seen, sync)
+		w.hasReturn = true
+		if !seen {
+			w.returnAllSeen = false
+		}
+		return seen
 	case *ast.SendStmt:
 		seen = w.walkExpr(s.Chan, seen, sync)
 		return w.walkExpr(s.Value, seen, sync)
@@ -1703,7 +1755,7 @@ func (w *callOrderWalker) walkDeferOrGo(call *ast.CallExpr, seen, sync bool) boo
 	}
 	seen = w.walkExprs(call.Args, seen, sync)
 	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
-		w.walkBlock(fl.Body, seen, false)
+		w.walkFuncExitSeen(fl.Body, seen, false)
 		return seen
 	}
 	w.visitCall(call, seen, false)
@@ -1766,6 +1818,9 @@ func (w *callOrderWalker) walkClauses(body *ast.BlockStmt, seen, sync bool) bool
 		cur := seen
 		for _, sub := range stmts {
 			cur = w.walkStmt(sub, cur, sync)
+			if stmtTerminates(sub) {
+				break
+			}
 		}
 		earlyExit := clauseHasSwitchBreak(stmts)
 		returns := len(stmts) > 0 && stmtTerminates(stmts[len(stmts)-1]) && !earlyExit
@@ -1850,7 +1905,7 @@ func (w *callOrderWalker) walkExpr(e ast.Expr, seen, sync bool) bool {
 	case *ast.CallExpr:
 		return w.walkCallExpr(x, seen, sync)
 	case *ast.FuncLit:
-		w.walkBlock(x.Body, seen, false)
+		w.walkFuncExitSeen(x.Body, seen, false)
 		return seen
 	case *ast.BinaryExpr:
 		seen = w.walkExpr(x.X, seen, sync)
@@ -1898,7 +1953,7 @@ func (w *callOrderWalker) walkSubExpr(e ast.Expr, seen, sync bool) bool {
 func (w *callOrderWalker) walkCallExpr(call *ast.CallExpr, seen, sync bool) bool {
 	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
 		seen = w.walkExprs(call.Args, seen, sync)
-		return w.walkBlock(fl.Body, seen, sync)
+		return w.walkFuncExitSeen(fl.Body, seen, sync)
 	}
 	seen = w.walkExpr(call.Fun, seen, sync)
 	seen = w.walkExprs(call.Args, seen, sync)
@@ -1906,68 +1961,120 @@ func (w *callOrderWalker) walkCallExpr(call *ast.CallExpr, seen, sync bool) bool
 }
 
 func (w *callOrderWalker) visitCall(call *ast.CallExpr, seen, sync bool) bool {
-	reachesSecond := w.second != "" && w.pkg.callReachesTarget(w.fn, call, w.second)
-	reachesFirst := sync && w.callMustReachFirst(call)
-	if reachesSecond {
+	if w.second != "" && callMatchesTarget(call, w.fn.imports, w.second) {
 		w.sawSecond = true
 		if !seen {
 			line := w.pkg.fset.Position(call.Pos()).Line
-			if reachesFirst {
-				w.addViolation(fmt.Sprintf("%s: %s only reaches %s inside %s (line %d), not before it", w.fn.file, w.fn.name, w.first, w.second, line))
-			} else {
-				w.addViolation(fmt.Sprintf("%s:%d: %s calls %s before %s", w.fn.file, line, w.fn.name, w.second, w.first))
-			}
+			w.addViolation(fmt.Sprintf("%s:%d: %s calls %s before %s", w.fn.file, line, w.fn.name, w.second, w.first))
 		}
 		return seen
 	}
-	if reachesFirst {
-		w.sawFirst = true
-		return true
-	}
-	return seen
-}
-
-func (w *callOrderWalker) callMustReachFirst(call *ast.CallExpr) bool {
 	if callMatchesTarget(call, w.fn.imports, w.first) {
-		return true
-	}
-	callees := w.pkg.samePkgCallees(w.fn.dir, call, w.fn.imports)
-	if len(callees) == 0 {
-		return false
-	}
-	for _, helper := range callees {
-		if helper.decl.Body == nil || w.helperStack[helper] {
-			return false
-		}
-		w.helperStack[helper] = true
-		sub := &callOrderWalker{
-			pkg:         w.pkg,
-			fn:          helper,
-			first:       w.first,
-			seenMsg:     map[string]bool{},
-			helperStack: w.helperStack,
-		}
-		must := sub.walkBlock(helper.decl.Body, false, true)
-		delete(w.helperStack, helper)
-		if !must {
-			return false
-		}
-	}
-	return true
-}
-
-func (p *checkGoPkg) callReachesTarget(fn *checkFuncInfo, call *ast.CallExpr, target string) bool {
-	if callMatchesTarget(call, fn.imports, target) {
-		return true
-	}
-	for _, helper := range p.samePkgCallees(fn.dir, call, fn.imports) {
-		var sub []callHit
-		p.collectTransitiveCalls(helper, map[*checkFuncInfo]bool{}, &sub)
-		if slices.ContainsFunc(sub, func(sh callHit) bool { return callMatchesTarget(sh.call, sh.imp, target) }) {
+		if sync {
+			w.sawFirst = true
 			return true
 		}
+		return seen
 	}
-	return false
+	return w.visitHelperCallees(call, seen, sync)
+}
+
+func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, seen, sync bool) bool {
+	callees := w.pkg.samePkgCallees(w.fn.dir, call, w.fn.imports)
+	if len(callees) == 0 {
+		return seen
+	}
+	allSeen := true
+	for _, helper := range callees {
+		if helper.decl.Body == nil {
+			allSeen = false
+			continue
+		}
+		if w.helperStack[helper] {
+			w.markCycleHit(helper)
+			allSeen = false
+			continue
+		}
+		res := w.runHelperCallOrder(helper, seen, sync)
+		w.mergeHelperCallOrder(res)
+		if !res.exitSeen {
+			allSeen = false
+		}
+	}
+	if !sync {
+		return seen
+	}
+	return seen || allSeen
+}
+
+func (w *callOrderWalker) mergeHelperCallOrder(res callOrderMemoVal) {
+	if res.sawFirst {
+		w.sawFirst = true
+	}
+	if res.sawSecond {
+		w.sawSecond = true
+	}
+	for _, v := range res.violations {
+		w.addViolation(v)
+	}
+}
+
+func (w *callOrderWalker) markCycleHit(helper *checkFuncInfo) {
+	if w.cycleHits == nil {
+		w.cycleHits = map[*checkFuncInfo]bool{}
+	}
+	w.cycleHits[helper] = true
+}
+
+func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, seen, sync bool) callOrderMemoVal {
+	key := callOrderMemoKey{helper: helper, seen: seen, sync: sync}
+	if cached, ok := w.memo[key]; ok {
+		return cached
+	}
+	if cached, ok := w.cycleMemo[key]; ok {
+		return cached
+	}
+	w.helperStack[helper] = true
+	sub := &callOrderWalker{
+		pkg:         w.pkg,
+		fn:          helper,
+		first:       w.first,
+		second:      w.second,
+		seenMsg:     map[string]bool{},
+		helperStack: w.helperStack,
+		memo:        w.memo,
+		cycleMemo:   w.cycleMemo,
+	}
+	exitSeen := sub.walkFuncExitSeen(helper.decl.Body, seen, sync)
+	delete(w.helperStack, helper)
+	val := callOrderMemoVal{
+		exitSeen:   exitSeen,
+		sawFirst:   sub.sawFirst,
+		sawSecond:  sub.sawSecond,
+		violations: slices.Clone(sub.violations),
+	}
+	w.storeCallOrderMemo(helper, key, val, sub)
+	return val
+}
+
+func (w *callOrderWalker) storeCallOrderMemo(helper *checkFuncInfo, key callOrderMemoKey, val callOrderMemoVal, sub *callOrderWalker) {
+	closedSelf := sub.cycleHits[helper]
+	delete(sub.cycleHits, helper)
+	if closedSelf {
+		clear(w.cycleMemo)
+	}
+	if len(sub.cycleHits) == 0 {
+		if w.memo != nil {
+			w.memo[key] = val
+		}
+		return
+	}
+	for hit := range sub.cycleHits {
+		w.markCycleHit(hit)
+	}
+	if w.cycleMemo != nil {
+		w.cycleMemo[key] = val
+	}
 }
 
 func evalLockOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
