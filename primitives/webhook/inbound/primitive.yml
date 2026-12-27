@@ -56,6 +56,11 @@ invariants:
       - test: battery/webhook.TestIngestClaimLostDuringEnqueueIsRetryable
       - test: battery/webhook.TestIngestFailedCommitIsRetryable
       - test: battery/webhook.TestRegisterDedupeKeyLeavesAFencedEnvelopeFenced
+  - id: queueless-ingest-never-acks-an-in-flight-claim
+    rule: Without a Queue, a delivery that meets another endpoint's uncommitted claim for the same source and dedupe key is answered 503, and one that meets an expired claim takes the key over and persists; neither is acked as a duplicate.
+    enforced_by:
+      - test: battery/webhook.TestQueuelessIngestNeverAcksAnInFlightClaim
+      - test: battery/webhook.TestQueuelessIngestTakesOverAnExpiredClaim
   - id: only-allowlisted-headers-persist
     rule: An envelope stores only the headers KeepHeaders names.
     enforced_by:

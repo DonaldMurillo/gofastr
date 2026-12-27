@@ -96,14 +96,16 @@ few lines, and link the PR or the docs page for the rest.
 
 - **Two copies of one inbound webhook that arrive together run once, not twice.**
   This needs a `Queue`, a `DedupeKeyFunc` and `SQLInboundStore` or
-  `MemoryInboundStore`. A second delivery that arrives while the first is still
+  `MemoryInboundStore`. A delivery for which `DedupeKeyFunc` returns an empty
+  key is not checked for copies. A second delivery that arrives while the first is still
   being queued now gets a 503 with `Retry-After`, and so does a first delivery
   whose dedupe claim could not be committed. Senders that retry on 5xx need no
   change. A custom `InboundStore` works as before, so two copies that arrive
   together can still both run. Older replicas do not know these claims, so
-  replace them all in one deploy. Before a downgrade, pause the sender or drain
-  the inbound queue. After one, do not replay inbound jobs that failed on the
-  newer version: the older one can run a delivery that a retry already replaced.
+  replace them all in one deploy. Before a downgrade, pause the sender, let open
+  requests finish, and let the newer workers empty the inbound queue. After one,
+  do not replay inbound jobs that failed on the newer version. The older version
+  can run a delivery that a retry already replaced.
 
 - **A Postgres queue in a named schema keeps its scheduler tables on upgrade.**
   Long `schema.table` names were cut differently before. Existing schedules,

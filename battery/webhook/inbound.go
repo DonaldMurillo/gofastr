@@ -235,7 +235,7 @@ func persistInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 	if claimer, ok := cfg.Store.(inboundDedupeClaimer); ok && cfg.Queue != nil {
 		perr = claimer.ClaimEnvelope(r.Context(), env)
 	} else {
-		perr = cfg.Store.AddEnvelope(r.Context(), env)
+		perr = addUnclaimedEnvelope(r.Context(), cfg.Store, env)
 	}
 	if perr == nil {
 		return true
@@ -250,6 +250,26 @@ func persistInboundEnvelope(w http.ResponseWriter, r *http.Request, cfg IngestCo
 	}
 	i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 	return false
+}
+
+// addUnclaimedEnvelope adds env without holding its dedupe key. A duplicate can
+// be another endpoint's uncommitted claim, so ClaimEnvelope judges it: a live
+// claim is errDedupeInFlight, and an expired one gives its key to env.
+func addUnclaimedEnvelope(ctx context.Context, store InboundStore, env InboundEnvelope) error {
+	err := store.AddEnvelope(ctx, env)
+	claimer, ok := store.(inboundDedupeClaimer)
+	if !ok || !errors.Is(err, ErrDuplicateDedupeKey) {
+		return err
+	}
+	if err := claimer.ClaimEnvelope(ctx, env); err != nil {
+		return err
+	}
+	settleCtx, cancel := settle.Context(ctx)
+	defer cancel()
+	if err := claimer.CommitDedupeKey(settleCtx, env.ID); err != nil {
+		return errors.Join(errDedupeInFlight, err)
+	}
+	return nil
 }
 
 func readAndVerifyInbound(w http.ResponseWriter, r *http.Request, cfg IngestConfig, maxBody int64) ([]byte, bool) {
@@ -420,7 +440,9 @@ type inboundJobPayload struct {
 }
 
 // ProcessInbound adapts fn into a queue.Handler that loads the job's envelope
-// and drives its lifecycle.
+// and drives its lifecycle. Pass the built-in store itself: behind a wrapper that
+// has only the InboundStore methods, a job whose delivery a retry already
+// replaced still runs fn.
 func ProcessInbound(store InboundStore, fn func(ctx context.Context, e InboundEnvelope) error, opts ...ProcessInboundOption) queue.Handler {
 	o := processInboundOpts{logger: log.Printf}
 	for _, opt := range opts {
