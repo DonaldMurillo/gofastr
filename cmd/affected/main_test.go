@@ -581,8 +581,8 @@ func buildAffected(t *testing.T) string {
 	return bin
 }
 
-// The hooks export what -coverage-dir prints before the sweep, so the
-// sweep and the gofastr verify after it agree on where the manifests are.
+// A shell exports what -coverage-dir prints, so a strict gofastr dev or
+// gofastr verify reads the manifests the sweep wrote.
 func TestCoverageDirFlagPrintsTheWrappedValue(t *testing.T) {
 	t.Setenv(coverageroot.AxeDirEnv, "")
 	bin := buildAffected(t)

@@ -1132,7 +1132,7 @@ func wire(app *framework.App) {
 // default session requirement makes every operation 401 when no auth
 // battery is present, so the whole surface reads as broken on first
 // contact. Fires when no auth.New and no reader (SessionMiddleware /
-// RequireAuth / BFF) appear anywhere.
+// RequireAuth / WithBFFPosture) appear anywhere.
 func TestCrudEntityWithoutAuthIsReported(t *testing.T) {
 	ds := fixture(t, map[string]string{
 		"e.go": entityImports + `
@@ -1615,6 +1615,29 @@ func send(addr string, msg []byte) error {
 	}
 }
 
+// Apps import a module under its major version or one of its packages.
+func TestBatterySignalReadsModuleVersions(t *testing.T) {
+	for path, battery := range map[string]string{
+		"github.com/svix/svix-webhooks/go":     "battery/webhook",
+		"github.com/blevesearch/bleve/v2":      "battery/search",
+		"github.com/allegro/bigcache/v3":       "battery/cache",
+		"github.com/dgraph-io/ristretto/v2":    "battery/cache",
+		"github.com/RichardKnop/machinery/v2":  "battery/queue",
+		"github.com/mailgun/mailgun-go/v5":     "battery/email",
+		"github.com/go-co-op/gocron/v2":        "framework/cron",
+		"github.com/minio/minio-go/v7/pkg/set": "battery/storage",
+	} {
+		ds := fixture(t, map[string]string{"dep.go": "package main\n\nimport _ \"" + path + "\"\n"})
+		if d := assertHas(t, ds, contracts.RuleHandrolledBattery); !strings.Contains(d.Message, battery) {
+			t.Errorf("%s: message does not name %s: %q", path, battery, d.Message)
+		}
+	}
+	for _, path := range []string{"github.com/minio/minio-gopher", "github.com/robfig/crontab", "example.com/net/smtp"} {
+		ds := fixture(t, map[string]string{"dep.go": "package main\n\nimport _ \"" + path + "\"\n"})
+		assertNot(t, ds, contracts.RuleHandrolledBattery, path+" is another module")
+	}
+}
+
 // A copy `gofastr unmount` made of the battery is the battery: the rule
 // stays quiet on it, and only on a copy of that battery.
 func TestUnmountedBatteryCopyIsNotHandrolled(t *testing.T) {
@@ -1914,7 +1937,7 @@ func TestAuthMountedInEveryRecognisedForm(t *testing.T) {
 	for _, mount := range []string{
 		"fwApp.Use(auth.SessionMiddleware(authMgr))",
 		"_ = auth.RequireAuth",
-		"auth.BFF(authMgr)",
+		"_ = auth.WithBFFPosture(authMgr, auth.BFFPostureConfig{AllowedOrigins: []string{\"https://app.example.com\"}})",
 	} {
 		t.Run(mount, func(t *testing.T) {
 			ds := fixture(t, map[string]string{"main.go": authSource(mount)})

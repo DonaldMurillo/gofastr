@@ -242,7 +242,7 @@ func stackRecordSummary(s *style.ComponentSheet, titleMax string) {
 
 func stackMetricBand(s *style.ComponentSheet) {
 	s.Rule("&.fui-metric-band--2, &.fui-metric-band--3, &.fui-metric-band--4, &.fui-metric-band--5, &.fui-metric-band--6").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End()
-	s.Rule(".fui-metric-band__item").Set("border-inline-start", "0", "border-inline-end", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+	s.Rule("&.fui-metric-band .fui-metric-band__item").Set("border-inline-start", "0", "border-inline-end", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
 	s.Rule("&.fui-metric-band--5 .fui-metric-band__item:nth-child(n+3), &.fui-metric-band--6 .fui-metric-band__item:nth-child(n+3)").Set("border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
 	s.Rule("&:not(.fui-metric-band--1) .fui-metric-band__item:nth-child(odd)").Set("border-inline-end", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
 	s.Rule(".fui-metric-band__item:first-child, .fui-metric-band__item:nth-child(2)").Set("border-block-start", "0").End()
