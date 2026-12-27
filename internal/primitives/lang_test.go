@@ -1753,6 +1753,95 @@ export class OpeningPrivate { private secret(x: number): void {
 				{"opening-private-method-sig", "private secret(x: number): void", "private secret(x: string): void"},
 			},
 		},
+		{
+			name: "literal-named-members",
+			base: `export class Value {
+  "run"(x: number): void {
+    console.log(x);
+  }
+  'get-item'(id: string): number {
+    return id.length;
+  }
+  0(n: number): number {
+    return n + 1;
+  }
+  "tag": string = "v1";
+  42: number;
+  private "secret"(x: number): void {
+    console.log(x);
+  }
+}
+export class InlineValue { "run"(x: number): void { console.log(x); } 0(n: number): number { return n; } }
+`,
+			expectChange: []apiSurfaceCase{
+				{"multiline-quoted-add-param", `"run"(x: number): void`, `"run"(x: number, y: number): void`},
+				{"multiline-quoted-rename", `"run"(x: number): void`, `"exec"(x: number): void`},
+				{"multiline-single-quoted-return", `'get-item'(id: string): number`, `'get-item'(id: string): string`},
+				{"multiline-numeric-method-param", `0(n: number): number`, `0(n: string): number`},
+				{"multiline-quoted-prop-type", `"tag": string = "v1";`, `"tag": number = 1;`},
+				{"multiline-numeric-prop-type", `42: number;`, `42: string;`},
+				{"inline-quoted-add-param", `InlineValue { "run"(x: number): void`, `InlineValue { "run"(x: number, y: number): void`},
+				{"inline-numeric-method-param", `0(n: number): number { return n; }`, `0(n: number, k: number): number { return n; }`},
+			},
+			expectStable: []apiSurfaceCase{
+				{"multiline-quoted-body", "    console.log(x);", "    console.warn(x);"},
+				{"multiline-single-quoted-body", "    return id.length;", "    return id.length + 1;"},
+				{"multiline-numeric-body", "    return n + 1;", "    return n + 2;"},
+				{"multiline-private-quoted-method", `  private "secret"(x: number): void`, `  private "secret"(x: string): void`},
+				{"inline-quoted-body", `{ console.log(x); }`, `{ console.warn(x); }`},
+				{"inline-numeric-body", `{ return n; }`, `{ return n + 1; }`},
+			},
+		},
+		{
+			name: "typed-expr-arrows",
+			base: `function helper(n: number): number {
+  return n;
+}
+export const run = (x: number): number => x + 1;
+export const annotated: (x: number) => number = (x) => x + 1;
+export const wrap = <T>(x: T): { val: T } => ({ val: x });
+export const multi = (x: number): number =>
+  helper(
+    x,
+  );
+export const curried = (a: number) => (b: number): number => a + b;
+export const inferred = (x: number) => x + 1;
+export function higherOrder(x: number): (y: string) => number {
+  return (y) => y.length + x;
+}
+export default (x: number): number => x * 2;
+export class Calc {
+  inc = (x: number): number => x + 1;
+  mul: (a: number) => number = (a) => a * 2;
+}
+export class InlineCalc { inc = (x: number): number => x + 1; host: string; }
+`,
+			expectChange: []apiSurfaceCase{
+				{"typed-arrow-add-param", "export const run = (x: number): number =>", "export const run = (x: number, y: number): number =>"},
+				{"typed-arrow-change-return", "export const run = (x: number): number =>", "export const run = (x: number): string =>"},
+				{"lhs-typed-arrow-change-type", "export const annotated: (x: number) => number =", "export const annotated: (x: string) => number ="},
+				{"generic-arrow-return-type", "export const wrap = <T>(x: T): { val: T } =>", "export const wrap = <T>(x: T): { item: T } =>"},
+				{"curried-inner-param-change", "(b: number): number =>", "(b: string): number =>"},
+				{"inferred-arrow-expr-change", "export const inferred = (x: number) => x + 1;", "export const inferred = (x: number) => String(x);"},
+				{"higher-order-fn-return-change", "export function higherOrder(x: number): (y: string) => number", "export function higherOrder(x: number): (y: string) => boolean"},
+				{"default-typed-arrow-return", "export default (x: number): number =>", "export default (x: number): string =>"},
+				{"class-prop-typed-arrow-return", "  inc = (x: number): number =>", "  inc = (x: number): string =>"},
+				{"inline-class-prop-typed-arrow-return", "InlineCalc { inc = (x: number): number =>", "InlineCalc { inc = (x: number): string =>"},
+			},
+			expectStable: []apiSurfaceCase{
+				{"typed-arrow-expr-body", "export const run = (x: number): number => x + 1;", "export const run = (x: number): number => x + 2;"},
+				{"typed-arrow-expr-to-block", "export const run = (x: number): number => x + 1;", "export const run = (x: number): number => { return x + 1; };"},
+				{"lhs-typed-arrow-expr-body", "export const annotated: (x: number) => number = (x) => x + 1;", "export const annotated: (x: number) => number = (x) => x * 3;"},
+				{"generic-arrow-expr-body", "=> ({ val: x });", "=> ({ val: x as T });"},
+				{"multiline-arrow-expr-body", "  helper(\n    x,\n  );", "  helper(\n    x + 1,\n  );"},
+				{"helper-not-retained-from-stripped-body", "function helper(n: number): number", "function helper(n: number, extra?: boolean): number"},
+				{"curried-inner-expr-body", "=> a + b;", "=> a * b;"},
+				{"default-typed-arrow-expr-body", "export default (x: number): number => x * 2;", "export default (x: number): number => x * 3;"},
+				{"class-prop-typed-arrow-body", "  inc = (x: number): number => x + 1;", "  inc = (x: number): number => x + 9;"},
+				{"class-prop-lhs-typed-arrow-body", "  mul: (a: number) => number = (a) => a * 2;", "  mul: (a: number) => number = (a) => a * 4;"},
+				{"inline-class-prop-typed-arrow-body", "InlineCalc { inc = (x: number): number => x + 1;", "InlineCalc { inc = (x: number): number => x + 9;"},
+			},
+		},
 	}
 	for _, s := range suites {
 		t.Run(s.name, func(t *testing.T) {
