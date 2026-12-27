@@ -47,13 +47,13 @@ func (ib *InsertBuilder) Build() (string, []any) {
 	var sb strings.Builder
 
 	sb.WriteString("INSERT INTO ")
-	sb.WriteString(identSlot(sanitizeFragment(ib.table)))
+	sb.WriteString(sanitizeOrderIdent(ib.table))
 	if len(ib.columns) == 0 && len(ib.values) == 0 {
 		sb.WriteString(" DEFAULT VALUES")
 	} else {
 
 		sb.WriteString(" (")
-		sb.WriteString(columnList(ib.columns))
+		sb.WriteString(singleColumnList(ib.columns))
 		sb.WriteString(")")
 
 		sb.WriteString(" VALUES (")

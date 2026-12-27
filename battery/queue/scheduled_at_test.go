@@ -239,8 +239,8 @@ func (f mainPushDiesRedis) LPush(ctx context.Context, key string, values ...any)
 	return f.mockRedis.LPush(ctx, key, values...)
 }
 
-// A worker that dies mid-promote leaves the job on a list. Taking it off
-// the delayed list first lost it for good when the push never ran.
+// A worker that dies mid-promote leaves the job recoverable: either still on a
+// list or recorded in poppedQueue so Reclaim restores it to the main list.
 func TestRedisPromoteCrashKeepsJob(t *testing.T) {
 	ctx := context.Background()
 	clock := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
@@ -256,7 +256,17 @@ func TestRedisPromoteCrashKeepsJob(t *testing.T) {
 		defer func() { _ = recover() }()
 		_, _ = q.Dequeue(ctx)
 	}()
+	live := len(r.lists["test:delayed"]) + len(r.lists["test"]) + len(r.hashes["test:popped"])
+	if live != 1 {
+		t.Fatalf("stores hold %d copies of the job after the crash, want 1", live)
+	}
+	reclaimer := NewRedisQueue(r, "test")
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	reclaimer.now = func() time.Time { return clock.Add(time.Hour) }
+	if _, err := reclaimer.Reclaim(ctx); err != nil {
+		t.Fatalf("Reclaim after promote crash: %v", err)
+	}
 	if n := len(r.lists["test:delayed"]) + len(r.lists["test"]); n != 1 {
-		t.Fatalf("lists hold %d copies of the job after the crash, want 1", n)
+		t.Fatalf("lists hold %d copies after Reclaim, want 1", n)
 	}
 }

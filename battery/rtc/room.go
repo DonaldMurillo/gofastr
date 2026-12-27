@@ -283,7 +283,7 @@ func peerOwnership(merged []PeerInfo, peerID, user string) (ownedByOther, sameOw
 		if p.ID != peerID {
 			continue
 		}
-		if p.User != user {
+		if p.User == "" || user == "" || p.User != user {
 			return true, false
 		}
 		sameOwner = true

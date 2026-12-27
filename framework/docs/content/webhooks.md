@@ -262,8 +262,15 @@ bodyless `test`, `replay` and `rotate-secret` posts included.
 A replay re-queues one dead delivery for a fresh run of the retry
 schedule, so each replay costs at most `MaxAttempts` sends; only a dead
 delivery can be replayed. The test cooldown, like the caps, is checked
-before the write: parallel tests can pass it by a few. A user can resume
-(`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
+before the write: parallel tests can pass it by a few. The Manager finds
+the last test with the store's `LastDeliveryForEvent(ctx, subscriberID,
+event)`, which `MemoryStore` and `SQLStore` have: the newest delivery by
+`CreatedAt` for that exact event, or `(nil, nil)` when there is none. A
+custom store without it still works, but each test then calls
+`ListDeliveries(ctx, subscriberID, 0)`, where a limit of 0 must return every
+delivery. A store that returns none for 0 lets tests skip the cooldown.
+
+A user can resume (`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
 suspension. To suspend a user, have `Options.AuthorizeScoped` refuse them,
 or delete their webhooks.
 
