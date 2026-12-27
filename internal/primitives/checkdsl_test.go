@@ -1841,6 +1841,99 @@ func Start() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-select-recv-lhs-not-evaluated-on-default",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+var slot int
+func emit() {}
+func release() *int {
+	mu.Unlock()
+	return &slot
+}
+func Start(ch chan int) {
+	mu.Lock()
+	select {
+	case *release() = <-ch:
+	default:
+	}
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-select-recv-lhs-evaluated-when-only-case",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+var slot int
+func emit() {}
+func release() *int {
+	mu.Unlock()
+	return &slot
+}
+func Start(ch chan int) {
+	mu.Lock()
+	select {
+	case *release() = <-ch:
+	}
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-go-named-helper-body-analyzed-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func worker() {
+	mu.Lock()
+	emit()
+	mu.Unlock()
+}
+func Start() {
+	go worker()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-go-local-func-var-body-analyzed-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	f := func() {
+		mu.Lock()
+		emit()
+		mu.Unlock()
+	}
+	go f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-go-helper-lock-does-not-leak-to-caller",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func take() {
+	mu.Lock()
+}
+func Start() {
+	go take()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
