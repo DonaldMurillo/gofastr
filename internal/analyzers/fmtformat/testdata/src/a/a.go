@@ -215,3 +215,54 @@ func sinkViaInvokedLiterals(q string) string {
 	_ = fmt.Sprintf(func() string { return url.QueryEscape(q) }(), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 	return fmt.Sprintf(invokedLiteralHelper(q), 1)                    // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
 }
+
+// A literal nobody can call leaves the enclosing function's variables alone.
+func discardedLiteralHelper(q string) (s string) {
+	_ = func() { s = url.QueryEscape(q) }
+	return
+}
+
+func discardedNamedLiteralHelper(q string) (s string) {
+	assign := func() { s = url.QueryEscape(q) }
+	_ = assign
+	var _ = func() { s = url.QueryEscape(q) }
+	return
+}
+
+func calledNamedLiteralHelper(q string) (s string) {
+	assign := func() { s = url.QueryEscape(q) }
+	assign()
+	return
+}
+
+func earlyReturnLiteralHelper(q string, short bool) (s string) {
+	func() {
+		s = url.QueryEscape(q)
+		if short {
+			return
+		}
+		s = "plain %s"
+	}()
+	return
+}
+
+func literalDoesNotClearHelper(q string) string {
+	out := url.QueryEscape(q)
+	reset := func() { out = "plain %s" }
+	if q == "" {
+		reset()
+	}
+	return out
+}
+
+func sinkViaLiteralAssignments(q string) {
+	_ = fmt.Sprintf(discardedLiteralHelper(q), "ok")
+	_ = fmt.Sprintf(discardedNamedLiteralHelper(q), "ok")
+	_ = fmt.Sprintf(calledNamedLiteralHelper(q), 1)       // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	_ = fmt.Sprintf(earlyReturnLiteralHelper(q, true), 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	_ = fmt.Sprintf(literalDoesNotClearHelper(q), 1)      // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	_ = func() {
+		p := url.QueryEscape(q)
+		_ = fmt.Sprintf(p, 1) // want `fmtformat: URL-encoded value in the fmt.Sprintf format string`
+	}
+}

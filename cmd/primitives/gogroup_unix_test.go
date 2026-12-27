@@ -133,3 +133,33 @@ func gone(pid int) bool {
 	}
 	return false
 }
+
+func TestARelativeTempDirThroughASymlinkIsUsedAndCleaned(t *testing.T) {
+	mod := fixtureRepo(t, map[string]string{
+		"go.mod": "module example.test/m\n\ngo 1.24\n",
+		"a/a.go": "package a\n",
+	})
+	root := t.TempDir()
+	for _, dir := range []string{"elsewhere/target", "elsewhere/tmp"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("elsewhere/target", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("GOTMPDIR", "")
+	t.Setenv("GOENV", "off")
+	t.Setenv("TMPDIR", "link/../tmp")
+	if out, err := runGoCommand(t.Context(), mod, "build", "./..."); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	left, err := os.ReadDir(filepath.Join(root, "elsewhere", "tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}

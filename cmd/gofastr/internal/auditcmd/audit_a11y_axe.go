@@ -356,7 +356,7 @@ func writeAxeViolation(b *strings.Builder, v axetest.Violation) {
 	fmt.Fprintf(b, "  [%s] %s: %s\n", v.Impact, v.ID, v.Help)
 	fmt.Fprintf(b, "      guide: %s\n", v.HelpURL)
 	if v.ID == duplicateSkipLinkID {
-		b.WriteString("      counted across every color scheme\n")
+		b.WriteString("      counted across the color schemes scanned\n")
 	}
 	for _, n := range v.Nodes {
 		fmt.Fprintf(b, "      at: %s\n", strings.Join(n.Target, " "))
