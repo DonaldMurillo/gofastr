@@ -673,6 +673,7 @@ func looksLikeNewDecl(line string) bool {
 	s := strings.TrimSpace(line)
 	for _, pref := range []string{
 		"import ", "import{", "import*", "export ", "export{", "export*",
+		"module.exports", "exports.", "exports[",
 		"declare ", "abstract ", "function ", "async function ", "class ",
 		"interface ", "type ", "enum ", "const ", "let ", "var ",
 		"pub ", "use ", "fn ", "async fn ", "unsafe fn ",
@@ -984,6 +985,9 @@ var (
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSImport             = regexp.MustCompile(`^\s*import(?:\s+|\{|\*)`)
 	reJSExport             = regexp.MustCompile(`^\s*export\s+`)
+	reJSCJSExport          = regexp.MustCompile(`^\s*(?:module\.exports(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|\s*\[[^\]]+\])?|exports(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|\s*\[[^\]]+\]))\s*=(?:[^=]|$)`)
+	reJSCJSRequireDestruct = regexp.MustCompile(`^\s*(?:const|let|var)\s*\{`)
+	reJSCJSClassRHS        = regexp.MustCompile(`^class(?:\s+([A-Za-z_$][A-Za-z0-9_$]*))?\b`)
 	reJSBarrel             = regexp.MustCompile(`^\s*export\s*(?:type\s+)?(?:\{|\*)`)
 	reJSExportDefaultIdent = regexp.MustCompile(`^\s*export\s+default\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)`)
 	reJSTest               = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
@@ -1171,44 +1175,254 @@ var (
 	reJSTypeofIdent = regexp.MustCompile(`\btypeof\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 )
 
+type jsSurfaceState struct {
+	lines          []string
+	structLines    []string
+	out            []string
+	exportedLocals []string
+	localDecls     map[string][]string
+	localTypeDecls map[string][]string
+	localImports   map[string][]string
+	depth          int
+}
+
 func jsExportedSurface(lines, structLines []string) string {
-	var out []string
-	localDecls := map[string][]string{}
-	localTypeDecls := map[string][]string{}
-	localImports := map[string][]string{}
-	var exportedLocals []string
-	depth := 0
-	for i := 0; i < len(lines); i++ {
-		if depth != 0 {
-			depth = updateBraceDepth(depth, structLines[i])
-			continue
-		}
-		if reJSImport.MatchString(structLines[i]) {
-			i = recordJSImportBindings(lines, structLines, i, localDecls, localTypeDecls, localImports)
-			continue
-		}
-		if reJSExport.MatchString(structLines[i]) {
-			items, locals, nextIdx := jsExportStmtSurface(lines, structLines, i)
-			out = append(out, items...)
-			exportedLocals = append(exportedLocals, locals...)
-			i = nextIdx
-			continue
-		}
-		if name, items, isType, nextIdx, ok := jsLocalDeclSurface(lines, structLines, i); ok {
-			localDecls[name] = append(localDecls[name], items...)
-			if isType {
-				localTypeDecls[name] = append(localTypeDecls[name], items...)
-			}
-			i = nextIdx
-			continue
-		}
-		depth = updateBraceDepth(depth, structLines[i])
+	st := &jsSurfaceState{
+		lines:          lines,
+		structLines:    structLines,
+		localDecls:     map[string][]string{},
+		localTypeDecls: map[string][]string{},
+		localImports:   map[string][]string{},
 	}
-	out = appendReferencedDecls(out, exportedLocals, localDecls, localImports, func(item string, enqueue func(string)) {
-		scanJSItemRefs(item, localDecls, localTypeDecls, localImports, enqueue)
+	for i := 0; i < len(lines); i++ {
+		i = st.stepLine(i)
+	}
+	st.out = appendReferencedDecls(st.out, st.exportedLocals, st.localDecls, st.localImports, func(item string, enqueue func(string)) {
+		scanJSItemRefs(item, st.localDecls, st.localTypeDecls, st.localImports, enqueue)
 	})
-	slices.Sort(out)
-	return strings.Join(out, "\n")
+	slices.Sort(st.out)
+	return strings.Join(st.out, "\n")
+}
+
+func (st *jsSurfaceState) stepLine(i int) int {
+	if st.depth != 0 {
+		st.depth = updateBraceDepth(st.depth, st.structLines[i])
+		return i
+	}
+	sline := st.structLines[i]
+	if reJSImport.MatchString(sline) {
+		return recordJSImportBindings(st.lines, st.structLines, i, st.localDecls, st.localTypeDecls, st.localImports)
+	}
+	if reJSCJSRequireDestruct.MatchString(sline) {
+		if nextIdx, ok := recordJSCJSRequireDestruct(st.lines, st.structLines, i, st.localImports); ok {
+			return nextIdx
+		}
+	}
+	return st.stepDecl(i, sline)
+}
+
+func (st *jsSurfaceState) stepDecl(i int, sline string) int {
+	if reJSExport.MatchString(sline) {
+		items, locals, nextIdx := jsExportStmtSurface(st.lines, st.structLines, i)
+		st.out = append(st.out, items...)
+		st.exportedLocals = append(st.exportedLocals, locals...)
+		return nextIdx
+	}
+	if reJSCJSExport.MatchString(sline) {
+		items, locals, nextIdx := jsCJSExportSurface(st.lines, st.structLines, i)
+		st.out = append(st.out, items...)
+		st.exportedLocals = append(st.exportedLocals, locals...)
+		return nextIdx
+	}
+	if name, items, isType, nextIdx, ok := jsLocalDeclSurface(st.lines, st.structLines, i); ok {
+		st.localDecls[name] = append(st.localDecls[name], items...)
+		if isType {
+			st.localTypeDecls[name] = append(st.localTypeDecls[name], items...)
+		}
+		return nextIdx
+	}
+	st.depth = updateBraceDepth(st.depth, sline)
+	return i
+}
+
+func jsCJSExportSurface(lines, structLines []string, i int) ([]string, []string, int) {
+	eqIdx := strings.IndexByte(structLines[i], '=')
+	lhs := strings.TrimSpace(lines[i][:eqIdx])
+	rhsStruct := strings.TrimSpace(structLines[i][eqIdx+1:])
+	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
+	if bodyCol >= 0 {
+		if m := reJSCJSClassRHS.FindStringSubmatch(rhsStruct); m != nil {
+			className := m[1]
+			if className == "" {
+				className = lhs
+			}
+			items, end := jsExportedClassSurface(lines, structLines, header, endIdx, bodyCol, className)
+			return items, nil, end - 1
+		}
+		if strings.HasPrefix(rhsStruct, "{") {
+			end := braceBlockEndAt(structLines, endIdx, bodyCol)
+			items, locals := jsCJSObjectSurface(lhs, lines, structLines, endIdx, bodyCol, end)
+			return items, locals, end - 1
+		}
+		nextIdx := endIdx
+		if end := braceBlockEndAt(structLines, endIdx, bodyCol); end > endIdx+1 {
+			nextIdx = end - 1
+		}
+		return []string{header}, nil, nextIdx
+	}
+	stmt, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
+	var locals []string
+	if _, rhs, ok := strings.Cut(stmt, "="); ok {
+		if root := jsCJSIdentRoot(strings.TrimSuffix(strings.TrimSpace(rhs), ";")); root != "" {
+			locals = append(locals, root)
+		}
+	}
+	return []string{stmt}, locals, stmtEnd
+}
+
+func jsCJSObjectSurface(lhs string, lines, structLines []string, openIdx, bodyCol, end int) ([]string, []string) {
+	rawJoined := strings.Join(lines[openIdx:end], " ")
+	structJoined := strings.Join(structLines[openIdx:end], " ")
+	closeIdx := strings.LastIndexByte(structJoined, '}')
+	if bodyCol < 0 || closeIdx <= bodyCol || closeIdx > len(rawJoined) {
+		return nil, nil
+	}
+	rawInner := rawJoined[bodyCol+1 : closeIdx]
+	structInner := structJoined[bodyCol+1 : closeIdx]
+	var items, locals []string
+	for _, span := range splitTopLevelCommaSpans(structInner) {
+		item, local := jsCJSObjectMember(lhs, rawInner[span[0]:span[1]], structInner[span[0]:span[1]])
+		if item != "" {
+			items = append(items, item)
+		}
+		if local != "" {
+			locals = append(locals, local)
+		}
+	}
+	return items, locals
+}
+
+func jsCJSObjectMember(lhs, rawM, structM string) (string, string) {
+	rawM, structM = trimAlignedPair(rawM, structM)
+	if structM == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(structM, "...") {
+		ident := strings.TrimSpace(structM[3:])
+		return lhs + "." + normalizeBlockLines([]string{rawM}), jsCJSIdentRoot(ident)
+	}
+	if jsClassMethodName(structM) != "" {
+		var st jsHeaderState
+		chunk, _, _ := scanJSHeaderLine(rawM, structM, &st)
+		return lhs + "." + normalizeBlockLines([]string{chunk}), ""
+	}
+	if colon := findTopLevelColon(structM); colon >= 0 {
+		key := normalizeBlockLines([]string{rawM[:colon]})
+		rawVal, structVal := trimAlignedPair(rawM[colon+1:], structM[colon+1:])
+		if sig, ok := jsCJSFuncValueSig(rawVal, structVal); ok {
+			return lhs + "." + key + ": " + sig, ""
+		}
+		return lhs + "." + key + ": " + normalizeBlockLines([]string{rawVal}), jsCJSIdentRoot(structVal)
+	}
+	if isJSIdent(structM) {
+		return lhs + "." + structM, structM
+	}
+	return lhs + "." + normalizeBlockLines([]string{rawM}), ""
+}
+
+func jsCJSFuncValueSig(rawVal, structVal string) (string, bool) {
+	var st jsHeaderState
+	chunk, bodyCol, _ := scanJSHeaderLine(rawVal, structVal, &st)
+	if bodyCol < 0 {
+		return "", false
+	}
+	structHead := structVal[:bodyCol]
+	if !strings.Contains(structHead, "=>") && !strings.Contains(structHead, "function") {
+		return "", false
+	}
+	return normalizeBlockLines([]string{chunk}), true
+}
+
+func trimAlignedPair(raw, structural string) (string, string) {
+	n := min(len(raw), len(structural))
+	start := 0
+	for start < n && isSpaceByte(structural[start]) {
+		start++
+	}
+	end := n
+	for end > start && isSpaceByte(structural[end-1]) {
+		end--
+	}
+	return raw[start:end], structural[start:end]
+}
+
+func splitTopLevelCommaSpans(s string) [][2]int {
+	var spans [][2]int
+	paren, bracket, brace := 0, 0, 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if paren == 0 && bracket == 0 && brace == 0 && s[i] == ',' {
+			spans = append(spans, [2]int{start, i})
+			start = i + 1
+			continue
+		}
+		updateRustDelims(s[i], &paren, &bracket, &brace)
+	}
+	if start < len(s) {
+		spans = append(spans, [2]int{start, len(s)})
+	}
+	return spans
+}
+
+func findTopLevelColon(s string) int {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		if paren == 0 && bracket == 0 && brace == 0 && s[i] == ':' {
+			return i
+		}
+		updateRustDelims(s[i], &paren, &bracket, &brace)
+	}
+	return -1
+}
+
+func jsCJSIdentRoot(expr string) string {
+	s := strings.TrimSpace(expr)
+	if isJSIdent(s) {
+		return s
+	}
+	if dot := strings.IndexByte(s, '.'); dot > 0 && isJSIdent(s[:dot]) {
+		return s[:dot]
+	}
+	return ""
+}
+
+func recordJSCJSRequireDestruct(lines, structLines []string, i int, localImports map[string][]string) (int, bool) {
+	stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+	open := strings.IndexByte(stmt, '{')
+	closeIdx := strings.IndexByte(stmt, '}')
+	if open < 0 || closeIdx <= open {
+		return i, false
+	}
+	after := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt[closeIdx+1:]), ";"))
+	if !strings.HasPrefix(after, "=") {
+		return i, false
+	}
+	rhs := strings.TrimSpace(after[1:])
+	if !strings.HasPrefix(rhs, "require(") && !strings.HasPrefix(rhs, "require ") {
+		return i, false
+	}
+	for _, spec := range splitTopLevelComma(stmt[open+1 : closeIdx]) {
+		body, _, _ := strings.Cut(spec, "=")
+		body = strings.TrimSpace(body)
+		local := body
+		if _, right, ok := strings.Cut(body, ":"); ok {
+			local = strings.TrimSpace(right)
+		}
+		if isJSIdent(local) {
+			localImports[local] = append(localImports[local], "const { "+body+" } = "+rhs)
+		}
+	}
+	return endIdx, true
 }
 
 func appendReferencedDecls(
@@ -1756,6 +1970,7 @@ var (
 	rePyClass        = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	rePyField        = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
 	rePyPubVar       = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
+	rePyDunderAllAug = regexp.MustCompile(`^__all__\s*(?:\+=|\.(?:append|extend)\s*\()`)
 	rePyPrivVar      = regexp.MustCompile(`^(_[A-Za-z0-9_]*)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
 	rePyTypeAlias    = regexp.MustCompile(`^type\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*=`)
 	rePyFromImport   = regexp.MustCompile(`^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$`)
@@ -1859,48 +2074,77 @@ func (a pyAdapter) APISurface(trigger string, src []byte) (string, bool) {
 	}
 }
 
-func pyExportedSurface(lines, structLines []string) string {
-	var out []string
-	localDecls := map[string][]string{}
-	localImports := map[string][]string{}
-	var pendingDecs []string
-	for i := 0; i < len(lines); i++ {
-		line := structLines[i]
-		if len(line) == 0 || line[0] == ' ' || line[0] == '\t' {
-			continue
-		}
-		if strings.HasPrefix(line, "@") {
-			dec, endIdx := collectPyBalancedStmt(lines, structLines, i)
-			if isPyAPIDecorator(dec) {
-				pendingDecs = append(pendingDecs, dec)
-			}
-			i = endIdx
-			continue
-		}
-		decs := pendingDecs
-		pendingDecs = nil
-		if rePyTypeChecking.MatchString(line) {
-			i = pyCollectTypeCheckingBlock(lines, structLines, i, localDecls, localImports)
-			continue
-		}
-		items, nextIdx := pyTopLevelItemSurface(lines, structLines, i, decs, localDecls, localImports)
-		out = append(out, items...)
-		i = nextIdx
-	}
-	out = appendReferencedDecls(out, nil, localDecls, localImports, func(item string, enqueue func(string)) {
-		scanPyItemRefs(item, localDecls, localImports, enqueue)
-	})
-	slices.Sort(out)
-	return strings.Join(out, "\n")
+type pySurfaceState struct {
+	lines            []string
+	structLines      []string
+	out              []string
+	barrelCandidates []string
+	localDecls       map[string][]string
+	localImports     map[string][]string
+	pendingDecs      []string
+	hasNonImportCode bool
 }
 
-func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls, localImports map[string][]string) ([]string, int) {
-	line := structLines[i]
-	if rePyImportStart.MatchString(line) {
-		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
-		parsePyImportStmt(stmt, localImports)
-		return nil, endIdx
+func pyExportedSurface(lines, structLines []string) string {
+	st := &pySurfaceState{
+		lines:        lines,
+		structLines:  structLines,
+		localDecls:   map[string][]string{},
+		localImports: map[string][]string{},
 	}
+	for i := 0; i < len(lines); i++ {
+		i = st.stepLine(i)
+	}
+	if !st.hasNonImportCode {
+		st.out = append(st.out, st.barrelCandidates...)
+	}
+	st.out = appendReferencedDecls(st.out, nil, st.localDecls, st.localImports, func(item string, enqueue func(string)) {
+		scanPyItemRefs(item, st.localDecls, st.localImports, enqueue)
+	})
+	slices.Sort(st.out)
+	return strings.Join(st.out, "\n")
+}
+
+func (st *pySurfaceState) stepLine(i int) int {
+	line := st.structLines[i]
+	if len(line) == 0 || line[0] == ' ' || line[0] == '\t' {
+		return i
+	}
+	if strings.HasPrefix(line, "@") {
+		dec, endIdx := collectPyBalancedStmt(st.lines, st.structLines, i)
+		if isPyAPIDecorator(dec) {
+			st.pendingDecs = append(st.pendingDecs, dec)
+		}
+		st.hasNonImportCode = true
+		return endIdx
+	}
+	decs := st.pendingDecs
+	st.pendingDecs = nil
+	if rePyTypeChecking.MatchString(line) {
+		return pyCollectTypeCheckingBlock(st.lines, st.structLines, i, st.localDecls, st.localImports)
+	}
+	if rePyImportStart.MatchString(line) {
+		stmt, endIdx := collectPyBalancedStmt(st.lines, st.structLines, i)
+		reexports, barrel := parsePyImportStmt(stmt, st.localImports, true)
+		st.out = append(st.out, reexports...)
+		st.barrelCandidates = append(st.barrelCandidates, barrel...)
+		return endIdx
+	}
+	if !isPyDocstringStart(line) {
+		st.hasNonImportCode = true
+	}
+	items, nextIdx := pyTopLevelItemSurface(st.lines, st.structLines, i, decs, st.localDecls)
+	st.out = append(st.out, items...)
+	return nextIdx
+}
+
+func isPyDocstringStart(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, `'`)
+}
+
+func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls map[string][]string) ([]string, int) {
+	line := structLines[i]
 	if m := rePyDef.FindStringSubmatch(line); m != nil {
 		if strings.HasPrefix(m[2], "_") {
 			return nil, i
@@ -1938,7 +2182,7 @@ func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[str
 		}
 		return []string{stmt}, endIdx
 	}
-	if isPyPublicTopLevelVar(line) {
+	if isPyPublicTopLevelVar(line) || rePyDunderAllAug.MatchString(line) {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
 		return []string{stmt}, endIdx
 	}
@@ -1967,7 +2211,7 @@ func pyCollectTypeCheckingBlock(lines, structLines []string, i int, localDecls, 
 		}
 		if rePyImportStart.MatchString(trimmed) {
 			stmt, endIdx := collectPyBalancedStmt(lines, structLines, j)
-			parsePyImportStmt(stmt, localImports)
+			parsePyImportStmt(stmt, localImports, false)
 			j = endIdx
 			continue
 		}
@@ -2010,66 +2254,93 @@ func scanPyItemRefs(item string, localDecls, localImports map[string][]string, e
 	}
 }
 
-func parsePyImportStmt(stmt string, localImports map[string][]string) {
+func parsePyImportStmt(stmt string, localImports map[string][]string, allowReexports bool) ([]string, []string) {
 	cleaned := strings.ReplaceAll(stmt, `\`, " ")
 	if m := rePyFromImport.FindStringSubmatch(cleaned); m != nil {
-		parsePyFromImportItems(m[1], m[2], localImports)
-		return
+		return parsePyFromImportItems(m[1], m[2], localImports, allowReexports)
 	}
 	if m := rePyImport.FindStringSubmatch(cleaned); m != nil {
-		parsePyPlainImportItems(m[1], localImports)
+		return parsePyPlainImportItems(m[1], localImports, allowReexports)
 	}
+	return nil, nil
 }
 
-func parsePyFromImportItems(mod, rawItems string, localImports map[string][]string) {
+func parsePyFromImportItems(mod, rawItems string, localImports map[string][]string, allowReexports bool) ([]string, []string) {
 	items := strings.TrimSpace(rawItems)
 	if strings.HasPrefix(items, "(") && strings.HasSuffix(items, ")") {
 		items = items[1 : len(items)-1]
 	}
+	var reexports, barrel []string
 	for part := range strings.SplitSeq(items, ",") {
 		p := strings.TrimSpace(part)
-		if p == "" || p == "*" {
+		if p == "*" && allowReexports {
+			reexports = append(reexports, "from "+mod+" import *")
 			continue
 		}
-		orig, alias, hasAlias := strings.Cut(p, " as ")
-		orig = strings.TrimSpace(orig)
-		alias = strings.TrimSpace(alias)
-		if !isRustIdent(orig) {
-			continue
+		if local, entry, explicit, ok := parsePyFromImportSpec(mod, p); ok {
+			recordPyImportBinding(local, entry, explicit, allowReexports, mod != "__future__", localImports, &reexports, &barrel)
 		}
-		local := orig
-		entry := "from " + mod + " import " + orig
-		if hasAlias {
-			if !isRustIdent(alias) {
-				continue
-			}
-			local = alias
-			entry += " as " + alias
-		}
-		localImports[local] = append(localImports[local], entry)
 	}
+	return reexports, barrel
 }
 
-func parsePyPlainImportItems(rawItems string, localImports map[string][]string) {
+func parsePyFromImportSpec(mod, p string) (local, entry string, explicit, ok bool) {
+	if p == "" || p == "*" {
+		return "", "", false, false
+	}
+	orig, alias, hasAlias := strings.Cut(p, " as ")
+	orig = strings.TrimSpace(orig)
+	alias = strings.TrimSpace(alias)
+	if !isRustIdent(orig) {
+		return "", "", false, false
+	}
+	if !hasAlias {
+		return orig, "from " + mod + " import " + orig, false, true
+	}
+	if !isRustIdent(alias) {
+		return "", "", false, false
+	}
+	return alias, "from " + mod + " import " + orig + " as " + alias, orig == alias, true
+}
+
+func parsePyPlainImportItems(rawItems string, localImports map[string][]string, allowReexports bool) ([]string, []string) {
+	var reexports, barrel []string
 	for part := range strings.SplitSeq(rawItems, ",") {
-		p := strings.TrimSpace(part)
-		if p == "" {
-			continue
+		if local, entry, explicit, ok := parsePyPlainImportSpec(strings.TrimSpace(part)); ok {
+			recordPyImportBinding(local, entry, explicit, allowReexports, true, localImports, &reexports, &barrel)
 		}
-		mod, alias, hasAlias := strings.Cut(p, " as ")
-		mod = strings.TrimSpace(mod)
-		alias = strings.TrimSpace(alias)
-		if mod == "" {
-			continue
-		}
-		if hasAlias {
-			if !isRustIdent(alias) {
-				continue
-			}
-			localImports[alias] = append(localImports[alias], "import "+mod+" as "+alias)
-			continue
-		}
-		localImports[mod] = append(localImports[mod], "import "+mod)
+	}
+	return reexports, barrel
+}
+
+func parsePyPlainImportSpec(p string) (local, entry string, explicit, ok bool) {
+	if p == "" {
+		return "", "", false, false
+	}
+	mod, alias, hasAlias := strings.Cut(p, " as ")
+	mod = strings.TrimSpace(mod)
+	alias = strings.TrimSpace(alias)
+	if mod == "" {
+		return "", "", false, false
+	}
+	if !hasAlias {
+		return mod, "import " + mod, false, true
+	}
+	if !isRustIdent(alias) {
+		return "", "", false, false
+	}
+	return alias, "import " + mod + " as " + alias, mod == alias, true
+}
+
+func recordPyImportBinding(local, entry string, explicit, allowReexports, allowBarrel bool, localImports map[string][]string, reexports, barrel *[]string) {
+	isPub := !strings.HasPrefix(local, "_")
+	if allowReexports && explicit && isPub {
+		*reexports = append(*reexports, entry)
+		return
+	}
+	localImports[local] = append(localImports[local], entry)
+	if allowReexports && allowBarrel && isPub {
+		*barrel = append(*barrel, entry)
 	}
 }
 

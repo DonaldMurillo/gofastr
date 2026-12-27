@@ -1279,3 +1279,115 @@ class Service(_Base):
 		},
 	)
 }
+
+func TestLanguageAdapterCommonJSExports(t *testing.T) {
+	js := JSAdapter()
+	single := []byte("exports.configure = function(opts) { return opts; };\n")
+	singleAPI, _ := js.APISurface(TriggerExportedAPI, single)
+	emptyAPI, _ := js.APISurface(TriggerExportedAPI, nil)
+	if singleAPI == "" || singleAPI == emptyAPI {
+		t.Fatalf("CommonJS exports.configure produced empty surface: %q", singleAPI)
+	}
+
+	base := []byte(`const { parse, unusedReq } = require('./parser-v1');
+function localRun(x) {
+  return x + 1;
+}
+function unexportedHelper(n) {
+  return n * 2;
+}
+exports.configure = function(opts) { return opts; };
+module.exports.format = (val) => {
+  return String(val);
+};
+exports.VERSION = "1.0";
+exports.Client = class Client {
+  fetch(id) {
+    return id;
+  }
+  #secret() {
+    return 1;
+  }
+};
+module.exports = {
+  parse,
+  run: localRun,
+  inline(a) { return a; },
+  arrow: (b) => { return b; },
+  MAX: 10,
+};
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"remove-exports-fn", "exports.configure = function(opts) { return opts; };\n", ""},
+			{"change-exports-fn-param", "function(opts)", "function(opts, strict)"},
+			{"change-module-exports-arrow-param", "(val) =>", "(val, fmt) =>"},
+			{"change-exports-const", `exports.VERSION = "1.0";`, `exports.VERSION = "2.0";`},
+			{"change-destructured-require-source", "require('./parser-v1')", "require('./parser-v2')"},
+			{"change-local-exported-fn-sig", "function localRun(x)", "function localRun(x, y)"},
+			{"change-object-inline-method-sig", "inline(a)", "inline(a, b)"},
+			{"change-object-arrow-sig", "arrow: (b) =>", "arrow: (b, c) =>"},
+			{"change-cjs-class-method-sig", "fetch(id)", "fetch(id, opts)"},
+		},
+		[]apiSurfaceCase{
+			{"edit-exports-fn-body", "return opts;", "return null;"},
+			{"edit-module-exports-arrow-body", "return String(val);", "return '';"},
+			{"edit-local-exported-fn-body", "return x + 1;", "return x + 2;"},
+			{"edit-unexported-helper", "function unexportedHelper(n)", "function unexportedHelper(n, k)"},
+			{"edit-unused-require-sibling", ", unusedReq", ", unusedReq2"},
+			{"edit-object-inline-method-body", "return a;", "return a + 1;"},
+			{"edit-object-arrow-body", "return b;", "return b + 1;"},
+			{"edit-cjs-class-method-body", "return id;", "return String(id);"},
+			{"edit-cjs-class-private-method", "return 1;", "return 9;"},
+		},
+	)
+}
+
+func TestLanguageAdapterPythonReExports(t *testing.T) {
+	py := PythonAdapter()
+	explicitOnly := []byte("from .impl import configure as configure\n")
+	explicitAPI, _ := py.APISurface(TriggerExportedAPI, explicitOnly)
+	emptyAPI, _ := py.APISurface(TriggerExportedAPI, nil)
+	if explicitAPI == "" || explicitAPI == emptyAPI {
+		t.Fatalf("Python explicit re-export produced empty surface: %q", explicitAPI)
+	}
+
+	barrel := []byte(`"""Public package exports."""
+from __future__ import annotations
+from .impl import configure
+from .impl import _internal
+`)
+	assertAPISurfaceCases(t, py, barrel,
+		[]apiSurfaceCase{
+			{"remove-barrel-reexport", "from .impl import configure\n", ""},
+			{"change-barrel-reexport-source", "from .impl import configure", "from .v2 import configure"},
+		},
+		[]apiSurfaceCase{
+			{"edit-barrel-private-import", "from .impl import _internal", "from .other import _internal"},
+		},
+	)
+
+	mixed := []byte(`from .impl import configure as configure
+from .extra import build, internal_only
+from .star import *
+import mod_a as mod_a
+
+__all__ = ["build"]
+
+def local() -> None:
+    internal_only()
+`)
+	assertAPISurfaceCases(t, py, mixed,
+		[]apiSurfaceCase{
+			{"remove-explicit-from-reexport", "from .impl import configure as configure\n", ""},
+			{"change-explicit-from-source", "from .impl import configure as configure", "from .v2 import configure as configure"},
+			{"change-explicit-import-reexport", "import mod_a as mod_a", "import mod_b as mod_b"},
+			{"change-star-reexport", "from .star import *", "from .star_v2 import *"},
+			{"change-all-reexport-source", "from .extra import build, internal_only", "from .extra_v2 import build, internal_only"},
+		},
+		[]apiSurfaceCase{
+			{"edit-unexported-sibling-in-mixed", ", internal_only", ", internal_only2"},
+			{"body-only-edit", "    internal_only()", "    pass"},
+		},
+	)
+}
