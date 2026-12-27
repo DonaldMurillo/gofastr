@@ -969,18 +969,20 @@ func isJSWordByte(ch byte) bool {
 }
 
 var (
-	reJSFunc       = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSVarDecl    = regexp.MustCompile(`^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
-	reJSIdentArrow = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
-	reJSClass      = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
-	reJSMethod     = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reJSPrivate    = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor)\s+)*(?:private\b|#)`)
-	reJSClassProp  = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
-	reJSType       = regexp.MustCompile(`^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
-	reJSExport     = regexp.MustCompile(`^\s*export\s+`)
-	reJSBarrel     = regexp.MustCompile(`^\s*export\s*(?:type\s+)?(?:\{|\*)`)
-	reJSTest       = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
-	jsMethodSkip   = []string{"if", "for", "while", "switch", "catch", "return", "new", "super", "function"}
+	reJSFunc               = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSVarDecl            = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
+	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
+	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
+	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor)\s+)*(?:private\b|#)`)
+	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
+	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSExport             = regexp.MustCompile(`^\s*export\s+`)
+	reJSBarrel             = regexp.MustCompile(`^\s*export\s*(?:type\s+)?(?:\{|\*)`)
+	reJSExportDefaultIdent = regexp.MustCompile(`^\s*export\s+default\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)`)
+	reJSTest               = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
+	jsMethodSkip           = []string{"if", "for", "while", "switch", "catch", "return", "new", "super", "function"}
 )
 
 type jsAdapter struct{}
@@ -1161,38 +1163,149 @@ func (a jsAdapter) APISurface(trigger string, src []byte) (string, bool) {
 
 func jsExportedSurface(lines, structLines []string) string {
 	var out []string
+	localDecls := map[string][]string{}
+	var exportedLocals []string
+	depth := 0
 	for i := 0; i < len(lines); i++ {
-		if !reJSExport.MatchString(structLines[i]) {
+		if depth != 0 {
+			depth = updateBraceDepth(depth, structLines[i])
 			continue
 		}
-		if reJSBarrel.MatchString(structLines[i]) {
-			stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
-			out = append(out, stmt)
-			i = endIdx
+		if reJSExport.MatchString(structLines[i]) {
+			items, locals, nextIdx := jsExportStmtSurface(lines, structLines, i)
+			out = append(out, items...)
+			exportedLocals = append(exportedLocals, locals...)
+			i = nextIdx
 			continue
 		}
-		if m := reJSClass.FindStringSubmatch(structLines[i]); m != nil {
-			header, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
-			if bodyCol >= 0 {
-				items, end := jsExportedClassSurface(lines, structLines, header, openIdx, bodyCol, m[1])
-				out = append(out, items...)
-				i = end - 1
-				continue
-			}
+		if name, items, nextIdx, ok := jsLocalDeclSurface(lines, structLines, i); ok {
+			localDecls[name] = append(localDecls[name], items...)
+			i = nextIdx
+			continue
 		}
-		if reJSType.MatchString(structLines[i]) {
-			if item, end, ok := collectTypeSurface(lines, structLines, i); ok {
-				out = append(out, item)
-				i = end - 1
-				continue
-			}
+		depth = updateBraceDepth(depth, structLines[i])
+	}
+	seen := map[string]bool{}
+	for _, nm := range exportedLocals {
+		if seen[nm] {
+			continue
 		}
-		header, endIdx, _ := collectJSSigHeader(lines, structLines, i)
-		out = append(out, header)
-		i = endIdx
+		seen[nm] = true
+		out = append(out, localDecls[nm]...)
 	}
 	slices.Sort(out)
 	return strings.Join(out, "\n")
+}
+
+func updateBraceDepth(depth int, sline string) int {
+	for j := 0; j < len(sline); j++ {
+		switch sline[j] {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth
+}
+
+func jsExportStmtSurface(lines, structLines []string, i int) ([]string, []string, int) {
+	sline := structLines[i]
+	if reJSBarrel.MatchString(sline) {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		return []string{stmt}, parseJSLocalExportNames(stmt), endIdx
+	}
+	if m := reJSExportDefaultIdent.FindStringSubmatch(sline); m != nil && !slices.Contains(jsMethodSkip, m[1]) {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		return []string{stmt}, []string{m[1]}, endIdx
+	}
+	items, nextIdx := jsDeclSurface(lines, structLines, i)
+	return items, nil, nextIdx
+}
+
+func jsLocalDeclSurface(lines, structLines []string, i int) (string, []string, int, bool) {
+	name := jsTopLevelDeclName(structLines[i])
+	if name == "" {
+		return "", nil, i, false
+	}
+	items, nextIdx := jsDeclSurface(lines, structLines, i)
+	return name, items, nextIdx, true
+}
+
+func jsTopLevelDeclName(sline string) string {
+	for _, re := range []*regexp.Regexp{reJSClass, reJSType, reJSEnum, reJSFunc, reJSVarDecl} {
+		if m := re.FindStringSubmatch(sline); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
+	sline := structLines[i]
+	if m := reJSClass.FindStringSubmatch(sline); m != nil {
+		header, openIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
+		if bodyCol >= 0 {
+			items, end := jsExportedClassSurface(lines, structLines, header, openIdx, bodyCol, m[1])
+			return items, end - 1
+		}
+	}
+	if reJSType.MatchString(sline) || reJSEnum.MatchString(sline) {
+		if item, end, ok := collectTypeSurface(lines, structLines, i); ok {
+			return []string{item}, end - 1
+		}
+	}
+	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
+	nextIdx := endIdx
+	if bodyCol >= 0 {
+		if end := braceBlockEndAt(structLines, endIdx, bodyCol); end > endIdx+1 {
+			nextIdx = end - 1
+		}
+	}
+	return []string{header}, nextIdx
+}
+
+func parseJSLocalExportNames(stmt string) []string {
+	open := strings.IndexByte(stmt, '{')
+	close := strings.LastIndexByte(stmt, '}')
+	if open < 0 || close <= open {
+		return nil
+	}
+	after := strings.TrimSpace(stmt[close+1:])
+	if after == "from" || strings.HasPrefix(after, "from ") || strings.HasPrefix(after, "from\"") || strings.HasPrefix(after, "from'") {
+		return nil
+	}
+	var names []string
+	for part := range strings.SplitSeq(stmt[open+1:close], ",") {
+		if nm := jsLocalExportSpecName(part); nm != "" {
+			names = append(names, nm)
+		}
+	}
+	return names
+}
+
+func jsLocalExportSpecName(part string) string {
+	p := strings.TrimSpace(part)
+	p = strings.TrimSpace(strings.TrimPrefix(p, "type "))
+	fields := strings.Fields(p)
+	if len(fields) == 0 || !isJSIdent(fields[0]) {
+		return ""
+	}
+	return fields[0]
+}
+
+func isJSIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isJSWordByte(s[i]) {
+			return false
+		}
+	}
+	return s[0] < '0' || s[0] > '9'
 }
 
 func collectTypeSurface(lines, structLines []string, start int) (string, int, bool) {
