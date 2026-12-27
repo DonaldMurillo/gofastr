@@ -58,6 +58,10 @@ invariants:
       - test: battery/desktop/macos.TestNotificationPermissionWaitsForThePerson
       - test: battery/desktop/macos.TestNotificationPermissionWaitEnds
       - test: battery/desktop/macos.TestNotificationsWaitTheirTurnUntilCancelled
+  - id: show-folder-selects-inside-a-package
+    rule: ShowFolder reads the folder off the UI thread and names the first visible item inside a folder Finder treats as a package, or the package itself in its parent when nothing inside is visible, because Finder refuses to root a window at a package with nothing selected. A dot name or the UF_HIDDEN flag makes an item not visible.
+    enforced_by:
+      - test: battery/desktop/macos.TestShowFolderSelectsInsideAPackage
   - id: dock-click-shows-an-absent-main-window
     rule: A Dock click shows a hidden main window and restores a minimised one, changes nothing while the main window or any other window but a panel is visible, and is left to AppKit for a HideDock app.
     enforced_by:
