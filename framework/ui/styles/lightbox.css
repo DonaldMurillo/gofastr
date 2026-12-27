@@ -50,7 +50,8 @@
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   text-align: center;
-  color: var(--color-text-muted, #52525B);
+  /* It sits on the backdrop, dark in both schemes. */
+  color: var(--ui-lightbox-caption-fg, white);
   max-inline-size: 60ch;
 }
 [data-cui-comp="ui-lightbox"] .fui-lightbox__caption:empty { display: none; }
