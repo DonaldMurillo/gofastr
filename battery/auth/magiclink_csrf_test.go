@@ -129,7 +129,7 @@ func TestVerifyAcceptsSameOriginBodylessQueryToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateToken: %v", err)
 	}
-	withBody := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify?token="+token2, strings.NewReader("x"))
+	withBody := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify?token="+token2, strings.NewReader("x")) // not-a-secret: the token is made above for this test
 	withBody.Header.Set("Sec-Fetch-Site", "same-origin")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, withBody)
