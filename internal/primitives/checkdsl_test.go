@@ -2180,6 +2180,97 @@ func run(g func(string, string) (any, error)) {
 			wantFail: true,
 		},
 		{
+			name: "call-order-defer-second-before-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	defer second()
+	first()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-defer-lifo-second-then-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	defer second()
+	defer first()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-defer-lifo-first-then-second-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	defer first()
+	defer second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-defer-second-early-return-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	defer second()
+	if b {
+		return
+	}
+	first()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-defer-alias-captured-at-registration-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := second
+	defer f()
+	f = first
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-defer-arg-evaluated-at-registration-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() int { return 1 }
+func noop(int) {}
+func Start() {
+	defer noop(second())
+	first()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-conditional-defer-first-before-defer-second-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	defer second()
+	if b {
+		defer first()
+	}
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a

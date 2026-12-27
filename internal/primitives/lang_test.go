@@ -752,3 +752,69 @@ func TestLanguageAdapterRustImplReceiverSurface(t *testing.T) {
 		t.Fatalf("Rust inline impl receiver API surface mismatch: A=%q B=%q", inA, inB)
 	}
 }
+
+func TestLanguageAdapterRustTraitImplSurface(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`pub struct A;
+struct Hidden;
+trait Secret {
+    fn hidden(&self);
+}
+impl std::fmt::Display for A {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a")
+    }
+}
+impl std::ops::Deref for A {
+    type Target = str;
+    fn deref(&self) -> &Self::Target {
+        "a"
+    }
+}
+unsafe impl Send for A {}
+impl std::fmt::Display for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "h")
+    }
+}
+impl Secret for A {
+    fn hidden(&self) {}
+}
+`)
+	baseAPI, _ := rs.APISurface(TriggerExportedAPI, base)
+
+	removedDisplay := bytes.Replace(base, []byte("impl std::fmt::Display for A {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        write!(f, \"a\")\n    }\n}\n"), nil, 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, removedDisplay); got == baseAPI {
+		t.Fatalf("removing pub Display trait impl did not change API surface:\n%s", baseAPI)
+	}
+
+	changedAssoc := bytes.Replace(base, []byte("type Target = str;"), []byte("type Target = [u8];"), 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, changedAssoc); got == baseAPI {
+		t.Fatalf("changing associated type in pub trait impl did not change API surface:\n%s", baseAPI)
+	}
+
+	removedMarker := bytes.Replace(base, []byte("unsafe impl Send for A {}\n"), nil, 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, removedMarker); got == baseAPI {
+		t.Fatalf("removing unsafe Send marker impl did not change API surface:\n%s", baseAPI)
+	}
+
+	bodyOnly := bytes.Replace(base, []byte(`write!(f, "a")`), []byte(`write!(f, "b")`), 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, bodyOnly); got != baseAPI {
+		t.Fatalf("trait method body edit should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+
+	removedPrivateTypeImpl := bytes.Replace(base, []byte("impl std::fmt::Display for Hidden {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        write!(f, \"h\")\n    }\n}\n"), nil, 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, removedPrivateTypeImpl); got != baseAPI {
+		t.Fatalf("removing trait impl for private struct should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+
+	removedPrivateTraitImpl := bytes.Replace(base, []byte("impl Secret for A {\n    fn hidden(&self) {}\n}\n"), nil, 1)
+	if got, _ := rs.APISurface(TriggerExportedAPI, removedPrivateTraitImpl); got != baseAPI {
+		t.Fatalf("removing private trait impl should not change API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+
+	crossFileImpl := []byte("impl std::fmt::Display for ExternalPub {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }\n}\n")
+	if got, _ := rs.APISurface(TriggerExportedAPI, crossFileImpl); !strings.Contains(got, "impl std::fmt::Display for ExternalPub") {
+		t.Fatalf("cross-file trait impl missing from API surface: %q", got)
+	}
+}
