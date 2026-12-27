@@ -2032,9 +2032,7 @@ type lockWalker struct {
 	orderAfter   []string
 	heldLock     string
 	forbidCalls  []string
-	localFns     map[string]*ast.FuncLit
-	localAliases map[string]ast.Expr
-	tryLockVars  map[string]string
+	env          *localEnv
 	paramAliases map[string]string
 	targets      []*branchTarget
 	litStack     map[*ast.FuncLit]bool
@@ -2042,13 +2040,281 @@ type lockWalker struct {
 	violations   []string
 }
 
+type localTarget struct {
+	fn      *ast.FuncLit
+	expr    ast.Expr
+	unknown bool
+}
+
+type localFrame struct {
+	declared map[string]bool
+	bindings map[string][]localTarget
+	tryVars  map[string]string
+}
+
+type localEnv struct {
+	frames []localFrame
+}
+
+func newLocalFrame() localFrame {
+	return localFrame{
+		declared: map[string]bool{},
+		bindings: map[string][]localTarget{},
+		tryVars:  map[string]string{},
+	}
+}
+
+func newLocalEnv() *localEnv {
+	return &localEnv{frames: []localFrame{newLocalFrame()}}
+}
+
+func (e *localEnv) depth() int {
+	if e == nil {
+		return 0
+	}
+	return len(e.frames)
+}
+
+func (e *localEnv) push() {
+	e.frames = append(e.frames, newLocalFrame())
+}
+
+func (e *localEnv) pop() {
+	if len(e.frames) > 1 {
+		e.frames = e.frames[:len(e.frames)-1]
+	}
+}
+
+func (e *localEnv) clone() *localEnv {
+	if e == nil {
+		return nil
+	}
+	return e.cloneTruncated(len(e.frames))
+}
+
+func (e *localEnv) cloneTruncated(depth int) *localEnv {
+	if e == nil {
+		return nil
+	}
+	n := min(depth, len(e.frames))
+	frames := make([]localFrame, n)
+	for i := range n {
+		frames[i] = cloneLocalFrame(e.frames[i])
+	}
+	return &localEnv{frames: frames}
+}
+
+func cloneLocalFrame(src localFrame) localFrame {
+	dst := newLocalFrame()
+	for k, v := range src.declared {
+		dst.declared[k] = v
+	}
+	for k, v := range src.bindings {
+		dst.bindings[k] = slices.Clone(v)
+	}
+	for k, v := range src.tryVars {
+		dst.tryVars[k] = v
+	}
+	return dst
+}
+
+func (e *localEnv) frameForAssign(name string) *localFrame {
+	for i := len(e.frames) - 1; i > 0; i-- {
+		if e.frames[i].declared[name] {
+			return &e.frames[i]
+		}
+	}
+	return &e.frames[0]
+}
+
+func (e *localEnv) declare(name string, targets []localTarget, tryLock string) {
+	if name == "" || name == "_" {
+		return
+	}
+	f := &e.frames[len(e.frames)-1]
+	f.declared[name] = true
+	setFrameBinding(f, name, targets, tryLock)
+}
+
+func (e *localEnv) assign(name string, targets []localTarget, tryLock string) {
+	if name == "" || name == "_" {
+		return
+	}
+	f := e.frameForAssign(name)
+	setFrameBinding(f, name, targets, tryLock)
+}
+
+func setFrameBinding(f *localFrame, name string, targets []localTarget, tryLock string) {
+	delete(f.tryVars, name)
+	if tryLock != "" {
+		f.tryVars[name] = tryLock
+	}
+	if len(targets) > 0 {
+		f.bindings[name] = slices.Clone(targets)
+		return
+	}
+	f.bindings[name] = []localTarget{{unknown: true}}
+}
+
+func (e *localEnv) lookupBindings(name string) ([]localTarget, bool) {
+	if e == nil {
+		return nil, false
+	}
+	for i := len(e.frames) - 1; i >= 0; i-- {
+		if t, ok := e.frames[i].bindings[name]; ok {
+			return t, true
+		}
+		if e.frames[i].declared[name] {
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
+func (e *localEnv) lookupTryVar(name string) string {
+	if e == nil {
+		return ""
+	}
+	for i := len(e.frames) - 1; i >= 0; i-- {
+		if v, ok := e.frames[i].tryVars[name]; ok {
+			return v
+		}
+		if e.frames[i].declared[name] {
+			return ""
+		}
+	}
+	return ""
+}
+
+func sameTarget(a, b localTarget) bool {
+	if a.unknown || b.unknown {
+		return a.unknown && b.unknown
+	}
+	if a.fn != nil || b.fn != nil {
+		return a.fn == b.fn
+	}
+	return a.expr == b.expr || (a.expr != nil && b.expr != nil && sameCallableExpr(a.expr, b.expr))
+}
+
+func sameCallableExpr(a, b ast.Expr) bool {
+	a, b = unwrapCallFun(a), unwrapCallFun(b)
+	switch x := a.(type) {
+	case *ast.Ident:
+		y, ok := b.(*ast.Ident)
+		return ok && x.Name == y.Name
+	case *ast.SelectorExpr:
+		y, ok := b.(*ast.SelectorExpr)
+		return ok && x.Sel.Name == y.Sel.Name && sameCallableExpr(x.X, y.X)
+	}
+	return false
+}
+
+func appendUniqueTargets(dst, src []localTarget) ([]localTarget, bool) {
+	changed := false
+	for _, t := range src {
+		if !slices.ContainsFunc(dst, func(existing localTarget) bool { return sameTarget(existing, t) }) {
+			dst = append(dst, t)
+			changed = true
+		}
+	}
+	return dst, changed
+}
+
+func mergeLocalEnvs(envs []*localEnv) *localEnv {
+	if len(envs) == 0 {
+		return nil
+	}
+	out := envs[0].clone()
+	for _, other := range envs[1:] {
+		mergeEnvInto(out, other)
+	}
+	return out
+}
+
+func mergeEnvInto(dst, src *localEnv) bool {
+	if dst == nil || src == nil {
+		return false
+	}
+	changed := false
+	n := min(len(dst.frames), len(src.frames))
+	for i := range n {
+		if mergeFrameInto(&dst.frames[i], &src.frames[i]) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func mergeFrameInto(dst, src *localFrame) bool {
+	changed := mergeFrameBindingsInto(dst, src)
+	if markMissingFrameBindings(dst, src) {
+		changed = true
+	}
+	for name, lock := range dst.tryVars {
+		if src.tryVars[name] != lock {
+			delete(dst.tryVars, name)
+			changed = true
+		}
+	}
+	return changed
+}
+
+func mergeFrameBindingsInto(dst, src *localFrame) bool {
+	changed := false
+	for name, srcTargets := range src.bindings {
+		dstTargets, ok := dst.bindings[name]
+		if !ok {
+			merged, _ := appendUniqueTargets([]localTarget{{unknown: true}}, srcTargets)
+			dst.bindings[name] = merged
+			changed = true
+			continue
+		}
+		if merged, added := appendUniqueTargets(dstTargets, srcTargets); added {
+			dst.bindings[name] = merged
+			changed = true
+		}
+	}
+	return changed
+}
+
+func markMissingFrameBindings(dst, src *localFrame) bool {
+	changed := false
+	for name, dstTargets := range dst.bindings {
+		if _, ok := src.bindings[name]; ok {
+			continue
+		}
+		if merged, added := appendUniqueTargets(dstTargets, []localTarget{{unknown: true}}); added {
+			dst.bindings[name] = merged
+			changed = true
+		}
+	}
+	return changed
+}
+
+func mergeIfElseEnv(thenEnv, elseEnv *localEnv, thenStops, elseStops bool) *localEnv {
+	switch {
+	case thenStops && !elseStops:
+		return elseEnv
+	case elseStops && !thenStops:
+		return thenEnv
+	case !thenStops && !elseStops:
+		return mergeLocalEnvs([]*localEnv{thenEnv, elseEnv})
+	}
+	return elseEnv
+}
+
 type branchTarget struct {
 	label        string
 	isLoop       bool
+	envDepth     int
 	breakHeld    map[string]bool
+	breakEnv     *localEnv
+	breakEnvGrew bool
 	continueHeld map[string]bool
+	continueEnv  *localEnv
 	fallHeld     map[string]bool
 	fallDef      *deferStack
+	fallEnv      *localEnv
 	hasBreak     bool
 	hasContinue  bool
 	hasFall      bool
@@ -2056,8 +2322,7 @@ type branchTarget struct {
 
 type deferredCall struct {
 	call    *ast.CallExpr
-	localFn *ast.FuncLit
-	alias   ast.Expr
+	targets []localTarget
 	lockOp  string
 	unlock  bool
 	maybe   bool
@@ -2092,16 +2357,29 @@ func (d *deferStack) appendMaybe(src *deferStack, baseLen int) {
 	}
 }
 
-type lockLocalSnapshot struct {
-	fns     map[string]*ast.FuncLit
-	aliases map[string]ast.Expr
-	tryVars map[string]string
+func (w *lockWalker) ensureEnv() {
+	if w.env == nil {
+		w.env = newLocalEnv()
+	}
+}
+
+func (w *lockWalker) pushEnv() {
+	w.ensureEnv()
+	w.env.push()
+}
+
+func (w *lockWalker) popEnv() {
+	if w.env != nil {
+		w.env.pop()
+	}
 }
 
 func (w *lockWalker) pushTarget(label string, isLoop bool) *branchTarget {
+	w.ensureEnv()
 	t := &branchTarget{
 		label:        label,
 		isLoop:       isLoop,
+		envDepth:     w.env.depth(),
 		breakHeld:    map[string]bool{},
 		continueHeld: map[string]bool{},
 		fallHeld:     map[string]bool{},
@@ -2122,6 +2400,7 @@ func (w *lockWalker) recordBranch(s *ast.BranchStmt, held map[string]bool, defer
 			t.hasFall = true
 			addMissingKeys(t.fallHeld, held)
 			t.fallDef = defers.clone()
+			t.fallEnv = mergeOptionalEnv(t.fallEnv, w.env.cloneTruncated(t.envDepth))
 		}
 		return
 	}
@@ -2136,13 +2415,32 @@ func (w *lockWalker) recordBranch(s *ast.BranchStmt, held map[string]bool, defer
 	if t == nil {
 		return
 	}
+	snap := w.env.cloneTruncated(t.envDepth)
 	if s.Tok == token.BREAK {
 		t.hasBreak = true
 		addMissingKeys(t.breakHeld, held)
+		if t.breakEnv == nil {
+			t.breakEnv = snap
+			t.breakEnvGrew = true
+		} else if mergeEnvInto(t.breakEnv, snap) {
+			t.breakEnvGrew = true
+		}
 		return
 	}
 	t.hasContinue = true
 	addMissingKeys(t.continueHeld, held)
+	t.continueEnv = mergeOptionalEnv(t.continueEnv, snap)
+}
+
+func mergeOptionalEnv(dst, src *localEnv) *localEnv {
+	if src == nil {
+		return dst
+	}
+	if dst == nil {
+		return src
+	}
+	mergeEnvInto(dst, src)
+	return dst
 }
 
 func (w *lockWalker) findBranchTarget(tok token.Token, label string) *branchTarget {
@@ -2162,13 +2460,15 @@ func (w *lockWalker) findBranchTarget(tok token.Token, label string) *branchTarg
 }
 
 func (w *lockWalker) walkFuncExitLocks(body *ast.BlockStmt, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+	w.pushEnv()
+	defer w.popEnv()
 	prevRet := w.returnHeld
 	prevTargets := w.targets
 	ret := map[string]bool{}
 	w.returnHeld = ret
 	w.targets = nil
 	subDef := &deferStack{}
-	after := w.walkBlock(body, held, subDef, stack)
+	after := w.walkBlockStmts(body, held, subDef, stack)
 	w.returnHeld = prevRet
 	w.targets = prevTargets
 	exit := cloneStringBoolMap(ret)
@@ -2208,14 +2508,8 @@ func (w *lockWalker) execDeferredCall(dc deferredCall, held map[string]bool, sta
 		w.applyLockOp(dc.call, dc.lockOp, dc.unlock, held)
 		return
 	}
-	if dc.localFn != nil {
-		replaceBoolMap(held, w.walkFuncLit(dc.localFn, dc.call.Args, held, stack))
-		return
-	}
-	if dc.alias != nil {
-		synth := &ast.CallExpr{Fun: dc.alias, Lparen: dc.call.Lparen, Args: dc.call.Args, Rparen: dc.call.Rparen}
-		h := callHit{file: w.fn.file, line: w.pkg.fset.Position(dc.call.Pos()).Line, call: synth, imp: w.fn.imports}
-		w.checkCallWhileHeld(h, held, stack)
+	if len(dc.targets) > 0 {
+		w.evalTargetsCall(dc.call, dc.targets, held, stack)
 		return
 	}
 	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(dc.call.Pos()).Line, call: dc.call, imp: w.fn.imports}
@@ -2223,6 +2517,15 @@ func (w *lockWalker) execDeferredCall(dc deferredCall, held map[string]bool, sta
 }
 
 func (w *lockWalker) walkBlock(block *ast.BlockStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) map[string]bool {
+	if block == nil {
+		return held
+	}
+	w.pushEnv()
+	defer w.popEnv()
+	return w.walkBlockStmts(block, held, defers, stack)
+}
+
+func (w *lockWalker) walkBlockStmts(block *ast.BlockStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) map[string]bool {
 	if block == nil {
 		return held
 	}
@@ -2271,8 +2574,7 @@ func (w *lockWalker) walkLabeledOrStmt(label string, stmt ast.Stmt, held map[str
 	case *ast.ForStmt:
 		w.walkForStmt(label, s, held, defers, stack)
 	case *ast.RangeStmt:
-		w.inspectExprCalls(s.X, held, defers, stack)
-		w.walkLoopFixpoint(label, true, nil, s.Body, nil, held, defers, stack)
+		w.walkRangeStmt(label, s, held, defers, stack)
 	case *ast.SwitchStmt:
 		w.walkSwitchStmt(label, s.Init, s.Tag, s.Body, held, defers, stack)
 	case *ast.TypeSwitchStmt:
@@ -2285,61 +2587,104 @@ func (w *lockWalker) walkLabeledOrStmt(label string, stmt ast.Stmt, held map[str
 }
 
 func (w *lockWalker) walkForStmt(label string, s *ast.ForStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	w.pushEnv()
+	defer w.popEnv()
 	if s.Init != nil {
 		w.walkStmt(s.Init, held, defers, stack)
 	}
 	w.walkLoopFixpoint(label, false, s.Cond, s.Body, s.Post, held, defers, stack)
 }
 
+func (w *lockWalker) walkRangeStmt(label string, s *ast.RangeStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	w.inspectExprCalls(s.X, held, defers, stack)
+	w.pushEnv()
+	defer w.popEnv()
+	if s.Tok == token.DEFINE {
+		w.bindRangeIdents(s, true)
+	}
+	preEnv := w.env.clone()
+	if s.Tok == token.ASSIGN {
+		w.bindRangeIdents(s, false)
+	}
+	w.walkLoopFixpoint(label, true, nil, s.Body, nil, held, defers, stack)
+	if s.Tok == token.ASSIGN {
+		mergeEnvInto(w.env, preEnv)
+	}
+}
+
+func (w *lockWalker) bindRangeIdents(s *ast.RangeStmt, isDef bool) {
+	for _, expr := range []ast.Expr{s.Key, s.Value} {
+		if id, ok := expr.(*ast.Ident); ok {
+			w.bindLocal(id.Name, nil, "", isDef)
+		}
+	}
+}
+
 func (w *lockWalker) walkLoopFixpoint(label string, isRange bool, cond ast.Expr, body *ast.BlockStmt, post ast.Stmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	w.ensureEnv()
 	target := w.pushTarget(label, true)
 	defer w.popTarget()
 	baseLen := len(defers.items)
 	entry := cloneStringBoolMap(held)
+	entryEnv := w.env.clone()
 	var lastDef *deferStack
 	for range 8 {
 		prevBreaks := len(target.breakHeld)
+		target.breakEnvGrew = false
 		loopDef := defers.clone()
-		grew := w.walkLoopIter(target, cond, body, post, entry, loopDef, stack)
+		grew := w.walkLoopIter(target, cond, body, post, entry, entryEnv, loopDef, stack)
 		lastDef = loopDef
-		if !grew && len(target.breakHeld) == prevBreaks {
+		if !grew && len(target.breakHeld) == prevBreaks && !target.breakEnvGrew {
 			break
 		}
 	}
 	defers.appendMaybe(lastDef, baseLen)
 	if cond == nil && !isRange && target.hasBreak {
 		replaceBoolMap(held, target.breakHeld)
+		if target.breakEnv != nil {
+			w.env = target.breakEnv
+		}
 		return
 	}
 	mergeEscapingLocks(held, entry, false)
+	w.env = entryEnv
 	if target.hasBreak {
 		mergeEscapingLocks(held, target.breakHeld, false)
+		mergeEnvInto(w.env, target.breakEnv)
 	}
 }
 
-func (w *lockWalker) walkLoopIter(target *branchTarget, cond ast.Expr, body *ast.BlockStmt, post ast.Stmt, entry map[string]bool, loopDef *deferStack, stack map[*checkFuncInfo]bool) bool {
+func (w *lockWalker) walkLoopIter(target *branchTarget, cond ast.Expr, body *ast.BlockStmt, post ast.Stmt, entry map[string]bool, entryEnv *localEnv, loopDef *deferStack, stack map[*checkFuncInfo]bool) bool {
 	iterHeld := cloneStringBoolMap(entry)
+	w.env = entryEnv.clone()
 	if cond != nil {
 		w.inspectExprCalls(cond, iterHeld, loopDef, stack)
 	}
 	after := w.walkBlock(body, iterHeld, loopDef, stack)
 	grew := addMissingKeys(entry, iterHeld)
-	if !stmtExitsFlow(body) {
-		if post != nil {
-			w.walkStmt(post, after, loopDef, stack)
+	if !stmtExitsFlow(body) && w.advanceLoopTail(post, after, w.env, entry, entryEnv, loopDef, stack) {
+		grew = true
+	}
+	if target.hasContinue {
+		contEnv := entryEnv.clone()
+		if target.continueEnv != nil {
+			contEnv = target.continueEnv.clone()
 		}
-		if addMissingKeys(entry, after) {
+		if w.advanceLoopTail(post, cloneStringBoolMap(target.continueHeld), contEnv, entry, entryEnv, loopDef, stack) {
 			grew = true
 		}
 	}
-	if target.hasContinue {
-		cont := cloneStringBoolMap(target.continueHeld)
-		if post != nil {
-			w.walkStmt(post, cont, loopDef, stack)
-		}
-		if addMissingKeys(entry, cont) {
-			grew = true
-		}
+	return grew
+}
+
+func (w *lockWalker) advanceLoopTail(post ast.Stmt, tailHeld map[string]bool, tailEnv *localEnv, entry map[string]bool, entryEnv *localEnv, loopDef *deferStack, stack map[*checkFuncInfo]bool) bool {
+	w.env = tailEnv
+	if post != nil {
+		w.walkStmt(post, tailHeld, loopDef, stack)
+	}
+	grew := addMissingKeys(entry, tailHeld)
+	if mergeEnvInto(entryEnv, w.env) {
+		grew = true
 	}
 	return grew
 }
@@ -2356,6 +2701,8 @@ func addMissingKeys(dst, src map[string]bool) bool {
 }
 
 func (w *lockWalker) walkSwitchStmt(label string, init ast.Stmt, header ast.Node, body *ast.BlockStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	w.pushEnv()
+	defer w.popEnv()
 	if init != nil {
 		w.walkStmt(init, held, defers, stack)
 	}
@@ -2373,87 +2720,99 @@ func (w *lockWalker) walkDeclStmt(s *ast.DeclStmt, held map[string]bool, defers 
 	if !ok {
 		return
 	}
+	w.ensureEnv()
 	for _, sp := range gd.Specs {
-		vs, ok := sp.(*ast.ValueSpec)
-		if !ok {
-			continue
+		if vs, ok := sp.(*ast.ValueSpec); ok {
+			w.walkValueSpec(vs, held, defers, stack)
 		}
+	}
+}
+
+func (w *lockWalker) walkValueSpec(vs *ast.ValueSpec, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	if len(vs.Values) == len(vs.Names) {
 		for i, val := range vs.Values {
-			if i < len(vs.Names) {
-				if w.recordLocalBinding(vs.Names[i].Name, val) {
-					continue
-				}
+			if _, isLit := unwrapCallFun(val).(*ast.FuncLit); !isLit {
+				w.inspectExprCalls(val, held, defers, stack)
 			}
-			w.inspectExprCalls(val, held, defers, stack)
-		}
-	}
-}
-
-func (w *lockWalker) recordLocalBinding(name string, rhs ast.Expr) bool {
-	var copiedFn *ast.FuncLit
-	if id, ok := unwrapCallFun(rhs).(*ast.Ident); ok && w.localFns != nil {
-		copiedFn = w.localFns[id.Name]
-	}
-	w.clearLocalBinding(name)
-	if fl, ok := unwrapCallFun(rhs).(*ast.FuncLit); ok {
-		w.setLocalFn(name, fl)
-		return true
-	}
-	if copiedFn != nil {
-		w.setLocalFn(name, copiedFn)
-		return false
-	}
-	if lock := w.tryLockName(rhs); lock != "" {
-		if w.tryLockVars == nil {
-			w.tryLockVars = map[string]string{}
-		}
-		w.tryLockVars[name] = lock
-		return false
-	}
-	switch unwrapCallFun(rhs).(type) {
-	case *ast.Ident, *ast.SelectorExpr:
-		if w.localAliases == nil {
-			w.localAliases = map[string]ast.Expr{}
-		}
-		w.localAliases[name] = rhs
-		return false
-	}
-	return false
-}
-
-func (w *lockWalker) setLocalFn(name string, fl *ast.FuncLit) {
-	if w.localFns == nil {
-		w.localFns = map[string]*ast.FuncLit{}
-	}
-	w.localFns[name] = fl
-}
-
-func (w *lockWalker) clearLocalBinding(name string) {
-	delete(w.tryLockVars, name)
-	delete(w.localFns, name)
-	delete(w.localAliases, name)
-}
-
-func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
-	for _, lhs := range s.Lhs {
-		w.inspectExprCalls(lhs, held, defers, stack)
-	}
-	if len(s.Lhs) == len(s.Rhs) {
-		for i := range s.Lhs {
-			if id, ok := s.Lhs[i].(*ast.Ident); ok && w.recordLocalBinding(id.Name, s.Rhs[i]) {
-				continue
-			}
-			w.inspectExprCalls(s.Rhs[i], held, defers, stack)
+			targets, tryLock := w.evalRHSBinding(val)
+			w.bindLocal(vs.Names[i].Name, targets, tryLock, true)
 		}
 		return
 	}
-	for _, lhs := range s.Lhs {
-		if id, ok := lhs.(*ast.Ident); ok {
-			w.clearLocalBinding(id.Name)
+	for _, val := range vs.Values {
+		w.inspectExprCalls(val, held, defers, stack)
+	}
+	for _, nm := range vs.Names {
+		w.bindLocal(nm.Name, nil, "", true)
+	}
+}
+
+func (w *lockWalker) bindLocal(name string, targets []localTarget, tryLock string, isDef bool) {
+	w.ensureEnv()
+	if isDef {
+		w.env.declare(name, targets, tryLock)
+		return
+	}
+	w.env.assign(name, targets, tryLock)
+}
+
+func (w *lockWalker) evalRHSBinding(rhs ast.Expr) ([]localTarget, string) {
+	inner := unwrapCallFun(rhs)
+	if fl, ok := inner.(*ast.FuncLit); ok {
+		return []localTarget{{fn: fl}}, ""
+	}
+	if lock := w.tryLockName(rhs); lock != "" {
+		return []localTarget{{unknown: true}}, lock
+	}
+	if id, ok := inner.(*ast.Ident); ok {
+		if id.Name == "nil" || id.Name == "true" || id.Name == "false" {
+			return []localTarget{{unknown: true}}, ""
 		}
+		tryLock := w.env.lookupTryVar(id.Name)
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			return slices.Clone(targets), tryLock
+		}
+		return []localTarget{{expr: inner}}, tryLock
+	}
+	if _, ok := inner.(*ast.SelectorExpr); ok {
+		return []localTarget{{expr: inner}}, ""
+	}
+	return []localTarget{{unknown: true}}, ""
+}
+
+func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	w.ensureEnv()
+	for _, lhs := range s.Lhs {
+		w.inspectExprCalls(lhs, held, defers, stack)
+	}
+	isDef := s.Tok == token.DEFINE
+	if len(s.Lhs) == len(s.Rhs) && (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) {
+		w.walkParallelAssign(s.Lhs, s.Rhs, isDef, held, defers, stack)
+		return
 	}
 	for _, rhs := range s.Rhs {
 		w.inspectExprCalls(rhs, held, defers, stack)
+	}
+	for _, lhs := range s.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			w.bindLocal(id.Name, nil, "", isDef)
+		}
+	}
+}
+
+func (w *lockWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDef bool, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
+	targetsList := make([][]localTarget, len(rhsList))
+	tryLocks := make([]string, len(rhsList))
+	for i, rhs := range rhsList {
+		if _, isLit := unwrapCallFun(rhs).(*ast.FuncLit); !isLit {
+			w.inspectExprCalls(rhs, held, defers, stack)
+		}
+		targetsList[i], tryLocks[i] = w.evalRHSBinding(rhs)
+	}
+	for i, lhs := range lhsList {
+		if id, ok := lhs.(*ast.Ident); ok {
+			w.bindLocal(id.Name, targetsList[i], tryLocks[i], isDef)
+		}
 	}
 }
 
@@ -2466,7 +2825,9 @@ func (w *lockWalker) walkGoStmt(s *ast.GoStmt, held map[string]bool, defers *def
 		w.inspectExprCalls(arg, held, defers, stack)
 	}
 	if isLit {
+		savedEnv := w.env.clone()
 		w.walkFuncLit(fl, s.Call.Args, map[string]bool{}, stack)
+		w.env = savedEnv
 	}
 }
 
@@ -2477,46 +2838,48 @@ func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, args []ast.Expr, held map[stri
 	if w.litStack == nil {
 		w.litStack = map[*ast.FuncLit]bool{}
 	}
+	w.ensureEnv()
+	argTargets := w.evalArgBindings(args)
 	prevAliases := w.paramAliases
 	w.paramAliases = w.bindFuncLitParams(fl, args)
+	w.pushEnv()
+	w.bindFuncLitLocalParams(fl, argTargets)
 	w.litStack[fl] = true
 	exit := w.walkFuncExitLocks(fl.Body, held, stack)
 	delete(w.litStack, fl)
+	w.popEnv()
 	w.paramAliases = prevAliases
 	return exit
 }
 
-func (w *lockWalker) snapshotLocals() lockLocalSnapshot {
-	var snap lockLocalSnapshot
-	if len(w.localFns) > 0 {
-		snap.fns = make(map[string]*ast.FuncLit, len(w.localFns))
-		for k, v := range w.localFns {
-			snap.fns[k] = v
-		}
+func (w *lockWalker) evalArgBindings(args []ast.Expr) [][]localTarget {
+	if len(args) == 0 {
+		return nil
 	}
-	if len(w.localAliases) > 0 {
-		snap.aliases = make(map[string]ast.Expr, len(w.localAliases))
-		for k, v := range w.localAliases {
-			snap.aliases[k] = v
-		}
+	out := make([][]localTarget, len(args))
+	for i, arg := range args {
+		out[i], _ = w.evalRHSBinding(arg)
 	}
-	if len(w.tryLockVars) > 0 {
-		snap.tryVars = make(map[string]string, len(w.tryLockVars))
-		for k, v := range w.tryLockVars {
-			snap.tryVars[k] = v
-		}
-	}
-	return snap
+	return out
 }
 
-func (w *lockWalker) restoreLocals(snap lockLocalSnapshot) {
-	w.localFns = snap.fns
-	w.localAliases = snap.aliases
-	w.tryLockVars = snap.tryVars
+func (w *lockWalker) bindFuncLitLocalParams(fl *ast.FuncLit, argTargets [][]localTarget) {
+	if fl == nil || fl.Type == nil {
+		return
+	}
+	names := fieldListParamNames(fl.Type.Params)
+	for i, name := range names {
+		var targets []localTarget
+		if i < len(argTargets) {
+			targets = argTargets[i]
+		}
+		w.env.declare(name, targets, "")
+	}
 }
 
 func (w *lockWalker) walkIfStmt(s *ast.IfStmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
-	preInit := w.snapshotLocals()
+	w.pushEnv()
+	defer w.popEnv()
 	if s.Init != nil {
 		w.walkStmt(s.Init, held, defers, stack)
 	}
@@ -2524,20 +2887,20 @@ func (w *lockWalker) walkIfStmt(s *ast.IfStmt, held map[string]bool, defers *def
 		if s.Else != nil {
 			w.walkStmt(s.Else, held, defers, stack)
 		}
-		w.restoreLocals(preInit)
 		return
 	}
 	trueLocks, falseLocks := w.tryLockCond(s.Cond)
 	w.inspectExprCalls(s.Cond, held, defers, stack)
 	baseLen := len(defers.items)
-	postInit := w.snapshotLocals()
+	postInitEnv := w.env.clone()
 	thenInput := cloneStringBoolMap(held)
 	addMissingKeys(thenInput, trueLocks)
 	thenDef := defers.clone()
 	thenHeld := w.walkBlock(s.Body, thenInput, thenDef, stack)
-	w.restoreLocals(postInit)
+	thenEnv := w.env
 	thenStops := stmtExitsFlow(s.Body)
 
+	w.env = postInitEnv
 	elseHeld := cloneStringBoolMap(held)
 	addMissingKeys(elseHeld, falseLocks)
 	elseDef := defers.clone()
@@ -2546,7 +2909,8 @@ func (w *lockWalker) walkIfStmt(s *ast.IfStmt, held map[string]bool, defers *def
 		w.walkStmt(s.Else, elseHeld, elseDef, stack)
 		elseStops = stmtExitsFlow(s.Else)
 	}
-	w.restoreLocals(preInit)
+	elseEnv := w.env
+	w.env = mergeIfElseEnv(thenEnv, elseEnv, thenStops, elseStops)
 	mergeIfElseLocks(held, thenHeld, elseHeld, thenStops, elseStops)
 	mergeIfElseDefers(defers, baseLen, thenDef, elseDef, thenStops, elseStops)
 }
@@ -2558,7 +2922,7 @@ func (w *lockWalker) tryLockCond(e ast.Expr) (map[string]bool, map[string]bool) 
 			return map[string]bool{lock: true}, nil
 		}
 	case *ast.Ident:
-		if lock := w.tryLockVars[x.Name]; lock != "" {
+		if lock := w.env.lookupTryVar(x.Name); lock != "" {
 			return map[string]bool{lock: true}, nil
 		}
 	case *ast.UnaryExpr:
@@ -2811,38 +3175,60 @@ func (w *lockWalker) walkSwitchClauses(label string, body *ast.BlockStmt, tagles
 	defer w.popTarget()
 	baseLen := len(defers.items)
 	clauses, ownIn, curHeld, curDef, hasDef := w.evalSwitchHeaders(body, tagless, held, defers, stack)
+	headerEnv := w.env.clone()
 	exitHeld := map[string]bool{}
 	anyExit := false
 	var exitDefs []*deferStack
+	var exitEnvs []*localEnv
 	var fallHeld map[string]bool
 	var fallDef *deferStack
+	var fallEnv *localEnv
 	hasFall := false
 	for idx, cc := range clauses {
 		bodyIn, bodyDef := combineFallthroughInput(ownIn[idx], curDef, fallHeld, fallDef, hasFall)
-		target.hasFall = false
-		target.fallHeld = map[string]bool{}
-		target.fallDef = nil
+		w.env = combineFallthroughEnv(headerEnv, fallEnv, hasFall)
+		target.hasFall, target.fallHeld, target.fallDef, target.fallEnv = false, map[string]bool{}, nil, nil
 		cHeld, cDef, stops := w.walkClauseBody(cc.Body, bodyIn, bodyDef, stack)
 		if !stops {
 			addMissingKeys(exitHeld, cHeld)
 			exitDefs = append(exitDefs, cDef)
+			exitEnvs = append(exitEnvs, w.env.clone())
 			anyExit = true
 		}
-		hasFall, fallHeld, fallDef = target.hasFall, target.fallHeld, target.fallDef
+		hasFall, fallHeld, fallDef, fallEnv = target.hasFall, target.fallHeld, target.fallDef, target.fallEnv
 	}
 	if !hasDef {
 		addMissingKeys(exitHeld, curHeld)
 		exitDefs = append(exitDefs, curDef)
+		exitEnvs = append(exitEnvs, headerEnv.clone())
 		anyExit = true
 	}
 	if target.hasBreak {
 		addMissingKeys(exitHeld, target.breakHeld)
 		anyExit = true
 	}
+	w.env = finalizeClauseEnv(exitEnvs, headerEnv, target)
 	mergeBranchDefers(defers, baseLen, exitDefs, hasDef && !target.hasBreak)
 	if anyExit {
 		replaceBoolMap(held, exitHeld)
 	}
+}
+
+func combineFallthroughEnv(headerEnv, fallEnv *localEnv, hasFall bool) *localEnv {
+	if !hasFall || fallEnv == nil {
+		return headerEnv.clone()
+	}
+	return mergeLocalEnvs([]*localEnv{headerEnv, fallEnv})
+}
+
+func finalizeClauseEnv(exitEnvs []*localEnv, fallback *localEnv, target *branchTarget) *localEnv {
+	if target.hasBreak && target.breakEnv != nil {
+		exitEnvs = append(exitEnvs, target.breakEnv)
+	}
+	if len(exitEnvs) == 0 {
+		return fallback
+	}
+	return mergeLocalEnvs(exitEnvs)
 }
 
 func (w *lockWalker) evalSwitchHeaders(body *ast.BlockStmt, tagless bool, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) ([]*ast.CaseClause, []map[string]bool, map[string]bool, *deferStack, bool) {
@@ -2908,19 +3294,23 @@ func (w *lockWalker) walkSelectClauses(label string, body *ast.BlockStmt, held m
 			w.inspectExprCalls(cc.Comm, held, defers, stack)
 		}
 	}
+	baseEnv := w.env.clone()
 	baseLen := len(defers.items)
 	exitHeld := map[string]bool{}
 	anyExit := false
 	var exitDefs []*deferStack
+	var exitEnvs []*localEnv
 	for _, stmt := range body.List {
 		cc, ok := stmt.(*ast.CommClause)
 		if !ok {
 			continue
 		}
-		cHeld, cDef, stops := w.walkClauseBody(cc.Body, held, defers, stack)
+		w.env = baseEnv.clone()
+		cHeld, cDef, stops := w.walkSelectClause(cc, held, defers, stack)
 		if !stops {
 			addMissingKeys(exitHeld, cHeld)
 			exitDefs = append(exitDefs, cDef)
+			exitEnvs = append(exitEnvs, w.env.clone())
 			anyExit = true
 		}
 	}
@@ -2928,14 +3318,34 @@ func (w *lockWalker) walkSelectClauses(label string, body *ast.BlockStmt, held m
 		addMissingKeys(exitHeld, target.breakHeld)
 		anyExit = true
 	}
+	w.env = finalizeClauseEnv(exitEnvs, baseEnv, target)
 	mergeBranchDefers(defers, baseLen, exitDefs, !target.hasBreak)
 	if anyExit {
 		replaceBoolMap(held, exitHeld)
 	}
 }
 
+func (w *lockWalker) walkSelectClause(cc *ast.CommClause, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) (map[string]bool, *deferStack, bool) {
+	w.pushEnv()
+	defer w.popEnv()
+	if assign, ok := cc.Comm.(*ast.AssignStmt); ok {
+		isDef := assign.Tok == token.DEFINE
+		for _, lhs := range assign.Lhs {
+			if id, ok := lhs.(*ast.Ident); ok {
+				w.bindLocal(id.Name, nil, "", isDef)
+			}
+		}
+	}
+	return w.walkClauseStmts(cc.Body, held, defers, stack)
+}
+
 func (w *lockWalker) walkClauseBody(stmts []ast.Stmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) (map[string]bool, *deferStack, bool) {
-	saved := w.snapshotLocals()
+	w.pushEnv()
+	defer w.popEnv()
+	return w.walkClauseStmts(stmts, held, defers, stack)
+}
+
+func (w *lockWalker) walkClauseStmts(stmts []ast.Stmt, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) (map[string]bool, *deferStack, bool) {
 	local := cloneStringBoolMap(held)
 	clauseDef := defers.clone()
 	stops := false
@@ -2946,7 +3356,6 @@ func (w *lockWalker) walkClauseBody(stmts []ast.Stmt, held map[string]bool, defe
 			break
 		}
 	}
-	w.restoreLocals(saved)
 	return local, clauseDef, stops
 }
 
@@ -2960,9 +3369,12 @@ func (w *lockWalker) handleCallEffects(expr ast.Expr, held map[string]bool, defe
 		w.runIIFEExpr(call, fl, held, defers, stack)
 		return
 	}
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && w.localFns != nil {
-		if fl := w.localFns[id.Name]; fl != nil {
-			w.runIIFEExpr(call, fl, held, defers, stack)
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			for _, arg := range call.Args {
+				w.inspectExprCalls(arg, held, defers, stack)
+			}
+			w.evalTargetsCall(call, targets, held, stack)
 			return
 		}
 	}
@@ -3011,19 +3423,28 @@ func (w *lockWalker) captureDefer(call *ast.CallExpr) deferredCall {
 		return dc
 	}
 	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
-		dc.localFn = fl
+		dc.targets = []localTarget{{fn: fl}}
 		return dc
 	}
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if fl := w.localFns[id.Name]; fl != nil {
-			dc.localFn = fl
-			return dc
-		}
-		if alias := w.localAliases[id.Name]; alias != nil {
-			dc.alias = alias
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			if name, isUnlock := w.singleTargetLockOp(call, targets); name != "" {
+				dc.lockOp = name
+				dc.unlock = isUnlock
+				return dc
+			}
+			dc.targets = slices.Clone(targets)
 		}
 	}
 	return dc
+}
+
+func (w *lockWalker) singleTargetLockOp(call *ast.CallExpr, targets []localTarget) (string, bool) {
+	if len(targets) != 1 || targets[0].expr == nil {
+		return "", false
+	}
+	synth := &ast.CallExpr{Fun: targets[0].expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+	return w.lockOp(synth)
 }
 
 func (w *lockWalker) inspectExprCalls(node ast.Node, held map[string]bool, defers *deferStack, stack map[*checkFuncInfo]bool) {
@@ -3062,7 +3483,11 @@ func (w *lockWalker) inspectShortCircuit(bin *ast.BinaryExpr, held map[string]bo
 	added := w.shortCircuitTryLocks(bin)
 	addMissingKeys(rhsHeld, added)
 	rhsDef := defers.clone()
+	baseEnv := w.env.clone()
 	w.inspectExprCalls(bin.Y, rhsHeld, rhsDef, stack)
+	if baseEnv != nil {
+		w.env = mergeLocalEnvs([]*localEnv{baseEnv, w.env})
+	}
 	for k := range added {
 		if !held[k] {
 			delete(rhsHeld, k)
@@ -3104,14 +3529,8 @@ func (w *lockWalker) runIIFEExpr(call *ast.CallExpr, fl *ast.FuncLit, held map[s
 
 func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, stack map[*checkFuncInfo]bool) {
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if fl := w.localFns[id.Name]; fl != nil {
-			replaceBoolMap(held, w.walkFuncLit(fl, call.Args, held, stack))
-			return
-		}
-		if alias := w.localAliases[id.Name]; alias != nil {
-			synth := &ast.CallExpr{Fun: alias, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
-			h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: synth, imp: w.fn.imports}
-			w.checkCallWhileHeld(h, held, stack)
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			w.evalTargetsCall(call, targets, held, stack)
 			return
 		}
 	}
@@ -3120,6 +3539,48 @@ func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, sta
 		return
 	}
 	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: w.fn.imports}
+	w.checkCallWhileHeld(h, held, stack)
+}
+
+func (w *lockWalker) evalTargetsCall(call *ast.CallExpr, targets []localTarget, held map[string]bool, stack map[*checkFuncInfo]bool) {
+	if len(targets) == 0 {
+		return
+	}
+	if len(targets) == 1 {
+		w.evalSingleTarget(call, targets[0], held, stack)
+		return
+	}
+	baseEnv := w.env.clone()
+	union := map[string]bool{}
+	envs := make([]*localEnv, 0, len(targets))
+	for _, tgt := range targets {
+		w.env = baseEnv.clone()
+		branchHeld := cloneStringBoolMap(held)
+		w.evalSingleTarget(call, tgt, branchHeld, stack)
+		addMissingKeys(union, branchHeld)
+		envs = append(envs, w.env)
+	}
+	w.env = mergeLocalEnvs(envs)
+	replaceBoolMap(held, union)
+}
+
+func (w *lockWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, held map[string]bool, stack map[*checkFuncInfo]bool) {
+	if tgt.unknown {
+		return
+	}
+	if tgt.fn != nil {
+		replaceBoolMap(held, w.walkFuncLit(tgt.fn, call.Args, held, stack))
+		return
+	}
+	if tgt.expr == nil {
+		return
+	}
+	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+	if name, isUnlock := w.lockOp(synth); name != "" {
+		w.applyLockOp(synth, name, isUnlock, held)
+		return
+	}
+	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: synth, imp: w.fn.imports}
 	w.checkCallWhileHeld(h, held, stack)
 }
 
