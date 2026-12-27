@@ -265,7 +265,7 @@ in `.claude/settings.json`).
   module, and the build leaves no program in the tree. A testdata module is
   skipped: those trees exist to be wrong, so `go build ./...` there is not a
   session failure. The checks get five minutes; what still runs then is
-  stopped, with the test programs it started, and reported as a warning. A
+  stopped (on Unix, with the test programs it started) and reported as a warning. A
   failure sends the agent back once, with the
   output, as a block decision on stdout: the hook runs through `go run`,
   which cannot pass on the exit code Claude Code treats as blocking. A tree that already passed is not tested again. Once the

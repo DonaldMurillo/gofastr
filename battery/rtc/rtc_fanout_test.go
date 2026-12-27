@@ -81,10 +81,10 @@ func TestRemotePeerExpiresAfterTTL(t *testing.T) {
 
 func TestRemoteReplacesLocalPeer(t *testing.T) {
 	base1, base2, _, _ := twoReplicas(t, func() Config { return Config{} })
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	le := w.expectLeave(t, "p1")
@@ -458,10 +458,10 @@ func TestLateJoinMirrorDoesNotKickTheMovedPeer(t *testing.T) {
 	base1, base2 := startSignaler(t, s1), startSignaler(t, s2)
 
 	lane2.hold()
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	w.expectLeave(t, "p1")
@@ -502,11 +502,11 @@ func TestJoinMirrorPublishedLateIsStillStale(t *testing.T) {
 	lane2.hold()
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	defer old.close()
 	<-oldAtGate
 	lane1.hold()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	close(publishOld)
@@ -537,11 +537,11 @@ func TestStaleJoinMirrorIsDropped(t *testing.T) {
 
 func TestLocalCloseUnderRemoteSeatPublishesNoLeave(t *testing.T) {
 	s1, base1, bus := newBusSignaler(t, Config{}, 60*time.Millisecond, 10*time.Second)
-	p1, _ := join(t, base1, "room1", "p1")
+	p1, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
 
-	fakeReplica(t, bus, "ghost", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "p1"}}})
+	fakeReplica(t, bus, "ghost", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "p1", User: "u1"}}})
 	waitFor(t, 3*time.Second, func() bool { return s1.remoteHasPeer("room1", "p1") }, "remote seat recorded")
 	w.expectSilence(t, 200*time.Millisecond)
 
@@ -552,10 +552,10 @@ func TestLocalCloseUnderRemoteSeatPublishesNoLeave(t *testing.T) {
 
 func TestStalledBeatSweepsReplacedPeer(t *testing.T) {
 	base1, base2, _, s2 := twoReplicas(t, func() Config { return Config{} })
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	w.expectEnv(t, "leave")
@@ -619,8 +619,8 @@ func TestStaleReplicaStatusIsDropped(t *testing.T) {
 	_, base, bus := newBusSignaler(t, Config{}, time.Hour, time.Hour)
 	y, _ := join(t, base, "room1", "pY")
 	defer y.close()
-	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "pX", Order: 1}}})
-	moved := PeerInfo{ID: "pX", Order: 2}
+	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "pX", User: "uX", Order: 1}}})
+	moved := PeerInfo{ID: "pX", User: "uX", Order: 2}
 	fakeReplica(t, bus, "ghostC", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &moved})
 	collectEnvs(y, 200*time.Millisecond)
 
@@ -636,11 +636,11 @@ func TestMigratingPeerGetsNoSpuriousLeave(t *testing.T) {
 	base1, base2, s1, _ := twoReplicas(t, func() Config { return Config{} })
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	oldX, _ := join(t, base2, "room1", "pX")
+	oldX, _ := joinAs(t, base2, "room1", "pX", "u1")
 	defer oldX.close()
 	waitFor(t, 3*time.Second, func() bool { return hasPeer(s1, "room1", "pX") }, "S1 sees remote pX")
 
-	newX, _ := join(t, base1, "room1", "pX")
+	newX, _ := joinAs(t, base1, "room1", "pX", "u1")
 	defer newX.close()
 	for range 2 {
 		w.expectJoin(t, "pX")
@@ -652,7 +652,7 @@ func TestMigratingPeerGetsNoSpuriousLeave(t *testing.T) {
 
 func TestReconnectSnapshotOutrunsAppliedEvents(t *testing.T) {
 	base := startSignaler(t, newTestSignaler(t, Config{}))
-	a, _ := join(t, base, "room1", "pA")
+	a, _ := joinAs(t, base, "room1", "pA", "uA")
 	b, _ := join(t, base, "room1", "pB")
 	defer b.close()
 	a.expectEnv(t, "join")
@@ -660,7 +660,7 @@ func TestReconnectSnapshotOutrunsAppliedEvents(t *testing.T) {
 	last := a.expectEnv(t, "status")
 
 	a.close()
-	re, snap2 := join(t, base, "room1", "pA")
+	re, snap2 := joinAs(t, base, "room1", "pA", "uA")
 	defer re.close()
 	mustIf(t, snap2.Sequence <= last.Sequence, "reconnect snapshot seq %d <= last applied %d", snap2.Sequence, last.Sequence)
 }
@@ -840,10 +840,10 @@ func TestAuthorizeRefusalReachesSocket(t *testing.T) {
 
 func TestRemoteDisplacementSweepsRoom(t *testing.T) {
 	b1, b2, s1, s2 := twoReplicasSchedule(t, func() Config { return Config{RoomIdleTTL: 50 * time.Millisecond} }, time.Hour, time.Hour)
-	a1, _ := join(t, b1, "room1", "pA")
+	a1, _ := joinAs(t, b1, "room1", "pA", "u1")
 	defer a1.close()
 	waitFor(t, 2*time.Second, func() bool { return hasPeer(s2, "room1", "pA") }, "s2 sees pA")
-	a2, _ := join(t, b2, "room1", "pA")
+	a2, _ := joinAs(t, b2, "room1", "pA", "u1")
 	defer a2.close()
 	waitFor(t, 2*time.Second, func() bool {
 		s1.mu.Lock()
@@ -855,7 +855,7 @@ func TestRemoteDisplacementSweepsRoom(t *testing.T) {
 
 func TestRemoteDisplacementBeatsAheadClock(t *testing.T) {
 	b1, b2, s1, s2 := twoReplicasSchedule(t, func() Config { return Config{} }, time.Hour, time.Hour)
-	a1, _ := join(t, b1, "room1", "pA")
+	a1, _ := joinAs(t, b1, "room1", "pA", "u1")
 	defer a1.close()
 	waitFor(t, 2*time.Second, func() bool { return hasPeer(s2, "room1", "pA") }, "s2 sees pA")
 
@@ -871,7 +871,7 @@ func TestRemoteDisplacementBeatsAheadClock(t *testing.T) {
 		return ok && order == ahead
 	}, "s2 learns ahead Order")
 
-	a2, _ := join(t, b2, "room1", "pA")
+	a2, _ := joinAs(t, b2, "room1", "pA", "u1")
 	defer a2.close()
 	waitFor(t, 2*time.Second, func() bool {
 		s1.mu.Lock()
@@ -942,7 +942,7 @@ func TestRemoteJoinRespectsCap(t *testing.T) {
 	defer a.close()
 	node := fanout.NewNodeID()
 	remoteJoin := func(id string, order int64) {
-		fakeReplica(t, f, node, fanoutMsg{Kind: evJoin, Room: "room1", Peer: &PeerInfo{ID: id, Order: order}})
+		fakeReplica(t, f, node, fanoutMsg{Kind: evJoin, Room: "room1", Peer: &PeerInfo{ID: id, User: "u-" + id, Order: order}})
 	}
 	remoteJoin("r1", 1)
 	a.expectEnv(t, "join")
@@ -974,13 +974,13 @@ func TestRemoteJoinOncePerSeat(t *testing.T) {
 	_, base, bus := newBusSignaler(t, Config{}, time.Hour, time.Hour)
 	y, _ := join(t, base, "room1", "pY")
 	defer y.close()
-	pX := PeerInfo{ID: "pX", Order: 5}
+	pX := PeerInfo{ID: "pX", User: "uX", Order: 5}
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{pX}})
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &pX})
 	joins, _ := joinLeaveCounts(t, collectEnvs(y, 300*time.Millisecond))
 	mustIf(t, joins["pX"] != 1, "roster+join mirror: joins=%d want 1", joins["pX"])
 
-	moved := PeerInfo{ID: "pX", Order: 9}
+	moved := PeerInfo{ID: "pX", User: "uX", Order: 9}
 	fakeReplica(t, bus, "ghostC", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &moved})
 	fakeReplica(t, bus, "ghostB", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{pX}})
 	joins, _ = joinLeaveCounts(t, collectEnvs(y, 300*time.Millisecond))
@@ -992,13 +992,13 @@ func stableIDMove(t *testing.T) (*wsClient, fanout.Fanout, *Signaler, func()) {
 	s1, base, bus := newBusSignaler(t, Config{}, 30*time.Millisecond, 150*time.Millisecond)
 	y, _ := join(t, base, "room1", "pY")
 	t.Cleanup(y.close)
-	mustNoErr(t, beatAs(bus, "ghostB", []PeerInfo{{ID: "pX", Order: 1}}))
+	mustNoErr(t, beatAs(bus, "ghostB", []PeerInfo{{ID: "pX", User: "uX", Order: 1}}))
 
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for {
-			_ = beatAs(bus, "ghostC", []PeerInfo{{ID: "pX", Order: 2}})
+			_ = beatAs(bus, "ghostC", []PeerInfo{{ID: "pX", User: "uX", Order: 2}})
 			select {
 			case <-done:
 				return
@@ -1100,12 +1100,12 @@ func TestRemoteDisplacementFreesSeat(t *testing.T) {
 
 func TestLocalCloseUnderNewerSeatAnnouncesIt(t *testing.T) {
 	s1, base1, bus := newBusSignaler(t, Config{}, time.Hour, time.Hour)
-	x, _ := join(t, base1, "room1", "pX")
+	x, _ := joinAs(t, base1, "room1", "pX", "uX")
 	y, _ := join(t, base1, "room1", "pY")
 	defer y.close()
 	x.expectEnv(t, "join")
 
-	moved := PeerInfo{ID: "pX", Order: time.Now().Add(time.Hour).UnixNano()}
+	moved := PeerInfo{ID: "pX", User: "uX", Order: time.Now().Add(time.Hour).UnixNano()}
 	fakeReplica(t, bus, "ghostC", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{moved}})
 	waitFor(t, 3*time.Second, func() bool { return s1.remoteHasPeer("room1", "pX") }, "ghostC seat recorded")
 	y.expectSilence(t, 200*time.Millisecond)
@@ -1195,9 +1195,9 @@ func TestUnknownTargetDropped(t *testing.T) {
 
 func TestRoomFullRefused(t *testing.T) {
 	base := startSignaler(t, newTestSignaler(t, Config{MaxPeers: 2}))
-	a, _ := join(t, base, "room1", "pA")
+	a, _ := joinAs(t, base, "room1", "pA", "alice")
 	defer a.close()
-	b, _ := join(t, base, "room1", "pB")
+	b, _ := joinAs(t, base, "room1", "pB", "bob")
 	defer b.close()
 
 	expectHTTPStatus(t, base+"/ws/room1?peer=pC", http.StatusConflict)
@@ -1207,7 +1207,7 @@ func TestRoomFullRefused(t *testing.T) {
 	_, err := c.recv(2 * time.Second)
 	mustIf(t, !errors.Is(err, errClosed) || c.closeCode != 4409, "err=%v code=%d, want 4409", err, c.closeCode)
 
-	re, _ := join(t, base, "room1", "pA")
+	re, _ := joinAs(t, base, "room1", "pA", "alice")
 	defer re.close()
 	a.expectClosed(t, 2*time.Second)
 }
@@ -1346,8 +1346,8 @@ func TestSnapshotRemintsTURNPerConnection(t *testing.T) {
 	base := startSignaler(t, newTestSignaler(t, Config{
 		TURN: &TURN{URLs: []string{"turn:t.example:3478"}, Secret: "s", TTL: time.Hour},
 	}))
-	_, snap1 := join(t, base, "room1", "pA")
-	c2, snap2 := join(t, base, "room1", "pA")
+	_, snap1 := joinAs(t, base, "room1", "pA", "alice")
+	c2, snap2 := joinAs(t, base, "room1", "pA", "alice")
 	defer c2.close()
 	for _, snap := range []wireEnvelope{snap1, snap2} {
 		v := decodeSnapshot(t, snap)
@@ -1471,6 +1471,116 @@ func TestSignalBlockedAcrossRooms(t *testing.T) {
 	b.expectSilence(t, 250*time.Millisecond)
 }
 
+func TestAnonymousPeerIDCannotHijack(t *testing.T) {
+	f := fanout.NewInProcess()
+	s1 := newTestSignaler(t, Config{MaxPeers: 2})
+	s2 := newTestSignaler(t, Config{MaxPeers: 2})
+	for _, s := range []*Signaler{s1, s2} {
+		s.heartbeatEvery, s.remoteTTL = 60*time.Millisecond, 2*time.Second
+		_, err := s.SetFanout(f)
+		mustNoErr(t, err)
+	}
+	base1, base2 := startSignaler(t, s1), startSignaler(t, s2)
+	anon, _ := join(t, base1, "room1", "anon-1")
+	defer anon.close()
+	waitFor(t, 3*time.Second, func() bool { return hasPeer(s2, "room1", "anon-1") }, "s2 sees anon-1")
+
+	for _, target := range []string{base1, base2} {
+		hijack, ok := wsTryDial(target + "/ws/room1?peer=anon-1")
+		if ok {
+			defer hijack.close()
+			_, err := hijack.recv(2 * time.Second)
+			mustIf(t, !errors.Is(err, errClosed) || hijack.closeCode != 4409, "anonymous hijack on %s admitted (err=%v code=%d), want close 4409", target, err, hijack.closeCode)
+		}
+	}
+	forged := PeerInfo{ID: "anon-1", User: "", Order: time.Now().Add(time.Hour).UnixNano()}
+	fakeReplica(t, f, "rogue", fanoutMsg{Kind: evJoin, Room: "room1", Peer: &forged})
+	mustIf(t, !anon.alive(300*time.Millisecond), "anonymous peer was evicted by forged anonymous join mirror")
+}
+
+func TestRemoteRosterRefusesPeerIDHijack(t *testing.T) {
+	bus := fanout.NewInProcess()
+	s1 := New(Config{})
+	s1.heartbeatEvery, s1.remoteTTL = time.Hour, 10*time.Second
+	_, err := s1.SetFanout(bus)
+	mustNoErr(t, err)
+	base1 := startSignaler(t, s1)
+	alice, _ := joinAs(t, base1, "room1", "peer-alice", "alice")
+	defer alice.close()
+
+	fakeReplica(t, bus, "repA", fanoutMsg{
+		Kind: evRoster, Room: "room1",
+		Members: []PeerInfo{{ID: "peer-carol", User: "carol", Order: 10}},
+	})
+	waitFor(t, 2*time.Second, func() bool { return hasPeer(s1, "room1", "peer-carol") }, "s1 sees carol")
+
+	fakeReplica(t, bus, "repB", fanoutMsg{
+		Kind: evRoster, Room: "room1",
+		Members: []PeerInfo{
+			{ID: "peer-alice", User: "bob", Order: 999999999999999999},
+			{ID: "peer-carol", User: "bob", Order: 999999999999999999},
+			{ID: "peer-dave", User: "dave", Order: 20},
+		},
+	})
+	waitFor(t, 2*time.Second, func() bool { return hasPeer(s1, "room1", "peer-dave") }, "s1 accepts non-conflicting dave")
+	for _, p := range s1.Peers("room1") {
+		mustIf(t, p.ID == "peer-alice" && p.User != "alice", "evRoster swapped local peer-alice owner to %q", p.User)
+		mustIf(t, p.ID == "peer-carol" && p.User != "carol", "evRoster swapped remote peer-carol owner to %q", p.User)
+	}
+	s1.mu.Lock()
+	stored, kept := s1.remoteViewLocked("room1", time.Now())["peer-alice"]
+	s1.mu.Unlock()
+	mustIf(t, kept, "evRoster stored a remote peer-alice owned by %q behind the local one", stored.User)
+}
+
+func TestRTCRefusesCrossSiteFetchMetadata(t *testing.T) {
+	var authCalls atomic.Int32
+	s := New(Config{
+		Authorize: func(r *http.Request) (Join, error) {
+			authCalls.Add(1)
+			return Join{Room: "room1", User: "alice"}, nil
+		},
+	})
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	t.Cleanup(s.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	for _, tc := range []struct {
+		name       string
+		origins    []string
+		fetchSites []string
+	}{
+		{"cross-site without Origin", nil, []string{"cross-site"}},
+		{"two-line mixed-case Sec-Fetch-Site", nil, []string{"same-origin", "Cross-Site"}},
+		{"same-site scheme downgrade", []string{"https://" + host}, []string{"same-site"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			authCalls.Store(0)
+			code := sendRTCFetchMeta(t, srv.URL, tc.origins, tc.fetchSites)
+			mustLogIf(t, code != http.StatusForbidden || authCalls.Load() != 0, "%s: status=%d authCalls=%d, want 403 and 0", tc.name, code, authCalls.Load())
+		})
+	}
+	authCalls.Store(0)
+	code := sendRTCFetchMeta(t, srv.URL, []string{"http://" + host}, []string{"same-origin"})
+	mustLogIf(t, code == http.StatusForbidden || authCalls.Load() != 1, "control same-origin: status=%d authCalls=%d, want non-403 and 1", code, authCalls.Load())
+}
+
+func sendRTCFetchMeta(t *testing.T, baseURL string, origins, fetchSites []string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, baseURL+"/__gofastr/rtc?room=room1", nil)
+	for _, o := range origins {
+		req.Header.Add("Origin", o)
+	}
+	for _, fs := range fetchSites {
+		req.Header.Add("Sec-Fetch-Site", fs)
+	}
+	res, err := http.DefaultClient.Do(req)
+	mustNoErr(t, err)
+	res.Body.Close()
+	return res.StatusCode
+}
+
 func TestAnonymousJoinRefusedByDefault(t *testing.T) {
 	base := startSignaler(t, New(Config{}))
 	expectHTTPStatus(t, base+"/ws/room1?peer=pA", http.StatusForbidden)
@@ -1512,7 +1622,7 @@ func TestCapEvictionKeepsRemotePeer(t *testing.T) {
 			defer observer.close()
 			peer.expectEnv(t, "join")
 			if tc.replica != "none" {
-				fakeReplica(t, bus, "remote", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "subject", Order: tc.order}}})
+				fakeReplica(t, bus, "remote", fanoutMsg{Kind: evRoster, Room: "room1", Members: []PeerInfo{{ID: "subject", User: "user", Order: tc.order}}})
 				waitFor(t, 3*time.Second, func() bool { return s.remoteHasPeer("room1", "subject") }, "remote subject")
 			}
 			next, _ := joinAs(t, base, "room2", "next", "user")
@@ -1796,10 +1906,10 @@ func TestLeaveEventAndRosters(t *testing.T) {
 func TestReplacedPeerSeesLeaveThenJoin(t *testing.T) {
 	s := newTestSignaler(t, Config{})
 	base := startSignaler(t, s)
-	old, _ := join(t, base, "room1", "p1")
+	old, _ := joinAs(t, base, "room1", "p1", "u1")
 	watcher, _ := join(t, base, "room1", "pW")
 	defer watcher.close()
-	nu, _ := join(t, base, "room1", "p1")
+	nu, _ := joinAs(t, base, "room1", "p1", "u1")
 	defer nu.close()
 
 	le := watcher.expectLeave(t, "p1")

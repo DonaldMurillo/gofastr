@@ -355,7 +355,7 @@ func (s *Signaler) displaceLocalForRemoteLocked(msg *fanoutMsg, prev map[string]
 	if old == nil {
 		return true
 	}
-	if old.info.User != msg.Peer.User || msg.Peer.Order <= old.info.Order {
+	if old.info.User == "" || msg.Peer.User == "" || old.info.User != msg.Peer.User || msg.Peer.Order <= old.info.Order {
 		return false
 	}
 	delete(rm.peers, msg.Peer.ID)
@@ -471,11 +471,12 @@ func (s *Signaler) remoteRosterLocked(origin string, msg *fanoutMsg, full *[]*st
 		}
 	}
 	now := time.Now()
+	members := s.filterRosterMembersLocked(origin, msg.Room, msg.Members, now)
 	prev := s.remoteViewLocked(msg.Room, time.Time{})
 	replicas := s.remote[msg.Room]
 	entry, ok := replicas[origin]
 	if !ok {
-		if len(msg.Members) == 0 {
+		if len(members) == 0 {
 			return
 		}
 		if len(replicas) >= maxRemoteReplicasPerRoom {
@@ -486,13 +487,49 @@ func (s *Signaler) remoteRosterLocked(origin string, msg *fanoutMsg, full *[]*st
 		replicas[origin] = entry
 	}
 	entry.expires = now.Add(s.remoteTTL)
-	if len(msg.Members) == 0 {
+	if len(members) == 0 {
 		delete(replicas, origin)
 	} else {
-		entry.members = append(entry.members[:0], msg.Members...)
+		entry.members = append(entry.members[:0], members...)
 	}
 	s.announceRemoteDeltaLocked(msg.Room, prev, s.remoteViewLocked(msg.Room, time.Time{}))
 	*full = append(*full, s.overCapLocalLocked(msg.Room)...)
+}
+
+func (s *Signaler) filterRosterMembersLocked(origin, roomName string, members []PeerInfo, now time.Time) []PeerInfo {
+	if len(members) == 0 {
+		return nil
+	}
+	other := s.peersExceptOriginLocked(origin, roomName, now)
+	seen := make(map[string]struct{}, len(members))
+	out := make([]PeerInfo, 0, len(members))
+	for _, m := range members {
+		if _, dup := seen[m.ID]; dup {
+			continue
+		}
+		if ownedByOther, _ := peerOwnership(other, m.ID, m.User); ownedByOther {
+			continue
+		}
+		seen[m.ID] = struct{}{}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (s *Signaler) peersExceptOriginLocked(origin, roomName string, now time.Time) []PeerInfo {
+	var out []PeerInfo
+	if rm := s.rooms[roomName]; rm != nil {
+		for _, p := range rm.peers {
+			out = append(out, p.info)
+		}
+	}
+	for node, entry := range s.remote[roomName] {
+		if node == origin || now.After(entry.expires) {
+			continue
+		}
+		out = append(out, entry.members...)
+	}
+	return out
 }
 
 func (s *Signaler) overCapLocalLocked(roomName string) []*stream.WebSocketConn {

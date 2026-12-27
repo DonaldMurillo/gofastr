@@ -872,13 +872,14 @@ func assertAllTokensRevoked(t *testing.T, sqlTokens *SQLAPITokenStore, uid, msg 
 }
 
 func TestTokenCreateOvertakenByReset(t *testing.T) {
-	_, users, tokens, plugin, alice := newInflightTokenRig(t)
+	rig, users, tokens, plugin, alice := newInflightTokenRig(t)
 	tokens.beforeCreate = func() {
 		resetHash, _ := HashPassword("resetpw123")
 		mustNoErr(t, users.SetPassword(context.Background(), alice.ID, resetHash))
 	}
-	rec := serveJSON(http.HandlerFunc(plugin.createTokenHandler()), http.MethodPost, "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`,
-		withCtx(func(ctx context.Context) context.Context { return handler.SetUser(ctx, alice) }))
+	req := withTestSession(t, rig.mgr, bearerRequestWithJSON(http.MethodPost, "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`), alice)
+	rec := httptest.NewRecorder()
+	plugin.createTokenHandler().ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
 		t.Errorf("SECURITY: token minted across reset was handed out: %s", rec.Body.String())
 	}
@@ -892,6 +893,7 @@ func TestTokenCreateAfterResetBeforeSnapshot(t *testing.T) {
 	mustNoErr(t, users.SetPassword(context.Background(), alice.ID, resetHash))
 	mustNoErr(t, rig.sessions.Delete(context.Background(), sess.Token))
 	rec := serveJSON(http.HandlerFunc(plugin.createTokenHandler()), http.MethodPost, "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`,
+		withCookie(&http.Cookie{Name: rig.mgr.Config().SessionCookie, Value: sess.Token}),
 		withCtx(func(context.Context) context.Context { return ctx }))
 	if rec.Code == http.StatusOK {
 		t.Errorf("SECURITY: token minted on deleted session was handed out: %s", rec.Body.String())
@@ -901,13 +903,16 @@ func TestTokenCreateAfterResetBeforeSnapshot(t *testing.T) {
 
 func TestTokenCreateOnLiveSession(t *testing.T) {
 	rig, _, _, plugin, alice := newInflightTokenRig(t)
-	_, ctx := sessionRecheckCtx(t, rig, alice)
+	sess, ctx := sessionRecheckCtx(t, rig, alice)
 	wantCode(t, serveJSON(http.HandlerFunc(plugin.createTokenHandler()), http.MethodPost, "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`,
+		withCookie(&http.Cookie{Name: rig.mgr.Config().SessionCookie, Value: sess.Token}),
 		withCtx(func(context.Context) context.Context { return ctx })), http.StatusOK)
 }
 
 func TestTokenUndoSurvivesClientHangup(t *testing.T) {
-	_, users, tokens, plugin, alice := newInflightTokenRig(t)
+	rig, users, tokens, plugin, alice := newInflightTokenRig(t)
+	sess, err := rig.mgr.SessionStore().Create(context.Background(), alice.ID, time.Hour)
+	mustNoErr(t, err)
 	ctx, hangUp := context.WithCancel(handler.SetUser(context.Background(), alice))
 	defer hangUp()
 	tokens.afterCreate = func() {
@@ -916,6 +921,7 @@ func TestTokenUndoSurvivesClientHangup(t *testing.T) {
 		hangUp()
 	}
 	serveJSON(http.HandlerFunc(plugin.createTokenHandler()), http.MethodPost, "/auth/tokens", `{"name":"keep","scopes":["a:b"]}`,
+		withCookie(&http.Cookie{Name: rig.mgr.Config().SessionCookie, Value: sess.Token}),
 		withCtx(func(context.Context) context.Context { return ctx }))
 	assertAllTokensRevoked(t, tokens.SQLAPITokenStore, alice.ID, "client hangup kept token minted across reset live")
 }
@@ -1216,7 +1222,7 @@ func TestMagicLinkSendDefaultThrottle(t *testing.T) {
 func TestMagicLinkVerifyDefaultThrottle(t *testing.T) {
 	rig := setupDefaultMagicRig(t)
 	expectThrottled(t, 100, func() *httptest.ResponseRecorder {
-		return rig.do(http.MethodPost, "/auth/magic-link/verify?token="+deadToken, nil)
+		return rig.do(http.MethodPost, "/auth/magic-link/verify", strings.NewReader("token="+deadToken), withContentType("application/x-www-form-urlencoded"))
 	}, http.StatusUnauthorized)
 }
 
@@ -1434,7 +1440,8 @@ func budgetSurfaces() []budgetSurface {
 		}, post("/auth/magic-link/send", `{"email":"alice@example.com"}`, jsonType)},
 		{"POST /auth/magic-link/verify", 30, http.StatusUnauthorized, probeMagic, []probeShape{
 			{"cross-site", http.StatusForbidden, post("/auth/magic-link/verify", form(url.Values{"token": {deadToken}}), formType).fromOtherSite()},
-		}, post("/auth/magic-link/verify?token="+deadToken, "", "")},
+			{"media type", http.StatusUnsupportedMediaType, post("/auth/magic-link/verify", form(url.Values{"token": {deadToken}}), textType)},
+		}, post("/auth/magic-link/verify", form(url.Values{"token": {deadToken}}), formType)}, // not-a-secret: the fixture token in a form body
 		{"POST /auth/email-code/send", 10, http.StatusOK, probeCode, []probeShape{
 			{"cross-site", http.StatusForbidden, post("/auth/email-code/send", form(url.Values{"email": {"erin@example.com"}}), formType).fromOtherSite()},
 			{"media type", http.StatusUnsupportedMediaType, post("/auth/email-code/send", `{"email":"erin@example.com"}`, textType)},

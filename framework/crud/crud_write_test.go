@@ -1053,6 +1053,47 @@ func TestElevationKeepsMovePermission(t *testing.T) {
 	wantEq(t, status, "void", "status after void")
 }
 
+func TestElevationKeepsHeldScopes(t *testing.T) {
+	ch, db := setupPermissionedHandler(t)
+	mustExec(t, db, `INSERT INTO docs (id, body) VALUES ('d1','one')`)
+	base := WithElevation(grantReq(httptest.NewRequest(http.MethodGet, "/", nil), "unrelated:thing").Context(), "docs")
+
+	readOnly := access.WithHeldScopes(base, []string{"docs:read"})
+	assertElevationScopeAccess(t, ch, readOnly, true, false)
+	upd := httptest.NewRequest(http.MethodPatch, "/api/docs/d1", strings.NewReader(`{"body":"pwn"}`)).WithContext(readOnly)
+	upd.Header.Set("Content-Type", "application/json")
+	upd.SetPathValue("id", "d1")
+	rec := httptest.NewRecorder()
+	ch.Update()(rec, upd)
+	wantStatus(t, rec, http.StatusForbidden)
+
+	for _, scopes := range [][]string{{"other:read"}, {}} {
+		assertElevationScopeAccess(t, ch, access.WithHeldScopes(base, scopes), false, false)
+	}
+	assertElevationScopeAccess(t, ch, access.WithHeldScopes(base, []string{"docs:*"}), true, true)
+
+	ch.Entity.Config.Exposure.Access.Delete = ""
+	if !ch.CanDeleteRecordScoped(base, "d1") {
+		t.Fatal("unscoped elevated caller was refused blank-access delete")
+	}
+	if ch.CanDeleteRecordScoped(readOnly, "d1") {
+		t.Fatal("SECURITY: WithElevation bypassed held scopes on blank-access write (permRefused)")
+	}
+	if !ch.CanDeleteRecordScoped(access.WithHeldScopes(base, []string{"docs:write"}), "d1") {
+		t.Fatal("elevated caller holding docs:write was refused blank-access delete")
+	}
+}
+
+func assertElevationScopeAccess(t *testing.T, ch *CrudHandler, ctx context.Context, wantRead, wantWrite bool) {
+	t.Helper()
+	if ch.CanReadScoped(ctx) != wantRead || ch.CanReadRecordScoped(ctx, "d1") != wantRead {
+		t.Fatalf("read access = (%v, %v), want %v", ch.CanReadScoped(ctx), ch.CanReadRecordScoped(ctx, "d1"), wantRead)
+	}
+	if ch.CanCreateScoped(ctx) != wantWrite || ch.CanUpdateRecordScoped(ctx, "d1") != wantWrite || ch.CanDeleteRecordScoped(ctx, "d1") != wantWrite {
+		t.Fatalf("write access = (%v, %v, %v), want %v", ch.CanCreateScoped(ctx), ch.CanUpdateRecordScoped(ctx, "d1"), ch.CanDeleteRecordScoped(ctx, "d1"), wantWrite)
+	}
+}
+
 // --- Encode failure & error envelope ---
 
 func TestHTTPListsAnswerEncodeFailure(t *testing.T) {

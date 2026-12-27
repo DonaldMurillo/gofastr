@@ -903,6 +903,59 @@ func TestLoopbackPinDoesNotImplyLoopbackBind(t *testing.T) {
 	}
 }
 
+func postFetchMeta(allowed, origins, fetchSites []string) int {
+	s := NewServer()
+	if len(allowed) > 0 {
+		s.SetAllowedOrigins(allowed)
+	}
+	r := httptest.NewRequest("POST", "http://app.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Host = "app.example.com"
+	for _, o := range origins {
+		r.Header.Add("Origin", o)
+	}
+	for _, fs := range fetchSites {
+		r.Header.Add("Sec-Fetch-Site", fs)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w.Code
+}
+
+func TestMCPRefusesCrossSiteFetchMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		allowed    []string
+		origins    []string
+		fetchSites []string
+	}{
+		{"cross-site without Origin", nil, nil, []string{"cross-site"}},
+		{"two-line mixed-case Sec-Fetch-Site", nil, nil, []string{"same-origin", "Cross-Site"}},
+		{"same-site scheme downgrade without allowlist", nil, []string{"https://app.example.com"}, []string{"same-site"}},
+		{"same-site with unrelated allowlist", []string{"https://tunnel.example"}, []string{"http://app.example.com"}, []string{"SAME-SITE"}},
+		{"duplicate Origin under cross-site", []string{"https://tunnel.example"}, []string{"https://tunnel.example", "https://evil.example"}, []string{"cross-site"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := postFetchMeta(tc.allowed, tc.origins, tc.fetchSites); got != 403 {
+				t.Errorf("SECURITY: [csrf-fetchmeta] %s got %d, want 403", tc.name, got)
+			}
+		})
+	}
+	if got := postFetchMeta(nil, []string{"http://app.example.com"}, []string{"same-origin"}); got == 403 {
+		t.Errorf("control same-origin refused: %d", got)
+	}
+	if got := postFetchMeta([]string{"https://tunnel.example"}, []string{"https://tunnel.example"}, []string{"cross-site"}); got == 403 {
+		t.Errorf("control allow-listed cross-site refused: %d", got)
+	}
+	s := NewServer()
+	r := httptest.NewRequest("GET", "http://app.example.com/mcp", nil)
+	r.Host = "app.example.com"
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if got := serveHeldSSEGet(t, s, s.ServeSSE("/mcp"), r).Code; got != 403 {
+		t.Errorf("cross-site SSE GET without Origin got %d, want 403", got)
+	}
+}
+
 func TestServeStdioReturnsOnCancelWhileIdle(t *testing.T) {
 	in, w := io.Pipe()
 	defer w.Close()

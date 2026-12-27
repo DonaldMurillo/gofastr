@@ -597,6 +597,23 @@ func TestVerifyRejectsCrossSiteNoBody(t *testing.T) {
 	}
 }
 
+func TestVerifyAcceptsSameOriginBodylessQueryToken(t *testing.T) {
+	r, plugin := magicLinkCSRFRouter(t)
+
+	tok := mintMagicToken(t, plugin.tokenStore, "alice@example.com", time.Hour)
+	rec := serveReq(r, http.MethodPost, "/auth/magic-link/verify?token="+tok, nil,
+		withReqHeader("Sec-Fetch-Site", "same-origin"))
+	if got := mintedSession(rec); got == "" {
+		t.Fatalf("same-origin bodyless POST with ?token= minted no session (status %d, body %q)",
+			rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+
+	tok2 := mintMagicToken(t, plugin.tokenStore, "alice@example.com", time.Hour)
+	rec = serveReq(r, http.MethodPost, "/auth/magic-link/verify?token="+tok2, strings.NewReader("x"),
+		withReqHeader("Sec-Fetch-Site", "same-origin"))
+	wantCode(t, rec, http.StatusUnsupportedMediaType)
+}
+
 func TestVerifyAllowsCrossOriginJSON(t *testing.T) {
 	r, plugin := magicLinkCSRFRouter(t)
 	tok := mintMagicToken(t, plugin.tokenStore, "alice@example.com", time.Hour)

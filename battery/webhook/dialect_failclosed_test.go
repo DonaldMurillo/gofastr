@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -586,6 +587,360 @@ func TestDedupeKeyRegistersAfterProcessed(t *testing.T) {
 		}})
 		assertKeyAndProcessed(t, s)
 	})
+}
+
+func TestIngestConcurrentDedupeRace(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		assertConcurrentDedupeRace(t, s)
+	})
+}
+
+func assertConcurrentDedupeRace(t *testing.T, s InboundStore) {
+	t.Helper()
+	q := &stubQueue{}
+	h := newKeyedIngestHandler(t, s, q, "race-evt-1")
+	const workers = 16
+	accepted, deduped, retryable, other := fireConcurrentIngest(h, workers, `{"race":true}`)
+	if accepted != 1 || deduped+retryable != workers-1 || other != 0 {
+		t.Fatalf("statuses: accepted=%d deduped=%d retryable=%d other=%d; want 1 accepted and %d deduped/retryable",
+			accepted, deduped, retryable, other, workers-1)
+	}
+	if q.count() != 1 {
+		t.Fatalf("enqueued = %d, want 1", q.count())
+	}
+	all, err := s.ListEnvelopes(context.Background(), "", 0)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("envelopes = %d, err=%v; want 1", len(all), err)
+	}
+	body := `{"race":true}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if rec.Code != http.StatusOK || q.count() != 1 {
+		t.Fatalf("post-commit duplicate = %d, enqueued=%d; want 200 and 1", rec.Code, q.count())
+	}
+}
+
+func fireConcurrentIngest(h http.Handler, workers int, body string) (int32, int32, int32, int32) {
+	start := make(chan struct{})
+	var accepted, deduped, retryable, other atomic.Int32
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+			switch rec.Code {
+			case http.StatusAccepted:
+				accepted.Add(1)
+			case http.StatusOK:
+				deduped.Add(1)
+			case http.StatusServiceUnavailable:
+				retryable.Add(1)
+			default:
+				other.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	return accepted.Load(), deduped.Load(), retryable.Load(), other.Load()
+}
+
+func TestIngestEnqueueFailureReleasesDedupeKeyOnEveryStore(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		q := &stubQueue{err: errors.New("queue outage")}
+		h := newKeyedIngestHandler(t, s, q, "retry-evt-1")
+		body := `{"retry":true}`
+		rec1 := httptest.NewRecorder()
+		h.ServeHTTP(rec1, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+		if rec1.Code != http.StatusInternalServerError {
+			t.Fatalf("first status = %d, want 500", rec1.Code)
+		}
+		q.err = nil
+		rec2 := httptest.NewRecorder()
+		h.ServeHTTP(rec2, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+		if rec2.Code != http.StatusAccepted || q.count() != 1 {
+			t.Fatalf("retry status = %d, enqueued=%d; want 202 and 1", rec2.Code, q.count())
+		}
+	})
+}
+
+type blockingFailOnceQueue struct {
+	stubQueue
+	entered chan struct{}
+	release chan struct{}
+	armed   atomic.Bool
+}
+
+func (q *blockingFailOnceQueue) Enqueue(ctx context.Context, job queue.Job) error {
+	if q.armed.CompareAndSwap(true, false) {
+		close(q.entered)
+		<-q.release
+		return errors.New("queue outage")
+	}
+	return q.stubQueue.Enqueue(ctx, job)
+}
+
+func TestIngestInFlightDuplicateDoesNotAckBeforeEnqueueFailure(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		assertInFlightDuplicateRetryable(t, s)
+	})
+}
+
+func assertInFlightDuplicateRetryable(t *testing.T, s InboundStore) {
+	t.Helper()
+	q := &blockingFailOnceQueue{entered: make(chan struct{}), release: make(chan struct{})}
+	q.armed.Store(true)
+	h := newKeyedIngestHandler(t, s, q, "inflight-evt-1")
+	body := `{"inflight":true}`
+
+	firstRec := httptest.NewRecorder()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		h.ServeHTTP(firstRec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	}()
+	<-q.entered
+
+	dupRec := httptest.NewRecorder()
+	h.ServeHTTP(dupRec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if dupRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("in-flight duplicate status = %d, want 503", dupRec.Code)
+	}
+
+	close(q.release)
+	<-firstDone
+	if firstRec.Code != http.StatusInternalServerError {
+		t.Fatalf("failed first delivery status = %d, want 500", firstRec.Code)
+	}
+
+	retryRec := httptest.NewRecorder()
+	h.ServeHTTP(retryRec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if retryRec.Code != http.StatusAccepted || q.count() != 1 {
+		t.Fatalf("retry after release = %d, enqueued=%d; want 202 and 1", retryRec.Code, q.count())
+	}
+
+	afterCommit := httptest.NewRecorder()
+	h.ServeHTTP(afterCommit, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if afterCommit.Code != http.StatusOK || q.count() != 1 {
+		t.Fatalf("duplicate after commit = %d, enqueued=%d; want 200 and 1", afterCommit.Code, q.count())
+	}
+}
+
+func TestIngestStaleInFlightClaimExpiresForRetry(t *testing.T) {
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		now := base
+		setInboundTestClock(s, func() time.Time { return now }, 10*time.Second)
+		assertStaleClaimExpires(t, s, base, func(ts time.Time) { now = ts })
+	})
+}
+
+func setInboundTestClock(s InboundStore, nowFn func() time.Time, ttl time.Duration) {
+	switch st := s.(type) {
+	case *MemoryInboundStore:
+		st.nowFn = nowFn
+		st.claimTTL = ttl
+	case *SQLInboundStore:
+		st.nowFn = nowFn
+		st.claimTTL = ttl
+	}
+}
+
+func assertStaleClaimExpires(t *testing.T, s InboundStore, base time.Time, setNow func(time.Time)) {
+	t.Helper()
+	claimer := s.(inboundDedupeClaimer)
+	if err := claimer.ClaimEnvelope(context.Background(), InboundEnvelope{
+		ID: "crashed-1", Source: "github", DedupeKey: "stale-evt-1",
+		Payload: []byte(`{}`), Status: InboundStatusReceived,
+		ReceivedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := &stubQueue{}
+	h := newKeyedIngestHandler(t, s, q, "stale-evt-1")
+	body := `{"stale":true}`
+
+	beforeExpiry := httptest.NewRecorder()
+	h.ServeHTTP(beforeExpiry, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if beforeExpiry.Code != http.StatusServiceUnavailable {
+		t.Fatalf("before claim expiry status = %d, want 503", beforeExpiry.Code)
+	}
+
+	setNow(base.Add(time.Minute))
+	afterExpiry := httptest.NewRecorder()
+	h.ServeHTTP(afterExpiry, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if afterExpiry.Code != http.StatusAccepted || q.count() != 1 {
+		t.Fatalf("after claim expiry status = %d, enqueued=%d; want 202 and 1", afterExpiry.Code, q.count())
+	}
+
+	if err := claimer.CommitDedupeKey(context.Background(), "crashed-1"); !errors.Is(err, errDedupeClaimLost) {
+		t.Fatalf("late CommitDedupeKey = %v, want errDedupeClaimLost", err)
+	}
+	procClaimer := s.(envelopeProcessingClaimer)
+	admitted, err := procClaimer.MarkEnvelopeProcessing(context.Background(), "crashed-1")
+	if err != nil || admitted {
+		t.Fatalf("MarkEnvelopeProcessing on expired claim = %v, %v; want false, nil", admitted, err)
+	}
+}
+
+func newKeyedIngestHandler(t *testing.T, s InboundStore, q queue.Queue, key string) http.Handler {
+	t.Helper()
+	h, err := IngestHandler(IngestConfig{
+		Source: "github", Verifier: TimestampedVerifier("secret", 5*time.Minute),
+		Store: s, Queue: q, JobType: "webhook.inbound",
+		DedupeKeyFunc: func(*http.Request, []byte) string { return key },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestSQLInboundStoreUpgradeReconcilesDuplicateDedupeKeys(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	seedLegacyDuplicateInboundTable(t, db)
+
+	s, err := NewSQLInboundStore(db)
+	if err != nil {
+		t.Fatalf("NewSQLInboundStore failed upgrading DB with duplicate dedupe keys: %v", err)
+	}
+	ctx := context.Background()
+	all, err := s.ListEnvelopes(ctx, "", 0)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("historical envelopes = %d, err=%v; want all 3 preserved", len(all), err)
+	}
+	if seen, err := s.SeenDedupeKey(ctx, "github", "dup-1"); err != nil || !seen {
+		t.Fatalf("SeenDedupeKey(dup-1) = %v, %v; want true", seen, err)
+	}
+	err = s.AddEnvelope(ctx, InboundEnvelope{
+		ID: "env-new", Source: "github", DedupeKey: "dup-1",
+		Payload: []byte(`{"n":4}`), Status: InboundStatusReceived,
+		ReceivedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	})
+	if !errors.Is(err, ErrDuplicateDedupeKey) {
+		t.Fatalf("AddEnvelope(dup-1) after upgrade = %v, want ErrDuplicateDedupeKey", err)
+	}
+}
+
+func seedLegacyDuplicateInboundTable(t *testing.T, db *sql.DB) {
+	t.Helper()
+	legacySchema := `CREATE TABLE webhook_inbound (
+		id          TEXT PRIMARY KEY NOT NULL,
+		source      TEXT NOT NULL,
+		dedupe_key  TEXT NOT NULL DEFAULT '',
+		headers     TEXT NOT NULL DEFAULT '{}',
+		payload     BLOB NOT NULL,
+		status      TEXT NOT NULL,
+		attempts    INTEGER NOT NULL DEFAULT 0,
+		last_error  TEXT NOT NULL DEFAULT '',
+		received_at DATETIME NOT NULL,
+		updated_at  DATETIME NOT NULL,
+		owner       TEXT NOT NULL DEFAULT ''
+	)`
+	if _, err := db.Exec(legacySchema); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	rows := []struct{ id, key, payload string }{
+		{"env-a", "dup-1", `{"n":1}`},
+		{"env-b", "dup-1", `{"n":2}`},
+		{"env-c", "uniq-1", `{"n":3}`},
+	}
+	for _, r := range rows {
+		if _, err := db.Exec(`INSERT INTO webhook_inbound
+			(id, source, dedupe_key, headers, payload, status, attempts, last_error, received_at, updated_at, owner)
+			VALUES (?, 'github', ?, '{}', ?, 'processed', 1, '', ?, ?, '')`,
+			r.id, r.key, []byte(r.payload), ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSQLInboundStoreSchemaQualifiedIndexNames(t *testing.T) {
+	pg := &SQLInboundStore{table: "tenant_a.webhook_inbound", dialect: "postgres"}
+	if got := pg.dedupeUniqueIdxName(); got != "webhook_inbound_dedupe_uidx" {
+		t.Fatalf("postgres dedupeUniqueIdxName = %q, want bare webhook_inbound_dedupe_uidx", got)
+	}
+	for _, stmt := range pg.inboundIndexStmts() {
+		if strings.Contains(stmt, "EXISTS tenant_a.") {
+			t.Errorf("postgres CREATE INDEX must not schema-qualify index name: %s", stmt)
+		}
+		if !strings.Contains(stmt, "ON tenant_a.webhook_inbound") {
+			t.Errorf("postgres CREATE INDEX lost table schema: %s", stmt)
+		}
+	}
+	sq := &SQLInboundStore{table: "tenant_a.webhook_inbound", dialect: "sqlite"}
+	for _, stmt := range sq.inboundIndexStmts() {
+		if !strings.Contains(stmt, "EXISTS tenant_a.webhook_inbound_") {
+			t.Errorf("sqlite CREATE INDEX missing schema prefix: %s", stmt)
+		}
+	}
+}
+
+func TestReleaseDedupeKeyFencesLateWorkerAndRespectsActiveWorker(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		assertReleaseFencesLateWorker(t, s)
+		assertReleaseRespectsActiveWorker(t, s)
+	})
+}
+
+func assertReleaseFencesLateWorker(t *testing.T, s InboundStore) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	claimer := s.(inboundDedupeClaimer)
+	proc := s.(envelopeProcessingClaimer)
+
+	if err := claimer.ClaimEnvelope(ctx, InboundEnvelope{
+		ID: "timed-out-1", Source: "github", DedupeKey: "rel-evt-1",
+		Payload: []byte(`{}`), Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimer.ReleaseDedupeKey(ctx, "timed-out-1", "enqueue failed: context deadline exceeded", now); err != nil {
+		t.Fatal(err)
+	}
+	if admitted, err := proc.MarkEnvelopeProcessing(ctx, "timed-out-1"); err != nil || admitted {
+		t.Fatalf("MarkEnvelopeProcessing after ReleaseDedupeKey = %v, %v; want false, nil", admitted, err)
+	}
+	env, err := s.GetEnvelope(ctx, "timed-out-1")
+	if err != nil || env == nil {
+		t.Fatalf("GetEnvelope = %+v, %v", env, err)
+	}
+	if env.Status != InboundStatusFailed || env.DedupeKey != "" {
+		t.Fatalf("released envelope = %+v; want failed with empty dedupe_key", env)
+	}
+}
+
+func assertReleaseRespectsActiveWorker(t *testing.T, s InboundStore) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	claimer := s.(inboundDedupeClaimer)
+	proc := s.(envelopeProcessingClaimer)
+
+	if err := claimer.ClaimEnvelope(ctx, InboundEnvelope{
+		ID: "already-running-1", Source: "github", DedupeKey: "rel-evt-2",
+		Payload: []byte(`{}`), Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if admitted, err := proc.MarkEnvelopeProcessing(ctx, "already-running-1"); err != nil || !admitted {
+		t.Fatalf("MarkEnvelopeProcessing = %v, %v; want true, nil", admitted, err)
+	}
+	if err := claimer.ReleaseDedupeKey(ctx, "already-running-1", "enqueue failed: context deadline exceeded", now); err != nil {
+		t.Fatal(err)
+	}
+	if seen, err := s.SeenDedupeKey(ctx, "github", "rel-evt-2"); err != nil || !seen {
+		t.Fatalf("SeenDedupeKey after worker-first release = %v, %v; want true", seen, err)
+	}
+	env, err := s.GetEnvelope(ctx, "already-running-1")
+	if err != nil || env == nil || env.Status != InboundStatusProcessing {
+		t.Fatalf("active worker envelope = %+v, %v; want status processing", env, err)
+	}
 }
 
 func ingestHandlerForMethodTest(t *testing.T) http.Handler {
@@ -2095,5 +2450,214 @@ func TestInvalidStoredRequestClearsPreviousResponse(t *testing.T) {
 	}
 	if got.Status != StatusPending || got.Attempts != 2 || got.NextAttemptAt.IsZero() {
 		t.Errorf("expected scheduled retry: %+v", got)
+	}
+}
+
+// A retry that takes the key over while the first delivery is still being
+// queued leaves that delivery's job unable to run, so the first sender must
+// get a retryable answer, not 202.
+func TestIngestClaimLostDuringEnqueueIsRetryable(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		setInboundTestClock(s, func() time.Time { return now }, 10*time.Second)
+		claimer := s.(inboundDedupeClaimer)
+		q := &hookQueue{onEnqueue: func(queue.Job) {
+			now = now.Add(time.Minute)
+			if err := claimer.ClaimEnvelope(context.Background(), InboundEnvelope{
+				ID: "retry", Source: "github", DedupeKey: "evt", Payload: []byte(`{}`),
+				Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now,
+			}); err != nil {
+				t.Errorf("retry could not take the expired claim: %v", err)
+			}
+		}}
+		assertIngestRetryable(t, newKeyedIngestHandler(t, s, q, "evt"))
+	})
+}
+
+type failingCommitStore struct{ *MemoryInboundStore }
+
+func (failingCommitStore) CommitDedupeKey(context.Context, string) error {
+	return errors.New("database unavailable")
+}
+
+// An uncommitted claim can still be fenced by a later retry.
+func TestIngestFailedCommitIsRetryable(t *testing.T) {
+	s := failingCommitStore{NewMemoryInboundStore()}
+	assertIngestRetryable(t, newKeyedIngestHandler(t, s, &stubQueue{}, "evt"))
+}
+
+func assertIngestRetryable(t *testing.T, h http.Handler) {
+	t.Helper()
+	body := `{"n":1}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, newIngestRequest(http.MethodPost, body, signedHeaders([]byte(body), "secret")))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("status = %d, Retry-After = %q; want 503 with a Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+// beforeExecConnector opens dsn on drv and calls before ahead of every direct
+// Exec, so a test can run another replica's writes between two statements.
+type beforeExecConnector struct {
+	drv    driver.Driver
+	dsn    string
+	before func(query string)
+}
+
+func (c beforeExecConnector) Driver() driver.Driver { return c.drv }
+
+func (c beforeExecConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.drv.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return beforeExecConn{Conn: conn, before: c.before}, nil
+}
+
+type beforeExecConn struct {
+	driver.Conn
+	before func(query string)
+}
+
+func (c beforeExecConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	c.before(q)
+	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
+}
+
+// A duplicate that read a processed holder must commit that row only: if the
+// key moves to a new in-flight claim before the commit lands, the new claim
+// stays uncommitted, or its duplicates are acked before its enqueue succeeds.
+func TestDuplicateCommitNeverSettlesANewerClaim(t *testing.T) {
+	ctx := context.Background()
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "fence.db")) + "?_busy_timeout=5000"
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	peer, err := NewSQLInboundStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claim := func(id string) error {
+		return peer.ClaimEnvelope(ctx, InboundEnvelope{ID: id, Source: "github", DedupeKey: "evt",
+			Payload: []byte(`{}`), Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now})
+	}
+	if err := claim("old"); err != nil {
+		t.Fatal(err)
+	}
+	// A replica from before dedupe_claimed_until settles without clearing it.
+	if _, err := db.ExecContext(ctx, `UPDATE webhook_inbound SET status = 'processed' WHERE id = 'old'`); err != nil {
+		t.Fatal(err)
+	}
+
+	moved := false
+	raced := sql.OpenDB(beforeExecConnector{drv: db.Driver(), dsn: dsn, before: func(q string) {
+		if moved || !strings.Contains(q, "SET dedupe_claimed_until = 0") {
+			return
+		}
+		moved = true
+		if _, err := db.ExecContext(ctx, `DELETE FROM webhook_inbound WHERE id = 'old'`); err != nil {
+			t.Errorf("reap old holder: %v", err)
+		}
+		if err := claim("new"); err != nil {
+			t.Errorf("claim moved key: %v", err)
+		}
+	}})
+	defer raced.Close()
+	store := &SQLInboundStore{db: raced, table: peer.table, dialect: peer.dialect}
+
+	if _, err := store.classifyDedupeConflict(ctx, "github", "evt", now.UnixNano()); !errors.Is(err, ErrDuplicateDedupeKey) {
+		t.Fatalf("classifyDedupeConflict = %v, want ErrDuplicateDedupeKey", err)
+	}
+	if !moved {
+		t.Fatal("the key never moved between the read and the commit")
+	}
+	if seen, err := peer.SeenDedupeKey(ctx, "github", "evt"); err != nil || seen {
+		t.Fatalf("SeenDedupeKey = %v, %v; the newer in-flight claim was committed before its enqueue", seen, err)
+	}
+}
+
+func TestQueuelessIngestNeverAcksAnInFlightClaim(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		// A queued endpoint on the same store and source holds the key.
+		claimForRegister(t, s, "queued")
+		assertQueuelessIngest(t, s, http.StatusServiceUnavailable)
+
+		if err := s.(inboundDedupeClaimer).ReleaseDedupeKey(context.Background(), "queued", "enqueue failed", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		assertQueuelessIngest(t, s, http.StatusAccepted)
+		assertQueuelessIngest(t, s, http.StatusOK)
+	})
+}
+
+func TestQueuelessIngestTakesOverAnExpiredClaim(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		now := time.Now().UTC()
+		setInboundTestClock(s, func() time.Time { return now }, 10*time.Second)
+		claimForRegister(t, s, "queued")
+		now = now.Add(11 * time.Second)
+		assertQueuelessIngest(t, s, http.StatusAccepted)
+		assertQueuelessIngest(t, s, http.StatusOK)
+	})
+}
+
+func assertQueuelessIngest(t *testing.T, s InboundStore, want int) {
+	t.Helper()
+	h, err := IngestHandler(IngestConfig{
+		Source:        "github",
+		Verifier:      func(*http.Request, []byte) error { return nil },
+		Store:         s,
+		DedupeKeyFunc: func(*http.Request, []byte) string { return "evt-queued" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, newIngestRequest(http.MethodPost, `{}`, nil))
+	if rr.Code != want {
+		t.Fatalf("status = %d, want %d", rr.Code, want)
+	}
+	if want == http.StatusServiceUnavailable && rr.Header().Get("Retry-After") == "" {
+		t.Error("503 without Retry-After")
+	}
+}
+
+func TestRegisterDedupeKeyLeavesAFencedEnvelopeFenced(t *testing.T) {
+	eachInboundStore(t, func(t *testing.T, s InboundStore) {
+		claimForRegister(t, s, "held")
+		claimForRegister(t, s, "released")
+		if err := s.(inboundDedupeClaimer).ReleaseDedupeKey(context.Background(), "released", "enqueue failed", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		assertRegisterAdmits(t, s, "held", true)
+		assertRegisterAdmits(t, s, "released", false)
+	})
+}
+
+func claimForRegister(t *testing.T, s InboundStore, id string) {
+	t.Helper()
+	now := time.Now().UTC()
+	if err := s.(inboundDedupeClaimer).ClaimEnvelope(context.Background(), InboundEnvelope{
+		ID: id, Source: "github", DedupeKey: "evt-" + id,
+		Payload: []byte(`{}`), Status: InboundStatusReceived, ReceivedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertRegisterAdmits(t *testing.T, s InboundStore, id string, want bool) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.(dedupeKeyRegistrar).RegisterDedupeKey(ctx, id, "evt-"+id); err != nil {
+		t.Fatal(err)
+	}
+	if seen, err := s.SeenDedupeKey(ctx, "github", "evt-"+id); err != nil || seen != want {
+		t.Errorf("%s: SeenDedupeKey = %v, %v; want %v", id, seen, err, want)
+	}
+	if admitted, err := s.(envelopeProcessingClaimer).MarkEnvelopeProcessing(ctx, id); err != nil || admitted != want {
+		t.Errorf("%s: MarkEnvelopeProcessing = %v, %v; want %v", id, admitted, err, want)
 	}
 }

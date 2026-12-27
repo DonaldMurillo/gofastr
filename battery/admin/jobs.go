@@ -18,14 +18,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 )
 
-const (
-	bulkJobType        = "entityui.bulk"
-	bulkJobMaxAttempts = 5
-)
+const bulkJobType = "entityui.bulk"
+
+const bulkJobMaxAttempts = 5
 
 var errBulkJobsUnbound = errors.New("admin: BulkJobs is not bound to the entity UI yet; pass it as admin.Config.BulkJobs so Init binds it")
 
-// PrincipalFunc rebuilds userID's request context with their current roles in tenant, or errors to stop the run.
+var errBulkJobNeedsSession = errors.New("admin: queued bulk jobs require an interactive session, not a scoped token")
+
+// PrincipalFunc rebuilds userID's request context with their current roles in
+// tenant, or errors to stop the run.
 type PrincipalFunc func(ctx context.Context, userID, tenant string) (context.Context, error)
 
 type handlerQueue interface {
@@ -37,9 +39,10 @@ type handlerQueue interface {
 type BulkJobs struct {
 	q         handlerQueue
 	principal PrincipalFunc
-	mu        sync.RWMutex
-	ui        *entityui.UI
-	admit     func(context.Context) context.Context
+
+	mu    sync.RWMutex
+	ui    *entityui.UI
+	admit func(context.Context) context.Context
 }
 
 // NewBulkJobs builds the runner; it errors without a queue or a principal.
@@ -53,7 +56,8 @@ func NewBulkJobs(q handlerQueue, principal PrincipalFunc) (*BulkJobs, error) {
 	return &BulkJobs{q: q, principal: principal}, nil
 }
 
-// Bind registers the queue handler that runs queued bulk jobs through u. A nil u is a no-op.
+// Bind registers the queue handler that runs queued bulk jobs through u. A nil
+// u is a no-op.
 func (j *BulkJobs) Bind(u *entityui.UI) {
 	if u == nil {
 		return
@@ -61,7 +65,9 @@ func (j *BulkJobs) Bind(u *entityui.UI) {
 	j.mu.Lock()
 	j.ui = u
 	j.mu.Unlock()
-	j.q.RegisterHandler(bulkJobType, j.run)
+	j.q.RegisterHandler(bulkJobType, func(ctx context.Context, job queue.Job) error {
+		return j.run(ctx, job)
+	})
 }
 
 func (j *BulkJobs) bound() *entityui.UI {
@@ -70,19 +76,28 @@ func (j *BulkJobs) bound() *entityui.UI {
 	return j.ui
 }
 
-// Enqueue implements entityui.JobRunner; it errors before Bind.
+// Enqueue implements entityui.JobRunner; it errors before Bind or for a scoped token caller.
 func (j *BulkJobs) Enqueue(ctx context.Context, job entityui.BulkJob) error {
 	if j.bound() == nil {
 		return errBulkJobsUnbound
+	}
+	if _, scoped := auth.TokenScopes(ctx); scoped {
+		return errBulkJobNeedsSession
 	}
 	payload, err := json.Marshal(bulkJobPayload{ID: job.ID})
 	if err != nil {
 		return fmt.Errorf("admin: bulk job payload: %w", err)
 	}
-	return j.q.Enqueue(ctx, queue.Job{Type: bulkJobType, Payload: payload, MaxAttempts: bulkJobMaxAttempts, UserID: job.Creator})
+	return j.q.Enqueue(ctx, queue.Job{
+		Type:        bulkJobType,
+		Payload:     payload,
+		MaxAttempts: bulkJobMaxAttempts,
+		UserID:      job.Creator,
+	})
 }
 
-// Principal implements entityui.JobRunner: the creator's rebuilt context, passed through the admin's gate.
+// Principal implements entityui.JobRunner: the creator's rebuilt context,
+// passed through the admin's gate.
 func (j *BulkJobs) Principal(ctx context.Context, job entityui.BulkJob) (context.Context, error) {
 	c, err := j.principal(ctx, job.Creator, job.Tenant)
 	if err != nil {
@@ -125,8 +140,11 @@ func (j *BulkJobs) run(ctx context.Context, job queue.Job) error {
 		return nil
 	case errors.Is(err, entityui.ErrBulkJobBusy), errors.Is(err, entityui.ErrBulkLeaseLost):
 		if err := j.q.Enqueue(ctx, queue.Job{
-			Type: bulkJobType, Payload: job.Payload, MaxAttempts: bulkJobMaxAttempts,
-			ScheduledAt: time.Now().Add(entityui.BulkJobLease), UserID: job.UserID,
+			Type:        bulkJobType,
+			Payload:     job.Payload,
+			MaxAttempts: bulkJobMaxAttempts,
+			ScheduledAt: time.Now().Add(entityui.BulkJobLease),
+			UserID:      job.UserID,
 		}); err != nil {
 			return fmt.Errorf("admin: reschedule bulk job %s: %w", p.ID, err)
 		}
@@ -139,24 +157,12 @@ func (j *BulkJobs) run(ctx context.Context, job queue.Job) error {
 // TenantMember reports whether userID still belongs to tenantID.
 type TenantMember func(ctx context.Context, userID, tenantID string) (bool, error)
 
-// AnyTenant is the TenantMember that admits every run in the tenant it was confirmed in.
+// AnyTenant is the TenantMember that admits every run in the tenant it was
+// confirmed in.
 func AnyTenant(context.Context, string, string) (bool, error) { return true, nil }
 
-func checkTenantMembership(ctx context.Context, member TenantMember, userID, tenantID string) error {
-	if member == nil {
-		return fmt.Errorf("admin: AuthPrincipal has no TenantMember to check user %q in tenant %q", userID, tenantID)
-	}
-	ok, err := member(ctx, userID, tenantID)
-	if err != nil {
-		return fmt.Errorf("admin: check user %q in tenant %q for a bulk job: %w", userID, tenantID, err)
-	}
-	if !ok {
-		return fmt.Errorf("admin: user %q no longer belongs to tenant %q", userID, tenantID)
-	}
-	return nil
-}
-
-// AuthPrincipal builds the PrincipalFunc for battery/auth, checking tenant membership through member.
+// AuthPrincipal builds the PrincipalFunc for battery/auth, checking tenant
+// membership through member.
 func AuthPrincipal(am *auth.AuthManager, member TenantMember) PrincipalFunc {
 	return func(ctx context.Context, userID, tenantID string) (context.Context, error) {
 		if am == nil || am.UserStore() == nil {
@@ -166,14 +172,22 @@ func AuthPrincipal(am *auth.AuthManager, member TenantMember) PrincipalFunc {
 		if err != nil {
 			return nil, fmt.Errorf("admin: load user %q for a bulk job: %w", userID, err)
 		}
-		c := access.WithRoles(handler.SetUser(ctx, u), u.GetRoles())
-		if tenantID == "" {
-			return c, nil
+		c := handler.SetUser(ctx, u)
+		c = access.WithRoles(c, u.GetRoles())
+		if tenantID != "" {
+			if member == nil {
+				return nil, fmt.Errorf("admin: AuthPrincipal has no TenantMember to check user %q in tenant %q", userID, tenantID)
+			}
+			ok, err := member(ctx, userID, tenantID)
+			if err != nil {
+				return nil, fmt.Errorf("admin: check user %q in tenant %q for a bulk job: %w", userID, tenantID, err)
+			}
+			if !ok {
+				return nil, fmt.Errorf("admin: user %q no longer belongs to tenant %q", userID, tenantID)
+			}
+			c = tenant.SetTenantID(c, tenantID)
 		}
-		if err := checkTenantMembership(ctx, member, userID, tenantID); err != nil {
-			return nil, err
-		}
-		return tenant.SetTenantID(c, tenantID), nil
+		return c, nil
 	}
 }
 

@@ -17,8 +17,8 @@ Nested paths (`comments.author`) use dot notation up to the configured depth lim
 
 Every included relation runs through the target entity's full read pipeline:
 - **Exposure check:** including a `CRUD: false` entity returns `403`.
-- **Access control:** the caller must satisfy the target entity's `Exposure.Access.Read` permission and any per-row `Decider`.
-- **Row isolation:** `Scope.OwnerField`, `Scope.MultiTenant`, `Scope.SoftDelete`, `ReadScope`, and `AfterGet` hooks all apply to included rows. Rows the caller may not read are filtered out (for `has_many`/`many_to_many`) or returned as `null` (for `belongs_to`/`has_one`).
+- **Access control:** the caller must satisfy the target entity's `Exposure.Access.Read` permission (checked at the collection level with `Ref{Type: target, ID: ""}`, not per-row `Decider`).
+- **Row isolation:** `Scope.OwnerField`, `Scope.MultiTenant`, `Scope.SoftDelete`, `ReadScope`, and the target's `BeforeList`/`AfterList` hooks apply to all included rows; `BeforeGet`/`AfterGet` hooks run only on to-one relations (`belongs_to`/`has_one`), not on `has_many`/`many_to_many`. Rows the caller may not read are filtered out (for `has_many`/`many_to_many`) or returned as `null` (for `belongs_to`/`has_one`).
 - **Hidden fields:** `Hidden` columns on included entities are stripped just like on top-level reads.
 
 ## Caps and limits

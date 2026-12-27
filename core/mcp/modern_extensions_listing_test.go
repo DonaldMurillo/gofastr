@@ -2629,8 +2629,8 @@ func TestSweepPanickingGatesMaskAsUnknown(t *testing.T) {
 	_ = s.RegisterTool("listed", "", nil, noopTool, WithToolGate(boom))
 	_ = s.RegisterTool("wrapped", "", nil, Gated(boom, noopTool))
 	mustRegisterPrompt(t, s, "p", noopPrompt, WithPromptGate(boom))
-	if res, ok := sweepCall(t, s, "tools/list", map[string]any{}).Result.(toolsListResult); !ok || len(res.Tools) != 1 || res.Tools[0].Name != "wrapped" {
-		t.Fatalf("tools/list=%+v", res)
+	if res, ok := sweepCall(t, s, "tools/list", map[string]any{}).Result.(toolsListResult); !ok || len(res.Tools) != 0 {
+		t.Fatalf("panicking WithToolGate and Gated gates must hide their tools from tools/list, got %+v", res)
 	}
 	if call := sweepCall(t, s, "tools/call", map[string]any{"name": "wrapped"}); call.Error == nil || call.Error.Code != ErrInvalidParams || call.Error.Message != `tool "wrapped" not found` {
 		t.Fatalf("wrapped=%+v", call.Error)

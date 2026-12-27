@@ -111,7 +111,7 @@ func TestOAuthLinkNeedsSecondFactor(t *testing.T) {
 	)
 	victim := rig.seedUser(linkAssuranceEmail, "victim-password-1")
 	early, owner := rig.loginCookie(linkAssuranceEmail, "victim-password-1"), rig.loginCookie(linkAssuranceEmail, "victim-password-1")
-	enrollAccountsTwoFA(t, rig, owner)
+	owner = enrollAccountsTwoFA(t, rig, owner)
 	pending := rig.loginCookie(linkAssuranceEmail, "victim-password-1")
 
 	linkCb := func(ck *http.Cookie) int {

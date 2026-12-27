@@ -47,8 +47,8 @@ Once any field in `Access` is set:
 
 - **Row-level read scoping:** `Exposure.Access` controls *whether* a caller can access the entity; `Exposure.ReadScope` controls *which rows* they see (e.g., `status=published` for anonymous callers, all rows for `Unrestricted` or signed-in users). See [entity-declarations.md](entity-declarations.md).
 - **OpenAPI filtering:** `/openapi.json` advertises `401`/`403` and `bearerAuth`/`cookieAuth` on every gated entity (everything except `Public: true`). Per-request `RequestView` filtering omits entities the caller cannot read, drops relations to unreadable entities from `?include=` descriptions and read schemas, and omits write CRUD, batch, bulk, pick, permission-gated transition, and custom-endpoint operations the caller's session, scopes, or RBAC grants cannot invoke. Pass `WithPublicOpenAPI` to serve the full unfiltered spec. If you customize `AuthConfig.SessionCookie`, update the scheme via `Spec.SetSecurityScheme("cookieAuth", ...)`.
-- **In-process Go calls:** `Exposure.Access` is HTTP-only. Trusted server-side Go (`CrudHandler.ListAll`, typed repos, SSR screens) still enforces owner and tenant scoping, but does not run `Exposure.Access` automatically—use `CanReadScoped` / `RequireRead` below or lifecycle hooks for SSR and custom handlers.
-- **Cross-owner reads:** Set `Scope.CrossOwnerRead` to a permission name so staff/admin roles can read across owners while writes remain owner-scoped. For trusted background code, use `owner.AllowCrossOwner(ctx)`.
+- **In-process Go calls:** `Exposure.Access` is HTTP-only. Trusted server-side Go (`CrudHandler.ListAll`, `TypedQuery`, SSR screens) still enforces owner and tenant scoping—failing closed on owner-scoped entities when `ctx` carries no owner unless wrapped with `owner.AllowCrossOwner(ctx)`—but does not run `Exposure.Access` automatically; use `CanReadScoped` / `RequireRead` below or lifecycle hooks for SSR and custom handlers.
+- **Cross-owner reads:** Set `Scope.CrossOwnerRead` to a permission name so staff/admin roles can read across owners while writes remain owner-scoped. For trusted background jobs or admin Go callers without an owner on `ctx` (including `TypedQuery.Find`, `First`, `Count`, `Exists`, `UpdateAll`, and `DeleteAll`), opt in explicitly with `owner.AllowCrossOwner(ctx)`.
 
 ## Policies, capabilities & wildcards
 
@@ -60,7 +60,7 @@ type Policy interface {
 }
 ```
 
-Implement `Policy` yourself for DB-backed or external (e.g., OPA) authorization. The built-in `RolePolicy` supports an optional capability registry to catch typos at startup and during `gofastr verify` (rule `GOFASTR1904`):
+`*access.RolePolicy` implements `Policy`, and the built-in middleware and helpers (`access.Middleware`, `framework.WithPolicy`, `framework.NewGrantStore`) take a concrete `*access.RolePolicy`. For DB-backed or external (e.g., OPA) authorization decisions, install an `access.Decider` via `access.DeciderMiddleware` (or back `*access.RolePolicy` with a `GrantStore` or dynamic role resolver). The built-in `RolePolicy` supports an optional capability registry to catch typos at startup and during `gofastr verify` (rule `GOFASTR1904`):
 
 ```go
 p := framework.NewRolePolicy().StrictCapabilities() // omit StrictCapabilities() to warn instead of error
@@ -195,8 +195,8 @@ type Decider func(ctx context.Context, roles []string, capability access.Permiss
 ```
 
 A `Decider` returns one of three values:
-- **`access.DecisionAllow`:** Permits immediately (loosens beyond role policy; still narrowed by token scopes).
-- **`access.DecisionDeny`:** Refuses immediately (tightens below role policy; even `access.Wildcard` cannot override it).
+- **`access.DecisionAllow`:** Permits immediately on Decider-aware permission gates (`CanResource`, `CanResourceExact`, `RequirePermission`), loosening beyond role policy while still narrowed by token scopes. (`access.Can` checks only token scopes and `RolePolicy`, not the `Decider`; use `CanResource` or `RequirePermission` when a `Decider` must apply.) Role gates (`auth.RequireRole`, `auth.MCPRole`, `framework.MCPRequireRole`, `/.debug`) consult the decider as **deny-only**, so `DecisionAllow` does not bypass a missing role.
+- **`access.DecisionDeny`:** Refuses immediately on both permission and role gates (tightens below role policy; even `access.Wildcard` cannot override it).
 - **`access.DecisionAbstain`** (zero value): Falls through to `RolePolicy`.
 
 ### Wiring it: DeciderMiddleware
@@ -224,7 +224,7 @@ func decideProjectAccess(ctx context.Context, roles []string, cap access.Permiss
 }
 ```
 
-Auto-CRUD calls `access.CanResource(ctx, cap, ref)` automatically (including per-item inside `PATCH`/`DELETE /_batch` transactions). State-transition permissions use `access.CanResourceExact`, where `access.Wildcard` does not match on abstain. Route and role gates (`RequirePermission`, `auth.RequireRole`, `MCPRequireRole`, `/.debug`) also consult the decider with a zero `Ref` (role gates pass `access.RoleGateCapability`), so resource deciders should abstain when `res.ID == ""`.
+Auto-CRUD calls `access.CanResource(ctx, cap, ref)` automatically (including per-item inside `PATCH`/`DELETE /_batch` transactions). State-transition permissions use `access.CanResourceExact`, where `access.Wildcard` does not match on abstain. Route and role gates (`RequirePermission`, `auth.RequireRole`, `MCPRequireRole`, `/.debug`) also consult the decider with a zero `Ref` (role gates pass `access.RoleGateCapability` and honor only `DecisionDeny`, never letting `DecisionAllow` bypass a role check), so resource deciders should abstain when `res.ID == ""`.
 
 ## ScopeMatch (token & module scopes)
 

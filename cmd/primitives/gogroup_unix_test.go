@@ -61,6 +61,60 @@ func TestA(t *testing.T) {
 	}
 }
 
+// Even when a test binary ignores SIGINT so go is SIGKILL'd after WaitDelay,
+// the per-command GOTMPDIR is removed after the process group is killed.
+func TestACutOffGoTestCleansUpWhenChildIgnoresSIGINT(t *testing.T) {
+	prev := goCommandWaitDelay
+	goCommandWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { goCommandWaitDelay = prev })
+
+	tmp := t.TempDir()
+	t.Setenv("GOTMPDIR", tmp)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	root := fixtureRepo(t, map[string]string{
+		"go.mod": "module example.test/m\n\ngo 1.24\n",
+		"a/a_test.go": fmt.Sprintf(`package a
+
+import (
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestA(t *testing.T) {
+	signal.Ignore(syscall.SIGINT)
+	os.WriteFile(%[1]q+".new", []byte(strconv.Itoa(os.Getpid())), 0o600)
+	os.Rename(%[1]q+".new", %[1]q)
+	time.Sleep(time.Minute)
+}
+`, pidFile),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	found := make(chan int, 1)
+	go func() {
+		defer cancel()
+		found <- waitForPid(pidFile)
+	}()
+	if _, err := runGoCommand(ctx, root, "test", "./a"); err == nil {
+		t.Fatal("the test ran to its end; want it cut off")
+	}
+	pid := <-found
+	if pid == 0 {
+		t.Fatal("the test binary never started")
+	}
+	if !gone(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("the SIGINT-ignoring test binary (pid %d) outlived the cut-off command", pid)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) > 0 {
+		t.Errorf("cut-off command left %v (%v) in its temporary directory", left, err)
+	}
+}
+
 func waitForPid(file string) int {
 	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if data, err := os.ReadFile(file); err == nil {
@@ -78,4 +132,34 @@ func gone(pid int) bool {
 		}
 	}
 	return false
+}
+
+func TestARelativeTempDirThroughASymlinkIsUsedAndCleaned(t *testing.T) {
+	mod := fixtureRepo(t, map[string]string{
+		"go.mod": "module example.test/m\n\ngo 1.24\n",
+		"a/a.go": "package a\n",
+	})
+	root := t.TempDir()
+	for _, dir := range []string{"elsewhere/target", "elsewhere/tmp"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("elsewhere/target", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("GOTMPDIR", "")
+	t.Setenv("GOENV", "off")
+	t.Setenv("TMPDIR", "link/../tmp")
+	if out, err := runGoCommand(t.Context(), mod, "build", "./..."); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	left, err := os.ReadDir(filepath.Join(root, "elsewhere", "tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
 }

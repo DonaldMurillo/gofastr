@@ -2585,8 +2585,40 @@ func TestTypedQuery_DeleteAllScopesByOwner(t *testing.T) {
 
 func TestTypedQuery_AdminCallerWithoutOwnerSeesAll(t *testing.T) {
 	ch, _ := ownerLogsFixture(t, [3]string{"log-a1", "alice", "x"}, [3]string{"log-b1", "bob", "y"})
-	if out, err := NewTypedQuery[typedLog](ch).Find(context.Background()); err != nil || len(out) != 2 {
-		t.Fatalf("admin Find = %d, %v", len(out), err)
+	if out, err := NewTypedQuery[typedLog](ch).Find(owner.AllowCrossOwner(context.Background())); err != nil || len(out) != 2 {
+		t.Fatalf("cross-owner Find = %d, %v", len(out), err)
+	}
+}
+
+func TestTypedQuery_MissingOwnerFailsClosed(t *testing.T) {
+	ch, db := ownerLogsFixture(t, [3]string{"log-a1", "alice", "alice_orig"}, [3]string{"log-b1", "bob", "bob_orig"})
+	bare := context.Background()
+	q := NewTypedQuery[typedLog](ch)
+
+	if _, err := q.Find(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: Find without owner = %v, want errOwnerRequired", err)
+	}
+	if _, err := q.First(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: First without owner = %v, want errOwnerRequired", err)
+	}
+	if _, err := q.Count(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: Count without owner = %v, want errOwnerRequired", err)
+	}
+	if _, err := q.Exists(bare); !errors.Is(err, errOwnerRequired) {
+		t.Errorf("SECURITY: Exists without owner = %v, want errOwnerRequired", err)
+	}
+	if n, err := q.UpdateAll(bare, map[string]any{"notes": "pwned"}); !errors.Is(err, errOwnerRequired) || n != 0 {
+		t.Errorf("SECURITY: UpdateAll without owner = (%d, %v), want (0, errOwnerRequired)", n, err)
+	}
+	if n, err := q.DeleteAll(bare); !errors.Is(err, errOwnerRequired) || n != 0 {
+		t.Errorf("SECURITY: DeleteAll without owner = (%d, %v), want (0, errOwnerRequired)", n, err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM logs WHERE notes IN ('alice_orig', 'bob_orig')`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Errorf("SECURITY: ownerless TypedQuery mutated rows; only %d of 2 untouched", count)
 	}
 }
 
