@@ -133,7 +133,12 @@ pass "Cognitive complexity gate"
 # harness or human made the edit.
 echo ""
 index_dir=$(mktemp -d)
-cp "${commit_index:-$(git rev-parse --git-path index)}" "$index_dir/index"
+source_index=${commit_index:-$(git rev-parse --git-path index)}
+# A fresh git init has no index yet. Let Git start with an empty private
+# index there, but fail if an explicit or existing index cannot be copied.
+if [ -n "$commit_index" ] || [ -e "$source_index" ] || git rev-parse --verify -q HEAD >/dev/null; then
+  cp "$source_index" "$index_dir/index"
+fi
 # Without this override Git can still create sharedindex.* in .git even
 # when GIT_INDEX_FILE is outside it. Scope it to the two private readers.
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.splitIndex GIT_CONFIG_VALUE_0=false \
