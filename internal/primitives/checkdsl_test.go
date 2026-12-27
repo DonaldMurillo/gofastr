@@ -3960,6 +3960,92 @@ func Start(other func()) {
 }`},
 			wantFail: false,
 		},
+		{
+			name: "call-order-concrete-receiver-selects-matching-method",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func Start() {
+	a := A{}
+	a.Check()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-concrete-receiver-wrong-type-caught",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func Start() {
+	b := B{}
+	b.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-concrete-receiver-method-value-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func Start(a A) {
+	fn := a.Check
+	fn()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-interface-receiver-stays-conservative",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+type Checker interface{ Check() }
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func Start(c Checker) {
+	c.Check()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-concrete-receiver-via-constructor-and-defer",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+type A struct{}
+func (A) Check() { authorize() }
+type B struct{}
+func (B) Check() {}
+func newA() (*A, error) { return &A{}, nil }
+func Start() {
+	a, _ := newA()
+	a.Check()
+	emit()
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
