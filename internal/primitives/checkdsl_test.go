@@ -3012,6 +3012,227 @@ outer:
 }`},
 			wantFail: false,
 		},
+		{
+			name: "lock-walker-helper-callback-reassigns-captured-unlock-to-noop-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func run(f func()) { f() }
+func Start() {
+	f := func() { mu.Unlock() }
+	run(func() { f = noop })
+	mu.Lock()
+	f()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-helper-callback-unconditionally-sets-unlock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func run(f func()) { f() }
+func Start() {
+	f := noop
+	run(func() { f = func() { mu.Unlock() } })
+	mu.Lock()
+	f()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-helper-callback-conditional-reassign-to-noop-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func maybeRun(cond bool, f func()) {
+	if cond {
+		f()
+	}
+}
+func Start(cond bool) {
+	f := func() { mu.Unlock() }
+	maybeRun(cond, func() { f = noop })
+	mu.Lock()
+	f()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-nested-helper-callback-reassigns-captured-var-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func run2(f func()) { f() }
+func run1(f func()) { run2(f) }
+func Start() {
+	f := func() { mu.Unlock() }
+	run1(func() { f = noop })
+	mu.Lock()
+	f()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-helper-sequential-callbacks-share-captured-write-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu, other sync.Mutex
+func emit() {}
+func run2(a, b func()) { a(); b() }
+func Start() {
+	m := &other
+	run2(func() { m = &mu }, func() { m.Lock() })
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-helper-early-return-after-callback-write-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func noop() {}
+func run(cond bool, f func()) {
+	if cond {
+		f()
+		return
+	}
+}
+func Start(cond bool) {
+	f := func() { mu.Unlock() }
+	run(cond, func() { f = noop })
+	mu.Lock()
+	f()
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-helper-callback-reassigns-captured-var-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func run(f func()) { f() }
+func Start() {
+	f := first
+	run(func() { f = second })
+	f()
+	first()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-loop-back-edge-carries-first-before-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := first
+	for i := 0; i < 2; i++ {
+		f()
+		f = second
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-loop-back-edge-conditional-first-before-second-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func noop() {}
+func Start(cond bool) {
+	f := noop
+	for i := 0; i < 2; i++ {
+		if cond {
+			first()
+		}
+		f()
+		f = second
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-loop-back-edge-continue-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func noop() {}
+func Start(cond bool) {
+	f := noop
+	for i := 0; i < 2; i++ {
+		f()
+		f = second
+		if cond {
+			continue
+		}
+		first()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-loop-zero-iteration-exit-still-rejects-post-loop-second",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func noop() {}
+func Start(n int) {
+	f := first
+	for i := 0; i < n; i++ {
+		f()
+		f = noop
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-range-back-edge-carries-first-before-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(items []int) {
+	f := first
+	for range items {
+		f()
+		f = second
+	}
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
