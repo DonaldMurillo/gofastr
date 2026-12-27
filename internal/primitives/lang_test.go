@@ -1055,3 +1055,54 @@ class Config:
 		},
 	)
 }
+
+func TestLanguageAdapterRustInlineImplMultiplePubItems(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`pub struct A;
+impl A { pub fn one() { let x = 1; } pub fn two() { 2 } fn helper() { 3 } pub const MAX: usize = 10; }
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"remove-second-pub-fn", " pub fn two() { 2 }", ""},
+			{"change-second-sig", "pub fn two() { 2 }", "pub fn two(v: i32) { 2 }"},
+			{"change-pub-const", "pub const MAX: usize = 10;", "pub const MAX: usize = 20;"},
+		},
+		[]apiSurfaceCase{
+			{"edit-first-body", "let x = 1;", "let x = 9;"},
+			{"edit-second-body", "pub fn two() { 2 }", "pub fn two() { 99 }"},
+			{"remove-private-fn", " fn helper() { 3 }", ""},
+		},
+	)
+}
+
+func TestLanguageAdapterRustTraitDefaultMethodBodies(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`pub trait InlineVal { fn get(&self) -> i32 { 1 } }
+
+pub trait Value {
+    type Out;
+    const DEFAULT: i32 = 1;
+    fn req(&self) -> Self::Out;
+    #[must_use]
+    fn get(&self) -> i32 {
+        let x = 1;
+        x
+    }
+}
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"inline-return-type", "fn get(&self) -> i32 { 1 }", "fn get(&self) -> i64 { 1 }"},
+			{"inline-drop-default-body", "fn get(&self) -> i32 { 1 }", "fn get(&self) -> i32;"},
+			{"multiline-assoc-type", "type Out;", "type Output;"},
+			{"multiline-assoc-const", "const DEFAULT: i32 = 1;", "const DEFAULT: i32 = 2;"},
+			{"multiline-req-sig", "fn req(&self) -> Self::Out;", "fn req(&mut self) -> Self::Out;"},
+			{"multiline-default-sig", "fn get(&self) -> i32 {", "fn get(&self) -> i64 {"},
+			{"multiline-drop-must-use", "    #[must_use]\n", ""},
+		},
+		[]apiSurfaceCase{
+			{"inline-default-body-only", "fn get(&self) -> i32 { 1 }", "fn get(&self) -> i32 { 2 }"},
+			{"multiline-default-body-only", "        let x = 1;\n        x", "        let x = 2;\n        x + 1"},
+		},
+	)
+}
