@@ -3,10 +3,12 @@ package codeaudit
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -519,6 +521,42 @@ func wire(app *framework.App, db *sql.DB, table string) {
 			if !slices.Equal(got[id], want) {
 				t.Errorf("%T: %s lines = %v, want %v", aud, id, got[id], want)
 			}
+		}
+	}
+}
+
+// Map order must not reach the report, the JSON or the model's prompt.
+func TestS1RouteOrderIsStable(t *testing.T) {
+	mask := &CodeMask{Routes: map[string]analyzers.Route{}}
+	for i := range 12 {
+		mask.Routes[fmt.Sprintf("$ROUTE%d", i)] = analyzers.Route{Method: "GET", Pattern: fmt.Sprintf("/reports/%d", i)}
+	}
+	_, first := evalBorderlineRoutes(mask, true, false, nil, nil)
+	if len(first) != 12 {
+		t.Fatalf("escalations = %d, want 12", len(first))
+	}
+	for range 20 {
+		if _, again := evalBorderlineRoutes(mask, true, false, nil, nil); !reflect.DeepEqual(first, again) {
+			t.Fatalf("order changed between runs:\n%+v\n%+v", first, again)
+		}
+	}
+}
+
+// Two files with the same number of html calls: the same one is named each run.
+func TestDensestHTMLFileTieIsStable(t *testing.T) {
+	files := map[string]string{}
+	for i := range 8 {
+		files[fmt.Sprintf("page%d.go", i)] = "package main\n\n// html. html. html.\n"
+	}
+	p, err := contracts.NewPass(writeAppTree(t, files), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask := BuildCodeMask(p)
+	first, _ := densestHTMLFileSlot(p, mask, nil)
+	for range 20 {
+		if again, _ := densestHTMLFileSlot(p, mask, nil); again != first {
+			t.Fatalf("the tie went to %s, then to %s", first, again)
 		}
 	}
 }

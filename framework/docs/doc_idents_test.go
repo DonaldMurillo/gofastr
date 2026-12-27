@@ -344,6 +344,10 @@ var identExemptTopics = map[string]bool{
 // identAllowed are references the index cannot resolve that are right
 // anyway, keyed by topic and the reference as written. Each says why.
 var identAllowed = map[string]string{
+	"catalog.go:Style.Column":     "GOFASTR1814's example: a class method of the app's own generated handle",
+	"catalog.go:Style.ColumnWith": "the same handle's method with a modifier",
+	"catalog.go:Style.Scope":      "ownstyle.Sheet.Scope, reached through the app's handle variable",
+	"catalog.go:ui.XConfig":       "a placeholder for any component's config",
 	// Generated code: names the generator derives from an entity spec.
 	"endpoints:client.RefundOrderRequest": "the Go client generated for the doc's orders example",
 	"states:client.MarkPaidOrders":        "the generated client method the doc derives from a move name",
@@ -572,6 +576,52 @@ func TestRepoDocWalkSkipsClaudeProjects(t *testing.T) {
 			t.Errorf("%s must stay in the walk", rel)
 		}
 	}
+}
+
+// TestVerifyAdviceNamesRealIdentifiers runs the same resolution over what
+// `gofastr verify` tells an agent to write: each string literal in the rule
+// catalog and the analyzers, read whole because a suggestion carries no
+// backticks.
+//
+//gofastr:test-reads *.go
+func TestVerifyAdviceNamesRealIdentifiers(t *testing.T) {
+	root := repoRoot(t)
+	if root == "" {
+		t.Skip("no source tree (embedded-only consumer)")
+	}
+	ix := sharedGoIndex(t, root)
+	files, err := filepath.Glob(filepath.Join(root, "framework/contracts/analyzers/*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bad []string
+	checked := 0
+	fset := token.NewFileSet()
+	for _, path := range append(files, filepath.Join(root, "framework/contracts/catalog.go")) {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			at := filepath.Base(path) + " (literal at line " + strconv.Itoa(fset.Position(lit.Pos()).Line) + ")"
+			b, c := ix.checkDoc(filepath.Base(path), at, []byte("`"+strings.NewReplacer("`", " ", "\n", " ").Replace(text)+"`"))
+			bad = append(bad, b...)
+			checked += c
+			return true
+		})
+	}
+	reportIdents(t, bad, checked)
 }
 
 // repoDocSkipFile are histories: they name what a release removed.

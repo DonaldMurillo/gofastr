@@ -413,7 +413,7 @@ func TestPreCommitPrimitivesGateUsesCommitIndex(t *testing.T) {
 	hook := mustRead(t, "../../.githooks/pre-commit")
 	capture := hookSection(t, hook, "commit_index=", "# Temp files")
 	gate := hookSection(t, hook, "# ---- 2c.", "# ---- 3.")
-	finish := hookSection(t, hook, "# ---- 9.", `pass "All pre-commit checks passed"`)
+	finish := hookSection(t, hook, "# ---- 5.", `pass "All pre-commit checks passed"`)
 	script := `set -e
 pass() { :; }
 fail() { printf '%s\n' "$1"; }

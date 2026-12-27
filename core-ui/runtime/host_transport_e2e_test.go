@@ -113,7 +113,7 @@ var globalFetch = regexp.MustCompile(`(^|[^\w.$'"` + "`" + `])fetch\s*([(;,)}\]]
 // The guard's pattern, case by case: every shape that reaches the
 // global fetch matches, and the spellings that do not reach it stay quiet.
 func TestGlobalFetchPattern(t *testing.T) {
-	chromedptest.Parallel(t)
+	t.Parallel()
 	for line, want := range map[string]bool{
 		`fetch(url)`:                        true,
 		`await fetch(url, init);`:           true,
@@ -167,7 +167,7 @@ var fetchExempt = map[string]bool{
 //
 //gofastr:test-reads *.js
 func TestJSFetchesThroughHost(t *testing.T) {
-	chromedptest.Parallel(t)
+	t.Parallel()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
