@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
@@ -400,6 +401,7 @@ func TestPreCommitPrimitivesGateUsesCommitIndex(t *testing.T) {
 		t.Fatalf("build primitives: %v\n%s", err, out)
 	}
 	root := initCheckFixture(t)
+	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(root, ".git", "commit index"))
 	gitRun(t, root, "read-tree", "HEAD")
 	const manifest = "primitives/a/primitive.yml"
@@ -426,8 +428,20 @@ go() { shift 2; "$PRIMITIVES_BIN" "$@"; }
 		t.Fatalf("pre-commit accepted an alternate index missing its generated guard: err=%v\n%s", err, out)
 	}
 	gitRun(t, root, "add", "a/primitives_imports_test.go")
+	gitDir := filepath.Join(root, ".git")
+	old := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(gitDir, old, old); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := runGate(); err != nil {
 		t.Fatalf("pre-commit refused a complete alternate index: %v\n%s", err, out)
+	}
+	info, err := os.Stat(gitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(old) {
+		t.Fatal("pre-commit registry check changed .git's timestamp")
 	}
 }
 
