@@ -1428,6 +1428,82 @@ func Start() {
 			wantFail: false,
 		},
 		{
+			name: "lock-walker-switch-fallthrough-propagates-lock-to-next-case",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start(n int) {
+	switch n {
+	case 0:
+		mu.Lock()
+		fallthrough
+	case 1:
+		emit()
+		if n == 0 {
+			mu.Unlock()
+		}
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-defer-emit-after-unlock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	mu.Lock()
+	defer emit()
+	mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-defer-emit-before-lock-caught-at-exit",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	defer emit()
+	mu.Lock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-defer-lifo-unlock-before-emit-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	mu.Lock()
+	defer emit()
+	defer mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-defer-lifo-emit-before-unlock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	mu.Lock()
+	defer mu.Unlock()
+	defer emit()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
