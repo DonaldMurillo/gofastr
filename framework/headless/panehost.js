@@ -299,7 +299,7 @@
   function syncMode(host) {
     const wantOverlay = window.matchMedia(MQ).matches && !!topmost(host);
     const isOverlay = host.getAttribute('data-hui-pane-mode') === 'overlay';
-    if (wantOverlay === isOverlay) return;
+    if (wantOverlay === isOverlay && wantOverlay === lockers.has(host)) return;
     if (wantOverlay) {
       host.setAttribute('data-hui-pane-mode', 'overlay');
       lock(host);
@@ -312,6 +312,14 @@
       unlock(host);
     }
   }
+
+  // Close drawers before fullscreen moves their host back into the page.
+  document.addEventListener('close', (e) => {
+    if (e.target.open || !e.target.matches?.('[data-hui-fullscreen-dialog]')) return;
+    for (const host of e.target.querySelectorAll('[data-hui-pane-mode="overlay"]')) {
+      for (const slot of openList(host)) closePane(host, slot);
+    }
+  }, true);
 
   // Escape closes the topmost pane ONLY in overlay mode (an inline
   // column is page content, not a light-dismiss surface), deferring to

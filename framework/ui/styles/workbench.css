@@ -65,7 +65,7 @@
   }
   [data-cui-comp="ui-workbench"] .fui-workbench__rail {
     inline-size: 100%;
-    overflow-y: visible;
+    overflow: visible;
     border-inline-end: none;
     border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7);
   }
