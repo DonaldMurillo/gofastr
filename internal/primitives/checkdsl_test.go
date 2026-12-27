@@ -873,6 +873,80 @@ func (s *S) Bad() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-arg-iife-acquires-lock-before-outer-call",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall(int) {}
+func (s *S) Bad() {
+	ioCall(func() int { s.mu.Lock(); return 0 }())
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-conditional-defer-unlock-does-not-clear-caller-lock",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) maybeRelease(b bool) {
+	if b {
+		defer s.mu.Unlock()
+	}
+}
+func (s *S) Bad(b bool) {
+	s.mu.Lock()
+	s.maybeRelease(b)
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-early-return-skips-defer-unlock-keeps-caller-lock",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) partialRelease(b bool) {
+	if b {
+		return
+	} else {
+		defer s.mu.Unlock()
+	}
+}
+func (s *S) Bad(b bool) {
+	s.mu.Lock()
+	s.partialRelease(b)
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-unconditional-if-else-defer-unlock-clears-caller-lock",
+			expr: "no_call_under_lock(mu -> ioCall) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) alwaysRelease(b bool) {
+	if b {
+		defer s.mu.Unlock()
+	} else {
+		defer s.mu.Unlock()
+	}
+}
+func (s *S) Good(b bool) {
+	s.mu.Lock()
+	s.alwaysRelease(b)
+	ioCall()
+}`},
+			wantFail: false,
+		},
+		{
 			name: "call-order-rejects-conditional-helper-and-switch-break",
 			expr: "call_order(first < second) func=Bad",
 			files: map[string]string{"pkg/a/a.go": `package a
