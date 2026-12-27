@@ -1934,6 +1934,106 @@ func Start() {
 			wantFail: false,
 		},
 		{
+			name: "call-order-helper-early-return-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func helper(b bool) {
+	if b {
+		return
+	}
+	first()
+}
+func Start(b bool) {
+	helper(b)
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-helper-early-return-after-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func helper(b bool) {
+	first()
+	if b {
+		return
+	}
+}
+func Start(b bool) {
+	helper(b)
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-iife-early-return-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	func() {
+		if b {
+			return
+		}
+		first()
+	}()
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-helper-contains-first-then-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func helper() {
+	first()
+	second()
+}
+func Start() {
+	helper()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-helper-contains-second-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func helper() {
+	second()
+	first()
+}
+func Start() {
+	helper()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-helper-conditional-first-before-second-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func helper(b bool) {
+	if b {
+		first()
+	}
+	second()
+}
+func Start(b bool) {
+	helper(b)
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
