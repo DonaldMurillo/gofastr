@@ -2815,6 +2815,203 @@ func Start() {
 }`},
 			wantFail: false,
 		},
+		{
+			name: "lock-walker-panic-runs-deferred-emit-under-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	defer func() { recover() }()
+	mu.Lock()
+	defer mu.Unlock()
+	defer emit()
+	panic("oops")
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-panic-runs-deferred-unlock-before-emit-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	defer func() { recover() }()
+	mu.Lock()
+	defer emit()
+	defer mu.Unlock()
+	panic("oops")
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-panic-without-recover-still-checks-defers-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	mu.Lock()
+	defer mu.Unlock()
+	defer emit()
+	panic("fatal")
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-recovered-panic-helper-leaks-lock-to-caller-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func risky() {
+	defer func() { recover() }()
+	mu.Lock()
+	panic("oops")
+}
+func Start() {
+	risky()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-unrecovered-panic-guard-does-not-leak-lock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func guard(bad bool) {
+	mu.Lock()
+	if bad {
+		panic("fatal")
+	}
+	mu.Unlock()
+}
+func Start(bad bool) {
+	guard(bad)
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-panic-runs-deferred-second-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(bad bool) {
+	defer second()
+	if bad {
+		panic("oops")
+	}
+	first()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-switch-explicit-break-after-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(n int) {
+	switch n {
+	case 0:
+		first()
+		break
+	default:
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-switch-conditional-break-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(n int, cond bool) {
+	switch n {
+	case 0:
+		if cond {
+			break
+		}
+		first()
+	default:
+		first()
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-switch-conditional-break-after-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(n int, cond bool) {
+	switch n {
+	case 0:
+		if cond {
+			first()
+			break
+		}
+		first()
+	default:
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-select-explicit-break-after-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(a, b chan int) {
+	select {
+	case <-a:
+		first()
+		break
+	case <-b:
+		first()
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-switch-labeled-break-to-outer-loop-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(n int) {
+outer:
+	for {
+		switch n {
+		case 0:
+			break outer
+		default:
+			first()
+		}
+		second()
+	}
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
