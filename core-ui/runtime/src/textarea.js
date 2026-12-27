@@ -21,7 +21,12 @@
       observed.delete(ta);
     }
   };
-  if (observer) G._detach?.add(prune);
+  if (observer) {
+    if (G?._detach) G._detach.add(prune);
+    else if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      new MutationObserver((ms) => { if (ms.some((m) => m.removedNodes.length)) prune(); }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+  }
 
   function wire(ta) {
     if (!ta) return;
