@@ -1,5 +1,5 @@
 primitive: tools.affected
-summary: cmd/affected, the default scope of make test, the git hooks, the red and coverage sweeps and CI's pull-request run, which prints the packages whose tests a change could affect or runs a command with them appended.
+summary: cmd/affected, the default scope of make test, the red and coverage sweeps and CI's pull-request run, which prints the packages whose tests a change could affect or runs a command with them appended.
 code:
   - cmd/affected/
   - internal/testscope/
@@ -165,6 +165,10 @@ invariants:
     enforced_by:
       - test: cmd/affected.TestCommandEnvTurnsOffVCSStamping
       - test: cmd/affected.TestWrappedBuildLeavesGitDirAlone
+  - id: direct-stops-at-the-changed-package
+    rule: -direct selects only the packages that hold or embed a changed file, with no importer or test-reads reader, and no changed file widens it to every package.
+    enforced_by:
+      - test: cmd/affected.TestDirectSelectsOnlyChangedPackages
 decisions:
   - id: doubt-degrades-to-full-run
     date: 2026-11-26

@@ -1,5 +1,5 @@
 primitive: tools.hookenv
-summary: The Git hooks' environment and the build settings that keep Go's test cache usable across local runs.
+summary: The Git hooks' environment, the build settings that keep Go's test cache usable across local runs, and what the hooks check and leave to CI, in internal/hookenv.
 code:
   - internal/hookenv/
 invariants:
@@ -14,12 +14,30 @@ invariants:
     enforced_by:
       - test: internal/hookenv.TestPreCommitBuildSkipsVCSStamp
   - id: staged-checks-leave-git-directory-alone
-    rule: The hook checks, scans and reviews one private copy of the commit index and rejects a change to the staged entries before finishing. The registry check and review disable split-index writes so git write-tree cannot refresh the live index or create sharedindex files in .git and invalidate cached tests.
+    rule: The hook checks and scans one private copy of the commit index and rejects a change to the staged entries before finishing. The registry check disables split-index writes so git write-tree cannot refresh the live index or create sharedindex files in .git and invalidate cached tests.
     applies:
       - .githooks/pre-commit
     enforced_by:
       - test: cmd/primitives.TestPreCommitPrimitivesGateUsesCommitIndex
-      - test: internal/reviewgate.TestHookReviewUsesPrivateIndex
+  - id: hooks-run-no-suite
+    rule: Neither .githooks/pre-commit nor .githooks/pre-push runs tests, the coverage floors, govulncheck or go mod verify, and pre-commit runs no vet, analyzers or contracts.
+    enforced_by:
+      - test: internal/hookenv.TestHooksRunNoSuite
+    applies:
+      - .githooks/pre-commit
+      - .githooks/pre-push
+  - id: push-runs-the-quick-checks
+    rule: A push of the checked-out commit runs go vet and the repo analyzers over the packages that hold a changed file and the contracts over the changed files, and any one failing stops it; a push of another commit, or a deletion, runs none of them.
+    enforced_by:
+      - test: internal/hookenv.TestPushRunsTheQuickChecks
+    applies:
+      - .githooks/pre-push
+  - id: every-staged-text-file-is-scanned
+    rule: The pre-commit secret scan and credential-file check read every added, changed or renamed staged file outside vendor, whatever characters its name holds; the scan skips only go.sum, lock files, the hooks, the Makefile and content that file(1) reports as binary, and a staged file it cannot read stops the commit.
+    enforced_by:
+      - test: internal/hookenv.TestSecretScanReadsEveryStagedFile
+    applies:
+      - .githooks/pre-commit
 decisions:
   - id: strip-the-exec-path
     date: 2026-11-29
@@ -29,3 +47,16 @@ decisions:
       - option: Leave PATH as git sets it.
         why: Tests that run go or git record PATH in their test cache key, so a hook's sweep and a make test from the shell would never share a cached result.
     upholds: [git-exec-path-dropped-unless-needed]
+  - id: slow-checks-belong-to-ci
+    date: 2026-12-27
+    status: accepted
+    decision: Pre-commit builds, checks formatting, runs the complexity gate and the primitives registry check, and scans for secrets and credential files. Pre-push refuses session links and runs vet, the analyzers and the contracts on what changed. CI runs the rest and blocks the merge, and review bots review the pull request.
+    rejected:
+      - option: Run the affected tests, the coverage floors and a three-run model review in the hooks as well.
+        why: CI runs the tests on every pull request in about ten minutes and the bots review it, while a hook sweep took minutes per commit, failed on timeouts when the machine was busy, and taught people to reach for the skip variables.
+      - option: Leave vet, the analyzers and the contracts to CI alone.
+        why: They take about half a minute on what changed, and each finding CI makes instead costs a full run.
+      - option: Run those three on every commit.
+        why: A branch has many commits and few pushes, and the contracts load the whole module each time.
+    revisit_if: CI gets slow enough that waiting for it costs more than a local sweep.
+    upholds: [hooks-run-no-suite, push-runs-the-quick-checks, every-staged-text-file-is-scanned]

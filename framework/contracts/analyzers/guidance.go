@@ -127,16 +127,16 @@ var batterySignals = []struct {
 }{
 	{[]string{
 		"net/smtp",
-		"github.com/resend/resend-go", "github.com/resend/resend-go/v2",
+		"github.com/resend/resend-go",
 		"github.com/sendgrid/sendgrid-go",
-		"github.com/mailgun/mailgun-go", "github.com/mailgun/mailgun-go/v4",
+		"github.com/mailgun/mailgun-go",
 		"gopkg.in/gomail.v2", "github.com/wneessen/go-mail",
 	}, "battery/email", "transactional email"},
 	{[]string{"golang.org/x/crypto/bcrypt", "golang.org/x/crypto/argon2", "golang.org/x/crypto/scrypt"},
 		"battery/auth", "password hashing and session management"},
-	{[]string{"github.com/aws/aws-sdk-go-v2/service/s3", "github.com/minio/minio-go/v7"},
+	{[]string{"github.com/aws/aws-sdk-go-v2/service/s3", "github.com/minio/minio-go"},
 		"battery/storage", "file storage with signed URLs"},
-	{[]string{"github.com/robfig/cron", "github.com/robfig/cron/v3", "github.com/go-co-op/gocron"},
+	{[]string{"github.com/robfig/cron", "github.com/go-co-op/gocron"},
 		"framework/cron", "scheduled jobs"},
 	{[]string{"github.com/hibiken/asynq", "github.com/riverqueue/river", "github.com/RichardKnop/machinery"},
 		"battery/queue", "background job queue"},
@@ -166,7 +166,7 @@ func handrolledBattery(p *contracts.Pass) []contracts.Diagnostic {
 func fileBatteryDiagnostics(p *contracts.Pass, rel string, file *ast.File) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, signal := range batterySignals {
-		if !importsAny(file, signal.Imports...) || importsAny(file, signal.Battery) || unmountedCopyOf(p, rel, signal.Battery) {
+		if !importsModule(file, signal.Imports...) || importsAny(file, signal.Battery) || unmountedCopyOf(p, rel, signal.Battery) {
 			continue
 		}
 		d := diag(p, contracts.RuleHandrolledBattery, rel, file.Pos(), fmt.Sprintf(

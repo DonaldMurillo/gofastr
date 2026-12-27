@@ -491,6 +491,30 @@ func TestFrameworkInternalRoutesAreNotResources(t *testing.T) {
 func TestHandrolledBatteryIsReported(t *testing.T) {
 	assertOne(t, fixture1(t, "mail.go", "package main\nimport \"net/smtp\"\nfunc send(addr string, msg []byte) error { return smtp.SendMail(addr, nil, \"a@b\", []string{\"c@d\"}, msg) }\n"), contracts.RuleHandrolledBattery, "battery/email")
 }
+
+// Apps import a module under its major version or one of its packages.
+func TestBatterySignalReadsModuleVersions(t *testing.T) {
+	for path, battery := range map[string]string{
+		"github.com/svix/svix-webhooks/go":     "battery/webhook",
+		"github.com/blevesearch/bleve/v2":      "battery/search",
+		"github.com/allegro/bigcache/v3":       "battery/cache",
+		"github.com/dgraph-io/ristretto/v2":    "battery/cache",
+		"github.com/RichardKnop/machinery/v2":  "battery/queue",
+		"github.com/mailgun/mailgun-go/v5":     "battery/email",
+		"github.com/go-co-op/gocron/v2":        "framework/cron",
+		"github.com/minio/minio-go/v7/pkg/set": "battery/storage",
+	} {
+		ds := fixture(t, map[string]string{"dep.go": "package main\n\nimport _ \"" + path + "\"\n"})
+		if d := assertHas(t, ds, contracts.RuleHandrolledBattery); !strings.Contains(d.Message, battery) {
+			t.Errorf("%s: message does not name %s: %q", path, battery, d.Message)
+		}
+	}
+	for _, path := range []string{"github.com/minio/minio-gopher", "github.com/robfig/crontab", "example.com/net/smtp"} {
+		ds := fixture(t, map[string]string{"dep.go": "package main\n\nimport _ \"" + path + "\"\n"})
+		assertNot(t, ds, contracts.RuleHandrolledBattery, path+" is another module")
+	}
+}
+
 func TestUnmountedBatteryCopyIsNotHandrolled(t *testing.T) {
 	body := "package auth\nimport \"golang.org/x/crypto/bcrypt\"\nfunc hash(pw []byte) ([]byte, error) { return bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost) }\n"
 	stamp := func(src string) string {
@@ -589,7 +613,11 @@ func TestAuthConfiguredButNeverMounted(t *testing.T) {
 	assertOne(t, fixture1(t, "main.go", authSource("")), contracts.RuleAuthNotWired, "reads the credential")
 }
 func TestAuthMountedInEveryRecognisedForm(t *testing.T) {
-	for _, mount := range []string{"fwApp.Use(auth.SessionMiddleware(authMgr))", "_ = auth.RequireAuth", "auth.BFF(authMgr)"} {
+	for _, mount := range []string{
+		"fwApp.Use(auth.SessionMiddleware(authMgr))",
+		"_ = auth.RequireAuth",
+		"_ = auth.WithBFFPosture(authMgr, auth.BFFPostureConfig{AllowedOrigins: []string{\"https://app.example.com\"}})",
+	} {
 		t.Run(mount, func(t *testing.T) {
 			assertNot(t, fixture1(t, "main.go", authSource(mount)), contracts.RuleAuthNotWired, mount)
 		})
