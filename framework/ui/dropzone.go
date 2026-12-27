@@ -25,7 +25,9 @@ type FileDropzoneConfig struct {
 	Name  string
 	Label string
 	// Prompt overrides the localized call to action.
-	Prompt   string
+	Prompt string
+	// Accept lists extensions and MIME types; a file outside them is refused as it is chosen.
+	// Windows can report a CSV as a spreadsheet, so list the extension too: ".csv,text/csv".
 	Accept   string
 	Multiple bool
 	Required bool
