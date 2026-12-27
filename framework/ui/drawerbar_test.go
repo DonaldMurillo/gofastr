@@ -62,7 +62,7 @@ func TestDrawerBarCloseAtInlineEnd(t *testing.T) {
 		PageURL: "/r/2",
 	}))
 	closeAt := strings.Index(out, "data-cui-intercept-close")
-	for _, part := range []string{"fui-drawer-bar__path", `href="/r/1"`, `href="/r/3"`, `http://x/r/2`, "data-cui-intercept-page"} {
+	for _, part := range []string{"fui-drawer-bar__path", `href="/r/1"`, `href="/r/3"`, `aria-label="Copy link"`, "data-cui-intercept-page"} {
 		if at := strings.LastIndex(out, part); at < 0 || at > closeAt {
 			t.Errorf("%s is at %d, want before the close button at %d:\n%s", part, at, closeAt, out)
 		}
