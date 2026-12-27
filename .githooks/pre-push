@@ -1,42 +1,16 @@
 #!/bin/sh
-# GoFastr pre-push hook: safety net behind pre-commit.
-#
-# Runs the deterministic CI test sweep over the affected packages on every
-# push, then govulncheck and module integrity. After a pre-commit sweep
-# over the same tree every package replays from Go's test cache, so the
-# sweep only does real work when a commit skipped it
-# (GOFASTR_SKIP_COMMIT_TESTS=1) or something changed since. CI's replay
-# gate keeps that true. The old `go test -race ./...` is gone: it took half an
-# hour and swept the packages CI deliberately excludes as flaky-by-design
-# (core-ui/runtime, core-ui/widget, examples/site), use `make test-race`
-# for a deliberate race pass.
+# GoFastr pre-push hook: refuses to publish a commit whose message links a
+# Claude session, because this repository is public and a pushed link cannot
+# be recalled. CI runs the tests, govulncheck and module integrity.
 #
 # Enable once per clone: make hooks
-# Skip the sweep once (CI still gates): GOFASTR_SKIP_PUSH_TESTS=1 git push
 
 set -e
 
-# Drop git's libexec from PATH so the sweep shares Go test cache entries
-# with a shell run. Sourced from the hook's own checkout.
-. "${0%/*}/../internal/hookenv/strip-git-path.sh"
-
-RED='\033[31m'
-GREEN='\033[32m'
-YELLOW='\033[33m'
-NC='\033[0m'
-
-pass() { printf "  ${GREEN}✓${NC} %s\n" "$1"; }
-warn() { printf "  ${YELLOW}!${NC} %s\n" "$1"; }
-fail() { printf "  ${RED}✗${NC} %s\n" "$1"; }
-
 # Git feeds ref updates on stdin: "<local ref> <local sha> <remote ref>
-# <remote sha>" per line, with an all-zero local sha for a deletion. A
-# push that ONLY deletes remote branches ships no code, so there is
-# nothing for the gate to test, skip it. Any line with a real local
-# sha keeps the full gate.
-#
-# No commit the remote lacks may link a Claude session. This runs first and
-# has no skip: once pushed to a public repository, a link cannot be recalled.
+# <remote sha>" per line, with an all-zero local sha for a deletion, which
+# publishes nothing. No commit the remote lacks may link a Claude session,
+# and there is no variable that skips this.
 remote=$1
 if ! git remote get-url "$1" >/dev/null 2>&1; then
   # Pushed by address: the remote that has it, or origin, whose commits are public.
@@ -46,86 +20,9 @@ if ! git remote get-url "$1" >/dev/null 2>&1; then
   done
 fi
 ZERO=0000000000000000000000000000000000000000
-only_deletions=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
-  [ -z "$local_sha" ] && continue
-  if [ "$local_sha" = "$ZERO" ]; then
-    only_deletions="${only_deletions:-yes}"
-  else
-    only_deletions="no"
-    # What the branch already holds there, when this clone has that commit.
-    there=$(git rev-parse -q --verify "$remote_sha^{commit}") || there=--remotes=$remote
-    "${0%/*}/../scripts/session-links.sh" commits "$local_sha" --not "--remotes=$remote" "$there" || exit 1
-  fi
+  if [ -z "$local_sha" ] || [ "$local_sha" = "$ZERO" ]; then continue; fi
+  # What the branch already holds there, when this clone has that commit.
+  there=$(git rev-parse -q --verify "$remote_sha^{commit}") || there=--remotes=$remote
+  "${0%/*}/../scripts/session-links.sh" commits "$local_sha" --not "--remotes=$remote" "$there" || exit 1
 done
-if [ "$only_deletions" = "yes" ]; then
-  echo ""
-  echo "  Pre-push gate: branch deletion only — nothing to test, skipping."
-  echo ""
-  exit 0
-fi
-
-# Git runs hooks with GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE (etc.)
-# pointing at THIS repo; they inherit into the test sweep, whose tests
-# shell out to `git init` / `git status` in temp fixtures and would then
-# target this repo and fail. Unset git's own location vars so the sweep
-# runs clean, exactly like CI (which runs tests outside any hook).
-unset $(git rev-parse --local-env-vars 2>/dev/null) 2>/dev/null || true
-
-echo ""
-echo "  Pre-push gate..."
-echo ""
-
-# ---- 1. Deterministic test sweep (CI-identical; keep in sync with
-#          .github/workflows/ci.yml and .githooks/pre-commit) ----
-if [ "${GOFASTR_SKIP_PUSH_TESTS:-}" = "1" ]; then
-  warn "test sweep skipped (GOFASTR_SKIP_PUSH_TESTS=1) — CI still gates"
-else
-  echo "  → Deterministic test sweep..."
-  # Affected packages only (cmd/affected: the import-graph closure of what
-  # differs from origin/main; GOFASTR_TEST_ALL=1 widens to the whole tree).
-  # No -count=1: cached PASSes on unchanged packages keep repeat pushes
-  # fast (same content-addressed cache CI relies on). The -exclude list is
-  # CI's: the chromedp suites that run isolated in browser-e2e. The merged
-  # coverprofile feeds the floors check below, so the suites run once.
-  coverprofile=$(mktemp)
-  trap 'rm -f "$coverprofile"' EXIT
-  go run ./cmd/affected \
-    -exclude 'gofastr/(examples/site|examples/meridian|internal/testapps/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$' \
-    -- go test -timeout=20m -coverprofile="$coverprofile" \
-    -skip 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples'
-  pass "Deterministic tests passed"
-
-  echo ""
-  # Through its shebang: a bare `bash` on PATH can be another bash (WSL's
-  # launcher on Windows), which drops this environment.
-  COVERPROFILE="$coverprofile" ./scripts/coverage-floors.sh
-  pass "Coverage floors hold"
-fi
-
-# ---- 2. Vulnerability check ----
-echo ""
-if command -v govulncheck >/dev/null 2>&1; then
-  echo "  → Running govulncheck..."
-  if govulncheck ./...; then
-    pass "No known vulnerabilities"
-  else
-    fail "Vulnerabilities found!"
-    echo ""
-    echo "  Install: go install golang.org/x/vuln/cmd/govulncheck@latest"
-    exit 1
-  fi
-else
-  warn "govulncheck not installed (optional)"
-  echo "    Install: go install golang.org/x/vuln/cmd/govulncheck@latest"
-fi
-
-# ---- 3. Module integrity ----
-echo ""
-echo "  → Checking go.sum integrity..."
-go mod verify
-pass "Module integrity verified"
-
-echo ""
-pass "Pre-push checks passed"
-echo ""

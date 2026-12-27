@@ -38,9 +38,9 @@ for the starter registry and its limits. The rest of this section describes
 the framework checkout.
 
 `.githooks/pre-commit` enforces lint and generated-file freshness through
-`primitives check --staged` on every commit and feeds its packet into the
-3-way pre-commit model review (`.claude/skills/review-gate/review3.py`), so
-every harness and human hits the same gate at commit time.
+`primitives check --staged` on every commit, so every harness and human hits
+the same gate at commit time. `.claude/skills/review-gate/review3.py` puts
+the packet in its review prompt when you run it.
 
 `check --staged` takes one snapshot of the index, including a temporary
 `GIT_INDEX_FILE` supplied by `git commit <paths>`. It reads the registry,

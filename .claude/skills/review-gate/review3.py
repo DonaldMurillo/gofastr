@@ -13,9 +13,6 @@ Exit codes: 0 approve, 1 block (all three runs request changes),
 2 fewer than three usable answers or any other failure (a git error, a
 crash), 3 no reviewer found, neither Codex nor Claude (--check or a
 run). Only a vote exits 1.
-
-The repo's pre-commit hook runs it with --staged in the background
-while its test sweep runs; see .githooks/pre-commit.
 """
 
 import argparse

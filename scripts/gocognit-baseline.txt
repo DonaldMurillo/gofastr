@@ -2937,7 +2937,6 @@
 18 internal/retired/set.go (*Set).Check
 26 internal/retired/set.go (*Set).checkBody
 20 internal/reviewgate/find_codex_test.go TestCodexFoundOffPath
-40 internal/reviewgate/find_codex_test.go TestHookWarnsWithoutReviewer
 80 internal/reviewgate/review3_test.go TestClaudeReviewsWhenCodexIsMissing
 20 internal/reviewgate/review3_test.go setup
 16 internal/scratchdir/scratchdir.go removeTree
