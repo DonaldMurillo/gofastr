@@ -86,7 +86,10 @@
   else scan(document);
 
   window.addEventListener('gofastr:navigate', teardownDetached);
-  G?._detach?.add(teardownDetached);
+  if (G?._detach) G._detach.add(teardownDetached);
+  else if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+    new MutationObserver((ms) => { if (ms.some((m) => m.removedNodes.length)) teardownDetached(); }).observe(document.documentElement, { childList: true, subtree: true });
+  }
 
   if (G) {
     (G._moduleScanners ||= {}).computed = scan;
