@@ -402,6 +402,7 @@ func TestPreCommitPrimitivesGateUsesCommitIndex(t *testing.T) {
 	}
 	root := initCheckFixture(t)
 	t.Setenv("TMPDIR", t.TempDir())
+	gitRun(t, root, "config", "core.splitIndex", "true")
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(root, ".git", "commit index"))
 	gitRun(t, root, "read-tree", "HEAD")
 	const manifest = "primitives/a/primitive.yml"

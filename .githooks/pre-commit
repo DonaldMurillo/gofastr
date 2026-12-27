@@ -134,6 +134,9 @@ pass "Cognitive complexity gate"
 echo ""
 index_dir=$(mktemp -d)
 cp "${commit_index:-$(git rev-parse --git-path index)}" "$index_dir/index"
+# Without this override Git can still create sharedindex.* in .git even
+# when GIT_INDEX_FILE is outside it. Scope it to the two private readers.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.splitIndex GIT_CONFIG_VALUE_0=false \
 GIT_INDEX_FILE="$index_dir/index" go run ./cmd/primitives check --staged || { fail "Primitives commit index invalid (run: go run ./cmd/primitives check --staged)"; exit 1; }
 pass "Primitives registry clean"
 
@@ -266,6 +269,7 @@ else
     # A stalled run counts as unusable (warn, no block) after ten minutes,
     # not review3.py's own fifteen.
     review_timeout=${GOFASTR_COMMIT_REVIEW_TIMEOUT:-600}
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.splitIndex GIT_CONFIG_VALUE_0=false \
     GIT_INDEX_FILE="$index_dir/index" "$review_py" "$review_script" --staged --timeout "$review_timeout" >"$review_out" 2>&1 &
     review_pid=$!
     echo "  → Model review started (three runs of $review_check, result at the end)"
