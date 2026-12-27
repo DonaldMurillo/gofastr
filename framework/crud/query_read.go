@@ -30,6 +30,11 @@ func (ch *CrudHandler) readQuery(r *http.Request) (url.Values, error) {
 			return nil, err
 		}
 	}
+	if ch.strictInput() {
+		if err := validatePaginationValues(q); err != nil {
+			return nil, err
+		}
+	}
 	return q, nil
 }
 

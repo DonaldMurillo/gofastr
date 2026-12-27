@@ -160,6 +160,11 @@ func (ch *CrudHandler) readRequestBody(r *http.Request) (map[string]any, []strin
 	if ch.isFormToken(middleware.CSRFFormField) {
 		delete(body, middleware.CSRFFormField)
 	}
+	if ch.strictInput() {
+		if err := ch.checkStrictBodyKeys(body); err != nil {
+			return nil, nil, err
+		}
+	}
 	return ch.unconvertMapKeys(body), nil, nil
 }
 
@@ -200,7 +205,13 @@ func (ch *CrudHandler) checkFormKeys(form *multipart.Form) error {
 	for key := range form.File {
 		keys[key] = nil
 	}
-	return ch.itemKeyFoldsUnambiguous(keys)
+	if err := ch.itemKeyFoldsUnambiguous(keys); err != nil {
+		return err
+	}
+	if ch.strictInput() {
+		return ch.checkStrictBodyKeys(keys)
+	}
+	return nil
 }
 
 func (ch *CrudHandler) readFormValues(form *multipart.Form, body map[string]any) error {

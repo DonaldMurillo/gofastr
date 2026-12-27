@@ -25,6 +25,24 @@ func TestPackRefusesNonLiteralExposureFlags(t *testing.T) {
 	}
 }
 
+// Pack refuses a StrictInput it cannot read as true or false: packed as
+// false, the regenerated app would accept input the source app refuses.
+func TestPackRefusesNonLiteralStrictInput(t *testing.T) {
+	for _, value := range []string{"strict", "!lenient", "(true)"} {
+		call := parseEntityCall(t, `app.Entity("ledger", framework.EntityConfig{StrictInput: `+value+`})`)
+		_, err := PackEntityDeclFromCall(call)
+		if ue, ok := errors.AsType[*UnreadableError](err); !ok || ue.Entity != "ledger" || ue.Key != "StrictInput" {
+			t.Errorf("StrictInput: %s packed with err %v, want an UnreadableError for ledger's StrictInput", value, err)
+		}
+	}
+	for config, want := range map[string]bool{"StrictInput: true": true, "StrictInput: false": false, "": false} {
+		call := parseEntityCall(t, `app.Entity("ledger", framework.EntityConfig{`+config+`})`)
+		if decl, err := PackEntityDeclFromCall(call); err != nil || decl.StrictInput != want {
+			t.Errorf("{%s} packed as strict %v, %v; want %v", config, decl.StrictInput, err, want)
+		}
+	}
+}
+
 func parseEntityCall(t *testing.T, src string) *ast.CallExpr {
 	t.Helper()
 	expr, err := parser.ParseExpr(src)

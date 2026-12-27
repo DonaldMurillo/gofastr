@@ -4,6 +4,7 @@ package apps_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -47,7 +48,70 @@ func TestBootHealthzReachable(t *testing.T) {
 	}
 }
 
-func bootAndProbeHealthz(t *testing.T, app string) {
+func TestCrudBenchServesPublicData(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	baseURL := bootAndProbeHealthz(t, "crud")
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	resp, err := client.Post(baseURL+"/posts", "application/json", strings.NewReader(`{"title":"hello","body":"world"}`))
+	if err != nil {
+		t.Fatalf("POST /posts: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /posts = %d, want 201: %s", resp.StatusCode, body)
+	}
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil || created.Data.ID == "" {
+		t.Fatalf("POST /posts response missing id: %s", body)
+	}
+
+	resp, err = client.Get(baseURL + "/posts/" + created.Data.ID)
+	if err != nil {
+		t.Fatalf("GET /posts/{id}: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /posts/{id} = %d, want 200: %s", resp.StatusCode, body)
+	}
+
+	resp, err = client.Get(baseURL + "/posts")
+	if err != nil {
+		t.Fatalf("GET /posts: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /posts = %d, want 200: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), created.Data.ID) {
+		t.Fatalf("GET /posts missing created id %q: %s", created.Data.ID, body)
+	}
+
+	delReq, err := http.NewRequest(http.MethodDelete, baseURL+"/posts/"+created.Data.ID, nil)
+	if err != nil {
+		t.Fatalf("new DELETE request: %v", err)
+	}
+	resp, err = client.Do(delReq)
+	if err != nil {
+		t.Fatalf("DELETE /posts/{id}: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /posts/{id} = %d, want 204", resp.StatusCode)
+	}
+}
+
+func bootAndProbeHealthz(t *testing.T, app string) string {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "app")
 	if runtime.GOOS == "windows" {
@@ -85,7 +149,7 @@ func bootAndProbeHealthz(t *testing.T, app string) {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				return
+				return "http://127.0.0.1:" + port
 			}
 		}
 		select {
