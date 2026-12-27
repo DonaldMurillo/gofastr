@@ -35,8 +35,16 @@ func (p *darwinPlatform) hop(fn func()) error {
 	if p.onMain != nil {
 		return p.onMain(fn)
 	}
+	if objc.PthreadSelf() == objc.MainThreadID() {
+		// The launch cleanup asks before the shell loads the frameworks and
+		// starts the run loop that objc.Main waits for.
+		objc.OpenFrameworks()
+		fn()
+		return nil
+	}
 	return objc.Main(fn)
 }
+
 func (p *darwinPlatform) Version() string {
 	var v string
 	_ = p.hop(func() {
