@@ -1509,3 +1509,41 @@ export*from'./re';
 		},
 	)
 }
+
+func TestLanguageAdapterTSAnonymousDefaultClass(t *testing.T) {
+	js := JSAdapter()
+	inline := []byte(`export default class { get(x: number): number { return x; } private secret(): void { return; } }
+`)
+	assertAPISurfaceCases(t, js, inline,
+		[]apiSurfaceCase{
+			{"inline-add-param", "get(x: number): number", "get(x: number, y: number): number"},
+			{"inline-change-return", "get(x: number): number", "get(x: number): string"},
+			{"inline-remove-method", " get(x: number): number { return x; }", ""},
+		},
+		[]apiSurfaceCase{
+			{"inline-body-only", "return x;", "return x + 1;"},
+			{"inline-private-method", "private secret(): void { return; }", "private secret(a: string): void { return; }"},
+		},
+	)
+
+	multiline := []byte(`import { Base } from './base-v1';
+export default class extends Base {
+  port: number;
+  private secret: string;
+  get(x: number): number {
+    return x;
+  }
+}
+`)
+	assertAPISurfaceCases(t, js, multiline,
+		[]apiSurfaceCase{
+			{"multiline-add-param", "get(x: number): number", "get(x: number, y: number): number"},
+			{"multiline-change-prop", "port: number;", "port: string;"},
+			{"multiline-change-base-import", "from './base-v1';", "from './base-v2';"},
+		},
+		[]apiSurfaceCase{
+			{"multiline-body-only", "return x;", "return x + 1;"},
+			{"multiline-private-prop", "private secret: string;", "private secret: number;"},
+		},
+	)
+}

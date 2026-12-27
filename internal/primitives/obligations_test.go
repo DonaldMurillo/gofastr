@@ -393,3 +393,49 @@ func findingStrings(fs []Finding) []string {
 	}
 	return out
 }
+
+func TestGoExportedFuncLitVarBodiesExcluded(t *testing.T) {
+	baseSrc := `package api
+
+func bodyHelper(x int) int { return x }
+
+var privImpl = func(x int) int { return bodyHelper(x) }
+
+var Configure = func(x int) int { return x + 1 }
+var Alias = privImpl
+var PairA, PairB = func() (int, string) { return 1, "a" }()
+var Handlers = map[string]func(int) int{"a": func(x int) int { return x + 10 }}
+`
+	baseSig := exportedAPISignature([]byte(baseSrc))
+	cases := []struct {
+		name       string
+		old        string
+		new        string
+		wantChange bool
+	}{
+		{"exported-funclit-body-only", "return x + 1 }", "return x + 2 }", false},
+		{"private-funclit-body-only", "return bodyHelper(x) }", "return bodyHelper(x) + 1 }", false},
+		{"helper-called-only-in-funclit-body", "func bodyHelper(x int) int", "func bodyHelper(x int, y int) int", false},
+		{"tuple-iife-body-only", `return 1, "a" }()`, `return 2, "b" }()`, false},
+		{"composite-funclit-body-only", "return x + 10 }}", "return x + 20 }}", false},
+		{"exported-funclit-sig-change", "var Configure = func(x int) int", "var Configure = func(x, y int) int", true},
+		{"private-funclit-sig-change", "var privImpl = func(x int) int", "var privImpl = func(x int) string", true},
+		{"tuple-iife-sig-change", "func() (int, string)", "func() (int64, string)", true},
+		{"composite-funclit-sig-change", `map[string]func(int) int{"a": func(x int) int`, `map[string]func(int) string{"a": func(x int) string`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			after := strings.Replace(baseSrc, tc.old, tc.new, 1)
+			if after == baseSrc {
+				t.Fatalf("substring %q not found", tc.old)
+			}
+			gotSig := exportedAPISignature([]byte(after))
+			if tc.wantChange && gotSig == baseSig {
+				t.Fatalf("expected API signature change, remained:\n%s", gotSig)
+			}
+			if !tc.wantChange && gotSig != baseSig {
+				t.Fatalf("expected stable API signature:\nbase=%s\ngot=%s", baseSig, gotSig)
+			}
+		})
+	}
+}
