@@ -28,7 +28,9 @@ type FileUploadProps struct {
 	// Hint is the accepted types and size, described as ID+"-accept".
 	Hint string
 	// MaxMB refuses a larger file as it is chosen; the server still checks. 0 is no limit.
-	MaxMB    int
+	MaxMB int
+	// Accept lists extensions and MIME types; a file outside them is refused as it is chosen.
+	// Windows can report a CSV as a spreadsheet, so list the extension too: ".csv,text/csv".
 	Accept   string
 	Multiple bool
 	Required bool

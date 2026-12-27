@@ -11,11 +11,13 @@
   NS.loadedModules[NAME] = true;
   const doc = document;
 
+  // A browser reports no type for a file it does not know, so only an
+  // extension can refuse that one; the server judges the rest.
   function accepts(file, types) {
+    const mime = file.type.toLowerCase();
     return types.some((type) => {
       if (type.startsWith('.')) return file.name.toLowerCase().endsWith(type);
-      const mime = file.type.toLowerCase();
-      return type.endsWith('/*') ? mime.startsWith(type.slice(0, -1)) : mime === type;
+      return !mime || type === '*/*' || (type.endsWith('/*') ? mime.startsWith(type.slice(0, -1)) : mime === type);
     });
   }
 
@@ -38,7 +40,7 @@
     if (!root) return;
     const box = root.closest('[data-hui-field]') || root, max = root.dataset.huiDropMax;
     const big = max && [...input.files].find((f) => f.size > max * 1048576);
-    const types = input.accept.toLowerCase().split(',').map(t => t.trim()).filter(Boolean);
+    const types = input.accept.toLowerCase().split(',').map(t => t.trim()).filter(t => /^\.|\//.test(t));
     const bad = big || (types.length && [...input.files].find(f => !accepts(f, types)));
     clearError(box, input);
     if (bad) {
