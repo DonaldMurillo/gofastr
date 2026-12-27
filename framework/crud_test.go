@@ -280,12 +280,10 @@ func TestCrudCreate_SkipsReadOnlyFields(t *testing.T) {
 
 	ch := crud.NewCrudHandler(ent, db)
 
-	// Expect INSERT to only have "title" columns, not "status"
-	mock.ExpectBegin()
+	// Expect INSERT to only have "title" columns, not "status" (simple create skips tx)
 	mock.ExpectQuery(`INSERT INTO posts .*`).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "status"}).AddRow("test-id", "Hello", ""))
-	mock.ExpectCommit()
 
 	body := map[string]any{
 		"title":  "Hello",
@@ -325,11 +323,9 @@ func TestCrudCreate_SkipsHiddenFields(t *testing.T) {
 
 	ch := crud.NewCrudHandler(ent, db)
 
-	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO posts .*`).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title"}).AddRow("test-id", "Hello"))
-	mock.ExpectCommit()
 
 	body := map[string]any{
 		"title":         "Hello",
