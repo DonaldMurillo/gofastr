@@ -516,18 +516,26 @@ func (b *Battery) startUpdater(ctx context.Context) {
 	if b.cfg.Update.MacOSAllowAdHoc && runtime.GOOS == "darwin" {
 		b.logger.Warn("desktop: Config.Update.MacOSAllowAdHoc is set; an app with no signing identity installs any validly signed update, on the feed signature alone")
 	}
-	u.removeStaleOld()
-	if b.cfg.Update.Interval < 0 {
-		return
-	}
 	interval := b.cfg.Update.Interval
 	if interval == 0 {
 		interval = defaultUpdateInterval
 	}
-	go u.loop(ctx, interval)
+	// Off this goroutine: on macOS the bundle lookup waits for the run loop,
+	// which starts on this thread only after startUpdater returns.
+	go func() {
+		u.removeStaleOld()
+		if interval > 0 {
+			u.loop(ctx, interval)
+		}
+	}()
 }
 
 func (u *updater) removeStaleOld() {
+	defer func() {
+		if r := recover(); r != nil {
+			u.b.logger.Warn("desktop: removing the previous update's leftover bundle panicked; recovered")
+		}
+	}()
 	platform := u.platformOrDefault()
 	name, dir, ok := platform.Bundle()
 	if !ok {
