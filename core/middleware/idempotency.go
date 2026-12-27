@@ -75,9 +75,15 @@ func normalizeIdempotencyConfig(cfg *IdempotencyConfig) map[string]bool {
 	if cfg.TTL < 0 {
 		panic(fmt.Sprintf("idempotency: Idempotency: TTL must be >= 0 (got %v)", cfg.TTL))
 	}
-	cfg.TTL = cmp.Or(cfg.TTL, 24*time.Hour)
-	cfg.MaxBodyBytes = positiveOr(cfg.MaxBodyBytes, 1<<20)
-	cfg.MaxResponseBytes = positiveOr(cfg.MaxResponseBytes, 1<<20)
+	if cfg.TTL == 0 {
+		cfg.TTL = 24 * time.Hour
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = 1 << 20
+	}
+	if cfg.MaxResponseBytes <= 0 {
+		cfg.MaxResponseBytes = 1 << 20
+	}
 	if len(cfg.Methods) == 0 {
 		cfg.Methods = []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 	}
@@ -357,11 +363,9 @@ func (r *idempotencyRecorder) handlerHeaders() http.Header {
 	return out
 }
 
-const (
-	defaultMaxIdemEntries    = 100_000
-	defaultMaxIdemEntryBytes = 1 << 20
-	idemReapEvery            = time.Minute
-)
+const defaultMaxIdemEntries = 100_000
+const defaultMaxIdemEntryBytes = 1 << 20
+const idemReapEvery = time.Minute
 
 type memoryIdempotencyStore struct {
 	ttl, inFlightTTL          time.Duration
@@ -409,8 +413,11 @@ func NewMemoryIdempotencyStore(ttl time.Duration, opts ...MemoryIdempotencyOptio
 	if ttl < 0 {
 		panic(fmt.Sprintf("idempotency: NewMemoryIdempotencyStore: ttl must be >= 0 (got %v)", ttl))
 	}
+	if ttl == 0 {
+		ttl = 24 * time.Hour
+	}
 	s := &memoryIdempotencyStore{
-		ttl: cmp.Or(ttl, 24*time.Hour), inFlightTTL: 30 * time.Second,
+		ttl: ttl, inFlightTTL: 30 * time.Second,
 		maxEntries: defaultMaxIdemEntries, maxEntryBytes: defaultMaxIdemEntryBytes,
 		entries: map[string]*idemEntry{},
 	}

@@ -1,0 +1,600 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"github.com/DonaldMurillo/gofastr/core/dotenv"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+)
+
+func e2eBootApp(t *testing.T) string {
+	t.Helper()
+	return e2eBootAppIn(t, nil)
+}
+
+func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
+	t.Helper()
+	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
+	if os.Getenv("ADMIN_SEED_PASSWORD") == "" {
+		t.Setenv("ADMIN_SEED_PASSWORD", "e2e-seed-admin-pw")
+	}
+	dir := t.TempDir()
+	binName := "app"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	bin := filepath.Join(dir, binName)
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if prepare != nil {
+		prepare(dir)
+	}
+	addr := e2eFreeAddr(t)
+	srv := exec.Command(bin)
+	srv.Dir = dir
+	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
+	serverLog, err := os.CreateTemp(dir, "server-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Stdout, srv.Stderr = serverLog, serverLog
+	t.Cleanup(func() {
+		_ = serverLog.Close()
+		if t.Failed() {
+			if data, err := os.ReadFile(serverLog.Name()); err == nil {
+				t.Logf("server output:\n%s", data)
+			}
+		}
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
+	base := "http://" + addr
+	e2eWaitReady(t, base)
+	return base
+}
+
+func e2eLogin(t *testing.T, ctx context.Context, base string) {
+	t.Helper()
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/login"),
+		chromedp.WaitVisible(chromedp.CSS(`#auth-email`)),
+		chromedp.SendKeys(chromedp.CSS(`#auth-email`), "admin@meridian.dev"),
+		chromedp.SendKeys(chromedp.CSS(`#auth-password`), os.Getenv("ADMIN_SEED_PASSWORD")),
+		chromedp.Click(chromedp.CSS(`button[type="submit"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/app/customers"]`)),
+	); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+}
+
+func TestE2E_QuickAddModal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	base := e2eBootApp(t)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	e2eLogin(t, ctx, base)
+
+	const closedJS = `(() => { const w = document.querySelector('[data-cui-widget="customer-quick-add"]'); return !w || w.hidden; })()`
+	var panelBG string
+	var closedAfterEsc, closedAfterSave, countBumped bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/app/customers"),
+		chromedp.WaitVisible(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
+		chromedptest.EvalInto(`(() => { const s = document.querySelector('[data-cui-widget="customer-quick-add"] .cui-panel'); return s ? getComputedStyle(s).backgroundColor : ""; })()`, &panelBG),
+		chromedp.KeyEvent(kb.Escape),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedptest.EvalInto(closedJS, &closedAfterEsc),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
+		chromedp.SendKeys(chromedp.CSS(`#qa-name`), "Modal E2E"),
+		chromedp.SendKeys(chromedp.CSS(`#qa-email`), "modal-e2e@example.com"),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="customer-quick-add"] button[type="submit"]`)),
+		chromedptest.PollInto(closedJS, &closedAfterSave, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedptest.PollInto(`document.body.innerText.includes("11 customers")`, &countBumped, chromedp.WithPollingTimeout(8*time.Second)),
+	); err != nil {
+		t.Fatalf("modal flow: %v", err)
+	}
+	if panelBG == "" || panelBG == "rgba(0, 0, 0, 0)" || panelBG == "transparent" {
+		t.Errorf("modal panel background = %q", panelBG)
+	}
+	if !closedAfterEsc || !closedAfterSave || !countBumped {
+		t.Errorf("esc=%v save=%v count=%v", closedAfterEsc, closedAfterSave, countBumped)
+	}
+}
+
+func TestE2E_CustomersSortQueryNav(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	base := e2eBootApp(t)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	e2eLogin(t, ctx, base)
+
+	const sortAnchor = `.fui-data-table th:first-child a.fui-data-table__sort`
+	var mark int
+	var first, loc string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/app/customers"),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
+		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
+		chromedp.Click(chromedp.CSS(sortAnchor)),
+		chromedp.Sleep(700*time.Millisecond),
+		chromedp.Click(chromedp.CSS(sortAnchor)),
+		chromedp.Sleep(700*time.Millisecond),
+		chromedptest.EvalInto(`document.querySelector('.fui-data-table tbody tr td').innerText`, &first),
+		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
+		chromedptest.EvalInto(`location.search`, &loc),
+	); err != nil {
+		t.Fatalf("sort flow: %v", err)
+	}
+	if first != "Tim Berners-Lee" || mark != 1 || loc != "?dir=desc&sort=name" {
+		t.Errorf("first=%q mark=%d loc=%q", first, mark, loc)
+	}
+}
+
+func TestE2E_CustomersPageQueryNav(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	base := e2eBootApp(t)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	e2eLogin(t, ctx, base)
+
+	var mark, rows int
+	var loc string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/app/customers"),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
+		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
+		chromedp.Click(chromedp.CSS(`.fui-data-table__footer a[href$="page=2"]`)),
+		chromedp.Sleep(700*time.Millisecond),
+		chromedptest.EvalInto(`document.querySelectorAll('.fui-data-table tbody tr').length`, &rows),
+		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
+		chromedptest.EvalInto(`location.search`, &loc),
+	); err != nil {
+		t.Fatalf("page flow: %v", err)
+	}
+	if rows != 2 || mark != 1 || loc != "?page=2" {
+		t.Errorf("rows=%d mark=%d loc=%q", rows, mark, loc)
+	}
+}
+
+const drawerSel = `[data-cui-widget="ui-sidebar-drawer"]`
+
+func openPhoneDrawer(t *testing.T, path string, extra ...chromedp.Action[chromedp.Void]) string {
+	t.Helper()
+	base := e2eBootApp(t)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	e2eLogin(t, ctx, base)
+	var text string
+	var shot []byte
+	actions := []chromedp.Action[chromedp.Void]{
+		chromedp.EmulateViewport(375, 812),
+		chromedp.Navigate(base + path),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-sidebar__hamburger`)),
+		chromedp.Click(chromedp.CSS(`.fui-sidebar__hamburger`)),
+		chromedp.WaitVisible(chromedp.CSS(drawerSel + ` .fui-sidebar__nav`)),
+		chromedp.Sleep(600 * time.Millisecond),
+	}
+	actions = append(actions, extra...)
+	actions = append(actions, chromedptest.Into(&text, chromedp.Text(chromedp.CSS(drawerSel))), chromedptest.Into(&shot, chromedp.CaptureScreenshot()))
+	if err := chromedp.Do(ctx, actions...); err != nil {
+		t.Fatalf("open phone drawer on %s: %v", path, err)
+	}
+	if err := os.WriteFile(filepath.Join(t.ArtifactDir(), "drawer.png"), shot, 0o600); err != nil {
+		t.Fatalf("write screenshot: %v", err)
+	}
+	return text
+}
+
+func TestE2E_PhoneDrawerOffersSignOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	if text := openPhoneDrawer(t, "/app/customers"); !strings.Contains(text, "Sign out") {
+		t.Errorf("phone drawer missing Sign out:\n%s", text)
+	}
+}
+
+func TestE2E_PhoneDrawerMarksCurrent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	var current string
+	openPhoneDrawer(t, "/app/customers", chromedptest.EvalInto(`(() => { const a = document.querySelector('`+drawerSel+` a[aria-current="page"]'); return a ? a.getAttribute('href') : ''; })()`, &current))
+	if current != "/app/customers" {
+		t.Errorf("phone drawer current = %q, want /app/customers", current)
+	}
+}
+
+func TestE2E_PhoneDrawerButtonsUseAppFont(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	var fonts map[string]string
+	openPhoneDrawer(t, "/app/customers", chromedptest.EvalInto(`(() => {
+		const f = (s) => { const el = document.querySelector('`+drawerSel+` ' + s); return el ? getComputedStyle(el).fontFamily : 'missing'; };
+		return {row: f('.fui-sidebar__link'), close: f('.fui-sidebar__drawer-close'), toggle: f('.fui-theme-toggle')};
+	})()`, &fonts))
+	for _, part := range []string{"close", "toggle"} {
+		if fonts[part] != fonts["row"] {
+			t.Errorf("drawer %s font %q != row font %q", part, fonts[part], fonts["row"])
+		}
+	}
+}
+
+func TestE2E_SignInStaysInBarAt390(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	base := e2eBootApp(t)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
+	const h = `[data-cui-scope="meridian-siteheader"]`
+	type rect struct {
+		Present bool    `json:"present"`
+		Visible bool    `json:"visible"`
+		Width   float64 `json:"width"`
+		Right   float64 `json:"right"`
+	}
+	measure := func(sel string) string {
+		return "(() => { const el = document.querySelector(`" + sel + "`); if (!el) return {present: false}; const r = el.getBoundingClientRect(); return {present: true, visible: r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden', width: r.width, right: r.right}; })()"
+	}
+	var signIn, toggle, menuToggle, menuSignIn rect
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(390, 844),
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedptest.EvalInto(measure(h+` .end a[href="/login"]`), &signIn),
+		chromedptest.EvalInto(measure(h+` .bar-actions [data-cui-comp="ui-theme-toggle"]`), &toggle),
+		chromedp.Click(chromedp.CSS(h+` summary`)),
+		chromedp.WaitVisible(chromedp.CSS(h+` details[open] .panel-links`)),
+		chromedptest.EvalInto(measure(h+` details[open] .panel-actions [data-cui-comp="ui-theme-toggle"]`), &menuToggle),
+		chromedptest.EvalInto(measure(h+` details[open] a[href="/login"]`), &menuSignIn),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !signIn.Present || !signIn.Visible || signIn.Right > 390 {
+		t.Fatalf("Sign in bar rect invalid at 390px: %+v", signIn)
+	}
+	if (toggle.Present && toggle.Visible) || !menuToggle.Present || !menuToggle.Visible || menuSignIn.Present {
+		t.Errorf("390px bar/menu mismatch: toggle=%+v menuToggle=%+v menuSignIn=%+v", toggle, menuToggle, menuSignIn)
+	}
+}
+
+func TestAdminTriggersRequestLocale(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser e2e builds and boots Meridian")
+	}
+	base := e2eBootApp(t)
+	browser := axetest.NewBrowser(t)
+	ctx, cancel := axetest.NewTab(t, browser)
+	defer cancel()
+	e2eLogin(t, ctx, base)
+	for _, req := range []struct{ path, label, keys string }{
+		{"/admin", "Open command palette", "Keyboard shortcuts"},
+		{"/es/admin", "Abrir la paleta de comandos", "Atajos de teclado"},
+	} {
+		var label, keys string
+		if err := chromedp.Do(ctx,
+			chromedp.Navigate(base+req.path),
+			chromedp.WaitVisible(chromedp.CSS(`.fui-cmd-trigger`)),
+			chromedptest.AttrInto(&label, chromedp.AttributeValue(chromedp.CSS(`.fui-cmd-trigger`), "aria-label")),
+			chromedptest.AttrInto(&keys, chromedp.AttributeValue(chromedp.CSS(`[data-cui-open="admin-keys"]`), "aria-label")),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if label != req.label || keys != req.keys {
+			t.Errorf("%s: label=%q (want %q), keys=%q (want %q)", req.path, label, req.label, keys, req.keys)
+		}
+	}
+	captureMeridianSurface(t, browser, base, "marketing-es", "/es/")
+	captureMeridianSurface(t, browser, base, "admin-es", "/es/admin")
+}
+
+const overflowProbe = `(() => {
+	const out = [];
+	const vw = document.documentElement.clientWidth;
+	if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways: ' + document.documentElement.scrollWidth + ' > ' + vw);
+	const scrolled = el => { for (let a = el.parentElement; a; a = a.parentElement) { const ox = getComputedStyle(a).overflowX; if ((ox === 'auto' || ox === 'scroll') && a.scrollWidth > a.clientWidth + 1) return true; } return false; };
+	const unseen = el => { if (el.closest('details:not([open]) > :not(summary)')) return true; for (let a = el.parentElement; a; a = a.parentElement) { const ar = a.getBoundingClientRect(); if (ar.width <= 2 || ar.height <= 2) return true; } return false; };
+	const past = el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && (r.right > vw + 1 || r.left < -1) && !scrolled(el) && !unseen(el); };
+	for (const el of document.querySelectorAll('body *')) {
+		if (!past(el) || (el.parentElement && past(el.parentElement))) continue;
+		if (el.closest('[hidden], [aria-hidden="true"], dialog:not([open])')) continue;
+		const cs = getComputedStyle(el);
+		if (cs.visibility === 'hidden' || cs.position === 'fixed') continue;
+		out.push('runs past the screen: ' + el.tagName.toLowerCase() + '.' + (el.className || '').toString().split(' ')[0]);
+	}
+	for (const el of document.querySelectorAll('button, a, summary, label, th, [role=tab], .fui-badge, .fui-tab-nav__link, .fui-page-header__title')) {
+		const r = el.getBoundingClientRect();
+		if (r.width <= 2 || r.height <= 2 || el.closest('[hidden], [aria-hidden="true"], dialog:not([open])') || unseen(el)) continue;
+		const cs = getComputedStyle(el);
+		for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+			const as = getComputedStyle(a);
+			const painted = parseFloat(as.borderRightWidth) > 0 || (as.backgroundColor !== 'rgba(0, 0, 0, 0)' && as.backgroundColor !== 'transparent');
+			if (as.overflowX === 'visible' && !painted) continue;
+			if (/^(TR|THEAD|TBODY|TFOOT)$/.test(a.tagName)) continue;
+			if ((as.overflowX === 'auto' || as.overflowX === 'scroll') && a.scrollWidth > a.clientWidth + 1) break;
+			const ar = a.getBoundingClientRect();
+			if (ar.width <= 2 || ar.height <= 2 || scrolled(a) || (as.textOverflow === 'ellipsis' && cs.display === 'inline')) break;
+			if (r.right > ar.right + 1 || r.left < ar.left - 1) out.push('runs out of ' + a.tagName.toLowerCase() + ': ' + el.textContent.trim().slice(0, 40));
+			break;
+		}
+		if (/^(BUTTON|A|SUMMARY)$/.test(el.tagName)) {
+			const x = r.left + r.width / 2, y = r.top + r.height / 2;
+			if (x >= 0 && y >= 0 && x < vw && y < innerHeight) {
+				const hit = document.elementFromPoint(x, y);
+				if (hit && !el.contains(hit) && !hit.contains(el)) out.push('covered: ' + el.textContent.trim().slice(0, 30));
+			}
+		}
+		if (cs.textOverflow === 'ellipsis' || el.scrollWidth <= el.clientWidth + 1) continue;
+		out.push(((cs.overflowX === 'hidden' || cs.overflowX === 'clip') ? 'clipped ' : 'spills ') + el.tagName.toLowerCase() + ': ' + el.textContent.trim().slice(0, 60));
+	}
+	return out;
+})()`
+
+func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds + boots the binary")
+	}
+	t.Setenv("GOFASTR_PSEUDO_LOCALE", "1")
+	base := e2eBootApp(t)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(5*time.Minute))
+	e2eLogin(t, ctx, base)
+
+	var paths []string
+	var record string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/admin"),
+		chromedp.WaitVisible(chromedp.CSS(`main`)),
+		chromedptest.EvalInto(`[...new Set([...document.querySelectorAll('nav a[href^="/admin"]')].map(a => a.getAttribute('href')))]`, &paths),
+		chromedp.Navigate(base+"/admin/entities/customers"),
+		chromedp.WaitVisible(chromedp.CSS(`main`)),
+		chromedptest.EvalInto(`(document.querySelector('tbody a[href^="/admin/entities/customers/"]') || {}).getAttribute?.('href') || ''`, &record),
+	); err != nil {
+		t.Fatalf("collect admin screens: %v", err)
+	}
+	if len(paths) < 5 || record == "" {
+		t.Fatalf("setup: sidebar links %v, record %q", paths, record)
+	}
+	paths = append(paths, record, "/admin/shortcuts", "/admin/account")
+	for _, loc := range []struct{ tag, dashboard string }{
+		{pseudoLocale, i18nui.Pseudo(i18nui.AdminDashboard.English())},
+		{"es", "Panel"},
+	} {
+		checkLocaleOverflow(t, ctx, base, loc.tag, loc.dashboard, paths)
+	}
+}
+
+func checkLocaleOverflow(t *testing.T, ctx context.Context, base, tag, dashboard string, paths []string) {
+	t.Helper()
+	prefix := "/" + strings.ToLower(tag)
+	var heading string
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(1280, 800),
+		chromedp.Navigate(base+prefix+"/admin"),
+		chromedptest.Into(&heading, chromedp.Text(chromedp.CSS(`h1`))),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(heading, dashboard) {
+		t.Fatalf("setup: admin in %s heading=%q, want %q", tag, heading, dashboard)
+	}
+	for _, size := range []struct {
+		name string
+		w, h int64
+	}{{"desktop", 1280, 800}, {"phone", 375, 812}} {
+		for _, path := range paths {
+			var problems []string
+			if err := chromedp.Do(ctx,
+				chromedp.EmulateViewport(size.w, size.h),
+				chromedp.Navigate(base+prefix+path),
+				chromedp.WaitVisible(chromedp.CSS(`main`)),
+				chromedp.Sleep(300*time.Millisecond),
+				chromedptest.EvalInto(overflowProbe, &problems),
+			); err != nil {
+				t.Fatalf("%s %s %s: %v", tag, size.name, path, err)
+			}
+			for _, p := range problems {
+				t.Errorf("%s %s %s: %s", tag, size.name, path, p)
+			}
+		}
+	}
+}
+
+type visualViewportMetrics struct {
+	ViewportWidth float64 `json:"viewportWidth"`
+	DocumentWidth float64 `json:"documentWidth"`
+}
+
+type visualInkBandMetrics struct {
+	Background string `json:"background"`
+	Heading    string `json:"heading"`
+	Paragraph  string `json:"paragraph"`
+}
+
+func TestE2EVisualSurfaces(t *testing.T) {
+	if testing.Short() {
+		t.Skip("visual e2e: builds + boots the binary")
+	}
+	base := e2eBootApp(t)
+	browser := axetest.NewBrowser(t)
+	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
+		t.Fatalf("chrome warm-up: %v", err)
+	}
+	for _, s := range []struct{ name, path string }{
+		{"marketing", "/"}, {"auth", "/login"}, {"sdkdocs", "/docs/api"}, {"sdkdocs-entity", "/docs/api/entities/customers"},
+	} {
+		captureMeridianSurface(t, browser, base, s.name, s.path)
+	}
+	loginCtx, cancel := axetest.NewTab(t, browser)
+	e2eLogin(t, loginCtx, base)
+	invoiceID := seedVisualRecords(t, loginCtx)
+	cancel()
+	for _, s := range []struct{ name, path string }{
+		{"app", "/app"}, {"admin", "/admin"}, {"admin-list", "/admin/entities/customers"},
+		{"admin-form", "/admin/entities/plans/create"}, {"admin-trash", "/admin/entities/payments?view=deleted"},
+		{"admin-record", "/admin/entities/invoices/" + invoiceID},
+		{"admin-record-api", "/admin/entities/invoices/" + invoiceID + "?tab=api"},
+		{"admin-audit", "/admin/audit"},
+	} {
+		captureMeridianSurface(t, browser, base, s.name, s.path)
+	}
+}
+
+func seedVisualRecords(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	const js = `(async () => {
+		const post = async (path, body) => {
+			const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+			if (r.status !== 201) throw new Error(path + " = " + r.status + " " + await r.text());
+			const j = await r.json(); return j.id ?? j.data?.id;
+		};
+		const customer = await post("/api/customers", {name: "Ada Lovelace", email: "ada+" + Date.now() + "@example.com", company: "Analytical"});
+		const invoice = await post("/api/invoices", {customer_id: customer, number: "INV-V" + Date.now(), amount: "1200.00"});
+		const mv = await fetch("/api/invoices/" + invoice + "/transitions/issue", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+		if (mv.status >= 300) throw new Error("issue = " + mv.status);
+		await post("/api/payments", {invoice_id: invoice, customer_id: customer, amount: "600.00"});
+		const binned = await post("/api/payments", {invoice_id: invoice, customer_id: customer, amount: "75.00", method: "wire"});
+		const d = await fetch("/api/payments/" + binned, {method: "DELETE"});
+		if (d.status >= 300) throw new Error("delete = " + d.status);
+		return invoice;
+	})()`
+	var id string
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &id, chromedp.EvalAwaitPromise)); err != nil || id == "" {
+		t.Fatalf("seed visual records: %q (%v)", id, err)
+	}
+	return id
+}
+
+func captureOneAttempt(browser context.Context, base, surface, path, scheme string, w, h int64) (visualViewportMetrics, []byte, error) {
+	tab, tabCancel := chromedp.NewContext(browser)
+	defer tabCancel()
+	ctx, timeoutCancel := context.WithTimeout(tab, 30*time.Second)
+	defer timeoutCancel()
+	var metrics visualViewportMetrics
+	var inkBand visualInkBandMetrics
+	var shot []byte
+	actions := []chromedp.Action[chromedp.Void]{
+		chromedp.EmulateViewport(w, h),
+		chromedp.Navigate(base + path),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{}))
+		}),
+		axetest.Prepare(scheme),
+		chromedp.Sleep(300 * time.Millisecond),
+	}
+	if surface == "marketing" {
+		actions = append(actions, chromedptest.EvalInto(`(() => {
+			const heading = [...document.querySelectorAll('.fui-card__heading')].find(h => h.textContent.trim() === "Simple, honest pricing");
+			const card = heading && heading.closest('[data-cui-comp="ui-card"]');
+			const paragraph = heading && heading.nextElementSibling;
+			if (!heading || !card || !paragraph) return {};
+			return { background: getComputedStyle(card).backgroundColor, heading: getComputedStyle(heading).color, paragraph: getComputedStyle(paragraph).color };
+		})()`, &inkBand))
+	}
+	actions = append(actions,
+		chromedptest.EvalInto(`({viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth})`, &metrics),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			res, err := chromedp.Call(ctx, page.CaptureScreenshot, page.CaptureScreenshotParams{FromSurface: new(true), OptimizeForSpeed: new(true)})
+			shot = res.Data
+			return err
+		}),
+	)
+	if err := chromedp.Do(ctx, actions...); err != nil {
+		return metrics, nil, err
+	}
+	if surface == "marketing" && (inkBand.Background == "" || inkBand.Heading == inkBand.Background || inkBand.Paragraph == inkBand.Background) {
+		return metrics, nil, fmt.Errorf("ink band lacks visible contrast: %#v", inkBand)
+	}
+	return metrics, shot, screenshotHasVariation(shot)
+}
+
+func captureSurfaceVariant(t *testing.T, browser context.Context, base, surface, path, vpName, scheme string, w, h int64) {
+	t.Helper()
+	var metrics visualViewportMetrics
+	var shot []byte
+	var lastErr error
+	for attempt := 1; attempt <= 6; attempt++ {
+		metrics, shot, lastErr = captureOneAttempt(browser, base, surface, path, scheme, w, h)
+		if lastErr == nil {
+			break
+		}
+		t.Logf("capture attempt %d failed: %v", attempt, lastErr)
+	}
+	if lastErr != nil {
+		t.Fatalf("capture %s after retries: %v", path, lastErr)
+	}
+	if metrics.DocumentWidth > metrics.ViewportWidth+1 {
+		t.Errorf("horizontal overflow: document=%.1f viewport=%.1f", metrics.DocumentWidth, metrics.ViewportWidth)
+	}
+	if dir := os.Getenv("GOFASTR_VISUAL_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("meridian-%s-%s-%s.png", surface, vpName, scheme)), shot, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func captureMeridianSurface(t *testing.T, browser context.Context, base, surface, path string) {
+	t.Helper()
+	for _, vp := range []struct {
+		name          string
+		width, height int64
+	}{{"desktop", 1440, 1000}, {"mobile", 390, 844}} {
+		for _, scheme := range axetest.Schemes {
+			t.Run(surface+"/"+vp.name+"/"+scheme, func(t *testing.T) {
+				captureSurfaceVariant(t, browser, base, surface, path, vp.name, scheme, vp.width, vp.height)
+			})
+		}
+	}
+}
+
+func screenshotHasVariation(data []byte) error {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("decode screenshot: %w", err)
+	}
+	bounds := img.Bounds()
+	if bounds.Empty() {
+		return fmt.Errorf("empty screenshot")
+	}
+	r0, g0, b0, a0 := img.At(bounds.Min.X, bounds.Min.Y).RGBA()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if r, g, b, a := img.At(x, y).RGBA(); r != r0 || g != g0 || b != b0 || a != a0 {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("single-color screenshot")
+}

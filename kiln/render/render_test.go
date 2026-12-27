@@ -306,3 +306,23 @@ func TestWorldEntityMarshalsLikeDeclaration(t *testing.T) {
 		t.Errorf("declaration round-trip lost data: %#v", decl)
 	}
 }
+
+func TestPageResponseHasStrictCSP(t *testing.T) {
+	app, _ := newTestApp(t)
+	w := world.New()
+	w.Pages["/p"] = &world.Page{Path: "/p", Title: "P", Type: "page", Tree: world.Node{Kind: "div"}}
+	if err := render.Apply(app, w); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	res, _ := get(t, app.Router(), "/p")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	csp := res.Header.Get("Content-Security-Policy")
+	if csp == "" {
+		t.Fatal("page response is missing Content-Security-Policy header")
+	}
+	if !strings.Contains(csp, "default-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+		t.Errorf("CSP unexpected: %q", csp)
+	}
+}
