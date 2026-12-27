@@ -2035,6 +2035,7 @@ type lockWalker struct {
 	localFns     map[string]*ast.FuncLit
 	localAliases map[string]ast.Expr
 	tryLockVars  map[string]string
+	paramAliases map[string]string
 	targets      []*branchTarget
 	litStack     map[*ast.FuncLit]bool
 	returnHeld   map[string]bool
@@ -2313,7 +2314,7 @@ func (w *lockWalker) recordLocalBinding(name string, rhs ast.Expr) bool {
 		w.localFns[name] = fl
 		return true
 	}
-	if lock := tryLockNameInExpr(rhs); lock != "" {
+	if lock := w.tryLockName(rhs); lock != "" {
 		if w.tryLockVars == nil {
 			w.tryLockVars = map[string]string{}
 		}
@@ -2354,20 +2355,23 @@ func (w *lockWalker) walkGoStmt(s *ast.GoStmt, held, deferred map[string]bool, s
 		w.inspectExprCalls(arg, held, deferred, stack)
 	}
 	if fl, ok := unwrapCallFun(s.Call.Fun).(*ast.FuncLit); ok {
-		w.walkFuncLit(fl, map[string]bool{}, stack)
+		w.walkFuncLit(fl, s.Call.Args, map[string]bool{}, stack)
 	}
 }
 
-func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, args []ast.Expr, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
 	if fl == nil || fl.Body == nil || w.litStack[fl] {
 		return held
 	}
 	if w.litStack == nil {
 		w.litStack = map[*ast.FuncLit]bool{}
 	}
+	prevAliases := w.paramAliases
+	w.paramAliases = w.bindFuncLitParams(fl, args)
 	w.litStack[fl] = true
 	exit := w.walkFuncExitLocks(fl.Body, held, stack)
 	delete(w.litStack, fl)
+	w.paramAliases = prevAliases
 	return exit
 }
 
@@ -2438,7 +2442,7 @@ func (w *lockWalker) walkIfStmt(s *ast.IfStmt, held, deferred map[string]bool, s
 func (w *lockWalker) tryLockCond(e ast.Expr) (map[string]bool, map[string]bool) {
 	switch x := unwrapCallFun(e).(type) {
 	case *ast.CallExpr:
-		if lock := tryLockNameInExpr(x); lock != "" {
+		if lock := w.tryLockName(x); lock != "" {
 			return map[string]bool{lock: true}, nil
 		}
 	case *ast.Ident:
@@ -2774,7 +2778,7 @@ func (w *lockWalker) handleCallEffects(expr ast.Expr, held, deferred map[string]
 			return
 		}
 	}
-	if name, kind := lockOpName(call); name != "" {
+	if name, kind := w.lockOp(call); name != "" {
 		w.inspectCallSubExprs(call, held, deferred, stack)
 		w.applyLockOp(call, name, kind, held)
 		return
@@ -2807,13 +2811,13 @@ func matchesFirstLock(got, first string, after []string) bool {
 
 func (w *lockWalker) walkDeferStmt(s *ast.DeferStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
 	w.inspectCallSubExprs(s.Call, held, deferred, stack)
-	if name, isUnlock := lockOpName(s.Call); isUnlock {
+	if name, isUnlock := w.lockOp(s.Call); isUnlock {
 		deferred[name] = true
 		return
 	}
 	deferHeld := cloneStringBoolMap(held)
 	if fl, ok := unwrapCallFun(s.Call.Fun).(*ast.FuncLit); ok {
-		replaceBoolMap(deferHeld, w.walkFuncLit(fl, deferHeld, stack))
+		replaceBoolMap(deferHeld, w.walkFuncLit(fl, s.Call.Args, deferHeld, stack))
 	} else {
 		w.visitExprCall(s.Call, deferHeld, stack)
 	}
@@ -2897,13 +2901,13 @@ func (w *lockWalker) runIIFEExpr(call *ast.CallExpr, fl *ast.FuncLit, held, defe
 	for _, arg := range call.Args {
 		w.inspectExprCalls(arg, held, deferred, stack)
 	}
-	replaceBoolMap(held, w.walkFuncLit(fl, held, stack))
+	replaceBoolMap(held, w.walkFuncLit(fl, call.Args, held, stack))
 }
 
 func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, stack map[*checkFuncInfo]bool) {
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
 		if fl := w.localFns[id.Name]; fl != nil {
-			replaceBoolMap(held, w.walkFuncLit(fl, held, stack))
+			replaceBoolMap(held, w.walkFuncLit(fl, call.Args, held, stack))
 			return
 		}
 		if alias := w.localAliases[id.Name]; alias != nil {
@@ -2913,7 +2917,7 @@ func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, sta
 			return
 		}
 	}
-	if name, isUnlock := lockOpName(call); name != "" && !isUnlock {
+	if name, isUnlock := w.lockOp(call); name != "" && !isUnlock {
 		w.applyLockOp(call, name, false, cloneStringBoolMap(held))
 		return
 	}
@@ -2928,7 +2932,7 @@ func (w *lockWalker) checkCallWhileHeld(h callHit, held map[string]bool, stack m
 		if stack[helper] || helper.decl.Body == nil {
 			continue
 		}
-		exit := w.runHelperLockCheck(helper, cloneStringBoolMap(held), stack)
+		exit := w.runHelperLockCheck(helper, h.call, cloneStringBoolMap(held), stack)
 		if union == nil {
 			union = exit
 			continue
@@ -2953,21 +2957,127 @@ func (w *lockWalker) recordForbiddenCallUnderLock(h callHit, held map[string]boo
 	}
 }
 
-func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExpr, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
 	stack[helper] = true
 	sub := &lockWalker{
-		pkg:         w.pkg,
-		fn:          helper,
-		orderFirst:  w.orderFirst,
-		orderAfter:  w.orderAfter,
-		heldLock:    w.heldLock,
-		forbidCalls: w.forbidCalls,
-		litStack:    w.litStack,
+		pkg:          w.pkg,
+		fn:           helper,
+		orderFirst:   w.orderFirst,
+		orderAfter:   w.orderAfter,
+		heldLock:     w.heldLock,
+		forbidCalls:  w.forbidCalls,
+		paramAliases: w.bindCallParams(helper.decl, call),
+		litStack:     w.litStack,
 	}
 	exit := sub.walkFuncExitLocks(helper.decl.Body, held, stack)
 	w.violations = append(w.violations, sub.violations...)
 	delete(stack, helper)
 	return exit
+}
+
+func (w *lockWalker) resolveLockName(raw string) string {
+	if raw == "" || len(w.paramAliases) == 0 {
+		return raw
+	}
+	if mapped, ok := w.paramAliases[raw]; ok {
+		return mapped
+	}
+	if head, rest, ok := strings.Cut(raw, "."); ok {
+		if mapped, ok := w.paramAliases[head]; ok {
+			return mapped + "." + rest
+		}
+	}
+	return raw
+}
+
+func (w *lockWalker) lockOp(call *ast.CallExpr) (string, bool) {
+	name, isUnlock := lockOpName(call)
+	return w.resolveLockName(name), isUnlock
+}
+
+func (w *lockWalker) tryLockName(e ast.Expr) string {
+	return w.resolveLockName(tryLockNameInExpr(e))
+}
+
+func (w *lockWalker) bindCallParams(decl *ast.FuncDecl, call *ast.CallExpr) map[string]string {
+	if decl == nil || call == nil {
+		return nil
+	}
+	aliases := map[string]string{}
+	if decl.Recv != nil {
+		if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok {
+			w.bindFieldListParams(decl.Recv, []ast.Expr{sel.X}, aliases)
+		}
+	}
+	if decl.Type != nil {
+		w.bindFieldListParams(decl.Type.Params, call.Args, aliases)
+	}
+	if len(aliases) == 0 {
+		return nil
+	}
+	return aliases
+}
+
+func (w *lockWalker) bindFuncLitParams(fl *ast.FuncLit, args []ast.Expr) map[string]string {
+	if fl == nil || fl.Type == nil || len(args) == 0 {
+		return w.paramAliases
+	}
+	aliases := make(map[string]string, len(w.paramAliases))
+	for k, v := range w.paramAliases {
+		aliases[k] = v
+	}
+	w.bindFieldListParams(fl.Type.Params, args, aliases)
+	if len(aliases) == 0 {
+		return nil
+	}
+	return aliases
+}
+
+func (w *lockWalker) bindFieldListParams(fl *ast.FieldList, args []ast.Expr, dst map[string]string) {
+	names := fieldListParamNames(fl)
+	for i := 0; i < len(names) && i < len(args); i++ {
+		if names[i] == "" || names[i] == "_" {
+			continue
+		}
+		if arg := lockArgName(args[i]); arg != "" {
+			dst[names[i]] = w.resolveLockName(arg)
+		}
+	}
+}
+
+func fieldListParamNames(fl *ast.FieldList) []string {
+	if fl == nil {
+		return nil
+	}
+	var out []string
+	for _, field := range fl.List {
+		if len(field.Names) == 0 {
+			out = append(out, "")
+			continue
+		}
+		for _, nm := range field.Names {
+			out = append(out, nm.Name)
+		}
+	}
+	return out
+}
+
+func lockArgName(e ast.Expr) string {
+	for {
+		switch x := unwrapCallFun(e).(type) {
+		case *ast.UnaryExpr:
+			if x.Op == token.AND {
+				e = x.X
+				continue
+			}
+			return ""
+		case *ast.StarExpr:
+			e = x.X
+			continue
+		default:
+			return lockExprName(x)
+		}
+	}
 }
 
 func lockOpName(call *ast.CallExpr) (lockName string, isUnlock bool) {

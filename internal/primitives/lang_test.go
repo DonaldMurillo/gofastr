@@ -685,3 +685,45 @@ export class CfgService {
 		}
 	}
 }
+
+func TestLanguageAdapterTSLocalExportLists(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`function getConfig(x: number): number { return x; }
+function helper(x: number): number { return x; }
+interface Cfg { port: number; }
+class Service {
+  run(n: number): number { return n; }
+  private secret: string;
+}
+function defaultFn(a: number): number { return a; }
+export { getConfig, getConfig as fetchConfig, type Cfg, Service };
+export default defaultFn;
+`)
+	baseAPI, _ := js.APISurface(TriggerExportedAPI, base)
+	bodyEdit := bytes.Replace(base, []byte("return x;"), []byte("return x + 1;"), 1)
+	if got, _ := js.APISurface(TriggerExportedAPI, bodyEdit); got != baseAPI {
+		t.Fatalf("body-only edit of locally exported func changed API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+	unexportedEdit := bytes.Replace(base, []byte("function helper(x: number): number"), []byte("function helper(x: string): string"), 1)
+	if got, _ := js.APISurface(TriggerExportedAPI, unexportedEdit); got != baseAPI {
+		t.Fatalf("unexported helper edit changed API surface:\nbase=%s\ngot=%s", baseAPI, got)
+	}
+	muts := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"local-func-sig", "function getConfig(x: number): number", "function getConfig(x: string): string"},
+		{"local-type-field", "interface Cfg { port: number; }", "interface Cfg { port: string; }"},
+		{"local-class-method", "run(n: number): number", "run(n: string): string"},
+		{"default-ident-func", "function defaultFn(a: number): number", "function defaultFn(a: string): string"},
+		{"export-alias", "getConfig as fetchConfig", "getConfig as loadConfig"},
+	}
+	for _, m := range muts {
+		changed := bytes.Replace(base, []byte(m.old), []byte(m.new), 1)
+		gotAPI, _ := js.APISurface(TriggerExportedAPI, changed)
+		if gotAPI == baseAPI {
+			t.Fatalf("%s: expected API surface change, remained:\n%s", m.name, gotAPI)
+		}
+	}
+}

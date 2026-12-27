@@ -1338,6 +1338,67 @@ Loop:
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-helper-mutex-param-propagates-to-caller",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func take(m *sync.Mutex) { m.Lock() }
+func Start() {
+	take(&mu)
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-helper-mutex-param-release-clears-caller",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func release(m *sync.Mutex) { m.Unlock() }
+func Start() {
+	mu.Lock()
+	release(&mu)
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-helper-transitive-mutex-param-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func takeInner(x *sync.Mutex) { x.Lock() }
+func takeOuter(m *sync.Mutex) { takeInner(m) }
+func (s *S) Start() {
+	takeOuter(&s.mu)
+	emit()
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-closure-mutex-param-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	take := func(m *sync.Mutex) { m.Lock() }
+	take(&mu)
+	emit()
+	mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
