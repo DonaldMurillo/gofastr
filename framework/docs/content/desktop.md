@@ -82,7 +82,7 @@ Pages call native capabilities over the authenticated bridge (`__gofastr.desktop
 
 | Capability | Methods | Permission |
 | --- | --- | --- |
-| `window` | `title`, `setTitle`, `snapshot`, `startDrag`, `setChrome`, `setPath` | none |
+| `window` | `title`, `setTitle`, `snapshot`, `startDrag` *(WebView-only helper; not an HTTP bridge route)*, `setChrome`, `setPath` | none |
 | `windows` | `open`, `openSettings`, `focus`, `close`, `list`, `post`, `broadcast`, `self` | none (`close` refuses `"main"`) |
 | `dialogs` | `openFile`, `saveFile`, `openFolder` | none (user-mediated) |
 | `clipboard` | `readText`, `writeText` | `clipboard:read`, `clipboard:write` |
@@ -161,7 +161,7 @@ A shell of your own reports a click by calling `WindowConfig.OnNotificationClick
 
 Register custom Go capabilities before `Run` with `Register(Capability)` (the registry freezes when the window opens). A plugin does it from its `Init`: `desktop.FromApp(app)` returns the battery (and an error when none is registered), then call `Register` on it.
 
-Every call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`) and fails with one of a closed set of error codes: `denied` (`desktop.CodeDenied`), `unsupported`, `invalid_input`, `cancelled`, `not_found`, or `internal`. A 5xx body never carries internal error text.
+Every HTTP bridge call goes through one POST route (`/__gofastr/desktop/call/{cap}/{method}`)—except `window.startDrag`, which posts directly over the WebView native message channel (calling `/__gofastr/desktop/call/window/startDrag` returns `404`)—and fails with one of a closed set of error codes: `denied` (`desktop.CodeDenied`), `unsupported`, `invalid_input`, `cancelled`, `not_found`, or `internal`. A 5xx body never carries internal error text.
 
 `state` keys a page can reach start with `page.`; the battery's own `windows` and `settings` entries are never page-reachable. Every `state.set` and `state.delete` broadcasts a `state_changed` event with the key, so other windows can listen with `__gofastr.desktop.on('state_changed', fn)`.
 
