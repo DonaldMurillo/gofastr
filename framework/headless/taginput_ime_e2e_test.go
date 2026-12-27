@@ -36,3 +36,33 @@ func TestE2E_TagInputSafariCompositionEnterDoesNotCommit(t *testing.T) {
 		t.Fatalf("[chips:field after Safari's composition Enter|chips after a plain Enter] = %q, want 1:日本語|2", got)
 	}
 }
+
+func TestTagInputCommaAndPaste(t *testing.T) {
+	t.Parallel()
+	body := TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, "<form>"+string(body)+"</form>"))
+	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
+		t.Fatal("collections did not load")
+	}
+	chromedptest.MustDof(t, ctx, "typing a comma",
+		chromedp.Evaluate[chromedp.Void](`document.addEventListener('submit', e => {e.preventDefault(); window.submitted = true})`),
+		chromedp.SendKeys(`[data-hui-tag-input-field]`, "desktop,"))
+	got := evalString(t, ctx, `(()=>{
+ if (window.submitted) return 'submitted';
+ const f=document.querySelector('[data-hui-tag-input-field]');
+ const send=(value,inputType,isComposing=false)=>{
+ f.value=value;
+ f.dispatchEvent(new InputEvent('input',{bubbles:true,inputType,isComposing}));
+ };
+ f.dispatchEvent(new KeyboardEvent('keydown',{key:'Unidentified',keyCode:229,bubbles:true}));
+ send('one,','insertText');
+ send('a,b,a','insertFromPaste');
+ send('日本,','insertCompositionText',true);
+ if(f.value!=='日本,')return 'committed during composition';
+ f.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+ return [...document.querySelectorAll('input[type=hidden]')].map(e=>e.value).join('|')+';'+f.value;
+ })()`)
+	if got != "desktop|one|a|b|日本;" {
+		t.Fatalf("committed tags and draft = %q", got)
+	}
+}

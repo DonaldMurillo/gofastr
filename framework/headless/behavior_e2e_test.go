@@ -484,7 +484,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 	b := startBehaviorServer(t, string(FileUpload(FileUploadProps{
 		Name: "backup", ID: "backup", Multiple: true,
 		Label: "Drag archives here, or ", CTA: "choose files",
-		Hint: ".tar.gz up to 2 GB", Accept: ".tar.gz",
+		Hint: "Text files", Accept: ".txt, text/csv, text/markdown",
 	}, nil))+string(FileUpload(FileUploadProps{
 		Name: "single", ID: "single",
 		Label: "Drag one archive here, or ", CTA: "choose a file",

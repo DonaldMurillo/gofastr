@@ -256,7 +256,7 @@ var formGuides = map[string]componentGuide{
 	},
 	"fileupload": {
 		Use:     "Use FileUpload for a compact drag-and-drop file input that lists selected filenames and announces picks via a status live region. Use FileDropzone when users pick images and benefit from a thumbnail strip.",
-		Notes:   "Name and Label are required and panic if empty; ID defaults to Name. Wrap FileUpload in ui.Form with Method \"POST\" and Multipart: true when uploading to a server. The drop zone is a <label> for a visually clipped real <input type=\"file\">, so keyboard users Tab to the zone and press Space or Enter to open the OS picker. MaxSizeMB and Accept are hints only; enforce limits on the server and return rejection text in Error (which sets aria-invalid=\"true\" and wires <id>-error into aria-describedby).",
+		Notes:   "Name and Label are required and panic if empty; ID defaults to Name. Wrap FileUpload in ui.Form with Method \"POST\" and Multipart: true when uploading to a server. The drop zone is a <label> for a visually clipped real <input type=\"file\">, so keyboard users Tab to the zone and press Space or Enter to open the OS picker. Each pick or drop replaces the selection. The browser checks MaxSizeMB and Accept. Enforce both on the server and return rejection text in Error (which sets aria-invalid=\"true\" and wires <id>-error into aria-describedby).",
 		Symbols: []string{"FileUpload", "FileUploadConfig"},
 		Related: []string{
 			"dropzone",
@@ -283,7 +283,7 @@ var formGuides = map[string]componentGuide{
 	},
 	"dropzone": {
 		Use:     "Use FileDropzone as a prominent upload surface for images or batches where a thumbnail strip helps confirm chosen files. For compact inline file rows without previews, use FileUpload.",
-		Notes:   "Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true demand-loads the filedropzone module to draw local image thumbnails via FileReader; picking again replaces the preview strip (per-thumbnail remove buttons are not built in). Prompt overrides the localized call to action, MaxSizeMB is display-only, and Error renders below Help while keeping Help visible (aria-describedby=\"<id>-error <id>-help\"). FileDropzone reuses headless.DropHooks, DropListHooks, and DropStatusHooks directly.",
+		Notes:   "Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true demand-loads the filedropzone module to draw local image thumbnails via FileReader; picking again replaces the preview strip (per-thumbnail remove buttons are not built in). Prompt overrides the localized call to action, the browser checks MaxSizeMB and Accept on each replacement pick or drop, and Error renders below Help while keeping Help visible (aria-describedby=\"<id>-error <id>-help\"). FileDropzone reuses headless.DropHooks, DropListHooks, and DropStatusHooks directly.",
 		Symbols: []string{"FileDropzone", "FileDropzoneConfig"},
 		Related: []string{
 			"fileupload",

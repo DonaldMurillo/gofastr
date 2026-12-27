@@ -59,6 +59,8 @@ type Strings struct {
 	FilesSelected string
 	// FileTooBig refuses a file over the size limit; the runtime fills {{name}} and {{size}}.
 	FileTooBig string
+	// FileWrongType names the refused file and the accepted types.
+	FileWrongType string
 	// FileClear is the button that takes the chosen files back. A verb.
 	FileClear string
 
@@ -320,6 +322,7 @@ var defaultStrings = Strings{
 	ToneDanger:    "Error",
 	FileSelected:  "{{name}} selected.",
 	FilesSelected: "{{n}} files selected: {{names}}.",
+	FileWrongType: "{{name}} is not an accepted file type. Choose {{accept}}.",
 	FileTooBig:    "{{name}} is {{size}} MB, which is too large. Choose a smaller file.",
 	FileClear:     "Remove",
 
