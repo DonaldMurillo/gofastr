@@ -616,3 +616,63 @@ func TestLanguageAdapterAdversarialReviewPyRust(t *testing.T) {
 		t.Fatalf("Rust pub use missing from API surface: %q", rsAPI)
 	}
 }
+
+func TestLanguageAdapterTSInlineObjectReturnTypes(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`export function getConfig(): { port: number } { return { port: 1 }; }
+export function getNested(): {
+  port: number;
+  tls: { enabled: boolean };
+} {
+  return { port: 1, tls: { enabled: true } };
+}
+export function getUnion(): { port: number } | null { return null; }
+export function isCfg(x: unknown): x is { port: number } { return true; }
+export const makeCfg = (): { port: number } => { return { port: 1 }; };
+export class CfgService {
+  get(): {
+    port: number;
+  } {
+    return { port: 1 };
+  }
+}
+`)
+	bodyOnly := bytes.ReplaceAll(base, []byte("port: 1"), []byte("port: 2"))
+	baseAPI, _ := js.APISurface(TriggerExportedAPI, base)
+	bodyAPI, _ := js.APISurface(TriggerExportedAPI, bodyOnly)
+	if baseAPI != bodyAPI {
+		t.Fatalf("body-only TS edit changed API surface:\nbase=%s\nbody=%s", baseAPI, bodyAPI)
+	}
+	muts := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"single-line-return", "getConfig(): { port: number }", "getConfig(): { port: string }"},
+		{"nested-multiline-return", "tls: { enabled: boolean };", "tls: { enabled: string };"},
+		{"union-return", "getUnion(): { port: number } | null", "getUnion(): { port: string } | null"},
+		{"predicate-return", "x is { port: number }", "x is { port: string }"},
+		{"arrow-return", "makeCfg = (): { port: number }", "makeCfg = (): { port: string }"},
+		{"class-method-return", "get(): {\n    port: number;\n  }", "get(): {\n    port: string;\n  }"},
+	}
+	for _, m := range muts {
+		changed := bytes.Replace(base, []byte(m.old), []byte(m.new), 1)
+		gotAPI, _ := js.APISurface(TriggerExportedAPI, changed)
+		if gotAPI == baseAPI {
+			t.Fatalf("%s: expected API surface change, remained:\n%s", m.name, gotAPI)
+		}
+	}
+	spans := js.FuncSpans("cfg.ts", base)
+	wantEnd := map[string]int{
+		"getConfig":      1,
+		"getNested":      7,
+		"makeCfg":        10,
+		"CfgService.get": 16,
+	}
+	for name, want := range wantEnd {
+		idx := slices.IndexFunc(spans, func(s FuncSpan) bool { return s.Name == name })
+		if idx < 0 || spans[idx].End != want {
+			t.Fatalf("FuncSpan %q mismatch: got spans=%+v want End=%d", name, spans, want)
+		}
+	}
+}

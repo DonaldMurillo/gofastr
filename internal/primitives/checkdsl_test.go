@@ -1142,6 +1142,123 @@ func (s *S) Bad(xs []int) {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-switch-later-case-unlock-does-not-clear-earlier-match",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) release() bool { s.mu.Unlock(); return true }
+func (s *S) Start(b bool) {
+	s.mu.Lock()
+	switch {
+	case b:
+	case s.release():
+	}
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-switch-first-case-unconditional-unlock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) release() bool { s.mu.Unlock(); return true }
+func (s *S) Start(b bool) {
+	s.mu.Lock()
+	switch {
+	case s.release():
+	case b:
+	}
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-trylock-negated-guard-early-return-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start() {
+	if !s.mu.TryLock() {
+		return
+	}
+	emit()
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-trylock-negated-guard-failure-branch-safe",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start() {
+	if !s.mu.TryLock() {
+		emit()
+		return
+	}
+	s.mu.Unlock()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-trylock-local-var-negated-guard-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start() {
+	if ok := s.mu.TryLock(); !ok {
+		return
+	}
+	emit()
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-trylock-negated-or-guard-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start(ready bool) {
+	if !ready || !s.mu.TryLock() {
+		return
+	}
+	emit()
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-trylock-tagless-switch-negated-guard-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func emit() {}
+func (s *S) Start() {
+	switch {
+	case !s.mu.TryLock():
+		return
+	}
+	emit()
+	s.mu.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a

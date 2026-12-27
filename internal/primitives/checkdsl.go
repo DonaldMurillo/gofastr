@@ -2034,9 +2034,16 @@ type lockWalker struct {
 	forbidCalls  []string
 	localFns     map[string]*ast.FuncLit
 	localAliases map[string]ast.Expr
+	tryLockVars  map[string]string
 	litStack     map[*ast.FuncLit]bool
 	returnHeld   map[string]bool
 	violations   []string
+}
+
+type lockLocalSnapshot struct {
+	fns     map[string]*ast.FuncLit
+	aliases map[string]ast.Expr
+	tryVars map[string]string
 }
 
 func (w *lockWalker) walkFuncExitLocks(body *ast.BlockStmt, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
@@ -2115,7 +2122,7 @@ func (w *lockWalker) walkStmt(stmt ast.Stmt, held, deferred map[string]bool, sta
 	case *ast.TypeSwitchStmt:
 		w.walkSwitchStmt(s.Init, s.Assign, s.Body, held, deferred, stack)
 	case *ast.SelectStmt:
-		w.walkClauseBlock(s.Body, held, deferred, stack)
+		w.walkSelectClauses(s.Body, held, deferred, stack)
 	default:
 		w.inspectExprCalls(stmt, held, deferred, stack)
 	}
@@ -2168,7 +2175,7 @@ func (w *lockWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.Bl
 	case ast.Stmt:
 		w.walkStmt(h, held, deferred, stack)
 	}
-	w.walkClauseBlock(body, held, deferred, stack)
+	w.walkSwitchClauses(body, header == nil, held, deferred, stack)
 }
 
 func (w *lockWalker) walkDeclStmt(s *ast.DeclStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
@@ -2193,12 +2200,22 @@ func (w *lockWalker) walkDeclStmt(s *ast.DeclStmt, held, deferred map[string]boo
 }
 
 func (w *lockWalker) recordLocalBinding(name string, rhs ast.Expr) bool {
+	if w.tryLockVars != nil {
+		delete(w.tryLockVars, name)
+	}
 	if fl, ok := unwrapCallFun(rhs).(*ast.FuncLit); ok {
 		if w.localFns == nil {
 			w.localFns = map[string]*ast.FuncLit{}
 		}
 		w.localFns[name] = fl
 		return true
+	}
+	if lock := tryLockNameInExpr(rhs); lock != "" {
+		if w.tryLockVars == nil {
+			w.tryLockVars = map[string]string{}
+		}
+		w.tryLockVars[name] = lock
+		return false
 	}
 	switch unwrapCallFun(rhs).(type) {
 	case *ast.Ident, *ast.SelectorExpr:
@@ -2251,25 +2268,37 @@ func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, held map[string]bool, stack ma
 	return exit
 }
 
-func (w *lockWalker) snapshotLocals() (map[string]*ast.FuncLit, map[string]ast.Expr) {
-	var fns map[string]*ast.FuncLit
+func (w *lockWalker) snapshotLocals() lockLocalSnapshot {
+	var snap lockLocalSnapshot
 	if len(w.localFns) > 0 {
-		fns = make(map[string]*ast.FuncLit, len(w.localFns))
+		snap.fns = make(map[string]*ast.FuncLit, len(w.localFns))
 		for k, v := range w.localFns {
-			fns[k] = v
+			snap.fns[k] = v
 		}
 	}
-	var aliases map[string]ast.Expr
 	if len(w.localAliases) > 0 {
-		aliases = make(map[string]ast.Expr, len(w.localAliases))
+		snap.aliases = make(map[string]ast.Expr, len(w.localAliases))
 		for k, v := range w.localAliases {
-			aliases[k] = v
+			snap.aliases[k] = v
 		}
 	}
-	return fns, aliases
+	if len(w.tryLockVars) > 0 {
+		snap.tryVars = make(map[string]string, len(w.tryLockVars))
+		for k, v := range w.tryLockVars {
+			snap.tryVars[k] = v
+		}
+	}
+	return snap
+}
+
+func (w *lockWalker) restoreLocals(snap lockLocalSnapshot) {
+	w.localFns = snap.fns
+	w.localAliases = snap.aliases
+	w.tryLockVars = snap.tryVars
 }
 
 func (w *lockWalker) walkIfStmt(s *ast.IfStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
+	preInit := w.snapshotLocals()
 	if s.Init != nil {
 		w.walkStmt(s.Init, held, deferred, stack)
 	}
@@ -2277,31 +2306,116 @@ func (w *lockWalker) walkIfStmt(s *ast.IfStmt, held, deferred map[string]bool, s
 		if s.Else != nil {
 			w.walkStmt(s.Else, held, deferred, stack)
 		}
+		w.restoreLocals(preInit)
 		return
 	}
-	tryLock := tryLockNameInExpr(s.Cond)
+	trueLocks, falseLocks := w.tryLockCond(s.Cond)
 	w.inspectExprCalls(s.Cond, held, deferred, stack)
-	savedFns, savedAliases := w.snapshotLocals()
+	postInit := w.snapshotLocals()
 	thenInput := cloneStringBoolMap(held)
-	if tryLock != "" {
-		thenInput[tryLock] = true
-	}
+	addMissingKeys(thenInput, trueLocks)
 	thenDef := cloneStringBoolMap(deferred)
 	thenHeld := w.walkBlock(s.Body, thenInput, thenDef, stack)
-	w.localFns, w.localAliases = savedFns, savedAliases
+	w.restoreLocals(postInit)
 	thenStops := stmtTerminates(s.Body)
-	if s.Else == nil {
-		mergeEscapingLocks(held, thenHeld, deferred, thenStops)
-		return
-	}
-	elseFns, elseAliases := w.snapshotLocals()
+
 	elseHeld := cloneStringBoolMap(held)
+	addMissingKeys(elseHeld, falseLocks)
 	elseDef := cloneStringBoolMap(deferred)
-	w.walkStmt(s.Else, elseHeld, elseDef, stack)
-	w.localFns, w.localAliases = elseFns, elseAliases
-	elseStops := stmtTerminates(s.Else)
+	elseStops := false
+	if s.Else != nil {
+		w.walkStmt(s.Else, elseHeld, elseDef, stack)
+		elseStops = stmtTerminates(s.Else)
+	}
+	w.restoreLocals(preInit)
 	mergeIfElseLocks(held, thenHeld, elseHeld, deferred, thenStops, elseStops)
 	intersectBoolMaps(deferred, thenDef, elseDef)
+}
+
+func (w *lockWalker) tryLockCond(e ast.Expr) (map[string]bool, map[string]bool) {
+	switch x := unwrapCallFun(e).(type) {
+	case *ast.CallExpr:
+		if lock := tryLockNameInExpr(x); lock != "" {
+			return map[string]bool{lock: true}, nil
+		}
+	case *ast.Ident:
+		if lock := w.tryLockVars[x.Name]; lock != "" {
+			return map[string]bool{lock: true}, nil
+		}
+	case *ast.UnaryExpr:
+		if x.Op == token.NOT {
+			t, f := w.tryLockCond(x.X)
+			return f, t
+		}
+	case *ast.BinaryExpr:
+		return w.tryLockBinaryCond(x)
+	}
+	return nil, nil
+}
+
+func (w *lockWalker) tryLockBinaryCond(bin *ast.BinaryExpr) (map[string]bool, map[string]bool) {
+	switch bin.Op {
+	case token.LAND:
+		lt, lf := w.tryLockCond(bin.X)
+		rt, rf := w.tryLockCond(bin.Y)
+		return unionBoolMaps(lt, rt), unionBoolMaps(lf, lt, rf)
+	case token.LOR:
+		lt, lf := w.tryLockCond(bin.X)
+		rt, rf := w.tryLockCond(bin.Y)
+		return unionBoolMaps(lt, lf, rt), unionBoolMaps(lf, rf)
+	case token.EQL, token.NEQ:
+		return w.tryLockBoolCmp(bin)
+	}
+	return nil, nil
+}
+
+func (w *lockWalker) tryLockBoolCmp(bin *ast.BinaryExpr) (map[string]bool, map[string]bool) {
+	other, val, ok := boolCompareParts(bin.X, bin.Y)
+	if !ok {
+		return nil, nil
+	}
+	t, f := w.tryLockCond(other)
+	if (bin.Op == token.EQL) == val {
+		return t, f
+	}
+	return f, t
+}
+
+func boolCompareParts(x, y ast.Expr) (ast.Expr, bool, bool) {
+	if v, ok := boolLiteralIdent(x); ok {
+		return y, v, true
+	}
+	if v, ok := boolLiteralIdent(y); ok {
+		return x, v, true
+	}
+	return nil, false, false
+}
+
+func boolLiteralIdent(e ast.Expr) (bool, bool) {
+	id, ok := unwrapCallFun(e).(*ast.Ident)
+	if !ok {
+		return false, false
+	}
+	if id.Name == "true" {
+		return true, true
+	}
+	if id.Name == "false" {
+		return false, true
+	}
+	return false, false
+}
+
+func unionBoolMaps(maps ...map[string]bool) map[string]bool {
+	var out map[string]bool
+	for _, m := range maps {
+		for k := range m {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[k] = true
+		}
+	}
+	return out
 }
 
 func intersectBoolMaps(dst map[string]bool, maps ...map[string]bool) {
@@ -2395,53 +2509,112 @@ func stmtTerminates(stmt ast.Stmt) bool {
 	return false
 }
 
-func (w *lockWalker) walkClauseBlock(body *ast.BlockStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
+func (w *lockWalker) walkSwitchClauses(body *ast.BlockStmt, tagless bool, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
 	if body == nil {
 		return
 	}
-	hasDefault := false
+	curHeld := cloneStringBoolMap(held)
+	curDef := cloneStringBoolMap(deferred)
+	exitHeld := map[string]bool{}
+	anyExit := false
+	var defClause *ast.CaseClause
 	var allDefs []map[string]bool
 	for _, stmt := range body.List {
-		stmts, isDef := w.inspectClauseHeader(stmt, held, deferred, stack)
-		if stmts == nil {
+		cc, ok := stmt.(*ast.CaseClause)
+		if !ok {
 			continue
 		}
-		hasDefault = hasDefault || isDef
-		clauseDef := w.walkOneClause(stmts, held, deferred, stack)
-		allDefs = append(allDefs, clauseDef)
+		if len(cc.List) == 0 {
+			defClause = cc
+			continue
+		}
+		bodyIn := w.evalCaseExprs(cc.List, tagless, curHeld, curDef, stack)
+		cHeld, cDef, stops := w.walkClauseBody(cc.Body, bodyIn, curDef, stack)
+		allDefs = append(allDefs, cDef)
+		if !stops {
+			addMissingKeys(exitHeld, cHeld)
+			anyExit = true
+		}
 	}
-	if hasDefault && len(allDefs) > 0 {
-		intersectBoolMaps(deferred, allDefs...)
+	anyExit = w.finishSwitchDefault(defClause, curHeld, curDef, exitHeld, deferred, allDefs, anyExit, stack)
+	if anyExit {
+		replaceBoolMap(held, exitHeld)
 	}
 }
 
-func (w *lockWalker) walkOneClause(stmts []ast.Stmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
-	savedFns, savedAliases := w.snapshotLocals()
+func (w *lockWalker) finishSwitchDefault(defClause *ast.CaseClause, curHeld, curDef, exitHeld, deferred map[string]bool, allDefs []map[string]bool, anyExit bool, stack map[*checkFuncInfo]bool) bool {
+	if defClause == nil {
+		addMissingKeys(exitHeld, curHeld)
+		return true
+	}
+	cHeld, cDef, stops := w.walkClauseBody(defClause.Body, curHeld, curDef, stack)
+	allDefs = append(allDefs, cDef)
+	if !stops {
+		addMissingKeys(exitHeld, cHeld)
+		anyExit = true
+	}
+	intersectBoolMaps(deferred, allDefs...)
+	return anyExit
+}
+
+func (w *lockWalker) evalCaseExprs(exprs []ast.Expr, tagless bool, curHeld, curDef map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+	bodyIn := map[string]bool{}
+	for _, expr := range exprs {
+		var trueLocks, falseLocks map[string]bool
+		if tagless {
+			trueLocks, falseLocks = w.tryLockCond(expr)
+		}
+		w.inspectExprCalls(expr, curHeld, curDef, stack)
+		matchHeld := cloneStringBoolMap(curHeld)
+		addMissingKeys(matchHeld, trueLocks)
+		addMissingKeys(bodyIn, matchHeld)
+		addMissingKeys(curHeld, falseLocks)
+	}
+	return bodyIn
+}
+
+func (w *lockWalker) walkSelectClauses(body *ast.BlockStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
+	if body == nil {
+		return
+	}
+	for _, stmt := range body.List {
+		if cc, ok := stmt.(*ast.CommClause); ok && cc.Comm != nil {
+			w.inspectExprCalls(cc.Comm, held, deferred, stack)
+		}
+	}
+	exitHeld := map[string]bool{}
+	anyExit := false
+	var allDefs []map[string]bool
+	for _, stmt := range body.List {
+		cc, ok := stmt.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		cHeld, cDef, stops := w.walkClauseBody(cc.Body, held, deferred, stack)
+		allDefs = append(allDefs, cDef)
+		if !stops {
+			addMissingKeys(exitHeld, cHeld)
+			anyExit = true
+		}
+	}
+	if len(allDefs) > 0 {
+		intersectBoolMaps(deferred, allDefs...)
+	}
+	if anyExit {
+		replaceBoolMap(held, exitHeld)
+	}
+}
+
+func (w *lockWalker) walkClauseBody(stmts []ast.Stmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) (map[string]bool, map[string]bool, bool) {
+	saved := w.snapshotLocals()
 	local := cloneStringBoolMap(held)
 	clauseDef := cloneStringBoolMap(deferred)
 	for _, sub := range stmts {
 		w.walkStmt(sub, local, clauseDef, stack)
 	}
-	w.localFns, w.localAliases = savedFns, savedAliases
+	w.restoreLocals(saved)
 	stops := len(stmts) > 0 && stmtTerminates(stmts[len(stmts)-1]) && !clauseHasSwitchBreak(stmts)
-	mergeEscapingLocks(held, local, deferred, stops)
-	return clauseDef
-}
-
-func (w *lockWalker) inspectClauseHeader(stmt ast.Stmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) ([]ast.Stmt, bool) {
-	switch c := stmt.(type) {
-	case *ast.CaseClause:
-		for _, expr := range c.List {
-			w.inspectExprCalls(expr, held, deferred, stack)
-		}
-		return c.Body, len(c.List) == 0
-	case *ast.CommClause:
-		if c.Comm != nil {
-			w.inspectExprCalls(c.Comm, held, deferred, stack)
-		}
-		return c.Body, c.Comm == nil
-	}
-	return nil, false
+	return local, clauseDef, stops
 }
 
 func (w *lockWalker) handleCallEffects(expr ast.Expr, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
@@ -2543,9 +2716,24 @@ func (w *lockWalker) inspectExprCalls(node ast.Node, held, deferred map[string]b
 func (w *lockWalker) inspectShortCircuit(bin *ast.BinaryExpr, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
 	w.inspectExprCalls(bin.X, held, deferred, stack)
 	rhsHeld := cloneStringBoolMap(held)
+	added := w.shortCircuitTryLocks(bin)
+	addMissingKeys(rhsHeld, added)
 	rhsDef := cloneStringBoolMap(deferred)
 	w.inspectExprCalls(bin.Y, rhsHeld, rhsDef, stack)
+	for k := range added {
+		if !held[k] {
+			delete(rhsHeld, k)
+		}
+	}
 	mergeEscapingLocks(held, rhsHeld, deferred, false)
+}
+
+func (w *lockWalker) shortCircuitTryLocks(bin *ast.BinaryExpr) map[string]bool {
+	trueLocks, falseLocks := w.tryLockCond(bin.X)
+	if bin.Op == token.LAND {
+		return trueLocks
+	}
+	return falseLocks
 }
 
 func (w *lockWalker) inspectCallSubExprs(call *ast.CallExpr, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) {
