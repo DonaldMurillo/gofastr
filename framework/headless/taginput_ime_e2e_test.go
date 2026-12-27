@@ -71,3 +71,40 @@ func TestTagInputCommaAndPaste(t *testing.T) {
 		t.Fatalf("committed tags and draft = %q", got)
 	}
 }
+
+// A native maxlength on the draft would refuse the comma after a full tag
+// and cut a pasted list, so the script holds each tag to the cap instead.
+// The keys and the paste are real: setting value skips the native limit.
+func TestTagInputCommaAtTheLengthCap(t *testing.T) {
+	t.Parallel()
+	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", MaxLength: 3}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, "<form>"+string(body)+"</form>"))
+	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
+		t.Fatal("collections did not load")
+	}
+	const state = `(() => {
+		const field = document.querySelector('[data-hui-tag-input-field]');
+		return new FormData(field.form).getAll('tags').join('|') + ';' + field.value;
+	})()`
+	chromedptest.MustDof(t, ctx, "typing a full tag and a comma",
+		chromedp.SendKeys(`[data-hui-tag-input-field]`, "abc,"))
+	if got := evalString(t, ctx, state); got != "abc;" {
+		t.Fatalf("after typing abc, tags and draft = %q, want abc;", got)
+	}
+	chromedptest.MustDof(t, ctx, "typing past the cap",
+		chromedp.SendKeys(`[data-hui-tag-input-field]`, "wxyz"))
+	if got := evalString(t, ctx, state); got != "abc;wxy" {
+		t.Fatalf("after typing wxyz, tags and draft = %q, want abc;wxy", got)
+	}
+	evalString(t, ctx, `(() => {
+		const field = document.querySelector('[data-hui-tag-input-field]');
+		field.focus();
+		field.select();
+		document.execCommand('insertText', false, 'one,two,three');
+		field.blur();
+		return '';
+	})()`)
+	if got := evalString(t, ctx, state); got != "abc|one|two|thr;" {
+		t.Fatalf("after pasting a list, tags and draft = %q, want abc|one|two|thr;", got)
+	}
+}
