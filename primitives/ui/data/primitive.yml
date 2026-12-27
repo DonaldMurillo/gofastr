@@ -195,6 +195,10 @@ invariants:
     enforced_by:
       - test: framework/ui.TestJSONViewerEllipsizeStringsKeepsTheFullValue
       - test: framework/ui.TestJSONViewerEllipsizesRootAndMemberStrings
+  - id: detail-list-values-wrap
+    rule: A DetailList value with no space to break at wraps inside its column at every width.
+    enforced_by:
+      - test: framework/ui.TestDetailListLongValueWraps
 decisions:
   - id: filter-toolbar-is-a-get-form
     date: 2026-11-16

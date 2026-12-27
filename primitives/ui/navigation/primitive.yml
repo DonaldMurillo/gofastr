@@ -267,6 +267,10 @@ invariants:
     enforced_by:
       - test: framework/ui.TestBreadcrumbsSeparatorsAreGeneratedContent
       - test: framework/ui.TestCompactTrailDropsTheLeadingSeparator
+  - id: drawer-bar-close-ends-its-controls
+    rule: DrawerBar's close button is the last of its own controls, ahead only of the caller's Actions.
+    enforced_by:
+      - test: framework/ui.TestDrawerBarCloseAtInlineEnd
 decisions:
   - id: sidebar-sheet-prewarm
     date: 2026-11-16

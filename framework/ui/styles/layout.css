@@ -1,7 +1,7 @@
 [data-cui-comp="ui-layout"] {
   box-sizing: border-box;
 }
-[data-cui-comp="ui-layout"].fui-stack--trim-margins > * { margin-block: 0; }
+[data-cui-comp="ui-layout"].fui-stack--trim-margins > * { margin-block: var(--ui-touch-room, 0); }
 /* Screen: the page column — at least one viewport tall, last child
    pushed to the bottom, so a short page keeps its footer at the
    bottom of the screen. margin-block-start:auto (not justify-content)

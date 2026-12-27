@@ -36,6 +36,7 @@ func TestGeneratedE2ERequiresASession(t *testing.T) {
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -63,7 +64,12 @@ func main() {
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
-	if err := http.ListenAndServe(os.Getenv("PORT"), nil); err != nil {
+	ln, err := net.Listen("tcp", os.Getenv("PORT"))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("Now Listening: Podcasts server ready\nPID: %d\nListening: http://%s\n", os.Getpid(), ln.Addr())
+	if err := http.Serve(ln, nil); err != nil {
 		panic(err)
 	}
 }
