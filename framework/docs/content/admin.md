@@ -60,6 +60,7 @@ The audit page shows the changed fields only for entities the admin exposes (`En
 - **Fail-closed:** `battery/admin` requires an authenticated user holding `AdminRole` (default `"admin"`) or passing `Config.Authorize`. Anonymous callers get `401` (or redirect to `LoginPath` on HTML requests when `LoginPath` is set); signed-in users without access get `403`.
 - **Same entity pipeline:** admin reads and writes go through the entity's CRUD handlers, hooks, validation, and `AuditLog` — never raw SQL bypasses.
 - **Tenant scoping:** when the request context carries a tenant ID, `/admin/audit`, entity lists, and overview metrics scope strictly to that tenant (`WHERE tenant_id = $1`). Platform operators with no tenant context see cross-tenant records.
+- **API tokens:** a token needs the `admin:access` scope to pass the admin gate, and also the permissions each entity names in `Access`, such as `posts:read`. A create, update or delete the entity leaves blank needs `<table>:write`. Browser sessions carry no scopes, so this does not limit them.
 - **Cross-site checks:** the admin itself refuses a cross-site form POST, bulk action, role update, or job replay. CSRF tokens are checked too when you mount the CSRF middleware.
 
 ## Email previews
