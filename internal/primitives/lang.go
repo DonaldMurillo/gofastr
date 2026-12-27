@@ -1475,6 +1475,41 @@ func scanJSItemRefs(item string, localDecls, localTypeDecls, localImports map[st
 			enqueue(tok)
 		}
 	}
+	scanJSValueRefs(item, localDecls, enqueue)
+}
+
+func scanJSValueRefs(item string, localDecls map[string][]string, enqueue func(string)) {
+	if reJSType.MatchString(item) || reJSEnum.MatchString(item) {
+		return
+	}
+	expr := jsItemValueExpr(item)
+	if expr == "" {
+		return
+	}
+	for _, idx := range reJSIdentToken.FindAllStringIndex(expr, -1) {
+		if idx[0] > 0 && expr[idx[0]-1] == '.' {
+			continue
+		}
+		tok := expr[idx[0]:idx[1]]
+		if _, ok := localDecls[tok]; ok {
+			enqueue(tok)
+		}
+	}
+}
+
+func jsItemValueExpr(item string) string {
+	trimmed := strings.TrimSpace(item)
+	if rest, ok := strings.CutPrefix(trimmed, "export default "); ok {
+		if !reJSClass.MatchString(trimmed) && !reJSFunc.MatchString(trimmed) {
+			return rest
+		}
+	}
+	for i := 0; i < len(item); i++ {
+		if item[i] == '=' && !isArrowOrCompareEq(item, i) {
+			return item[i+1:]
+		}
+	}
+	return ""
 }
 
 type jsImportBinding struct {
@@ -2146,11 +2181,13 @@ func isPyDocstringStart(line string) bool {
 func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, localDecls map[string][]string) ([]string, int) {
 	line := structLines[i]
 	if m := rePyDef.FindStringSubmatch(line); m != nil {
-		if strings.HasPrefix(m[2], "_") {
-			return nil, i
-		}
 		header, endIdx := collectSigHeader(lines, structLines, i, ':')
-		return []string{prefixPyDecorators(decs, header)}, endIdx
+		entry := prefixPyDecorators(decs, header)
+		if strings.HasPrefix(m[2], "_") {
+			localDecls[m[2]] = append(localDecls[m[2]], entry)
+			return nil, endIdx
+		}
+		return []string{entry}, endIdx
 	}
 	if m := rePyClass.FindStringSubmatch(line); m != nil {
 		header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
