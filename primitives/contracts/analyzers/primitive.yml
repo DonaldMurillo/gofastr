@@ -63,6 +63,18 @@ invariants:
       - test: framework/contracts/analyzers.TestSweepCoreBatteryTreesAreNotHandrolled
       - test: framework/contracts/analyzers.TestSweepCoreFileUsingTheBatteryIsComposition
       - test: framework/contracts/analyzers.TestSweepCoreUnmountedSourceNeedsASegmentBoundary
+  - id: battery-signal-covers-the-module
+    rule: A vendor import counts as a battery's signal when it is the listed module, one of its major versions, or a package under either, so a new /vN needs no new entry.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestBatterySignalReadsModuleVersions
+  - id: email-import-excuses-html-only
+    rule: Importing battery/email turns off the hand-rolled HTML page check for that file and no other check.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestEmailImportExcusesOnlyHTML
+  - id: advice-names-real-identifiers
+    rule: A Go name of this module written in the rule catalog or in an analyzer's message exists in the module.
+    enforced_by:
+      - test: framework/docs.TestVerifyAdviceNamesRealIdentifiers
   - id: raw-sql-table-positions
     rule: A raw query names an entity's table only right after FROM, INTO, UPDATE or JOIN.
     enforced_by:
