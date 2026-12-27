@@ -125,11 +125,13 @@ var formGuides = map[string]componentGuide{
 		},
 		Examples: []componentExample{
 			{
-				ID:          "example",
-				Title:       "Wide form with sticky side panel",
-				Description: "Wide: true on Form lifts the measure cap so FormFrame splits into two columns whenever its container reaches 48rem (and stacks cleanly in narrower columns or on phones). Submit to see both Main and Side values carried in one GET form.",
-				RenderCtx:   exampleFormFrameWidePanel,
-				Source:      []string{"exampleFormFrameWidePanel"},
+				ID:               "example",
+				Title:            "Wide form with sticky side panel",
+				Description:      "On a wide screen, open fullscreen and choose 820px for two columns. Choose 640px to stack them. The frame needs 48rem to split, and presets stop at the available width.",
+				RenderCtx:        exampleFormFrameWidePanel,
+				Fullscreen:       true,
+				FullscreenPadded: true,
+				Source:           []string{"exampleFormFrameWidePanel"},
 			},
 			{
 				ID:          "narrow",

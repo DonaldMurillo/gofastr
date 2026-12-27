@@ -99,8 +99,8 @@ var layoutGuides = map[string]componentGuide{
 			},
 			{
 				ID:          "auto-fill",
-				Title:       "Auto-fill preserves track width",
-				Description: "Drag or switch width presets: with Fill: true, two items keep their 14rem grid track width instead of stretching across the entire row.",
+				Title:       "Auto-fill reserves empty columns",
+				Description: "Each column has a 14rem minimum. With Fill: true, empty columns keep their share of the row. Narrow the pane to fit only two columns, then one.",
 				Demo:        exampleGridAutoFill,
 				Source:      []string{"exampleGridAutoFill"},
 			},
@@ -662,7 +662,7 @@ func exampleGridAutoFill() render.HTML {
 		ui.Grid(ui.GridConfig{Min: "14rem", Gap: ui.GapMD, Fill: true},
 			ui.Card(ui.CardConfig{
 				Heading:     "Starter",
-				Description: "Keeps its 14rem track width instead of stretching across the row.",
+				Description: "Shares the row with every column that fits.",
 				Variant:     ui.CardOutlined,
 			}),
 			ui.Card(ui.CardConfig{
