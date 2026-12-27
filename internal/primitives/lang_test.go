@@ -1842,6 +1842,49 @@ export class InlineCalc { inc = (x: number): number => x + 1; host: string; }
 				{"inline-class-prop-typed-arrow-body", "InlineCalc { inc = (x: number): number => x + 1;", "InlineCalc { inc = (x: number): number => x + 9;"},
 			},
 		},
+		{
+			name: "multi-var-and-nested-generics",
+			base: `export const a = (x: number): number => x, b = (v: string): string => v;
+export const blkA = (x: number): number => { return x; }, blkB = (v: string): string => { return v; };
+export const rec: Record<string, number> = { x: 1, y: 2 }, cmp = 1 < 2 ? 3 : 4, tail = (z: boolean): boolean => z;
+export class API {
+  run<T extends Record<string, unknown>>(x: T): T {
+    return x;
+  }
+  deep<K, V extends Map<K, Array<string>>>(m: V): V {
+    return m;
+  }
+  async *stream<T extends Record<string, (a: number) => void>>(item: T): AsyncGenerator<T> {
+    yield item;
+  }
+  private secret<T extends Record<string, unknown>>(x: T): T {
+    return x;
+  }
+}
+export class InlineAPI { run<T extends Record<string, unknown>>(x: T): T { return x; } }
+`,
+			expectChange: []apiSurfaceCase{
+				{"multi-var-second-arrow-add-param", "b = (v: string): string => v;", "b = (v: string, k: number): string => v;"},
+				{"multi-var-first-arrow-add-param", "export const a = (x: number): number => x,", "export const a = (x: number, y: number): number => x,"},
+				{"multi-var-remove-second", ", b = (v: string): string => v", ""},
+				{"multi-var-block-second-param", "blkB = (v: string): string => { return v; };", "blkB = (v: string, k: boolean): string => { return v; };"},
+				{"multi-var-after-record-and-cmp", "tail = (z: boolean): boolean => z;", "tail = (z: number): boolean => z;"},
+				{"nested-generic-method-add-param", "run<T extends Record<string, unknown>>(x: T): T", "run<T extends Record<string, unknown>>(x: T, strict: boolean): T"},
+				{"nested-generic-method-remove", "  run<T extends Record<string, unknown>>(x: T): T {\n    return x;\n  }\n", ""},
+				{"deep-nested-generic-method-constraint", "Map<K, Array<string>>", "Map<K, Array<number>>"},
+				{"nested-generic-arrow-constraint-method", "stream<T extends Record<string, (a: number) => void>>(item: T)", "stream<T extends Record<string, (a: string) => void>>(item: T)"},
+				{"inline-nested-generic-method-param", "InlineAPI { run<T extends Record<string, unknown>>(x: T): T", "InlineAPI { run<T extends Record<string, unknown>>(x: T, y: number): T"},
+			},
+			expectStable: []apiSurfaceCase{
+				{"multi-var-first-expr-body", "export const a = (x: number): number => x,", "export const a = (x: number): number => x + 1,"},
+				{"multi-var-second-expr-body", "b = (v: string): string => v;", "b = (v: string): string => v.trim();"},
+				{"multi-var-block-bodies", "{ return x; }, blkB = (v: string): string => { return v; };", "{ return x + 1; }, blkB = (v: string): string => { return v.trim(); };"},
+				{"nested-generic-method-body", "    return x;", "    return { ...x };"},
+				{"deep-nested-generic-method-body", "    return m;", "    return new Map(m) as V;"},
+				{"private-nested-generic-method", "  private secret<T extends Record<string, unknown>>(x: T): T", "  private secret<T extends Record<string, string>>(x: T, y: number): T"},
+				{"inline-nested-generic-method-body", "InlineAPI { run<T extends Record<string, unknown>>(x: T): T { return x; } }", "InlineAPI { run<T extends Record<string, unknown>>(x: T): T { return { ...x }; } }"},
+			},
+		},
 	}
 	for _, s := range suites {
 		t.Run(s.name, func(t *testing.T) {
@@ -1890,6 +1933,46 @@ class API:
 			{"edit-nested-method-body", "            return self.port > 0", "            return self.port >= 0"},
 			{"edit-private-nested-class", "        secret: int = 1", "        secret: str = \"2\""},
 			{"edit-private-deep-nested-class", "            token: str = \"x\"", "            token: str = \"y\""},
+		},
+	)
+}
+
+func TestLanguageAdapterRustMacroExport(t *testing.T) {
+	rs := RustAdapter()
+	onlyMacro := []byte("#[macro_export]\nmacro_rules! configure {\n    () => { 1 };\n}\n")
+	if got, ok := rs.APISurface(TriggerExportedAPI, onlyMacro); !ok || got == "" {
+		t.Fatalf("expected non-empty API surface for #[macro_export] macro_rules!, got ok=%v surface=%q", ok, got)
+	}
+	base := []byte(`#[macro_export]
+macro_rules! configure {
+    () => { 1 };
+    ($x:expr) => { $x + 1 };
+}
+
+#[macro_export] macro_rules! inline_mac { () => { 10 }; }
+
+#[macro_export(local_inner_macros)]
+macro_rules! paren_mac (
+    ($k:ident) => { stringify!($k) };
+);
+
+macro_rules! internal_only {
+    () => { 99 };
+}
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"remove-exported-macro", "#[macro_export]\nmacro_rules! configure {\n    () => { 1 };\n    ($x:expr) => { $x + 1 };\n}\n", ""},
+			{"rename-exported-macro", "macro_rules! configure {", "macro_rules! setup {"},
+			{"change-exported-macro-matcher", "($x:expr) => { $x + 1 };", "($x:expr, $y:expr) => { $x + 1 };"},
+			{"remove-inline-exported-macro", "#[macro_export] macro_rules! inline_mac { () => { 10 }; }\n", ""},
+			{"change-paren-macro-matcher", "($k:ident) => { stringify!($k) };", "($k:ty) => { stringify!($k) };"},
+			{"change-macro-export-attr-arg", "#[macro_export(local_inner_macros)]", "#[macro_export]"},
+		},
+		[]apiSurfaceCase{
+			{"edit-exported-macro-expansion-body", "() => { 1 };", "() => { 2 };"},
+			{"edit-inline-exported-macro-body", "{ 10 }", "{ 20 }"},
+			{"edit-internal-non-exported-macro", "() => { 99 };", "($a:expr) => { $a };"},
 		},
 	)
 }
