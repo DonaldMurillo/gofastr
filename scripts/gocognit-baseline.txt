@@ -2014,7 +2014,6 @@
 26 framework/headless/datepicker.go (DatePickerProps).check
 17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
 21 framework/headless/feedback.go Alert
-19 framework/headless/gallery.go galleryItem
 16 framework/headless/harness_test.go TestATextBindNeedsAFillablePart
 16 framework/headless/harness_test.go TestEveryCaseMeetsTheUniversalContract
 31 framework/headless/harness_test.go TestEveryControlHasAName

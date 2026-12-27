@@ -340,7 +340,7 @@ TriggerOnly hides the inline slot so heavy full-viewport shells can stay inside 
 
 === Gallery / a gallery with captions ===
 every item is a real link to the full image, so the gallery works with no script at all
-<ul aria-label="Screenshots"><li data-cui-internal=""><figure><a href="/one.png"><img alt="The dashboard" height="150" src="/one.png" width="200"></a><figcaption>Overview</figcaption></figure></li><li data-cui-internal=""><a href="/two.png"><img alt="The settings" height="150" src="/two-thumb.png" width="200"></a></li></ul>
+<ul aria-label="Screenshots"><li data-cui-internal=""><figure><a href="/one.png"><img alt="The dashboard" height="150" src="/one.png" width="200"></a><figcaption><span>Overview</span></figcaption></figure></li><li data-cui-internal=""><a href="/two.png"><img alt="The settings" height="150" src="/two-thumb.png" width="200"></a></li></ul>
 
 === Gallery / a gallery with per-item hrefs ===
 a caller's href replaces the full-image fallback per item, and an unsafe one degrades instead of shipping
@@ -348,7 +348,7 @@ a caller's href replaces the full-image fallback per item, and an unsafe one deg
 
 === Gallery / a gallery wired to a lightbox ===
 the click opens the named overlay through the widget runtime's open contract, and the anchor keeps the full-image href for a reader with no script
-<ul aria-label="Shots"><li data-cui-internal=""><figure><a data-cui-deeplink="src=%2Fone.png&amp;alt=The%20dashboard&amp;group=docs-gallery&amp;caption=Overview" data-cui-open="docs" data-fui-lightbox-group="docs-gallery" href="/one.png"><img alt="The dashboard" height="150" src="/one.png" width="200"></a><figcaption>Overview</figcaption></figure></li></ul>
+<ul aria-label="Shots"><li data-cui-internal=""><figure><a data-cui-deeplink="src=%2Fone.png&amp;alt=The%20dashboard&amp;group=docs-gallery&amp;caption=Overview" data-cui-open="docs" data-fui-lightbox-group="docs-gallery" href="/one.png"><img alt="The dashboard" height="150" src="/one.png" width="200"></a><figcaption><span>Overview</span></figcaption></figure></li></ul>
 
 === Grid / minimum column and gap ===
 Min is a floor — a column never gets narrower than the named step before the grid gives one up — and the name is what keeps the floor wired: the framework's Grid took a free-form Min that nothing read, so every auto-fit grid was the default width whatever its author asked

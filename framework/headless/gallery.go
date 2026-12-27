@@ -98,24 +98,7 @@ func galleryItem(b Box, i int, it GalleryItem, p GalleryProps) render.HTML {
 		linkAttrs[k] = v
 	}
 	if p.Lightbox.Name != "" {
-		group := p.Lightbox.Group
-		if group == "" {
-			group = p.Lightbox.Name + "-gallery"
-		}
-		src := urlsafe.Clean(it.Src, urlsafe.ImageSource)
-		if src == "" {
-			src = "/__gofastr/blank.png"
-		}
-		dl := "src=" + deeplinkEscape(src) +
-			"&alt=" + deeplinkEscape(scrubControlBytes(it.Alt)) +
-			"&group=" + deeplinkEscape(group)
-		if it.Caption != "" {
-			dl += "&caption=" + deeplinkEscape(scrubControlBytes(it.Caption))
-		}
-		linkAttrs["data-cui-open"] = p.Lightbox.Name
-		linkAttrs["data-cui-deeplink"] = dl
-		//gofastr:allow(layerprefix) the gallery link carries the framework lightbox module's group key by explicit Wiring; the hui family is the unwired render
-		linkAttrs["data-fui-lightbox-group"] = group
+		galleryApplyLightboxAttrs(linkAttrs, p.Lightbox, it)
 	}
 	img := b.El("img", PartBody, Attrs(map[string]string{
 		"src":    thumb,
@@ -129,7 +112,28 @@ func galleryItem(b Box, i int, it GalleryItem, p GalleryProps) render.HTML {
 	return b.El("li", PartControl, Internal(nil),
 		b.El("figure", PartHeader, nil,
 			b.El("a", PartLabel, linkAttrs, img),
-			b.El("figcaption", PartText, nil, render.Text(scrubControlBytes(it.Caption)))))
+			b.El("figcaption", PartText, nil, render.Tag("span", nil, render.Text(scrubControlBytes(it.Caption))))))
+}
+
+func galleryApplyLightboxAttrs(linkAttrs html.Attrs, lb GalleryLightbox, it GalleryItem) {
+	group := lb.Group
+	if group == "" {
+		group = lb.Name + "-gallery"
+	}
+	src := urlsafe.Clean(it.Src, urlsafe.ImageSource)
+	if src == "" {
+		src = "/__gofastr/blank.png"
+	}
+	dl := "src=" + deeplinkEscape(src) +
+		"&alt=" + deeplinkEscape(scrubControlBytes(it.Alt)) +
+		"&group=" + deeplinkEscape(group)
+	if it.Caption != "" {
+		dl += "&caption=" + deeplinkEscape(scrubControlBytes(it.Caption))
+	}
+	linkAttrs["data-cui-open"] = lb.Name
+	linkAttrs["data-cui-deeplink"] = dl
+	//gofastr:allow(layerprefix) the gallery link carries the framework lightbox module's group key by explicit Wiring; the hui family is the unwired render
+	linkAttrs["data-fui-lightbox-group"] = group
 }
 
 // deeplinkEscape encodes a deeplink key or value for the runtime's split on & and = and its decodeURIComponent.
