@@ -325,7 +325,7 @@ func storeBehaviorEntry(name string, e *BehaviorEntry) *Behavior {
 
 // IsMarkerAttr reports whether name is the attribute of a registered marker.
 func IsMarkerAttr(name string) bool {
-	prepare()
+	Prepare()
 	mu.RLock()
 	ok := behaviorMarkerAttrs[name]
 	mu.RUnlock()
@@ -334,7 +334,7 @@ func IsMarkerAttr(name string) bool {
 
 // LookupBehavior returns the behaviour registered under name.
 func LookupBehavior(name string) (*BehaviorEntry, bool) {
-	prepare()
+	Prepare()
 	mu.RLock()
 	e, ok := behaviors[name]
 	mu.RUnlock()
@@ -348,7 +348,7 @@ func LookupBehavior(name string) (*BehaviorEntry, bool) {
 
 // Behaviors returns every registered behaviour, sorted by name.
 func Behaviors() []*BehaviorEntry {
-	prepare()
+	Prepare()
 	mu.RLock()
 	if behaviorsCache != nil {
 		out := slices.Clone(behaviorsCache)
@@ -380,7 +380,7 @@ type BehaviorMarkerMatch struct {
 // BehaviorMarkerIndex returns a read-only map from data-* attribute name to matching behaviors.
 // Callers must not mutate the returned map or its slices.
 func BehaviorMarkerIndex() map[string][]BehaviorMarkerMatch {
-	prepare()
+	Prepare()
 	mu.RLock()
 	if markerIndexCache != nil {
 		idx := markerIndexCache

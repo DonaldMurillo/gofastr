@@ -62,7 +62,7 @@ func RegisterDataBlock(id string, fn func() []byte) {
 
 // DataBlocksHTML renders every registered data block as inert JSON script elements.
 func DataBlocksHTML() string {
-	prepare()
+	Prepare()
 	mu.Lock()
 	blocks := make([]dataBlock, 0, len(dataBlocks))
 	for _, id := range slices.Sorted(maps.Keys(dataBlocks)) {

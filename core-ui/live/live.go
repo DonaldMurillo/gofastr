@@ -1,5 +1,5 @@
 // Package live registers the browser modules for live data: live, live-region, live-field,
-// live-value and live-write. A program serving live content imports it for the registrations.
+// live-value and live-write. framework/live registers them on first use.
 package live
 
 import (

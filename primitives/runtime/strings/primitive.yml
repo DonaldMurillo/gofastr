@@ -14,6 +14,10 @@ invariants:
     rule: StringsJSON holds only phrases whose text in the request's locale differs from their English, placeholders unfilled, and is nil when none does.
     enforced_by:
       - test: core-ui/runtime/hosttest.TestStringsJSONCarriesOnlyTranslations
+  - id: string-readers-run-the-preparers
+    rule: RegisteredStrings and StringsJSON run every function registry.OnPrepare queued before they read, so a phrase a kit package registers lazily is in the first answer.
+    enforced_by:
+      - test: core-ui/runtime.TestStringReadersRunThePreparers
   - id: no-zero-phrase
     rule: RegisterStrings panics on a zero Phrase.
     enforced_by:

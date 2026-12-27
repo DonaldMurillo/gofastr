@@ -311,7 +311,10 @@ func runResolvers(src *[]func(string) bool, flag *atomic.Bool, name string, exis
 	return false
 }
 
-func prepare() {
+// Prepare runs every function OnPrepare queued and returns once they are done.
+// Reads of the catalog call it themselves; a reader of another list those
+// functions fill calls it first.
+func Prepare() {
 	if !hasPreparers.Load() {
 		return
 	}
@@ -335,7 +338,7 @@ func prepare() {
 
 // Freeze marks the catalog built; RegisterStyle and RegisterBehavior then refuse new names.
 func Freeze() {
-	prepare()
+	Prepare()
 	prepareMu.Lock()
 	defer prepareMu.Unlock()
 	mu.Lock()
@@ -408,7 +411,7 @@ func RegisterRuntimeStyle(name string, fn func(style.Theme) string, opts ...Opti
 
 // Lookup returns the entry registered under name.
 func Lookup(name string) (*Entry, bool) {
-	prepare()
+	Prepare()
 	mu.RLock()
 	e, ok := entries[name]
 	mu.RUnlock()
@@ -417,7 +420,7 @@ func Lookup(name string) (*Entry, bool) {
 
 // All returns a snapshot of every registered entry, sorted by name.
 func All() []*Entry {
-	prepare()
+	Prepare()
 	mu.RLock()
 	out := make([]*Entry, 0, len(entries))
 	for _, e := range entries {
