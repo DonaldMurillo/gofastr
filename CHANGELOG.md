@@ -131,6 +131,8 @@ few lines, and link the PR or the docs page for the rest.
   - `ui.FileUpload` and `ui.FileDropzone` refuse a file outside `Accept`, picked or
     dropped. If you list only MIME types, add the extensions (`.csv,text/csv`):
     Windows can report a CSV as a spreadsheet. The server must still check files.
+    The message is a new phrase, `ui.fileUpload.wrongType`: add it to your own
+    translations.
   - Choosing another file clears the error the server left on the field.
   - Going back to a page left in fullscreen shows it closed and lets it scroll.
     `ui.Workbench` scrolls by touch in fullscreen, and a `ui.PaneHost` drawer no
