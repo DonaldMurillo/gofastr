@@ -24,6 +24,8 @@ const bulkJobMaxAttempts = 5
 
 var errBulkJobsUnbound = errors.New("admin: BulkJobs is not bound to the entity UI yet; pass it as admin.Config.BulkJobs so Init binds it")
 
+var errBulkJobNeedsSession = errors.New("admin: queued bulk jobs require an interactive session, not a scoped token")
+
 // PrincipalFunc rebuilds userID's request context with their current roles in
 // tenant, or errors to stop the run.
 type PrincipalFunc func(ctx context.Context, userID, tenant string) (context.Context, error)
@@ -74,10 +76,13 @@ func (j *BulkJobs) bound() *entityui.UI {
 	return j.ui
 }
 
-// Enqueue implements entityui.JobRunner; it errors before Bind.
+// Enqueue implements entityui.JobRunner; it errors before Bind or for a scoped token caller.
 func (j *BulkJobs) Enqueue(ctx context.Context, job entityui.BulkJob) error {
 	if j.bound() == nil {
 		return errBulkJobsUnbound
+	}
+	if _, scoped := auth.TokenScopes(ctx); scoped {
+		return errBulkJobNeedsSession
 	}
 	payload, err := json.Marshal(bulkJobPayload{ID: job.ID})
 	if err != nil {

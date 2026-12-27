@@ -53,6 +53,26 @@ func (m *AuthManager) requireSessionUser(w http.ResponseWriter, r *http.Request,
 	return ok
 }
 
+func (m *AuthManager) requireTwoFASession(w http.ResponseWriter, r *http.Request, sess *Session) bool {
+	if sess.PendingTwoFactor {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return false
+	}
+	if sess.TwoFactorVerified {
+		return true
+	}
+	on, err := m.twoFactorEnabled(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
+		return false
+	}
+	if on {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+		return false
+	}
+	return true
+}
+
 func browserAccountOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rejectInProcessAccountOperation(w, r) {
