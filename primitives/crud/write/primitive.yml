@@ -205,6 +205,12 @@ invariants:
     enforced_by:
       - test: framework/crud.TestSimpleCreateSkipsTransaction
       - test: framework/crud.TestComplexCreateUsesTransaction
+  - id: simple-create-settles
+    rule: A create that skips the transaction has no rollback, so once started it runs on for createSettleTime after its caller cancels and runs no hook registered after the path was chosen; neither can report a failure for a row that is stored.
+    enforced_by:
+      - test: framework/crud.TestSimpleCreateOutlivesCancel
+      - test: framework/crud.TestSimpleCreateIgnoresAHookRegisteredMidway
+      - test: framework/crud.TestOutliveCancelStopsAfterTheGrace
 decisions:
   - id: foreign-key-skips-relation-reachable
     date: 2026-11-14
