@@ -610,20 +610,12 @@ func blankPythonStructure(src []byte) []byte {
 	return scanPythonText(src, true)
 }
 
-func scanPythonText(src []byte, blankTriple bool) []byte {
+func scanPythonText(src []byte, blankStrings bool) []byte {
 	out := slices.Clone(src)
 	for i := 0; i < len(out); {
 		c := out[i]
 		if c == '"' || c == '\'' {
-			if i+2 < len(out) && out[i+1] == c && out[i+2] == c {
-				next := skipTripleQuoted(out, i, c)
-				if blankTriple {
-					blankSpanKeepNewlines(out, i+3, max(i+3, next-3))
-				}
-				i = next
-			} else {
-				i = skipQuoted(out, i, c)
-			}
+			i = scanPythonQuoted(out, i, c, blankStrings)
 			continue
 		}
 		if c == '#' {
@@ -633,6 +625,25 @@ func scanPythonText(src []byte, blankTriple bool) []byte {
 		i++
 	}
 	return out
+}
+
+func scanPythonQuoted(out []byte, i int, quote byte, blankStrings bool) int {
+	if i+2 < len(out) && out[i+1] == quote && out[i+2] == quote {
+		next := skipTripleQuoted(out, i, quote)
+		if blankStrings {
+			blankSpanKeepNewlines(out, i+3, max(i+3, next-3))
+		}
+		return next
+	}
+	next := skipQuoted(out, i, quote)
+	if blankStrings {
+		end := next
+		if end > i+1 && out[end-1] == quote {
+			end--
+		}
+		blankSpanKeepNewlines(out, i+1, max(i+1, end))
+	}
+	return next
 }
 
 func skipTripleQuoted(b []byte, start int, quote byte) int {
@@ -1963,13 +1974,43 @@ func nextJSInlineMember(rawBody, structBody string, pos int) (string, int) {
 		return normalizeBlockLines([]string{chunk}), nextPos
 	}
 	if reJSClassProp.MatchString(structRest) {
-		end := findJSInlineStmtEnd(structRest)
-		if reJSPrivate.MatchString(structRest) {
-			return "", pos + end
-		}
-		return normalizeBlockLines([]string{rawRest[:end]}), pos + end
+		return jsInlineClassPropMember(rawRest, structRest, pos)
 	}
 	return "", pos + skipJSInlineUnknown(structRest)
+}
+
+func jsInlineClassPropMember(rawRest, structRest string, pos int) (string, int) {
+	var st jsHeaderState
+	chunk, bodyCol, _ := scanJSHeaderLine(rawRest, structRest, &st)
+	if bodyCol >= 0 && jsStructHasFuncExpr(structRest[:bodyCol]) {
+		nextPos := pos + skipBalancedBraces(structRest, bodyCol)
+		if reJSPrivate.MatchString(structRest) {
+			return "", nextPos
+		}
+		return normalizeBlockLines([]string{chunk}), nextPos
+	}
+	end := findJSInlineStmtEnd(structRest)
+	if reJSPrivate.MatchString(structRest) {
+		return "", pos + end
+	}
+	return normalizeBlockLines([]string{rawRest[:end]}), pos + end
+}
+
+func jsStructHasFuncExpr(s string) bool {
+	return strings.Contains(s, "=>") || strings.Contains(s, "function")
+}
+
+func jsStructRangeHasFuncExpr(structLines []string, start, end, bodyCol int) bool {
+	for idx := start; idx <= end; idx++ {
+		seg := structLines[idx]
+		if idx == end && bodyCol >= 0 && bodyCol <= len(seg) {
+			seg = seg[:bodyCol]
+		}
+		if jsStructHasFuncExpr(seg) {
+			return true
+		}
+	}
+	return false
 }
 
 func findJSInlineStmtEnd(s string) int {
@@ -2006,29 +2047,48 @@ func jsClassMemberSurface(lines, structLines []string, j int, className string) 
 		return "", j
 	}
 	if jsClassMethodName(sline) != "" {
-		mHeader, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
-		next := endIdx
-		if bodyCol >= 0 {
-			if bodyEnd := braceBlockEndAt(structLines, endIdx, bodyCol); bodyEnd > endIdx+1 {
-				next = bodyEnd - 1
-			}
-		}
-		if reJSPrivate.MatchString(sline) {
-			return "", next
-		}
-		return className + "." + mHeader, next
+		return jsClassCallableSurface(lines, structLines, j, className)
 	}
 	if strings.HasPrefix(trimmed, "static") && strings.Contains(sline, "{") {
 		return "", max(j, braceBlockEnd(structLines, j)-1)
 	}
 	if reJSClassProp.MatchString(sline) {
-		prop, endIdx := collectStatementUntilSemiOrClose(lines, structLines, j)
-		if reJSPrivate.MatchString(sline) {
-			return "", endIdx
-		}
-		return className + "." + prop, endIdx
+		return jsClassPropSurface(lines, structLines, j, className)
 	}
 	return "", j
+}
+
+func jsClassCallableSurface(lines, structLines []string, j int, className string) (string, int) {
+	mHeader, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
+	next := endIdx
+	if bodyCol >= 0 {
+		if bodyEnd := braceBlockEndAt(structLines, endIdx, bodyCol); bodyEnd > endIdx+1 {
+			next = bodyEnd - 1
+		}
+	}
+	if reJSPrivate.MatchString(structLines[j]) {
+		return "", next
+	}
+	return className + "." + mHeader, next
+}
+
+func jsClassPropSurface(lines, structLines []string, j int, className string) (string, int) {
+	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
+	if bodyCol >= 0 && jsStructRangeHasFuncExpr(structLines, j, endIdx, bodyCol) {
+		next := endIdx
+		if bodyEnd := braceBlockEndAt(structLines, endIdx, bodyCol); bodyEnd > endIdx+1 {
+			next = bodyEnd - 1
+		}
+		if reJSPrivate.MatchString(structLines[j]) {
+			return "", next
+		}
+		return className + "." + header, next
+	}
+	prop, propEnd := collectStatementUntilSemiOrClose(lines, structLines, j)
+	if reJSPrivate.MatchString(structLines[j]) {
+		return "", propEnd
+	}
+	return className + "." + prop, propEnd
 }
 
 var (
@@ -2611,6 +2671,9 @@ func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, t
 			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 			_, rest, _ := strings.Cut(stmt, ":")
 			return className + "." + fm[1] + ":" + strings.Join(strings.Fields(rest), " "), endIdx
+		}
+		if rawFM := rePyField.FindStringSubmatch(strings.TrimSpace(bodyLines[i])); rawFM != nil {
+			return className + "." + rawFM[1] + ":" + strings.Join(strings.Fields(rawFM[2]), " "), i
 		}
 		return className + "." + fm[1] + ":" + strings.Join(strings.Fields(fm[2]), " "), i
 	}
