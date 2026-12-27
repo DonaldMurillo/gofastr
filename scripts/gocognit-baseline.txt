@@ -2983,7 +2983,6 @@
 19 internal/telemetry/writer_review_internal_test.go TestWindowEndKeepsTheNewestLongLines
 17 internal/telemetry/writer_test.go TestWriterHoldsTheDiskCap
 20 internal/telemetry/writer_test.go TestWriterWritesDayFilesTheStoreReads
-22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
 21 internal/testapps/ecommerce/app/entities/client/client.go sseLineSplitter

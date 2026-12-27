@@ -25,7 +25,7 @@ package main
 // scopes, the resolver the read side already used. Pinned sibling read-half guard:
 // include=order must not surface a foreign order. Harness:
 // seed_guard_test.go (bootSeededStorefront / e2eAuthedClient — the
-// per-user variant below), e2e_test.go (e2eDo / e2eFreeAddr /
+// per-user variant below), e2e_test.go (e2eDo /
 // e2eWaitReady); sibling test: orders_total_security_test.go (field
 // spellings).
 

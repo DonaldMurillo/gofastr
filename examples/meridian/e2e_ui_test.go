@@ -56,10 +56,9 @@ func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 	if prepare != nil {
 		prepare(dir)
 	}
-	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
-	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
 	serverLog, err := os.CreateTemp(dir, "server-*.log")
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +79,7 @@ func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
-	e2eWaitReady(t, base)
+	base := e2eWaitReady(t, srv)
 	return base
 }
 

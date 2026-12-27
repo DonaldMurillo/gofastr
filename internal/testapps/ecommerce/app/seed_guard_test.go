@@ -122,7 +122,6 @@ func bootStorefrontLogged(t *testing.T) (base, logFile string) {
 	if err := build.Run(); err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
 	// guard.db is a fresh file every run, so the app spec's admin seed runs
@@ -131,15 +130,14 @@ func bootStorefrontLogged(t *testing.T) (base, logFile string) {
 	if seedPw == "" {
 		seedPw = "guard-seed-admin-pw"
 	}
-	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "guard.db"),
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "DATABASE_URL=file:"+filepath.Join(dir, "guard.db"),
 		"ADMIN_SEED_PASSWORD="+seedPw)
 	e2eCaptureServerLog(t, srv, dir)
 	if err := srv.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base = "http://" + addr
-	e2eWaitReady(t, base)
+	base = e2eWaitReady(t, srv)
 	return base, srv.Stdout.(*os.File).Name()
 }
 
