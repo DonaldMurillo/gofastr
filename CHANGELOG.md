@@ -94,6 +94,21 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr verify` gives advice that compiles, and misses less.** Its rule
+  texts named functions that do not exist, such as `auth.BFF` and `ui.Toast`.
+  An app that wires auth with `auth.WithBFFPosture` is no longer told that auth
+  is not wired. `GOFASTR2002` now recognises the svix SDK and the `/v2` and later
+  versions of the modules it knows. Importing `battery/email` turns off only
+  the HTML page check (`GOFASTR2007`) in that file, so a file that also handles
+  sessions or uploads by hand can report new findings.
+
+- **`gofastr audit code` and `gofastr audit ui` print the same report on every
+  run.** Findings no longer change order between runs, and a route that fails
+  is listed once instead of once per viewport.
+
+- **A metric band of five or six items on a phone has no border on its outer
+  edge.**
+
 - **Two copies of one inbound webhook that arrive together run once, not twice.**
   This needs a `Queue`, a `DedupeKeyFunc` and `SQLInboundStore` or
   `MemoryInboundStore`. A delivery for which `DedupeKeyFunc` returns an empty
