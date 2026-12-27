@@ -1097,10 +1097,11 @@ func (p *checkGoPkg) collectTransitiveCallsMode(root *checkFuncInfo, visited map
 		return
 	}
 	visited[root] = true
-	p.walkNodeTransitiveCalls(root.dir, root.decl.Body, root.file, root.imports, visited, seenExpr, skipUninvoked, out)
+	shadowed := collectFuncShadowedNames(root.decl)
+	p.walkNodeTransitiveCalls(root.dir, root.decl.Body, root.file, root.imports, shadowed, visited, seenExpr, skipUninvoked, out)
 }
 
-func (p *checkGoPkg) walkNodeTransitiveCalls(dir string, node ast.Node, file string, imp importAliases, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, skipUninvoked bool, out *[]callHit) {
+func (p *checkGoPkg) walkNodeTransitiveCalls(dir string, node ast.Node, file string, imp importAliases, shadowed map[string]bool, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, skipUninvoked bool, out *[]callHit) {
 	p.walkCallsMode(node, file, imp, skipUninvoked, func(h callHit) {
 		*out = append(*out, h)
 		for _, helper := range p.samePkgCallees(dir, h.call, h.imp) {
@@ -1113,6 +1114,19 @@ func (p *checkGoPkg) walkNodeTransitiveCalls(dir string, node ast.Node, file str
 		}
 		p.walkCallPkgVarInits(dir, h.call, visited, seenExpr, skipUninvoked, out)
 	})
+	if !skipUninvoked {
+		p.walkLiveRefHelpers(dir, node, imp, shadowed,
+			func(helper *checkFuncInfo) {
+				p.collectTransitiveCallsMode(helper, visited, seenExpr, false, out)
+			},
+			func(pv pkgVarInit) {
+				if !seenExpr[pv.expr] {
+					seenExpr[pv.expr] = true
+					p.walkPkgVarTransitiveCalls(dir, pv, visited, seenExpr, false, out)
+				}
+			},
+		)
+	}
 }
 
 func (p *checkGoPkg) walkCallPkgVarInits(dir string, call *ast.CallExpr, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, skipUninvoked bool, out *[]callHit) {
@@ -1134,7 +1148,127 @@ func (p *checkGoPkg) walkPkgVarTransitiveCalls(dir string, pv pkgVarInit, visite
 	if fl, ok := unwrapCallFun(pv.expr).(*ast.FuncLit); ok {
 		target = fl.Body
 	}
-	p.walkNodeTransitiveCalls(dir, target, pv.file, pv.imports, visited, seenExpr, skipUninvoked, out)
+	p.walkNodeTransitiveCalls(dir, target, pv.file, pv.imports, nil, visited, seenExpr, skipUninvoked, out)
+}
+
+func collectFuncShadowedNames(decl *ast.FuncDecl) map[string]bool {
+	out := map[string]bool{}
+	if decl == nil {
+		return out
+	}
+	addFieldNames(decl.Recv, out)
+	if decl.Type != nil {
+		addFieldNames(decl.Type.Params, out)
+		addFieldNames(decl.Type.Results, out)
+	}
+	if decl.Body != nil {
+		collectLocalDeclaredNames(decl.Body, out)
+	}
+	return out
+}
+
+func addFieldNames(fl *ast.FieldList, out map[string]bool) {
+	if fl == nil {
+		return
+	}
+	for _, f := range fl.List {
+		for _, nm := range f.Names {
+			out[nm.Name] = true
+		}
+	}
+}
+
+func collectLocalDeclaredNames(body *ast.BlockStmt, out map[string]bool) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		recordLocalDeclaredNode(n, out)
+		return true
+	})
+}
+
+func recordLocalDeclaredNode(n ast.Node, out map[string]bool) {
+	switch x := n.(type) {
+	case *ast.AssignStmt:
+		if x.Tok == token.DEFINE {
+			for _, lhs := range x.Lhs {
+				recordRangeIdent(lhs, out)
+			}
+		}
+	case *ast.ValueSpec:
+		for _, nm := range x.Names {
+			recordRangeIdent(nm, out)
+		}
+	case *ast.RangeStmt:
+		if x.Tok == token.DEFINE {
+			recordRangeIdent(x.Key, out)
+			recordRangeIdent(x.Value, out)
+		}
+	}
+}
+
+func recordRangeIdent(e ast.Expr, out map[string]bool) {
+	if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
+		out[id.Name] = true
+	}
+}
+
+func (p *checkGoPkg) walkLiveRefHelpers(dir string, node ast.Node, imp importAliases, shadowed map[string]bool, onFunc func(*checkFuncInfo), onPkgVar func(pkgVarInit)) {
+	if node == nil {
+		return
+	}
+	ast.Inspect(node, func(n ast.Node) bool {
+		if isDeadFalseIf(n) {
+			ifStmt := n.(*ast.IfStmt)
+			p.walkLiveRefHelpers(dir, ifStmt.Init, imp, shadowed, onFunc, onPkgVar)
+			p.walkLiveRefHelpers(dir, ifStmt.Else, imp, shadowed, onFunc, onPkgVar)
+			return false
+		}
+		return p.visitLiveRefHelperNode(dir, n, imp, shadowed, onFunc, onPkgVar)
+	})
+}
+
+func (p *checkGoPkg) visitLiveRefHelperNode(dir string, n ast.Node, imp importAliases, shadowed map[string]bool, onFunc func(*checkFuncInfo), onPkgVar func(pkgVarInit)) bool {
+	switch x := n.(type) {
+	case *ast.KeyValueExpr:
+		p.walkLiveRefHelpers(dir, x.Value, imp, shadowed, onFunc, onPkgVar)
+		return false
+	case *ast.SelectorExpr:
+		p.walkLiveRefHelpers(dir, x.X, imp, shadowed, onFunc, onPkgVar)
+		p.emitSelectorRefHelpers(dir, x, imp, onFunc)
+		return false
+	case *ast.Ident:
+		p.emitIdentRefHelpers(dir, x.Name, imp, shadowed, onFunc, onPkgVar)
+	}
+	return true
+}
+
+func (p *checkGoPkg) emitSelectorRefHelpers(dir string, sel *ast.SelectorExpr, imp importAliases, onFunc func(*checkFuncInfo)) {
+	if id, ok := sel.X.(*ast.Ident); ok {
+		if _, isImp := imp.byAlias[id.Name]; isImp {
+			return
+		}
+	}
+	for _, info := range p.funcsByDir[dir][sel.Sel.Name] {
+		if info.recv != "" {
+			onFunc(info)
+		}
+	}
+}
+
+func (p *checkGoPkg) emitIdentRefHelpers(dir, name string, imp importAliases, shadowed map[string]bool, onFunc func(*checkFuncInfo), onPkgVar func(pkgVarInit)) {
+	if name == "" || name == "_" || shadowed[name] {
+		return
+	}
+	if _, isImp := imp.byAlias[name]; isImp {
+		return
+	}
+	for _, info := range p.funcsByDir[dir][name] {
+		if info.recv == "" {
+			onFunc(info)
+		}
+	}
+	for _, pv := range p.pkgVarsByDir[dir][name] {
+		onPkgVar(pv)
+	}
 }
 
 func evalForbidCall(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
@@ -1213,10 +1347,11 @@ func (p *checkGoPkg) collectTransitiveIdentRefs(root *checkFuncInfo, visited map
 		return
 	}
 	visited[root] = true
-	p.walkNodeTransitiveIdentRefs(root.dir, root.decl.Body, root.file, root.imports, visited, seenExpr, out)
+	shadowed := collectFuncShadowedNames(root.decl)
+	p.walkNodeTransitiveIdentRefs(root.dir, root.decl.Body, root.file, root.imports, shadowed, visited, seenExpr, out)
 }
 
-func (p *checkGoPkg) walkNodeTransitiveIdentRefs(dir string, node ast.Node, file string, imp importAliases, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, out *[]identRefHit) {
+func (p *checkGoPkg) walkNodeTransitiveIdentRefs(dir string, node ast.Node, file string, imp importAliases, shadowed map[string]bool, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, out *[]identRefHit) {
 	p.walkLiveValueRefs(node, file, imp, func(r identRefHit) {
 		*out = append(*out, r)
 	})
@@ -1229,14 +1364,26 @@ func (p *checkGoPkg) walkNodeTransitiveIdentRefs(dir string, node ast.Node, file
 		}
 		if id, ok := unwrapCallFun(h.call.Fun).(*ast.Ident); ok {
 			for _, pv := range p.pkgVarsByDir[dir][id.Name] {
-				if seenExpr[pv.expr] {
-					continue
-				}
-				seenExpr[pv.expr] = true
-				p.walkNodeTransitiveIdentRefs(dir, pv.expr, pv.file, pv.imports, visited, seenExpr, out)
+				p.walkPkgVarIdentRefs(dir, pv, visited, seenExpr, out)
 			}
 		}
 	})
+	p.walkLiveRefHelpers(dir, node, imp, shadowed,
+		func(helper *checkFuncInfo) {
+			p.collectTransitiveIdentRefs(helper, visited, seenExpr, out)
+		},
+		func(pv pkgVarInit) {
+			p.walkPkgVarIdentRefs(dir, pv, visited, seenExpr, out)
+		},
+	)
+}
+
+func (p *checkGoPkg) walkPkgVarIdentRefs(dir string, pv pkgVarInit, visited map[*checkFuncInfo]bool, seenExpr map[ast.Expr]bool, out *[]identRefHit) {
+	if seenExpr[pv.expr] {
+		return
+	}
+	seenExpr[pv.expr] = true
+	p.walkNodeTransitiveIdentRefs(dir, pv.expr, pv.file, pv.imports, nil, visited, seenExpr, out)
 }
 
 func collectForbidCallViolations(hits []callHit, refs []identRefHit, targets []string) []string {
@@ -2262,6 +2409,18 @@ func (p *checkGoPkg) collectTransitiveFuncs(root *checkFuncInfo, visited map[*ch
 		}
 		p.collectCallPkgVarExprs(root.dir, h.call, seenExpr, exprs)
 	})
+	shadowed := collectFuncShadowedNames(root.decl)
+	p.walkLiveRefHelpers(root.dir, root.decl.Body, root.imports, shadowed,
+		func(helper *checkFuncInfo) {
+			p.collectTransitiveFuncs(helper, visited, seenExpr, out, exprs)
+		},
+		func(pv pkgVarInit) {
+			if !seenExpr[pv.expr] {
+				seenExpr[pv.expr] = true
+				*exprs = append(*exprs, pv)
+			}
+		},
+	)
 }
 
 func (p *checkGoPkg) collectCallPkgVarExprs(dir string, call *ast.CallExpr, seenExpr map[ast.Expr]bool, exprs *[]pkgVarInit) {

@@ -259,6 +259,7 @@ type Public = private
 type PublicBox struct{ hidden }
 type PublicBuf [midLen]byte
 var Default = makeDefault()
+var _, PublicPair = makePair()
 `
 	midSrc := `package store
 
@@ -279,6 +280,7 @@ type private int
 type unusedType int
 
 func makeDefault() int { return 1 }
+func makePair() (int, int) { return 1, 2 }
 `
 	write(t, root, "pkg/store/public.go", publicSrc)
 	write(t, root, "pkg/store/mid.go", midSrc)
@@ -336,9 +338,25 @@ func makeDefault() int { return 1 }
 			wantAlert: true,
 		},
 		{
+			name: "cross-file-tuple-var-inferred-from-unexported-func-sig",
+			file: "pkg/store/private.go",
+			edit: func(s string) string {
+				return strings.Replace(s, "func makePair() (int, int) { return 1, 2 }", `func makePair() (int, string) { return 1, "two" }`, 1)
+			},
+			wantAlert: true,
+		},
+		{
+			name: "cross-file-tuple-var-position-swap",
+			file: "pkg/store/public.go",
+			edit: func(s string) string {
+				return strings.Replace(s, "var _, PublicPair = makePair()", "var PublicPair, _ = makePair()", 1)
+			},
+			wantAlert: true,
+		},
+		{
 			name:      "cross-file-unexported-func-body-only-no-trigger",
 			file:      "pkg/store/private.go",
-			edit:      func(s string) string { return strings.Replace(s, "return 1", "return 2", 1) },
+			edit:      func(s string) string { return strings.Replace(s, "return 1, 2", "return 3, 4", 1) },
 			wantAlert: false,
 		},
 		{
