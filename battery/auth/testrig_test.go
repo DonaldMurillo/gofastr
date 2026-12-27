@@ -1081,7 +1081,7 @@ func newChallengeFixture(t *testing.T, cfg TwoFAConfig) *challengeFixture {
 		return serveJSON(rig.router, http.MethodPost, path, body, opts...)
 	}
 	f.login = func() string { return rig.loginCookie("guess@example.com", "guess-target-pw-1").Value }
-	secret, rawCodes := enrollAndVerifyTwoFA(t, rig.router, f.login())
+	secret, rawCodes, _ := enrollAndVerifyTwoFA(t, rig.router, f.login())
 	f.secret = secret
 	for _, c := range rawCodes {
 		f.backupCodes = append(f.backupCodes, c.(string))
@@ -1152,10 +1152,10 @@ func (g *twofaSplitRig) login(who string) (cookie, jwt string, pending bool) {
 	return mustCookie(g.t, w, "session_id").Value, resp.Token, resp.TwoFactorRequired
 }
 
-func (g *twofaSplitRig) enroll(s string) string {
+func (g *twofaSplitRig) enroll(s string) (string, string) {
 	g.t.Helper()
-	secret, _ := enrollAndVerifyTwoFA(g.t, g.r, s)
-	return secret
+	secret, _, stepped := enrollAndVerifyTwoFA(g.t, g.r, s)
+	return secret, stepped
 }
 
 func setupP17WithMagicLink(t *testing.T) (*AuthManager, *TwoFAPlugin, *MagicLinkPlugin, *router.Router) {
@@ -1171,7 +1171,7 @@ func setupP17WithMagicLink(t *testing.T) (*AuthManager, *TwoFAPlugin, *MagicLink
 		t.Fatalf("HashPassword: %v", err)
 	}
 	user := &BasicUser{ID: "u-1", Email: "alice@example.com", Roles: []string{"user"}}
-	rig.users.users["alice@example.com"] = &storeEntry{user: user, hash: hash}
+	rig.users.users["alice@example.com"] = &storeEntry{user: user, hash: hash, emailVerified: true}
 	rig.users.byID[user.ID] = rig.users.users["alice@example.com"]
 	if err := twofa.store.SetTwoFA(context.Background(), user.ID, &TwoFAState{Enabled: true, Secret: GenerateSecret(), Verified: true}); err != nil {
 		t.Fatalf("SetTwoFA: %v", err)
@@ -1191,7 +1191,7 @@ func loginAliceTest(t *testing.T, r http.Handler) string {
 func TestTOTPCodeNotReusableWithinWindow(t *testing.T) {
 	mgr, _, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	secret, _ := enrollAndVerifyTwoFA(t, r, cookie)
+	secret, _, _ := enrollAndVerifyTwoFA(t, r, cookie)
 
 	code := totpNow(secret)
 	wantCode(t, serveJSON(r, http.MethodPost, "/auth/2fa/challenge", map[string]string{"code": code}, sessionCookieOpt(loginAliceTest(t, r))), http.StatusOK)
@@ -1204,7 +1204,7 @@ func TestTOTPCodeNotReusableWithinWindow(t *testing.T) {
 func TestBackupCodesRejectsGetRequests(t *testing.T) {
 	mgr, _, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	enrollAndVerifyTwoFA(t, r, cookie)
+	_, _, cookie = enrollAndVerifyTwoFA(t, r, cookie)
 	w := serveReq(r, http.MethodGet, "/auth/2fa/backup-codes", nil, sessionCookieOpt(cookie))
 	if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "backup_codes") {
 		t.Fatalf("SECURITY: [csrf-safe-method] GET /auth/2fa/backup-codes regenerated codes (%d): %s", w.Code, w.Body.String())
@@ -1239,7 +1239,7 @@ func TestTwoFARegenerateDoesNotResurrect(t *testing.T) {
 		rigPlugins(NewCorePlugin().WithTwoFactorURL("/login/2fa"), NewTwoFAPlugin(TwoFAConfig{Store: wrapped})))
 	u := rig.seedUser("alice@test.com", "testpass")
 	cookie := rig.loginCookie("alice@test.com", "testpass").Value
-	enrollAndVerifyTwoFA(t, rig.router, cookie)
+	_, _, cookie = enrollAndVerifyTwoFA(t, rig.router, cookie)
 
 	fire.Store(true)
 	w := rig.do(http.MethodPost, "/auth/2fa/backup-codes", nil, sessionCookieOpt(cookie))
@@ -1885,16 +1885,76 @@ func TestMagicLinkConfirmRejectsCrossSite(t *testing.T) {
 	}
 }
 
+type toggleErrTwoFAStore struct {
+	TwoFAStore
+	failing atomic.Bool
+	err     error
+}
+
+func (e *toggleErrTwoFAStore) GetTwoFA(ctx context.Context, uid string) (*TwoFAState, error) {
+	if e.failing.Load() {
+		return nil, e.err
+	}
+	return e.TwoFAStore.GetTwoFA(ctx, uid)
+}
+
+func TestEmailVerification_RequiresSteppedUpSessionOn2FAAccount(t *testing.T) {
+	mgr, twofa, _, r := setupP17WithMagicLink(t)
+	ctx := context.Background()
+
+	preEnroll, err := mgr.SessionStore().Create(ctx, "u-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepped, err := mgr.SessionStore().Create(ctx, "u-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SessionStore().(SessionTwoFAMarker).MarkTwoFactorVerified(ctx, stepped.Token); err != nil {
+		t.Fatal(err)
+	}
+
+	evPlugin, err := PluginAs[*EmailVerificationPlugin](mgr, "email-verification")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawTok, err := createPurposeToken(ctx, evPlugin.store, purposeVerify, "u-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedTok := evPlugin.linkToken(rawTok, "alice@example.com")
+
+	sendReq := func(cookie string) *httptest.ResponseRecorder {
+		return serveReq(r, http.MethodPost, "/auth/send-verification", nil, withReqHeader("Sec-Fetch-Site", "same-origin"), sessionCookieOpt(cookie))
+	}
+	verifyReq := func(cookie string) *httptest.ResponseRecorder {
+		return serveReq(r, http.MethodGet, "/auth/verify-email?token="+url.QueryEscape(signedTok), nil, withReqHeader("Sec-Fetch-Site", "same-origin"), sessionCookieOpt(cookie))
+	}
+
+	wantCode(t, sendReq(preEnroll.Token), http.StatusForbidden)
+	wantCode(t, verifyReq(preEnroll.Token), http.StatusForbidden)
+
+	errStore := &toggleErrTwoFAStore{TwoFAStore: twofa.store, err: errors.New("2fa store down")}
+	errStore.failing.Store(true)
+	twofa.store = errStore
+	wantCode(t, sendReq(preEnroll.Token), http.StatusInternalServerError)
+	wantCode(t, verifyReq(preEnroll.Token), http.StatusInternalServerError)
+	errStore.failing.Store(false)
+
+	wantCode(t, sendReq(stepped.Token), http.StatusOK)
+	wantCode(t, verifyReq(stepped.Token), http.StatusOK)
+}
+
 // ─── Principal binding & pending session cleanup ────────────────────────────
 
 func TestRequireTwoFASplitCookiesRefused(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	T, _, _ := g.login("victim")
 	T2, _, _ := g.login("victim")
-	g.enroll(T2)
+	_, T2 = g.enroll(T2)
 
 	A0, _, _ := g.login("attacker")
-	secret := g.enroll(A0)
+	secret, _ := g.enroll(A0)
 	P, _, p1 := g.login("attacker")
 	V, _, p2 := g.login("attacker")
 	if !p1 || !p2 {
@@ -1916,14 +1976,14 @@ func TestRequireTwoFAJWTPlusOtherCookie(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	_, victimJWT, _ := g.login("victim")
 	T2, _, _ := g.login("victim")
-	g.enroll(T2)
+	_, T2 = g.enroll(T2)
 	A, _, _ := g.login("attacker")
 
 	g.ran = ""
 	if w := g.do(http.MethodGet, "/protected-jwt", "", victimJWT, A); w.Code == http.StatusOK || g.ran == g.victim.GetID() {
 		t.Fatalf("victim JWT + unenrolled attacker cookie passed: %d ran=%s", w.Code, g.ran)
 	}
-	g.enroll(A)
+	_, A = g.enroll(A)
 	g.ran = ""
 	if w := g.do(http.MethodGet, "/protected-jwt", "", victimJWT, A); w.Code == http.StatusOK || g.ran == g.victim.GetID() {
 		t.Fatalf("victim JWT + verified attacker cookie passed: %d ran=%s", w.Code, g.ran)
@@ -1938,7 +1998,7 @@ func TestTwoFADisableBoundToPrincipal(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	_, attackerJWT, _ := g.login("attacker")
 	T2, _, _ := g.login("victim")
-	g.enroll(T2)
+	_, T2 = g.enroll(T2)
 
 	w := serveReq(RequireAuth(g.mgr.JWT())(g.r), http.MethodPost, "/auth/2fa/disable", nil, withBearer(attackerJWT), sessionCookieOpt(T2))
 	if w.Code == http.StatusOK {
@@ -1959,7 +2019,7 @@ func TestAccountsBoundToPrincipal(t *testing.T) {
 func TestTwoFADisableDropsPendingSessions(t *testing.T) {
 	g := newTwoFASplitRig(t)
 	A0, _, _ := g.login("attacker")
-	g.enroll(A0)
+	_, A0 = g.enroll(A0)
 	P, _, pending := g.login("attacker")
 	if !pending {
 		t.Fatal("expected pending session")
@@ -2088,7 +2148,7 @@ func newRegenRig(t *testing.T, inner TwoFAStore) *regenRig {
 		rigPlugins(NewCorePlugin().WithTwoFactorURL("/login/2fa"), NewTwoFAPlugin(TwoFAConfig{Store: store})))
 	u := rig.seedUser("alice@test.com", "testpass")
 	main := rig.loginCookie("alice@test.com", "testpass").Value
-	secret, _ := enrollAndVerifyTwoFA(t, rig.router, main)
+	secret, _, main := enrollAndVerifyTwoFA(t, rig.router, main)
 	return &regenRig{t: t, r: rig.router, inner: inner, store: store, uid: u.GetID(), secret: secret, main: main}
 }
 
@@ -2253,5 +2313,27 @@ func TestTwoFAChallengeRefusesWhenJudgedSessionVanished(t *testing.T) {
 	}
 	if got, err := store.MemorySessionStore.Get(context.Background(), fresh); err == nil && got != nil {
 		t.Error("SECURITY: fresh session outlived deletion of replaced session")
+	}
+}
+
+func TestTwoFAVerifyRotatesTheSession(t *testing.T) {
+	mgr, _, _, preVerify := newTwoFATestEnv(t)
+	r := mountRoutes(mgr)
+
+	secret, _ := enrollTwoFA(t, r, preVerify)
+	vw := serveJSON(r, http.MethodPost, "/auth/2fa/verify", map[string]string{"code": totpNow(secret)}, sessionCookieOpt(preVerify))
+	wantCode(t, vw, http.StatusOK)
+
+	fresh := steppedUpSessionCookie(t, vw, "session_id", preVerify)
+	ctx := context.Background()
+	if s, err := mgr.SessionStore().Get(ctx, preVerify); err == nil && s != nil {
+		t.Errorf("SECURITY: pre-verify session survived /auth/2fa/verify (verified=%v)", s.TwoFactorVerified)
+	}
+	s, err := mgr.SessionStore().Get(ctx, fresh)
+	if err != nil || s == nil || !s.TwoFactorVerified || s.PendingTwoFactor {
+		t.Fatalf("rotated verify session not stepped up: %+v err=%v", s, err)
+	}
+	if cc := vw.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Errorf("verify response Cache-Control = %q, want no-store", cc)
 	}
 }

@@ -163,7 +163,7 @@ func pgDropUniqueConstraintLoop(tableLit, colCond string) string {
 // dropUniqueConstraintSQL renders a Postgres block that drops each UNIQUE
 // constraint on qtable covering oldCol or col alone, whatever its name.
 func dropUniqueConstraintSQL(qtable, oldCol, col string) string {
-	colCond := fmt.Sprintf("a.attname IN (%s, %s)", quoteSQLLiteral(asciicase.Lower(oldCol)), quoteSQLLiteral(asciicase.Lower(col)))
+	colCond := fmt.Sprintf("a.attname IN (%s, %s)", quoteSQLLiteral(pgIdentCut(asciicase.Lower(oldCol))), quoteSQLLiteral(pgIdentCut(asciicase.Lower(col))))
 	return "DO $$\nDECLARE r record;\nBEGIN\n" + pgDropUniqueConstraintLoop(quoteSQLLiteral(qtable), colCond) + "\nEND $$"
 }
 
@@ -297,7 +297,7 @@ func refuseStaleUniques(ctx context.Context, q queryer, ent *entity.Entity, dial
 // UNIQUE constraint and non-partial unique index on qtable covering col
 // alone, the primary key left.
 func dropSingleColumnUniquesSQL(qtable, col string) string {
-	tableLit, colLit := quoteSQLLiteral(qtable), quoteSQLLiteral(asciicase.Lower(col))
+	tableLit, colLit := quoteSQLLiteral(qtable), quoteSQLLiteral(pgIdentCut(asciicase.Lower(col)))
 	return fmt.Sprintf(`DO $$
 DECLARE r record;
 BEGIN

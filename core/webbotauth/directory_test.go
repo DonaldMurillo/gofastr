@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
@@ -92,11 +93,16 @@ func resolverForServer(t *testing.T, srv *testTLSServer) *directoryResolver {
 		return d.DialContext(ctx, network, addr)
 	}
 	res := newDirectoryResolver(nil)
+	res.checkHost = nil
 	res.client = &http.Client{
 		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return res
+}
+
+func dummyEd25519SigHeader(label string) string {
+	return label + "=:" + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)) + ":"
 }
 
 func freshWindow() string {
@@ -622,6 +628,132 @@ func TestLegacyPublicHostStillResolves(t *testing.T) {
 	}
 }
 
+func TestCachedBotBypassesDNSUnderSaturation(t *testing.T) {
+	v := loadVector[wbaVector](t, "testdata/wba-e.2.1-ed25519-dictionary.json")
+	res, _ := directoryServer(t, v.DirectoryHost, v.DirectoryBody)
+	ver := testVerifier(res, time.Now(), false)
+
+	makeReq := func() *http.Request {
+		r := v.Request.toHTTPRequest(t)
+		r.Header.Set("Signature-Input", v.SignatureInput)
+		r.Header.Set("Signature", v.SignatureLabel+"=:"+v.Signature+":")
+		return r
+	}
+	if first := ver.VerifyRequest(makeReq()); first.Outcome != OutcomeVerified {
+		t.Fatalf("warm cache: outcome = %s (%s), want verified", first.Outcome, first.Reason)
+	}
+
+	saturateDNS(t)
+	start := time.Now()
+	second := ver.VerifyRequest(makeReq())
+	if second.Outcome != OutcomeVerified {
+		t.Fatalf("cached bot under DNS saturation: outcome = %s (%s), want verified", second.Outcome, second.Reason)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("cached bot waited %v on saturated DNS", elapsed)
+	}
+}
+
+func TestShortSignatureRejectedBeforeDNS(t *testing.T) {
+	saturateDNS(t)
+	ver := New(false, nil)
+	r := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	r.Header.Set("Signature-Input",
+		`sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
+	r.Header.Set("Signature", `sig1=:AAAA:`)
+	r.Header.Set("Signature-Agent", `sig1="https://agent.example"`)
+
+	start := time.Now()
+	res := ver.VerifyRequest(r)
+	if res.Outcome != OutcomeInvalid || res.Retryable {
+		t.Fatalf("short signature outcome=%s retryable=%v (%s), want invalid non-retryable", res.Outcome, res.Retryable, res.Reason)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("short signature waited %v on DNS", elapsed)
+	}
+}
+
+func TestMiddlewareErrorBodiesHideInternalDetailsAndEmitValidJSON(t *testing.T) {
+	ver := New(true, nil)
+	ver.resolver.checkHost = func(_ context.Context, host string) error {
+		return fmt.Errorf("webbotauth: loopback 127.0.0.1 not allowed (via %q): %w", host, netguard.ErrInternalTarget)
+	}
+	mw := ver.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("handler ran for rejected request")
+	}))
+
+	req := func(agent string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/orders", nil)
+		r.Header.Set("Signature-Input",
+			`sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
+		r.Header.Set("Signature", dummyEd25519SigHeader("sig1"))
+		r.Header.Set("Signature-Agent", agent)
+		return r
+	}
+
+	for i := range 2 {
+		if res := ver.VerifyRequest(req(`sig1="https://corp.example"`)); res.Outcome != OutcomeInvalid {
+			t.Fatalf("pass %d: internal DNS target outcome = %s (%s), want invalid", i, res.Outcome, res.Reason)
+		}
+	}
+	assertCleanProblemJSON(t, mw, req(`sig1="https://corp.example"`), http.StatusForbidden, "127.0.0.1", "corp.example")
+	assertCleanProblemJSON(t, mw, req(`sig1="https://169.254.169.254"`), http.StatusForbidden, "169.254.169.254")
+
+	verBusy := New(true, nil)
+	mwBusy := verBusy.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	saturateDNS(t)
+	assertCleanProblemJSON(t, mwBusy, req(`sig1="https://secret-bot.example"`), http.StatusServiceUnavailable, "secret-bot.example")
+}
+
+func TestRequireRefusalBodyDoesNotRevealOutcome(t *testing.T) {
+	ver := New(true, nil)
+	ver.resolver.checkHost = func(_ context.Context, host string) error {
+		return fmt.Errorf("webbotauth: internal target (via %q): %w", host, netguard.ErrInternalTarget)
+	}
+	mw := ver.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("handler ran for rejected request")
+	}))
+	body := func(r *http.Request) string {
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	signed := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	signed.Header.Set("Signature-Input",
+		`sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
+	signed.Header.Set("Signature", dummyEd25519SigHeader("sig1"))
+	signed.Header.Set("Signature-Agent", `sig1="https://corp.example"`)
+	if res := ver.VerifyRequest(signed); res.Outcome != OutcomeInvalid {
+		t.Fatalf("internal DNS target outcome = %s (%s), want invalid", res.Outcome, res.Reason)
+	}
+	invalid := body(signed)
+	unsigned := body(httptest.NewRequest(http.MethodGet, "/orders", nil))
+	if invalid != unsigned {
+		t.Fatalf("403 body differs by outcome:\ninvalid:  %s\nunsigned: %s", invalid, unsigned)
+	}
+}
+
+func assertCleanProblemJSON(t *testing.T, h http.Handler, r *http.Request, wantCode int, forbidden ...string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != wantCode {
+		t.Fatalf("status = %d, want %d (body=%q)", rec.Code, wantCode, rec.Body.String())
+	}
+	var parsed problemDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid RFC 9457 JSON body %q: %v", rec.Body.String(), err)
+	}
+	if parsed.Status != wantCode || parsed.Title == "" || parsed.Detail == "" {
+		t.Fatalf("unexpected problem body: %+v", parsed)
+	}
+	for _, needle := range forbidden {
+		if strings.Contains(rec.Body.String(), needle) {
+			t.Errorf("response body leaked %q: %q", needle, rec.Body.String())
+		}
+	}
+}
+
 func TestSlowOriginLeavesSlotsForOthers(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -1031,7 +1163,7 @@ func TestRequireMode_AnswersUnavailableWhenResolverIsBusy(t *testing.T) {
 	}))
 	r := httptest.NewRequest(http.MethodGet, "/orders", nil)
 	r.Header.Set("Signature-Input", `sig1=("@authority" "signature-agent";key="sig1");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
-	r.Header.Set("Signature", `sig1=:AAAA:`)
+	r.Header.Set("Signature", dummyEd25519SigHeader("sig1"))
 	r.Header.Set("Signature-Agent", `sig1="https://agent.example"`)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
@@ -1052,7 +1184,7 @@ func TestResolverBusy_SurvivesTheLegacyAgentHeader(t *testing.T) {
 			}))
 			r := httptest.NewRequest(http.MethodGet, "/orders", nil)
 			r.Header.Set("Signature-Input", `sig1=("@authority" "signature-agent");`+freshWindow()+`;keyid="k";tag="web-bot-auth"`)
-			r.Header.Set("Signature", `sig1=:AAAA:`)
+			r.Header.Set("Signature", dummyEd25519SigHeader("sig1"))
 			r.Header.Set("Signature-Agent", tc.agent)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)

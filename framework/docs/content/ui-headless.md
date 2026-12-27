@@ -40,7 +40,7 @@ Passing `headless.FieldControl` guarantees that `id`, `aria-describedby`, `requi
 GoFastr draws a strict boundary between document state and in-page state:
 
 - **URL-owned list state:** A list page's `Pagination` and `Table` sort headers can render plain query-string links (`?p=2`, `?sort=name`) that work with no JS and are intercepted by the client router. When embedded inside another page, pass `Island: headless.Island{Endpoint: "...", Signal: "..."}` so paging/sorting swaps only that region (with `pushState`).
-- **In-page state requires an `Island`:** `ToolbarSearch`, dismissible `Alert`/`Tag`/`Toast`, and a `Repeater` with an `Action` refuse to render without an `Island` so non-navigational state never gets modeled as routes.
+- **In-page state requires an `Island`:** `DatePicker`, `Combobox` with `Pick`, `ToolbarSearch`, dismissible `Alert`/`Tag`/`Toast`, and a `Repeater`, `RepeaterAdd`, or `RepeaterRemove` with an `Action` refuse to render without an `Island` so non-navigational state never gets modeled as routes.
 - **Island forms:** Return `200 OK` with re-rendered form HTML on validation failure (so the runtime swaps the region and focuses the error summary); reserve non-2xx for transport or server errors.
 - **No-script fallbacks:** `ConditionalField` renders visible on SSR and hides via `headless-when` (disabling hidden controls). `Repeater` and `StepWizard` include hidden default submit controls so pressing Enter in a field submits cleanly instead of triggering Back or Remove. `Repeater` defaults to `Name+"_add"` / `Name+"_remove"` (overridable via `AddName`, `AddValue`, `RemoveName`).
 

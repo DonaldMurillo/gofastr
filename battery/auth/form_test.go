@@ -654,11 +654,12 @@ func strictTokenCreatePost(t *testing.T, body string) *httptest.ResponseRecorder
 	t.Helper()
 	_, ts, _ := newTokenTestDB(t)
 	plugin := NewTokensPlugin(ts)
-	_ = newAuthRig(t, rigPlugins(plugin))
-	return serveJSON(plugin.createTokenHandler(), http.MethodPost, "/auth/tokens", body,
-		withCtx(func(c context.Context) context.Context {
-			return handler.SetUser(c, &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}})
-		}))
+	rig := newAuthRig(t, rigUserStore(nil), rigPlugins(plugin))
+	alice := &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}}
+	req := withTestSession(t, rig.mgr, bearerRequestWithJSON(http.MethodPost, "/auth/tokens", body), alice)
+	rec := httptest.NewRecorder()
+	plugin.createTokenHandler().ServeHTTP(rec, req)
+	return rec
 }
 
 func strictTwoFAChallengePost(t *testing.T, body string) *httptest.ResponseRecorder {

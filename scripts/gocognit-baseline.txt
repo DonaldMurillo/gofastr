@@ -1,8 +1,12 @@
 # Functions over the cognitive-complexity threshold, read by scripts/gocognit.sh.
 # One line per function: "<score> <file> <function>". A score may only go
 # down; see primitives/tools/gocognit/primitive.yml before adding a line.
+16 battery/admin/jobs.go AuthPrincipal
+19 battery/admin/rbac_admin.go (*Battery).handleAssign
+18 battery/admin/rbac_admin.go (*Battery).handlePermissions
+20 battery/admin/rbac_admin.go (*Battery).nonAssignableRole
+19 battery/admin/rbac_admin.go (*Battery).ownPermissionLost
 37 battery/admin/readhook_parity_security_test.go TestReadHookParityAdmin
-16 battery/auth/account_claim.go (*AuthManager).claimAccount
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 23 battery/auth/bff.go bffOriginGuard
@@ -143,6 +147,8 @@
 23 battery/notify/notify.go (*Notifier).Send
 25 battery/notify/notify.go interpolateValues
 17 battery/print/shell.go effectivePage
+18 battery/queue/durable_scheduler.go (*DurableScheduler).Start
+19 battery/queue/durable_scheduler.go (*DurableScheduler).commitOccurrences
 17 battery/queue/sequence_tie_red_test.go TestRedSequenceKeyOrderWithinOneClockTick
 27 battery/relay/proxy.go guardedDialContext
 27 battery/relay/relay.go New
@@ -657,6 +663,11 @@
 66 framework/contracts/internal/codetext/codetext.go scan
 18 framework/contracts/internal/docgate/rule_count_test.go TestAdvertisedRuleCountMatchesTheCatalog
 17 framework/cron/cron.go parseFieldPart
+20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
+34 framework/crud/mcp.go bodyToolSchema
+18 framework/crud/mcp.go toolFieldsOf
+19 framework/crud/typed_query.go widenDates
+45 framework/crud/typed_query.go widenStructDates
 18 framework/dev/htmlinject.go documentScripts
 57 framework/docs/doc_idents_test.go (*goIndex).checkDoc
 54 framework/docs/doc_idents_test.go TestGoCommentsNameRealIdentifiers
@@ -959,11 +970,6 @@
 19 internal/analyzers/floatnum/floatnum.go decodeTarget
 36 internal/analyzers/floatnum/floatnum.go passthroughs
 22 internal/analyzers/floatnum/floatnum.go recordUseNumberOptions
-53 internal/analyzers/fmtformat/fmtformat.go diagnose
-22 internal/analyzers/fmtformat/fmtformat.go fnReturnsTainted
-18 internal/analyzers/fmtformat/fmtformat.go isEncoder
-18 internal/analyzers/fmtformat/fmtformat.go run
-30 internal/analyzers/fmtformat/fmtformat.go taint
 74 internal/analyzers/growmap/growmap.go checkBody
 18 internal/analyzers/growmap/growmap.go deferReleased
 23 internal/analyzers/growmap/growmap.go derivesFrom

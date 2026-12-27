@@ -237,8 +237,8 @@ func (s *SQLOAuthTokenStore) ensureTable(ctx context.Context) error {
 // LeaseRefresh implements OAuthTokenLeaser with one conditional UPDATE.
 func (s *SQLOAuthTokenStore) LeaseRefresh(ctx context.Context, userID, provider, from string, until time.Time) (bool, error) {
 	return s.execOne(ctx,
-		s.qTable(`UPDATE %s SET refresh_lease_ms = $4 WHERE user_id = $1 AND provider = $2 AND refresh_sha = $3 AND refresh_lease_ms < $5`),
-		userID, provider, sha256hex(from), until.UnixMilli(), time.Now().UnixMilli())
+		s.qTable(`UPDATE %s SET refresh_lease_ms = $1 WHERE user_id = $2 AND provider = $3 AND refresh_sha = $4 AND refresh_lease_ms < $5`),
+		until.UnixMilli(), userID, provider, sha256hex(from), time.Now().UnixMilli())
 }
 
 // ReleaseRefresh implements OAuthTokenLeaser.
@@ -257,13 +257,15 @@ func (s *SQLOAuthTokenStore) migrateRefreshSHA(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	type key struct{ user, provider string }
+	type backfill struct{ user, provider, sha string }
+	var updates []backfill
 	var stale []key
 	for rows.Next() {
 		var k key
 		var sealed string
 		if err := rows.Scan(&k.user, &k.provider, &sealed); err != nil {
+			_ = rows.Close()
 			return err
 		}
 		refresh, _, ok := s.keys.open(sealed)
@@ -271,13 +273,18 @@ func (s *SQLOAuthTokenStore) migrateRefreshSHA(ctx context.Context) error {
 			stale = append(stale, k)
 			continue
 		}
-		if _, err := s.db.ExecContext(ctx, s.qTable(`UPDATE %s SET refresh_sha = $1 WHERE user_id = $2 AND provider = $3`),
-			sha256hex(refresh), k.user, k.provider); err != nil {
+		updates = append(updates, backfill{user: k.user, provider: k.provider, sha: sha256hex(refresh)})
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	updateQuery := s.qTable(`UPDATE %s SET refresh_sha = $1 WHERE user_id = $2 AND provider = $3`)
+	for _, u := range updates {
+		if _, err := s.db.ExecContext(ctx, updateQuery, u.sha, u.user, u.provider); err != nil {
 			return err
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	for _, k := range stale {
 		slog.Warn("auth: oauth token row could not be backfilled for CAS (sealed refresh no longer opens); refresh writes fail closed until the next login-callback Save",
@@ -320,10 +327,10 @@ func (s *SQLOAuthTokenStore) SaveIfRefreshUnchanged(ctx context.Context, rec OAu
 	if err != nil {
 		return false, err
 	}
-	q := s.qTable(`UPDATE %s SET access_token = $3, refresh_token = $4, refresh_sha = $5, expires_at = $6, refresh_lease_ms = 0
-		 WHERE user_id = $1 AND provider = $2 AND refresh_sha = $7`)
+	q := s.qTable(`UPDATE %s SET access_token = $1, refresh_token = $2, refresh_sha = $3, expires_at = $4, refresh_lease_ms = 0
+		 WHERE user_id = $5 AND provider = $6 AND refresh_sha = $7`)
 	return s.execOne(ctx, q,
-		rec.UserID, rec.Provider, access, refresh, sha256hex(rec.RefreshToken), rec.Expiry.Unix(), sha256hex(from))
+		access, refresh, sha256hex(rec.RefreshToken), rec.Expiry.Unix(), rec.UserID, rec.Provider, sha256hex(from))
 }
 
 // Get returns the stored token, or ErrOAuthTokenNotFound.

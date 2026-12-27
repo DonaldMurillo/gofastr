@@ -29,6 +29,17 @@ var (
 
 func openPgVector(t *testing.T) *sql.DB { t.Helper(); return pgtest.DB(t) }
 
+func TestTSQueryAnySkipsOversizeLexemes(t *testing.T) {
+	maxTok := strings.Repeat("a", maxTSQueryLexemeBytes)
+	overTok := strings.Repeat("b", maxTSQueryLexemeBytes+1)
+	if got := tsqueryAny([]string{overTok}); got != "" {
+		t.Fatalf("oversize-only tsquery = %q, want empty", got)
+	}
+	if got, want := tsqueryAny([]string{"alpha", overTok, maxTok}), "'alpha' | '"+maxTok+"'"; got != want {
+		t.Fatalf("mixed tsquery = %q, want %q", got, want)
+	}
+}
+
 func newPgStoreCfg(t *testing.T, db *sql.DB, cfg PgVectorConfig) *PgVectorStore {
 	t.Helper()
 	s := must(NewPgVector(db, cfg))(t)
@@ -1020,4 +1031,12 @@ func TestPgKeywordOpenReadsNoRows(t *testing.T) {
 	s := newPgStore(t, 3)
 	_ = must(s.db.Exec(`ALTER TABLE embed_chunks RENAME COLUMN text TO body`))(t)
 	_ = openTestIndex(t, Options{Embedder: NewStubEmbedder(3), Store: s, Keyword: s.Keyword()})
+}
+
+func TestPgKeywordSearchReportsCancelWhenEveryTermIsSkipped(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := (pgKeyword{}).Search(ctx, strings.Repeat("a", maxTSQueryLexemeBytes+1), 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Search = %v, want context.Canceled", err)
+	}
 }

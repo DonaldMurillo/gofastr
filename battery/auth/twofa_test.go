@@ -81,7 +81,7 @@ func enrollTwoFA(t *testing.T, r http.Handler, cookie string) (secret, otpURL st
 	return secret, otpURL
 }
 
-func enrollAndVerifyTwoFA(t *testing.T, r http.Handler, cookie string) (string, []any) {
+func enrollAndVerifyTwoFA(t *testing.T, r http.Handler, cookie string) (string, []any, string) {
 	t.Helper()
 	secret, _ := enrollTwoFA(t, r, cookie)
 	w := serveJSON(r, http.MethodPost, "/auth/2fa/verify", map[string]string{"code": totpNow(secret)}, sessionCookieOpt(cookie))
@@ -91,7 +91,7 @@ func enrollAndVerifyTwoFA(t *testing.T, r http.Handler, cookie string) (string, 
 		t.Fatal("expected enabled=true after verify")
 	}
 	codes, _ := resp["backup_codes"].([]any)
-	return secret, codes
+	return secret, codes, steppedUpSessionCookie(t, w, "session_id", cookie)
 }
 
 // ─── TOTP & backup-code unit tests ──────────────────────────────────────────
@@ -421,7 +421,7 @@ func TestTwoFA_Verify_InvalidCode(t *testing.T) {
 func TestTwoFA_Challenge_WithTOTP(t *testing.T) {
 	mgr, _, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	secret, _ := enrollAndVerifyTwoFA(t, r, cookie)
+	secret, _, cookie := enrollAndVerifyTwoFA(t, r, cookie)
 	w := serveJSON(r, http.MethodPost, "/auth/2fa/challenge", map[string]string{"code": totpNow(secret)}, sessionCookieOpt(cookie))
 	wantCode(t, w, http.StatusOK)
 	if verified, _ := decodeJSONMap(t, w)["verified"].(bool); !verified {
@@ -432,20 +432,21 @@ func TestTwoFA_Challenge_WithTOTP(t *testing.T) {
 func TestTwoFA_Challenge_WithBackupCode(t *testing.T) {
 	mgr, _, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	_, codes := enrollAndVerifyTwoFA(t, r, cookie)
+	_, codes, cookie := enrollAndVerifyTwoFA(t, r, cookie)
 	first := codes[0].(string)
 	w := serveJSON(r, http.MethodPost, "/auth/2fa/challenge", map[string]string{"code": first}, sessionCookieOpt(cookie))
 	wantCode(t, w, http.StatusOK)
 	if bc, _ := decodeJSONMap(t, w)["backup_code"].(bool); !bc {
 		t.Fatal("expected backup_code=true")
 	}
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 	wantCode(t, serveJSON(r, http.MethodPost, "/auth/2fa/challenge", map[string]string{"code": first}, sessionCookieOpt(cookie)), http.StatusUnauthorized)
 }
 
 func TestTwoFA_Disable(t *testing.T) {
 	mgr, store, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	enrollAndVerifyTwoFA(t, r, cookie)
+	_, _, cookie = enrollAndVerifyTwoFA(t, r, cookie)
 	wantCode(t, serveReq(r, http.MethodPost, "/auth/2fa/disable", nil, sessionCookieOpt(cookie)), http.StatusOK)
 	if st, _ := store.GetTwoFA(nil, "user-1"); st != nil {
 		t.Fatal("expected nil state after disable")
@@ -455,7 +456,7 @@ func TestTwoFA_Disable(t *testing.T) {
 func TestTwoFA_BackupCodesRefresh(t *testing.T) {
 	mgr, _, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	enrollAndVerifyTwoFA(t, r, cookie)
+	_, _, cookie = enrollAndVerifyTwoFA(t, r, cookie)
 	w := serveReq(r, http.MethodPost, "/auth/2fa/backup-codes", nil, sessionCookieOpt(cookie))
 	wantCode(t, w, http.StatusOK)
 	if codes, _ := decodeJSONMap(t, w)["backup_codes"].([]any); len(codes) == 0 {
@@ -548,7 +549,7 @@ func TestChallengeFailsWhenMarkFails(t *testing.T) {
 	}), rigPlugins(NewCorePlugin().WithTwoFactorURL("/login/2fa"), NewTwoFAPlugin(TwoFAConfig{})))
 	rig.seedUser("alice@test.com", "testpass")
 	cookie := rig.loginCookie("alice@test.com", "testpass").Value
-	secret, _ := enrollAndVerifyTwoFA(t, rig.router, cookie)
+	secret, _, _ := enrollAndVerifyTwoFA(t, rig.router, cookie)
 
 	pending := rig.loginCookie("alice@test.com", "testpass")
 	failMark.Store(true)
@@ -561,7 +562,7 @@ func TestChallengeFailsWhenMarkFails(t *testing.T) {
 func TestTwoFAChallengeHTMLForm(t *testing.T) {
 	mgr, _, _, cookie := newTwoFATestEnv(t)
 	r := mountRoutes(mgr)
-	secret, _ := enrollAndVerifyTwoFA(t, r, cookie)
+	secret, _, _ := enrollAndVerifyTwoFA(t, r, cookie)
 	ref := withReferer("http://example.com/login/2fa")
 
 	login := serveForm(r, "/auth/login", url.Values{"email": {"alice@test.com"}, "password": {"testpass"}}, ref)

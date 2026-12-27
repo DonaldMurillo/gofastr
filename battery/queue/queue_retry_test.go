@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -887,6 +888,16 @@ func TestRedisPromoteCrashKeepsJob(t *testing.T) {
 	must(t, q.Enqueue(ctx, Job{Type: "t", ScheduledAt: clock.Add(time.Minute)}))
 	clock = clock.Add(time.Hour)
 	func() { defer func() { _ = recover() }(); _, _ = q.Dequeue(ctx) }()
+	live := len(r.lists["test:delayed"]) + len(r.lists["test"]) + len(r.hashes["test:popped"])
+	if live != 1 {
+		t.Fatalf("stores hold %d copies of the job after the crash, want 1", live)
+	}
+	reclaimer := NewRedisQueue(r, "test")
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	reclaimer.now = func() time.Time { return clock.Add(time.Hour) }
+	if _, err := reclaimer.Reclaim(ctx); err != nil {
+		t.Fatalf("Reclaim after promote crash: %v", err)
+	}
 	wantEq(t, len(r.lists["test:delayed"])+len(r.lists["test"]), 1)
 }
 
@@ -1756,5 +1767,779 @@ func awaitErr(t *testing.T, ch <-chan error, d time.Duration) (error, bool) {
 		return err, true
 	case <-time.After(d):
 		return nil, false
+	}
+}
+
+// A schema-qualified queue whose scheduler tables an earlier release named
+// by cutting the whole schema.table+suffix string keeps using them after the
+// upgrade, so its schedules still fire from the same rows.
+func TestPG_SchedulerKeepsLegacySchemaQualifiedTables(t *testing.T) {
+	t.Run("old name kept the schema", func(t *testing.T) { assertSchedulerKeepsLegacyTables(t, "lgy%09d") })
+	// 40 bytes of schema push the old cut to a hash fallback with no dot in it,
+	// so the old release created its tables through the search path.
+	t.Run("old name lost the schema", func(t *testing.T) { assertSchedulerKeepsLegacyTables(t, "lgy%037d") })
+}
+
+func assertSchedulerKeepsLegacyTables(t *testing.T, schemaFormat string) {
+	t.Helper()
+	db := pgtest.DB(t)
+	schema := fmt.Sprintf(schemaFormat, time.Now().UnixNano()%1_000_000_000)
+	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	table := schema + "." + strings.Repeat("q", 45)
+	cfg := DurableSchedulerConfig{OwnerID: "legacy", LeaseDuration: time.Minute}
+
+	old, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.legacySchedulerName("_scheduler_schedules") == old.schedulerName("_scheduler_schedules") {
+		t.Fatal("fixture does not reach a renamed scheduler table")
+	}
+	old.schedulerLegacy = allLegacySchedulerNames() // the names an earlier release created
+	oldSched, err := NewDurableScheduler(old, cfg)
+	if err != nil {
+		t.Fatalf("old scheduler: %v", err)
+	}
+	base := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
+	if err := oldSched.Every("digest", time.Minute).Job("digest", nil).RegisterAt(base); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	upgraded, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := NewDurableScheduler(upgraded, cfg)
+	if err != nil {
+		t.Fatalf("upgraded scheduler: %v", err)
+	}
+	if !upgraded.schedulerLegacy["_scheduler_schedules"] {
+		t.Fatal("upgraded queue ignored the scheduler tables it already had")
+	}
+	if err := sched.RunOnce(context.Background(), base.Add(time.Minute+time.Microsecond)); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if jobs := pendingJobs(t, upgraded); len(jobs) != 1 {
+		t.Fatalf("pending jobs = %d, want the schedule registered before the upgrade to fire once", len(jobs))
+	}
+}
+
+func allLegacySchedulerNames() map[string]bool {
+	m := map[string]bool{}
+	for _, s := range schedulerSuffixes {
+		m[s] = true
+	}
+	return m
+}
+
+// A schema-qualified queue short enough that its scheduler tables keep their
+// names, but whose longer occurrence index names an earlier release cut from
+// the whole schema.table+suffix string, keeps those indexes after the upgrade
+// instead of building a second pair on the occurrence table.
+func TestPG_SchedulerKeepsLegacyIndexNamesWhenTablesMatch(t *testing.T) {
+	t.Run("old name kept the schema", func(t *testing.T) { assertSchedulerCopiesNoIndex(t, "lgy%09d") })
+	t.Run("old name lost the schema", func(t *testing.T) { assertSchedulerCopiesNoIndex(t, "lgy%017d") })
+}
+
+func assertSchedulerCopiesNoIndex(t *testing.T, schemaFormat string) {
+	t.Helper()
+	db := pgtest.DB(t)
+	schema := fmt.Sprintf(schemaFormat, time.Now().UnixNano()%1_000_000_000)
+	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	table := schema + ".jobs" + strings.Repeat("j", 16)
+	cfg := DurableSchedulerConfig{OwnerID: "legacy", LeaseDuration: time.Minute}
+
+	old, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.legacySchedulerName("_scheduler_occurrences") != old.schedulerName("_scheduler_occurrences") ||
+		old.legacySchedulerName("_scheduler_occurrences_schedule_job_idx") == old.schedulerName("_scheduler_occurrences_schedule_job_idx") {
+		t.Fatal("fixture must keep the occurrence table name and rename its index")
+	}
+	old.schedulerLegacy = allLegacySchedulerNames()
+	if _, err := NewDurableScheduler(old, cfg); err != nil {
+		t.Fatalf("old scheduler: %v", err)
+	}
+	occurrences := strings.TrimPrefix(old.schedulerName("_scheduler_occurrences"), schema+".")
+	count := func() int {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname = $1 AND tablename = $2`, schema, occurrences).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+
+	upgraded, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewDurableScheduler(upgraded, cfg); err != nil {
+		t.Fatalf("upgraded scheduler: %v", err)
+	}
+	if after := count(); after != before {
+		t.Fatalf("occurrence table indexes went from %d to %d after the upgrade, want no copies", before, after)
+	}
+}
+
+// A schema-qualified queue whose indexes an earlier release named from the
+// whole schema.table+suffix string keeps them after the upgrade instead of
+// building a second copy of each.
+func TestPG_QueueKeepsLegacySchemaQualifiedIndexes(t *testing.T) {
+	db := pgtest.DB(t)
+	schema := fmt.Sprintf("lgy%09d", time.Now().UnixNano()%1_000_000_000)
+	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	base := strings.Repeat("q", 45)
+	table := schema + "." + base
+	old, err := NewDBQueue(db, WithTable(table))
+	if err != nil {
+		t.Fatal(err)
+	}
+	countIndexes := func() int {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname = $1 AND tablename = $2`, schema, base).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := countIndexes()
+	for _, suffix := range []string{"_dequeue_idx", "_lane_idx", "_sequence_idx", "_unique_idx", "_sequence_claim_idx"} {
+		cur, legacy := query.QuoteIndexName(old.indexName(suffix)), query.QuoteIndexName(legacyIndexName(table, suffix))
+		if cur == legacy {
+			t.Fatalf("fixture does not reach a renamed index for %s", suffix)
+		}
+		if _, err := db.Exec(fmt.Sprintf("ALTER INDEX %s.%s RENAME TO %s", query.QuoteFolded(schema), cur, legacy)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewDBQueue(db, WithTable(table)); err != nil {
+		t.Fatal(err)
+	}
+	if after := countIndexes(); after != before {
+		t.Fatalf("indexes on the queue table went from %d to %d after the upgrade, want no copies", before, after)
+	}
+}
+
+// A queue with no schema, or one whose names fit, has one naming, so the
+// legacy probe never applies.
+func TestLegacySchedulerNameMatchesWhenUnqualified(t *testing.T) {
+	for _, table := range []string{strings.Repeat("q", 45), strings.Repeat("q", 63), "s.short"} {
+		q := &DBQueue{table: table, dialect: dialectPostgres}
+		for _, suffix := range schedulerSuffixes {
+			if got, legacy := q.schedulerName(suffix), q.legacySchedulerName(suffix); got != legacy {
+				t.Errorf("table %q suffix %s: schedulerName %q != legacy %q", table, suffix, got, legacy)
+			}
+		}
+	}
+}
+
+// resumingPromoter lets a stalled promoter resume once, right before Reclaim
+// moves the promote record.
+type resumingPromoter struct {
+	*mockRedis
+	noScripts
+	resume func()
+}
+
+func (r *resumingPromoter) MoveIfEqual(ctx context.Context, key, field, expect, list, value string) (bool, error) {
+	r.wake()
+	return r.mockRedis.MoveIfEqual(ctx, key, field, expect, list, value)
+}
+
+func (r *resumingPromoter) wake() {
+	if resume := r.resume; resume != nil {
+		r.resume = nil
+		resume()
+	}
+}
+
+// resumingAfterScan resumes it earlier, once Reclaim has read the record.
+type resumingAfterScan struct{ *resumingPromoter }
+
+func (r resumingAfterScan) LRange(ctx context.Context, key string, start, stop int64) ([]string, error) {
+	if key == "jobs" {
+		r.wake()
+	}
+	return r.resumingPromoter.LRange(ctx, key, start, stop)
+}
+
+const stalledRec, stalledJob = "1:promote:stalled", `{"id":"d1","type":"send"}`
+
+func reclaimWithStalledPromoter(t *testing.T, r *mockRedis, client RedisClient) {
+	t.Helper()
+	ctx := context.Background()
+	if err := r.HSet(ctx, "jobs:popped", stalledRec, stalledJob); err != nil {
+		t.Fatal(err)
+	}
+	q := NewRedisQueue(client, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	t.Cleanup(func() { _ = q.Close() })
+	if _, err := q.Reclaim(ctx); err != nil {
+		t.Fatalf("Reclaim: %v", err)
+	}
+	if len(r.lists["jobs"])+len(r.lists["jobs:delayed"])+len(r.hashes["jobs:popped"]) == 0 {
+		t.Fatal("Reclaim and the promoter left no copy of the job")
+	}
+}
+
+func TestRedisReclaimKeepsAJobItsPromoterClaimsLate(t *testing.T) {
+	ctx := context.Background()
+	r := newMockRedis()
+	if err := r.LPush(ctx, "jobs:delayed", stalledJob); err != nil {
+		t.Fatal(err)
+	}
+	client := &resumingPromoter{mockRedis: r}
+	client.resume = func() {
+		if n, _ := r.LRem(ctx, "jobs:delayed", 1, stalledJob); n == 1 {
+			_ = r.LPush(ctx, "jobs", stalledJob)
+		}
+		_ = r.HDel(ctx, "jobs:popped", stalledRec)
+	}
+	reclaimWithStalledPromoter(t, r, client)
+}
+
+func TestRedisReclaimKeepsAJobItsPromoterPutBack(t *testing.T) {
+	ctx := context.Background()
+	r := newMockRedis()
+	promoter := NewRedisQueue(&resumingPromoter{mockRedis: r}, "jobs")
+	t.Cleanup(func() { _ = promoter.Close() })
+	client := resumingAfterScan{&resumingPromoter{mockRedis: r}}
+	client.resume = func() {
+		_ = promoter.rollbackDelayedPromote(ctx, stalledRec, stalledJob, errors.New("push failed"))
+	}
+	reclaimWithStalledPromoter(t, r, client)
+}
+
+func TestRedisReclaimDeadLettersExhausted(t *testing.T) {
+	ctx := context.Background()
+	r := newMockRedis()
+	clock := newFakeClock()
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "final", Type: "send", MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Dequeue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("Reclaim = %d, %v; want 1, nil", n, err)
+	}
+	if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("exhausted job was re-delivered after Reclaim: %v", err)
+	}
+	assertDeadLetterID(t, q, "final")
+}
+
+func TestRedisReclaimDeadLettersPastMaxAge(t *testing.T) {
+	ctx := context.Background()
+	r := newMockRedis()
+	clock := newFakeClock()
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(2 * time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "otp", Type: "send", MaxAttempts: 10, MaxAge: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Dequeue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(5 * time.Minute)
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("Reclaim = %d, %v; want 1, nil", n, err)
+	}
+	if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("MaxAge-expired job was re-delivered after Reclaim: %v", err)
+	}
+	assertDeadLetterID(t, q, "otp")
+}
+
+func assertDeadLetterID(t *testing.T, q *RedisQueue, wantID string) {
+	t.Helper()
+	dead, err := q.ListJobs(context.Background(), "failed", 10, 0)
+	if err != nil || len(dead) != 1 || dead[0].ID != wantID {
+		t.Fatalf("dead-letter jobs = %+v, %v; want [%s]", dead, err, wantID)
+	}
+}
+
+type failOnceHSetRedis struct {
+	RedisClient
+	failed bool
+}
+
+func (f *failOnceHSetRedis) HSet(ctx context.Context, key string, values ...any) error {
+	if !f.failed {
+		f.failed = true
+		return errors.New("hset transient failure")
+	}
+	return f.RedisClient.HSet(ctx, key, values...)
+}
+
+func TestRedisDequeueDeadLettersRetryPastMaxAge(t *testing.T) {
+	ctx := context.Background()
+	r := newMockRedis()
+	clock := newFakeClock()
+	q := NewRedisQueue(r, "jobs")
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	raw, err := json.Marshal(Job{
+		ID: "stale-retry", Type: "send", Attempts: 1, MaxAttempts: 5,
+		MaxAge: time.Minute, CreatedAt: clock.Now().Add(-5 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LPush(ctx, "jobs", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("Dequeue = %v, want ErrNoJob", err)
+	}
+	assertDeadLetterID(t, q, "stale-retry")
+}
+
+func TestRedisDequeueFailedHSetRestoresUnbumpedJob(t *testing.T) {
+	ctx := context.Background()
+	r := newMockRedis()
+	backend := &failOnceHSetRedis{RedisClient: r}
+	q := NewRedisQueue(backend, "jobs")
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "j1", Type: "send", MaxAttempts: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.Dequeue(ctx); err == nil {
+		t.Fatal("first Dequeue should fail on transient HSet error")
+	}
+	got, err := q.Dequeue(ctx)
+	if err != nil {
+		t.Fatalf("second Dequeue failed: %v", err)
+	}
+	if got.Attempts != 1 {
+		t.Fatalf("restored job burned an attempt: Attempts = %d, want 1", got.Attempts)
+	}
+}
+
+type scriptlessRacePromoteRedis struct {
+	*mockRedis
+	noScripts
+	lpushBeforeLRem bool
+	sawLRem         bool
+}
+
+func (s *scriptlessRacePromoteRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	s.sawLRem = true
+	return s.mockRedis.LRem(ctx, key, count, value)
+}
+
+func (s *scriptlessRacePromoteRedis) LPush(ctx context.Context, key string, values ...any) error {
+	if key == "jobs" && !s.sawLRem {
+		s.lpushBeforeLRem = true
+	}
+	return s.mockRedis.LPush(ctx, key, values...)
+}
+
+func TestRedisPromoteDueScriptlessClaimsBeforePush(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &scriptlessRacePromoteRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "delayed-1", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	got, err := q.Dequeue(ctx)
+	if err != nil {
+		t.Fatalf("Dequeue: %v", err)
+	}
+	if got.ID != "delayed-1" {
+		t.Fatalf("got job %q, want delayed-1", got.ID)
+	}
+	if r.lpushBeforeLRem {
+		t.Fatal("scriptless promoteDue called LPush before claiming via LRem")
+	}
+}
+
+func TestPostgresSchemaQualifiedQueueNamesStayInSchema(t *testing.T) {
+	schema := "tenant_alpha_workspace"
+	for _, baseLen := range []int{10, 45, 63} {
+		table := schema + "." + strings.Repeat("q", baseLen)
+		q := &DBQueue{table: table, dialect: dialectPostgres}
+		seen := map[string]bool{}
+		for _, suffix := range append([]string{"_dequeue_idx", "_unique_idx"}, schedulerSuffixes...) {
+			got := q.schedulerName(suffix)
+			if !strings.HasPrefix(got, schema+".") {
+				t.Fatalf("len=%d suffix=%s: %q lost schema prefix %q", baseLen, suffix, got, schema)
+			}
+			base := strings.TrimPrefix(got, schema+".")
+			if len(base) > maxIdentLen {
+				t.Errorf("len=%d suffix=%s: base %q exceeds %d bytes", baseLen, suffix, base, maxIdentLen)
+			}
+			if seen[base] {
+				t.Errorf("len=%d suffix=%s: duplicate base %q", baseLen, suffix, base)
+			}
+			seen[base] = true
+		}
+		if idx := q.indexName("_dequeue_idx"); !strings.HasPrefix(idx, schema+".") || len(strings.TrimPrefix(idx, schema+".")) > maxIdentLen {
+			t.Errorf("len=%d indexName = %q, want schema prefix and base <= %d", baseLen, idx, maxIdentLen)
+		}
+	}
+}
+
+type lostRaceTrackPopRedis struct {
+	*mockRedis
+	noScripts
+	pushedMain bool
+}
+
+func (r *lostRaceTrackPopRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	if key == "jobs:delayed" {
+		return 0, nil
+	}
+	return r.mockRedis.LRem(ctx, key, count, value)
+}
+
+func (r *lostRaceTrackPopRedis) LPush(ctx context.Context, key string, values ...any) error {
+	if key == "jobs" {
+		r.pushedMain = true
+	}
+	return r.mockRedis.LPush(ctx, key, values...)
+}
+
+func TestRedisPromoteDueScriptlessLostRaceCleansOwnPopRecord(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &lostRaceTrackPopRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	// Pre-existing winner's pop record must stay untouched when a losing racer clears its own.
+	if err := r.HSet(ctx, "jobs:popped", "winner:promote:keep", "winner-raw"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(ctx, Job{ID: "d1", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if _, err := q.Dequeue(ctx); !errors.Is(err, ErrNoJob) {
+		t.Fatalf("Dequeue = %v, want ErrNoJob", err)
+	}
+	if r.pushedMain {
+		t.Fatal("lost race pushed duplicate onto main queue")
+	}
+	if len(r.hashes["jobs:popped"]) != 1 || r.hashes["jobs:popped"]["winner:promote:keep"] != "winner-raw" {
+		t.Fatalf("poppedQueue = %v, want only winner record kept", r.hashes["jobs:popped"])
+	}
+}
+
+type crashBeforeLRemRedis struct {
+	*mockRedis
+	noScripts
+}
+
+func (r *crashBeforeLRemRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	if key == "jobs:delayed" {
+		panic("process died before LRem")
+	}
+	return r.mockRedis.LRem(ctx, key, count, value)
+}
+
+func TestRedisPromoteCrashBeforeLRemReclaimDeduplicatesDelayed(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := newMockRedis()
+	q := NewRedisQueue(&crashBeforeLRemRedis{mockRedis: r}, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "pre-lrem", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	func() {
+		defer func() { _ = recover() }()
+		_ = q.promoteDue(ctx)
+	}()
+	if len(r.lists["jobs:delayed"]) != 1 || len(r.hashes["jobs:popped"]) != 1 {
+		t.Fatalf("after crash before LRem: delayed=%d popped=%d, want 1 and 1",
+			len(r.lists["jobs:delayed"]), len(r.hashes["jobs:popped"]))
+	}
+	reclaimer := NewRedisQueue(r, "jobs")
+	reclaimer.SetVisibilityTimeout(time.Minute)
+	reclaimer.now = func() time.Time { return clock.Now().Add(5 * time.Minute) }
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	n, err := reclaimer.Reclaim(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("Reclaim = %d, %v; want 1, nil", n, err)
+	}
+	if len(r.lists["jobs:delayed"]) != 0 || len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 0 {
+		t.Fatalf("after Reclaim: delayed=%d main=%d popped=%d; want 0, 1, 0",
+			len(r.lists["jobs:delayed"]), len(r.lists["jobs"]), len(r.hashes["jobs:popped"]))
+	}
+}
+
+type appliedThenCanceledLRemRedis struct {
+	*mockRedis
+	noScripts
+}
+
+func (r *appliedThenCanceledLRemRedis) LRem(ctx context.Context, key string, count int64, value any) (int64, error) {
+	if key == "jobs:delayed" {
+		_, _ = r.mockRedis.LRem(ctx, key, count, value)
+		return 0, context.Canceled
+	}
+	return r.mockRedis.LRem(ctx, key, count, value)
+}
+
+func TestRedisPromoteCanceledAfterLRemAppliedIsRecovered(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := newMockRedis()
+	q := NewRedisQueue(&appliedThenCanceledLRemRedis{mockRedis: r}, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "after-lrem", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("promoteDue = %v, want context.Canceled", err)
+	}
+	if len(r.lists["jobs:delayed"]) != 0 || len(r.hashes["jobs:popped"]) != 1 {
+		t.Fatalf("after applied-then-canceled LRem: delayed=%d popped=%d, want 0 and 1",
+			len(r.lists["jobs:delayed"]), len(r.hashes["jobs:popped"]))
+	}
+	reclaimer := NewRedisQueue(r, "jobs")
+	reclaimer.SetVisibilityTimeout(time.Minute)
+	reclaimer.now = func() time.Time { return clock.Now().Add(5 * time.Minute) }
+	t.Cleanup(func() { _ = reclaimer.Close() })
+	if n, err := reclaimer.Reclaim(ctx); err != nil || n != 1 {
+		t.Fatalf("Reclaim = %d, %v; want 1, nil", n, err)
+	}
+	got, err := reclaimer.Dequeue(ctx)
+	if err != nil || got.ID != "after-lrem" {
+		t.Fatalf("recovered job = %q, %v; want after-lrem", got.ID, err)
+	}
+}
+
+type cancelAfterPushPromoteRedis struct {
+	*mockRedis
+	noScripts
+	cancel context.CancelFunc
+}
+
+func (r *cancelAfterPushPromoteRedis) LPush(ctx context.Context, key string, values ...any) error {
+	err := r.mockRedis.LPush(ctx, key, values...)
+	if err == nil && key == "jobs" && r.cancel != nil {
+		r.cancel()
+	}
+	return err
+}
+
+func (r *cancelAfterPushPromoteRedis) HDel(ctx context.Context, key string, fields ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return r.mockRedis.HDel(ctx, key, fields...)
+}
+
+func TestRedisPromoteDueScriptlessCanceledCtxStillSettlesPopped(t *testing.T) {
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &cancelAfterPushPromoteRedis{mockRedis: newMockRedis(), cancel: cancel}
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(context.Background(), Job{ID: "d2", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); err != nil {
+		t.Fatalf("promoteDue with ctx canceled after LPush = %v, want nil", err)
+	}
+	if len(r.hashes["jobs:popped"]) != 0 {
+		t.Fatalf("poppedQueue retained %d entries after canceled-ctx settle, want 0", len(r.hashes["jobs:popped"]))
+	}
+	clock.Advance(5 * time.Minute)
+	n, err := q.Reclaim(context.Background())
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0, nil (no duplicate)", n, err)
+	}
+}
+
+type failOncePoppedHDelRedis struct {
+	*mockRedis
+	noScripts
+	failed bool
+}
+
+func (r *failOncePoppedHDelRedis) HDel(ctx context.Context, key string, fields ...string) error {
+	if key == "jobs:popped" && !r.failed {
+		r.failed = true
+		return errors.New("hdel failed")
+	}
+	return r.mockRedis.HDel(ctx, key, fields...)
+}
+
+func TestRedisPromoteDueScriptlessSurfacesHDelErrorAndReclaimSkipsClaimed(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &failOncePoppedHDelRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Hour)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "d3", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); err == nil {
+		t.Fatal("promoteDue silently ignored HDel failure")
+	}
+	// Another worker dequeues the already-pushed job before the stale promote record ages out.
+	clock.Advance(30 * time.Minute)
+	if _, err := q.Dequeue(ctx); err != nil {
+		t.Fatalf("Dequeue promoted job: %v", err)
+	}
+	// Promote record is now past visibility timeout while processing entry is still live.
+	clock.Advance(45 * time.Minute)
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0 (already in processingQueue)", n, err)
+	}
+	if len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs"]) != 0 {
+		t.Fatalf("stale promote record not cleaned cleanly: popped=%d main=%d",
+			len(r.hashes["jobs:popped"]), len(r.lists["jobs"]))
+	}
+}
+
+func TestRedisReclaimSkipsPromoteRecordAlreadyWaitingInMainQueue(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := &failOncePoppedHDelRedis{mockRedis: newMockRedis()}
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	if err := q.Enqueue(ctx, Job{ID: "waiting-main", Type: "send", ScheduledAt: clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(2 * time.Minute)
+	if err := q.promoteDue(ctx); err == nil {
+		t.Fatal("promoteDue silently ignored HDel failure")
+	}
+	// Job is now sitting in main queue (not yet dequeued), with stale :promote: record in poppedQueue.
+	if len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 1 {
+		t.Fatalf("before Reclaim: main=%d popped=%d, want 1 and 1", len(r.lists["jobs"]), len(r.hashes["jobs:popped"]))
+	}
+	clock.Advance(5 * time.Minute)
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0, nil (must not duplicate queued job)", n, err)
+	}
+	if len(r.lists["jobs"]) != 1 || len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs:delayed"]) != 0 {
+		t.Fatalf("after Reclaim: main=%d popped=%d delayed=%d; want 1, 0, 0",
+			len(r.lists["jobs"]), len(r.hashes["jobs:popped"]), len(r.lists["jobs:delayed"]))
+	}
+}
+
+func TestRedisReclaimDropQueuedPromotePreservesSecondDelayedCopy(t *testing.T) {
+	ctx := context.Background()
+	clock := newFakeClock()
+	r := newMockRedis()
+	q := NewRedisQueue(r, "jobs")
+	q.SetVisibilityTimeout(time.Minute)
+	q.now = clock.Now
+	t.Cleanup(func() { _ = q.Close() })
+
+	raw, err := json.Marshal(Job{ID: "dup-delayed", Type: "send", MaxAttempts: 3, ScheduledAt: clock.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One copy already promoted onto queueName with a stale :promote: record,
+	// plus a second identical copy still scheduled in delayedQueue.
+	if err := r.LPush(ctx, "jobs", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.LPush(ctx, "jobs:delayed", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	staleRec := strconv.FormatInt(clock.Now().Add(-5*time.Minute).UnixNano(), 10) + ":promote:stale"
+	if err := r.HSet(ctx, "jobs:popped", staleRec, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := q.Reclaim(ctx)
+	if err != nil || n != 0 {
+		t.Fatalf("Reclaim = %d, %v; want 0, nil", n, err)
+	}
+	if len(r.hashes["jobs:popped"]) != 0 || len(r.lists["jobs"]) != 1 || len(r.lists["jobs:delayed"]) != 1 {
+		t.Fatalf("after Reclaim: popped=%d main=%d delayed=%d; want 0, 1, 1",
+			len(r.hashes["jobs:popped"]), len(r.lists["jobs"]), len(r.lists["jobs:delayed"]))
+	}
+}
+
+func TestSQLiteQueueKeepsReleasedIndexNames(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	base := strings.Repeat("q", 45)
+	if _, err := NewDBQueue(db, WithTable("main."+base)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = $1 AND sql IS NOT NULL ORDER BY name`, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		base[:30] + "_ca59986d_sequence_claim_idx", // cut and hashed over "main."+base
+		base + "_dequeue_idx",
+		base + "_lane_idx",
+		base + "_sequence_idx",
+		base + "_unique_idx",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("index names = %q, want the ones earlier releases created, %q", got, want)
 	}
 }

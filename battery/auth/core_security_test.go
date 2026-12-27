@@ -674,6 +674,7 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 	vw := r.postJSON("/auth/2fa/verify", map[string]string{"code": code}, withCookie(cookie))
 	wantCode(t, vw, http.StatusOK)
 	wantNoStore(t, vw)
+	cookie = &http.Cookie{Name: "session_id", Value: steppedUpSessionCookie(t, vw, "session_id", cookie.Value)}
 
 	bw := r.do(http.MethodPost, "/auth/2fa/backup-codes", nil, withCookie(cookie))
 	wantCode(t, bw, http.StatusOK)
@@ -681,9 +682,10 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 
 	_, ts, _ := newTokenTestDB(t)
 	plugin := NewTokensPlugin(ts)
-	_ = newAuthRig(t, rigUserStore(nil), rigPlugins(plugin))
-	tw := serveJSON(plugin.createTokenHandler(), http.MethodPost, "/auth/tokens", `{"name":"n"}`,
-		withCtx(func(c context.Context) context.Context { return handler.SetUser(c, &BasicUser{ID: "alice"}) }))
+	tokRig := newAuthRig(t, rigUserStore(nil), rigPlugins(plugin))
+	req := withTestSession(t, tokRig.mgr, bearerRequestWithJSON(http.MethodPost, "/auth/tokens", `{"name":"n"}`), &BasicUser{ID: "alice"})
+	tw := httptest.NewRecorder()
+	plugin.createTokenHandler().ServeHTTP(tw, req)
 	wantCode(t, tw, http.StatusOK)
 	wantNoStore(t, tw)
 }
@@ -691,11 +693,10 @@ func TestCredentialResponsesSetNoStore(t *testing.T) {
 func TestAuthListsRedNoStore(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
 	plugin := NewTokensPlugin(ts)
-	_ = newAuthRig(t, rigPlugins(plugin))
-	rec := serveReq(plugin.listTokensHandler(), http.MethodGet, "/auth/tokens", nil,
-		withCtx(func(c context.Context) context.Context {
-			return handler.SetUser(c, &BasicUser{ID: "alice", Roles: []string{"user"}})
-		}))
+	tokRig := newAuthRig(t, rigUserStore(nil), rigPlugins(plugin))
+	req := withTestSession(t, tokRig.mgr, httptest.NewRequest(http.MethodGet, "/auth/tokens", nil), &BasicUser{ID: "alice", Roles: []string{"user"}})
+	rec := httptest.NewRecorder()
+	plugin.listTokensHandler().ServeHTTP(rec, req)
 	wantCode(t, rec, http.StatusOK)
 	wantNoStore(t, rec)
 
@@ -1323,12 +1324,11 @@ func TestRevokeTokenRefusesUnstorableID(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
 	store := &revokeRecorder{APITokenStore: ts}
 	plugin := NewTokensPlugin(store)
-	_ = newAuthRig(t, rigPlugins(plugin))
+	rig := newAuthRig(t, rigUserStore(nil), rigPlugins(plugin))
 	alice := &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}}
 	for _, id := range []string{"a\xffb", "\xc3"} {
-		req := httptest.NewRequest(http.MethodDelete, "/auth/tokens/x", nil)
+		req := withTestSession(t, rig.mgr, httptest.NewRequest(http.MethodDelete, "/auth/tokens/x", nil), alice)
 		req.SetPathValue("id", id)
-		req = req.WithContext(handler.SetUser(req.Context(), alice))
 		rec := httptest.NewRecorder()
 		plugin.revokeTokenHandler().ServeHTTP(rec, req)
 		wantCode(t, rec, http.StatusNotFound)

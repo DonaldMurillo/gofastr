@@ -1410,14 +1410,14 @@ func TestWildcardGrantRequiresDeciderAllow(t *testing.T) {
 		path   string
 		fields map[string]any
 	}{
-		{"/admin/rbac/_grant", map[string]any{"role": "editor", "permission": "*"}},
-		{"/admin/rbac/_permissions", map[string]any{"role": "editor", "permission": []any{"posts:read", "*"}, "grant": []any{"0:0", "0:1"}}},
+		{"/admin/rbac/_grant", map[string]any{"role": "support", "permission": "*"}},
+		{"/admin/rbac/_permissions", map[string]any{"role": "support", "permission": []any{"queue:read", "*"}, "grant": []any{"0:0", "0:1"}}},
 	} {
 		for _, decision := range wildcardVotes {
 			t.Run(route.path+"/"+decision.name, func(t *testing.T) {
 				r := newRBACEnv(t, Config{})
 				mustStatus(t, rpc(r.asAdminDeciding(voteOnWildcard(decision.vote)), route.path, route.fields), decision.want)
-				if slices.Contains(r.policy.PermissionsOf("editor"), access.Wildcard) != (decision.vote == access.DecisionAllow) {
+				if slices.Contains(r.policy.PermissionsOf("support"), access.Wildcard) != (decision.vote == access.DecisionAllow) {
 					t.Errorf("wildcard grant mismatch for %s", decision.name)
 				}
 			})
@@ -1530,6 +1530,58 @@ func TestWildcardHolderMayRevokeAnyPermission(t *testing.T) {
 func TestIDlessAdminIsAuditedAsUnknown(t *testing.T) {
 	if got := adminActorID(handler.SetUser(context.Background(), "a user with no id")); got != "unknown" {
 		t.Errorf("adminActorID = %q", got)
+	}
+}
+
+func TestSubAdminCannotEscalatePermissionlessRoleViaGrantThenAssign(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	supUser, err := r.mgr.UserStore().CreateUser(context.Background(), "sup@example.com", "$2a$10$hash", []string{"support"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	support := roleUser{id: supUser.GetID(), roles: []string{"support"}}
+	if rr := rpc(r.as(support), "/admin/rbac/_grant", map[string]any{"role": "billing-admin", "permission": "queue:read"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: support granted held permission onto permissionless role billing-admin: %d %s", rr.Code, rr.Body.String())
+	}
+	if len(r.policy.PermissionsOf("billing-admin")) != 0 {
+		t.Fatalf("SECURITY: billing-admin gained permissions: %v", r.policy.PermissionsOf("billing-admin"))
+	}
+	if rr := rpc(r.as(support), "/admin/rbac/_assign", map[string]any{"user_id": supUser.GetID(), "roles": "support,billing-admin"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: support self-assigned billing-admin: %d %s", rr.Code, rr.Body.String())
+	}
+	if slices.Contains(r.rolesOf(supUser.GetID()), "billing-admin") {
+		t.Fatal("SECURITY: support acquired billing-admin role")
+	}
+	var diff string
+	if err := r.db.QueryRow(`SELECT diff FROM audit_log WHERE entity = 'access' AND op = 'grant-refused' AND record_id = 'billing-admin'`).Scan(&diff); err != nil {
+		t.Fatalf("missing grant-refused audit row for billing-admin: %v", err)
+	}
+	if !strings.Contains(diff, "refused_role") {
+		t.Errorf("grant-refused audit diff = %q, want refused_role", diff)
+	}
+}
+
+func TestSubAdminCannotMutateHigherTierRoleWithSharedPermission(t *testing.T) {
+	r := newRBACEnv(t, Config{AdminRole: "support"})
+	if err := r.policy.Grant("support", "queue:write"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.policy.Grant("ops-lead", "queue:read", "users:delete"); err != nil {
+		t.Fatal(err)
+	}
+	support := roleUser{id: "sup-1", roles: []string{"support"}}
+
+	if rr := rpc(r.as(support), "/admin/rbac/_grant", map[string]any{"role": "ops-lead", "permission": "queue:write"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: support granted permission onto higher-tier role ops-lead: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := rpc(r.as(support), "/admin/rbac/_permissions", map[string]any{"role": "ops-lead", "permission": "queue:read"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: support revoked shared permission from higher-tier role ops-lead: %d %s", rr.Code, rr.Body.String())
+	}
+	if !canAs(r.policy, "ops-lead", "queue:read") || canAs(r.policy, "ops-lead", "queue:write") {
+		t.Fatalf("SECURITY: higher-tier role ops-lead was mutated: %v", r.policy.PermissionsOf("ops-lead"))
+	}
+	if ops := r.auditOps("access"); !slices.Equal(ops, []string{"grant-refused", "revoke-refused"}) {
+		t.Errorf("audit ops = %v, want [grant-refused revoke-refused]", ops)
 	}
 }
 

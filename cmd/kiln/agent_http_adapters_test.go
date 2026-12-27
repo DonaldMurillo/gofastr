@@ -492,15 +492,62 @@ func TestTurnCountsItsToolsAcrossAReset(t *testing.T) {
 	for range 5 {
 		call("add_page")
 	}
-	start := time.Now()
-	if calls, errs := countToolsAndErrors(l, start); calls != 0 || errs != 0 {
+	priorIDs := chatEntryIDs(l)
+	if len(priorIDs) == 0 {
+		t.Fatal("expected chat entry ids after prior tool calls")
+	}
+	if calls, errs := countToolsAndErrors(l, priorIDs); calls != 0 || errs != 0 {
 		t.Errorf("before turn: %d tools, %d errors", calls, errs)
 	}
+	call("add_page")
+	if calls, errs := countToolsAndErrors(l, priorIDs); calls != 1 || errs != 1 {
+		t.Errorf("after one call: %d tools, %d errors, want 1/1", calls, errs)
+	}
+	priorIDs = chatEntryIDs(l)
 	for _, tool := range []string{"reset_session", "add_page", "add_page"} {
 		call(tool)
 	}
-	if calls, errs := countToolsAndErrors(l, start); calls != 2 || errs != 2 {
+	if calls, errs := countToolsAndErrors(l, priorIDs); calls != 2 || errs != 2 {
 		t.Errorf("after reset: %d tools, %d errors, want 2/2", calls, errs)
+	}
+}
+
+func TestTurnCountsItsToolsAcrossUndo(t *testing.T) {
+	l := newTestLive(t)
+	chat.New(l, protocol.New(l)).Mount(l.Aux())
+	call := func(tool, body string) protocol.Result {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/kiln/tool/"+tool, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		l.Aux().ServeHTTP(rec, req)
+		var res protocol.Result
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("POST /kiln/tool/%s: decode %v: %s", tool, err, rec.Body.String())
+		}
+		return res
+	}
+	call("add_page", `{}`)
+	call("add_page", `{}`)
+	if res := call("add_entity", `{"entity":{"name":"posts","fields":[{"name":"title","type":"string"}]}}`); !res.OK {
+		t.Fatalf("add_entity: %+v", res)
+	}
+	call("add_page", `{}`)
+	priorIDs := chatEntryIDs(l)
+	if res := call("undo", `{}`); !res.OK {
+		t.Fatalf("undo: %+v", res)
+	}
+	var retained int
+	l.ReadSession(func(sess *journal.Session) { retained = len(sess.Chat) })
+	if retained == 0 || retained >= len(priorIDs) {
+		t.Fatalf("retained chat entries = %d (prior %d), want partial truncation", retained, len(priorIDs))
+	}
+	if calls, errs := countToolsAndErrors(l, priorIDs); calls != 0 || errs != 0 {
+		t.Errorf("after undo: %d tools, %d errors, want 0/0", calls, errs)
+	}
+	call("add_page", `{}`)
+	if calls, errs := countToolsAndErrors(l, priorIDs); calls != 1 || errs != 1 {
+		t.Errorf("after post-undo call: %d tools, %d errors, want 1/1", calls, errs)
 	}
 }
 

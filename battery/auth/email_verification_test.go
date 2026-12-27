@@ -818,6 +818,196 @@ func TestLegacyPGUsersStayUnverified(t *testing.T) {
 	}
 }
 
+type claimCodeSender struct {
+	mu    sync.Mutex
+	codes []string
+}
+
+func (s *claimCodeSender) SendSignInCode(_ context.Context, _, code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.codes = append(s.codes, code)
+	return nil
+}
+
+func (s *claimCodeSender) last(t *testing.T) string {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.codes) == 0 {
+		t.Fatal("no email sign-in code sent")
+	}
+	return s.codes[len(s.codes)-1]
+}
+
+type claimTwoFARig struct {
+	*claimRig
+	codes *claimCodeSender
+	twofa *TwoFAPlugin
+	audit *capturingSink
+}
+
+func newClaimTwoFARig(t *testing.T, twofaStore TwoFAStore) *claimTwoFARig {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
+	store := NewEntityUserStore(db, "claim_twofa_users")
+	links, resets, codes, sink := &claimLinkSender{}, &stubEmailSender{}, &claimCodeSender{}, &capturingSink{}
+	if twofaStore == nil {
+		twofaStore = NewMemoryTwoFAStore()
+	}
+	twofa := NewTwoFAPlugin(TwoFAConfig{
+		Store:     twofaStore,
+		RateLimit: &RateLimiterConfig{MaxAttempts: 100, Window: time.Minute, BlockDuration: time.Minute},
+	})
+	mgr := New(AuthConfig{
+		JWTSecret:            "claim-twofa-secret-0123456789abcdef-0123456789abcdef",
+		SessionCookie:        "session_id",
+		SessionTTL:           24 * time.Hour,
+		UserStore:            store,
+		AllowInMemoryStores:  true,
+		AuditSink:            sink,
+		MailAddressRateLimit: &RateLimiterConfig{MaxAttempts: 100, Window: time.Minute},
+	})
+	mgr.Use(NewCorePlugin().WithTwoFactorURL("/login/2fa"))
+	mgr.Use(twofa)
+	mgr.Use(NewMagicLinkPlugin(MagicLinkConfig{EmailSender: links, BaseURL: "http://localhost", TwoFactorURL: "/login/2fa"}))
+	mgr.Use(NewEmailCodePlugin(EmailCodeConfig{EmailSender: codes, TwoFactorURL: "/login/2fa"}))
+	mgr.Use(NewPasswordResetPlugin(PasswordResetConfig{BaseURL: "http://localhost", EmailSender: resets}))
+	if err := mgr.Init(nil); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	r := router.New()
+	mgr.RegisterRoutes(r)
+	return &claimTwoFARig{
+		claimRig: &claimRig{t: t, mgr: mgr, store: store, r: r, links: links, resets: resets},
+		codes:    codes,
+		twofa:    twofa,
+		audit:    sink,
+	}
+}
+
+func (c *claimTwoFARig) squatWithTwoFA(email, pw string) string {
+	c.t.Helper()
+	wantCode(c.t, c.json("/auth/register", map[string]string{"email": email, "password": pw}, ""), http.StatusAccepted)
+	attacker := c.login(email, pw)
+	uid := c.sessionUser(attacker)
+
+	ew := c.json("/auth/2fa/enroll", nil, attacker)
+	wantCode(c.t, ew, http.StatusOK)
+	secret := decodeJSON[struct{ Secret string }](c.t, ew).Secret
+	wantCode(c.t, c.json("/auth/2fa/verify", map[string]string{"code": totpNow(secret)}, attacker), http.StatusOK)
+	if on, err := c.twofa.HasTwoFactorEnabled(context.Background(), uid); err != nil || !on {
+		c.t.Fatalf("precondition: squatter 2FA not enabled: on=%v err=%v", on, err)
+	}
+	return uid
+}
+
+func (c *claimTwoFARig) claimViaMagicLink(email string) string {
+	c.t.Helper()
+	wantCode(c.t, c.json("/auth/magic-link/send", map[string]string{"email": email}, ""), http.StatusOK)
+	form := url.Values{"token": {c.links.last(c.t)}}
+	w := c.do(http.MethodPost, "/auth/magic-link/verify", form.Encode(), "application/x-www-form-urlencoded", "")
+	wantCode(c.t, w, http.StatusFound)
+	return sessionCookie(w)
+}
+
+func (c *claimTwoFARig) claimViaEmailCode(email string) string {
+	c.t.Helper()
+	sw := c.json("/auth/email-code/send", map[string]string{"email": email}, "")
+	wantCode(c.t, sw, http.StatusOK)
+	vw := serveJSON(c.r, http.MethodPost, "/auth/email-code/verify", map[string]string{"code": c.codes.last(c.t)},
+		withReqHeader("Sec-Fetch-Site", "same-origin"), withCookies(sw.Result().Cookies()...))
+	wantCode(c.t, vw, http.StatusOK)
+	return sessionCookie(vw)
+}
+
+func (c *claimTwoFARig) claimViaPasswordReset(email, newPW string) string {
+	c.t.Helper()
+	wantCode(c.t, c.json("/auth/forgot-password", map[string]string{"email": email}, ""), http.StatusOK)
+	_, mail := c.resets.snapshot()
+	tok := extractTokenFromBody(mail)
+	wantCode(c.t, c.json("/auth/reset-password", map[string]string{"token": tok, "password": newPW}, ""), http.StatusOK)
+	return c.login(email, newPW)
+}
+
+func (c *claimTwoFARig) assertTwoFARemovedAudit(uid string) {
+	c.t.Helper()
+	c.audit.mu.Lock()
+	defer c.audit.mu.Unlock()
+	for _, ev := range c.audit.events {
+		if ev.Kind == "account.claimed" && ev.UserID == uid {
+			if ev.Meta["twofa_removed"] != "true" {
+				c.t.Errorf("account.claimed Meta[twofa_removed] = %q, want true", ev.Meta["twofa_removed"])
+			}
+			return
+		}
+	}
+	c.t.Error("missing account.claimed security event")
+}
+
+func assertClaimPurgesSquatterTwoFA(t *testing.T, name, email, attackerPW string, claim func(*claimTwoFARig) string) {
+	t.Helper()
+	c := newClaimTwoFARig(t, nil)
+	uid := c.squatWithTwoFA(email, attackerPW)
+
+	victimCookie := claim(c)
+	ctx := context.Background()
+	if st, err := c.twofa.store.GetTwoFA(ctx, uid); err != nil || st != nil {
+		t.Fatalf("SECURITY: squatter 2FA survived %s claim: state=%+v err=%v", name, st, err)
+	}
+	sess, err := c.mgr.SessionStore().Get(ctx, victimCookie)
+	if err != nil || sess == nil || sess.UserID != uid {
+		t.Fatalf("victim session lookup: sess=%+v err=%v", sess, err)
+	}
+	if sess.PendingTwoFactor {
+		t.Fatalf("SECURITY: victim session after %s claim has PendingTwoFactor=true (squatter 2FA lockout)", name)
+	}
+	c.assertTwoFARemovedAudit(uid)
+}
+
+func TestClaimAccountPurgesSquatterTwoFA(t *testing.T) {
+	const email, attackerPW = "victim@example.com", "attacker-chosen-pw-1"
+	flows := []struct {
+		name  string
+		claim func(c *claimTwoFARig) string
+	}{
+		{"magic-link", func(c *claimTwoFARig) string { return c.claimViaMagicLink(email) }},
+		{"email-code", func(c *claimTwoFARig) string { return c.claimViaEmailCode(email) }},
+		{"password-reset", func(c *claimTwoFARig) string { return c.claimViaPasswordReset(email, "victim-fresh-pw-1") }},
+	}
+	for _, tc := range flows {
+		t.Run(tc.name, func(t *testing.T) {
+			assertClaimPurgesSquatterTwoFA(t, tc.name, email, attackerPW, tc.claim)
+		})
+	}
+}
+
+type failingDeleteTwoFAStore struct {
+	TwoFAStore
+	failDelete bool
+}
+
+func (s *failingDeleteTwoFAStore) DeleteTwoFA(ctx context.Context, userID string) error {
+	if s.failDelete {
+		return errors.New("twofa delete failed")
+	}
+	return s.TwoFAStore.DeleteTwoFA(ctx, userID)
+}
+
+func TestClaimAccountFailsClosedWhenTwoFAPurgeFails(t *testing.T) {
+	store := &failingDeleteTwoFAStore{TwoFAStore: NewMemoryTwoFAStore()}
+	c := newClaimTwoFARig(t, store)
+	uid := c.squatWithTwoFA("victim@example.com", "attacker-chosen-pw-1")
+
+	store.failDelete = true
+	if err := c.mgr.claimAccount(context.Background(), uid, "magic_link", "", true); err == nil {
+		t.Fatal("SECURITY: claimAccount succeeded although DeleteTwoFA failed")
+	}
+	if c.verified(uid) {
+		t.Fatal("SECURITY: MarkEmailVerified ran although DeleteTwoFA failed")
+	}
+}
+
 func TestSendVerificationRejectsCrossSite(t *testing.T) {
 	sender := &stubEmailSender{}
 	r := newAuthRig(t, rigProd(), rigUserStore(newUserStoreWithPassword()), rigCore(),

@@ -442,6 +442,64 @@ func perRecord(_ context.Context, _ []string, _ access.Permission, r access.Ref)
 	return access.DecisionDeny
 }
 
+func TestMCPRecordToolsCannotHitSiblingRoutes(t *testing.T) {
+	db := setupDB(t, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT)`)
+	mustExec(t, db, `INSERT INTO notes (id, title) VALUES ('n1', 'keep')`)
+	ent := entity.Define("notes", entity.EntityConfig{
+		Name: "notes", Table: "notes",
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+	}.WithTimestamps(false))
+	ent.SetDB(db)
+	ch := NewCrudHandler(ent, db)
+	r := router.New()
+	RegisterCrudRoutes(r, ch, "/notes")
+
+	dispatched := 0
+	counting := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		dispatched++
+		r.ServeHTTP(w, req)
+	})
+	srv := mcp.NewServer()
+	mustNoErr(t, RegisterEntityMCPTools(srv, ch, counting))
+	ctx := ctxWithUser("u1")
+
+	cases := []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"get _events", "notes_get", map[string]any{"id": "_events"}},
+		{"get llm.md", "notes_get", map[string]any{"id": "llm.md"}},
+		{"get dotdot", "notes_get", map[string]any{"id": ".."}},
+		{"get dot", "notes_get", map[string]any{"id": "."}},
+		{"update _batch with items", "notes_update", map[string]any{"id": "_batch", "items": []any{map[string]any{"id": "n1", "title": "pwn"}}}},
+		{"update _batch", "notes_update", map[string]any{"id": "_batch", "title": "x"}},
+		{"delete _batch with ids", "notes_delete", map[string]any{"id": "_batch", "ids": []any{"n1"}}},
+		{"delete _batch", "notes_delete", map[string]any{"id": "_batch"}},
+		{"delete dotdot", "notes_delete", map[string]any{"id": ".."}},
+	}
+	for _, tc := range cases {
+		before := dispatched
+		if _, err := srv.CallTool(ctx, tc.tool, tc.args); err == nil {
+			t.Errorf("SECURITY: %s succeeded unexpectedly", tc.name)
+		}
+		if dispatched != before {
+			t.Errorf("SECURITY: %s reached the HTTP router instead of being refused upfront", tc.name)
+		}
+	}
+	var title string
+	if err := db.QueryRow(`SELECT title FROM notes WHERE id = 'n1'`).Scan(&title); err != nil || title != "keep" {
+		t.Fatalf("SECURITY: note n1 mutated or deleted: title=%q err=%v", title, err)
+	}
+
+	redir := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, "/elsewhere", http.StatusMovedPermanently)
+	})
+	if _, err := runToolRequest(ctx, redir, http.MethodGet, "/notes/n1", nil); err == nil {
+		t.Fatal("SECURITY: runToolRequest accepted a 3xx redirect as success")
+	}
+}
+
 func TestMCPToolGateBranches(t *testing.T) {
 	ent := entity.Define("notes", entity.EntityConfig{
 		Name: "notes", Table: "notes", Fields: []schema.Field{strField("title")},

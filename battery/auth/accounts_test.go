@@ -188,10 +188,12 @@ func TestUnlinkAtomicMethodCount(t *testing.T) {
 	}
 }
 
-func enrollAccountsTwoFA(t *testing.T, rig *authRig, ck *http.Cookie) {
+func enrollAccountsTwoFA(t *testing.T, rig *authRig, ck *http.Cookie) *http.Cookie {
 	t.Helper()
 	er := decodeJSON[struct{ Secret string }](t, rig.do(http.MethodPost, "/auth/2fa/enroll", nil, withCookie(ck)))
-	wantCode(t, rig.postJSON("/auth/2fa/verify", map[string]string{"code": totpNow(er.Secret)}, withCookie(ck)), http.StatusOK)
+	vw := rig.postJSON("/auth/2fa/verify", map[string]string{"code": totpNow(er.Secret)}, withCookie(ck))
+	wantCode(t, vw, http.StatusOK)
+	return &http.Cookie{Name: "session_id", Value: steppedUpSessionCookie(t, vw, "session_id", ck.Value)}
 }
 
 func TestAccountsRequireTwoFAAndSession(t *testing.T) {
@@ -217,7 +219,7 @@ func TestAccountsRequireTwoFAAndSession(t *testing.T) {
 	}
 	h := SessionMiddleware(rig.mgr)(TokenMiddleware(users, nil, tokens)(rig.router))
 	early, owner := rig.loginCookie("alice@example.com", "supersecret123"), rig.loginCookie("alice@example.com", "supersecret123")
-	enrollAccountsTwoFA(t, rig, owner)
+	owner = enrollAccountsTwoFA(t, rig, owner)
 	pending := rig.loginCookie("alice@example.com", "supersecret123")
 	plainTok, _, err := IssueToken(ctxBg(), tokens, TokenSpec{Name: "read-only", OwnerKind: OwnerKindUser, OwnerID: u.GetID(), Scopes: []string{"posts:read"}})
 	oauthOK(t, err)
@@ -474,7 +476,8 @@ func TestAPIToken_NonGfskBearerPassesThrough(t *testing.T) {
 func TestAPIToken_CreateIgnoresBodyOwner(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
 	ctx := context.Background()
-	wantCode(t, tokServeUser(tokPluginRig(t, ts).createTokenHandler(), "POST", "/auth/tokens", `{"name":"pwn","owner_kind":"service","owner_id":"evil","scopes":["a:b"]}`, &BasicUser{ID: "alice"}), http.StatusOK)
+	plugin := tokPluginRig(t, ts)
+	wantCode(t, tokServeSession(t, plugin, plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"pwn","owner_kind":"service","owner_id":"evil","scopes":["a:b"]}`, &BasicUser{ID: "alice"}), http.StatusOK)
 	if toks, err := ts.List(ctx, "user", "alice"); err != nil || len(toks) != 1 {
 		t.Errorf("alice tokens = %d (err=%v), want 1", len(toks), err)
 	}
@@ -488,11 +491,11 @@ func TestAPIToken_CreateIgnoresBodyOwner(t *testing.T) {
 func TestAPIToken_RevokeOwnerScopedHTTP(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
 	plugin, alice, bob := tokPluginRig(t, ts), &BasicUser{ID: "alice"}, &BasicUser{ID: "bob"}
-	createRec := tokServeUser(plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"alice-tok"}`, alice)
+	createRec := tokServeSession(t, plugin, plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"alice-tok"}`, alice)
 	wantCode(t, createRec, http.StatusOK)
 	id := decodeJSON[struct{ ID string }](t, createRec).ID
-	wantCode(t, tokServeDelete(plugin, id, bob), http.StatusNotFound)
-	wantCode(t, tokServeDelete(plugin, id, alice), http.StatusNoContent)
+	wantCode(t, tokServeDelete(t, plugin, id, bob), http.StatusNotFound)
+	wantCode(t, tokServeDelete(t, plugin, id, alice), http.StatusNoContent)
 }
 
 func TestAPIToken_EmptyScopesDenied(t *testing.T) {
@@ -540,7 +543,8 @@ func TestAPIToken_MalformedGfskTokenAnonymous(t *testing.T) {
 
 func TestTokenCreateRejectsNegativeTTL(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
-	wantCode(t, tokServeUser(tokPluginRig(t, ts).createTokenHandler(), "POST", "/auth/tokens", `{"name":"oops","ttl_seconds":-1}`, &BasicUser{ID: "alice"}), http.StatusBadRequest)
+	plugin := tokPluginRig(t, ts)
+	wantCode(t, tokServeSession(t, plugin, plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"oops","ttl_seconds":-1}`, &BasicUser{ID: "alice"}), http.StatusBadRequest)
 	if rows, err := ts.List(context.Background(), "user", "alice"); err != nil || len(rows) != 0 {
 		t.Fatalf("negative-ttl mint left %d rows (err=%v)", len(rows), err)
 	}
@@ -554,7 +558,8 @@ type tokFailingStore struct {
 func (s tokFailingStore) Create(context.Context, APIToken, string) error { return s.err }
 
 func TestTokenCreate_StoreErrNotLeaked(t *testing.T) {
-	w := tokServeUser(tokPluginRig(t, tokFailingStore{err: errors.New("pq: connect ECONNREFUSED internal-host.db:5432 SENTINEL-7f3a2b")}).createTokenHandler(), "POST", "/auth/tokens", `{"name":"n"}`, &BasicUser{ID: "alice"})
+	plugin := tokPluginRig(t, tokFailingStore{err: errors.New("pq: connect ECONNREFUSED internal-host.db:5432 SENTINEL-7f3a2b")})
+	w := tokServeSession(t, plugin, plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"n"}`, &BasicUser{ID: "alice"})
 	if strings.Contains(w.Body.String(), "SENTINEL-7f3a2b") {
 		t.Errorf("SECURITY: POST /auth/tokens echoed raw store error: %s", w.Body)
 	}
@@ -676,10 +681,12 @@ func (g *tokMintRig) login() (cookie, jwt string) {
 	return mustCookie(g.t, w, "session_id").Value, decodeJSON[struct{ Token string }](g.t, w).Token
 }
 
-func (g *tokMintRig) enroll(cookie string) {
+func (g *tokMintRig) enroll(cookie string) string {
 	g.t.Helper()
 	secret := decodeJSON[struct{ Secret string }](g.t, g.do(g.sessH, http.MethodPost, "/auth/2fa/enroll", "", "", cookie)).Secret
-	wantCode(g.t, g.do(g.sessH, http.MethodPost, "/auth/2fa/verify", fmt.Sprintf(`{"code":%q}`, totpNow(secret)), "", cookie), http.StatusOK)
+	w := g.do(g.sessH, http.MethodPost, "/auth/2fa/verify", fmt.Sprintf(`{"code":%q}`, totpNow(secret)), "", cookie)
+	wantCode(g.t, w, http.StatusOK)
+	return steppedUpSessionCookie(g.t, w, "session_id", cookie)
 }
 
 const tokMintAll = `{"name":"x","scopes":["*:*"]}`
@@ -689,12 +696,57 @@ func TestTokenMintNeedsSteppedUpSessionOn2FAAccount(t *testing.T) {
 	early, earlyJWT := g.login()
 	owner, _ := g.login()
 	wantCode(t, g.do(g.sessH, http.MethodPost, "/auth/tokens", tokMintAll, "", early), http.StatusOK)
-	g.enroll(owner)
+	owner = g.enroll(owner)
 	wantCode(t, g.do(g.sessH, http.MethodPost, "/auth/tokens", tokMintAll, "", early), http.StatusForbidden)
 	wantCode(t, g.do(g.sessH, http.MethodGet, "/auth/tokens", "", "", early), http.StatusForbidden)
 	wantCode(t, g.do(g.jwtH, http.MethodPost, "/auth/tokens", tokMintAll, earlyJWT, ""), http.StatusUnauthorized)
 	wantCode(t, g.do(g.sessH, http.MethodPost, "/auth/tokens", tokMintAll, "", owner), http.StatusOK)
 	wantCode(t, serveReq(g.sessH, http.MethodGet, "/auth/tokens", nil, withReqHeader("Cookie", "session_id="+early+"; session_id="+owner)), http.StatusOK)
+}
+
+func TestTokenRoutesRejectBearerJWTWithoutSession(t *testing.T) {
+	g := newTokMintRig(t)
+	cookie, jwt := g.login()
+
+	w := g.do(g.sessH, http.MethodPost, "/auth/tokens", `{"name":"legit","scopes":["posts:read"]}`, "", cookie)
+	wantCode(t, w, http.StatusOK)
+	created := decodeJSON[struct{ ID string }](t, w)
+
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodPost, "/auth/tokens", tokMintAll},
+		{http.MethodGet, "/auth/tokens", ""},
+		{http.MethodDelete, "/auth/tokens/" + created.ID, ""},
+	} {
+		resp := g.do(g.jwtH, tc.method, tc.path, tc.body, jwt, "")
+		if resp.Code != http.StatusUnauthorized {
+			t.Errorf("SECURITY: %s %s with Bearer JWT (2FA off) = %d %s, want 401", tc.method, tc.path, resp.Code, resp.Body.String())
+		}
+	}
+	rows, err := g.tokens.db.Query(`SELECT id, revoked_at FROM auth_api_tokens`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var id string
+		var revoked any
+		if err := rows.Scan(&id, &revoked); err != nil {
+			t.Fatal(err)
+		}
+		total++
+		if revoked != nil {
+			t.Errorf("SECURITY: Bearer JWT revoked token %s", id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 {
+		t.Errorf("SECURITY: Bearer JWT minted extra tokens; total rows = %d, want 1", total)
+	}
 }
 
 func TestTokenMintRefusesWrappingTTL(t *testing.T) {
@@ -979,15 +1031,34 @@ func tokServeCtx(h http.Handler, method, target, body string, ctxFn func(context
 	return serveReq(h, method, target, strings.NewReader(body), opts...)
 }
 
+func withTestSession(t *testing.T, mgr *AuthManager, req *http.Request, user User) *http.Request {
+	t.Helper()
+	sess, err := mgr.SessionStore().Create(context.Background(), user.GetID(), time.Hour)
+	if err != nil {
+		t.Fatalf("create test session: %v", err)
+	}
+	req.AddCookie(&http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token})
+	return req.WithContext(handler.SetUser(req.Context(), user))
+}
+
+func tokServeSession(t *testing.T, p *TokensPlugin, h http.Handler, method, target, body string, u User) *httptest.ResponseRecorder {
+	t.Helper()
+	req := withTestSession(t, p.mgr, bearerRequestWithJSON(method, target, body), u)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
 func tokServeUser(h http.Handler, method, target, body string, u User) *httptest.ResponseRecorder {
 	return tokServeCtx(h, method, target, body, func(ctx context.Context) context.Context { return handler.SetUser(ctx, u) })
 }
 
-func tokServeDelete(p *TokensPlugin, id string, u User) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodDelete, "/auth/tokens/"+id, nil)
+func tokServeDelete(t *testing.T, p *TokensPlugin, id string, u User) *httptest.ResponseRecorder {
+	t.Helper()
+	req := withTestSession(t, p.mgr, httptest.NewRequest(http.MethodDelete, "/auth/tokens/"+id, nil), u)
 	req.SetPathValue("id", id)
 	rec := httptest.NewRecorder()
-	p.revokeTokenHandler().ServeHTTP(rec, req.WithContext(handler.SetUser(req.Context(), u)))
+	p.revokeTokenHandler().ServeHTTP(rec, req)
 	return rec
 }
 
@@ -1224,7 +1295,7 @@ func TestTokensPlugin_RejectsTokenAuthCaller(t *testing.T) {
 func TestTokensPlugin_CreateListRevoke(t *testing.T) {
 	_, ts, _ := newTokenTestDB(t)
 	plugin, alice := tokPluginRig(t, ts), &BasicUser{ID: "alice", Email: "alice@example.com", Roles: []string{"user"}}
-	createRec := tokServeUser(plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"ci","scopes":["posts:read"],"ttl_seconds":3600,"owner_kind":"service","owner_id":"evil"}`, alice)
+	createRec := tokServeSession(t, plugin, plugin.createTokenHandler(), "POST", "/auth/tokens", `{"name":"ci","scopes":["posts:read"],"ttl_seconds":3600,"owner_kind":"service","owner_id":"evil"}`, alice)
 	wantCode(t, createRec, http.StatusOK)
 	created := decodeJSON[struct {
 		Token, ID, Prefix string
@@ -1233,7 +1304,7 @@ func TestTokensPlugin_CreateListRevoke(t *testing.T) {
 	if !strings.HasPrefix(created.Token, TokenPrefix) || created.ExpiresAt == nil {
 		t.Fatalf("created = %+v", created)
 	}
-	listRec := tokServeUser(plugin.listTokensHandler(), "GET", "/auth/tokens", "", alice)
+	listRec := tokServeSession(t, plugin, plugin.listTokensHandler(), "GET", "/auth/tokens", "", alice)
 	wantCode(t, listRec, http.StatusOK)
 	if strings.Contains(listRec.Body.String(), created.Token) || !strings.Contains(listRec.Body.String(), created.Prefix) {
 		t.Fatalf("list body = %s", listRec.Body)
@@ -1242,7 +1313,7 @@ func TestTokensPlugin_CreateListRevoke(t *testing.T) {
 	if p := tokProbeMW(mw, bearerRequest("GET", "/x", created.Token, "")); p.user == nil || p.user.GetID() != "alice" {
 		t.Fatalf("before revoke: got %+v", p.user)
 	}
-	wantCode(t, tokServeDelete(plugin, created.ID, alice), http.StatusNoContent)
+	wantCode(t, tokServeDelete(t, plugin, created.ID, alice), http.StatusNoContent)
 	if p := tokProbeMW(mw, bearerRequest("GET", "/x", created.Token, "")); p.user != nil {
 		t.Fatalf("after revoke: got %+v, want nil", p.user)
 	}

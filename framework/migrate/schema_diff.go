@@ -587,13 +587,17 @@ func (d *entityDiff) retypeColumn(f schema.Field, previous map[string]colConstra
 		d.sqliteRetypes = append(d.sqliteRetypes, retypeCol{name: f.Name, liveType: liveType, declaredType: declaredType})
 		return nil
 	}
-	if isTextType(liveType) && isIntegerType(declaredType) {
+	newDefault := ColumnDefaultClause(f, d.dialect)
+	oldDefault := previous[source].dflt
+	explicit := needsExplicitCast(liveType, declaredType) || needsExplicitCast(declaredType, liveType)
+	if explicit {
 		d.defaultOwned[low] = true
 	}
+	manageDefault := explicit && (newDefault != "" || oldDefault != "")
 	d.changes = append(d.changes, SchemaChange{
 		Summary:     fmt.Sprintf("%s: change column %s type %s → %s (destructive: data conversion may be required)", d.ent.GetName(), f.Name, liveType, declaredType),
-		SQL:         alterColumnTypeSQL(d.qtable, qcol, liveType, declaredType, ColumnDefaultClause(f, d.dialect)),
-		Down:        alterColumnTypeSQL(d.qtable, qcol, declaredType, liveType, previous[source].dflt),
+		SQL:         alterColumnTypeWithDefault(d.qtable, qcol, liveType, declaredType, newDefault, manageDefault),
+		Down:        alterColumnTypeWithDefault(d.qtable, qcol, declaredType, liveType, oldDefault, manageDefault),
 		Destructive: true,
 		pgRetypes:   []string{d.ent.GetTable(), d.ent.GetName()},
 	})
@@ -863,20 +867,64 @@ func typeWidth(t string) (string, bool) {
 }
 
 func alterColumnTypeSQL(qtable, qcol, fromType, newType, defaultClause string) string {
+	return alterColumnTypeWithDefault(qtable, qcol, fromType, newType, defaultClause, false)
+}
+
+func alterColumnTypeWithDefault(qtable, qcol, fromType, newType, defaultClause string, manageDefault bool) string {
 	qtable, qcol = ddlIdent(qtable), ddlIdent(qcol)
-	if isTextType(fromType) && isIntegerType(newType) {
-		sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT, ALTER COLUMN %s TYPE %s USING %s::%s",
-			qtable, qcol, qcol, newType, qcol, newType)
-		if defaultClause != "" {
-			sql += fmt.Sprintf(", ALTER COLUMN %s SET%s", qcol, defaultClause)
-		}
-		return sql
+	using := explicitCastUsing(qcol, fromType, newType)
+	if using == "" && !manageDefault {
+		return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s", qtable, qcol, newType)
 	}
-	return fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s", qtable, qcol, newType)
+	sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT, ALTER COLUMN %s TYPE %s", qtable, qcol, qcol, newType)
+	if using != "" {
+		sql += " USING " + using
+	}
+	if defaultClause != "" {
+		sql += fmt.Sprintf(", ALTER COLUMN %s SET%s", qcol, defaultClause)
+	}
+	return sql
+}
+
+func needsExplicitCast(fromType, newType string) bool {
+	return explicitCastUsing("c", fromType, newType) != ""
+}
+
+func explicitCastUsing(qcol, fromType, newType string) string {
+	if isTextType(fromType) && isNonTextCastTarget(newType) {
+		return qcol + "::" + newType
+	}
+	if isIntegerType(fromType) && isBoolType(newType) {
+		return "(" + qcol + " <> 0)"
+	}
+	if isBoolType(fromType) && isIntegerType(newType) {
+		return qcol + "::int::" + newType
+	}
+	return ""
 }
 
 func isTextType(t string) bool    { return typeFamily(canonicalType(t, DialectPostgres)) == "TEXT" }
 func isIntegerType(t string) bool { return typeFamily(canonicalType(t, DialectPostgres)) == "INTEGER" }
+
+func isBoolType(t string) bool {
+	switch canonicalType(t, DialectPostgres) {
+	case "boolean", "bool":
+		return true
+	}
+	return false
+}
+
+func isNonTextCastTarget(t string) bool {
+	if isIntegerType(t) || isBoolType(t) {
+		return true
+	}
+	switch canonicalType(t, DialectPostgres) {
+	case "double precision", "real", "float4", "float8", "decimal", "numeric",
+		"timestamptz", "timestamp", "date", "jsonb", "json", "uuid":
+		return true
+	}
+	return false
+}
 
 type retypeCol struct {
 	name, liveType, declaredType string
@@ -993,7 +1041,7 @@ func sqliteTableTriggers(ctx context.Context, q queryer, table string) ([]string
 	return out, err
 }
 
-func sqliteRebuildTable(qtable string) string { return qtable + "__rebuild" }
+func sqliteRebuildTable(qtable string) string { return ddlIdent(qtable + "__rebuild") }
 
 func sqliteRebuildRename(qtable string) string {
 	return fmt.Sprintf("ALTER TABLE %s RENAME TO %s", sqliteRebuildTable(qtable), ddlIdent(tableBase(qtable)))

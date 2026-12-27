@@ -581,16 +581,15 @@ func TestCursorReturnsAdjacentRowWithExistingOrder(t *testing.T) {
 
 func TestEveryBuilderRendersColumnsAlike(t *testing.T) {
 	cols := []string{"id", "Order", "t.user", "a b", "x;--y", "*"}
-	const want = `id, "order", t."user", ab, xy, *`
+	const want = `id, "order", t."user", !, !, *`
 	sel, _ := Select(cols...).From("t").Build()
-	ins, _ := Insert("t").Columns(cols...).Values(1, 2, 3, 4, 5, 6).Returning(cols...).Build()
+	ins, _ := Insert("t").Columns("id", "Order", "a b", "x;--y").Values(1, 2, 3, 4).Returning(cols...).Build()
 	upd, _ := Update("t").Set("n", 1).Returning(cols...).Build()
 	updMatch, _ := Update("t").Matching(cols...)
 	del, _ := Delete("t").Returning(cols...).Build()
 	delMatch, _ := Delete("t").Matching(cols...)
 	for _, c := range []struct{ site, sql, prefix, suffix string }{
 		{"select", sel, "SELECT ", " FROM"},
-		{"insert columns", ins, "(", ") VALUES"},
 		{"insert returning", ins, " RETURNING ", ""},
 		{"update returning", upd, " RETURNING ", ""},
 		{"update matching", updMatch, "SELECT ", " FROM"},
@@ -600,6 +599,9 @@ func TestEveryBuilderRendersColumnsAlike(t *testing.T) {
 		if !strings.Contains(c.sql, c.prefix+want+c.suffix) {
 			t.Errorf("%s: %q missing %q", c.site, c.sql, c.prefix+want+c.suffix)
 		}
+	}
+	if !strings.Contains(ins, `(id, "order", !, !) VALUES`) {
+		t.Errorf("insert columns: %q does not hold single-ident column list", ins)
 	}
 }
 
@@ -1246,10 +1248,10 @@ func TestOrderAndCursorBlockSQLInjection(t *testing.T) {
 }
 
 func TestOrderIdentQuotingAndKeywords(t *testing.T) {
-	if sql, _ := Select("id").From("posts").Order("TRUE ", "ASC").Cursor("TRUE ", false, "forward").Build(); sql != `SELECT id FROM posts WHERE ("true" > $1) ORDER BY "true" ASC` {
+	if sql, _ := Select("id").From("posts").Order("TRUE", "ASC").Cursor("TRUE", false, "forward").Build(); sql != `SELECT id FROM posts WHERE ("true" > $1) ORDER BY "true" ASC` {
 		t.Errorf("TRUE cursor = %q", sql)
 	}
-	if sql, _ := Select("id").From("posts").Order("order ", "ASC").Build(); sql != `SELECT id FROM posts ORDER BY "order" ASC` {
+	if sql, _ := Select("id").From("posts").Order("order ", "ASC").Build(); sql != `SELECT id FROM posts ORDER BY ! ASC` {
 		t.Errorf("trailing-space keyword = %q", sql)
 	}
 	if sql, _ := Select("id").From("posts").Order(`"posts".order`, "ASC").Build(); sql != `SELECT id FROM posts ORDER BY "posts"."order" ASC` {
@@ -1272,8 +1274,83 @@ func TestColumnScrubKeepsQuotedMarkers(t *testing.T) {
 	if sql, _ := Select(`"a--b"`, `"c/*d"`, `"e*/f"`).From("users").Build(); sql != `SELECT "a--b", "c/*d", "e*/f" FROM users` {
 		t.Errorf("quoted markers = %q", sql)
 	}
-	if sql, _ := Select(`"a--b" - - drop`, `"unclosed - - drop`).From("users").Build(); sql != `SELECT "a--b"drop, "uncloseddrop FROM users` {
+	if sql, _ := Select(`"a--b" - - drop`, `"unclosed - - drop`).From("users").Build(); sql != `SELECT !, ! FROM users` {
 		t.Errorf("unquoted markers = %q", sql)
+	}
+}
+
+func TestBuildersBlockSQLInjectionWithoutDelimiters(t *testing.T) {
+	db := postsDB(t)
+
+	for _, tc := range []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"select_as_alias", first(Select("p.id").From("posts AS p").Order("p.id", "ASC").Build()), nil},
+		{"select_bare_alias", first(Select("p.id").From("posts p").Order("p.id", "ASC").Build()), nil},
+		{"select_const_1", first(Select("1").From("posts").Build()), nil},
+		{"select_table_star", first(Select("posts.*").From("posts").Build()), nil},
+		{"join_as_alias", first(Select("p.id").From("posts AS p").Join("posts AS q", "p.id = q.id").Build()), nil},
+	} {
+		rows, err := db.Query(tc.sql, tc.args...)
+		if err != nil {
+			t.Fatalf("%s failed on SQLite (%s): %v", tc.name, tc.sql, err)
+		}
+		rows.Close()
+	}
+
+	updOK, updArgs := Update(`"posts"`).Set("name", "ok").Where("id = $1", "a1").Build()
+	if _, err := db.Exec(updOK, updArgs...); err != nil {
+		t.Fatalf("quoted table update failed (%s): %v", updOK, err)
+	}
+
+	queryCases := []struct {
+		name string
+		sql  string
+	}{
+		{"from_where", first(Select("id").From("posts WHERE 1=1").Build())},
+		{"from_union", first(Select("id").From("posts UNION SELECT name FROM posts").Build())},
+		{"from_as_where", first(Select("id").From("posts AS p WHERE 1=1").Build())},
+		{"from_keyword_alias", first(Select("id").From("posts WHERE").Build())},
+		{"from_comma_table", first(Select("id").From("posts, posts").Build())},
+		{"join_where", first(Select("posts.id").From("posts").Join("posts WHERE 1=1", "1=1").Build())},
+		{"left_join_union", first(Select("posts.id").From("posts").LeftJoin("posts UNION SELECT 1", "1=1").Build())},
+		{"count_where", first(Count("posts WHERE 1=1").Build())},
+		{"select_comma", first(Select("id, name").From("posts").Build())},
+		{"select_quoted_or", first(Select(`"id"OR"name"`).From("posts").Build())},
+		{"select_concat", first(Select("id||name").From("posts").Build())},
+	}
+	for _, tc := range queryCases {
+		rows, err := db.Query(tc.sql)
+		if err == nil {
+			rows.Close()
+			t.Errorf("%s executed injected query on SQLite: %s", tc.name, tc.sql)
+		}
+	}
+
+	execCases := []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"update_set_multi", first(Update("posts").Set("status = 'pwned', name", "x").Where("id = $1", "a1").Build()), []any{"x", "a1"}},
+		{"update_table_where", first(Update("posts WHERE 1=1").Set("status", "pwned").Build()), []any{"pwned"}},
+		{"delete_table_where", first(Delete("posts WHERE 1=1").Build()), nil},
+		{"insert_col_comma", first(Insert("posts").Columns("id, status").Values("z1").Build()), []any{"z1"}},
+		{"insert_table_where", first(Insert("posts WHERE 1=1").Columns("id").Values("z1").Build()), []any{"z1"}},
+	}
+	for _, tc := range execCases {
+		if _, err := db.Exec(tc.sql, tc.args...); err == nil {
+			t.Errorf("%s executed injected write on SQLite: %s", tc.name, tc.sql)
+		}
+	}
+
+	if got, _ := Select("created_at||''", `"order"||''`).From("posts").Build(); got != `SELECT created_at||'', "order"||'' FROM posts` {
+		t.Errorf("valid text-cast projection altered: %s", got)
+	}
+	if got, _ := Select("created_at||'injected'").From("posts").Build(); strings.Contains(got, "||") || strings.Contains(got, "'") {
+		t.Errorf("non-empty concat suffix not refused: %s", got)
 	}
 }
 
