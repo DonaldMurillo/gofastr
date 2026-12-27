@@ -1456,3 +1456,56 @@ def api() -> int:
 		},
 	)
 }
+
+func TestLanguageAdapterRustArraySignatures(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`pub fn digest() -> [u8; 32] { [0; 32] }
+
+pub fn hash(
+    input: [u8; 16],
+) -> [u8; 32] {
+    let mut out = [0; 32];
+    out
+}
+
+pub type Key = [
+    u8;
+    32
+];
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"change-inline-return-array-len", "pub fn digest() -> [u8; 32]", "pub fn digest() -> [u8; 64]"},
+			{"change-param-array-len", "input: [u8; 16],", "input: [u8; 24],"},
+			{"change-multiline-return-array-len", ") -> [u8; 32] {", ") -> [u8; 64] {"},
+			{"change-multiline-type-array-len", "    u8;\n    32\n];", "    u8;\n    64\n];"},
+		},
+		[]apiSurfaceCase{
+			{"edit-inline-fn-body", "{ [0; 32] }", "{ [1; 32] }"},
+			{"edit-multiline-fn-body", "let mut out = [0; 32];", "let mut out = [1; 32];"},
+		},
+	)
+}
+
+func TestLanguageAdapterJSCompactExportClauses(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`function run(x: number): number {
+  return x;
+}
+type Opt = { ok: boolean };
+export{run};
+export type{Opt};
+export*from'./re';
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"add-param-compact-export-fn", "function run(x: number): number", "function run(x: number, y: number): number"},
+			{"remove-compact-export", "export{run};\n", ""},
+			{"change-compact-type-export", "type Opt = { ok: boolean };", "type Opt = { ok: string };"},
+			{"change-compact-star-reexport", "export*from'./re';", "export*from'./re2';"},
+		},
+		[]apiSurfaceCase{
+			{"edit-compact-export-fn-body", "return x;", "return x + 1;"},
+		},
+	)
+}

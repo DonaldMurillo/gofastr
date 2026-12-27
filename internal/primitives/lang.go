@@ -653,20 +653,49 @@ func splitLines(src []byte) []string {
 }
 
 func findBraceOpen(structLines []string, start int) (int, bool) {
+	paren, bracket := 0, 0
 	for i := start; i < len(structLines); i++ {
-		if i > start && looksLikeNewDecl(structLines[i]) {
+		if i > start && paren == 0 && bracket == 0 && looksLikeNewDecl(structLines[i]) {
 			return -1, false
 		}
-		for j := 0; j < len(structLines[i]); j++ {
-			if structLines[i][j] == '{' {
-				return i, true
-			}
-			if structLines[i][j] == ';' {
-				return -1, false
-			}
+		foundBrace, foundSemi := scanBraceOpenLine(structLines[i], &paren, &bracket)
+		if foundBrace {
+			return i, true
+		}
+		if foundSemi {
+			return -1, false
 		}
 	}
 	return -1, false
+}
+
+func scanBraceOpenLine(line string, paren, bracket *int) (foundBrace, foundSemi bool) {
+	for j := 0; j < len(line); j++ {
+		ch := line[j]
+		if *paren == 0 && *bracket == 0 {
+			if ch == '{' {
+				return true, false
+			}
+			if ch == ';' {
+				return false, true
+			}
+		}
+		updateParenBracket(ch, paren, bracket)
+	}
+	return false, false
+}
+
+func updateParenBracket(ch byte, paren, bracket *int) {
+	switch ch {
+	case '(':
+		*paren++
+	case ')':
+		*paren = max(0, *paren-1)
+	case '[':
+		*bracket++
+	case ']':
+		*bracket = max(0, *bracket-1)
+	}
 }
 
 func looksLikeNewDecl(line string) bool {
@@ -716,16 +745,16 @@ func braceBlockEndAt(structLines []string, startIdx, startCol int) int {
 
 func collectSigHeader(lines, structLines []string, start int, stopChar byte) (string, int) {
 	var parts []string
-	paren := 0
+	paren, bracket := 0, 0
 	for i := start; i < len(lines); i++ {
-		chunk, done := scanHeaderLine(lines[i], structLines[i], stopChar, &paren)
+		chunk, done := scanHeaderLine(lines[i], structLines[i], stopChar, &paren, &bracket)
 		if norm := strings.Join(strings.Fields(chunk), " "); norm != "" {
 			parts = append(parts, norm)
 		}
 		if done {
 			return strings.Join(parts, " "), i
 		}
-		if paren <= 0 && !headerContinuesNextLine(structLines, i, stopChar) {
+		if paren == 0 && bracket == 0 && !headerContinuesNextLine(structLines, i, stopChar) {
 			return strings.Join(parts, " "), i
 		}
 	}
@@ -755,26 +784,22 @@ func headerContinuesNextLine(structLines []string, i int, stopChar byte) bool {
 	return false
 }
 
-func scanHeaderLine(raw, structural string, stopChar byte, paren *int) (string, bool) {
+func scanHeaderLine(raw, structural string, stopChar byte, paren, bracket *int) (string, bool) {
 	n := min(len(raw), len(structural))
 	for j := 0; j < n; j++ {
-		switch structural[j] {
-		case '(':
-			*paren++
-		case ')':
-			*paren--
-		case ';':
-			if *paren <= 0 && stopChar != ':' {
+		ch := structural[j]
+		if *paren == 0 && *bracket == 0 {
+			if ch == ';' && stopChar != ':' {
 				return raw[:j+1], true
 			}
-		case stopChar:
-			if *paren <= 0 {
+			if ch == stopChar {
 				if stopChar == ':' {
 					return raw[:j+1], true
 				}
 				return raw[:j], true
 			}
 		}
+		updateParenBracket(ch, paren, bracket)
 	}
 	return raw, false
 }
@@ -984,11 +1009,11 @@ var (
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSImport             = regexp.MustCompile(`^\s*import(?:\s+|\{|\*)`)
-	reJSExport             = regexp.MustCompile(`^\s*export\s+`)
+	reJSExport             = regexp.MustCompile(`^\s*export(?:\s+|\{|\*)`)
 	reJSCJSExport          = regexp.MustCompile(`^\s*(?:module\.exports(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|\s*\[[^\]]+\])?|exports(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*|\s*\[[^\]]+\]))\s*=(?:[^=]|$)`)
 	reJSCJSRequireDestruct = regexp.MustCompile(`^\s*(?:const|let|var)\s*\{`)
 	reJSCJSClassRHS        = regexp.MustCompile(`^class(?:\s+([A-Za-z_$][A-Za-z0-9_$]*))?\b`)
-	reJSBarrel             = regexp.MustCompile(`^\s*export\s*(?:type\s+)?(?:\{|\*)`)
+	reJSBarrel             = regexp.MustCompile(`^\s*export\s*(?:type\s*)?(?:\{|\*)`)
 	reJSExportDefaultIdent = regexp.MustCompile(`^\s*export\s+default\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)`)
 	reJSTest               = regexp.MustCompile(`(?:\.(?:test|spec)\.(?:[cm]?js|tsx?|jsx)$)`)
 	jsMethodSkip           = []string{"if", "for", "while", "switch", "catch", "return", "new", "super", "function"}
@@ -1844,21 +1869,16 @@ func collectTypeSurface(lines, structLines []string, start int) (string, int, bo
 }
 
 func collectStatementUntilSemiOrClose(lines, structLines []string, start int) (string, int) {
-	depth := 0
+	paren, bracket, brace := 0, 0, 0
 	for i := start; i < len(lines); i++ {
 		for j := 0; j < len(structLines[i]); j++ {
-			switch structLines[i][j] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-			case ';':
-				if depth <= 0 {
-					return normalizeBlockLines(lines[start : i+1]), i
-				}
+			ch := structLines[i][j]
+			if paren == 0 && bracket == 0 && brace == 0 && ch == ';' {
+				return normalizeBlockLines(lines[start : i+1]), i
 			}
+			updateRustDelims(ch, &paren, &bracket, &brace)
 		}
-		if depth <= 0 && (i+1 >= len(lines) || looksLikeNewDecl(structLines[i+1]) || strings.TrimSpace(structLines[i+1]) == "") {
+		if paren == 0 && bracket == 0 && brace == 0 && (i+1 >= len(lines) || looksLikeNewDecl(structLines[i+1]) || strings.TrimSpace(structLines[i+1]) == "") {
 			return normalizeBlockLines(lines[start : i+1]), i
 		}
 	}
