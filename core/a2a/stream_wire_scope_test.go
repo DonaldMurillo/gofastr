@@ -352,6 +352,7 @@ func (st *a2aSeatStream) pump(body io.Reader) {
 			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data"), " "))
 		}
 	}
+	_ = sc.Err()
 	st.markFirst()
 	close(st.eof)
 }

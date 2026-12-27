@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/rootwrite"
-	fixture "github.com/DonaldMurillo/gofastr/internal/analyzers/rootwrite/testdata/src/i"
+	fixturei "github.com/DonaldMurillo/gofastr/internal/analyzers/rootwrite/testdata/src/i"
 	fixture "github.com/DonaldMurillo/gofastr/internal/analyzers/rootwrite/testdata/src/k"
 	"golang.org/x/tools/go/analysis/analysistest"
 )
@@ -57,13 +57,13 @@ func TestJobDirSafeCreatesMissingLeaf(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(base, "jobs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.JobDirSafe(base, "new-job"); err != nil {
+	if err := fixturei.JobDirSafe(base, "new-job"); err != nil {
 		t.Fatalf("create missing leaf: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(base, "jobs", "new-job")); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.JobDirSafe(base, "new-job"); !os.IsExist(err) {
+	if err := fixturei.JobDirSafe(base, "new-job"); !os.IsExist(err) {
 		t.Fatalf("existing leaf: %v", err)
 	}
 }
@@ -73,7 +73,7 @@ func TestJobDirSafeRefusesOutsideParent(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(base, "jobs")); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.JobDirSafe(base, "new-job"); err == nil {
+	if err := fixturei.JobDirSafe(base, "new-job"); err == nil {
 		t.Fatal("accepted escaping parent")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "new-job")); !os.IsNotExist(err) {
@@ -100,7 +100,7 @@ func TestStageViaRootConfinesToBase(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(base, "stage", "user"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	file, err := fixture.StageViaRoot(base, "user")
+	file, err := fixturei.StageViaRoot(base, "user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestStageViaRootConfinesToBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"escape", traversal} {
-		file, err := fixture.StageViaRoot(base, name)
+		file, err := fixturei.StageViaRoot(base, name)
 		if err == nil {
 			file.Close()
 			t.Errorf("accepted outside stage %q", name)
