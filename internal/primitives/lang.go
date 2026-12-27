@@ -1852,8 +1852,9 @@ func pyBlockEnd(structLines []string, startIdx, baseIndent int) int {
 var (
 	reRsFn         = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:"[^"]*"\s+)?)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsType       = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsAPIBlock   = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsFieldBlock = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPubTrait   = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPubOrAssoc = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|type)\s+`)
 	reRsPubUse     = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+use\b`)
 	reRsIdent      = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)`)
 	reRsPub        = regexp.MustCompile(`^\s*pub\b`)
@@ -2081,8 +2082,8 @@ func rustExportedSurface(lines, structLines []string) string {
 		if !reRsPub.MatchString(structLines[i]) {
 			continue
 		}
-		item, nextIdx := rustPubItemSurface(lines, structLines, i, curImpl)
-		out = append(out, prefixRustAttrs(attrs, item))
+		items, nextIdx := rustPubItemSurface(lines, structLines, i, curImpl, attrs)
+		out = append(out, items...)
 		i = nextIdx
 	}
 	slices.Sort(out)
@@ -2141,12 +2142,12 @@ func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, pr
 	if isTrait, isPublic := classifyRustTraitImpl(implHeader, privTypes, privTraits); isTrait {
 		var items []string
 		if isPublic {
-			items = rustTraitImplSurface(implHeader, lines, structLines, openIdx, end)
+			items = rustTraitBlockSurface(implHeader, lines, structLines, openIdx, end)
 		}
 		return items, "", 0, end - 1
 	}
 	if end == openIdx+1 {
-		return rustInlineImplPubItems(implHeader, lines[openIdx], structLines[openIdx]), "", 0, openIdx
+		return rustInlineBlockItems(implHeader, lines[openIdx], structLines[openIdx], true), "", 0, openIdx
 	}
 	return nil, implHeader, end, openIdx
 }
@@ -2210,36 +2211,85 @@ func stripRustRefPrefix(s string) string {
 	}
 }
 
-func rustTraitImplSurface(implHeader string, lines, structLines []string, openIdx, end int) []string {
-	out := []string{implHeader}
+func rustTraitBlockSurface(blockHeader string, lines, structLines []string, openIdx, end int) []string {
+	out := []string{blockHeader}
 	if end == openIdx+1 {
-		return append(out, rustInlineTraitAssocItems(implHeader, lines[openIdx], structLines[openIdx])...)
+		return append(out, rustInlineBlockItems(blockHeader, lines[openIdx], structLines[openIdx], false)...)
 	}
+	var pendingAttrs []string
 	for j := openIdx + 1; j < end-1; j++ {
+		trimmed := strings.TrimSpace(structLines[j])
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#[") {
+			attr, endIdx := collectRustAttr(lines, structLines, j)
+			if isRustAPIAttr(attr) {
+				pendingAttrs = append(pendingAttrs, attr)
+			}
+			j = endIdx
+			continue
+		}
+		attrs := pendingAttrs
+		pendingAttrs = nil
 		if reRsAssocItem.MatchString(structLines[j]) {
 			stmt, nextIdx := collectStatementUntilSemiOrClose(lines, structLines, j)
-			out = append(out, implHeader+"::"+stmt)
+			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, stmt))
 			j = nextIdx
 			continue
 		}
 		if reRsFn.MatchString(structLines[j]) {
 			header, sigEnd := collectSigHeader(lines, structLines, j, '{')
-			out = append(out, implHeader+"::"+header)
-			if fnOpen, ok := findBraceOpen(structLines, sigEnd); ok && fnOpen < end-1 {
-				j = braceBlockEnd(structLines, fnOpen) - 1
-			} else {
-				j = sigEnd
-			}
+			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, header))
+			j = skipRustBlockAfter(structLines, sigEnd, end-1)
 			continue
 		}
-		if fnOpen, ok := findBraceOpen(structLines, j); ok && fnOpen < end-1 {
-			j = braceBlockEnd(structLines, fnOpen) - 1
-		}
+		j = skipRustBlockAfter(structLines, j, end-1)
 	}
 	return out
 }
 
-func rustInlineTraitAssocItems(implHeader, rawLine, structLine string) []string {
+func skipRustBlockAfter(structLines []string, start, limit int) int {
+	if fnOpen, ok := findBraceOpen(structLines, start); ok && fnOpen < limit {
+		return braceBlockEnd(structLines, fnOpen) - 1
+	}
+	return start
+}
+
+func rustPubItemSurface(lines, structLines []string, i int, curImpl string, attrs []string) ([]string, int) {
+	prefix := ""
+	if curImpl != "" {
+		prefix = curImpl + "::"
+	}
+	if reRsPubUse.MatchString(structLines[i]) {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		return []string{prefixRustAttrs(attrs, prefix+stmt)}, endIdx
+	}
+	if reRsPubTrait.MatchString(structLines[i]) {
+		traitHeader, sigEnd := collectSigHeader(lines, structLines, i, '{')
+		header := prefixRustAttrs(attrs, prefix+traitHeader)
+		if openIdx, ok := findBraceOpen(structLines, sigEnd); ok {
+			end := braceBlockEnd(structLines, openIdx)
+			return rustTraitBlockSurface(header, lines, structLines, openIdx, end), end - 1
+		}
+		return []string{header}, sigEnd
+	}
+	if reRsFieldBlock.MatchString(structLines[i]) {
+		if openIdx, ok := findBraceOpen(structLines, i); ok {
+			end := braceBlockEnd(structLines, openIdx)
+			return []string{prefixRustAttrs(attrs, prefix+normalizeBlockLines(lines[i:end]))}, end - 1
+		}
+	}
+	header, endIdx := collectSigHeader(lines, structLines, i, '{')
+	return []string{prefixRustAttrs(attrs, prefix+header)}, endIdx
+}
+
+type rustInlineItem struct {
+	raw        string
+	structural string
+}
+
+func rustInlineBlockItems(blockHeader, rawLine, structLine string, pubOnly bool) []string {
 	open := strings.IndexByte(structLine, '{')
 	closeIdx := strings.LastIndexByte(structLine, '}')
 	if open < 0 || closeIdx <= open {
@@ -2248,57 +2298,153 @@ func rustInlineTraitAssocItems(implHeader, rawLine, structLine string) []string 
 	rawBody := strings.TrimSpace(rawLine[open+1 : closeIdx])
 	structBody := strings.TrimSpace(structLine[open+1 : closeIdx])
 	var out []string
-	for len(structBody) > 0 {
-		semi := strings.IndexByte(structBody, ';')
-		if semi < 0 {
-			break
+	for _, item := range splitRustInlineItems(rawBody, structBody) {
+		attrs, bodyRaw, bodyStruct := splitLeadingRustAttrs(item.raw, item.structural)
+		if bodyStruct == "" {
+			continue
 		}
-		partRaw := strings.TrimSpace(rawBody[:semi+1])
-		partStruct := strings.TrimSpace(structBody[:semi+1])
-		if reRsAssocItem.MatchString(partStruct) {
-			out = append(out, implHeader+"::"+normalizeBlockLines([]string{partRaw}))
+		if pubOnly {
+			if !reRsPub.MatchString(bodyStruct) {
+				continue
+			}
+		} else if !reRsAssocItem.MatchString(bodyStruct) && !reRsFn.MatchString(bodyStruct) {
+			continue
 		}
-		rawBody = strings.TrimSpace(rawBody[semi+1:])
-		structBody = strings.TrimSpace(structBody[semi+1:])
+		norm := normalizeBlockLines([]string{bodyRaw})
+		if norm != "" {
+			out = append(out, blockHeader+"::"+prefixRustAttrs(attrs, norm))
+		}
 	}
 	return out
 }
 
-func rustPubItemSurface(lines, structLines []string, i int, curImpl string) (string, int) {
-	prefix := ""
-	if curImpl != "" {
-		prefix = curImpl + "::"
-	}
-	if reRsPubUse.MatchString(structLines[i]) {
-		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
-		return prefix + stmt, endIdx
-	}
-	if reRsAPIBlock.MatchString(structLines[i]) {
-		if openIdx, ok := findBraceOpen(structLines, i); ok {
-			end := braceBlockEnd(structLines, openIdx)
-			return prefix + normalizeBlockLines(lines[i:end]), end - 1
+func splitRustInlineItems(rawBody, structBody string) []rustInlineItem {
+	var out []rustInlineItem
+	n := len(structBody)
+	for pos := 0; pos < n; {
+		for pos < n && isSpaceByte(structBody[pos]) {
+			pos++
 		}
+		if pos >= n {
+			break
+		}
+		item, nextPos := nextRustInlineItem(rawBody, structBody, pos)
+		if item.raw != "" {
+			out = append(out, item)
+		}
+		if nextPos <= pos {
+			break
+		}
+		pos = nextPos
 	}
-	header, endIdx := collectSigHeader(lines, structLines, i, '{')
-	return prefix + header, endIdx
+	return out
 }
 
-func rustInlineImplPubItems(implHeader, rawLine, structLine string) []string {
-	open := strings.IndexByte(structLine, '{')
-	close := strings.LastIndexByte(structLine, '}')
-	if open < 0 || close <= open {
-		return nil
+func nextRustInlineItem(rawBody, structBody string, start int) (rustInlineItem, int) {
+	n := len(structBody)
+	paren, bracket, brace := 0, 0, 0
+	for i := start; i < n; i++ {
+		c := structBody[i]
+		if paren == 0 && bracket == 0 && brace == 0 {
+			if c == ';' {
+				return rustInlineItem{
+					raw:        strings.TrimSpace(rawBody[start : i+1]),
+					structural: strings.TrimSpace(structBody[start : i+1]),
+				}, i + 1
+			}
+			if c == '{' && !rustInlineStartsWithAssoc(structBody[start:i]) {
+				end := skipBalancedBraces(structBody, i)
+				return rustInlineItem{
+					raw:        strings.TrimSpace(rawBody[start:i]),
+					structural: strings.TrimSpace(structBody[start:i]),
+				}, end
+			}
+		}
+		updateRustDelims(c, &paren, &bracket, &brace)
 	}
-	bodyRaw := strings.TrimSpace(rawLine[open+1 : close])
-	bodyStruct := strings.TrimSpace(structLine[open+1 : close])
-	if !reRsPub.MatchString(bodyStruct) {
-		return nil
+	return rustInlineItem{
+		raw:        strings.TrimSpace(rawBody[start:]),
+		structural: strings.TrimSpace(structBody[start:]),
+	}, n
+}
+
+func updateRustDelims(c byte, paren, bracket, brace *int) {
+	switch c {
+	case '(':
+		*paren++
+	case ')':
+		*paren = max(0, *paren-1)
+	case '[':
+		*bracket++
+	case ']':
+		*bracket = max(0, *bracket-1)
+	case '{':
+		*brace++
+	case '}':
+		*brace = max(0, *brace-1)
 	}
-	header, _ := collectSigHeader([]string{bodyRaw}, []string{bodyStruct}, 0, '{')
-	if header == "" {
-		return nil
+}
+
+func skipBalancedBraces(s string, openIdx int) int {
+	depth := 0
+	for i := openIdx; i < len(s); i++ {
+		if s[i] == '{' {
+			depth++
+		} else if s[i] == '}' {
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
 	}
-	return []string{implHeader + "::" + header}
+	return len(s)
+}
+
+func splitLeadingRustAttrs(raw, structural string) ([]string, string, string) {
+	var attrs []string
+	for {
+		trimmed := strings.TrimLeft(structural, " \t")
+		lead := len(structural) - len(trimmed)
+		raw = raw[lead:]
+		structural = trimmed
+		if !strings.HasPrefix(structural, "#[") {
+			return attrs, strings.TrimSpace(raw), strings.TrimSpace(structural)
+		}
+		end := findRustAttrEnd(structural)
+		if end < 0 {
+			return attrs, strings.TrimSpace(raw), strings.TrimSpace(structural)
+		}
+		attr := normalizeBlockLines([]string{raw[:end]})
+		if isRustAPIAttr(attr) {
+			attrs = append(attrs, attr)
+		}
+		raw = raw[end:]
+		structural = structural[end:]
+	}
+}
+
+func findRustAttrEnd(s string) int {
+	depth := 0
+	for i := 1; i < len(s); i++ {
+		if s[i] == '[' {
+			depth++
+		} else if s[i] == ']' {
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
+}
+
+func rustInlineStartsWithAssoc(prefix string) bool {
+	_, _, rest := splitLeadingRustAttrs(prefix, prefix)
+	return reRsPubOrAssoc.MatchString(rest)
+}
+
+func isSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 func braceFieldsSurface(lines, structLines []string, headRe *regexp.Regexp, allowTuple bool) string {
