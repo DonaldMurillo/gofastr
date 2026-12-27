@@ -27,32 +27,25 @@ fail() { printf "  ${RED}✗${NC} %s\n" "$1"; }
 # temporary file that git names in GIT_INDEX_FILE, and the unset below
 # clears that variable, after which `git diff --cached` reads the real
 # index: the secret scan then checked what was staged there instead of
-# what is being committed. Every "what is staged" read goes through
-# staged_git.
+# what is being committed. Read the same snapshot for the scan and the
+# registry check, then compare it with the commit index before exiting.
 commit_index=${GIT_INDEX_FILE:-}
 case "$commit_index" in
   ""|/*|[A-Za-z]:*) ;;
   *) commit_index="$(pwd)/$commit_index" ;;
 esac
 staged_git() {
-  if [ -n "$commit_index" ]; then
-    GIT_INDEX_FILE=$commit_index git "$@"
-  else
-    git "$@"
-  fi
-}
-staged_primitives() {
-  if [ -n "$commit_index" ]; then
-    GIT_INDEX_FILE=$commit_index go run ./cmd/primitives "$@"
-  else
-    go run ./cmd/primitives "$@"
-  fi
+  GIT_INDEX_FILE="$index_dir/index" git "$@"
 }
 
-# Temp files, cleaned up however the hook exits.
+# Temp files, cleaned up however the hook exits. One quoted variable per
+# path: a list expanded unquoted would split a TMPDIR with a space in it and
+# hand rm -rf the pieces.
+index_dir=""
 scan_blob=""
 cleanup() {
   if [ -n "$scan_blob" ]; then rm -rf "$scan_blob"; fi
+  if [ -n "$index_dir" ]; then rm -rf "$index_dir"; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -99,7 +92,17 @@ pass "Cognitive complexity gate"
 # and its generated import-ban tests up to date, regardless of which coding
 # harness or human made the edit.
 echo ""
-staged_primitives check --staged || { fail "Primitives commit index invalid (run: go run ./cmd/primitives check --staged)"; exit 1; }
+index_dir=$(mktemp -d)
+source_index=${commit_index:-$(git rev-parse --git-path index)}
+# A fresh git init has no index yet. Let Git start with an empty private
+# index there, but fail if an explicit or existing index cannot be copied.
+if [ -n "$commit_index" ] || [ -e "$source_index" ] || git rev-parse --verify -q HEAD >/dev/null; then
+  cp "$source_index" "$index_dir/index"
+fi
+# Without this override Git can still create sharedindex.* in .git even
+# when GIT_INDEX_FILE is outside it. Scope it to this one reader.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.splitIndex GIT_CONFIG_VALUE_0=false \
+GIT_INDEX_FILE="$index_dir/index" go run ./cmd/primitives check --staged || { fail "Primitives commit index invalid (run: go run ./cmd/primitives check --staged)"; exit 1; }
 pass "Primitives registry clean"
 
 # ---- 3. Secret/credential scanning ----
@@ -181,5 +184,18 @@ for file in $staged_files; do
 done
 pass "No sensitive files"
 
+# ---- 5. Check for concurrent staging ----
+# Compare what would be committed, ignoring index housekeeping. Unlike
+# ls-files --stage, the cached diff distinguishes git add -N from a staged
+# empty file. Keep full object IDs, modes and NUL-separated paths.
+staged_changes() {
+  GIT_INDEX_FILE="$1" git diff --cached --raw -z --no-abbrev --no-renames --ignore-submodules=none --
+}
+staged_changes "$index_dir/index" >"$index_dir/checked"
+staged_changes "$source_index" >"$index_dir/current"
+if ! cmp -s "$index_dir/checked" "$index_dir/current"; then
+  fail "Staged files changed during pre-commit. Check git diff --cached and retry."
+  exit 1
+fi
 pass "All pre-commit checks passed"
 echo ""

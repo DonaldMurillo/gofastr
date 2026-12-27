@@ -105,17 +105,17 @@ func (r repo) git(args ...string) string {
 	return strings.TrimSpace(out)
 }
 
-// scanScript is the pre-commit hook without its build, format, complexity
-// and registry steps, which need the whole repository.
+// scanScript is the pre-commit hook without its build, format and complexity
+// steps, which need the whole repository, and with a go that always passes.
 func scanScript(t *testing.T) string {
 	t.Helper()
 	hook := readHook(t, "pre-commit")
 	start, end := strings.Index(hook, "commit_index="), strings.Index(hook, "# ---- 1.")
-	scan := strings.Index(hook, "# ---- 3.")
+	scan := strings.Index(hook, "# ---- 2c.")
 	if start < 0 || end < start || scan < end {
-		t.Fatal("pre-commit lost its commit_index=, step 1 or step 3 marker")
+		t.Fatal("pre-commit lost its commit_index=, step 1 or step 2c marker")
 	}
-	return "set -e\npass() { :; }\nfail() { echo \"$1\"; }\n" + hook[start:end] + hook[scan:]
+	return "set -e\ngo() { :; }\npass() { :; }\nfail() { echo \"$1\"; }\n" + hook[start:end] + hook[scan:]
 }
 
 // The secret scan reads every staged text file, whatever its name or type.
