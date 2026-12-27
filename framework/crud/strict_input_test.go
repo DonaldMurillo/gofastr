@@ -95,6 +95,19 @@ func TestStrictInputOffKeepsLenientBehavior(t *testing.T) {
 	}
 }
 
+func TestStrictInputLeavesInProcessWritesLenient(t *testing.T) {
+	ch := setupStrictInputPosts(t, true)
+	row, err := ch.CreateOne(t.Context(), map[string]any{
+		"title": "hi", "titel": "ignored", "author": map[string]any{"name": "Ada", "nmae": "ignored"},
+	})
+	if err != nil {
+		t.Fatalf("CreateOne with unknown keys on a strict handler: %v", err)
+	}
+	if _, err := ch.UpdateOne(t.Context(), row["id"].(string), map[string]any{"title": "ho", "titel": "ignored"}); err != nil {
+		t.Fatalf("UpdateOne with an unknown key on a strict handler: %v", err)
+	}
+}
+
 func assertJSONPost(t *testing.T, h http.HandlerFunc, path, payload string, wantCode int, wantReason string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))

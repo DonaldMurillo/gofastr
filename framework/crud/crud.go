@@ -165,6 +165,7 @@ type CrudHandler struct {
 	EventStreamSeatOverflow stream.SeatOverflowPolicy
 	seats                   *streamSeatRegistry
 	changes                 changesink.Sink // told about every write; the App's live data hub
+	noRollback              bool            // set on runCreate's copy for a create without a transaction
 	fcache                  *fieldCache
 	stmts                   *stmtcache.Cache
 }

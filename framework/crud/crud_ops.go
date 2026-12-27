@@ -155,7 +155,10 @@ func (ch *CrudHandler) insertRow(ctx context.Context, body map[string]any) (map[
 		Build()
 	result, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), visFields)
 	if err != nil {
-		return nil, fmt.Errorf("insert: %w", err)
+		result, err = ch.confirmCreate(ctx, body, visFields, fmt.Errorf("insert: %w", err))
+	}
+	if err != nil {
+		return nil, err
 	}
 	if err := ch.refuseNullKey(result); err != nil {
 		return nil, err

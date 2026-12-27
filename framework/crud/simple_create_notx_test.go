@@ -4,13 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+	"uuid"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/db"
@@ -89,6 +93,40 @@ func TestComplexCreateUsesTransaction(t *testing.T) {
 	t.Run("Ambient tx rollback", testCreateAmbientTxRollback)
 	t.Run("Mutated PrimaryKey invalidates autoKeys", testCreateMutatedPKUsesTx)
 	t.Run("Uploaded files", testCreateUploadedFilesUsesTx)
+	t.Run("Given key", testCreateGivenKeyUsesTx)
+	t.Run("Timestamp key", testCreateTimestampKeyUsesTx)
+}
+
+func testCreateGivenKeyUsesTx(t *testing.T) {
+	cdb := &txCountingDB{DB: setupDB(t, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT, updated_at TEXT)`)}
+	ch := NewCrudHandler(entity.Define("notes", entity.EntityConfig{
+		Table:  "notes",
+		Fields: []schema.Field{{Name: "title", Type: schema.String, Required: true}},
+	}), cdb)
+	if _, err := ch.CreateWithID(context.Background(), uuid.NewV4().String(), map[string]any{"title": "copied"}); err != nil {
+		t.Fatalf("CreateWithID: %v", err)
+	}
+	if got := cdb.begins.Load(); got != 1 {
+		t.Fatalf("given key BeginTx count = %d, want 1", got)
+	}
+}
+
+func testCreateTimestampKeyUsesTx(t *testing.T) {
+	cdb := &txCountingDB{DB: setupDB(t, `CREATE TABLE ticks (at TEXT PRIMARY KEY, title TEXT NOT NULL)`)}
+	ch := NewCrudHandler(entity.Define("ticks", entity.EntityConfig{
+		Table:      "ticks",
+		PrimaryKey: []string{"at"},
+		Fields: []schema.Field{
+			{Name: "at", Type: schema.String, AutoGenerate: schema.AutoTimestamp},
+			{Name: "title", Type: schema.String, Required: true},
+		},
+	}.WithTimestamps(false)), cdb)
+	if _, err := ch.CreateOne(context.Background(), map[string]any{"title": "tick"}); err != nil {
+		t.Fatalf("CreateOne: %v", err)
+	}
+	if got := cdb.begins.Load(); got != 1 {
+		t.Fatalf("timestamp key BeginTx count = %d, want 1", got)
+	}
 }
 
 func testCreateHookUsesTx(t *testing.T, ht hook.HookType) {
@@ -402,14 +440,22 @@ func testCreateUploadedFilesUsesTx(t *testing.T) {
 	}
 }
 
-type afterInsertDB struct {
+type aroundInsertDB struct {
 	*sql.DB
-	after func()
+	before, after func()
 }
 
-func (d *afterInsertDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+func (d *aroundInsertDB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	if !strings.HasPrefix(q, "INSERT") {
+		return d.DB.QueryRowContext(ctx, q, args...)
+	}
+	if d.before != nil {
+		d.before()
+	}
 	row := d.DB.QueryRowContext(ctx, q, args...)
-	d.after()
+	if d.after != nil {
+		d.after()
+	}
 	return row
 }
 
@@ -421,7 +467,7 @@ func simpleNotes(t *testing.T, after func()) (*CrudHandler, func() int) {
 		Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
 		Exposure: &entity.ExposureConfig{Public: true},
 	})
-	ch := NewCrudHandler(ent, &afterInsertDB{DB: rawDB, after: after})
+	ch := NewCrudHandler(ent, &aroundInsertDB{DB: rawDB, after: after})
 	ch.Hooks = hook.NewHookRegistry()
 	return ch, func() int {
 		var n int
@@ -446,6 +492,68 @@ func TestSimpleCreateOutlivesCancel(t *testing.T) {
 	}
 	if n := stored(); n != 1 {
 		t.Errorf("rows stored = %d, want 1", n)
+	}
+}
+
+func TestCreateCanceledPastTheGraceTellsTheTruth(t *testing.T) {
+	t.Run("after the INSERT", func(t *testing.T) { synctest.Test(t, testCancelAfterInsert) })
+	t.Run("before the INSERT", func(t *testing.T) { synctest.Test(t, testCancelBeforeInsert) })
+	t.Run("database gone", func(t *testing.T) { synctest.Test(t, testCancelThenDatabaseGone) })
+}
+
+// pastGrace cancels and lets the grace run out, on synctest's clock.
+func pastGrace(cancel context.CancelFunc) {
+	cancel()
+	time.Sleep(createSettleTime + time.Second)
+	synctest.Wait()
+}
+
+func testCancelAfterInsert(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	plain, _ := simpleNotes(t, nil)
+	want, err := plain.CreateOne(ctx, map[string]any{"title": "kept"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, stored := simpleNotes(t, func() { pastGrace(cancel) })
+	got, err := ch.CreateOne(ctx, map[string]any{"title": "kept"})
+	if err != nil || stored() != 1 {
+		t.Fatalf("create = %v with %d rows stored, want success with 1", err, stored())
+	}
+	if w, g := typesByKey(want), typesByKey(got); got["title"] != "kept" || !maps.Equal(w, g) {
+		t.Errorf("row = %v with types %v, want the types %v a plain create answers", got, g, w)
+	}
+}
+
+func typesByKey(row map[string]any) map[string]string {
+	out := make(map[string]string, len(row))
+	for k, v := range row {
+		out[k] = fmt.Sprintf("%T", v)
+	}
+	return out
+}
+
+func testCancelBeforeInsert(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	ch, stored := simpleNotes(t, nil)
+	ch.DB.(*aroundInsertDB).before = func() { pastGrace(cancel) }
+	_, err := ch.CreateOne(ctx, map[string]any{"title": "lost"})
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "may be stored") || stored() != 0 {
+		t.Errorf("create = %v with %d rows stored, want a plain context.Canceled with none", err, stored())
+	}
+}
+
+func testCancelThenDatabaseGone(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	ch, _ := simpleNotes(t, nil)
+	db := ch.DB.(*aroundInsertDB)
+	db.after = func() {
+		pastGrace(cancel)
+		_ = db.Close()
+	}
+	_, err := ch.CreateOne(ctx, map[string]any{"title": "unsure"})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "may be stored") {
+		t.Errorf("create = %v, want context.Canceled that says the row may be stored", err)
 	}
 }
 
