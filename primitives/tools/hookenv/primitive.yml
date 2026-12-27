@@ -14,7 +14,7 @@ invariants:
     enforced_by:
       - test: internal/hookenv.TestPreCommitBuildSkipsVCSStamp
   - id: staged-checks-leave-git-directory-alone
-    rule: The hook gives the registry check and the review a private copy of the commit index. Both run git write-tree, which can rewrite its input index and invalidate cached tests by changing the .git directory timestamp.
+    rule: The hook gives the registry check and the review a private copy of the commit index and disables split-index writes for those commands. Otherwise git write-tree can refresh the index or create sharedindex files in .git and invalidate cached tests.
     applies:
       - .githooks/pre-commit
     enforced_by:
