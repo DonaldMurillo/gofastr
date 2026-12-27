@@ -1391,3 +1391,68 @@ def local() -> None:
 		},
 	)
 }
+
+func TestLanguageAdapterTSValueAliasExports(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`import type { Options } from './v1';
+const impl = (x: number): number => x;
+const blockImpl = (opts: Options): number => {
+  return 1;
+};
+const alias = blockImpl;
+function fnImpl(a: string): void {
+  console.log(a);
+}
+function helper(n: number): number {
+  return n;
+}
+export const configure = impl;
+export const run = alias;
+export const exec = fnImpl;
+export function check(helper: string): void {
+  console.log(helper);
+}
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"add-param-arrow-alias", "const impl = (x: number): number => x;", "const impl = (x: number, y: number): number => x;"},
+			{"add-param-transitive-block-arrow", "const blockImpl = (opts: Options): number => {", "const blockImpl = (opts: Options, strict: boolean): number => {"},
+			{"change-transitive-import-via-value-alias", "from './v1';", "from './v2';"},
+			{"add-param-fn-alias", "function fnImpl(a: string): void", "function fnImpl(a: string, b: number): void"},
+		},
+		[]apiSurfaceCase{
+			{"edit-block-arrow-body", "return 1;", "return 2;"},
+			{"edit-fn-alias-body", "console.log(a);", "console.log(a.trim());"},
+			{"edit-unrelated-helper-sharing-param-name", "function helper(n: number): number", "function helper(n: string): string"},
+		},
+	)
+}
+
+func TestLanguageAdapterPythonPrivateFuncAliases(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`from v1 import Options
+
+def _impl(x: int, opts: Options) -> int:
+    return x
+
+def _unused(z: int) -> int:
+    return z
+
+configure = _impl
+
+def api() -> int:
+    return _unused(1)
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"add-param-private-func-alias", "def _impl(x: int, opts: Options) -> int:", "def _impl(x: int, y: int, opts: Options) -> int:"},
+			{"change-return-private-func-alias", "def _impl(x: int, opts: Options) -> int:", "def _impl(x: int, opts: Options) -> str:"},
+			{"change-import-via-private-func-alias", "from v1 import Options", "from v2 import Options"},
+		},
+		[]apiSurfaceCase{
+			{"edit-private-func-alias-body", "    return x", "    return x + 1"},
+			{"edit-unused-private-func-sig", "def _unused(z: int) -> int:", "def _unused(z: int, extra: str) -> str:"},
+			{"edit-unused-private-func-body", "    return z", "    return z + 1"},
+		},
+	)
+}
