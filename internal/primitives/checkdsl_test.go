@@ -3599,6 +3599,264 @@ func Start() {
 }`},
 			wantFail: true,
 		},
+		{
+			name: "lock-walker-conditional-goto-skips-unlock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start(b bool) {
+	mu.Lock()
+	if b {
+		goto skip
+	}
+	mu.Unlock()
+skip:
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-unconditional-goto-skips-unlock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	mu.Lock()
+	goto skip
+	mu.Unlock()
+skip:
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-if-else-goto-resumes-at-label-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start(b bool) {
+	mu.Lock()
+	if b {
+		goto skip
+	} else {
+		mu.Unlock()
+		return
+	}
+skip:
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-goto-after-unlock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func other() {}
+func Start(b bool) {
+	mu.Lock()
+	mu.Unlock()
+	if b {
+		goto skip
+	}
+	other()
+skip:
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-backward-goto-carries-lock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start(b bool) {
+retry:
+	emit()
+	if b {
+		mu.Lock()
+		goto retry
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-goto-skips-defer-unlock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func prep(b bool) {
+	mu.Lock()
+	if b {
+		goto skip
+	}
+	defer mu.Unlock()
+skip:
+	return
+}
+func Start(b bool) {
+	prep(b)
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-goto-skips-nested-runlock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func Start(b bool) {
+	mu.RLock()
+	mu.RLock()
+	if b {
+		goto skip
+	}
+	mu.RUnlock()
+skip:
+	mu.RUnlock()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-if-and-rhs-first-then-body-second-passes",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	if b && first() {
+		second()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-if-and-rhs-first-post-if-second-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	if b && first() {
+		return
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-if-or-rhs-first-false-branch-second-passes",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	if b || first() {
+		return
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-if-or-rhs-first-true-branch-second-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	if b || first() {
+		second()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-if-not-and-rhs-first-post-if-second-passes",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	if !(b && first()) {
+		return
+	}
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-for-and-rhs-first-body-second-passes",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	for b && first() {
+		second()
+		break
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-for-and-rhs-first-post-loop-second-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	for b && first() {
+	}
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-tagless-switch-short-circuit-conditions-pass",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() {}
+func Start(b bool) {
+	switch {
+	case b && first():
+		second()
+		return
+	case b || first():
+		return
+	default:
+		second()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-chained-and-expr-passes-seen-to-rhs",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() bool { return true }
+func second() bool { return true }
+func Start(b bool) bool {
+	return b && first() && second()
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
