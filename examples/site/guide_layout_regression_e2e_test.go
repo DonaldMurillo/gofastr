@@ -15,7 +15,7 @@ func TestGuideLayouts(t *testing.T) {
 	const contrast = `
 		document.querySelector('.fui-selection__body input[type=checkbox]:not([data-hui-table-select-all])').click();
 		const bar = document.querySelector('.fui-selection__bar');
-		const button = bar.querySelector('button.fui-button--primary');
+		const button = bar.querySelector('button[type=submit]');
 		const canvas = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
 		const luminance = (color) => {
 			canvas.fillStyle = color;

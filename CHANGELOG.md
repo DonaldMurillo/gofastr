@@ -140,7 +140,8 @@ few lines, and link the PR or the docs page for the rest.
     longer covers the exit button.
   - `ui.BackToTop` keeps working after Back and Forward.
   - `ui.Resizable` marks only the preset you chose when several hit the same limit.
-  - The floating bar of selected rows shows its action as a button in both themes.
+  - The Selection and DataTable guides use `ui.ButtonSecondary` in the floating bar.
+    Do the same in yours: a primary button there can have the bar's own colour.
   - `ui.TabNav` no longer shows a stray scrollbar.
 
 - **A generated app's tests no longer fail when another program takes their
