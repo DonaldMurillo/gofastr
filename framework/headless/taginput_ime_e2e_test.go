@@ -47,22 +47,27 @@ func TestTagInputCommaAndPaste(t *testing.T) {
 	chromedptest.MustDof(t, ctx, "typing a comma",
 		chromedp.Evaluate[chromedp.Void](`document.addEventListener('submit', e => {e.preventDefault(); window.submitted = true})`),
 		chromedp.SendKeys(`[data-hui-tag-input-field]`, "desktop,"))
-	got := evalString(t, ctx, `(()=>{
- if (window.submitted) return 'submitted';
- const f=document.querySelector('[data-hui-tag-input-field]');
- const send=(value,inputType,isComposing=false)=>{
- f.value=value;
- f.dispatchEvent(new InputEvent('input',{bubbles:true,inputType,isComposing}));
- };
- f.dispatchEvent(new KeyboardEvent('keydown',{key:'Unidentified',keyCode:229,bubbles:true}));
- send('one,','insertText');
- send('a,b,a','insertFromPaste');
- send('日本,','insertCompositionText',true);
- if(f.value!=='日本,')return 'committed during composition';
- f.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
- return [...document.querySelectorAll('input[type=hidden]')].map(e=>e.value).join('|')+';'+f.value;
- })()`)
-	if got != "desktop|one|a|b|日本;" {
+	got := evalString(t, ctx, `(() => {
+		if (window.submitted) return 'submitted';
+		const field = document.querySelector('[data-hui-tag-input-field]');
+		const send = (value, inputType, isComposing = false) => {
+			field.value = value;
+			field.dispatchEvent(new InputEvent('input', {bubbles: true, inputType, isComposing}));
+		};
+		field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Unidentified', keyCode: 229, bubbles: true}));
+		send('one,', 'insertText');
+		send('a,b,a', 'insertFromPaste');
+		send('日本,', 'insertCompositionText', true);
+		if (field.value !== '日本,') return 'committed during composition';
+		field.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true}));
+		if (field.value) return 'composition left a draft';
+
+		// A paste before the module loaded left text but no input event to handle.
+		field.value = 'early,late';
+		field.blur();
+		return new FormData(field.form).getAll('tags').join('|') + ';' + field.value;
+	})()`)
+	if got != "desktop|one|a|b|日本|early|late;" {
 		t.Fatalf("committed tags and draft = %q", got)
 	}
 }

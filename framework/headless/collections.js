@@ -75,17 +75,23 @@
     return li;
   }
 
-  function commit(input) {
-    const v = (input.value || '').trim();
+  function commit(input, keepDraft = false) {
     const root = tagRoot(input);
-    if (!root || !v) return false;
-    const list = root.querySelector('[data-hui-tag-input-list]');
-    if (!list) return false;
+    const list = root?.querySelector('[data-hui-tag-input-list]');
+    if (!list) return;
+    const parts = input.value.split(',');
+    input.value = keepDraft ? parts.pop() : '';
+    for (const part of parts) {
+      const value = part.trim();
+      if (value) addTag(root, list, value);
+    }
+  }
+
+  function addTag(root, list, val) {
     // The cap applies first, in characters (code points, the server's
     // runes: a UTF-16 slice can cut an emoji in half), so the
     // duplicate check compares what would be stored.
     const cap = parseInt(root.getAttribute('data-hui-tag-input-maxlength') || '0', 10);
-    let val = v;
     if (cap > 0) {
       const chars = Array.from(val);
       if (chars.length > cap) val = chars.slice(0, cap).join('');
@@ -93,13 +99,11 @@
     // A chip already holding the value is a duplicate: the draft
     // clears and nothing else happens.
     for (const h of hiddensOf(root)) {
-      if (h.value === val) { input.value = ''; return false; }
+      if (h.value === val) return;
     }
     list.appendChild(makeChip(root, val));
-    input.value = '';
     const status = statusOf(root);
     if (status) say(status, (status.getAttribute('data-hui-tag-input-added') || '').replaceAll('{{name}}', () => val));
-    return true;
   }
 
   function removeChip(chip) {
@@ -145,13 +149,7 @@
   function splitTags(ev) {
     const field = ev.target;
     if (ev.isComposing || !field.matches?.('[data-hui-tag-input-field]') || !field.value.includes(',')) return;
-    const parts = field.value.split(',');
-    const draft = ev.inputType === 'insertFromPaste' ? '' : parts.pop();
-    for (const part of parts) {
-      field.value = part;
-      commit(field);
-    }
-    field.value = draft;
+    commit(field, ev.inputType !== 'insertFromPaste');
   }
   document.addEventListener('input', splitTags);
   document.addEventListener('compositionend', splitTags);
