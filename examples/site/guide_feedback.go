@@ -1271,7 +1271,7 @@ func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
 		Entries: entries,
 	})
 	if author == "" && topic == "" {
-		return list
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, list)
 	}
 	filterParts := make([]string, 0, 2)
 	if author != "" {
@@ -1288,9 +1288,11 @@ func exampleEntryListRankedAndWrapping(ctx context.Context) render.HTML {
 		),
 	)
 	if len(entries) == 0 {
-		return banner
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, banner)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD}, banner, list)
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD}, banner, list),
+	)
 }
 
 func exampleEntryListUnrankedDirectory() render.HTML {
@@ -1380,7 +1382,9 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 		events = append(events, item.event)
 	}
 	if actor == "" {
-		return ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events})
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+			ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
+		)
 	}
 	banner := ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Filtering events by actor: " + actor},
 		render.Join(
@@ -1389,11 +1393,13 @@ func exampleTimelineDatedAndDetailed(ctx context.Context) render.HTML {
 		),
 	)
 	if len(events) == 0 {
-		return banner
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, banner)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		banner,
-		ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			banner,
+			ui.Timeline(ui.TimelineConfig{ID: "guide-timeline-deploy", Events: events}),
+		),
 	)
 }
 
@@ -1444,16 +1450,18 @@ func exampleCommentThreadNested(ctx context.Context) render.HTML {
 		},
 	})
 	if user == "" {
-		return thread
+		return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true}, thread)
 	}
-	return ui.Stack(ui.StackConfig{Gap: ui.GapMD},
-		ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Viewing participant: @" + user},
-			render.Join(
-				render.Text("Highlighted matching comments for ?user="+user+". "),
-				ui.Link(ui.LinkConfig{Href: "/components/commentthread", Text: "Clear participant"}),
+	return ui.Box(ui.BoxConfig{Pad: ui.BoxPadLG, Outlined: true},
+		ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+			ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo, Title: "Viewing participant: @" + user},
+				render.Join(
+					render.Text("Highlighted matching comments for ?user="+user+". "),
+					ui.Link(ui.LinkConfig{Href: "/components/commentthread", Text: "Clear participant"}),
+				),
 			),
+			thread,
 		),
-		thread,
 	)
 }
 
