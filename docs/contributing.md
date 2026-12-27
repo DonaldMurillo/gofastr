@@ -73,7 +73,9 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   select its reader. CI runs it weekly. Subprocess reads (`go run`,
   `git`) and build-tagged tests stay invisible to it. The command after
   `--` also gets the change set in `GOFASTR_AFFECTED_FILES` (or
-  `GOFASTR_TEST_ALL=1` on a full run). `cmd/gofastr`'s generated-app
+  `GOFASTR_TEST_ALL=1` on a full run). A command line longer than
+  `-max-line` gets `./relative/dir` paths instead of import paths; the
+  default is 24,000 characters on Windows and no limit elsewhere. `cmd/gofastr`'s generated-app
   builds read it through `clitest.VariantBuild`: outside a full run the
   one app that builds is appgen's `TestUnionApp`, plus any variant whose
   named inputs changed. A new generator feature goes into that union app

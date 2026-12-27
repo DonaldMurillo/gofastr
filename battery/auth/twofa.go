@@ -451,8 +451,7 @@ func (p *TwoFAPlugin) verifyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := p.markSessionTwoFA(r.Context(), sess.Token); err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonFailedToRecordVerification)
+	if !p.completeStepUp(w, r, sess) {
 		return
 	}
 

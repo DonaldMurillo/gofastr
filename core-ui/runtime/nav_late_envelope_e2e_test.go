@@ -32,7 +32,7 @@ func lateEnvelopeContent(id string) string {
 // in loads it one navigation late, so it cached /q/1's DOM under /q/0,
 // and Back to /q/0 replayed /q/1 (2026-10-27 R29).
 func TestLateEnvelopeKeepsTheBootPage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestLateEnvelopeKeepsTheBootPage(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var plainFirst, envelopeLoaded bool
 	var got string
 	if err := chromedp.Do(ctx,

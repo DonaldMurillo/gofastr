@@ -8,9 +8,10 @@ import (
 )
 
 func TestPanelFetchFailureOpensPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	server := startInterceptStackServer(t)
 	server.overlayMiss.Store("drop")
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.srv.URL+"/rec/a"), chromedp.WaitVisible(chromedp.ID(`to-panel`))); err != nil {
 		t.Fatal(err)
 	}

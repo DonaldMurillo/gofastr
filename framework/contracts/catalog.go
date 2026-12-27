@@ -53,6 +53,7 @@ const (
 	RuleEventNotEmitted        = "GOFASTR1108"
 	RuleRoleNotExercised       = "GOFASTR1109"
 	RuleCoverageManifestBroken = "GOFASTR1110"
+	RuleMissingTests           = "GOFASTR1111"
 )
 
 // Accessibility rules.
@@ -149,16 +150,32 @@ const (
 	// RuleUnregisteredPermission is a checked permission name the app's
 	// capability registry does not hold.
 	RuleUnregisteredPermission = "GOFASTR1904"
+	// RuleTenantMisconfigured flags multi-tenant entities with no tenant middleware
+	// or entities holding tenant_id/org_id columns without Scope.MultiTenant.
+	RuleTenantMisconfigured = "GOFASTR1905"
+	// RuleUnguardedSensitiveGet flags sensitive GET routes/screens (admin, billing,
+	// settings, users, audit-log, secrets) registered without an access guard.
+	RuleUnguardedSensitiveGet = "GOFASTR1906"
+	// RuleUnverifiedWebhook flags inbound webhook POST endpoints that neither use
+	// battery/webhook nor perform HMAC/signature verification in the handler file.
+	RuleUnverifiedWebhook = "GOFASTR1907"
 )
 
 // AI-guidance rules.
 const (
-	RuleHandrolledCRUD      = "GOFASTR2001"
-	RuleHandrolledBattery   = "GOFASTR2002"
-	RuleRawSQLOverRepo      = "GOFASTR2003"
-	RuleEntityRouteByHand   = "GOFASTR2004"
-	RuleHandrolledComponent = "GOFASTR2005"
-	RuleHandrolledScript    = "GOFASTR2006"
+	RuleHandrolledCRUD          = "GOFASTR2001"
+	RuleHandrolledBattery       = "GOFASTR2002"
+	RuleRawSQLOverRepo          = "GOFASTR2003"
+	RuleEntityRouteByHand       = "GOFASTR2004"
+	RuleHandrolledComponent     = "GOFASTR2005"
+	RuleHandrolledScript        = "GOFASTR2006"
+	RuleHandrolledHTMLPage      = "GOFASTR2007"
+	RuleHandrolledAuth          = "GOFASTR2008"
+	RuleHandrolledMiddleware    = "GOFASTR2009"
+	RuleHandrolledUIPattern     = "GOFASTR2010"
+	RuleHandrolledBackgroundJob = "GOFASTR2011"
+	RuleHandrolledSSE           = "GOFASTR2012"
+	RuleHandrolledFileUpload    = "GOFASTR2013"
 )
 
 func registerBuiltinRulesLocked() {
@@ -463,6 +480,17 @@ func testingRules() []Rule {
 		Doc: "contracts", Autofix: false,
 		Examples: example("# .gofastr/semantic-coverage.json truncated mid-write\n{\"version\":1,\"routes\":{\"GET /a\"",
 			"rm .gofastr/semantic-coverage.json && go test ./..."),
+	}, {
+		ID: RuleMissingTests, Slug: "testing/missing-tests",
+		Title: "Package defines routes, screens, or entities with no tests", Severity: SeverityInfo,
+		Summary: "An app package registers HTTP routes, screens, or entities but has no `*_test.go` file (or guards routes with auth/tenant access without testing 401/403 denial paths).",
+		Why: "Semantic coverage (`GOFASTR1101`–`GOFASTR1109`) only runs after a test manifest exists. " +
+			"Flagging missing `*_test.go` files and missing negative auth/tenant checks statically catches untested surfaces immediately — even before the first test run. " +
+			"Ships at `info` (advisory in `gofastr audit code`); promote to `error` under `contracts.rules.GOFASTR1111: error` to enforce in `gofastr verify`.",
+		Fix: "Add a `*_test.go` file using `framework.TestHarness` (or `httptest`) exercising the package's routes, screens, and entities, including unauthenticated (401) and forbidden/cross-tenant (403) paths when auth or multi-tenancy is enabled.",
+		Doc: "testkit",
+		Examples: example(`r.Get("/orders", listOrders) // package has no *_test.go file`,
+			`func TestOrdersRoute(t *testing.T) { _ = t } // paired *_test.go covers the route`),
 	}}
 }
 
@@ -1321,6 +1349,33 @@ func permissionRules() []Rule {
 		Examples: captioned("a manager nothing reads from",
 			"authMgr := auth.New(authCfg) // and no Use(auth.SessionMiddleware(authMgr)) anywhere",
 			"authMgr := auth.New(authCfg)\nfwApp.Use(auth.SessionMiddleware(authMgr))"),
+	}, {
+		ID: RuleTenantMisconfigured, Slug: "permissions/tenant-misconfigured",
+		Title: "Multi-tenant wiring or entity tenant scope is incomplete", Severity: SeverityError,
+		Summary: "An entity declares `Scope.MultiTenant: true` (or `tenant.WithMultiTenant`) while no `tenant.TenantMiddleware` / `tenant.ResolveMiddleware` is mounted, OR an exposed entity declares a `tenant_id` / `org_id` / `workspace_id` field without enabling `Scope.MultiTenant`.",
+		Why:     "Multi-tenant isolation fails silently in two opposite ways: enabling `MultiTenant` without mounting tenant resolution middleware breaks every request (empty tenant context), while adding a `tenant_id` column without `Scope.MultiTenant: true` leaks rows across tenants through auto-CRUD and MCP.",
+		Fix:     "Mount `fwApp.Use(tenant.ResolveMiddleware(resolveTenant))` (or `tenant.TenantMiddleware(...)`) and set `Scope: &entity.ScopeConfig{MultiTenant: true}` on every tenant-owned entity.",
+		Doc:     "access-control",
+		Examples: example(`app.Entity("invoices", entity.EntityConfig{Scope: &entity.ScopeConfig{MultiTenant: true}})`,
+			`app.Use(tenant.ResolveMiddleware(resolveTenant))`+"\n"+`app.Entity("invoices", entity.EntityConfig{Scope: &entity.ScopeConfig{MultiTenant: true}})`),
+	}, {
+		ID: RuleUnguardedSensitiveGet, Slug: "permissions/unguarded-sensitive-get",
+		Title: "Sensitive GET route or screen registered without an access guard", Severity: SeverityWarn,
+		Summary: "A `GET` route or screen on a sensitive path (`/admin`, `/settings`, `/billing`, `/account`, `/users`, `/invoices`, `/audit-log`, `/api-keys`, `/secrets`, `/tenants`) has no access guard on its group or handler.",
+		Why:     "`GOFASTR1902` catches unguarded mutating routes, but read endpoints expose just as much damage when an admin console, billing ledger, or user directory ships without `RequireAuth` or `WithAccess`. Promote to `error` in `gofastr.settings.yml` (`contracts.rules.GOFASTR1906: error`) or annotate intentionally public routes with `//gofastr:allow(GOFASTR1906) <why>`.",
+		Fix:     "Mount the route inside a guarded group (`app.Group(\"/admin\", routegroup.WithAccess(access.RequireRole(\"admin\")))`) or wrap its handler with `auth.RequireAuth`.",
+		Doc:     "access-control",
+		Examples: example(`r.Get("/admin/users", listUsers)`,
+			`admin := app.Group("/admin", routegroup.WithAccess(access.RequireRole("admin")))`+"\n"+`admin.Get("/users", listUsers)`),
+	}, {
+		ID: RuleUnverifiedWebhook, Slug: "permissions/unverified-webhook",
+		Title: "Inbound webhook endpoint without signature verification or battery/webhook", Severity: SeverityWarn,
+		Summary: "A `POST` route on a webhook path (`/webhook`, `/webhooks`, `/hooks/...`) neither uses `battery/webhook` nor verifies a cryptographic signature (`crypto/hmac`, `VerifySignature`, `ValidateSignature`, `ConstructEvent`) in the handler file.",
+		Why:     "An unverified webhook receiver lets any internet caller forge payment, billing, or provisioning events directly into your application state.",
+		Fix:     "Verify the request HMAC signature using `battery/webhook` (or `crypto/hmac` with `hmac.Equal` against the raw body) before trusting the payload, or annotate intentionally public hooks with `//gofastr:allow(GOFASTR1907) <why>`.",
+		Doc:     "overview",
+		Examples: example(`r.Post("/webhooks/stripe", handleStripeWebhook)`,
+			`import "github.com/DonaldMurillo/gofastr/battery/webhook"`+"\n\n"+`func mountStripeWebhook(r *router.Router, secret string, inboundStore webhook.InboundStore) {`+"\n\t"+`stripeFmt := webhook.SignatureFormat{Header: "Stripe-Signature", Prefix: "t={timestamp},v1=", Signed: "{timestamp}.{body}"}`+"\n\t"+`h, _ := webhook.IngestHandler(webhook.IngestConfig{Source: "stripe", Verifier: stripeFmt.Verifier(secret, webhook.DefaultTimestampTolerance), Store: inboundStore})`+"\n\t"+`r.Post("/webhooks/stripe", h)`+"\n"+`}`),
 	}}
 }
 
@@ -1390,5 +1445,68 @@ func aiRules() []Rule {
 		Doc: "runtime-contract",
 		Examples: example("// static/orders.js\ndocument.querySelector(\"#save\").addEventListener(\"click\", () => fetch(\"/orders\", {method: \"POST\"}))",
 			"//go:embed orders.js\nvar ordersJS string\n\nvar _ = registry.RegisterBehavior(\"orders\", ordersJS, registry.Markers(\"[data-orders]\"))"),
+	}, {
+		ID: RuleHandrolledHTMLPage, Slug: "ai/handrolled-html-page",
+		Title: "Hand-rolled HTML page bypassing Screens and Layout API", Severity: SeverityInfo,
+		Summary: "An HTTP handler renders a full HTML document or parses `html/template` directly instead of registering a GoFastr Screen with `ui.Stack` and `framework/ui`.",
+		Why:     "Raw HTML handlers and `html/template` pages bypass the GoFastr theme token graph, CSP nonces, client-side navigation router, dark mode, dev hot-swap, and UI auditor introspection.",
+		Fix:     "Register the page as a GoFastr screen (`uihost.Screen` / `app.NewScreen`) composing `ui.Stack` and `framework/ui` components. Promote to blocking via `contracts.rules.GOFASTR2007: error`.",
+		Doc:     "ui-capability-map",
+		Examples: example(`w.Header().Set("Content-Type", "text/html")`+"\n"+`fmt.Fprint(w, "<!doctype html><html><body><h1>Orders</h1></body></html>")`,
+			`_ = ui.PageHeader(ui.PageHeaderConfig{Title: "Orders"})`),
+	}, {
+		ID: RuleHandrolledAuth, Slug: "ai/handrolled-auth",
+		Title: "Hand-rolled authentication or session cookies bypassing battery/auth", Severity: SeverityInfo,
+		Summary: "Code imports a third-party JWT/session library (`golang-jwt`, `jwx`, `gorilla/sessions`), sets manual session/auth cookies via `http.SetCookie`, or mounts raw `/login` handlers without `battery/auth`.",
+		Why:     "Hand-rolled session cookies and JWT validators routinely miss rotation, CSRF binding, constant-time token comparison, and GoFastr `dev_session` / `TestHarness` integration.",
+		Fix:     "Wire `battery/auth` (`auth.New` + `auth.SessionMiddleware` or `auth.BFF`) instead of managing sessions or tokens by hand. Promote to blocking via `contracts.rules.GOFASTR2008: error`.",
+		Doc:     "auth",
+		Examples: example(`http.SetCookie(w, &http.Cookie{Name: "session_id", Value: "tok", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})`,
+			`app.Use(auth.SessionMiddleware(authMgr))`),
+	}, {
+		ID: RuleHandrolledMiddleware, Slug: "ai/handrolled-middleware",
+		Title: "Hand-rolled cross-cutting HTTP middleware bypassing framework middleware", Severity: SeverityInfo,
+		Summary: "Handlers manually write CORS headers (`Access-Control-Allow-Origin`), security headers (`X-Frame-Options`, `Content-Security-Policy`), or inline `recover()` blocks instead of mounting framework middleware via `app.Use(...)`.",
+		Why:     "GoFastr's default middleware stack already installs panic recovery, security headers, CSP, and timeouts consistently across every route. Per-handler header writes drift and silently leave sibling routes unprotected.",
+		Fix:     "Remove per-handler CORS/security-header/recovery boilerplate and configure cross-cutting policies once through `app.Use(...)` and GoFastr's framework middleware options.",
+		Doc:     "overview",
+		Examples: example(`w.Header().Set("Access-Control-Allow-Origin", "*")`+"\n"+`w.Header().Set("X-Frame-Options", "DENY")`,
+			`app.Use(mw)`),
+	}, {
+		ID: RuleHandrolledUIPattern, Slug: "ai/handrolled-ui-pattern",
+		Title: "Hand-rolled UI widget pattern where framework/ui ships a primitive", Severity: SeverityInfo,
+		Summary: "Markup hand-builds a modal backdrop, filter toolbar, tab bar, pagination strip, or toast container with bespoke `class=` names instead of composing the matching `framework/ui` component.",
+		Why:     "Bespoke modal/tab/filter/toast divs lack focus trapping, keyboard navigation, responsive breakpoints, and GoFastr token theming — and are the #1 source of layout regressions caught in `gofastr audit ui`.",
+		Fix:     "Replace bespoke widget wrappers with `ui.FilterToolbar`, `ui.Tabs`, `ui.Pagination`, `ui.Toast`, `ui.ConfirmAction`, or `preset.Modal` (or `framework/headless` for custom visuals).",
+		Doc:     "ui-capability-map",
+		Examples: example(`_ = html.Div(html.DivConfig{Class: "modal-backdrop"})`,
+			`_ = ui.FilterToolbar(ui.FilterToolbarConfig{})`),
+	}, {
+		ID: RuleHandrolledBackgroundJob, Slug: "ai/handrolled-background-job",
+		Title: "Unmanaged background goroutine or ticker where battery/queue or framework/cron fits", Severity: SeverityInfo,
+		Summary: "Application handler or service code spawns a fire-and-forget `go func()` or `time.NewTicker(...)` without using `battery/queue` or `framework/cron`.",
+		Why:     "Bare goroutines spawned in request handlers silently drop work on deploys/crashes, bypass retries and dead-letter visibility, and can leak goroutines on shutdown.",
+		Fix:     "Enqueue durable async work via `battery/queue` or schedule recurring work via `framework/cron`. Keep `//gofastr:allow(GOFASTR2011) <why>` only for genuinely ephemeral in-memory work.",
+		Doc:     "overview",
+		Examples: example(`go func() { sendReceipt(orderID) }()`,
+			`_ = q.Enqueue(ctx, queue.Job{Type: "send_receipt", Payload: payload})`),
+	}, {
+		ID: RuleHandrolledSSE, Slug: "ai/handrolled-sse-endpoint",
+		Title: "Hand-rolled text/event-stream SSE endpoint bypassing polling and /__gofastr/sse", Severity: SeverityInfo,
+		Summary: "Application code sets `Content-Type: text/event-stream` manually instead of using passive polling (`data-cui-poll`) or GoFastr's shared `/__gofastr/sse` bus.",
+		Why:     "Per-feature SSE endpoints hold open per-tab connections, break HTTP/1.1 browser connection budgets, and bypass GoFastr's graceful shutdown and single-bus fanout.",
+		Fix:     "Use `data-cui-poll` for passive freshness, or push events onto the single `/__gofastr/sse` bus via `framework/live` / `framework/uihost`.",
+		Doc:     "reactivity",
+		Examples: example(`w.Header().Set("Content-Type", "text/event-stream")`,
+			`// <div data-cui-poll="5s" data-cui-poll-src="/status"></div>`+"\n"+`_ = statusChannel.Notify(ctx, params)`),
+	}, {
+		ID: RuleHandrolledFileUpload, Slug: "ai/handrolled-file-upload",
+		Title: "Raw multipart file upload written to local disk bypassing battery/storage", Severity: SeverityInfo,
+		Summary: "Handler reads `r.FormFile` / `r.MultipartForm` and writes directly to local disk (`os.Create` / `os.WriteFile`) without `battery/storage` or `framework/file`.",
+		Why:     "Direct local disk uploads skip MIME/size validation, path-traversal sanitization, signed download URLs, and break as soon as the app runs on ephemeral containers or multiple replicas.",
+		Fix:     "Store uploads via `battery/storage` (or `framework/file` / `framework/imagefield`) so local dev and cloud object storage share one validated path.",
+		Doc:     "overview",
+		Examples: example(`f, hdr, _ := r.FormFile("avatar")`+"\n"+`_ = os.WriteFile(hdr.Filename, data, 0o644)`,
+			`err := store.Save(ctx, key, f)`),
 	}}
 }

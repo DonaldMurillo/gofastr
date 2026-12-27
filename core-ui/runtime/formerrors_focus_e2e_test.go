@@ -30,7 +30,7 @@ func focusAfterRefusal(t *testing.T, body, fields, waitErr string, hold <-chan s
 		return http.StatusUnprocessableEntity, `{"error":"validation failed","fields":` + fields + `}`
 	})
 	t.Cleanup(func() { close(done) })
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var focused string
 	steps := append([]chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + "/")}, act...)
 	steps = append(steps,
@@ -50,7 +50,7 @@ func clickSave() chromedp.Action[chromedp.Void] {
 // form's order, so a keyboard or screen-reader user lands on the field
 // to fix (#704).
 func TestRefusedSubmitFocusesFirstInvalidField(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <div data-hui-field=""><label for="name">Name</label><input id="name" name="name" value="ok"></div>
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
@@ -65,7 +65,7 @@ func TestRefusedSubmitFocusesFirstInvalidField(t *testing.T) {
 // A form that submits as the reader types keeps focus where the reader
 // is typing when the server refuses another field.
 func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST" data-cui-rpc-trigger="input" data-cui-rpc-debounce-ms="10">
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
   <div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div>
@@ -79,7 +79,7 @@ func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
 // A control associated from outside the form (form="f") is refused like
 // any other, and comes first when it is first in tree order.
 func TestRefusedSubmitFocusesAnExternalControl(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<div data-hui-field=""><label for="code">Code</label><input id="code" name="code" form="f" value=""></div>
 <form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
@@ -93,7 +93,7 @@ func TestRefusedSubmitFocusesAnExternalControl(t *testing.T) {
 // A reader who moved focus out of the form while the submit was in
 // flight keeps it there when the refusal lands.
 func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	release := make(chan struct{})
 	got := focusAfterRefusal(t, `<input id="search" aria-label="Search">
 <form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
@@ -111,7 +111,7 @@ func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
 // A control that dispatches on click (a segmented choice inside a form)
 // is not a submit: a refusal does not move focus to the refused field.
 func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f">
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
   <button type="button" id="plan" data-cui-rpc="/rpc/save" name="plan" value="pro">Pro</button>
@@ -125,7 +125,7 @@ func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
 // A refused hidden value (a combobox's) cannot take focus, so focus
 // goes to the next refused control that can.
 func TestRefusedSubmitSkipsAHiddenInput(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <div data-hui-field=""><label for="owner-q">Owner</label><input id="owner-q" value=""><input type="hidden" id="owner" name="owner" value=""></div>
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
@@ -139,7 +139,7 @@ func TestRefusedSubmitSkipsAHiddenInput(t *testing.T) {
 // A refused radio group takes focus on its checked radio, not on the
 // last one, which is the radio report marks.
 func TestRefusedSubmitFocusesTheCheckedRadio(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <fieldset data-hui-field=""><legend>Plan</legend>
     <input type="radio" id="p-free" name="plan" value="free">
@@ -156,7 +156,7 @@ func TestRefusedSubmitFocusesTheCheckedRadio(t *testing.T) {
 // A refused disabled control cannot take focus, so focus goes to the
 // next refused control that can.
 func TestRefusedSubmitSkipsADisabledControl(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <div data-hui-field=""><label for="owner">Owner</label><input id="owner" name="owner" value="ann" disabled></div>
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
@@ -171,7 +171,7 @@ func TestRefusedSubmitSkipsADisabledControl(t *testing.T) {
 // from outside the form, so focus follows only the newest refusal: in a
 // field, or as a bare choice whose error sits right after its label.
 func TestRetryClearsAnExternalControlsError(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, outside := range map[string]string{
 		"field":       `<div data-hui-field=""><label for="code">Code</label><input id="code" name="code" form="f" value=""></div>`,
 		"bare choice": `<label data-hui-choice=""><input type="checkbox" id="code" name="code" form="f" value="yes"> Agree</label>`,
@@ -189,7 +189,7 @@ func TestRetryClearsAnExternalControlsError(t *testing.T) {
 				}
 				return http.StatusUnprocessableEntity, `{"error":"validation failed","fields":{"email":["is required"]}}`
 			})
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var focused, codeState string
 			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
@@ -215,7 +215,7 @@ func TestRetryClearsAnExternalControlsError(t *testing.T) {
 // A control in a disabled fieldset is disabled though its own disabled
 // property is false, so focus skips it too.
 func TestRefusedSubmitSkipsADisabledFieldset(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="POST">
   <fieldset disabled><div data-hui-field=""><label for="owner">Owner</label><input id="owner" name="owner" value=""></div></fieldset>
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
@@ -230,7 +230,7 @@ func TestRefusedSubmitSkipsADisabledFieldset(t *testing.T) {
 // disabled still takes focus on an enabled radio, even when another
 // refused field sits between them.
 func TestRefusedRadioGroupWithADisabledLastRadio(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for name, body := range map[string]string{
 		"adjacent": `<fieldset data-hui-field=""><legend>Plan</legend>
     <input type="radio" id="p-free" name="plan" value="free">
@@ -257,7 +257,7 @@ func TestRefusedRadioGroupWithADisabledLastRadio(t *testing.T) {
 // focus to the first refused field exactly like a data-cui-rpc form
 // (#704).
 func TestRefusedPlainFormSubmitFocusesFirstInvalidField(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	got := focusAfterRefusal(t, `<form id="f" action="/rpc/save" method="POST" data-cui-spa>
   <div data-hui-field=""><label for="name">Name</label><input id="name" name="name" value="ok"></div>
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>

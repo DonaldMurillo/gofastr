@@ -144,6 +144,7 @@ func TestBackupCodesRejectsGetRequests(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// The attack: a bare top-level GET regenerates the credential set.
 	req = httptest.NewRequest("GET", "/auth/2fa/backup-codes", nil)
@@ -252,6 +253,7 @@ func TestTwoFARegenerateDoesNotResurrect(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
+	cookie = steppedUpSessionCookie(t, w, "session_id", cookie)
 
 	// Arm the race: the disable lands between the handler's Get and Set.
 	wrapped.fire = true

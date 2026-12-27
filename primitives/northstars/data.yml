@@ -64,9 +64,16 @@ decisions:
     revisit_if: SQLite adds a native timestamp storage class or Go's database/sql supports BEGIN IMMEDIATE transaction options natively.
   - id: uniform-scoping-across-reads-and-relations
     date: 2026-12-09
-    status: accepted
+    status: superseded
+    superseded_by: uniform-scoping-across-all-surfaces
     decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level HTTP routes, MCP tools, eager includes, nested filters, and write target checks, with strict refusal for unknown or hidden filter keys on every query surface; trusted in-process top-level TypedQuery still gates MultiTenant unconditionally and scopes by owner whenever a caller is on ctx, reading across owners only when ctx carries no caller (crud.read/typed-query-gates-tenant-not-owner).
     rejected:
       - option: Let HTTP routes, eager loads, or MCP list tools follow divergent fail-open or filter-widening rules.
         why: Divergent scoping or silent filter dropping causes the same caller context to see unfiltered data on one external surface while being refused on another.
-    revisit_if: TypedQuery switches to requiring explicit owner.AllowCrossOwner for every background or administrative Go call without a caller on ctx.
+  - id: uniform-scoping-across-all-surfaces
+    date: 2026-12-26
+    status: accepted
+    decision: Owner, tenant, soft-delete, and read-scope rules apply consistently across top-level HTTP routes, MCP tools, eager includes, nested filters, write target checks, and top-level TypedQuery, with strict refusal for unknown or hidden filter keys on every query surface and explicit owner.AllowCrossOwner(ctx) required for background or administrative Go calls without an owner on ctx (crud.read/typed-query-gates-owner-too).
+    rejected:
+      - option: Let HTTP routes, eager loads, MCP list tools, or top-level TypedQuery follow divergent fail-open or filter-widening rules when ctx lacks an owner.
+        why: Divergent scoping or silent cross-owner fallbacks expose or mutate every user's rows whenever a caller context is omitted or dropped across boundaries.

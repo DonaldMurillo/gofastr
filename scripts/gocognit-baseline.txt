@@ -25,15 +25,11 @@
 29 battery/admin/rbac_text_security_test.go TestRBACRefusesUnstorableNames
 37 battery/admin/readhook_parity_security_test.go TestReadHookParityAdmin
 22 battery/admin/shell.go (*Battery).navGroups
-16 battery/auth/account_claim.go (*AuthManager).claimAccount
 20 battery/auth/apitoken_identity_test.go TestSQLAPITokenStore_AdminListAndRevoke
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
-20 battery/auth/apitoken_routes.go (*TokensPlugin).createTokenHandler
-27 battery/auth/apitoken_routes.go (*TokensPlugin).requireSessionUserID
 30 battery/auth/apitoken_scope_envelope_test.go TestScopesRoundTripEveryReadSurface
-17 battery/auth/apitoken_test.go TestTokensPlugin_CreateListRevoke
 23 battery/auth/bff.go bffOriginGuard
 23 battery/auth/bff_security_test.go TestBFFOriginEchoAllowlistOnly
 35 battery/auth/e2e_happy_path_test.go TestE2E_HappyPath_FullAuthLifecycle
@@ -504,7 +500,6 @@
 21 benchmarks/apps/registration_test.go TestBenchRejectsInvalidEntities
 24 cmd/affected/main.go (*testReadSet).parse
 18 cmd/affected/main.go closure
-19 cmd/affected/main.go format
 26 cmd/affected/main.go namedImports
 18 cmd/affected/main.go ownerDirs
 45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
@@ -722,7 +717,6 @@
 226 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecBlock
 33 cmd/gofastr/internal/appspec/validate_block.go validateAppSpecLayoutBlock
 21 cmd/gofastr/internal/appspec/validate_block.go validateStatCardFilterValues
-21 cmd/gofastr/internal/auditcmd/audit.go RunAudit
 24 cmd/gofastr/internal/auditcmd/audit.go scanFile
 36 cmd/gofastr/internal/auditcmd/audit_a11y.go parseA11yArgs
 35 cmd/gofastr/internal/auditcmd/audit_a11y_axe.go discoverA11yPages
@@ -979,7 +973,6 @@
 17 core-ui/app/transition_pick_test.go TestOutletMarksItsPickedTransition
 25 core-ui/check/allowscope_parity_test.go TestAllowScopeParity
 24 core-ui/check/behaviors.go RegisteredBehaviorSources
-31 core-ui/check/behaviors.go embedDirectives
 28 core-ui/check/behaviors.go embedPatterns
 33 core-ui/check/clipboardawait.go writeDropped
 29 core-ui/check/dateutcyear.go LintDateUTCYear
@@ -1494,7 +1487,6 @@
 23 framework/contracts/analyzers/erasecover.go ecVerbIndex
 34 framework/contracts/analyzers/erasecover.go eraseCoverPackage
 21 framework/contracts/analyzers/fetchmeta.go ruleFetchMetadata
-17 framework/contracts/analyzers/guidance.go handrolledBattery
 21 framework/contracts/analyzers/guidance.go handrolledCRUD
 24 framework/contracts/analyzers/guidance.go rawSQLOverRepo
 23 framework/contracts/analyzers/keyfold.go (*keyFoldPkg).reachesFold
@@ -1531,7 +1523,6 @@
 22 framework/contracts/analyzers/rendering.go checkHardcodedTokenValues
 17 framework/contracts/analyzers/rendering.go checkStyleTokens
 18 framework/contracts/analyzers/rendering.go collectDeclared
-88 framework/contracts/analyzers/rendering.go runRendering
 26 framework/contracts/analyzers/rendering.go stylesheetOnlyCustomProperties
 38 framework/contracts/analyzers/routes.go collectRouterIdents
 79 framework/contracts/analyzers/routing.go bodyScopedLits
@@ -1678,7 +1669,6 @@
 27 framework/crud/mask_security_test.go TestMaskChangedAfterConstructionAppliesOnRepublish
 20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
 34 framework/crud/mcp.go bodyToolSchema
-22 framework/crud/mcp.go runToolRequest
 18 framework/crud/mcp.go toolFieldsOf
 26 framework/crud/mcp_filter_shapes_test.go TestMCPListToolFilterShapes
 17 framework/crud/mcp_int_reference_test.go TestMCPToolSchemasTypeAReferenceByItsTargetKey
@@ -1727,7 +1717,6 @@
 59 framework/crud/text_storage_security_test.go TestTextWritesRefuseBadBytes
 36 framework/crud/timestamp_layout_test.go TestLegacyTimestampLayouts
 17 framework/crud/timestamp_layout_test.go TestTypedQueryRefusesLegacyTimestamps
-26 framework/crud/typed_query.go (*TypedQuery).UpdateAll
 19 framework/crud/typed_query.go widenDates
 45 framework/crud/typed_query.go widenStructDates
 22 framework/crud/upload_orphan_security_test.go TestFailedCreateLeavesNoOrphanUpload

@@ -35,6 +35,8 @@ func layoutCSS(_ style.Theme) string {
 
 func cardCSS(t style.Theme) string {
 	return staticCSS("card.css") +
+		style.BelowMD(t) +
+		staticCSS("card_2.css") +
 		customModsCSS(cardMods, "ui-card", "fui-card", t)
 }
 

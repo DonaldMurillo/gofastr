@@ -117,9 +117,11 @@ func newRegenRig(t *testing.T, inner TwoFAStore) *regenRig {
 		t.Fatalf("enroll: %d %s", w.Code, w.Body.String())
 	}
 	g.secret = enroll.Secret
-	if w := g.post("/auth/2fa/verify", fmt.Sprintf(`{"code":%q}`, g.code()), g.main); w.Code != http.StatusOK {
+	w = g.post("/auth/2fa/verify", fmt.Sprintf(`{"code":%q}`, g.code()), g.main)
+	if w.Code != http.StatusOK {
 		t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 	}
+	g.main = steppedUpSessionCookie(t, w, "session_id", g.main)
 	return g
 }
 

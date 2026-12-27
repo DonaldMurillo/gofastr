@@ -1,62 +1,53 @@
 # AGENTS.md
 
-GoFastr app. The framework ships most of what an app needs: look before you build.
+GoFastr app. Look before you build: the framework ships most of what you need.
 
 ## Run it
 
-Start `gofastr dev` once in the background (after `go mod tidy`) and leave it.
-It rebuilds on save and updates open tabs; sets `GOFASTR_DEV=1`, `go run .`
-does not. A 503 with `X-Gofastr-Dev` means a failed build or crash: fix and
-save, never start a second. MCP `dev_status` has the error (`after_build` waits
-for the rebuild). Check with `browser_*` (`as` signs in as a user),
-`dev_request` and `dev_db_query`. In a git worktree port and SQLite file
-differ (`gofastr.settings.yml`): open the URL it prints.
+Start `gofastr dev` once in the background (after `go mod tidy`); never start a second.
+It rebuilds on save, reloads tabs, and sets `GOFASTR_DEV=1` (`go run .` does not).
+A 503 with `X-Gofastr-Dev` means a build error/crash: fix and save. MCP `dev_status`
+(`after_build` waits) has the error. Check via `browser_*` (`as` signs in; `browser_audit_ui`
+audits layout), `dev_request`, `dev_db_query`. Worktrees use distinct port/SQLite
+(`gofastr.settings.yml`): open the printed URL.
 
 {{projectRules}}
 
 ## Look it up (offline, matches your version)
 
-- `gofastr docs --grep <term>`, `gofastr docs <topic>`; start at
-  `backend-capability-map` or `ui-capability-map`.
+- `gofastr docs --grep <term>`, `gofastr docs <topic>` (`backend-capability-map`, `ui-capability-map`).
 - Package detail (`battery/<name>`, `framework/ui`, `framework/headless`, …):
   `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
-- `gofastr new component [slug]` writes compiling UI starters into this package.
-- `gofastr generate screen <name>` adds a screen and its `site.Register` line.
-- MCP (or `/mcp`): `framework_docs_*`, `contracts_verify`.
+- `gofastr new component [slug]` writes UI starters; `gofastr generate screen <name>` adds a screen + `site.Register`.
+- MCP (`/mcp`): `dev_recipes`, `dev_verify`, `browser_taste_profile`, `browser_audit_ui`, `framework_docs_*`, `contracts_verify`.
 
-The scaffold (`main.go`, `screens*.go`, plus `layout.go` in fullstack and
-ui, `entities/` in fullstack) is the reference wiring.
+The scaffold (`main.go`, `screens*.go`, `layout.go`, `entities/`) is reference wiring.
 
 ## Rules you will break unless you read them
 
-1. Per-user data: `Scope: &entity.ScopeConfig{OwnerField: "user_id"}`. Never
-   hand-write `WHERE user_id`. CRUD needs a session; `Public: true` on
-   `Exposure` opens every verb to anonymous callers, and `framework.Anyone`
-   in `Exposure.Access` opens one verb (`gofastr docs access-control`).
-2. Zero CSS: no `style=`, no global sheets, no app JS. Compose `framework/ui` components.
-   Custom look: `framework/headless` + an owned `<name>.style.css` +
-   `gofastr generate styles`, tokens only. Use `ui.Link` for links.
-3. Lists: sort, filter and pagination run on the server (`ui.DataTable`,
-   `ui.Pagination`, `ui.FilterToolbar`) with state in the query string. In-page
-   state stays on its route (query string or island), never a new route,
-   never `location.href`.
-4. Live data, cheapest first: `data-cui-poll` / widget `Builder.Poll`, then
-   client signals, then the SSE bus only for presence or collab. Never
-   WebSockets or a hand-written `EventSource` (`gofastr docs reactivity`).
-5. POST forms: `ui.Form(ui.FormConfig{Ctx: ctx, ...})`, or `auth.CSRFInputFromCtx(ctx)` in a custom
-   form, once `auth.CSRF` is mounted. Never hand-roll bcrypt, cookies or a
-   users table (`auth.HashPassword`, `auth.UserEntityFields`).
-6. `framework.WithConfig` is the first `NewApp` option. `app.WithAuditLog`
-   comes after the `app.Entity` calls; audit failure fails the write.
-7. Migrations: `go run . migrate generate <name>` against a dev `DATABASE_URL`
-   (it runs `buildApp` and battery `Init`). `//go:embed migrations/*.sql` lives
-   in `package main`, registered with `framework.WithMigrations`. Fullstack
-   only: then delete the inline v1 in `entities/`.
-8. Keep `WithTheme(uitheme.Default())`. A custom theme defines every
-   `DarkColors` key.
-9. After a mutation, `ui.InvalidateScreens(w, "/path")`. Never `_, _ = db.Exec`.
-10. Done means `gofastr verify` is clean and desktop + phone renders checked.
-    DB tests use `testkit.NewIsolatedDB`, and fail rather than skip.
+1. Scoping: require `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` for private
+   per-user records (never hand-write `WHERE user_id`), and add `MultiTenant: true` +
+   `tenant.ResolveMiddleware` for tenant-scoped data (use both when private per-user
+   records live inside a tenant). CRUD needs a session; `Public: true` opens all verbs,
+   `framework.Anyone` in `Exposure.Access` opens one (`gofastr docs access-control`).
+2. Zero CSS: no `style=`, global sheets, or app JS. Compose `framework/ui`. Custom look:
+   `framework/headless` + owned `<name>.style.css` + `gofastr generate styles` (tokens only).
+   Use `ui.Link` for links.
+3. Server-side sort/filter/pagination (`ui.DataTable`, `ui.Pagination`, `ui.FilterToolbar`)
+   via query string. Keep in-page state on its route (query/island), never `location.href`.
+4. Live data, cheapest first: `data-cui-poll` / `Builder.Poll`, signals, SSE bus only for
+   presence/collab. Never WebSockets or custom `EventSource` (`gofastr docs reactivity`).
+5. POST forms: `ui.Form(ui.FormConfig{Ctx: ctx, ...})`, or `auth.CSRFInputFromCtx(ctx)` when
+   `auth.CSRF` is mounted. Never hand-roll bcrypt/cookies/users (`auth.HashPassword`, `auth.UserEntityFields`).
+6. `framework.WithConfig` first in `NewApp`; `app.WithAuditLog` after `app.Entity` calls.
+7. Migrations: `go run . migrate generate <name>` against dev `DATABASE_URL` (`buildApp` +
+   battery `Init`). `//go:embed migrations/*.sql` lives in `package main` with
+   `framework.WithMigrations` (fullstack: delete inline v1).
+8. Keep `WithTheme(uitheme.Default())`; custom themes define every `DarkColors` key.
+9. After mutations, `ui.InvalidateScreens(w, "/path")`. Never `_, _ = db.Exec`.
+10. Done means `gofastr verify`, `gofastr audit code` (`dev_verify`), and
+    `gofastr audit ui --dir .` (`browser_audit_ui`) pass, and desktop + phone renders
+    checked. DB tests use `testkit.NewIsolatedDB` and fail, never skip.
 
 ## Don't reinvent
 
@@ -85,7 +76,7 @@ ui, `entities/` in fullstack) is the reference wiring.
 | desktop app / OS service / LAN `.local` | `battery/desktop` / `battery/service` / `battery/mdns` | desktop, service, local-network |
 | audit trail | `app.WithAuditLog` | audit-log |
 | browser-local data / sync (experimental) | `framework/localentity` / `battery/localfirst` | local-entities, local-first |
-| SEO, icons, a11y | `uihost.WithSitemap`, `uihost.WithAppIcons`, `gofastr audit a11y` | seo, accessibility, strict-mode |
+| SEO, icons, UI/a11y | `uihost.WithSitemap`, `uihost.WithAppIcons`, `gofastr audit ui`, `gofastr audit a11y` | seo, audit-ui, accessibility |
 | upgrade | new CLI, `gofastr upgrade`, `gofastr agents sync` | upgrading |
 <!-- gofastr-batteries:end -->
 

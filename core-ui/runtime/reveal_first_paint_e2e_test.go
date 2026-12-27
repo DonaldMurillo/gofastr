@@ -16,7 +16,7 @@ import (
 // (a navigation, an island swap) is hidden before it paints, so it keeps
 // the entrance.
 func TestRevealDoesNotHidePaintedContent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head><script>
 window.__hid = [];
 // A record whose OLD class list held cui-hidden proves the element was
@@ -30,7 +30,7 @@ new MutationObserver((ms) => { for (const m of ms) if ((m.oldValue || '').split(
 <script src="/__gofastr/runtime.js"></script>
 </body></html>`
 	url := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
 	var hid []string
 	var heroClass, belowClass, insertedClass string
 	if err := chromedp.Do(ctx,

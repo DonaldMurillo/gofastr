@@ -21,7 +21,7 @@ import (
 // took every input[name]: type=button, submit, reset and image inputs
 // rode each request with their label as the value.
 func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	var bodies []map[string]any
 	js := MustRuntimeJS()
@@ -59,7 +59,7 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.WaitReady(chromedp.CSS(`#q`)),
@@ -90,7 +90,7 @@ func TestNonFormCarrierLeavesButtonInputsOut(t *testing.T) {
 // Clicking inside a non-form data-cui-rpc-trigger="input" carrier must
 // not dispatch the RPC: only input events trigger it.
 func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	js := MustRuntimeJS()
 	mux := http.NewServeMux()
@@ -113,7 +113,7 @@ func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.WaitReady(chromedp.CSS(`#q`)),
@@ -141,7 +141,7 @@ func TestInputTriggeredCarrierIgnoresClicks(t *testing.T) {
 // outer carrier, on both the document bridge and the widget bridge;
 // an explicit click button nested inside still dispatches its own RPC.
 func TestNestedInputCarrierBlocksOuterRPCInDocumentAndWidget(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var outerHits, innerHits, btnHits atomic.Int32
 	js := MustRuntimeJS()
 	mux := http.NewServeMux()
@@ -178,7 +178,7 @@ func TestNestedInputCarrierBlocksOuterRPCInDocumentAndWidget(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.WaitReady(chromedp.CSS(`#doc-q`)),

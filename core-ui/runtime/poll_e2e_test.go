@@ -126,7 +126,7 @@ func spaPartial(fetches *atomic.Int32, title, swap, partial, full string) http.H
 // The clamp forces a ~5s minimum wait; the test tolerates that rather
 // than weaken the production rule.
 func TestPoll_SwapsRegion(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -143,7 +143,7 @@ func TestPoll_SwapsRegion(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var content string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -169,11 +169,11 @@ func TestPoll_SwapsRegion(t *testing.T) {
 // module's exposed _pollClampedMs test hook. Fast (no browser wait for
 // the actual 5s timer) but exercises the real parse + clamp code paths.
 func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head></head><body>
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	var underFloor, atFloor, aboveFloor, raised float64
 	var bad string
@@ -260,7 +260,7 @@ func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
 // element leaves the DOM, the source endpoint stops getting hit. Uses
 // the 5s clamp floor so the assertion window is one tick.
 func TestPoll_TeardownOnRemoval(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -277,7 +277,7 @@ func TestPoll_TeardownOnRemoval(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Wait for first tick (clamp ~5s), proves the poll armed.
@@ -309,7 +309,7 @@ func TestPoll_TeardownOnRemoval(t *testing.T) {
 // hydration, which skips already-set signals), and STOPS polling once
 // dismiss() runs pollStop().
 func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 	// 1s pollMs, the widget poll path doesn't apply the 5s clamp
@@ -349,7 +349,7 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	// Phase 1: let the widget mount + poll for 3 seconds (3 poll ticks
 	// at 1s cadence, plus the mount-hydration fetch). Then read the
@@ -428,7 +428,7 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 // module) fails this test; the kiln integration suite's 5s windows are
 // deliberately cadence-tolerant and cannot catch that regression.
 func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 
@@ -458,7 +458,7 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Widget mounted AND the demand-loaded poll module has armed
@@ -499,7 +499,7 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 // With Math.trunc the first re-fetch is scheduled ~a month out, so no
 // /state hit lands within the test window beyond the mount hydration.
 func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 	const bigMs = 30 * 24 * 60 * 60 * 1000 // 30 days; > math.MaxInt32
@@ -521,7 +521,7 @@ func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
 		"/core-ui/widget/slow/style.css": func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Type", "text/css") },
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._widgets?.["slow"]?.pollStop === 'function'`,
@@ -546,7 +546,7 @@ func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
 // is torn down, the region reaches terminal state and /fresh is never
 // hit again. Without honoring the header the poll runs forever (#192).
 func TestPoll_StopsOnTerminalHeader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -571,7 +571,7 @@ func TestPoll_StopsOnTerminalHeader(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var finalText string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -607,7 +607,7 @@ func TestPoll_StopsOnTerminalHeader(t *testing.T) {
 // further /state fetches. The stop header is the only thing that ends
 // the cadence; without it the widget polls forever after terminal state.
 func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 	// 1s pollMs, the widget poll path doesn't apply the 5s clamp, so
@@ -649,7 +649,7 @@ func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	// Phase 1: wait for the terminal signal to land, proves ≥2 poll
 	// ticks fired after mount hydration and the terminal body applied.
@@ -723,7 +723,7 @@ func waitHits(t *testing.T, hits *atomic.Int64, n int64) {
 // last one applied must not replace the region's nodes. Replacing them
 // drops focus, selection and scroll position for no change on screen.
 func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -736,7 +736,7 @@ func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`,
@@ -764,7 +764,7 @@ func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
 // tick after focus leaves, and a terminal response applies regardless,
 // since its body is the last one the region will get.
 func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	var terminal atomic.Bool
 	page := `<!doctype html><html><head></head><body>
@@ -784,7 +784,7 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var first string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -868,7 +868,7 @@ func tabStop(t *testing.T, ctx context.Context) string {
 // someone working in the region: it keeps updating, and focus is put
 // back on the same button in the new markup.
 func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -880,7 +880,7 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 			fmt.Fprintf(w, `<button id="b">v%d</button> <a href="/x">row %d</a>`, n, n)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var first string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -916,7 +916,7 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 // answers what it answered before: "the same response" is only "nothing
 // changed" while the region still holds what that response left there.
 func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -928,7 +928,7 @@ func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
 			fmt.Fprint(w, `<span id="s">Paused: no</span>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.Poll[chromedp.Void](`!!document.getElementById('s')`, chromedp.WithPollingInterval(200*time.Millisecond)),
@@ -953,7 +953,7 @@ func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
 // A hold has an end: a caret left in a field does not stop the region
 // for good. After MAX_HELD ticks it is brought up to date.
 func TestPoll_AHoldEnds(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -965,7 +965,7 @@ func TestPoll_AHoldEnds(t *testing.T) {
 			fmt.Fprintf(w, `<input id="f" value=""><span id="v">v%d</span>`, n)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var first string
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
@@ -1005,7 +1005,7 @@ func TestPoll_AHoldEnds(t *testing.T) {
 // fetched while it stays there, and a tick that came due meanwhile
 // fetches as soon as the region is scrolled into view.
 func TestPoll_PausesOffScreen(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div style="height:20000px">spacer</div>
@@ -1019,7 +1019,7 @@ func TestPoll_PausesOffScreen(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`,

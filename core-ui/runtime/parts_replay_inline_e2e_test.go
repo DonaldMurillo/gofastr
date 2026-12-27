@@ -8,9 +8,9 @@ import (
 )
 
 func TestPartsReplayKeepsInlineRegions(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := newPartsSite(t, 0)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var regions []struct {
 		ID      string
 		Text    string

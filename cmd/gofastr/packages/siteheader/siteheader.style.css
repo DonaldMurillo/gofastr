@@ -50,12 +50,20 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-xl);
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: calc(var(--stroke-focus) + var(--stroke-focus-offset));
+  margin: calc(-1 * (var(--stroke-focus) + var(--stroke-focus-offset)));
+  scroll-padding-inline: calc(var(--stroke-focus) + var(--stroke-focus-offset));
 }
 .links a {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-weight: var(--font-weight-medium);
   text-decoration: none;
+  white-space: nowrap;
   transition: color var(--duration-fast) var(--easing-ease-out);
 }
 .links a:hover,
@@ -65,7 +73,19 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-md);
+  flex-shrink: 0;
+  min-inline-size: 0;
+  max-inline-size: 50%;
   margin-inline-start: auto;
+}
+.bar-cta {
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  padding: calc(var(--stroke-focus) + var(--stroke-focus-offset));
+  margin: calc(-1 * (var(--stroke-focus) + var(--stroke-focus-offset)));
+  scroll-padding-inline: calc(var(--stroke-focus) + var(--stroke-focus-offset));
 }
 
 /* The phone menu: hidden on wide screens. */
@@ -183,7 +203,7 @@
   .panel-cta { transition: none; }
 }
 
-@media (--below-md) {
+@media (--below-lg) {
   .bar { gap: var(--spacing-md); }
   .links,
   .bar-cta { display: none; }

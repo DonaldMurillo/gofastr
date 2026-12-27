@@ -19,7 +19,7 @@ import (
 // outside the swapped <main>, which is the whole reason a save that
 // bounces the reader to the record page still says "Saved".
 func TestRPCSuccessToastShowsTitleAndSurvivesNavigate(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestRPCSuccessToastShowsTitleAndSurvivesNavigate(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var path, toastText string
 	var toastConnected bool
 	if err := chromedp.Do(ctx,

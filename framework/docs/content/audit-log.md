@@ -50,6 +50,7 @@ The event is the row's `op`. These are all of them:
 | Password | `password.changed`, `password.change_failed`, `password.reset_requested`, `password.reset_completed`, `reset_tokens.purged` |
 | Two-factor | `2fa.enrolled`, `2fa.disabled`, `2fa.challenge_succeeded`, `2fa.challenge_failed`, `2fa.challenge_locked`, `2fa.backup_codes_regenerated` |
 | OAuth | `oauth.login`, `oauth.linked`, `oauth.unlinked`, `oauth.refused` |
+| Agent consent | `agent.allow`, `agent.deny` |
 | Magic links | `magiclink.requested`, `magiclink.consumed`, `magiclink_tokens.purged` |
 | Email codes | `emailcode.requested`, `emailcode.consumed`, `emailcode.failed`, `emailcode.locked`, `emailcode_tokens.purged` |
 | Passkeys | `passkey.registered`, `passkey.renamed`, `passkey.deleted`, `passkey.reauthenticated`, `passkey.refused`, `passkey.clone_suspected` |
