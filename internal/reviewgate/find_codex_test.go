@@ -174,27 +174,10 @@ func reviewStart(t *testing.T) string {
 	return s[start:end]
 }
 
-// With neither Codex nor the Claude CLI the hook has no reviewer: it warns
-// and lets the commit through, and never fails it.
-func TestHookWarnsWithoutReviewer(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the hook is a POSIX shell script")
-	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
-	}
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("no python3")
-	}
-	gitBin, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("no git")
-	}
+func stageReviewFixture(t *testing.T, repo string) string {
+	t.Helper()
 	// The repo under test: a staged Go file and the runner where the hook
 	// looks for it.
-	repo := t.TempDir()
 	skill := filepath.Join(repo, ".claude", "skills", "review-gate")
 	if err := os.MkdirAll(skill, 0o700); err != nil {
 		t.Fatal(err)
@@ -219,8 +202,20 @@ func TestHookWarnsWithoutReviewer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "x.go"), []byte("package x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return skill
+}
+
+func reviewHookEnv(t *testing.T, repo, bin string) []string {
+	t.Helper()
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
 	// PATH holds only what step 5c calls, so no real codex or claude is on it.
-	bin := t.TempDir()
 	for name, target := range map[string]string{"python3": py, "git": gitBin} {
 		if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
@@ -243,32 +238,11 @@ func TestHookWarnsWithoutReviewer(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	prelude := `
-pass() { printf 'PASS %s\n' "$1"; }
-warn() { printf 'WARN %s\n' "$1"; }
-fail() { printf 'FAIL %s\n' "$1"; }
-commit_index=""
-staged_git() { git "$@"; }
-`
-	hook := func(extra ...string) (int, string) {
-		cmd := exec.Command(sh, "-c", prelude+reviewStart(t)+"\necho REACHED-STEP-6\n")
-		cmd.Dir = repo
-		cmd.Env = append(append([]string{}, env...), extra...)
-		out, err := cmd.CombinedOutput()
-		if exit, ok := err.(*exec.ExitError); ok {
-			return exit.ExitCode(), string(out)
-		} else if err != nil {
-			t.Fatalf("sh: %v\n%s", err, out)
-		}
-		return 0, string(out)
-	}
+	return env
+}
 
-	code, out := hook()
-	if code != 0 || !strings.Contains(out, "WARN model review skipped: codex not found") ||
-		!strings.Contains(out, "claude not found either") || !strings.Contains(out, "subagent mode") ||
-		!strings.Contains(out, "REACHED-STEP-6") {
-		t.Fatalf("no reviewer: exit %d, want 0, a warning and step 6\n%s", code, out)
-	}
+func checkClaudeFallback(t *testing.T, repo, bin, sh, prelude string, env []string) {
+	t.Helper()
 	// A claude on PATH is the reviewer when there is no codex: the hook
 	// starts the review instead of warning. The stub uses shell builtins
 	// only and leaves a marker, so the test sees that the runs happened
@@ -294,7 +268,7 @@ while read -r line; do echo "$line"; done < "$review_out"
 	cmd.Dir = repo
 	cmd.Env = env
 	fallback, err := cmd.CombinedOutput()
-	out = string(fallback)
+	out := string(fallback)
 	if err != nil || !strings.Contains(out, "Model review started (three runs of "+claude) ||
 		strings.Contains(out, "WARN model review") || !strings.Contains(out, "REVIEW-EXIT 0") ||
 		!strings.Contains(out, "review-gate: approve (0/3 usable runs request changes)") {
@@ -306,6 +280,80 @@ while read -r line; do echo "$line"; done < "$review_out"
 	if err := os.Remove(claude); err != nil {
 		t.Fatal(err)
 	}
+}
+
+//gofastr:test-reads /.githooks/pre-commit
+func TestHookReviewUsesPrivateIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a POSIX shell script")
+	}
+	repo := t.TempDir()
+	skill := stageReviewFixture(t, repo)
+	env := reviewHookEnv(t, repo, t.TempDir())
+	const probe = `import os, subprocess, sys
+if "--check" in sys.argv:
+    print("probe")
+    sys.exit(0)
+assert os.environ["GIT_INDEX_FILE"] == "private/index"
+assert subprocess.check_output(["git", "config", "--bool", "core.splitIndex"]).strip() == b"false"
+print("checked private index")
+`
+	if err := os.WriteFile(filepath.Join(skill, "review3.py"), []byte(probe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const prelude = `index_dir=private
+staged_git() { git "$@"; }
+mktemp() { echo review.log; }
+`
+	cmd := exec.Command("sh", "-ec", prelude+reviewStart(t)+"\nwait \"$review_pid\"")
+	cmd.Dir, cmd.Env = repo, env
+	out, err := cmd.CombinedOutput()
+	log, readErr := os.ReadFile(filepath.Join(repo, "review.log"))
+	if err != nil || readErr != nil || !strings.Contains(string(log), "checked private index") {
+		t.Fatalf("review probe: %v, log: %v\n%s\n%s", err, readErr, out, log)
+	}
+}
+
+// With neither Codex nor the Claude CLI the hook has no reviewer: it warns
+// and lets the commit through, and never fails it.
+func TestHookWarnsWithoutReviewer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook is a POSIX shell script")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	repo, bin := t.TempDir(), t.TempDir()
+	skill := stageReviewFixture(t, repo)
+	env := reviewHookEnv(t, repo, bin)
+	prelude := `
+pass() { printf 'PASS %s\n' "$1"; }
+warn() { printf 'WARN %s\n' "$1"; }
+fail() { printf 'FAIL %s\n' "$1"; }
+index_dir=.git
+staged_git() { git "$@"; }
+`
+	hook := func(extra ...string) (int, string) {
+		cmd := exec.Command(sh, "-c", prelude+reviewStart(t)+"\necho REACHED-STEP-6\n")
+		cmd.Dir = repo
+		cmd.Env = append(append([]string{}, env...), extra...)
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); ok {
+			return exit.ExitCode(), string(out)
+		} else if err != nil {
+			t.Fatalf("sh: %v\n%s", err, out)
+		}
+		return 0, string(out)
+	}
+
+	code, out := hook()
+	if code != 0 || !strings.Contains(out, "WARN model review skipped: codex not found") ||
+		!strings.Contains(out, "claude not found either") || !strings.Contains(out, "subagent mode") ||
+		!strings.Contains(out, "REACHED-STEP-6") {
+		t.Fatalf("no reviewer: exit %d, want 0, a warning and step 6\n%s", code, out)
+	}
+	checkClaudeFallback(t, repo, bin, sh, prelude, env)
 	code, out = hook("GOFASTR_SKIP_COMMIT_REVIEW=1")
 	if code != 0 || !strings.Contains(out, "WARN model review skipped") || !strings.Contains(out, "REACHED-STEP-6") {
 		t.Fatalf("skip: exit %d, want 0 and a warning\n%s", code, out)
