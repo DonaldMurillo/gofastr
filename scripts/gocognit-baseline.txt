@@ -2360,7 +2360,6 @@
 67 framework/ui/extraattrs_contract_test.go TestExtraAttrsForwardingIsSanitized
 20 framework/ui/filtertoolbar_test.go TestFacetKeepsUnlistedValue
 26 framework/ui/gallery.go Gallery
-20 framework/ui/gauge.go Gauge
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 18 framework/ui/highlight.go classifyWord
 42 framework/ui/highlight.go tokenize
