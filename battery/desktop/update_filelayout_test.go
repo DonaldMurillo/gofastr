@@ -127,7 +127,7 @@ func TestFileLayoutInstallSwapsEveryFile(t *testing.T) {
 	}
 
 	// The next launch clears both leftovers.
-	cleanupAtNextLaunch(b)
+	b.updaterFor().removeStaleOld()
 	for _, name := range []string{"Notes.exe.old", update.WebView2LoaderName + ".old"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s survived the cleanup: %v", name, err)
