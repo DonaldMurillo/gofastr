@@ -56,6 +56,7 @@ var repoRules = []func(root string) ([]finding, error){
 	lintSelectorStatus,
 	lintVettoolBuildVCS,
 	lintEnvReaders,
+	lintTestFileSprawl,
 }
 
 func lintRepo(root string) ([]finding, error) {

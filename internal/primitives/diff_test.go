@@ -865,6 +865,44 @@ func checkCommentBps(t *testing.T, dir, kind string, comments, total, maxBps int
 	}
 }
 
+const repoTestFilesCeiling = 1500
+
+func TestTestToProdRatioStaysUnderCeiling(t *testing.T) {
+	root := filepath.Join("..", "..")
+	ceilings := []struct {
+		dir    string
+		maxBps int
+	}{
+		{".", 12500},
+		{"core", 15000},
+		{"core-ui", 23000},
+		{"framework", 15000},
+		{"battery", 13500},
+		{"cmd", 13500},
+		{"internal", 5500},
+		{"kiln", 17500},
+		{"examples", 6000},
+	}
+	for _, c := range ceilings {
+		lines, err := countGoLines(os.DirFS(filepath.Join(root, c.dir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines.codeLines == 0 {
+			t.Fatalf("%s: no production Go lines counted", c.dir)
+		}
+		gotBps := lines.testLines * 10000 / lines.codeLines
+		if gotBps > c.maxBps {
+			t.Errorf("%s: test/prod line ratio %.2f%% (%d/%d) exceeds ceiling %.2f%% — use table-driven tests and shared fixtures instead of copy-pasted boilerplate",
+				c.dir, float64(gotBps)/100, lines.testLines, lines.codeLines, float64(c.maxBps)/100)
+		}
+		if c.dir == "." && lines.testFiles > repoTestFilesCeiling {
+			t.Errorf("non-generated *_test.go file count = %d > ceiling %d — extend existing test suites instead of spawning new files",
+				lines.testFiles, repoTestFilesCeiling)
+		}
+	}
+}
+
 const (
 	nonWebsiteMarkdownCeiling = 81
 	docsDirMarkdownCeiling    = 8
