@@ -83,7 +83,7 @@ Use `.order(created_at)` for ascending order. Both `.order(-created_at)`
 and `.order(created_at desc)` sort newest first. A descending sort cannot
 be combined with `.after(...)`.
 
-> **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user.
+> **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user, or use `crud.TypedQuery`, which enforces `OwnerField`, `MultiTenant`, and `SoftDelete` automatically (failing closed when `ctx` carries no owner on an `OwnerField` entity unless opted in with `owner.AllowCrossOwner(ctx)`).
 
 ## SQL builders (`core/query`)
 

@@ -124,7 +124,8 @@ func TestMagicLinkVerifyDefaultThrottle(t *testing.T) {
 
 	throttled := 0
 	for range 100 {
-		req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify?token=deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", nil)
+		req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/verify", bytes.NewBufferString("token=deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		switch w.Code {
