@@ -1,6 +1,6 @@
 ---
 name: review-gate
-description: Review a change before it is committed or pushed with three independent reviews that block only when all three request changes. Use when asked to review before committing or pushing, gate a push, check "is this safe to push", explain or skip a block from the pre-commit hook's model review, or run a pre-push review. Runs three reviews through review3.py (the Codex CLI, or the Claude CLI on Haiku when Codex is missing), and three Haiku subagent reviews (or one advisory review) when neither CLI is available.
+description: Review a change before it is committed or pushed with three independent reviews that block only when all three request changes. Use when asked to review before committing or pushing, gate a push, check "is this safe to push", or run a pre-push review. Runs three reviews through review3.py (the Codex CLI, or the Claude CLI on Haiku when Codex is missing), and three Haiku subagent reviews (or one advisory review) when neither CLI is available.
 ---
 
 # Review gate
@@ -51,36 +51,15 @@ exit-3 message names each place tried.
    then rerun or fall back to subagent mode. Never count a failed run as
    a vote either way.
 
-## In the pre-commit hook
+## When to run it
 
-`.githooks/pre-commit` runs `review3.py --staged` on every commit, so
-an agent that commits gets the review without asking for it:
+No git hook runs it: committing starts no review. Run
+`review3.py --staged` before a commit, or `review3.py` before a push, when
+the change is worth the wait. A pull request still needs a reviewer who has
+read it before it merges.
 
-- It starts after vet and the repo analyzers pass and runs beside the
-  test sweep, so it adds little to the hook's time. Its result prints
-  last.
-- 3 of 3 request changes fails the commit and prints the findings.
-- No Codex does not block: the same three runs go to the Claude CLI on
-  Haiku.
-- With neither CLI the hook warns, names the places it looked, and lets
-  the commit through. Run subagent mode yourself before you push.
-- Anything else lets the commit through too: an approve, an incomplete
-  review, or no Python.
-- A run that takes longer than ten minutes counts as incomplete
-  (`GOFASTR_COMMIT_REVIEW_TIMEOUT` sets the seconds). If the hook exits
-  early, it stops the review and the commands its runs started.
-- It skips merge, cherry-pick and revert commits, and commits that stage
-  only Markdown.
-- It reviews the index the commit is built from, so `git commit <paths>`
-  is reviewed as committed.
-- The reviewer runs start without git's per-repo variables
-  (`GIT_INDEX_FILE`, `GIT_DIR` and the rest): a reviewer that runs git or
-  the tests must not write into the commit's index.
-
-When it blocks: fix the findings and commit again. If you read a finding
-and it is wrong, commit with `GOFASTR_SKIP_COMMIT_REVIEW=1` and say in the
-commit message which finding you rejected and why. Never use
-`--no-verify`: it skips every other check too.
+If you read a blocking finding and it is wrong, say in the commit message
+which one you rejected and why.
 
 ## Subagent mode
 

@@ -18,8 +18,8 @@ sortslice, sqlrowserr, unusedwrite, waitgroup).
 - `make analyze` builds `cmd/vettool` and, through `cmd/affected`, runs
   `go vet -vettool` over the packages a change affects, then again for
   Windows and darwin where their files differ. A change under
-  `internal/analyzers/` or `cmd/vettool/` vets every package. The
-  pre-commit hook and CI run the same thing.
+  `internal/analyzers/` or `cmd/vettool/` vets every package. CI
+  runs the same thing.
 - `gofastr verify` runs the same set over an app, with the gofastr
   binary as the vettool.
 
