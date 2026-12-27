@@ -6,12 +6,13 @@ package main
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -156,28 +157,35 @@ func TestE2E(t *testing.T) {
 	}
 }
 
-func e2eFreeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
+// e2eAnyPort has the server take a free port itself. A port picked here and
+// handed over can go to another process in between.
+const e2eAnyPort = "127.0.0.1:0"
+
+// e2eListening is the base URL srv prints below its own PID once it listens,
+// or "" before that.
+func e2eListening(srv *exec.Cmd) string {
+	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
+	_, own, _ := strings.Cut(string(data), "PID: "+strconv.Itoa(srv.Process.Pid)+"\n")
+	_, rest, _ := strings.Cut(own, "Listening: ")
+	base, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(base)
 }
 
-func e2eWaitReady(t *testing.T, base string) {
+// e2eWaitReady waits until srv answers and returns its base URL.
+func e2eWaitReady(t *testing.T, srv *exec.Cmd) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for ctx.Err() == nil {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r, err := http.DefaultClient.Do(req); err == nil {
-			r.Body.Close()
-			return
+		if base := e2eListening(srv); base != "" {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := http.DefaultClient.Do(req); err == nil {
+				r.Body.Close()
+				return base
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -185,6 +193,7 @@ func e2eWaitReady(t *testing.T, base string) {
 		}
 	}
 	t.Fatal("server did not become ready")
+	return ""
 }
 
 // e2eDo runs one request and returns the status code + body. A non-empty

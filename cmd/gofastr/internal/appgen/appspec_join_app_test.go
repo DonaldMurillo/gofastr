@@ -36,17 +36,15 @@ func TestOwnedJoinRecord(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
-	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
 	e2eCaptureServerLog(t, srv, dir)
 	if err := srv.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
-	e2eWaitReady(t, base)
+	base := e2eWaitReady(t, srv)
 	t.Run("LoginPreservesDestination", func(t *testing.T) {
 		checkLoginDestination(t, base)
 	})
