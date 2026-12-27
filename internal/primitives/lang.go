@@ -1018,11 +1018,12 @@ var (
 	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSAnonDefaultClass   = regexp.MustCompile(`^\s*export\s+default\s+(?:abstract\s+)?class(?:\s*(?:<|\{)|\s+(?:extends|implements)\b)`)
-	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*(?:\*\s*)?([A-Za-z_$][A-Za-z0-9_$]*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])+\])\s*(?:<[^>]*>)?\s*\(`)
+	jsMemberNamePat        = `[A-Za-z_$][A-Za-z0-9_$]*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])+\]|"(?:[^"\n\\]|\\.)*"|'(?:[^'\n\\]|\\.)*'|0[xXbBoO][0-9A-Fa-f_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?n?`
+	reJSMethod             = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|async|override|abstract|declare|get|set)\s+)*(?:\*\s*)?(` + jsMemberNamePat + `)\s*(?:<[^>]*>)?\s*\(`)
 	reJSPrivate            = regexp.MustCompile(`^\s*(?:(?:static|readonly|declare|override|abstract|accessor|async|get|set)\s+)*(?:private\b|(?:\*\s*)?#)`)
 	reJSPrivateMethod      = regexp.MustCompile(`^\s*(?:(?:static|async|get|set)\s+)*(?:\*\s*)?#[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(`)
 	reJSStaticBlock        = regexp.MustCompile(`^\s*static\s*\{`)
-	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])+\])\s*[?!]?\s*(?::|=|;|$)`)
+	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*(` + jsMemberNamePat + `)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSImport             = regexp.MustCompile(`^\s*import(?:\s+|\{|\*)`)
@@ -1353,7 +1354,7 @@ func jsCJSObjectMember(lhs, rawM, structM string) (string, string) {
 		ident := strings.TrimSpace(structM[3:])
 		return lhs + "." + normalizeBlockLines([]string{rawM}), jsCJSIdentRoot(ident)
 	}
-	if jsClassMethodName(structM) != "" {
+	if jsClassMethodName(structM) != "" || jsClassMethodName(rawM) != "" {
 		var st jsHeaderState
 		chunk, _, _ := scanJSHeaderLine(rawM, structM, &st)
 		return lhs + "." + normalizeBlockLines([]string{chunk}), ""
@@ -1376,7 +1377,7 @@ func jsCJSFuncValueSig(rawVal, structVal string) (string, bool) {
 	var st jsHeaderState
 	chunk, bodyCol, _ := scanJSHeaderLine(rawVal, structVal, &st)
 	if bodyCol < 0 {
-		return "", false
+		return jsStripTypedExprArrow(rawVal, structVal)
 	}
 	structHead := structVal[:bodyCol]
 	if !strings.Contains(structHead, "=>") && !strings.Contains(structHead, "function") {
@@ -1388,11 +1389,11 @@ func jsCJSFuncValueSig(rawVal, structVal string) (string, bool) {
 func trimAlignedPair(raw, structural string) (string, string) {
 	n := min(len(raw), len(structural))
 	start := 0
-	for start < n && isSpaceByte(structural[start]) {
+	for start < n && isSpaceByte(raw[start]) {
 		start++
 	}
 	end := n
-	for end > start && isSpaceByte(structural[end-1]) {
+	for end > start && isSpaceByte(raw[end-1]) {
 		end--
 	}
 	return raw[start:end], structural[start:end]
@@ -1844,6 +1845,11 @@ func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
 			return []string{item}, end - 1
 		}
 	}
+	return jsValueDeclSurface(lines, structLines, i)
+}
+
+func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
+	sline := structLines[i]
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 	nextIdx := endIdx
 	if bodyCol >= 0 {
@@ -1855,7 +1861,108 @@ func jsDeclSurface(lines, structLines []string, i int) ([]string, int) {
 			nextIdx = end - 1
 		}
 	}
+	if !reJSFunc.MatchString(sline) {
+		if stripped, ok := jsStripTypedExprArrowLines(lines[i:endIdx+1], structLines[i:endIdx+1]); ok {
+			if bodyCol < 0 {
+				_, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
+				nextIdx = max(nextIdx, stmtEnd)
+			}
+			return []string{stripped}, nextIdx
+		}
+	}
 	return []string{header}, nextIdx
+}
+
+func jsStripTypedExprArrowLines(lines, structLines []string) (string, bool) {
+	return jsStripTypedExprArrow(strings.Join(lines, " "), strings.Join(structLines, " "))
+}
+
+type jsTypedArrowState struct {
+	jsHeaderState
+	lhsTyped  bool
+	inVarType bool
+	inRetType bool
+	ternary   int
+}
+
+func jsStripTypedExprArrow(raw, structural string) (string, bool) {
+	n := min(len(raw), len(structural))
+	var st jsTypedArrowState
+	for j := 0; j < n; j++ {
+		if isSpaceByte(structural[j]) {
+			continue
+		}
+		if next, ok := st.consumeWord(structural, j, n); ok {
+			if st.atTop() && st.prevTok == "function" {
+				return "", false
+			}
+			j = next
+			continue
+		}
+		if isJSArrowAt(structural, j, n) {
+			if st.canCutTypedArrow() {
+				return normalizeBlockLines([]string{raw[:j+2]}), true
+			}
+			st.stepArrow()
+			j++
+			continue
+		}
+		st.stepTypedPunct(structural, j)
+	}
+	return "", false
+}
+
+func isJSArrowAt(s string, j, n int) bool {
+	return s[j] == '=' && j+1 < n && s[j+1] == '>'
+}
+
+func (s *jsTypedArrowState) canCutTypedArrow() bool {
+	return s.atTop() && !s.inVarType && (s.inRetType || s.lhsTyped)
+}
+
+func (s *jsTypedArrowState) stepTypedPunct(structural string, j int) {
+	if s.atTop() {
+		if s.stepTopTypedPunct(structural, j) {
+			return
+		}
+	}
+	s.stepPunct(structural, j)
+}
+
+func (s *jsTypedArrowState) stepTopTypedPunct(structural string, j int) bool {
+	switch structural[j] {
+	case '?':
+		if !s.inType && nextNonSpaceByte(structural, j+1) != ':' {
+			s.ternary++
+		}
+	case ':':
+		if s.ternary > 0 {
+			s.ternary--
+			s.prevTok = ":"
+			return true
+		}
+		if s.prevTok == ")" {
+			s.inRetType = true
+		} else if !s.seenTopEq {
+			s.inVarType = true
+		}
+	case '=':
+		if !isArrowOrCompareEq(structural, j) {
+			s.lhsTyped = s.lhsTyped || s.inVarType
+			s.inVarType = false
+			s.inRetType = false
+		}
+	}
+	return false
+}
+
+func nextNonSpaceByte(s string, start int) byte {
+	for i := start; i < len(s); i++ {
+		if !isSpaceByte(s[i]) {
+			return s[i]
+		}
+	}
+	return 0
 }
 
 func parseJSLocalExportNames(stmt string) []string {
@@ -1970,9 +2077,9 @@ func jsClassOpeningLineMembers(lines, structLines []string, openIdx, bodyCol, en
 	rawTail := lines[openIdx][bodyCol+1 : n]
 	structTail := structLines[openIdx][bodyCol+1 : n]
 	var out []string
-	for pos := 0; pos < len(structTail); {
-		pos = skipJSSpaceAndSemi(structTail, pos)
-		if pos >= len(structTail) {
+	for pos := 0; pos < len(rawTail); {
+		pos = skipJSSpaceAndSemi(rawTail, pos)
+		if pos >= len(rawTail) {
 			break
 		}
 		member, nextPos, complete := nextJSInlineMember(rawTail, structTail, pos)
@@ -2028,9 +2135,9 @@ func jsInlineClassMembers(line, sline string, open, closeCol int, className stri
 
 func jsInlineClassMembersRange(rawBody, structBody, className string) []string {
 	var out []string
-	for pos := 0; pos < len(structBody); {
-		pos = skipJSSpaceAndSemi(structBody, pos)
-		if pos >= len(structBody) {
+	for pos := 0; pos < len(rawBody); {
+		pos = skipJSSpaceAndSemi(rawBody, pos)
+		if pos >= len(rawBody) {
 			break
 		}
 		member, nextPos, _ := nextJSInlineMember(rawBody, structBody, pos)
@@ -2052,6 +2159,14 @@ func skipJSSpaceAndSemi(s string, pos int) int {
 	return pos
 }
 
+func jsMatchesClassMethod(raw, structural string) bool {
+	return jsClassMethodName(structural) != "" || jsClassMethodName(raw) != ""
+}
+
+func jsMatchesClassProp(raw, structural string) bool {
+	return reJSClassProp.MatchString(structural) || reJSClassProp.MatchString(raw)
+}
+
 func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool) {
 	rawRest := rawBody[pos:]
 	structRest := structBody[pos:]
@@ -2061,10 +2176,10 @@ func nextJSInlineMember(rawBody, structBody string, pos int) (string, int, bool)
 			return "", pos + end, closed
 		}
 	}
-	if jsClassMethodName(structRest) != "" || reJSPrivateMethod.MatchString(structRest) {
+	if jsMatchesClassMethod(rawRest, structRest) || reJSPrivateMethod.MatchString(structRest) {
 		return jsInlineMethodMember(rawRest, structRest, pos, len(structBody))
 	}
-	if reJSClassProp.MatchString(structRest) {
+	if jsMatchesClassProp(rawRest, structRest) {
 		return jsInlineClassPropMember(rawRest, structRest, pos)
 	}
 	end, closed := skipJSInlineUnknown(structRest)
@@ -2095,11 +2210,17 @@ func jsInlineClassPropMember(rawRest, structRest string, pos int) (string, int, 
 		if reJSPrivate.MatchString(structRest) {
 			return "", pos + end, closed
 		}
+		if stripped, ok := jsStripTypedExprArrow(rawRest[:bodyCol], structRest[:bodyCol]); ok {
+			return stripped, pos + end, closed
+		}
 		return normalizeBlockLines([]string{chunk}), pos + end, closed
 	}
 	end, hasSemi := findJSInlineStmtEnd(structRest)
 	if reJSPrivate.MatchString(structRest) {
 		return "", pos + end, hasSemi
+	}
+	if stripped, ok := jsStripTypedExprArrow(rawRest[:end], structRest[:end]); ok {
+		return stripped, pos + end, hasSemi
 	}
 	return normalizeBlockLines([]string{rawRest[:end]}), pos + end, hasSemi
 }
@@ -2149,18 +2270,19 @@ func skipJSInlineUnknown(s string) (int, bool) {
 }
 
 func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int) {
+	rawLine := lines[j]
 	sline := structLines[j]
-	trimmed := strings.TrimSpace(sline)
+	trimmed := strings.TrimSpace(rawLine)
 	if trimmed == "" || strings.HasPrefix(trimmed, "@") {
 		return "", j
 	}
-	if jsClassMethodName(sline) != "" {
+	if jsMatchesClassMethod(rawLine, sline) {
 		return jsClassCallableSurface(lines, structLines, j, className)
 	}
-	if strings.HasPrefix(trimmed, "static") && strings.Contains(sline, "{") {
+	if strings.HasPrefix(strings.TrimSpace(sline), "static") && strings.Contains(sline, "{") {
 		return "", max(j, braceBlockEnd(structLines, j)-1)
 	}
-	if reJSClassProp.MatchString(sline) {
+	if jsMatchesClassProp(rawLine, sline) {
 		return jsClassPropSurface(lines, structLines, j, className)
 	}
 	return "", j
@@ -2190,11 +2312,17 @@ func jsClassPropSurface(lines, structLines []string, j int, className string) (s
 		if reJSPrivate.MatchString(structLines[j]) {
 			return "", next
 		}
+		if stripped, ok := jsStripTypedExprArrowLines(lines[j:endIdx+1], structLines[j:endIdx+1]); ok {
+			return className + "." + stripped, next
+		}
 		return className + "." + header, next
 	}
 	prop, propEnd := collectStatementUntil(lines, structLines, j, jsClassPropStopsBefore)
 	if reJSPrivate.MatchString(structLines[j]) {
 		return "", propEnd
+	}
+	if stripped, ok := jsStripTypedExprArrowLines(lines[j:propEnd+1], structLines[j:propEnd+1]); ok {
+		return className + "." + stripped, propEnd
 	}
 	return className + "." + prop, propEnd
 }
