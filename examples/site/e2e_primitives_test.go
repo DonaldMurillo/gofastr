@@ -231,18 +231,18 @@ func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
 			const input = document.querySelector('input[name="guide-attachments"]');
 			if (!input) return '';
 			const dt = new DataTransfer();
-			dt.items.add(new File(["img"], "photo.jpg", {type: "image/jpeg"}));
+			dt.items.add(new File(["ok"], "build.log", {type: "text/plain"}));
 			input.files = dt.files;
 			input.dispatchEvent(new Event('change', {bubbles: true}));
 			// Give the runtime a tick to update the preview.
 			return '';
 		})()`),
-		waitFor(`(document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || '').includes('photo.jpg')`),
+		waitFor(`(document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || '').includes('build.log')`),
 		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || ''`, &preview),
 	); err != nil {
 		t.Fatalf("fileupload preview: %v", err)
 	}
-	if !strings.Contains(preview, "photo.jpg") {
-		t.Errorf("the chosen-files list should contain photo.jpg; got %q", preview)
+	if !strings.Contains(preview, "build.log") {
+		t.Errorf("the chosen-files list should contain build.log; got %q", preview)
 	}
 }

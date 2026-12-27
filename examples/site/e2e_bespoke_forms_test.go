@@ -93,6 +93,9 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 			const input = document.querySelector('input[data-fui-dropzone-preview]');
 			if (!input) return '';
 			const dt = new DataTransfer();
+			// Exercise a mixed batch on a field that accepts both files.
+			input.multiple = true;
+			input.accept += ',text/plain';
 			// The image's name is hostile on purpose: the strip puts a
 			// filename into an alt, and the old runtime test that
 			// pinned that sink is gone with its module. Assigning to

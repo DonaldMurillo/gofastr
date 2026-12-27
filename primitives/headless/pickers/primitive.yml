@@ -14,6 +14,10 @@ code:
   - framework/headless/collections_behavior.go
   - framework/headless/numbers_behavior.go
 invariants:
+  - id: tag-comma-after-composition
+    rule: TagInput commits comma-separated text on input or paste and waits for composition to finish.
+    enforced_by:
+      - test: framework/headless.TestTagInputCommaAndPaste
   - id: number-input-refuses-broken-config
     rule: NumberInput panics on an empty Name, a Label of only spaces, a Step below one, or a Min above Max.
     enforced_by:
