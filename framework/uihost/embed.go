@@ -359,7 +359,7 @@ func (ds *UIHost) handleEmbedRuntimeJS(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r)
 		return
 	}
-	if actions := ds.GetActionJS(); actions != "" {
+	if actions := ds.embedActionJS(); actions != "" {
 		js += "\n" + actions
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")

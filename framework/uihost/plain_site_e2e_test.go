@@ -62,7 +62,7 @@ func plainSiteApp(seen *plainSiteSeen) *app.App {
 }
 
 func plainSiteCoreFitsItsLine(t *testing.T, base string) {
-	const coreLineGZ = 19640
+	const coreLineGZ = 19968
 	resp, err := http.Get(base + "/__gofastr/runtime.js")
 	if err != nil {
 		t.Fatal(err)

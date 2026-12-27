@@ -453,6 +453,10 @@
             pfSeed = snap.seed;
           }
           const pfResolved = pfFills ? resolveFillTargets(pfFills) : null;
+          if (pf.envelope && !pfResolved) {
+            _pend.delete(path);
+            return retry(path, { bypassCache: true, forceFull: true, from: prevPath, restore: ps });
+          }
           _pend.delete(path);
           if (!(await cssWait(myEpoch, body, pfFills, null, load))) return;
           document.title = pf.title;
@@ -468,7 +472,7 @@
             load?.sweep();
             if (parts && P && P.commit(parts, true)) P.flush(parts);
             _done(path, prevPath, false, slot, ps, false, true);
-          }, null);
+          }, pf, body);
           return;
         }
       }

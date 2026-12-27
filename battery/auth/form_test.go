@@ -2631,3 +2631,13 @@ func assertWrappedEntityStoreNotBypassed(t *testing.T, store *EntityUserStore, s
 		t.Fatal("wrapper FindByID override was bypassed by *EntityUserStore fast path")
 	}
 }
+
+func TestSQLAPITokenStoreRefusesUnstorableNames(t *testing.T) {
+	_, store, _ := newTokenTestDB(t)
+	for _, name := range []string{"bad\x00name", "bad\xffname"} {
+		rec := APIToken{ID: "id", Name: name, OwnerKind: OwnerKindUser, OwnerID: "owner", Prefix: TokenPrefix, CreatedAt: time.Now()}
+		if err := store.Create(t.Context(), rec, "hash"); !errors.Is(err, ErrInvalidTokenSpec) {
+			t.Fatalf("name %q: want invalid token spec, got %v", name, err)
+		}
+	}
+}

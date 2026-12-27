@@ -19,7 +19,7 @@ import (
 
 // TestEarlyPartWaitsForSheet: a deferred part lands only once the component sheets it renders have loaded, so a part.
 func TestEarlyPartWaitsForSheet(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	sheets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(700 * time.Millisecond)
 		writeCSS(w, `#ppart{display:block;width:7px}`)
@@ -31,7 +31,7 @@ func TestEarlyPartWaitsForSheet(t *testing.T) {
 	})
 	pageGate := s.gatePage(t, "/a")
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Evaluate[chromedp.Void](`window.__gofastr_catalog = {"slow-part": {stylePath: "`+sheets.URL+`/slow-part.css", version: "1"}};
 			new MutationObserver(() => { const p = document.getElementById('ppart');
 				if (p && window.__partW === undefined) window.__partW = p.getBoundingClientRect().width; })
@@ -344,9 +344,9 @@ func (nl *netLog) snapshot() map[string]*netReq {
 
 // TestPartsAreSeparateRequestsWithBodies: one CDP network request per deferred outlet, each finishing with.
 func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	nl := newNetLog(ctx, t)
 
 	chromedptest.MustDof(t, ctx, "navigate",
@@ -406,11 +406,11 @@ func checkPartRequest(t *testing.T, ctx context.Context, id string, r *netReq) (
 
 // TestPartLandsBeforePageHeldUntilCommit: a fast part landing while the slow page is still in flight waits in the.
 func TestPartLandsBeforePageHeldUntilCommit(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	pageGate := s.gatePage(t, "/a")
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	// The parts answer instantly; the page is gated. Wait until both
@@ -437,13 +437,13 @@ func TestPartLandsBeforePageHeldUntilCommit(t *testing.T) {
 
 // TestSupersededNavAbortsParts: a newer navigation aborts the older one's part requests — CDP reports.
 func TestSupersededNavAbortsParts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
 	pageA := s.gatePage(t, "/a")
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	nl := newNetLog(ctx, t)
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedptest.Send(network.Enable, network.EnableParams{}), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
@@ -479,14 +479,14 @@ func TestSupersededNavAbortsParts(t *testing.T) {
 
 // TestPageRedirectDropsParts: a fast part beside a slow page answer that REDIRECTS — the buffered part must never.
 func TestPageRedirectDropsParts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	s.setPageResp("/a", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Gofastr-Location", "/b")
 		w.WriteHeader(http.StatusOK)
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#main`, "B-PRIMARY")
@@ -503,12 +503,12 @@ func TestPageRedirectDropsParts(t *testing.T) {
 // TestPartFailureContained: a part answering 200 with the region's
 // fallback applies it to ITS region only; the page stands, no toast.
 func TestPartFailureContained(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, _ *http.Request) {
 		writeHTML(w, `<template data-cui-fill="l:site#aside">CONTAINED-FALLBACK</template>`)
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#aside`, "CONTAINED-FALLBACK")
@@ -524,13 +524,13 @@ func TestPartFailureContained(t *testing.T) {
 
 // TestPartLoadingRestoredOnAbort: each part owns its region's loading content; when the navigation is superseded.
 func TestPartLoadingRestoredOnAbort(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 0) // After 0: the loading parks immediately
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
 	s.gatePage(t, "/a") // the /a page never lands; /b flows free
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	var btnBefore string
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
@@ -564,7 +564,7 @@ func TestPartLoadingRestoredOnAbort(t *testing.T) {
 
 // TestPartResetReloadsOnce: parts answering the 409 reset make the runtime reload the URL as a whole document — at.
 func TestPartResetReloadsOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	reset := func(w http.ResponseWriter) {
 		w.Header().Set("X-Gofastr-Part-Reset", "1")
@@ -573,7 +573,7 @@ func TestPartResetReloadsOnce(t *testing.T) {
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, _ *http.Request) { reset(w) })
 	s.setPartResp("/a|rail", func(w http.ResponseWriter, _ *http.Request) { reset(w) })
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	// The reload lands the /a DOCUMENT; the reset stops there: no loop.
@@ -594,13 +594,13 @@ func TestPartResetReloadsOnce(t *testing.T) {
 
 // TestPartLandingDoesNotSkipPageTransition: the page's commit runs through one view transition; a part landing.
 func TestPartLandingDoesNotSkipPageTransition(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000, true)
 	// Gate the parts so they land AFTER the page's commit — the apply
 	// path that could wrongly start a second view transition.
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__vtEvents = 0;
 			document.addEventListener('gofastr:transition', () => { window.__vtEvents++; });
@@ -622,12 +622,12 @@ func TestPartLandingDoesNotSkipPageTransition(t *testing.T) {
 
 // TestBackToEntryWithUnlandedParts: Back to an entry whose parts never landed replays what the entry holds and.
 func TestBackToEntryWithUnlandedParts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -654,7 +654,7 @@ func TestBackToEntryWithUnlandedParts(t *testing.T) {
 // TestFailedPartNotCached: a failed part is not stored on the entry;
 // returning to the page re-requests it.
 func TestFailedPartNotCached(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	// Two failures: the request and its one retry. The region ends in
 	// the error state; the third request (Back) answers.
@@ -675,7 +675,7 @@ func TestFailedPartNotCached(t *testing.T) {
 		writeHTML(w, `<template data-cui-fill="l:site#aside">PART-A-ASIDE</template>`)
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -696,9 +696,9 @@ func TestFailedPartNotCached(t *testing.T) {
 
 // TestPrefetchedEntryRequestsParts: hover prefetch fetches the PAGE ONLY (deferred, so its regions carry loading.
 func TestPrefetchedEntryRequestsParts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	// A real pointerover on the link triggers the hover prefetch.
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`(() => {
@@ -731,7 +731,7 @@ func TestPrefetchedEntryRequestsParts(t *testing.T) {
 
 // TestCacheClearedOnSessionChange: X-Gofastr-Session arriving on a navigation answer is an identity change — the.
 func TestCacheClearedOnSessionChange(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	// The /b page answer carries a fresh session id (the rollover).
 	s.setPageResp("/b", func(w http.ResponseWriter, r *http.Request) {
@@ -745,7 +745,7 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 			`<template data-cui-fill="l:site#aside">SERVER-aside-SKELETON</template>`)
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#aside`, "PART-A-ASIDE")
@@ -766,7 +766,7 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 
 // TestPartResetWaitsForThePage: a 409 part reset reloads only a page that committed OK.
 func TestPartResetWaitsForThePage(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	t.Run("error page keeps its page", func(t *testing.T) {
 		s := runPartReset(t, false)
 		if n := s.count("doc", "/a"); n != 0 {
@@ -808,7 +808,7 @@ func runPartReset(t *testing.T, ok bool) *partsSite {
 	release := s.gatePage(t, "/a")
 	s.setPartResp("/a|aside", partResetAnswer)
 	s.setPartResp("/a|rail", partResetAnswer)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
@@ -836,7 +836,7 @@ func runPartReset(t *testing.T, ok bool) *partsSite {
 
 // A deferred part's seed adds to the page's seed; it never replaces it.
 func TestPartSeedKeepsPageSeed(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	envelope := func(seed, primary string, fills ...string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
@@ -858,7 +858,7 @@ func TestPartSeedKeepsPageSeed(t *testing.T) {
 			`<template data-cui-fill="l:site#aside">PART-A-ASIDE</template>`)
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -880,7 +880,7 @@ func TestPartSeedKeepsPageSeed(t *testing.T) {
 
 // A deferred part whose request fails (a proxy 502, a dropped connection) is retried once; a second failure puts its.
 func TestPartFailureRetriesThenErrors(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const msg = "This section could not load."
 	for _, tc := range []partFailureCase{
 		{"retry lands", 1, false, "PART-A-ASIDE", ""},
@@ -929,7 +929,7 @@ func partFailureRetries(t *testing.T, tc partFailureCase) {
 	} else {
 		release = s.gatePart(t, "/a|aside")
 	}
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
@@ -973,7 +973,7 @@ func partFailureRetries(t *testing.T, tc partFailureCase) {
 }
 
 func TestPartsHandlesEnvelopeLoadFailure(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	kernel, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -1012,7 +1012,7 @@ addEventListener('error',event=>{
 </script><script type="application/json" id="gofastr-routes">[{"path":"/","deferred":["l:site#aside"]}]</script></head><body><main>Ready</main><aside data-cui-outlet="l:site#aside">Inline content</aside><script src="/runtime.js"></script></body>`)
 	}))
 	defer server.Close()
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var failures []string
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.parts`), chromedp.Poll[chromedp.Void](`!!window.__failedEnvelope && !!window.__failureSettled`), chromedptest.EvalInto(`window.__errors`, &failures))
 	if attempts.Load() == 0 {
@@ -1024,9 +1024,9 @@ addEventListener('error',event=>{
 }
 
 func TestPartsReplayKeepsInlineRegions(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	site := newPartsSite(t, 0)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var regions []struct {
 		ID      string
 		Text    string
@@ -1058,7 +1058,7 @@ func sessionReset(w http.ResponseWriter) {
 
 // TestPartSessionResetRetriesOnce: one retry after the page commit, no reload, the part applied; a server that.
 func TestPartSessionResetRetriesOnce(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	// Gate the page answer so the part's session reset lands BEFORE
 	// the commit — the wait-for-commit path.
@@ -1073,7 +1073,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 		writeHTML(w, `<template data-cui-fill="l:site#aside">PART-A-ASIDE-RETRY</template>`)
 	})
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Evaluate[chromedp.Void](`window.__marker = 42`))
 	jsClick(t, ctx, `#goA`)
 	// The part resets while the page is in flight; the page then
@@ -1100,7 +1100,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 	s2.setPartResp("/a|aside", func(w http.ResponseWriter, _ *http.Request) { sessionReset(w) })
 	s2.setPartResp("/a|rail", func(w http.ResponseWriter, _ *http.Request) { sessionReset(w) })
 
-	ctx2 := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx2 := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx2, "navigate (retry-resets rig)", chromedp.Navigate(s2.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)))
 	jsClick(t, ctx2, `#goA`)
 	// The reload lands the /a DOCUMENT; the second reset stops there.
@@ -1121,14 +1121,14 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 
 // TestPartSessionResetRespectsSupersede: a newer navigation during the retry wait kills the retry — the superseded.
 func TestPartSessionResetRespectsSupersede(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	s := newPartsSite(t, 10000)
 	// /a's page answer stays gated while the part resets (session) and
 	// the retry waits for a commit that a newer click must cancel.
 	releaseA := s.gatePage(t, "/a")
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, _ *http.Request) { sessionReset(w) })
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "navigate", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`goA`)), chromedp.Evaluate[chromedp.Void](`window.__marker = 42`))
 	jsClick(t, ctx, `#goA`)
 	// The part has answered the session reset by now (its own request
@@ -1247,7 +1247,7 @@ func spaPartial(fetches *atomic.Int32, title, swap, partial, full string) http.H
 
 // TestPoll_SwapsRegion proves the load-bearing behavior: a data-cui-poll element fetches data-cui-poll-src on the.
 func TestPoll_SwapsRegion(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -1264,7 +1264,7 @@ func TestPoll_SwapsRegion(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var content string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`/fresh-/.test(document.getElementById('region').textContent)`,
 		chromedp.WithPollingInterval(200*time.Millisecond)), chromedptest.Into(&content, chromedp.Text(chromedp.CSS(`#region`))))
@@ -1281,11 +1281,11 @@ func TestPoll_SwapsRegion(t *testing.T) {
 
 // TestPoll_ClampsIntervalToFiveSeconds locks the clamp + parser via the module's exposed _pollClampedMs test hook.
 func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	page := `<!doctype html><html><head></head><body>
 <script src="/__gofastr/runtime.js"></script></body></html>`
 	base := startPollServer(t, page, nil)
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	var underFloor, atFloor, aboveFloor, raised float64
 	var bad string
@@ -1351,7 +1351,7 @@ func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
 
 // TestPoll_TeardownOnRemoval proves timers don't leak: after the polled element leaves the DOM, the source endpoint.
 func TestPoll_TeardownOnRemoval(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -1368,7 +1368,7 @@ func TestPoll_TeardownOnRemoval(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`/fresh-/.test(document.getElementById('region').textContent)`,
 		chromedp.WithPollingInterval(200*time.Millisecond)), chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML = ''`), chromedp.Sleep(6*time.Second))
 	mu.Lock()
@@ -1383,7 +1383,7 @@ func TestPoll_TeardownOnRemoval(t *testing.T) {
 
 // TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss drives the widget polling path end-to-end: a widget catalog.
 func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 	// 1s pollMs, the widget poll path doesn't apply the 5s clamp (only data-cui-poll does), so the test observes.
@@ -1416,7 +1416,7 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	// Phase 1: let the widget mount + poll for 3 seconds (3 poll ticks at 1s cadence, plus the mount-hydration fetch).
 	var snapshot string
@@ -1466,7 +1466,7 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 
 // TestWidgetPollNow_RefreshesAfterRPC pins the mutation→authoritative- refresh contract added in #112: after a.
 func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 
@@ -1494,7 +1494,7 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "mount", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._widgets?.["bumper"]?.pollNow === 'function'`,
 		chromedp.WithPollingInterval(100*time.Millisecond)))
 	mu.Lock()
@@ -1517,7 +1517,7 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 
 // TestWidgetPollLargeIntervalNoOverflow pins the round-2 fix for the `| 0` 32-bit overflow: a legitimate long.
 func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 	const bigMs = 30 * 24 * 60 * 60 * 1000 // 30 days; > math.MaxInt32
@@ -1537,7 +1537,7 @@ func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
 		"/core-ui/widget/slow/style.css": func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Type", "text/css") },
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._widgets?.["slow"]?.pollStop === 'function'`,
 		chromedp.WithPollingInterval(100*time.Millisecond)), chromedp.Sleep(2500*time.Millisecond))
 	mu.Lock()
@@ -1552,7 +1552,7 @@ func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
 
 // TestPoll_StopsOnTerminalHeader pins issue #192 on the page-level path: a poll-src handler ends the poll by setting.
 func TestPoll_StopsOnTerminalHeader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	hits := 0
 	page := `<!doctype html><html><head></head><body>
@@ -1575,7 +1575,7 @@ func TestPoll_StopsOnTerminalHeader(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var finalText string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`/completed-/.test(document.getElementById('region').textContent)`,
 		chromedp.WithPollingInterval(200*time.Millisecond)), chromedp.Sleep(6*time.Second), chromedptest.EvalInto(`document.getElementById('region').textContent`, &finalText))
@@ -1595,7 +1595,7 @@ func TestPoll_StopsOnTerminalHeader(t *testing.T) {
 
 // TestWidgetPoll_StopsOnTerminalHeader pins issue #192 on the widget path: a Builder.Poll widget whose /state.
 func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var mu sync.Mutex
 	stateHits := 0
 	// 1s pollMs, the widget poll path doesn't apply the 5s clamp, so
@@ -1635,7 +1635,7 @@ func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 
 	// Phase 1: wait for the terminal signal to land, proves ≥2 poll
 	// ticks fired after mount hydration and the terminal body applied.
@@ -1696,7 +1696,7 @@ func waitHits(t *testing.T, hits *atomic.Int64, n int64) {
 
 // TestPoll_LeavesAnUnchangedRegionAlone: a response identical to the last one applied must not replace the region's nodes.
 func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -1708,7 +1708,7 @@ func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`,
 		chromedp.WithPollingInterval(200*time.Millisecond)), chromedp.Evaluate[chromedp.Void](`document.getElementById('b').__mark = 'kept'; true`))
 	waitHits(t, &hits, 3)
@@ -1721,7 +1721,7 @@ func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
 
 // TestPoll_WaitsWhileFocusIsInside: a region with keyboard focus inside it is not replaced under the person using it.
 func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	var terminal atomic.Bool
 	page := `<!doctype html><html><head></head><body>
@@ -1741,7 +1741,7 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var first string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`,
 		chromedp.WithPollingInterval(200*time.Millisecond)), chromedp.KeyEvent("\t"), chromedp.KeyEvent("\t"), chromedptest.EvalInto(`document.getElementById('b').textContent`, &first))
@@ -1790,7 +1790,7 @@ func tabStop(t *testing.T, ctx context.Context) string {
 
 // A mouse click leaves focus on the button it clicked.
 func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -1802,7 +1802,7 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 			fmt.Fprintf(w, `<button id="b">v%d</button> <a href="/x">row %d</a>`, n, n)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var first string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`, chromedp.WithPollingInterval(200*time.Millisecond)), chromedp.Click(chromedp.CSS(`#b`)), chromedptest.EvalInto(`document.getElementById('b').textContent`, &first))
 	seen := hits.Load()
@@ -1823,7 +1823,7 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 
 // A region something else redrew is written again even when the server answers what it answered before: "the same.
 func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -1834,7 +1834,7 @@ func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
 			writeHTML(w, `<span id="s">Paused: no</span>`)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!document.getElementById('s')`, chromedp.WithPollingInterval(200*time.Millisecond)))
 	// One unchanged tick first, so the redraw lands on a settled region.
 	waitHits(t, &hits, hits.Load()+1)
@@ -1850,7 +1850,7 @@ func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
 // A hold has an end: a caret left in a field does not stop the region
 // for good. After MAX_HELD ticks it is brought up to date.
 func TestPoll_AHoldEnds(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -1862,7 +1862,7 @@ func TestPoll_AHoldEnds(t *testing.T) {
 			fmt.Fprintf(w, `<input id="f" value=""><span id="v">v%d</span>`, n)
 		},
 	})
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	var first string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!document.getElementById('f')`, chromedp.WithPollingInterval(200*time.Millisecond)), chromedptest.EvalInto(`document.getElementById('f').focus(); document.getElementById('v').textContent`, &first))
 	seen := hits.Load()
@@ -1886,7 +1886,7 @@ func TestPoll_AHoldEnds(t *testing.T) {
 
 // TestPoll_PausesOffScreen: a region far below the viewport is not fetched while it stays there, and a tick that.
 func TestPoll_PausesOffScreen(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int64
 	page := `<!doctype html><html><head></head><body>
 <div style="height:20000px">spacer</div>
@@ -1899,7 +1899,7 @@ func TestPoll_PausesOffScreen(t *testing.T) {
 		},
 	})
 
-	ctx := chromedptest.Context(t)
+	ctx := chromedptest.Context(t, chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`,
 		chromedp.WithPollingInterval(100*time.Millisecond)))
 	// Two full cadences: an on-screen region would have been fetched.
@@ -1917,7 +1917,7 @@ func TestPoll_PausesOffScreen(t *testing.T) {
 
 // A poll region that leaves the page and comes back polls again.
 func TestPollRegionReinsertedPollsAgain(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="host"><div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div></div>
@@ -1929,7 +1929,7 @@ func TestPollRegionReinsertedPollsAgain(t *testing.T) {
 			fmt.Fprintf(w, "fresh %d", n)
 		},
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -1949,7 +1949,7 @@ func TestPollRegionReinsertedPollsAgain(t *testing.T) {
 
 // A region the server stopped (#192, X-Gofastr-Poll-Stop) stays stopped through a later rescan: only a region that.
 func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	var hits atomic.Int32
 	base := startPollServer(t, `<!doctype html><html><head></head><body>
 <div id="region" data-cui-poll="5s" data-cui-poll-src="/fresh">stale</div>
@@ -1962,7 +1962,7 @@ func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
 			fmt.Fprintf(w, "done %d", n)
 		},
 	})
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Poll[chromedp.Void](`document.getElementById('region').textContent === 'done 1'`, chromedp.WithPollingTimeout(9*time.Second)), chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.poll(document); true`), chromedp.Sleep(6500*time.Millisecond))
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("a stopped region fetched %d times after a rescan, want 1", n)
@@ -1971,7 +1971,7 @@ func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
 
 // A widget poll skips a key whose value did not change, so an unchanged count does not re-render or flash its badge.
 func TestPollSkipsUnchangedObject(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -2017,7 +2017,7 @@ func TestPollSkipsUnchangedObject(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	var unchanged, after string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Poll[chromedp.Void](`window.__ready === true && (__gofastr.pollStatus || {}).ticks >= 4`, chromedp.WithPollingTimeout(10*time.Second)), chromedptest.EvalInto(`JSON.stringify(window.__writes)`, &unchanged))
 	if unchanged != `{"order":0,"count":0}` {

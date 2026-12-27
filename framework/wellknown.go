@@ -231,6 +231,8 @@ func (a *App) handleAgentSkillsIndex(w http.ResponseWriter, r *http.Request) {
 type OAuthAuthorizationServerConfig struct {
 	Issuer                            string // REQUIRED: issuer identifier URL
 	AuthorizationEndpoint             string
+	DeviceAuthorizationEndpoint       string
+	CodeChallengeMethodsSupported     []string
 	TokenEndpoint                     string
 	IntrospectionEndpoint             string
 	UserinfoEndpoint                  string
@@ -245,6 +247,7 @@ type OAuthAuthorizationServerConfig struct {
 // (RFC 8414), for an app that is an OAuth2 or OpenID issuer.
 func WithOAuthAuthorizationServer(cfg OAuthAuthorizationServerConfig) AppOption {
 	cfg.ScopesSupported = slices.Clone(cfg.ScopesSupported)
+	cfg.CodeChallengeMethodsSupported = slices.Clone(cfg.CodeChallengeMethodsSupported)
 	cfg.ResponseTypesSupported = slices.Clone(cfg.ResponseTypesSupported)
 	cfg.GrantTypesSupported = slices.Clone(cfg.GrantTypesSupported)
 	cfg.TokenEndpointAuthMethodsSupported = slices.Clone(cfg.TokenEndpointAuthMethodsSupported)
@@ -260,15 +263,19 @@ func (a *App) handleOAuthAuthorizationServer(w http.ResponseWriter, r *http.Requ
 	doc := map[string]any{"issuer": cfg.Issuer}
 	put(doc, "authorization_endpoint", cfg.AuthorizationEndpoint)
 	put(doc, "token_endpoint", cfg.TokenEndpoint)
+	put(doc, "device_authorization_endpoint", cfg.DeviceAuthorizationEndpoint)
 	put(doc, "introspection_endpoint", cfg.IntrospectionEndpoint)
 	put(doc, "userinfo_endpoint", cfg.UserinfoEndpoint)
 	put(doc, "jwks_uri", cfg.JwksURI)
+	if cfg.ResponseTypesSupported != nil {
+		doc["response_types_supported"] = cfg.ResponseTypesSupported
+	}
 	for _, s := range []struct {
 		k string
 		v []string
 	}{
+		{"code_challenge_methods_supported", cfg.CodeChallengeMethodsSupported},
 		{"scopes_supported", cfg.ScopesSupported},
-		{"response_types_supported", cfg.ResponseTypesSupported},
 		{"grant_types_supported", cfg.GrantTypesSupported},
 		{"token_endpoint_auth_methods_supported", cfg.TokenEndpointAuthMethodsSupported},
 	} {

@@ -193,14 +193,14 @@ type bigInfo struct {
 	modTime time.Time
 }
 
-func (i bigInfo) Name() string               { return "big.mp4" }
-func (i bigInfo) Size() int64                { return i.size }
-func (i bigInfo) Mode() fs.FileMode          { return 0o644 }
-func (i bigInfo) ModTime() time.Time         { return i.modTime }
-func (i bigInfo) IsDir() bool                { return false }
-func (i bigInfo) Sys() any                   { return nil }
+func (i bigInfo) Name() string                { return "big.mp4" }
+func (i bigInfo) Size() int64                 { return i.size }
+func (i bigInfo) Mode() fs.FileMode           { return 0o644 }
+func (i bigInfo) ModTime() time.Time          { return i.modTime }
+func (i bigInfo) IsDir() bool                 { return false }
+func (i bigInfo) Sys() any                    { return nil }
 func (f *bigFile) Stat() (fs.FileInfo, error) { return bigInfo{f.size, f.modTime}, nil }
-func (f *bigFile) Close() error              { return nil }
+func (f *bigFile) Close() error               { return nil }
 
 func (f *bigFile) Read(p []byte) (int, error) {
 	if f.hold != nil && !f.seeked {

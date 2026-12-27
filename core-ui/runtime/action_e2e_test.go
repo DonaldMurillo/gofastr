@@ -109,7 +109,7 @@ func startActionSrv(t *testing.T, body string) *actionSrv {
 
 func actionPage(t *testing.T, s *actionSrv) context.Context {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(s.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, `window.__ready === true`) {
 		t.Fatal("the action primitive never loaded")
@@ -509,7 +509,7 @@ func TestActionPendingKeepsInlineSize(t *testing.T) {
 // The action module's group registry (src/action.js) is a Map of Sets: the truth about what is bound.
 func TestActionPrunesGroupMembersOnNavigate(t *testing.T) {
 	srv := startGroupRetentionSrv(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, `window.__ready === true`) {
 		t.Fatal("the action primitive never loaded")
@@ -583,7 +583,7 @@ func startGroupRetentionSrv(t *testing.T) *httptest.Server {
 
 // An action's answer carries its message as a string, which the kernel hands to _toastOrFallback.
 func TestStringActionMessageFallsBack(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, arm := range []struct {
 		name          string
 		moduleFailing bool
@@ -593,7 +593,7 @@ func TestStringActionMessageFallsBack(t *testing.T) {
 	} {
 		t.Run(arm.name, func(t *testing.T) {
 			srv := stringMessageServer(t, arm.moduleFailing)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			var answer string
 			chromedptest.MustDof(t, ctx, "no fallback notice for the action's string message",
 				chromedp.Navigate(srv.URL+"/"),
@@ -647,13 +647,13 @@ func stringMessageServer(t *testing.T, moduleFailing bool) *httptest.Server {
 
 // TestActionMount_FiresOnHydration drives the data-action-mount contract in a real browser: a component action.
 func TestActionMount_FiresOnHydration(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	runActionMount(t, "")
 }
 
 // The host emits runtime.js and the action scripts with defer.
 func TestActionMount_FiresWhenDeferred(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	runActionMount(t, " defer")
 }
 
@@ -687,7 +687,7 @@ func runActionMount(t *testing.T, attr string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 
 	var out string
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`document.getElementById('out').textContent === 'mounted:ok'`), chromedptest.Into(&out, chromedp.Text(chromedp.ID(`out`))))
@@ -698,7 +698,7 @@ func runActionMount(t *testing.T, attr string) {
 
 // A component inserted after load (an intercepted route's overlay, an island swap, a widget's chrome) carries the.
 func TestActionMountFiresForInsertedComponent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -755,7 +755,7 @@ window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: {} })); 0`),
 
 // A component inserted after load (an overlay, an island swap) whose compiled action script this page has not loaded.
 func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -822,7 +822,7 @@ func testActionScriptRetry(t *testing.T, ssr bool) {
 	var hits atomic.Int32
 	srv := actionRetryServer(t, ssr, &hits)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -1003,7 +1003,7 @@ const attachedExpr = `!!(document.querySelector('[data-probe]') && document.quer
 func TestBehaviorLoadsOnMarker(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>probe target</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, attachedExpr) {
@@ -1018,7 +1018,7 @@ func TestBehaviorLoadsOnMarker(t *testing.T) {
 func TestBehaviorNoMarkerNoFetch(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Sleep(700*time.Millisecond))
 	if n := p.hits.Load(); n != 0 {
@@ -1031,7 +1031,7 @@ func TestBehaviorNoMarkerNoFetch(t *testing.T) {
 func TestBehaviorLoadsOnInsertedMarker(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`(() => {
             const el = document.createElement('p');
@@ -1052,7 +1052,7 @@ func TestBehaviorLoadsOnInsertedMarker(t *testing.T) {
 func TestBehaviorScannerRunsAfterNavigate(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>first page marker</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, attachedExpr) {
@@ -1084,7 +1084,7 @@ func TestBehaviorLoadIdleAttaches(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			registerProbe(t, registry.LoadIdle())
 			p := startProbeServer(t, head+inlineBehaviorsBlock(t), `<p data-probe>idle target</p>`, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 			if !pollTrue(ctx, attachedExpr) {
 				t.Fatal("idle behaviour never attached after the idle callback ran")
@@ -1101,7 +1101,7 @@ func TestBehaviorLoadIdleAttaches(t *testing.T) {
 func TestBehaviorHoverPrefetch(t *testing.T) {
 	registerProbe(t)
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
@@ -1124,7 +1124,7 @@ func TestBehaviorFailedFetchLeavesPageUsable(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>doomed</p>`, true)
 
 	var exceptions atomic.Int32
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedp.Listen(ctx, func(ev any) {
 		if _, ok := ev.(*cdruntime.EventExceptionThrown); ok {
 			exceptions.Add(1)
@@ -1156,7 +1156,7 @@ func TestBehaviorGlobalManifestPath(t *testing.T) {
 	registerProbe(t)
 	head := `<script>window.__gofastr_behaviors = {"probe-beh":{"s":["[data-probe]"]}};</script>`
 	p := startProbeServer(t, head, `<p data-probe>global path</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, attachedExpr) {
@@ -1178,7 +1178,7 @@ func TestBehaviorFetchCarriesManifestHash(t *testing.T) {
 	head := inlineBehaviorsBlock(t) +
 		`<script type="application/json" id="gofastr-runtime-modules">{"probe-beh":"` + hash + `"}</script>`
 	p := startProbeServer(t, head, `<p data-probe>versioned</p>`, false)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, attachedExpr) {
@@ -1263,7 +1263,7 @@ func TestBehaviorRequiresLoadsTheRequirementFirst(t *testing.T) {
 		registry.Markers("[data-probe]"), registry.Requires("probe-dep"))
 
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>dependent</p>`)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if !pollTrue(ctx, `window.__depReadyAtEval === true`) {
 		t.Fatal("the dependent evaluated before its requirement had registered")
@@ -1291,7 +1291,7 @@ func TestBehaviorThatNeverRegistersRejectsAndRetries(t *testing.T) {
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), `<p>no marker</p>`)
 	p.broken.Store(true)
 	var armed string
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedptest.EvalInto(`(() => {
             window.__gofastr.loadModule('probe-beh')
               .then(() => { window.__retry = 'resolved'; },
@@ -1329,7 +1329,7 @@ func TestBehaviorPrefetchWarmsRequirements(t *testing.T) {
 		registry.Markers("[data-probe]"), registry.Requires("probe-dep"))
 
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), ``)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
             btn.setAttribute('data-cui-prefetch', 'probe-beh');
@@ -1367,7 +1367,7 @@ func TestBehaviorMalformedManifestsLeaveTheKernelStanding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			registerProbe(t)
 			p := startProbeServer(t, tc.head, `<p data-probe>probe marker</p><p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, false)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second), chromedptest.Reusable())
 			chromedptest.MustDof(t, ctx, "chromedp", chromedp.Navigate(p.srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 			// The kernel booted far enough to run its own module
 			// table: the reveal marker drives a real module load.
@@ -1515,7 +1515,7 @@ func TestBehaviorInteractionClickRetainedAndReplayed(t *testing.T) {
 	s := startIAServer(t, inlineBehaviorsBlock(t), `
 <p data-ia>probe target</p>
 <button id="go" type="button" data-ia-go="first">Go</button>`, iaClickObserver)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 	iaWaitRequested(t, s)
 
@@ -1599,7 +1599,7 @@ func TestBehaviorInteractionKeydownScopeGatesRetention(t *testing.T) {
 func iaPressEnter(t *testing.T, head, body, init, what string) (*iaServer, context.Context, bool) {
 	t.Helper()
 	s := startIAServer(t, head, body, iaKeyObserver)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 	iaWaitRequested(t, s)
 
@@ -1626,7 +1626,7 @@ func TestBehaviorWithoutInteractionsGetsNoBridgeListener(t *testing.T) {
 	s := startIAServer(t, inlineBehaviorsBlock(t), `
 <p data-ia>probe target</p>
 <button id="go" type="button" data-ia-go="first">Go</button>`, iaClickObserver)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 	iaWaitRequested(t, s)
 
@@ -1656,7 +1656,7 @@ func TestBehaviorMalformedInteractionsLeaveKernelStanding(t *testing.T) {
 	s := startIAServer(t, head, `
 <p data-ia>probe target</p>
 <p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 
 	// The kernel booted far enough to run its own module table.
@@ -1683,7 +1683,7 @@ func TestBehaviorUnresolvableSelectorLeavesThePageWorking(t *testing.T) {
 <button id="go" data-ia-go>go</button>
 <input id="k">
 <p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, "")
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	iaGoto(t, ctx, s.srv.URL+"/")
 
 	// The kernel boots and its own table still works.
@@ -1830,7 +1830,7 @@ func activelinkSkipURL(t *testing.T) string {
 }
 
 func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := activelinkSite(t, `
   <nav aria-label="Primary">
     <a id="home" href="/" data-cui-match-prefix="/">Home</a>
@@ -1862,7 +1862,7 @@ func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
 }
 
 func TestActiveLinkTrimsHrefEnds(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="sec" href=" #sec" data-cui-activelink>s</a><a id="orders" href=" /orders" data-cui-activelink>o</a></nav><main id="main">ready</main>`,
 		[]string{"sec", "orders"}, []string{"/", "/orders"},
@@ -1870,7 +1870,7 @@ func TestActiveLinkTrimsHrefEnds(t *testing.T) {
 }
 
 func TestActiveLinkTrimsAsTheURLParser(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="ctl" href="`+"\x1f"+`#sec" data-cui-activelink>c</a><a id="nbsp" href="`+"\u00a0"+`#sec" data-cui-activelink>n</a></nav><main id="main">ready</main>`,
 		[]string{"ctl", "nbsp"}, []string{"/", "/orders", "/%C2%A0"},
@@ -1878,7 +1878,7 @@ func TestActiveLinkTrimsAsTheURLParser(t *testing.T) {
 }
 
 func TestActiveLinkOptInOutsideNav(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := newRuntimeSite(t, route("/", func(w http.ResponseWriter, r *http.Request) {
 		writeHTML(w, htmlPage(`<header>
 			<a id="issues" href="/issues" data-cui-match-prefix="">Issues</a>
@@ -1898,7 +1898,7 @@ func TestActiveLinkOptInOutsideNav(t *testing.T) {
 }
 
 func TestActiveLinkIgnoresScreenQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="ask" href="/ask" data-cui-activelink>ask</a><a id="all" href="/orders">all</a><a id="open" href="/orders?status=open" data-cui-activelink>open</a></nav><main id="main">ready</main>`,
 		[]string{"ask", "all", "open"},
@@ -1913,7 +1913,7 @@ func TestActiveLinkIgnoresScreenQuery(t *testing.T) {
 }
 
 func TestActiveLinkIgnoresTrailingSlash(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="root" href="/">home</a><a id="about" href="/about/">about</a><a id="docs" href="/docs">docs</a></nav>`+
 			`<nav><a id="all" href="/orders/">all</a><a id="open" href="/orders/?status=open">open</a></nav><main id="main">ready</main>`,
@@ -1932,7 +1932,7 @@ func TestActiveLinkIgnoresTrailingSlash(t *testing.T) {
 }
 
 func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	url := activelinkSite(t, `<main id="main"><nav aria-label="Orders">
 		<a id="all" href="/orders" data-cui-activelink aria-current="page" class="is-active">all</a>
 		<a id="open" href="/orders?status=open" data-cui-activelink>open</a>
@@ -1955,7 +1955,7 @@ func TestActiveLinkClearsAllTabOnPagedView(t *testing.T) {
 }
 
 func TestActiveLinkIgnoresFragment(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="all" href="/orders#list">all</a><a id="open" href="/orders?status=open#details">open</a></nav><main id="main">ready</main>`,
 		[]string{"all", "open"}, []string{"/orders", "/orders?status=open", "/orders?page=2"},
@@ -1963,7 +1963,7 @@ func TestActiveLinkIgnoresFragment(t *testing.T) {
 }
 
 func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="details" href="/orders#details?spec">details</a><a id="ask" href="/ask">ask</a></nav><main id="main">ready</main>`,
 		[]string{"details", "ask"}, []string{"/orders?page=2", "/orders", "/ask"},
@@ -1971,7 +1971,7 @@ func TestActiveLinkFragmentQuestionIsNoQuery(t *testing.T) {
 }
 
 func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="open" href="?status=open">open</a><a id="all" href="/orders">all</a><a id="cafe" href="/search?q=café">café</a><a id="here" href="/docs/../here">here</a></nav><main id="main">ready</main>`,
 		[]string{"open", "all", "cafe", "here"}, []string{"/orders?status=open", "/orders", "/search?q=caf%C3%A9", "/here"},
@@ -1984,7 +1984,7 @@ func TestActiveLinkResolvesHrefsLikeTheBrowser(t *testing.T) {
 }
 
 func TestActiveLinkKeysTheParsedURL(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	assertActiveLinkMarks(t,
 		`<nav><a id="dbl" href="/orders//">orders</a></nav><nav><a id="open" href="/orders?status=open">open</a><a id="spaced" href="/orders?status=open #x">spaced</a></nav><main id="main">ready</main>`,
 		[]string{"dbl", "open", "spaced"}, []string{"/orders?page=2", "/orders?status=open", "/orders?status=open%20"},
@@ -2014,7 +2014,7 @@ func activelinkRollbackURL(t *testing.T, hold <-chan struct{}, outlet, script st
 }
 
 func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name, outlet, script, pending string
 		wantEnvelope                  bool
@@ -2052,7 +2052,7 @@ func TestFailedNavigationKeepsTheShownPageCurrent(t *testing.T) {
 }
 
 func TestSidebarActiveLinkContracts(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	cases := []struct{ name, path, markup, check string }{
 		{"nested groups", "/docs/start", `<nav><details id="outer"><summary>Outer</summary><details id="inner"><summary>Inner</summary><a href="/docs/start" data-cui-activelink>Start</a></details></details></nav>`, `document.getElementById('outer').open && document.getElementById('inner').open`},
 		{"button groups", "/docs/start", `<nav><ul><li><button id="toggle" data-hui-sidebar-group-toggle aria-controls="children" aria-expanded="false">Group</button><ul id="children" hidden><li><a href="/docs/start" data-cui-activelink>Start</a></li></ul></li></ul></nav>`, `!document.getElementById('children').hidden && document.getElementById('toggle').getAttribute('aria-expanded') === 'true'`},
@@ -2077,7 +2077,7 @@ func TestSidebarActiveLinkContracts(t *testing.T) {
 }
 
 func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab := openTab(t, activelinkSkipURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	time.Sleep(700 * time.Millisecond)
@@ -2087,7 +2087,7 @@ func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
 }
 
 func TestActiveLinkSkipKeepsAuthorState(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab := openTab(t, activelinkSkipURL(t)+"/", chromedptest.Timeout(90*time.Second))
 	tab.waitVisible("#ready")
 	time.Sleep(500 * time.Millisecond)
@@ -2134,7 +2134,7 @@ func assertActiveLinkSkipState(t *testing.T, got map[string]any) {
 }
 
 func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab := openTab(t, activelinkSweepURL(t, nil)+"/orders?page=2", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#main")
 	tab.waitJS(activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second))
@@ -2157,7 +2157,7 @@ func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
 }
 
 func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	hold := make(chan struct{})
 	tab := openTab(t, activelinkSweepURL(t, hold)+"/orders", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#main")
@@ -2182,7 +2182,7 @@ func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
 }
 
 func TestTabStripKeepsOneCurrentTab(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	const strip = `<nav aria-label="Tabs"><a id="all" href="/orders" data-cui-activelink aria-current="page">All</a><a id="open" href="/orders?status=open" data-cui-activelink>Open</a></nav>`
 	url := newRuntimeSite(t, route("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Gofastr-Navigate") == "1" {
@@ -2217,7 +2217,7 @@ func TestTabStripKeepsOneCurrentTab(t *testing.T) {
 }
 
 func TestWidgetOpenMarksCurrentLink(t *testing.T) {
-	t.Parallel()
+	chromedptest.Parallel(t)
 	tab := openTab(t, activelinkSweepURL(t, nil)+"/settings/profile", chromedptest.Timeout(60*time.Second))
 	tab.waitVisible("#main")
 	tab.waitJS(activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second))
@@ -2608,5 +2608,44 @@ func checkRuntimeAssetDir(t *testing.T, dir string) {
 		if !wantFiles[e.Name()] {
 			t.Errorf("assets.tar.gz has extra entry %s/%s not on disk", dir, e.Name())
 		}
+	}
+}
+
+func TestActiveLinkDoesNotOpenDismissPopoverInNav(t *testing.T) {
+	base := activelinkSweepURL(t, nil)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	const mount = `(() => {
+		const nav = document.createElement('nav');
+		nav.setAttribute('aria-label', 'Ticket queue');
+		nav.innerHTML =
+			'<details id="filter-drop" data-hui-disclosure-dismiss="">' +
+			'  <summary>Filters</summary>' +
+			'  <div><a id="reset-link" href="/orders">Reset</a></div>' +
+			'</details>' +
+			'<details id="nav-group">' +
+			'  <summary>Section</summary>' +
+			'  <a id="group-link" href="/orders" data-cui-activelink>Orders</a>' +
+			'</details>';
+		document.body.appendChild(nav);
+		document.dispatchEvent(new CustomEvent('fui:widget-open',
+			{detail: {name: 'list-detail-test', root: nav, hydrated: false, reinserted: false}}));
+		return true;
+	})()`
+	var dropOpen, groupOpen bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/orders"),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedp.Poll[chromedp.Void](activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](mount),
+		chromedptest.EvalInto(`document.getElementById('filter-drop').open`, &dropOpen),
+		chromedptest.EvalInto(`document.getElementById('nav-group').open`, &groupOpen),
+	); err != nil {
+		t.Fatalf("popover nav check: %v", err)
+	}
+	if dropOpen {
+		t.Errorf("light-dismiss filter dropdown inside <nav> was auto-opened by activelink")
+	}
+	if !groupOpen {
+		t.Errorf("plain sidebar <details> group inside <nav> was not opened for active link")
 	}
 }

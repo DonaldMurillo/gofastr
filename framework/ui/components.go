@@ -207,8 +207,8 @@ const (
 	ButtonGhost     ButtonVariant = "ghost"
 )
 
-// ButtonSize is the rendered size. The default keeps the touch-target
-// floor; ButtonSizeSmall drops it for rows that provide the tap area.
+// ButtonSize is the rendered size. ButtonSizeSmall stays compact on fine
+// pointers and keeps the touch-target floor on coarse pointers.
 type ButtonSize string
 
 const (

@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
+	stdhtml "html"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1362,7 +1362,7 @@ func datePickerServerWith(t *testing.T, props func(month string) DatePickerProps
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprintf(w, `<!doctype html><p id="got">%s</p>`, html.EscapeString(r.PostForm.Encode()))
+			fmt.Fprintf(w, `<!doctype html><p id="got">%s</p>`, stdhtml.EscapeString(r.PostForm.Encode()))
 		})
 	})
 	ctx := behaviorPage(t, b)
@@ -2725,4 +2725,27 @@ func TestSelectionInitialCountUsesTheReadersDigits(t *testing.T) {
 	h := Selection(SelectionProps{Floating: true, Strings: (*Strings)(nil).ForRequest(ctx),
 		Bar: render.HTML(`<form id="bulk"></form>`), Body: render.HTML(`<input type="checkbox" form="bulk">`)}, nil)
 	hasAll(t, h, `<span data-hui-selection-count="">`+i18n.Number(ctx, 0)+`</span>`)
+}
+
+func TestE2E_OverlayDetachReleasesScrollLock(t *testing.T) {
+	t.Parallel()
+	ctx := overlayPage(t)
+	var locked, unlocked, cleared bool
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#demo-drawer [data-hui-overlay-trigger]`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#demo-drawer dialog')?.open === true`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__gofastr.doc.scrollLocked() === true && document.documentElement.style.overflow === 'hidden'`, &locked),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('demo-drawer').remove(); window.dispatchEvent(new CustomEvent('gofastr:navigate')); true`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.doc.scrollLocked() === false && document.documentElement.style.overflow === ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__gofastr.doc.scrollLocked() === false`, &unlocked),
+		chromedptest.EvalInto(`document.documentElement.style.overflow === ''`, &cleared),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !locked {
+		t.Fatal("open overlay did not acquire scroll lock")
+	}
+	if !unlocked || !cleared {
+		t.Errorf("detaching open overlay leaked scroll lock: unlocked=%v overflowCleared=%v", unlocked, cleared)
+	}
 }

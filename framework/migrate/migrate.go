@@ -98,7 +98,6 @@ func wrapConnErr(err error) error {
 	return fmt.Errorf("%w (cannot reach the database: check the database connection / DATABASE_URL)", err)
 }
 
-
 type execQueryer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)

@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
+	stdhtml "html"
 	"io"
 	"log/slog"
 	"math"
@@ -1174,7 +1174,7 @@ func TestE2E_CopyFailureAfterSuccessRestoresTheLabel(t *testing.T) {
 func TestE2E_GalleryDeeplinkRoundTripsThroughDecodeURIComponent(t *testing.T) {
 	const src, alt = "/img/p.jpg?w=1200&fmt=webp", "Tom & Jerry = friends + foes"
 	raw := galleryDeeplink(t, GalleryItem{Src: src, Alt: alt})
-	ctx := behaviorPage(t, startBehaviorServer(t, `<span id="dl">`+html.EscapeString(raw)+`</span>`))
+	ctx := behaviorPage(t, startBehaviorServer(t, `<span id="dl">`+stdhtml.EscapeString(raw)+`</span>`))
 	got := evalInto[map[string]string](t, ctx, `(() => {
 		const out = {};
 		for (const pair of document.getElementById('dl').textContent.split('&')) {
@@ -2477,5 +2477,39 @@ func TestE2E_MultiSelectChipRemoveKeepsFocus(t *testing.T) {
 	press := `(() => { var b = document.querySelector('#ms [data-hui-multiselect-remove]'); b.focus(); b.click(); var a = document.activeElement; return a.getAttribute('data-hui-multiselect-remove') || a.tagName; })()`
 	if first, second := evalString(t, ctx, press), evalString(t, ctx, press); first != "ms-opt-1" || second != "SUMMARY" {
 		t.Errorf("chip remove focus = (%q, %q), want (ms-opt-1, SUMMARY)", first, second)
+	}
+}
+
+func TestE2E_FullscreenDetachReleasesScrollLock(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	markup := string(Fullscreen(FullscreenProps{
+		ID:    "fs-detach",
+		Title: "Detach scroll lock",
+	}, nil, render.HTML(`<p>body</p>`)))
+
+	b := startBehaviorServer(t, markup)
+	ctx := behaviorPage(t, b)
+
+	if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-fullscreen'])`) {
+		t.Fatal("headless-fullscreen did not load")
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#fs-detach [data-hui-fullscreen-trigger]`)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `window.__gofastr.doc.scrollLocked() === true && document.documentElement.style.overflow === 'hidden'`) {
+		t.Fatal("opening fullscreen did not lock scroll")
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('fs-detach').remove(); window.dispatchEvent(new CustomEvent('gofastr:navigate')); true`),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !pollTrue(ctx, `window.__gofastr.doc.scrollLocked() === false && document.documentElement.style.overflow === ''`) {
+		t.Fatal("detaching open fullscreen panel leaked scroll lock")
 	}
 }

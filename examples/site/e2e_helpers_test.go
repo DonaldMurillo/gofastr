@@ -11,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
@@ -99,11 +97,12 @@ func siteBrowserCtx(t *testing.T) context.Context {
 
 func siteBrowserCtxSize(t *testing.T, w, h int) context.Context {
 	t.Helper()
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{})); err != nil {
-		t.Fatalf("bring tab to front: %v", err)
-	}
-	return ctx
+	return chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+}
+
+func freshSiteBrowserCtx(t *testing.T) context.Context {
+	t.Helper()
+	return chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(45*time.Second))
 }
 
 func e2eVisit(t *testing.T, path string, actions ...chromedp.Action[chromedp.Void]) (context.Context, string) {

@@ -409,7 +409,9 @@ func TestVersionCheckUsesCheckerWorkingDirectory(t *testing.T) {
 	write("primitives/app/primitive.yml", rule)
 	write("mobile/go.mod", "module example.org/mobile\n\nrequire "+project.GofastrModule+" v0.80.0\n")
 	t.Chdir(filepath.Join(root, "mobile"))
-	warn := func() string { return clitest.CovT_capStderr(t, func() { warnVersionMismatch("primitives", []string{"lint"}) }) }
+	warn := func() string {
+		return clitest.CovT_capStderr(t, func() { warnVersionMismatch("primitives", []string{"lint"}) })
+	}
 	if got := warn(); !strings.Contains(got, "v0.90.0") || strings.Contains(got, "v0.80.0") {
 		t.Fatalf("got %q", got)
 	}

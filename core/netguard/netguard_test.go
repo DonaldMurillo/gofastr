@@ -318,7 +318,10 @@ func TestSweepCheckOutboundURLLookupBounded(t *testing.T) {
 
 type countRT struct{ calls int }
 
-func (c *countRT) RoundTrip(*http.Request) (*http.Response, error) { c.calls++; return nil, context.Canceled }
+func (c *countRT) RoundTrip(*http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, context.Canceled
+}
 
 func TestSweepGuardRoundTripperShapes(t *testing.T) {
 	if tr, ok := GuardRoundTripper(nil, "probe").(*http.Transport); !ok || tr.Proxy != nil || tr.DialContext == nil {

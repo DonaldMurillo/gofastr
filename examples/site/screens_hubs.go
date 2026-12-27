@@ -263,8 +263,8 @@ func frameworkHub() *TeachHubScreen {
 	comp.RefHref, comp.RefText = "/components", "/components →"
 	return &TeachHubScreen{
 		Name: "Framework", Title: "Building an application",
-		Desc: "GoFastr screens, themes, authentication, permissions, migrations and entities.",
-		Lede: "Build a settings screen, apply your theme and decide who can change it.",
+		Desc: "Screens, themes, auth, access control, migrations and entities.",
+		Lede: "Build screens, apply your theme and control access.",
 		Concepts: []hubConcept{
 			comp,
 			goConcept("Theming", "Primary colors every component, light and dark.",
@@ -274,7 +274,7 @@ func frameworkHub() *TeachHubScreen {
     RadiusMd: 6,
 })
 site.WithTheme(t)`, "theming"),
-			goConcept("Auth", "Plugins add sign-in; SessionMiddleware finds the user.",
+			goConcept("Auth", "SessionMiddleware identifies the user.",
 				"auth.go", `authMgr := auth.New(auth.AuthConfig{
     DevMode:      dev.Enabled(),
     JWTSecret:    os.Getenv("JWT_SECRET"),
@@ -286,7 +286,7 @@ if err := authMgr.Init(app); err != nil {
     log.Fatal(err)
 }
 app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
-			goConcept("Access control", "Roles, permissions and per-user rows. Fails closed.",
+			goConcept("Access control", "Limit access by role and owner.",
 				"entities.go", `app.Entity("notes", framework.EntityConfig{
     Scope: &framework.ScopeConfig{OwnerField: "user_id"},
     Exposure: &framework.ExposureConfig{

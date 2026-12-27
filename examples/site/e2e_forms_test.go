@@ -363,7 +363,7 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 
 func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
 	skipShort(t)
-	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
+	base, ctx := siteE2EServer(t), freshSiteBrowserCtx(t)
 	var afterEmpty string
 	var emptySummary bool
 	mustDo(t, ctx,

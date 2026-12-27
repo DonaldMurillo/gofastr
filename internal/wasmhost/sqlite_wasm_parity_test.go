@@ -154,3 +154,23 @@ func TestSQLiteIsTheOneTheNoticesName(t *testing.T) {
 		t.Errorf("THIRD_PARTY_NOTICES.md has no line %s", line)
 	}
 }
+
+func TestCloudflareSQLiteWasmSliceIsolation(t *testing.T) {
+	first, err := Cloudflare(testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := slices.Clone(first["sqlite3.wasm"])
+	if len(orig) == 0 {
+		t.Fatal("sqlite3.wasm is empty")
+	}
+	first["sqlite3.wasm"][0] ^= 0xff
+
+	second, err := Cloudflare(testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(second["sqlite3.wasm"], orig) {
+		t.Fatal("mutating Cloudflare sqlite3.wasm corrupted subsequent calls")
+	}
+}

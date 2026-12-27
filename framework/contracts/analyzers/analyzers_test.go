@@ -65,6 +65,42 @@ func authSource(mount string) string {
 	return "package main\nimport (\"github.com/DonaldMurillo/gofastr/battery/auth\"; \"github.com/DonaldMurillo/gofastr/framework\")\nfunc wire(fwApp *framework.App) {\n\tauthMgr := auth.New(auth.AuthConfig{})\n\t_ = authMgr\n\t" + mount + "\n}\n"
 }
 
+func designFixture(t *testing.T, rel, body string) []contracts.Diagnostic {
+	t.Helper()
+	return fixture(t, map[string]string{rel: body})
+}
+
+type stylesheetFindingExpect struct {
+	line int
+	sub  string
+}
+
+type stylesheetRuleCheck struct {
+	ruleID   string
+	rel, css string
+	want     []stylesheetFindingExpect
+	devRel   string
+	devCSS   string
+}
+
+func assertDesignStylesheetRule(t *testing.T, tc stylesheetRuleCheck) {
+	t.Helper()
+	found := countRule(t, designFixture(t, tc.rel, tc.css), tc.ruleID)
+	if len(found) != len(tc.want) {
+		t.Fatalf("want %d %s in %s, got %d: %v", len(tc.want), tc.ruleID, tc.rel, len(found), found)
+	}
+	for i, w := range tc.want {
+		if found[i].Line != w.line || !strings.Contains(found[i].Message, w.sub) {
+			t.Errorf("finding[%d] = %+v, want line %d naming %s", i, found[i], w.line, w.sub)
+		}
+	}
+	if tc.devRel != "" {
+		if devFound := countRule(t, designFixture(t, tc.devRel, tc.devCSS), tc.ruleID); len(devFound) != 0 {
+			t.Errorf("%s fired on dev stylesheet %s: %v", tc.ruleID, tc.devRel, devFound)
+		}
+	}
+}
+
 // --- Routing ---
 
 func TestColonPathParameterIsReported(t *testing.T) {

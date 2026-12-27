@@ -122,78 +122,42 @@ type createTokenRequest struct {
 
 const maxTokenTTLSeconds = int64(math.MaxInt64 / int64(time.Second))
 
-func (p *TokensPlugin) createTokenHandler() http.HandlerFunc { return p.serveCreateToken }
-
-func (p *TokensPlugin) serveCreateToken(w http.ResponseWriter, r *http.Request) {
-	userID, ok := p.requireSessionUserID(w, r)
-	if !ok {
-		return
+func (p *TokensPlugin) createTokenHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := p.requireSessionUserID(w, r)
+		if !ok {
+			return
+		}
+		snap, err := p.mgr.snapshotCredential(r.Context(), userID)
+		if err != nil {
+			writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+			return
+		}
+		var body createTokenRequest
+		if !decodeJSONLimited(w, r, &body) {
+			return
+		}
+		if body.TTLSeconds < 0 || body.TTLSeconds > maxTokenTTLSeconds {
+			writeAuthError(w, r, http.StatusBadRequest, reasonTokenTTLOutOfRange,
+				map[string]any{"ttl": body.TTLSeconds, "max": maxTokenTTLSeconds})
+			return
+		}
+		spec := TokenSpec{Name: body.Name, Scopes: body.Scopes, TTL: time.Duration(body.TTLSeconds) * time.Second, Prefix: p.prefix}
+		plaintext, rec, ok := p.issueForSession(w, r, userID, snap, spec, p.tokens)
+		if !ok {
+			return
+		}
+		p.tokenCreated(r, rec)
+		writeAuthJSON(w, r, http.StatusOK, map[string]any{
+			"token":     plaintext, // shown exactly ONCE; never retrievable again
+			"id":        rec.ID,
+			"name":      rec.Name,
+			"prefix":    rec.Prefix,
+			"scopes":    rec.Scopes,
+			"expiresAt": rec.ExpiresAt,
+			"createdAt": rec.CreatedAt,
+		})
 	}
-	snap, err := p.mgr.snapshotCredential(r.Context(), userID)
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
-		return
-	}
-	var body createTokenRequest
-	if !decodeJSONLimited(w, r, &body) {
-		return
-	}
-	if body.TTLSeconds < 0 || body.TTLSeconds > maxTokenTTLSeconds {
-		writeAuthError(w, r, http.StatusBadRequest, reasonTokenTTLOutOfRange,
-			map[string]any{"ttl": body.TTLSeconds, "max": maxTokenTTLSeconds})
-		return
-	}
-	ttl := time.Duration(body.TTLSeconds) * time.Second
-	plaintext, rec, ok := p.issueUserToken(w, r, userID, body, ttl)
-	if !ok || !p.keepMintedToken(w, r, userID, snap, rec.ID) {
-		return
-	}
-	p.mgr.emitSecurity(r.Context(), SecurityEvent{
-		Kind: "token.created", UserID: userID, Remote: remoteHost(r),
-		Meta: map[string]string{"token": rec.Prefix, "name": rec.Name},
-	})
-	writeAuthJSON(w, r, http.StatusOK, map[string]any{
-		"token":     plaintext, // shown exactly ONCE; never retrievable again
-		"id":        rec.ID,
-		"name":      rec.Name,
-		"prefix":    rec.Prefix,
-		"scopes":    rec.Scopes,
-		"expiresAt": rec.ExpiresAt,
-		"createdAt": rec.CreatedAt,
-	})
-}
-
-func (p *TokensPlugin) issueUserToken(w http.ResponseWriter, r *http.Request, userID string, body createTokenRequest, ttl time.Duration) (string, APIToken, bool) {
-	plaintext, rec, err := IssueToken(r.Context(), p.tokens, TokenSpec{
-		Name: body.Name, OwnerKind: OwnerKindUser, OwnerID: userID,
-		Scopes: body.Scopes, TTL: ttl, Prefix: p.prefix,
-	})
-	if err == nil {
-		return plaintext, rec, true
-	}
-	if errors.Is(err, ErrInvalidTokenSpec) {
-		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
-		return "", APIToken{}, false
-	}
-	log.Printf("auth: issue token: %v", err)
-	writeAuthError(w, r, http.StatusInternalServerError, reasonCouldNotCreateToken)
-	return "", APIToken{}, false
-}
-
-func (p *TokensPlugin) keepMintedToken(w http.ResponseWriter, r *http.Request, userID string, snap credentialSnapshot, tokenID string) bool {
-	if !snap.moved(r.Context(), p.mgr) && sessionStillHolds(r.Context()) {
-		return true
-	}
-	undo, cancel := undoContext(r.Context())
-	err := p.tokens.Revoke(undo, tokenID, OwnerKindUser, userID)
-	cancel()
-	if err != nil {
-		log.Printf("auth: revoking a token minted across a credential change: %v", err)
-		writeAuthError(w, r, http.StatusInternalServerError, reasonCouldNotCreateToken)
-		return false
-	}
-	writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
-	return false
 }
 
 func (p *TokensPlugin) listTokensHandler() http.HandlerFunc {
@@ -261,3 +225,42 @@ var (
 	_ AuthPlugin       = (*TokensPlugin)(nil)
 	_ AuthPluginRoutes = (*TokensPlugin)(nil)
 )
+
+func (p *TokensPlugin) issueForSession(w http.ResponseWriter, r *http.Request, userID string, snap credentialSnapshot, spec TokenSpec, store APITokenStore) (string, APIToken, bool) {
+	spec.OwnerKind, spec.OwnerID = OwnerKindUser, userID
+	plaintext, rec, err := IssueToken(r.Context(), store, spec)
+	if err != nil {
+		if errors.Is(err, ErrInvalidTokenSpec) {
+			writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
+			return "", APIToken{}, false
+		}
+		log.Printf("auth: issue token: %v", err)
+		writeAuthError(w, r, http.StatusInternalServerError, reasonCouldNotCreateToken)
+		return "", APIToken{}, false
+	}
+	if snap.moved(r.Context(), p.mgr) || !sessionStillHolds(r.Context()) {
+		undo, cancel := undoContext(r.Context())
+		err := p.tokens.Revoke(undo, rec.ID, OwnerKindUser, userID)
+		cancel()
+		if err != nil {
+			log.Printf("auth: revoking a token minted across a credential change: %v", err)
+			writeAuthError(w, r, http.StatusInternalServerError, reasonCouldNotCreateToken)
+			return "", APIToken{}, false
+		}
+		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+		return "", APIToken{}, false
+	}
+	return plaintext, rec, true
+}
+
+func (p *TokensPlugin) tokenCreated(r *http.Request, rec APIToken) {
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind:   "token.created",
+		UserID: rec.OwnerID,
+		Remote: remoteHost(r),
+		Meta: map[string]string{
+			"token": rec.Prefix,
+			"name":  rec.Name,
+		},
+	})
+}

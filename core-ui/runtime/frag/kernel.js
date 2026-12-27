@@ -358,13 +358,11 @@
     },
 
     _toastOrFallback(cfg) {
-      return this.loadModule('headless-feedback')
-        .then(() => {
-          let shown = null;
-          try { shown = this.toast(cfg); } catch (_) {}
-          if (shown == null) try { this._fallbackToast(cfg); } catch (_) {}
-        })
-        .catch(() => { try { this._fallbackToast(cfg); } catch (_) {} });
+      const fb = () => { try { this._fallbackToast(cfg); } catch (_) {} };
+      const run = () => { try { if (this.toast(cfg) != null) return; } catch (_) {} fb(); };
+      if (this.toast) return Promise.resolve(run());
+      if (!document?.createElement) return Promise.resolve();
+      return this.loadModule('headless-feedback').then(run, fb);
     },
 
     // Minimal textContent-only fallback toast when headless-feedback cannot load or has no [data-cui-toast-stack].
@@ -386,7 +384,7 @@
         return n;
       };
       const el = mk('div', 'background:#1f2937;color:#fff;padding:12px 16px;border-radius:6px;font:.9rem system-ui;display:flex;gap:12px');
-      el.setAttribute('role', cfg.variant === 'warning' || cfg.variant === 'danger' ? 'alert' : 'status');
+      el.setAttribute('role', /^(warning|danger|error)$/.test(cfg.variant) ? 'alert' : 'status');
       const t = mk('div', 'flex:1');
       t.appendChild(mk('strong', 'display:block', cfg.title));
       if (cfg.body) t.appendChild(mk('div', '', cfg.body));

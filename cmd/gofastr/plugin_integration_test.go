@@ -35,7 +35,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
-	"gopkg.in/yaml.v3"
 )
 
 func buildMockPluginBinary(t *testing.T, src string, dir, name string) string {
@@ -931,21 +930,7 @@ func TestProjectPluginTrustBuildsGoPackage(t *testing.T) {
 // not succeed.
 func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
 	t.Parallel()
-	var wf struct {
-		Jobs map[string]struct {
-			Needs any    `yaml:"needs"`
-			If    string `yaml:"if"`
-			Steps []struct {
-				Name string            `yaml:"name"`
-				Env  map[string]string `yaml:"env"`
-				Run  string            `yaml:"run"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal([]byte(workflowSource(t, "ci.yml")), &wf); err != nil {
-		t.Fatalf("parse ci.yml: %v", err)
-	}
-	job, ok := wf.Jobs["test"]
+	job, ok := ciJobs(t)["test"]
 	if !ok {
 		t.Fatal("ci.yml has no test job")
 	}
@@ -956,15 +941,65 @@ func TestTestJobFailsClosedOnShardFailure(t *testing.T) {
 		t.Fatal("test job has no steps")
 	}
 	first := job.Steps[0]
-	hasResultEnv := false
-	for _, v := range first.Env {
-		if strings.Contains(v, "needs.test-shards.result") {
-			hasResultEnv = true
+	needs, _ := job.Needs.([]any)
+	bash := findCoverageBash(t)
+	for dependency, variable := range map[string]string{"test-shards": "SHARDS_RESULT", "test-prep": "PREP_RESULT"} {
+		if !slices.Contains(needs, any(dependency)) || first.Env[variable] != "${{ needs."+dependency+".result }}" {
+			t.Fatalf("test must depend on %s and check its result in %s", dependency, variable)
+		}
+		for _, result := range []string{"success", "failure", "skipped", "cancelled", ""} {
+			cmd := exec.Command(bash, "-e", "-c", first.Run)
+			cmd.Env = append(os.Environ(), "SHARDS_RESULT=success", "PREP_RESULT=success", variable+"="+result)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != (result == "success") {
+				t.Errorf("%s=%q: gate returned %v, output %s", dependency, result, err, out)
+			}
 		}
 	}
-	if !hasResultEnv || !strings.Contains(first.Run, "exit 1") {
-		t.Fatalf("test job first step %q must check needs.test-shards.result and exit 1 on non-success (env=%v)", first.Name, first.Env)
+}
+
+//gofastr:test-reads /.github/workflows/ci.yml scripts/merge-test-shards.sh
+func TestMergeRequiresEveryShardMarker(t *testing.T) {
+	bash := findCoverageBash(t)
+	steps := ciJobs(t)["test"].Steps
+	i := slices.IndexFunc(steps, func(s ciStep) bool { return s.Name == "Merge shard outputs" })
+	if i < 0 {
+		t.Fatal("missing shard merge")
 	}
+	count := steps[i].Env["TEST_SHARDS"]
+	n, err := strconv.Atoi(count)
+	if err != nil || n < 1 {
+		t.Fatalf("invalid TEST_SHARDS %q", count)
+	}
+	root := t.TempDir()
+	check := func(wantOK bool) {
+		t.Helper()
+		cmd := exec.Command(bash, "-e", "-c", steps[i].Run)
+		cmd.Dir = filepath.Join("..", "..")
+		cmd.Env = append(os.Environ(), "GITHUB_REF=refs/pull/1/merge", "HOME="+root, "RUNNER_TEMP="+root, "TEST_SHARDS="+count)
+		if out, err := cmd.CombinedOutput(); (err == nil) != wantOK {
+			t.Fatalf("merge with wantOK=%t: %v, %s", wantOK, err, out)
+		}
+	}
+	for shard := range n {
+		id := strconv.Itoa(shard)
+		dir := filepath.Join(root, "shards", "test-shard-"+id)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(dir, "meta.txt")
+		if shard == n-1 {
+			check(false)
+			if err := os.WriteFile(marker, []byte("shard="+count+"\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+		}
+		if err := os.WriteFile(marker, []byte("shard="+id+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
 }
 
 func TestGoPkgShardPartitionAndFastPath(t *testing.T) {

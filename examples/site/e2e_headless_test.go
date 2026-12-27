@@ -233,7 +233,7 @@ func TestE2E_HeadlessLanding_NewsletterIslandRoundTrip(t *testing.T) {
 func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
 	skipShort(t)
 	base := siteE2EServer(t)
-	ctx := siteBrowserCtx(t)
+	ctx := freshSiteBrowserCtx(t)
 	var afterInvalid, afterValid string
 	mustDo(t, ctx, blockRuntime(), chromedp.Navigate(base+landingRoutePath("default")), pageReady(),
 		setCSS(`#hl-subscribe-email`, "not-an-address"), clickCSS(`#hl-newsletter button[type="submit"]`),
@@ -384,7 +384,7 @@ func TestHeadlessDashboardInvoiceSorting(t *testing.T) {
 func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
 	skipShort(t)
 	base := siteE2EServer(t)
-	ctx := siteBrowserCtx(t)
+	ctx := freshSiteBrowserCtx(t)
 	var afterURL string
 	mustDo(t, ctx, blockRuntime(), chromedp.Navigate(base+dashboardRoutePath("contrast")), pageReady(),
 		clickCSS(`#hd-invoices-table th a[href*="sort=amount"]`),

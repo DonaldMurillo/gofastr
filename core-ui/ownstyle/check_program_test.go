@@ -868,8 +868,8 @@ func TestCompileKeyframesRenamedAndReferencesRewritten(t *testing.T) {
 
 func TestCompileDarkSplit(t *testing.T) {
 	out := mustCompile(t, "@media (--dark) { .column { background: var(--color-surface); } }", "board", KindScoped, nil)
-	wantAttr := `@scope ([data-color-scheme="dark"] [data-cui-scope="board"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){.column{background:var(--color-surface)}}`
-	wantMedia := `@media (prefers-color-scheme: dark){@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="board"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){.column{background:var(--color-surface)}}}`
+	wantAttr := `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="board"],:scope[data-cui-scope="board"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal]){.column{background:var(--color-surface)}}}`
+	wantMedia := `@media (prefers-color-scheme: dark){@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"]){@scope ([data-cui-scope="board"],:scope[data-cui-scope="board"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal]){.column{background:var(--color-surface)}}}}`
 	if !strings.Contains(out, wantAttr) || !strings.Contains(out, wantMedia) || strings.Contains(out, `to (:scope [data-cui-scope]>*,[data-cui-internal]){}`) {
 		t.Fatalf("dark split wrong:\n%s", out)
 	}
@@ -877,8 +877,8 @@ func TestCompileDarkSplit(t *testing.T) {
 
 func TestCompileDarkSplitAppRoots(t *testing.T) {
 	out := mustCompile(t, "@media (--dark) { .a { color: red; } }", "app", KindApp, nil)
-	if !strings.Contains(out, `@scope (:root[data-color-scheme="dark"]) to ([data-cui-internal]){.a{color:red}}`) ||
-		!strings.Contains(out, `@scope (:root:not([data-color-scheme="light"])) to ([data-cui-internal]){.a{color:red}}`) {
+	if !strings.Contains(out, `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"],[data-cui-internal]){.a{color:red}}`) ||
+		!strings.Contains(out, `@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"],[data-cui-internal]){.a{color:red}}`) {
 		t.Fatalf("app dark variants missing:\n%s", out)
 	}
 }
@@ -950,8 +950,8 @@ func TestCompileNestedRulesKeepDeclTerminators(t *testing.T) {
 
 func TestCompileDarkNestedInsideMediaLeavesNoJunk(t *testing.T) {
 	out := mustCompile(t, "@media (--above-md) { @media (--dark) { .a { color: red; } } }", "x", KindScoped, nil)
-	want := `@media (min-width: 768px){@scope ([data-color-scheme="dark"] [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}` +
-		`@media (prefers-color-scheme: dark) and (min-width: 768px){@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}`
+	want := `@media (min-width: 768px){@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}}` +
+		`@media (prefers-color-scheme: dark) and (min-width: 768px){@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal]){.a{color:red}}}}`
 	if out != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
 	}
@@ -978,26 +978,26 @@ func TestCompileNoCustomMediaSurvives(t *testing.T) {
 
 func TestCompileDarkNestedInStyleRule(t *testing.T) {
 	tok := defaultTokens(t)
-	attr := `@scope ([data-color-scheme="dark"] [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal])`
-	mediaInner := `@scope (:root:not([data-color-scheme="light"]) [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal])`
+	attr := `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])`
+	mediaInner := `@scope (:root:not([data-color-scheme="light"])) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])`
 
 	out := mustCompile(t, ".a { @media (--dark) { color: var(--color-text); } }", "x", KindScoped, tok)
-	if want := attr + "{.a{color:var(--color-text)}}@media (prefers-color-scheme: dark){" + mediaInner + "{.a{color:var(--color-text)}}}"; out != want {
+	if want := attr + "{.a{color:var(--color-text)}}}@media (prefers-color-scheme: dark){" + mediaInner + "{.a{color:var(--color-text)}}}}"; out != want {
 		t.Fatalf("direct:\ngot  %s\nwant %s", out, want)
 	}
 
 	out = mustCompile(t, ".a { &:hover { @media (--dark) { color: var(--color-primary); } } }", "x", KindScoped, tok)
-	if want := attr + "{.a{&:hover{color:var(--color-primary)}}}@media (prefers-color-scheme: dark){" + mediaInner + "{.a{&:hover{color:var(--color-primary)}}}}"; out != want {
+	if want := attr + "{.a{&:hover{color:var(--color-primary)}}}}@media (prefers-color-scheme: dark){" + mediaInner + "{.a{&:hover{color:var(--color-primary)}}}}}"; out != want {
 		t.Fatalf("deeper:\ngot  %s\nwant %s", out, want)
 	}
 
 	out = mustCompile(t, ".a { color: var(--color-text); @media (--dark) { color: var(--color-primary); } }", "x", KindScoped, tok)
-	if !strings.Contains(out, `{.a{color:var(--color-text)}}`) || !strings.Contains(out, attr+"{.a{color:var(--color-primary)}}") {
+	if !strings.Contains(out, `{.a{color:var(--color-text)}}`) || !strings.Contains(out, attr+"{.a{color:var(--color-primary)}}}") {
 		t.Fatalf("light/dark split wrong:\n%s", out)
 	}
 
 	out = mustCompile(t, ".a { @media (--dark) { .b { color: var(--color-text); } } }", "x", KindScoped, tok)
-	if !strings.Contains(out, attr+"{.a{.b{color:var(--color-text)}}}") {
+	if !strings.Contains(out, attr+"{.a{.b{color:var(--color-text)}}}}") {
 		t.Fatalf("nested rule lost its parent:\n%s", out)
 	}
 }
@@ -1032,14 +1032,14 @@ func TestCompileNonEmptyRulesNeverVanish(t *testing.T) {
 
 func TestCompileDarkChainKeepsSelectorLists(t *testing.T) {
 	tok := defaultTokens(t)
-	attr := `@scope ([data-color-scheme="dark"] [data-cui-scope="x"]) to (:scope [data-cui-scope]>*,[data-cui-internal])`
+	attr := `@scope ([data-color-scheme="dark"]) to ([data-color-scheme="light"]){@scope ([data-cui-scope="x"],:scope[data-cui-scope="x"]) to ([data-color-scheme="light"],:scope [data-cui-scope]>*,[data-cui-internal])`
 	for _, tc := range []struct{ src, want string }{
-		{".a, .b { .c { @media (--dark) { color: var(--color-text); } } }", `{.a,.b{.c{color:var(--color-text)}}}`},
-		{".a, .b { .x & { @media (--dark) { color: var(--color-text); } } }", `{.a,.b{.x &{color:var(--color-text)}}}`},
-		{".a { .c, .d { @media (--dark) { color: var(--color-text); } } }", `{.a{.c,.d{color:var(--color-text)}}}`},
-		{".a { &.on, &:hover { @media (--dark) { color: var(--color-text); } } }", `{.a{&.on,&:hover{color:var(--color-text)}}}`},
-		{".a { @media (--above-md) { @media (--dark) { color: var(--color-text); } } }", `{.a{@media (min-width: 768px){color:var(--color-text)}}}`},
-		{".a { @media (--dark) { .b { @media (--dark) { color: var(--color-text); } } } }", `{.a{.b{color:var(--color-text)}}}`},
+		{".a, .b { .c { @media (--dark) { color: var(--color-text); } } }", `{.a,.b{.c{color:var(--color-text)}}}}`},
+		{".a, .b { .x & { @media (--dark) { color: var(--color-text); } } }", `{.a,.b{.x &{color:var(--color-text)}}}}`},
+		{".a { .c, .d { @media (--dark) { color: var(--color-text); } } }", `{.a{.c,.d{color:var(--color-text)}}}}`},
+		{".a { &.on, &:hover { @media (--dark) { color: var(--color-text); } } }", `{.a{&.on,&:hover{color:var(--color-text)}}}}`},
+		{".a { @media (--above-md) { @media (--dark) { color: var(--color-text); } } }", `{.a{@media (min-width: 768px){color:var(--color-text)}}}}`},
+		{".a { @media (--dark) { .b { @media (--dark) { color: var(--color-text); } } } }", `{.a{.b{color:var(--color-text)}}}}`},
 	} {
 		out := mustCompile(t, tc.src, "x", KindScoped, tok)
 		if !strings.Contains(out, attr+tc.want) || reMediaCustom.MatchString(out) {

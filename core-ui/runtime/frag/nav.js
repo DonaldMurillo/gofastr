@@ -65,6 +65,26 @@
     }
     return null;
   };
+  // Follow manifest entry.redirect chains (<=8 hops), merging query/hash.
+  const _red = (cur) => {
+    let d = null;
+    for (let n = 0; n <= 8; n++) {
+      const to = routeEntry(cur)?.redirect;
+      if (!to || to.includes('/:') || to.includes('{') || !_G._originOK(to)) return d;
+      try {
+        const s = new URL(cur, document.baseURI);
+        d = new URL(routeEntry(to) ? _lp(to) : to, document.baseURI);
+        if (!d.search) d.search = s.search;
+        else if (s.search) {
+          const dp = d.searchParams, keys = new Set(dp.keys());
+          for (const [k, v] of s.searchParams) if (!keys.has(k)) dp.append(k, v);
+        }
+        d.hash ||= s.hash;
+        cur = d.pathname + d.search + d.hash;
+      } catch (_) { return null; }
+    }
+    return null;
+  };
   const sharedDepth = (layouts) => {
     const dom = domChainKeys();
     let d = 0;
@@ -384,6 +404,13 @@
   const loadPage = (path, opts) => {
     if (!_G._originOK(path)) return;
     path = resolvePath(path);
+    const d = _red(path + location.hash);
+    if (d) {
+      path = d.pathname + d.search;
+      if (crossesDocBoundary(path)) { location.replace(path + d.hash); return; }
+      opts = Object.assign({ from: currentPath }, opts);
+      _pushPub(path + d.hash, { replace: true });
+    }
     if (crossesDocBoundary(path)) { location.assign(path); return; }
     const N = _G._navHooks.envelope?.nav;
     if (_G._navBase === null) _G._navBase = opts?.from || currentPath;
@@ -443,7 +470,7 @@
           await _swapCommit(myEpoch, prevPath, path, () => {
             cacheScreen(path, pf.html, pf.title, pf.layer);
             finishNav(path, prevPath, false, swapAtSlot(slot, pf.html), ps, true);
-          }, null, pf.html, pf.title);
+          }, pf, pf.html, pf.title);
           return;
         }
       }
@@ -601,7 +628,8 @@
     if (!h || /^(http|\/\/|#|mailto:|tel:)/.test(h)) return null;
     if (a.matches('[download],[data-cui-rpc],[data-cui-open],[data-cui-nav="off"]')) return null;
     if (a.target && String(a.target).toLowerCase() !== '_self') return null;
-    return routeEntry(resolvePath(h)) ? a : null;
+    const p = resolvePath(h), d = _red(p);
+    return routeEntry(d ? d.pathname : p) ? a : null;
   };
 
   document.addEventListener('click', (e) => {
@@ -609,12 +637,16 @@
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const anchor = _navLink(e.target);
     if (!anchor) return;
-    const href = anchor.getAttribute('href'), fullPath = resolvePath(href);
-    if (crossesDocBoundary(fullPath)) return;
+    const href = anchor.getAttribute('href');
     let navHash = '';
     try { navHash = new URL(href, location.href).hash; } catch (_) {}
+    let fullPath = resolvePath(href);
+    const d = _red(fullPath + navHash);
+    if (d) fullPath = d.pathname + d.search, navHash = d.hash;
+    if (crossesDocBoundary(fullPath)) { if (d) e.preventDefault(), location.assign(fullPath + navHash); return; }
     if (fullPath === currentPath) {
-      if (!navHash) { e._cuiNav = 1; e.preventDefault(); }
+      if (!navHash || d) { e._cuiNav = 1; e.preventDefault(); }
+      if (navHash && d) { _pushPub(fullPath + navHash); scrollToHash(); }
       return;
     }
     e._cuiNav = 1;
@@ -699,7 +731,10 @@
     /** Programmatically navigate to a path (force bypasses cache and refetches current page). */
     navigate(path, { replace = false, force = false } = {}) {
       if (!this._originOK(path)) return;
-      const u = new URL(path, document.baseURI), to = u.pathname + u.search;
+      let u = new URL(path, document.baseURI);
+      const d = _red(u.pathname + u.search + u.hash);
+      if (d) u = d, path = d.pathname + d.search + d.hash;
+      const to = u.pathname + u.search;
       const same = u.href === location.href;
       if (same && !force) return;
       replace ||= same;

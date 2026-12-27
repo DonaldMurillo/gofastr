@@ -65,7 +65,7 @@ func TestBehaviorsArchiveMatchesDisk(t *testing.T) {
 	if len(diskPaths) == 0 {
 		t.Fatal("expected headless *.js files on disk")
 	}
-	entries, err := fs.ReadDir(&behaviorsFS, ".")
+	entries, err := fs.ReadDir(behaviorsFS, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
