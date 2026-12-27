@@ -3294,6 +3294,311 @@ func Start() {
 }`},
 			wantFail: true,
 		},
+		{
+			name: "call-order-conditional-goto-skips-first-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	if b {
+		goto skip
+	}
+	first()
+skip:
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-unconditional-goto-skips-first-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	goto skip
+	first()
+skip:
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-if-else-goto-resumes-at-label-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start(b bool) {
+	if b {
+		goto skip
+	} else {
+		first()
+		return
+	}
+skip:
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-goto-after-first-passes",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func other() {}
+func second() {}
+func Start(b bool) {
+	first()
+	if b {
+		goto skip
+	}
+	other()
+skip:
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-backward-goto-reassigned-var-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func noop() {}
+func second() {}
+func Start(b bool) {
+	f := first
+retry:
+	f()
+	second()
+	f = noop
+	if b {
+		goto retry
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-goto-skips-defer-first-caught",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func prep(b bool) {
+	if b {
+		goto skip
+	}
+	defer first()
+skip:
+	return
+}
+func Start(b bool) {
+	prep(b)
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-trylock-and-release-in-if-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func release() bool {
+	mu.Unlock()
+	return true
+}
+func Start() {
+	if mu.TryLock() && release() {
+		emit()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-trylock-and-keep-in-if-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func keep() bool { return true }
+func Start() {
+	if mu.TryLock() && keep() {
+		emit()
+		mu.Unlock()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-trylock-and-forbidden-rhs-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() bool { return true }
+func Start() {
+	if mu.TryLock() && emit() {
+		mu.Unlock()
+	}
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-not-trylock-or-release-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func release() bool {
+	mu.Unlock()
+	return true
+}
+func Start() {
+	if !mu.TryLock() || release() {
+		emit()
+	} else {
+		emit()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-for-and-switch-trylock-release-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func release() bool {
+	mu.Unlock()
+	return true
+}
+func Start() {
+	for mu.TryLock() && release() {
+		emit()
+		break
+	}
+	switch {
+	case mu.TryLock() && release():
+		emit()
+	}
+	if ok := mu.TryLock(); ok && release() {
+		emit()
+	}
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-nested-rlock-partial-runlock-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func Start() {
+	mu.RLock()
+	mu.RLock()
+	mu.RUnlock()
+	emit()
+	mu.RUnlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-nested-rlock-full-runlock-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func Start() {
+	mu.RLock()
+	mu.RLock()
+	mu.RUnlock()
+	mu.RUnlock()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-nested-rlock-via-helper-retains-outer-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func readHelper() {
+	mu.RLock()
+	defer mu.RUnlock()
+}
+func Start() {
+	mu.RLock()
+	readHelper()
+	emit()
+	mu.RUnlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-nested-rlock-via-helper-after-outer-release-passes",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func readHelper() {
+	mu.RLock()
+	defer mu.RUnlock()
+}
+func Start() {
+	mu.RLock()
+	readHelper()
+	mu.RUnlock()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-nested-rlock-with-tryrlock-and-rrelease-retains-outer-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func rrelease() bool {
+	mu.RUnlock()
+	return true
+}
+func Start() {
+	mu.RLock()
+	if mu.TryRLock() && rrelease() {
+		emit()
+	}
+	mu.RUnlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-nested-rlock-lock-order-partial-runlock-caught",
+			expr: "lock_order(a < b) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var a, b sync.RWMutex
+func Start() {
+	b.RLock()
+	b.RLock()
+	b.RUnlock()
+	a.Lock()
+	a.Unlock()
+	b.RUnlock()
+}`},
+			wantFail: true,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
