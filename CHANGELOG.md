@@ -109,6 +109,11 @@ few lines, and link the PR or the docs page for the rest.
 - **`ShowFolder` works on an `.app` on macOS.** It answered `internal`
   instead of opening the folder in Finder.
 
+- **A generated app's tests no longer fail when another program takes their
+  port.** The server in `e2e_test.go` and `axe_test.go` now picks its own. Your
+  copies are yours to keep: `gofastr generate app gofastr.yml --force` rewrites
+  them along with the rest of the scaffold, so commit first.
+
 - **`gofastr verify` gives advice that compiles, and misses less.** Its rule
   texts named functions that do not exist, such as `auth.BFF` and `ui.Toast`.
   An app that wires auth with `auth.WithBFFPosture` is no longer told that auth

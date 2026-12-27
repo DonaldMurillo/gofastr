@@ -1,11 +1,10 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=cd92baa0d8a08bd5
+//gofastr:generated generator=app kind=scaffold version=dev sum=bec4ab6d5b8361d5
 
 package main
 
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -41,18 +40,16 @@ func TestE2E(t *testing.T) {
 	if err := build.Run(); err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	addr := e2eFreeAddr(t)
 	srv := exec.Command(bin)
 	srv.Dir = dir
-	srv.Env = append(os.Environ(), "PORT="+addr, "GOFASTR_SEMANTIC_COVERAGE=1")
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "GOFASTR_SEMANTIC_COVERAGE=1")
 	srv.Env = append(srv.Env, "DATABASE_URL=file:"+filepath.Join(dir, "e2e.db"))
 	e2eCaptureServerLog(t, srv, dir)
 	if err := srv.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
-	e2eWaitReady(t, base)
+	base := e2eWaitReady(t, srv)
 
 	if code, body := e2eDo(t, e2eClient, "GET", base+"/", ""); code != http.StatusOK || !strings.Contains(body, "ShopFront") {
 		t.Errorf("home page = %d, missing brand? %v", code, !strings.Contains(body, "ShopFront"))
@@ -100,28 +97,33 @@ func e2eCaptureServerLog(t *testing.T, srv *exec.Cmd, dir string) {
 // e2eDo call site share it.
 var e2eClient = &http.Client{Timeout: 10 * time.Second}
 
-func e2eFreeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().String()
+// e2eAnyPort has the server take a free port itself. A port picked here and
+// handed over can go to another process in between.
+const e2eAnyPort = "127.0.0.1:0"
+
+// e2eListening is the base URL srv prints once it listens, or "" before that.
+func e2eListening(srv *exec.Cmd) string {
+	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
+	_, rest, _ := strings.Cut(string(data), "Listening: ")
+	base, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(base)
 }
 
-func e2eWaitReady(t *testing.T, base string) {
+// e2eWaitReady waits until srv answers and returns its base URL.
+func e2eWaitReady(t *testing.T, srv *exec.Cmd) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for ctx.Err() == nil {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r, err := e2eClient.Do(req); err == nil {
-			r.Body.Close()
-			return
+		if base := e2eListening(srv); base != "" {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := e2eClient.Do(req); err == nil {
+				r.Body.Close()
+				return base
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -129,6 +131,7 @@ func e2eWaitReady(t *testing.T, base string) {
 		}
 	}
 	t.Fatal("server did not become ready")
+	return ""
 }
 
 // e2eDo runs one request and returns the status code + body. A non-empty

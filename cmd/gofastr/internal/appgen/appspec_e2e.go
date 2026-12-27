@@ -308,26 +308,7 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 		b.WriteString("\t\tt.Setenv(\"ADMIN_SEED_PASSWORD\", adminPass)\n")
 		b.WriteString("\t}\n")
 	}
-	b.WriteString("\tdir := t.TempDir()\n")
-	b.WriteString("\tbin := filepath.Join(dir, \"app\")\n")
-	b.WriteString("\tif runtime.GOOS == \"windows\" {\n\t\tbin += \".exe\"\n\t}\n")
-	b.WriteString("\tbuild := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")\n")
-	b.WriteString("\tbuild.Stderr = os.Stderr\n")
-	b.WriteString("\tif err := build.Run(); err != nil { t.Fatalf(\"build: %v\", err) }\n")
-	b.WriteString("\taddr := e2eFreeAddr(t)\n")
-	b.WriteString("\tsrv := exec.Command(bin)\n")
-	b.WriteString("\tsrv.Dir = dir\n")
-	if isPostgres {
-		b.WriteString("\tdbURL := e2ePostgresDSN(t)\n")
-		b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+addr, \"DATABASE_URL=\"+dbURL, \"DB_DRIVER=postgres\")\n")
-	} else {
-		b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+addr, \"DATABASE_URL=file:\"+filepath.Join(dir, \"axe.db\"))\n")
-	}
-	b.WriteString("\te2eCaptureServerLog(t, srv, dir)\n")
-	b.WriteString("\tif err := srv.Start(); err != nil { t.Fatalf(\"start: %v\", err) }\n")
-	b.WriteString("\tt.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })\n")
-	b.WriteString("\tbase := \"http://\" + addr\n")
-	b.WriteString("\te2eWaitReady(t, base)\n\n")
+	b.WriteString("\tbase := axeStartApp(t)\n\n")
 	b.WriteString("\tgated := map[string]bool{}\n")
 	b.WriteString("\tfor _, p := range axeGatedPages {\n\t\tgated[p] = true\n\t}\n\n")
 	b.WriteString("\t// Anonymous pass: every public (and guest-only) page. Pages that\n")
@@ -340,9 +321,7 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 	b.WriteString("\t\t\tneedsAuth = append(needsAuth, page)\n")
 	b.WriteString("\t\t\tcontinue\n")
 	b.WriteString("\t\t}\n")
-	b.WriteString("\t\tfor _, scheme := range axetest.Schemes {\n")
-	b.WriteString("\t\t\taxeScanOne(t, anon, base, page, scheme)\n")
-	b.WriteString("\t\t}\n")
+	b.WriteString("\t\taxeScanPage(t, anon, base, page)\n")
 	b.WriteString("\t}\n\n")
 	if login {
 		b.WriteString("\t// Authenticated pass: gated screens + owned extras, in a SEPARATE\n")
@@ -358,9 +337,7 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 		b.WriteString("\t\tfor _, page := range needsAuth {\n")
 		b.WriteString("\t\t\tif seen[page] {\n\t\t\t\tcontinue\n\t\t\t}\n")
 		b.WriteString("\t\t\tseen[page] = true\n")
-		b.WriteString("\t\t\tfor _, scheme := range axetest.Schemes {\n")
-		b.WriteString("\t\t\t\taxeScanOne(t, authed, base, page, scheme)\n")
-		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t\taxeScanPage(t, authed, base, page)\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t}\n")
 	} else {
@@ -369,12 +346,37 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 		b.WriteString("\t\tt.Errorf(\"gated screens %v cannot be scanned: no seeded admin. Set app.admin.seed_email/seed_password (or extend this test with your own login) so the gate can cover them; unscanned gated screens fail strict dev boot\", needsAuth)\n")
 		b.WriteString("\t}\n")
 		b.WriteString("\tfor _, page := range axeExtraPages {\n")
-		b.WriteString("\t\tfor _, scheme := range axetest.Schemes {\n")
-		b.WriteString("\t\t\taxeScanOne(t, anon, base, page, scheme)\n")
-		b.WriteString("\t\t}\n")
+		b.WriteString("\t\taxeScanPage(t, anon, base, page)\n")
 		b.WriteString("\t}\n")
 	}
 	b.WriteString("}\n\n")
+
+	b.WriteString("// axeStartApp builds and starts the app, and returns its base URL.\n")
+	b.WriteString("func axeStartApp(t *testing.T) string {\n\tt.Helper()\n")
+	b.WriteString("\tdir := t.TempDir()\n")
+	b.WriteString("\tbin := filepath.Join(dir, \"app\")\n")
+	b.WriteString("\tif runtime.GOOS == \"windows\" {\n\t\tbin += \".exe\"\n\t}\n")
+	b.WriteString("\tbuild := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")\n")
+	b.WriteString("\tbuild.Stderr = os.Stderr\n")
+	b.WriteString("\tif err := build.Run(); err != nil { t.Fatalf(\"build: %v\", err) }\n")
+	b.WriteString("\tsrv := exec.Command(bin)\n")
+	b.WriteString("\tsrv.Dir = dir\n")
+	if isPostgres {
+		b.WriteString("\tdbURL := e2ePostgresDSN(t)\n")
+		b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+e2eAnyPort, \"DATABASE_URL=\"+dbURL, \"DB_DRIVER=postgres\")\n")
+	} else {
+		b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+e2eAnyPort, \"DATABASE_URL=file:\"+filepath.Join(dir, \"axe.db\"))\n")
+	}
+	b.WriteString("\te2eCaptureServerLog(t, srv, dir)\n")
+	b.WriteString("\tif err := srv.Start(); err != nil { t.Fatalf(\"start: %v\", err) }\n")
+	b.WriteString("\tt.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })\n")
+	b.WriteString("\treturn e2eWaitReady(t, srv)\n}\n\n")
+
+	b.WriteString("// axeScanPage scans one page in every color scheme.\n")
+	b.WriteString("func axeScanPage(t *testing.T, browser context.Context, base, page string) {\n\tt.Helper()\n")
+	b.WriteString("\tfor _, scheme := range axetest.Schemes {\n")
+	b.WriteString("\t\taxeScanOne(t, browser, base, page, scheme)\n")
+	b.WriteString("\t}\n}\n\n")
 
 	b.WriteString("// axeMatchesGatedPattern reports whether a concrete page path matches\n")
 	b.WriteString("// one of the gated dynamic route patterns (segment-wise; \":\" and \"{\"\n")
@@ -555,7 +557,7 @@ func e2eGoSlice(ss []string) string {
 func (g *e2eTestGen) writeImports() {
 	g.b.WriteString("package main\n\n")
 	g.b.WriteString("import (\n")
-	imports := []string{"context", "io", "net", "net/http", "os", "os/exec", "path/filepath", "runtime", "strings", "testing", "time"}
+	imports := []string{"context", "io", "net/http", "os", "os/exec", "path/filepath", "runtime", "strings", "testing", "time"}
 	if g.needsAuthClient {
 		imports = append(imports, "net/http/cookiejar", "net/url")
 	}
@@ -612,7 +614,6 @@ func (g *e2eTestGen) writeServerStart() {
 	g.b.WriteString("\tbuild := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")\n")
 	g.b.WriteString("\tbuild.Stderr = os.Stderr\n")
 	g.b.WriteString("\tif err := build.Run(); err != nil { t.Fatalf(\"build: %v\", err) }\n")
-	g.b.WriteString("\taddr := e2eFreeAddr(t)\n")
 	g.b.WriteString("\tsrv := exec.Command(bin)\n")
 	g.b.WriteString("\tsrv.Dir = dir\n")
 	if g.bp.App.PWA.Enabled {
@@ -620,7 +621,7 @@ func (g *e2eTestGen) writeServerStart() {
 		g.b.WriteString("\t// The server serves its static directory relative to where it runs.\n")
 		g.b.WriteString(fmt.Sprintf("\tif err := os.CopyFS(filepath.Join(dir, %q), os.DirFS(%q)); err != nil { t.Fatalf(\"copy static dir: %%v\", err) }\n", staticDir, staticDir))
 	}
-	g.b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+addr, \"GOFASTR_SEMANTIC_COVERAGE=1\")\n")
+	g.b.WriteString("\tsrv.Env = append(os.Environ(), \"PORT=\"+e2eAnyPort, \"GOFASTR_SEMANTIC_COVERAGE=1\")\n")
 	if g.isPostgres {
 		g.b.WriteString("\tdbURL := e2ePostgresDSN(t)\n")
 		g.b.WriteString("\tsrv.Env = append(srv.Env, \"DATABASE_URL=\"+dbURL, \"DB_DRIVER=postgres\")\n")
@@ -630,8 +631,7 @@ func (g *e2eTestGen) writeServerStart() {
 	g.b.WriteString("\te2eCaptureServerLog(t, srv, dir)\n")
 	g.b.WriteString("\tif err := srv.Start(); err != nil { t.Fatalf(\"start: %v\", err) }\n")
 	g.b.WriteString("\tt.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })\n")
-	g.b.WriteString("\tbase := \"http://\" + addr\n")
-	g.b.WriteString("\te2eWaitReady(t, base)\n\n")
+	g.b.WriteString("\tbase := e2eWaitReady(t, srv)\n\n")
 }
 
 func (g *e2eTestGen) writePublicScreens() {
@@ -749,6 +749,46 @@ func (g *e2eTestGen) writeCRUDLifecycle() {
 	}
 }
 
+// e2eReadyHelpers start the generated tests' server on a port of its own.
+const e2eReadyHelpers = `// e2eAnyPort has the server take a free port itself. A port picked here and
+// handed over can go to another process in between.
+const e2eAnyPort = "127.0.0.1:0"
+
+// e2eListening is the base URL srv prints once it listens, or "" before that.
+func e2eListening(srv *exec.Cmd) string {
+	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
+	_, rest, _ := strings.Cut(string(data), "Listening: ")
+	base, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(base)
+}
+
+// e2eWaitReady waits until srv answers and returns its base URL.
+func e2eWaitReady(t *testing.T, srv *exec.Cmd) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for ctx.Err() == nil {
+		if base := e2eListening(srv); base != "" {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := e2eClient.Do(req); err == nil {
+				r.Body.Close()
+				return base
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	t.Fatal("server did not become ready")
+	return ""
+}
+
+`
+
 func (g *e2eTestGen) writeHelpers() {
 	g.b.WriteString("func e2eCaptureServerLog(t *testing.T, srv *exec.Cmd, dir string) {\n")
 	g.b.WriteString("\tt.Helper()\n")
@@ -771,8 +811,7 @@ func (g *e2eTestGen) writeHelpers() {
 	g.b.WriteString("// shape). e2eWaitReady, the sitemap fetch in axe_test.go, and every\n")
 	g.b.WriteString("// e2eDo call site share it.\n")
 	g.b.WriteString("var e2eClient = &http.Client{Timeout: 10 * time.Second}\n\n")
-	g.b.WriteString("func e2eFreeAddr(t *testing.T) string {\n\tt.Helper()\n\tl, err := net.Listen(\"tcp\", \"127.0.0.1:0\")\n\tif err != nil { t.Fatal(err) }\n\tdefer l.Close()\n\treturn l.Addr().String()\n}\n\n")
-	g.b.WriteString("func e2eWaitReady(t *testing.T, base string) {\n\tt.Helper()\n\tctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)\n\tdefer cancel()\n\tfor ctx.Err() == nil {\n\t\treq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+\"/\", nil)\n\t\tif err != nil { t.Fatal(err) }\n\t\tif r, err := e2eClient.Do(req); err == nil { r.Body.Close(); return }\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\tcase <-time.After(100 * time.Millisecond):\n\t\t}\n\t}\n\tt.Fatal(\"server did not become ready\")\n}\n\n")
+	g.b.WriteString(e2eReadyHelpers)
 	g.b.WriteString("// e2eDo runs one request and returns the status code + body. A non-empty\n")
 	g.b.WriteString("// body is sent as JSON. Network errors fail the test.\n")
 	g.b.WriteString("func e2eDo(t *testing.T, client *http.Client, method, u, body string) (int, string) {\n")

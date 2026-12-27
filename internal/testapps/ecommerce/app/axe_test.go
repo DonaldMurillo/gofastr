@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=b08c8b41b985e2f0
+//gofastr:generated generator=app kind=scaffold version=dev sum=b0baa5f3e953290a
 
 package main
 
@@ -58,27 +58,7 @@ func TestAxeEveryScreen(t *testing.T) {
 		adminPass = "axe-seed-admin-pw"
 		t.Setenv("ADMIN_SEED_PASSWORD", adminPass)
 	}
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "app")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Stderr = os.Stderr
-	if err := build.Run(); err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	addr := e2eFreeAddr(t)
-	srv := exec.Command(bin)
-	srv.Dir = dir
-	srv.Env = append(os.Environ(), "PORT="+addr, "DATABASE_URL=file:"+filepath.Join(dir, "axe.db"))
-	e2eCaptureServerLog(t, srv, dir)
-	if err := srv.Start(); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
-	base := "http://" + addr
-	e2eWaitReady(t, base)
+	base := axeStartApp(t)
 
 	gated := map[string]bool{}
 	for _, p := range axeGatedPages {
@@ -95,9 +75,7 @@ func TestAxeEveryScreen(t *testing.T) {
 			needsAuth = append(needsAuth, page)
 			continue
 		}
-		for _, scheme := range axetest.Schemes {
-			axeScanOne(t, anon, base, page, scheme)
-		}
+		axeScanPage(t, anon, base, page)
 	}
 
 	// Authenticated pass: gated screens + owned extras, in a SEPARATE
@@ -115,10 +93,40 @@ func TestAxeEveryScreen(t *testing.T) {
 				continue
 			}
 			seen[page] = true
-			for _, scheme := range axetest.Schemes {
-				axeScanOne(t, authed, base, page, scheme)
-			}
+			axeScanPage(t, authed, base, page)
 		}
+	}
+}
+
+// axeStartApp builds and starts the app, and returns its base URL.
+func axeStartApp(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "app")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	srv := exec.Command(bin)
+	srv.Dir = dir
+	srv.Env = append(os.Environ(), "PORT="+e2eAnyPort, "DATABASE_URL=file:"+filepath.Join(dir, "axe.db"))
+	e2eCaptureServerLog(t, srv, dir)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Process.Kill(); _, _ = srv.Process.Wait() })
+	return e2eWaitReady(t, srv)
+}
+
+// axeScanPage scans one page in every color scheme.
+func axeScanPage(t *testing.T, browser context.Context, base, page string) {
+	t.Helper()
+	for _, scheme := range axetest.Schemes {
+		axeScanOne(t, browser, base, page, scheme)
 	}
 }
 
