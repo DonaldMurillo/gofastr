@@ -717,7 +717,7 @@ func looksLikeNewDecl(line string) bool {
 		"declare ", "abstract ", "function ", "async function ", "class ",
 		"interface ", "type ", "enum ", "namespace ", "module ", "const ", "let ", "var ",
 		"pub ", "pub(", "use ", "fn ", "async fn ", "unsafe fn ", "default ",
-		"const fn ", "extern ", "static ", "struct ", "trait ", "unsafe trait ",
+		"const fn ", "extern ", "static ", "struct ", "union ", "trait ", "unsafe trait ",
 		"impl ", "impl<", "unsafe impl ", "mod ", "macro_rules!", "#[",
 	} {
 		if strings.HasPrefix(s, pref) {
@@ -1016,7 +1016,8 @@ func isJSWordByte(ch byte) bool {
 var (
 	reJSFunc               = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([A-Za-z_$][A-Za-z0-9_$]*)\s*[<(]`)
 	reJSVarDecl            = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b(.*)$`)
-	reJSVarDeclPrefix      = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+`)
+	reJSDestructVar        = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\b\s*[\{\[]`)
+	reJSVarDeclPrefix      = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const|let|var)\b\s*`)
 	reJSIdentArrow         = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*\s*=>`)
 	reJSClass              = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSAnonDefaultClass   = regexp.MustCompile(`^\s*export\s+default\s+(?:abstract\s+)?class(?:\s*(?:<|\{)|\s+(?:extends|implements)\b)`)
@@ -1318,14 +1319,23 @@ func (st *jsSurfaceState) stepDecl(i int, sline string) int {
 }
 
 func (st *jsSurfaceState) recordLocalDecl(i int, sline string) (int, bool) {
+	if reJSDestructVar.MatchString(sline) {
+		items, nextIdx := jsValueDeclSurface(st.lines, st.structLines, i)
+		for _, item := range items {
+			for _, nm := range extractJSVarDeclNames(item) {
+				st.localDecls[nm] = append(st.localDecls[nm], item)
+			}
+		}
+		return nextIdx, true
+	}
 	name, items, isType, nextIdx, ok := jsLocalDeclSurface(st.lines, st.structLines, i)
 	if !ok {
 		return i, false
 	}
 	if !isType && len(items) > 1 && reJSVarDecl.MatchString(sline) {
 		for _, item := range items {
-			if m := reJSVarDecl.FindStringSubmatch(item); m != nil {
-				st.localDecls[m[1]] = append(st.localDecls[m[1]], item)
+			for _, nm := range extractJSVarDeclNames(item) {
+				st.localDecls[nm] = append(st.localDecls[nm], item)
 			}
 		}
 		return nextIdx, true
@@ -1341,7 +1351,7 @@ func jsAmbientDeclStarts(sline string) bool {
 	if strings.TrimSpace(sline) == "" {
 		return false
 	}
-	if reJSNamespace.MatchString(sline) {
+	if reJSNamespace.MatchString(sline) || reJSDestructVar.MatchString(sline) {
 		return true
 	}
 	nm, _ := jsTopLevelDeclInfo(sline)
@@ -1809,23 +1819,21 @@ func skipQuotedStr(s string, start int) int {
 
 func splitTopLevelComma(s string) []string {
 	var parts []string
-	depth := 0
+	paren, bracket, brace := 0, 0, 0
 	start := 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '\'', '"':
 			i = skipQuotedStr(s, i)
-		case '{':
-			depth++
-		case '}':
-			depth = max(0, depth-1)
 		case ',':
-			if depth == 0 {
+			if paren == 0 && bracket == 0 && brace == 0 {
 				if part := strings.TrimSpace(s[start:i]); part != "" {
 					parts = append(parts, part)
 				}
 				start = i + 1
 			}
+		default:
+			updateRustDelims(s[i], &paren, &bracket, &brace)
 		}
 	}
 	if tail := strings.TrimSpace(s[start:]); tail != "" {
@@ -2006,6 +2014,10 @@ func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
 		return items, stmtEnd
 	}
 	sline := structLines[i]
+	if reJSDestructVar.MatchString(sline) {
+		stmt, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
+		return []string{stmt}, stmtEnd
+	}
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, i)
 	nextIdx := endIdx
 	if bodyCol >= 0 {
@@ -2030,7 +2042,7 @@ func jsValueDeclSurface(lines, structLines []string, i int) ([]string, int) {
 }
 
 func jsMultiVarDeclSurface(lines, structLines []string, i int) ([]string, int, bool) {
-	if !reJSVarDecl.MatchString(structLines[i]) {
+	if !reJSVarDecl.MatchString(structLines[i]) && !reJSDestructVar.MatchString(structLines[i]) {
 		return nil, i, false
 	}
 	_, stmtEnd := collectStatementUntilSemiOrClose(lines, structLines, i)
@@ -2059,6 +2071,85 @@ func jsMultiVarDeclSurface(lines, structLines []string, i int) ([]string, int, b
 		out = append(out, jsSingleVarDeclaratorSurface(prefix, rawD, structD))
 	}
 	return out, stmtEnd, true
+}
+
+func extractJSVarDeclNames(stmt string) []string {
+	loc := reJSVarDeclPrefix.FindStringIndex(stmt)
+	if loc == nil {
+		return nil
+	}
+	rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt[loc[1]:]), ";"))
+	lhs := rest
+	if eq := findJSTopLevelAssign(rest); eq >= 0 {
+		lhs = strings.TrimSpace(rest[:eq])
+	}
+	if col := findTopLevelColon(lhs); col >= 0 {
+		lhs = strings.TrimSpace(lhs[:col])
+	}
+	var out []string
+	collectJSBindingPatternNames(lhs, &out)
+	return out
+}
+
+func findJSTopLevelAssign(s string) int {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"', '`':
+			i = skipQuotedStr(s, i)
+		case '=':
+			if paren == 0 && bracket == 0 && brace == 0 && (i+1 >= len(s) || (s[i+1] != '>' && s[i+1] != '=')) {
+				return i
+			}
+		default:
+			updateRustDelims(s[i], &paren, &bracket, &brace)
+		}
+	}
+	return -1
+}
+
+func collectJSBindingPatternNames(pattern string, out *[]string) {
+	p := strings.TrimSpace(pattern)
+	p = strings.TrimSpace(strings.TrimPrefix(p, "..."))
+	if eq := findJSTopLevelAssign(p); eq >= 0 {
+		p = strings.TrimSpace(p[:eq])
+	}
+	if p == "" {
+		return
+	}
+	if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
+		collectJSObjectPatternNames(p[1:len(p)-1], out)
+		return
+	}
+	if strings.HasPrefix(p, "[") && strings.HasSuffix(p, "]") {
+		for _, part := range splitTopLevelComma(p[1 : len(p)-1]) {
+			collectJSBindingPatternNames(part, out)
+		}
+		return
+	}
+	if isJSIdent(p) {
+		*out = append(*out, p)
+	}
+}
+
+func collectJSObjectPatternNames(inner string, out *[]string) {
+	for _, entry := range splitTopLevelComma(inner) {
+		e := strings.TrimSpace(entry)
+		if strings.HasPrefix(e, "...") {
+			collectJSBindingPatternNames(e[3:], out)
+			continue
+		}
+		if eq := findJSTopLevelAssign(e); eq >= 0 {
+			e = strings.TrimSpace(e[:eq])
+		}
+		if col := findTopLevelColon(e); col >= 0 {
+			collectJSBindingPatternNames(e[col+1:], out)
+			continue
+		}
+		if isJSIdent(e) {
+			*out = append(*out, e)
+		}
+	}
 }
 
 func splitJSVarDeclaratorSpans(s string) [][2]int {
@@ -2849,7 +2940,8 @@ func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, lo
 	}
 	if m := rePyClass.FindStringSubmatch(line); m != nil {
 		header, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, 0)
-		items := pyClassSurfaceItems(m[2], header, decs, lines[headerEnd+1:end], structLines[headerEnd+1:end])
+		bodyLines, structBody := pyClassBodyLines(lines, structLines, i, headerEnd, end)
+		items := pyClassSurfaceItems(m[2], header, decs, bodyLines, structBody)
 		if strings.HasPrefix(m[2], "_") {
 			localDecls[m[2]] = append(localDecls[m[2]], items...)
 			return nil, headerEnd
@@ -2857,6 +2949,67 @@ func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, lo
 		return items, headerEnd
 	}
 	return pyTopLevelVarSurface(lines, structLines, i, localDecls)
+}
+
+func pyClassBodyLines(lines, structLines []string, startIdx, headerEnd, end int) ([]string, []string) {
+	if colonCol := findPyHeaderColon(structLines, startIdx, headerEnd); colonCol >= 0 {
+		n := min(len(lines[headerEnd]), len(structLines[headerEnd]))
+		if colonCol+1 < n {
+			rawTail, structTail := lines[headerEnd][colonCol+1:n], structLines[headerEnd][colonCol+1:n]
+			if strings.TrimSpace(structTail) != "" {
+				return splitPyInlineSuite(rawTail, structTail)
+			}
+		}
+	}
+	return lines[headerEnd+1 : end], structLines[headerEnd+1 : end]
+}
+
+func findPyHeaderColon(structLines []string, startIdx, headerEnd int) int {
+	paren, bracket := 0, 0
+	for i := startIdx; i <= headerEnd && i < len(structLines); i++ {
+		sline := structLines[i]
+		for j := 0; j < len(sline); j++ {
+			switch sline[j] {
+			case '(':
+				paren++
+			case ')':
+				paren = max(0, paren-1)
+			case '[':
+				bracket++
+			case ']':
+				bracket = max(0, bracket-1)
+			case ':':
+				if paren == 0 && bracket == 0 && i == headerEnd {
+					return j
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func splitPyInlineSuite(rawTail, structTail string) ([]string, []string) {
+	n := min(len(rawTail), len(structTail))
+	var rawOut, structOut []string
+	paren, bracket, brace := 0, 0, 0
+	start := 0
+	for j := 0; j < n; j++ {
+		ch := structTail[j]
+		if paren == 0 && bracket == 0 && brace == 0 && ch == ';' {
+			if r, s := trimAlignedPair(rawTail[start:j], structTail[start:j]); s != "" {
+				rawOut = append(rawOut, r)
+				structOut = append(structOut, s)
+			}
+			start = j + 1
+			continue
+		}
+		updateRustDelims(ch, &paren, &bracket, &brace)
+	}
+	if r, s := trimAlignedPair(rawTail[start:n], structTail[start:n]); s != "" {
+		rawOut = append(rawOut, r)
+		structOut = append(structOut, s)
+	}
+	return rawOut, structOut
 }
 
 func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []string) []string {
@@ -3095,7 +3248,8 @@ func pyClassMemberAt(className string, bodyLines, structBody []string, i, member
 			return nil, next
 		}
 		qual := className + "." + m[2]
-		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), nil, bodyLines[headerEnd+1:end], structBody[headerEnd+1:end])
+		subRaw, subStruct := pyClassBodyLines(bodyLines, structBody, i, headerEnd, end)
+		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), nil, subRaw, subStruct)
 		return nested, next
 	}
 	return nil, i
@@ -3209,7 +3363,8 @@ func pyClassFieldsSurface(lines, structLines []string) string {
 			continue
 		}
 		_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
-		out = append(out, pyBodyFields(m[2], lines[headerEnd+1:end], structLines[headerEnd+1:end], false, false)...)
+		bodyLines, structBody := pyClassBodyLines(lines, structLines, i, headerEnd, end)
+		out = append(out, pyBodyFields(m[2], bodyLines, structBody, false, false)...)
 		i = headerEnd
 	}
 	slices.Sort(out)
@@ -3296,8 +3451,8 @@ func pyBlockEnd(structLines []string, startIdx, baseIndent int) int {
 
 var (
 	reRsFn         = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:"[^"]*"\s+)?)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsType       = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsFieldBlock = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsType       = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|union|trait|type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsFieldBlock = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPubTrait   = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPubOrAssoc = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|type)\s+`)
 	reRsPubUse     = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+use\b`)
@@ -3474,10 +3629,10 @@ func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
 }
 
 var (
-	reRsPrivType       = regexp.MustCompile(`^\s*(?:struct|enum|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivType       = regexp.MustCompile(`^\s*(?:struct|enum|union|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivTypeAlias  = regexp.MustCompile(`^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivConst      = regexp.MustCompile(`^\s*const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:`)
-	reRsPrivStructEnum = regexp.MustCompile(`^\s*(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivStructEnum = regexp.MustCompile(`^\s*(?:struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivTrait      = regexp.MustCompile(`^\s*(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivMod        = regexp.MustCompile(`^\s*mod\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
 	reRsPrivUse        = regexp.MustCompile(`^\s*use\b`)
