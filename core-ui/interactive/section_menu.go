@@ -891,13 +891,6 @@ func writeSectionMenuGroup(b *strings.Builder, ctx context.Context, g SectionGro
 	b.WriteString(`</details>`)
 }
 
-func sectionMenuLink(it SectionItem, cls string) render.HTML {
-	var b strings.Builder
-	b.Grow(64 + len(cls) + len(it.Href) + len(it.Label))
-	writeSectionMenuLink(&b, it, cls)
-	return render.Raw(b.String())
-}
-
 func writeSectionMenuLink(b *strings.Builder, it SectionItem, cls string) {
 	if it.Href == "" {
 		panic("html: Link requires Href")
