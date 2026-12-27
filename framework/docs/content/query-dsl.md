@@ -83,7 +83,7 @@ Use `.order(created_at)` for ascending order. Both `.order(-created_at)`
 and `.order(created_at desc)` sort newest first. A descending sort cannot
 be combined with `.after(...)`.
 
-> **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user.
+> **Security warning:** `dsl.BuildDSLQuery` checks field names, `Hidden`, and `NoQuery`, but it applies **no** `OwnerField`, `MultiTenant`, `ReadScope`, or `SoftDelete` scoping. Always append your caller/tenant/soft-delete predicates to `qb` before executing it on behalf of a user, or use `crud.TypedQuery`, which enforces `OwnerField`, `MultiTenant`, and `SoftDelete` automatically (failing closed when `ctx` carries no owner on an `OwnerField` entity unless opted in with `owner.AllowCrossOwner(ctx)`).
 
 ## SQL builders (`core/query`)
 
@@ -101,9 +101,13 @@ With no assignments, `UpdateBuilder.Build` panics with
 SQL. When building updates from optional fields, handle the no-fields case
 before calling `Build`.
 
-### Sort, cursor, and column identifiers
+### Table, column, sort and cursor names
 
-`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`), keyword-quoting every unquoted keyword part and scrubbing raw expressions to keyword-quoted identifiers. Column lists preserve comment markers inside closed double-quoted identifiers while iteratively stripping unquoted `--`, `/*`, and `*/`.
+`Order`, `OrderPinNulls`, `OrderTerm`, and `Cursor` accept plain, dotted, or double-quoted SQL identifiers (such as `"first name"`, `"a.b"`, `"weird""name"`, or `"posts".order`). Every unquoted keyword part is quoted for you.
+
+Table names take the same forms, and `From` and `Join` also take an alias (`posts AS p`). `Select`, `Matching` and `Returning` also take `*`, `posts.*`, an integer literal, and a name followed by `||''`, such as `created_at||''`. `Columns` and `Set` take one name with no dot.
+
+The builders refuse any other name, including one with a stray space: it is written as `!`, and the database reports a syntax error when the statement runs. Earlier releases removed the bad characters and used what was left, which could be another table or column. Write an expression such as `lower(name)` in SQL yourself instead of passing it as a name.
 
 ## MCP tool arguments
 

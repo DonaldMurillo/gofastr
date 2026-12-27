@@ -54,6 +54,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: the query builders refuse a malformed table or column name.**
+  `query.Select`, `Insert`, `Update`, `Delete`, `Count`, joins, `Order` and
+  `Cursor` used to remove the bad characters and run with the rest, so
+  `Delete("po-sts")` deleted from `posts`. The statement now fails with a
+  database syntax error. If you pass an expression such as `COUNT(*)` or
+  `lower(name)` as a name, write that query in SQL. See
+  [names the builders accept](framework/docs/content/query-dsl.md#table-column-sort-and-cursor-names).
+
 - **Admin and telemetry pages write times in the reader's browser zone**
   instead of UTC. To keep UTC as the default, set
   `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
@@ -63,7 +71,45 @@ few lines, and link the PR or the docs page for the rest.
   `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
   `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
 
+- **BREAKING:** `TypedQuery` (`Find`, `First`, `Count`, `Exists`, `UpdateAll`,
+  `DeleteAll`) on owner-scoped entities (`Scope.OwnerField`) now fails closed
+  with an error when `ctx` carries no owner instead of reading or mutating
+  across all owners. Wrap `ctx` with `owner.AllowCrossOwner(ctx)` in background
+  jobs or admin Go callers when cross-owner access is intended. See
+  [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi-in-process-reads)
+  (PR #1279).
+
+- **BREAKING:** An API token that holds only `admin:access` no longer reads or
+  writes, through the admin, an entity that declares `Access`. Give the token
+  the permissions those entities name in `Access` too, such as `posts:read`. A
+  create, update or delete the entity leaves blank needs `<table>:write`.
+  Browser sessions are unaffected.
+  See [Admin](framework/docs/content/admin.md) (PR #1279).
+
+- **Tools wrapped with `mcp.Gated` no longer show their name to callers they
+  refuse.** `tools/list` and `list_changed` leave them out, as they already did
+  for `mcp.WithToolGate`. To show the name on purpose, check permission inside
+  the tool's handler instead of gating it. See
+  [MCP](framework/docs/content/mcp.md).
+
 ### Fixed
+
+- **Two copies of one inbound webhook that arrive together run once, not twice.**
+  This needs a `Queue`, a `DedupeKeyFunc` and `SQLInboundStore` or
+  `MemoryInboundStore`. A second delivery that arrives while the first is still
+  being queued now gets a 503 with `Retry-After`, and so does a first delivery
+  whose dedupe claim could not be committed. Senders that retry on 5xx need no
+  change. A custom `InboundStore` works as before, so two copies that arrive
+  together can still both run. Older replicas do not know these claims, so
+  replace them all in one deploy. Before a downgrade, pause the sender or drain
+  the inbound queue. After one, do not replay inbound jobs that failed on the
+  newer version: the older one can run a delivery that a retry already replaced.
+
+- **A Postgres queue in a named schema keeps its scheduler tables on upgrade.**
+  Long `schema.table` names were cut differently before. Existing schedules,
+  occurrences, leases and indexes stay under the names they have. A new install
+  uses the new names, so rolling it back to an older release starts that
+  release's scheduler on empty tables.
 
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
   minimised one. It did nothing while the window was hidden, which is where

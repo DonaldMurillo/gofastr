@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -102,4 +104,48 @@ func (d *deleteOnMarkStore) MarkTwoFactorVerified(ctx context.Context, token str
 
 func (d *deleteOnMarkStore) MarkPendingTwoFactor(ctx context.Context, token string) error {
 	return d.SessionStore.(SessionPendingMarker).MarkPendingTwoFactor(ctx, token)
+}
+
+// Completing 2FA enrollment (/auth/2fa/verify) elevates the session to
+// TwoFactorVerified and must rotate the session token against fixation,
+// deleting the pre-verify token and issuing a fresh stepped-up cookie.
+func TestTwoFAVerifyRotatesTheSession(t *testing.T) {
+	mgr, _, _, preVerify := newTwoFATestEnv(t)
+	r := mountRoutes(mgr)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/2fa/enroll", nil)
+	req.AddCookie(&http.Cookie{Name: "session_id", Value: preVerify})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll: %d %s", w.Code, w.Body.String())
+	}
+	var er struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &er); err != nil {
+		t.Fatal(err)
+	}
+
+	vreq := httptest.NewRequest(http.MethodPost, "/auth/2fa/verify", strings.NewReader(fmt.Sprintf(`{"code":%q}`, totpNow(er.Secret))))
+	vreq.Header.Set("Content-Type", "application/json")
+	vreq.AddCookie(&http.Cookie{Name: "session_id", Value: preVerify})
+	vw := httptest.NewRecorder()
+	r.ServeHTTP(vw, vreq)
+	if vw.Code != http.StatusOK {
+		t.Fatalf("verify: %d %s", vw.Code, vw.Body.String())
+	}
+
+	fresh := steppedUpSessionCookie(t, vw, "session_id", preVerify)
+	ctx := context.Background()
+	if s, err := mgr.SessionStore().Get(ctx, preVerify); err == nil && s != nil {
+		t.Errorf("SECURITY: pre-verify session survived /auth/2fa/verify (verified=%v)", s.TwoFactorVerified)
+	}
+	s, err := mgr.SessionStore().Get(ctx, fresh)
+	if err != nil || s == nil || !s.TwoFactorVerified || s.PendingTwoFactor {
+		t.Fatalf("rotated verify session not stepped up: %+v err=%v", s, err)
+	}
+	if cc := vw.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Errorf("verify response Cache-Control = %q, want no-store", cc)
+	}
 }

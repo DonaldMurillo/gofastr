@@ -25,14 +25,11 @@
 29 battery/admin/rbac_text_security_test.go TestRBACRefusesUnstorableNames
 37 battery/admin/readhook_parity_security_test.go TestReadHookParityAdmin
 22 battery/admin/shell.go (*Battery).navGroups
-16 battery/auth/account_claim.go (*AuthManager).claimAccount
 20 battery/auth/apitoken_identity_test.go TestSQLAPITokenStore_AdminListAndRevoke
 27 battery/auth/apitoken_middleware.go TokenMiddleware
 21 battery/auth/apitoken_middleware.go resolveTokenOwner
 16 battery/auth/apitoken_mint_security_test.go TestTokenUnreadableRevokedAtFailsClosed
-27 battery/auth/apitoken_routes.go (*TokensPlugin).requireSessionUserID
 30 battery/auth/apitoken_scope_envelope_test.go TestScopesRoundTripEveryReadSurface
-17 battery/auth/apitoken_test.go TestTokensPlugin_CreateListRevoke
 23 battery/auth/bff.go bffOriginGuard
 23 battery/auth/bff_security_test.go TestBFFOriginEchoAllowlistOnly
 35 battery/auth/e2e_happy_path_test.go TestE2E_HappyPath_FullAuthLifecycle
@@ -324,8 +321,6 @@
 21 battery/queue/queue_security_test.go TestUnknownTypeJobDropIsObservable
 18 battery/queue/queue_test.go (*mockRedis).evalMove
 20 battery/queue/reclaim_fence_security_test.go TestReclaimRedDoesNotDeleteNewerClaim
-66 battery/queue/redis.go (*RedisQueue).Dequeue
-34 battery/queue/redis.go (*RedisQueue).promoteDue
 20 battery/queue/redis_erase_test.go TestEraseRemovesRedisJobs
 17 battery/queue/redis_live_test.go (*liveRedis).read
 16 battery/queue/redis_live_test.go TestEraseDeepPayloadOnLiveRedis
@@ -360,7 +355,6 @@
 26 battery/rtc/peer_recheck_security_test.go TestTURNRefreshSkipsRevokedPeer
 19 battery/rtc/rtc.go New
 19 battery/rtc/seat_flood_security_test.go TestSeatFloodRedCapsSocketsPerUser
-21 battery/rtc/seat_replica_security_test.go TestCapEvictionKeepsRemotePeer
 17 battery/rtc/turn.go validEndpointPort
 23 battery/rtc/turn.go validICEURLs
 28 battery/rtc/wsclient_test.go (*wsClient).recv
@@ -1378,7 +1372,6 @@
 29 core/upload/symlink_security_test.go TestLocalStorageRefusesSymlinkEscape
 19 core/webbotauth/base.go responseComponentValue
 22 core/webbotauth/directory.go responseTTL
-20 core/webbotauth/legacy_busy_security_test.go TestResolverBusy_SurvivesTheLegacyAgentHeader
 25 core/webbotauth/sfv.go (*sfParser).parseNumber
 18 core/webbotauth/webbotauth.go (*Verifier).VerifyRequest
 17 core/webbotauth/webbotauth.go agentRefFor
@@ -1672,7 +1665,6 @@
 27 framework/crud/mask_security_test.go TestMaskChangedAfterConstructionAppliesOnRepublish
 20 framework/crud/mcp.go (*CrudHandler).mcpToolGate
 34 framework/crud/mcp.go bodyToolSchema
-22 framework/crud/mcp.go runToolRequest
 18 framework/crud/mcp.go toolFieldsOf
 26 framework/crud/mcp_filter_shapes_test.go TestMCPListToolFilterShapes
 17 framework/crud/mcp_int_reference_test.go TestMCPToolSchemasTypeAReferenceByItsTargetKey
@@ -1721,7 +1713,6 @@
 59 framework/crud/text_storage_security_test.go TestTextWritesRefuseBadBytes
 36 framework/crud/timestamp_layout_test.go TestLegacyTimestampLayouts
 17 framework/crud/timestamp_layout_test.go TestTypedQueryRefusesLegacyTimestamps
-26 framework/crud/typed_query.go (*TypedQuery).UpdateAll
 19 framework/crud/typed_query.go widenDates
 45 framework/crud/typed_query.go widenStructDates
 22 framework/crud/upload_orphan_security_test.go TestFailedCreateLeavesNoOrphanUpload

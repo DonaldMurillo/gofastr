@@ -20,7 +20,7 @@ func (k pgKeyword) Search(ctx context.Context, text string, top int) ([]KeywordH
 	top = defaultTop(top)
 	q := tsqueryAny(keywordTokens(text))
 	if q == "" {
-		return nil, nil
+		return nil, ctx.Err()
 	}
 	rows, err := k.s.db.QueryContext(ctx, fmt.Sprintf(
 		`SELECT id, ts_rank(to_tsvector('simple', text), q) AS score
@@ -46,9 +46,14 @@ func (k pgKeyword) Search(ctx context.Context, text string, top int) ([]KeywordH
 	return out, nil
 }
 
+const maxTSQueryLexemeBytes = 2047
+
 func tsqueryAny(terms []string) string {
 	var b strings.Builder
 	for _, t := range terms {
+		if t == "" || len(t) > maxTSQueryLexemeBytes {
+			continue
+		}
 		if b.Len() > 0 {
 			b.WriteString(" | ")
 		}
