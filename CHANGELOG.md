@@ -54,6 +54,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: the query builders refuse a malformed table or column name.**
+  `query.Select`, `Insert`, `Update`, `Delete`, `Count`, joins, `Order` and
+  `Cursor` used to remove the bad characters and run with the rest, so
+  `Delete("po-sts")` deleted from `posts`. The statement now fails with a
+  database syntax error. If you pass an expression such as `COUNT(*)` or
+  `lower(name)` as a name, write that query in SQL. See
+  [names the builders accept](framework/docs/content/query-dsl.md#table-column-sort-and-cursor-names).
+
 - **Admin and telemetry pages write times in the reader's browser zone**
   instead of UTC. To keep UTC as the default, set
   `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
@@ -85,6 +93,25 @@ few lines, and link the PR or the docs page for the rest.
   [MCP](framework/docs/content/mcp.md).
 
 ### Fixed
+
+- **Two copies of one inbound webhook that arrive together run once, not twice.**
+  This needs a `Queue`, a `DedupeKeyFunc` and `SQLInboundStore` or
+  `MemoryInboundStore`. A delivery for which `DedupeKeyFunc` returns an empty
+  key is not checked for copies. A second delivery that arrives while the first is still
+  being queued now gets a 503 with `Retry-After`, and so does a first delivery
+  whose dedupe claim could not be committed. Senders that retry on 5xx need no
+  change. A custom `InboundStore` works as before, so two copies that arrive
+  together can still both run. Older replicas do not know these claims, so
+  replace them all in one deploy. Before a downgrade, pause the sender, let open
+  requests finish, and let the newer workers empty the inbound queue. After one,
+  do not replay inbound jobs that failed on the newer version. The older version
+  can run a delivery that a retry already replaced.
+
+- **A Postgres queue in a named schema keeps its scheduler tables on upgrade.**
+  Long `schema.table` names were cut differently before. Existing schedules,
+  occurrences, leases and indexes stay under the names they have. A new install
+  uses the new names, so rolling it back to an older release starts that
+  release's scheduler on empty tables.
 
 - On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
   minimised one. It did nothing while the window was hidden, which is where

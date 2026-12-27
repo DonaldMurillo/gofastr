@@ -461,7 +461,7 @@ func TestSQLOAuthTokenStore_MigrateRefreshSHASingleConn(t *testing.T) {
 
 	ctx := context.Background()
 	saved, err := store.SaveIfRefreshUnchanged(ctx, OAuthTokenRecord{
-		UserID: "u1", Provider: "google", AccessToken: "at-1-new", RefreshToken: "rt-1-new", Expiry: time.Now().Add(time.Hour),
+		UserID: "u1", Provider: "google", AccessToken: "at-1-new", RefreshToken: "rt-1-new", Expiry: time.Now().Add(time.Hour), // not-a-secret: made-up test values
 	}, "rt-1")
 	if err != nil || !saved {
 		t.Fatalf("SaveIfRefreshUnchanged after migration = (%v, %v), want (true, nil)", saved, err)
@@ -517,7 +517,7 @@ func TestSQLOAuthTokenStore_PositionalSaveIfRefreshUnchanged(t *testing.T) {
 
 	nextExp := time.Now().Add(2 * time.Hour).Truncate(time.Second)
 	saved, err := store.SaveIfRefreshUnchanged(ctx, OAuthTokenRecord{
-		UserID: "u1", Provider: "google", AccessToken: "at-wrong", RefreshToken: "rt-wrong", Expiry: nextExp,
+		UserID: "u1", Provider: "google", AccessToken: "at-wrong", RefreshToken: "rt-wrong", Expiry: nextExp, // not-a-secret: made-up test values
 	}, "rt-stale")
 	if err != nil || saved {
 		t.Fatalf("stale SaveIfRefreshUnchanged = (%v, %v), want (false, nil)", saved, err)
