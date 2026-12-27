@@ -3600,6 +3600,54 @@ func Start() {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-saturated-rlock-nine-acquires-eight-unlocks-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func Start() {
+	mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock()
+	mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock()
+	mu.RUnlock(); mu.RUnlock(); mu.RUnlock(); mu.RUnlock()
+	mu.RUnlock(); mu.RUnlock(); mu.RUnlock(); mu.RUnlock()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-eight-rlocks-eight-unlocks-clean",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func Start() {
+	mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock()
+	mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock()
+	mu.RUnlock(); mu.RUnlock(); mu.RUnlock(); mu.RUnlock()
+	mu.RUnlock(); mu.RUnlock(); mu.RUnlock(); mu.RUnlock()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-eight-rlocks-seven-unlocks-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.RWMutex
+func emit() {}
+func Start() {
+	mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock()
+	mu.RLock(); mu.RLock(); mu.RLock(); mu.RLock()
+	mu.RUnlock(); mu.RUnlock(); mu.RUnlock(); mu.RUnlock()
+	mu.RUnlock(); mu.RUnlock(); mu.RUnlock()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "lock-walker-conditional-goto-skips-unlock-caught",
 			expr: "no_call_under_lock(mu -> emit) func=Start",
 			files: map[string]string{"pkg/a/a.go": `package a

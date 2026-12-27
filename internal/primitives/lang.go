@@ -2421,7 +2421,7 @@ func pyTopLevelItemSurface(lines, structLines []string, i int, decs []string, lo
 func pyClassSurfaceItems(name, header string, decs, bodyLines, structBody []string) []string {
 	var out []string
 	out = append(out, prefixPyDecorators(decs, header))
-	out = append(out, pyClassPublicMethods(name, bodyLines, structBody)...)
+	out = append(out, pyClassPublicMembers(name, bodyLines, structBody)...)
 	out = append(out, pyBodyFields(name, bodyLines, structBody, true, true)...)
 	return out
 }
@@ -2606,7 +2606,7 @@ func isPyPublicTopLevelVar(line string) bool {
 	return m != nil && !slices.Contains(pyKWSkip, m[1])
 }
 
-func pyClassPublicMethods(className string, bodyLines, structBody []string) []string {
+func pyClassPublicMembers(className string, bodyLines, structBody []string) []string {
 	var out []string
 	var pendingDecs []string
 	memberIndent := -1
@@ -2632,13 +2632,32 @@ func pyClassPublicMethods(className string, bodyLines, structBody []string) []st
 		}
 		decs := pendingDecs
 		pendingDecs = nil
-		if m := rePyDef.FindStringSubmatch(structBody[i]); m != nil && isPyPublicMethod(m[2]) {
-			header, endIdx := collectSigHeader(bodyLines, structBody, i, ':')
-			out = append(out, className+"."+prefixPyDecorators(decs, header))
-			i = endIdx
-		}
+		items, nextIdx := pyClassMemberAt(className, bodyLines, structBody, i, memberIndent, decs)
+		out = append(out, items...)
+		i = nextIdx
 	}
 	return out
+}
+
+func pyClassMemberAt(className string, bodyLines, structBody []string, i, memberIndent int, decs []string) ([]string, int) {
+	if m := rePyDef.FindStringSubmatch(structBody[i]); m != nil {
+		header, endIdx := collectSigHeader(bodyLines, structBody, i, ':')
+		if !isPyPublicMethod(m[2]) {
+			return nil, endIdx
+		}
+		return []string{className + "." + prefixPyDecorators(decs, header)}, endIdx
+	}
+	if m := rePyClass.FindStringSubmatch(structBody[i]); m != nil {
+		header, headerEnd, end := pyHeaderAndEnd(bodyLines, structBody, i, memberIndent)
+		next := max(headerEnd, end-1)
+		if strings.HasPrefix(m[2], "_") {
+			return nil, next
+		}
+		qual := className + "." + m[2]
+		nested := pyClassSurfaceItems(qual, className+"."+prefixPyDecorators(decs, header), nil, bodyLines[headerEnd+1:end], structBody[headerEnd+1:end])
+		return nested, next
+	}
+	return nil, i
 }
 
 func collectPyBalancedStmt(lines, structLines []string, startIdx int) (string, int) {

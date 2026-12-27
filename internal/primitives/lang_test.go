@@ -1760,3 +1760,47 @@ export class OpeningPrivate { private secret(x: number): void {
 		})
 	}
 }
+
+func TestLanguageAdapterPythonNestedClasses(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`from dataclasses import dataclass
+from v1 import Config
+
+class API:
+    @dataclass
+    class Options:
+        port: int = 8080
+        cfg: Config = None
+
+        def validate(self, strict: bool) -> bool:
+            return self.port > 0
+
+        class Sub:
+            flag: bool = True
+
+        class _HiddenSub:
+            token: str = "x"
+
+    class _Internal:
+        secret: int = 1
+
+    def run(self) -> None:
+        pass
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"change-nested-field-type", "        port: int = 8080", "        port: str = \"8080\""},
+			{"change-nested-field-default", "        port: int = 8080", "        port: int = 9090"},
+			{"change-nested-method-param", "def validate(self, strict: bool) -> bool:", "def validate(self, strict: bool, mode: str) -> bool:"},
+			{"change-deep-nested-field", "            flag: bool = True", "            flag: int = 1"},
+			{"change-nested-decorator", "    @dataclass\n", ""},
+			{"change-nested-referenced-import", "from v1 import Config", "from v2 import Config"},
+			{"remove-nested-class", "    @dataclass\n    class Options:\n        port: int = 8080\n        cfg: Config = None\n\n        def validate(self, strict: bool) -> bool:\n            return self.port > 0\n\n        class Sub:\n            flag: bool = True\n\n        class _HiddenSub:\n            token: str = \"x\"\n\n", ""},
+		},
+		[]apiSurfaceCase{
+			{"edit-nested-method-body", "            return self.port > 0", "            return self.port >= 0"},
+			{"edit-private-nested-class", "        secret: int = 1", "        secret: str = \"2\""},
+			{"edit-private-deep-nested-class", "            token: str = \"x\"", "            token: str = \"y\""},
+		},
+	)
+}
