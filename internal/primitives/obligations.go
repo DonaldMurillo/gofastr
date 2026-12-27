@@ -563,7 +563,7 @@ func exportedValueSpecItems(fset *token.FileSet, tok token.Token, specIdx int, s
 		if !nm.IsExported() {
 			continue
 		}
-		val, valNode := exportedValueRHS(fset, tok, specIdx, effType, effVals, i)
+		val, valNode := exportedValueRHS(fset, tok, specIdx, effType, effVals, len(s.Names), i)
 		if valNode != nil {
 			nodes = append(nodes, valNode)
 		}
@@ -572,7 +572,10 @@ func exportedValueSpecItems(fset *token.FileSet, tok token.Token, specIdx int, s
 	return out, nodes
 }
 
-func exportedValueRHS(fset *token.FileSet, tok token.Token, specIdx int, effType ast.Expr, effVals []ast.Expr, idx int) (string, ast.Node) {
+func exportedValueRHS(fset *token.FileSet, tok token.Token, specIdx int, effType ast.Expr, effVals []ast.Expr, numNames, idx int) (string, ast.Node) {
+	if tok == token.VAR && effType == nil && len(effVals) == 1 && numNames > 1 {
+		return fmt.Sprintf("=(%s)[%d]", formatASTNode(fset, effVals[0]), idx), effVals[0]
+	}
 	if idx >= len(effVals) {
 		return "", nil
 	}
@@ -718,7 +721,7 @@ func recordUnexportedValueSpec(fset *token.FileSet, owner *ast.File, tok token.T
 		if nm.Name == "_" || nm.IsExported() {
 			continue
 		}
-		val, valNode := exportedValueRHS(fset, tok, specIdx, effType, effVals, i)
+		val, valNode := exportedValueRHS(fset, tok, specIdx, effType, effVals, len(vs.Names), i)
 		var ns []ast.Node
 		if effType != nil {
 			ns = append(ns, effType)

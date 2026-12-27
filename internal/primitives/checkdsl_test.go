@@ -2516,6 +2516,57 @@ func Start() {
 			wantFail: false,
 		},
 		{
+			name: "forbid-call-local-helper-alias-caught",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+func write() { _ = os.WriteFile("x", nil, 0600) }
+func Start() {
+	f := write
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-transitive-local-helper-alias-and-ref-caught",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+func write() { fn := os.WriteFile; _ = fn }
+func Start() {
+	f := write
+	g := f
+	g()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-method-value-alias-caught",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+type S struct{}
+func (S) write() { _ = os.WriteFile("x", nil, 0600) }
+func Start(s S) {
+	f := s.write
+	f()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "forbid-call-shadowed-param-does-not-follow-unrelated-helper",
+			expr: "forbid_call(os.WriteFile) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "os"
+func write() { _ = os.WriteFile("x", nil, 0600) }
+func Start(write bool) {
+	if write {
+		_ = write
+	}
+}`},
+			wantFail: false,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
