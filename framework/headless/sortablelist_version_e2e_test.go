@@ -460,20 +460,35 @@ func TestE2E_SortableLateFailureDoesNotRevertALaterSave(t *testing.T) {
 }
 
 func TestE2E_SortableSupersededFailureLeavesTheNewerMoveShown(t *testing.T) {
+	firstDone := make(chan struct{})
+	secondArrived := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var firstOnce, secondOnce sync.Once
 	ctx := startOverlapOrder(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.PostForm.Get("order") == "b,a,c" {
-			time.Sleep(150 * time.Millisecond)
+			select {
+			case <-secondArrived:
+			case <-time.After(5 * time.Second):
+			}
 			w.WriteHeader(http.StatusInternalServerError)
+			firstOnce.Do(func() { close(firstDone) })
 			return
 		}
-		time.Sleep(1200 * time.Millisecond)
+		secondOnce.Do(func() { close(secondArrived) })
+		select {
+		case <-releaseSecond:
+		case <-time.After(5 * time.Second):
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	time.Sleep(600 * time.Millisecond)
+	<-firstDone
+	time.Sleep(200 * time.Millisecond)
 	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != "b,c,a" {
+		close(releaseSecond)
 		t.Fatalf("with the newer commit still out, list shows %q, want b,c,a", shown)
 	}
-	time.Sleep(1200 * time.Millisecond)
+	close(releaseSecond)
+	time.Sleep(300 * time.Millisecond)
 	if shown := evalString(t, ctx, sortKeysOf("ol")); shown != "b,c,a" {
 		t.Fatalf("after the newer commit saved b,c,a the list shows %q", shown)
 	}

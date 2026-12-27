@@ -674,7 +674,7 @@ func TestStopShaped(t *testing.T) {
 	}
 }
 
-func spawnSystemdSocketChild(t *testing.T, network, bind string, extraEnv ...string) (string, *bytes.Buffer, func()) {
+func spawnSystemdSocketChild(t *testing.T, network, bind string, extraEnv ...string) (string, *syncBuffer, func()) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -687,7 +687,7 @@ func spawnSystemdSocketChild(t *testing.T, network, bind string, extraEnv ...str
 	cmd := exec.Command("sh", "-c", `LISTEN_PID=$$ LISTEN_FDS=1 exec "$0" -test.run=TestStartServesOnASocketFromSystemd`, self)
 	cmd.Env = append(append(os.Environ(), "GOFASTR_SOCKET_CHILD=1"), extraEnv...)
 	cmd.ExtraFiles = []*os.File{f}
-	var out bytes.Buffer
+	var out syncBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		f.Close()
@@ -700,14 +700,14 @@ func spawnSystemdSocketChild(t *testing.T, network, bind string, extraEnv ...str
 	return addr, &out, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
 }
 
-func httpGetBody(t *testing.T, url string, onErr func(), errMsg string) string {
+func httpGetBody(t *testing.T, url string, onErr func(), errMsg func() string) string {
 	t.Helper()
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(url)
 	if err != nil {
 		if onErr != nil {
 			onErr()
 		}
-		t.Fatalf("%s: %v", errMsg, err)
+		t.Fatalf("%s: %v", errMsg(), err)
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
 	resp.Body.Close()
@@ -734,7 +734,7 @@ func TestStartServesOnASocketFromSystemd(t *testing.T) {
 	}
 	addr, out, kill := spawnSystemdSocketChild(t, "tcp", "127.0.0.1:0")
 	defer kill()
-	checkEq(t, httpGetBody(t, "http://"+addr+"/hello", nil, "the app did not answer on the passed socket:\n"+out.String()), "from the app")
+	checkEq(t, httpGetBody(t, "http://"+addr+"/hello", nil, func() string { return "the app did not answer on the passed socket:\n" + out.String() }), "from the app")
 }
 
 // A deploy reads an app's binary for a marker before it hands the port
@@ -767,7 +767,7 @@ func TestSocketFromSystemdDecidesTheDevToolsGuard(t *testing.T) {
 		addr, out, kill := spawnSystemdSocketChild(t, "tcp4", bind,
 			"GOFASTR_SOCKET_CHILD_ADDR=localhost:8080", "GOFASTR_DEV=1", "GOFASTR_ENV=", "GOFASTR_DEV_MCP=", "GOFASTR_DEV_MCP_EXPOSE=")
 		_, port, _ := net.SplitHostPort(addr)
-		got := httpGetBody(t, "http://127.0.0.1:"+port+"/dev-tools", kill, "socket on "+bind+"\n"+out.String())
+		got := httpGetBody(t, "http://127.0.0.1:"+port+"/dev-tools", kill, func() string { return "socket on " + bind + "\n" + out.String() })
 		kill()
 		checkEq(t, got, want, bind)
 	}

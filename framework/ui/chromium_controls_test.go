@@ -331,7 +331,9 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	fatalIf(t, len(got.Layers) != 4, "want 4 layers, got %d", len(got.Layers))
 	for i, l := range got.Layers {
 		failIf(t, l.R != got.VW || l.T != 0 || l.B != got.VH, "layer %d is not docked full-height at the inline end: %+v (viewport %.0fx%.0f)", i+1, l, got.VW, got.VH)
-		failIf(t, i > 0 && got.Layers[i-1].W-l.W != 32, "layer %d is %.0fpx wide, want one 32px step under layer %d's %.0fpx", i+1, l.W, i, got.Layers[i-1].W)
+		if i > 0 {
+			failIf(t, got.Layers[i-1].W-l.W != 32, "layer %d is %.0fpx wide, want one 32px step under layer %d's %.0fpx", i+1, l.W, i, got.Layers[i-1].W)
+		}
 	}
 	if want := drawerDefaultW(got.VW); got.Layers[0].W != want {
 		t.Errorf("the bottom drawer is %.0fpx wide, want the %.0fpx default", got.Layers[0].W, want)

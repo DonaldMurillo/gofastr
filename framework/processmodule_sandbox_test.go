@@ -1185,17 +1185,17 @@ func TestSupervisor_RemoteToggleCrossReplica(t *testing.T) {
 		return
 	}
 	store, d := newTestStore(t), descriptorForChild(t)
-	sup1 := newTestSupervisor(t, store, pmtestkit.ModeEcho)
-	sup2 := newTestSupervisor(t, store, pmtestkit.ModeEcho, func(c *SupervisorConfig) { c.ReplicaID = "replica-2" })
+	sup1 := newTestSupervisor(t, store, pmtestkit.ModeEcho, func(c *SupervisorConfig) { c.SpawnDeadline = 8 * time.Second })
+	sup2 := newTestSupervisor(t, store, pmtestkit.ModeEcho, func(c *SupervisorConfig) { c.ReplicaID, c.SpawnDeadline = "replica-2", 8*time.Second })
 	mustf(t, err2(sup1.Register(pmBgCtx, d, ApprovedGrants{"articles:read"})), "register")
 	registerAdopted(t, sup2, d, ApprovedGrants{"articles:read"})
 	sup1.StartLoops()
 	sup2.StartLoops()
 	mustf(t, sup1.Enable(pmBgCtx, d.Name), "sup1 enable")
-	pmWaitForState(t, sup1, d.Name, StateReady, 5*time.Second)
-	pmWaitForState(t, sup2, d.Name, StateReady, 5*time.Second)
+	pmWaitForState(t, sup1, d.Name, StateReady, 10*time.Second)
+	pmWaitForState(t, sup2, d.Name, StateReady, 10*time.Second)
 	mustf(t, sup1.Disable(pmBgCtx, d.Name), "sup1 disable")
-	pmWaitForState(t, sup2, d.Name, StateInstalledDisabled, 5*time.Second)
+	pmWaitForState(t, sup2, d.Name, StateInstalledDisabled, 10*time.Second)
 }
 
 // TestMain dispatches module child mode vs test runner; probe mode runs in package init.

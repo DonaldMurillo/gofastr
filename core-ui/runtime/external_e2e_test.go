@@ -1314,6 +1314,26 @@ func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
 	}
 }
 
+func TestEnvelopeFallsBackWithoutNavCore(t *testing.T) {
+	t.Parallel()
+	srv := nonHTMLServer(t, true)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.CSS("#screen-home")),
+		chromedp.Evaluate[chromedp.Void](`delete window.__gofastr._navCore; window.__preDeploy = 1`),
+		chromedp.Click(chromedp.CSS("#goMixed")),
+	)
+	if err := chromedptest.Poll(ctx, `location.pathname === '/mixed' && !!document.getElementById('screen-mixed')`, 10*time.Second); err != nil {
+		t.Fatalf("pre-deploy kernel navigation did not land on /mixed: %v", err)
+	}
+	var upgraded bool
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`!window.__preDeploy && !!window.__gofastr._navCore`, &upgraded))
+	if !upgraded {
+		t.Fatal("expected clean full-page upgrade restoring _navCore on pre-deploy kernel")
+	}
+}
+
 // A 200 answer that is not HTML (2026-10-27 bug bash W4: a docs site's raw-markdown route under its catch-all) is.
 func TestNavRefusesNonHTMLAnswer(t *testing.T) {
 	t.Parallel()
