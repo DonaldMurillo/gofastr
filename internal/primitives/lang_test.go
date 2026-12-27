@@ -2357,3 +2357,91 @@ class Outer:
 		t.Fatalf("expected TriggerStructField to detect inline Python class field change: f1=%q f2=%q", f1, f2)
 	}
 }
+
+func TestLanguageAdapterJSSameLineDeclarations(t *testing.T) {
+	ts := JSAdapter()
+	base := []byte(`export function a(): void {} export function b(x: number): void {}
+export function m(): void {
+  const v = 1;
+  return;
+} export function n(y: number): void {}
+export const X: number = 1; export const Y: string = "a";
+export interface Opt { id: number } export function run(o: Opt): void {}
+export class A { f(): void {} } export class B { g(z: number): void {} }
+export function* g1(): Generator<number> { yield 1; } export function* g2(k: number): Generator<number> { yield k; }
+`)
+	assertAPISurfaceCases(t, ts, base,
+		[]apiSurfaceCase{
+			{"same-line-second-func-param", "export function b(x: number): void", "export function b(x: string): void"},
+			{"after-multiline-close-brace-func", "export function n(y: number): void", "export function n(y: boolean): void"},
+			{"semicolon-second-const", `export const Y: string = "a";`, `export const Y: number = 2;`},
+			{"same-line-after-interface", "export function run(o: Opt): void", "export function run(o: Opt, flag: boolean): void"},
+			{"same-line-second-class-method", "g(z: number): void", "g(z: string): void"},
+			{"same-line-second-generator", "export function* g2(k: number): Generator<number>", "export function* g2(k: string): Generator<string>"},
+		},
+		[]apiSurfaceCase{
+			{"same-line-first-func-body", "export function a(): void {}", "export function a(): void { console.log(1); }"},
+			{"multiline-first-func-body", "const v = 1;", "const v = 2;"},
+			{"same-line-first-class-method-body", "f(): void {}", "f(): void { return; }"},
+		},
+	)
+}
+
+func TestLanguageAdapterPythonAliasedAPIDecorators(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`from dataclasses import dataclass as dc
+import dataclasses as d
+from functools import cached_property as cp
+import abc as a
+from typing import overload as ov
+from mylib import trace as tr
+
+my_dc = dc
+
+@dc(kw_only=False)
+class Options:
+    port: int
+
+@d.dataclass(frozen=False)
+class Settings:
+    name: str
+
+@my_dc(slots=False)
+class Packet:
+    size: int
+
+class Service:
+    @cp
+    def token(self) -> str:
+        return "ok"
+
+    @a.abstractmethod
+    def run(self) -> None:
+        pass
+
+    @dc(frozen=False)
+    class Nested:
+        flag: bool
+
+@ov
+def parse(x: int) -> int: ...
+
+@tr(level=1)
+def traced(x: int) -> int:
+    return x
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"from-import-aliased-dataclass", "@dc(kw_only=False)", "@dc(kw_only=True)"},
+			{"module-aliased-dataclass", "@d.dataclass(frozen=False)", "@d.dataclass(frozen=True)"},
+			{"local-var-aliased-dataclass", "@my_dc(slots=False)", "@my_dc(slots=True)"},
+			{"aliased-cached-property-removed", "    @cp\n", ""},
+			{"module-aliased-abstractmethod-removed", "    @a.abstractmethod\n", ""},
+			{"nested-class-aliased-dataclass", "@dc(frozen=False)", "@dc(frozen=True)"},
+			{"aliased-overload-removed", "@ov\n", ""},
+		},
+		[]apiSurfaceCase{
+			{"non-api-aliased-decorator", "@tr(level=1)", "@tr(level=2)"},
+		},
+	)
+}
