@@ -20,7 +20,7 @@ func TestGalleryRendersNamedListWithSafeLinks(t *testing.T) {
 		`alt="The dashboard" height="150" src="/one.png" width="200"`,
 		`src="/two-thumb.png"`,
 		`height="50" src="/two-thumb.png" width="100"`,
-		`<figcaption>Overview</figcaption>`,
+		`<figcaption><span>Overview</span></figcaption>`,
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("gallery missing %q:\n%s", want, h)

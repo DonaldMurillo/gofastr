@@ -40,8 +40,8 @@ app.Mount(uihost.New(site, uihost.WithAgentCard(uihost.AgentCardConfig{
 
 ## Tasks and lifecycle
 
-A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, and `SubscribeToTask`, the push notification methods (`Create`, `Get`, `List` and `Delete` `TaskPushNotificationConfig`), and `GetExtendedAgentCard` when `ExtendedCard` is configured:
-- **States:** `submitted` → `working`, which may pause at `input-required` or `auth-required`, and ends at `completed`, `failed`, `canceled` or `rejected`. An entity skill answers a bad request with `rejected`.
+A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, and `SubscribeToTask`, the push notification methods (`CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, and `DeleteTaskPushNotificationConfig`), and `GetExtendedAgentCard` when `ExtendedCard` is configured:
+- **States:** `TASK_STATE_SUBMITTED` → `TASK_STATE_WORKING`, which may pause at `TASK_STATE_INPUT_REQUIRED` or `TASK_STATE_AUTH_REQUIRED`, and ends at `TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`, or `TASK_STATE_REJECTED` (lowercase state names are rejected with `-32602`). An entity skill answers a bad request with `TASK_STATE_REJECTED`.
 - **Continuing a task:** a paused task resumes on a message that carries its `taskId`. `contextId` may be left out; one that is not the task's own is refused with `-32602`, and the task stays paused.
 - **Streaming:** `SendStreamingMessage` streams status updates and partial artifacts over SSE.
 - **Persistence:** `A2AConfig.Store` defaults to an SQL store on `App.DB` (or an in-memory store when no DB is configured).
@@ -49,7 +49,7 @@ A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`
 
 ## Picking a skill
 
-The default router (`a2a.DefaultRouter`) reads the skill ID from `message.metadata.skill`, then from a `skill` key in the first data part that has one. With exactly one skill it picks that skill. A name that matches no skill fails the call. Callers with more than one skill to choose from should send `metadata.skill`:
+The default router (`a2a.DefaultRouter`) reads the skill ID from `message.metadata.skill`, then from a `skill` key in the first data part that has one. With exactly one skill it picks that skill. A name that matches no skill returns a task in `TASK_STATE_REJECTED` (not a JSON-RPC error). Callers with more than one skill to choose from should send `metadata.skill`:
 
 ```json
 {"message": {"messageId": "m1", "role": "ROLE_USER", "metadata": {"skill": "triage"},

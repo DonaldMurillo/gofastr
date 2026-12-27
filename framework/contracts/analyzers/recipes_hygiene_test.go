@@ -1559,3 +1559,31 @@ func wire(site *app.App, layout app.LayoutFunc, comp app.Component, cond bool) {
 		})
 	}
 }
+
+// Importing battery/email excuses an email's own HTML document, and nothing else in the file.
+func TestEmailImportExcusesOnlyHTML(t *testing.T) {
+	res := runTreeContracts(t, map[string]string{
+		"reset.go": `package main
+
+import (
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/email"
+)
+
+func reset(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: "session_token", Value: "abc", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	w.Header().Set("Content-Type", "text/event-stream")
+	_ = email.Email{HTMLBody: "<!doctype html><html><body>Reset</body></html>"}
+}
+`,
+	}, nil)
+	for _, want := range []string{contracts.RuleHandrolledAuth, contracts.RuleHandrolledSSE} {
+		if !hasDiagRule(res, want) {
+			t.Errorf("%s did not fire beside a battery/email import: %+v", want, res.Diagnostics)
+		}
+	}
+	if hasDiagRule(res, contracts.RuleHandrolledHTMLPage) {
+		t.Error("an email body was reported as a hand-rolled page")
+	}
+}

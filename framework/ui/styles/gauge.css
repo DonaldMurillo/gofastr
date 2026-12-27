@@ -3,6 +3,11 @@
   justify-items: center;
   gap: var(--spacing-xs, 2px);
   vertical-align: middle;
+  max-inline-size: 100%;
+}
+[data-cui-comp="ui-gauge"] .fui-gauge__dial {
+  max-inline-size: 100%;
+  block-size: auto;
 }
 [data-cui-comp="ui-gauge"] .fui-gauge__track {
   fill: none;
@@ -23,7 +28,19 @@
   font-variant-numeric: tabular-nums;
   fill: var(--color-text, #09090B);
 }
+[data-cui-comp="ui-gauge"] .fui-gauge__reading {
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text, #09090B);
+  text-align: center;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
 [data-cui-comp="ui-gauge"] .fui-gauge__label {
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-text-muted, #52525B);
+  text-align: center;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }

@@ -9,6 +9,8 @@
 //	go run ./cmd/affected -format dir             # ./relative/dir per line
 //	go run ./cmd/affected -- go test -short       # run with the set appended
 //	go run ./cmd/affected -exclude 'examples/site$' -match '/framework(/|$)'
+//	go run ./cmd/affected -max-line 24000 -- go vet  # ./relative/dir paths when the line is longer
+//	go run ./cmd/affected -direct -- go vet       # only the packages that hold a changed file
 //	go run ./cmd/affected -coverage-dir           # where wrapped commands keep coverage manifests
 //	GOOS=windows affected -files-differ-from 'GOOS=linux CGO_ENABLED=1' -- go vet
 //
@@ -36,6 +38,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -55,6 +58,7 @@ type options struct {
 	all          bool     // skip the graph, list everything
 	files        []string // change set override (repo-relative); nil = ask git
 	allIfChanged []string // extra prefixes that widen to everything
+	direct       bool     // keep only packages holding a changed file
 	differFrom   []string // KEY=VALUE environment; keep packages whose Go files differ under it
 	differing    map[string]bool
 	exclude      *regexp.Regexp
@@ -104,7 +108,9 @@ func main() {
 		match    = flag.String("match", "", "keep only import paths matching this regexp")
 		format   = flag.String("format", "import", "output form: import (import paths) or dir (./relative dirs)")
 		covDir   = flag.Bool("coverage-dir", false, "print the coverage-manifest directory a wrapped command gets, then exit")
+		direct   = flag.Bool("direct", false, "keep only the packages that hold a changed file: no importers, no test-reads, and no file widens to every package")
 		differ   = flag.String("files-differ-from", "", "keep only packages whose Go files differ from those built under this space-separated KEY=VALUE environment, e.g. 'GOOS=linux CGO_ENABLED=1'")
+		maxLine  = flag.Int("max-line", defaultMaxLine(), "longest command line, in characters, that may hold import paths; a longer one gets ./relative/dir paths (0: no limit)")
 		allIf    stringList
 	)
 	flag.Var(&allIf, "all-if-changed", "repo-relative file or dir/ prefix whose change widens to every package (repeatable)")
@@ -116,6 +122,7 @@ func main() {
 		tags:         *tags,
 		all:          *all || testscope.All(),
 		allIfChanged: allIf,
+		direct:       *direct,
 		format:       *format,
 		stderr:       os.Stderr,
 		exclude:      regexpFlag("exclude", *exclude),
@@ -140,16 +147,20 @@ func main() {
 		return
 	}
 
-	pkgs, changed, err := compute(opts)
+	selected, changed, err := selectPackages(opts)
 	if err != nil {
 		fatal(err)
 	}
 
 	if flag.NArg() > 0 {
+		pkgs, err := commandPackages(opts, selected, flag.Args(), *maxLine)
+		if err != nil {
+			fatal(err)
+		}
 		runOn(pkgs, changed, opts.root, flag.Args())
 		return
 	}
-	for _, p := range pkgs {
+	for _, p := range spell(opts, selected) {
 		fmt.Println(p)
 	}
 }
@@ -187,6 +198,35 @@ func environFlag(name, value string) []string {
 		}
 	}
 	return pairs
+}
+
+func defaultMaxLine() int {
+	if runtime.GOOS != "windows" {
+		return 0
+	}
+	return 24000
+}
+
+func commandPackages(o options, pkgs []pkg, cmd []string, limit int) ([]string, error) {
+	args := spell(o, pkgs)
+	if limit == 0 || lineLength(cmd)+lineLength(args) <= limit {
+		return args, nil
+	}
+	prefix, err := gitOutput("", "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	o.format = "dir"
+	o.root = filepath.Join(o.root, filepath.FromSlash(strings.TrimRight(prefix, "\r\n")))
+	return spell(o, pkgs), nil
+}
+
+func lineLength(args []string) int {
+	n := 0
+	for _, a := range args {
+		n += len(a) + 1
+	}
+	return n
 }
 
 // runOn runs cmd with pkgs appended and exits with its status when it fails.
@@ -262,7 +302,7 @@ func fatal(err error) {
 	os.Exit(2)
 }
 
-func compute(o options) ([]string, []string, error) {
+func selectPackages(o options) ([]pkg, []string, error) {
 	all, err := listPackages(o.root, o.tags)
 	if err != nil {
 		return nil, nil, err
@@ -273,7 +313,7 @@ func compute(o options) ([]string, []string, error) {
 		}
 	}
 	if o.all {
-		return format(o, all, nil), nil, nil
+		return keep(o, all, nil), nil, nil
 	}
 
 	files, base := o.files, ""
@@ -281,12 +321,15 @@ func compute(o options) ([]string, []string, error) {
 		files, base, err = changedFiles(o)
 		if err != nil {
 			fmt.Fprintf(o.stderr, "affected: %v; testing everything\n", err)
-			return format(o, all, nil), nil, nil
+			return keep(o, all, nil), nil, nil
 		}
+	}
+	if o.direct {
+		return keep(o, all, holders(all, ownerDirs(o.root, files, all))), files, nil
 	}
 	if trigger := widensToAll(files, o.allIfChanged); trigger != "" {
 		fmt.Fprintf(o.stderr, "affected: %s changed; testing everything\n", trigger)
-		return format(o, all, nil), nil, nil
+		return keep(o, all, nil), nil, nil
 	}
 
 	owners := ownerDirs(o.root, files, all)
@@ -297,7 +340,18 @@ func compute(o options) ([]string, []string, error) {
 			affected[p.ImportPath] = true
 		}
 	}
-	return format(o, all, affected), files, nil
+	return keep(o, all, affected), files, nil
+}
+
+// holders is the import paths of the packages in dirs.
+func holders(all []pkg, dirs map[string]bool) map[string]bool {
+	set := map[string]bool{}
+	for _, p := range all {
+		if dirs[p.Dir] {
+			set[p.ImportPath] = true
+		}
+	}
+	return set
 }
 
 func widensToAll(files []string, extra []string) string {
@@ -378,12 +432,7 @@ func embeds(p pkg, file string) bool {
 }
 
 func closure(all []pkg, dirs map[string]bool, extra []string) map[string]bool {
-	changed := map[string]bool{}
-	for _, p := range all {
-		if dirs[p.Dir] {
-			changed[p.ImportPath] = true
-		}
-	}
+	changed := holders(all, dirs)
 	for _, e := range extra {
 		changed[e] = true
 	}
@@ -414,34 +463,34 @@ func closure(all []pkg, dirs map[string]bool, extra []string) map[string]bool {
 	return affected
 }
 
-func format(o options, all []pkg, set map[string]bool) []string {
+func keep(o options, all []pkg, set map[string]bool) []pkg {
+	return slices.DeleteFunc(all, func(p pkg) bool {
+		return set != nil && !set[p.ImportPath] ||
+			o.exclude != nil && o.exclude.MatchString(p.ImportPath) ||
+			o.match != nil && !o.match.MatchString(p.ImportPath) ||
+			o.differing != nil && !o.differing[p.ImportPath]
+	})
+}
+
+func spell(o options, pkgs []pkg) []string {
 	var out []string
-	for _, p := range all {
-		if set != nil && !set[p.ImportPath] {
-			continue
-		}
-		if o.exclude != nil && o.exclude.MatchString(p.ImportPath) {
-			continue
-		}
-		if o.match != nil && !o.match.MatchString(p.ImportPath) {
-			continue
-		}
-		if o.differing != nil && !o.differing[p.ImportPath] {
-			continue
-		}
+	for _, p := range pkgs {
 		if o.format == "dir" {
-			rel, err := filepath.Rel(o.root, p.Dir)
-			if err != nil || rel == "." {
-				out = append(out, ".")
-				continue
-			}
-			out = append(out, "./"+filepath.ToSlash(rel))
+			out = append(out, dirFrom(o.root, p.Dir))
 			continue
 		}
 		out = append(out, p.ImportPath)
 	}
 	sort.Strings(out)
 	return out
+}
+
+func dirFrom(base, dir string) string {
+	rel, err := filepath.Rel(base, dir)
+	if err != nil || rel == "." {
+		return "."
+	}
+	return "./" + filepath.ToSlash(rel)
 }
 
 func goFiles(p pkg) string {

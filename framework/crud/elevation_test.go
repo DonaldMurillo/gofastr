@@ -193,3 +193,54 @@ func TestElevationKeepsMovePermission(t *testing.T) {
 		t.Fatalf("elevated void stored status %q, want void", status)
 	}
 }
+
+// Held scopes still bind an elevated caller: a read-only token cannot
+// write under WithElevation (including on blank-access write operations),
+// and an unrelated or empty scope set cannot read or write.
+func TestElevationKeepsHeldScopes(t *testing.T) {
+	ch, db := setupPermissionedHandler(t)
+	if _, err := db.Exec(`INSERT INTO docs (id, body) VALUES ('d1','one')`); err != nil {
+		t.Fatal(err)
+	}
+	base := WithElevation(grantReq(httptest.NewRequest(http.MethodGet, "/", nil), "unrelated:thing").Context(), "docs")
+
+	readOnly := access.WithHeldScopes(base, []string{"docs:read"})
+	if !ch.CanReadScoped(readOnly) || !ch.CanReadRecordScoped(readOnly, "d1") {
+		t.Fatal("elevated caller holding docs:read was refused read")
+	}
+	if ch.CanCreateScoped(readOnly) || ch.CanUpdateRecordScoped(readOnly, "d1") || ch.CanDeleteRecordScoped(readOnly, "d1") {
+		t.Fatal("SECURITY: WithElevation bypassed held scopes for write checks")
+	}
+	upd := httptest.NewRequest(http.MethodPatch, "/api/docs/d1", strings.NewReader(`{"body":"pwn"}`)).WithContext(readOnly)
+	upd.Header.Set("Content-Type", "application/json")
+	upd.SetPathValue("id", "d1")
+	rec := httptest.NewRecorder()
+	ch.Update()(rec, upd)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY: elevated PATCH with docs:read scope = %d, want 403", rec.Code)
+	}
+
+	for name, scopes := range map[string][]string{"unrelated": {"other:read"}, "empty": {}} {
+		ctx := access.WithHeldScopes(base, scopes)
+		if ch.CanReadScoped(ctx) || ch.CanCreateScoped(ctx) || ch.CanDeleteRecordScoped(ctx, "d1") {
+			t.Errorf("SECURITY: WithElevation bypassed %s held scopes", name)
+		}
+	}
+
+	full := access.WithHeldScopes(base, []string{"docs:*"})
+	if !ch.CanReadScoped(full) || !ch.CanCreateScoped(full) || !ch.CanDeleteRecordScoped(full, "d1") {
+		t.Fatal("elevated caller holding docs:* was refused")
+	}
+
+	// Blank write in a declared Access block maps to permRefused -> <table>:write.
+	ch.Entity.Config.Exposure.Access.Delete = ""
+	if !ch.CanDeleteRecordScoped(base, "d1") {
+		t.Fatal("unscoped elevated caller was refused blank-access delete")
+	}
+	if ch.CanDeleteRecordScoped(readOnly, "d1") {
+		t.Fatal("SECURITY: WithElevation bypassed held scopes on blank-access write (permRefused)")
+	}
+	if !ch.CanDeleteRecordScoped(access.WithHeldScopes(base, []string{"docs:write"}), "d1") {
+		t.Fatal("elevated caller holding docs:write was refused blank-access delete")
+	}
+}

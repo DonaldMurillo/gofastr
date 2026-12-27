@@ -107,7 +107,6 @@ func TestIconExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestIconBuiltinOverrideKeepsAliasIndependent(t *testing.T) {
-	t.Parallel()
 	before := string(Icon(icons.Check, IconConfig{}))
 	alias := string(Icon("success", IconConfig{}))
 	if before == "" || alias != before {

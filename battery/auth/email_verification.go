@@ -121,8 +121,7 @@ func (p *EmailVerificationPlugin) sendVerificationUser(w http.ResponseWriter, r 
 		writeAuthError(w, r, http.StatusUnauthorized, reasonNoSession)
 		return nil, false
 	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	if !p.mgr.requireTwoFASession(w, r, sess) {
 		return nil, false
 	}
 	store := p.mgr.UserStore()
@@ -265,8 +264,7 @@ func (p *EmailVerificationPlugin) fullSession(w http.ResponseWriter, r *http.Req
 	if !p.mgr.requireSessionUser(w, r, sess.UserID) {
 		return nil
 	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	if !p.mgr.requireTwoFASession(w, r, sess) {
 		return nil
 	}
 	return sess

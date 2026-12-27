@@ -131,6 +131,10 @@ func (m *Manager) subscribersAdmitting(ctx context.Context, ev Scope) ([]Subscri
 	return out, nil
 }
 
+type eventDeliveryLookup interface {
+	LastDeliveryForEvent(ctx context.Context, subscriberID, event string) (*Delivery, error)
+}
+
 // SubscribeIn is Subscribe for a subscriber of scope s: it stamps s on the
 // subscriber and answers ErrNotFound when its id is held by another scope.
 func (m *Manager) SubscribeIn(ctx context.Context, s Scope, sub Subscriber) (Subscriber, error) {
@@ -252,14 +256,8 @@ func (m *Manager) TestIn(ctx context.Context, s Scope, id string) (Delivery, err
 		return Delivery{}, ErrPaused
 	}
 	now := m.nowFn()
-	recent, err := m.store.ListDeliveries(ctx, id, 20)
-	if err != nil {
+	if err := m.checkTestCooldown(ctx, id, now); err != nil {
 		return Delivery{}, err
-	}
-	for _, d := range recent {
-		if d.Event == TestEvent && now.Sub(d.CreatedAt) < TestCooldown {
-			return Delivery{}, ErrTooSoon
-		}
 	}
 	payload, err := json.Marshal(map[string]any{"type": TestEvent, "subscriberId": sub.ID, "sentAt": now.UTC()})
 	if err != nil {
@@ -273,6 +271,29 @@ func (m *Manager) TestIn(ctx context.Context, s Scope, id string) (Delivery, err
 		return Delivery{}, err
 	}
 	return d, nil
+}
+
+func (m *Manager) checkTestCooldown(ctx context.Context, id string, now time.Time) error {
+	if lookup, ok := m.store.(eventDeliveryLookup); ok {
+		last, err := lookup.LastDeliveryForEvent(ctx, id, TestEvent)
+		if err != nil {
+			return err
+		}
+		if last != nil && now.Sub(last.CreatedAt) < TestCooldown {
+			return ErrTooSoon
+		}
+		return nil
+	}
+	all, err := m.store.ListDeliveries(ctx, id, 0)
+	if err != nil {
+		return err
+	}
+	for _, d := range all {
+		if d.Event == TestEvent && now.Sub(d.CreatedAt) < TestCooldown {
+			return ErrTooSoon
+		}
+	}
+	return nil
 }
 
 func checkScopedStore(s Store) {

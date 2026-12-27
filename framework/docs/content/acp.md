@@ -16,7 +16,7 @@ Server → client updates during a turn:
 - `session/update` notifications: `agent_message_chunk`, `user_message_chunk`, `plan`, `tool_call`, `tool_call_update`.
   An initial `tool_call` always includes `title`, even when empty. A later
   `tool_call_update` can omit `title` to leave it unchanged.
-- `session/request_permission` request: blocks until the user approves or rejects an action; malformed answers and selections whose `optionId` was not offered always resolve as `OutcomeCancelled`.
+- `session/request_permission` request: blocks until the user approves or rejects an action; JSON-RPC error replies and malformed JSON results return `(zero, err)`, while decoded outcomes with an unknown outcome string or an `optionId` that was not offered resolve as `(OutcomeCancelled, nil)`.
 
 ## Embedding `core/acp`
 

@@ -137,6 +137,7 @@
 
   function armDrop(root) {
     if (!once(root, 'drop')) return;
+    if (doc.getElementById(root.dataset.huiDropInput)?.files?.length) showFiles(root);
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); }, clr = () => { delete root.dataset.huiDropOver; };
     for (const ev of ['dragenter', 'dragover']) on(root, ev, (e) => { stop(e); root.dataset.huiDropOver = ''; });
     on(root, 'dragleave', clr);

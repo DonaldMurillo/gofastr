@@ -20,6 +20,10 @@ code:
 docs:
   - framework/docs/content/form-module.md
 invariants:
+  - id: form-frame-guide-shows-both-layouts
+    rule: The FormFrame guide can show both one and two columns on a wide display.
+    enforced_by:
+      - test: examples/site.TestGuideLayouts
   - id: toggle-groups-map-one-config
     rule: RadioGroup and CheckboxGroup convert their config to toggleGroupConfig and build their spec through its one spec method, so given the same fields they render the same markup but for the input type.
     enforced_by:

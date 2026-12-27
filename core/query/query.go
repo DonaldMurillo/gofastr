@@ -179,13 +179,13 @@ func (qb *QueryBuilder) Build() (string, []any) {
 	copy(args, qb.wheres.args)
 
 	sb.WriteString(selectVerb(qb.columns))
-	sb.WriteString(identSlot(sanitizeFragment(qb.table)))
+	sb.WriteString(sanitizeTableRef(qb.table))
 
 	for _, j := range qb.joins {
 		sb.WriteString(" ")
 		sb.WriteString(j.joinType)
 		sb.WriteString(" ")
-		sb.WriteString(identSlot(sanitizeFragment(j.table)))
+		sb.WriteString(sanitizeTableRef(j.table))
 		sb.WriteString(" ON ")
 		sb.WriteString(sanitizeFragment(j.on))
 	}
