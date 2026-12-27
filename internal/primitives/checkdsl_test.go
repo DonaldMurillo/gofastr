@@ -970,6 +970,47 @@ func (s *S) Bad(b bool) {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-helper-early-return-before-unlock-keeps-lock",
+			expr: "no_call_under_lock(mu -> ioCall) func=Bad",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) maybeUnlock(b bool) {
+	if b {
+		return
+	}
+	s.mu.Unlock()
+}
+func (s *S) Bad(b bool) {
+	s.mu.Lock()
+	s.maybeUnlock(b)
+	ioCall()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-helper-unlock-on-every-return-clears-lock",
+			expr: "no_call_under_lock(mu -> ioCall) func=Good",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+type S struct { mu sync.Mutex }
+func ioCall() {}
+func (s *S) alwaysUnlock(b bool) {
+	if b {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+}
+func (s *S) Good(b bool) {
+	s.mu.Lock()
+	s.alwaysUnlock(b)
+	ioCall()
+}`},
+			wantFail: false,
+		},
+		{
 			name: "lock-walker-unconditional-if-else-defer-unlock-clears-caller-lock",
 			expr: "no_call_under_lock(mu -> ioCall) func=Good",
 			files: map[string]string{"pkg/a/a.go": `package a

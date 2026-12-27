@@ -1949,7 +1949,37 @@ type lockWalker struct {
 	localFns     map[string]*ast.FuncLit
 	localAliases map[string]ast.Expr
 	litStack     map[*ast.FuncLit]bool
+	returnHeld   map[string]bool
 	violations   []string
+}
+
+func (w *lockWalker) walkFuncExitLocks(body *ast.BlockStmt, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+	prevRet := w.returnHeld
+	ret := map[string]bool{}
+	w.returnHeld = ret
+	subDef := map[string]bool{}
+	after := w.walkBlock(body, held, subDef, stack)
+	w.returnHeld = prevRet
+	exit := cloneStringBoolMap(ret)
+	if !stmtTerminates(body) {
+		for k := range after {
+			if !subDef[k] {
+				exit[k] = true
+			}
+		}
+	}
+	return exit
+}
+
+func (w *lockWalker) recordReturnLocks(held, deferred map[string]bool) {
+	if w.returnHeld == nil {
+		return
+	}
+	for k := range held {
+		if !deferred[k] {
+			w.returnHeld[k] = true
+		}
+	}
 }
 
 func (w *lockWalker) walkBlock(block *ast.BlockStmt, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
@@ -1967,6 +1997,11 @@ func (w *lockWalker) walkStmt(stmt ast.Stmt, held, deferred map[string]bool, sta
 	switch s := stmt.(type) {
 	case *ast.LabeledStmt:
 		w.walkStmt(s.Stmt, held, deferred, stack)
+	case *ast.ReturnStmt:
+		for _, res := range s.Results {
+			w.inspectExprCalls(res, held, deferred, stack)
+		}
+		w.recordReturnLocks(held, deferred)
 	case *ast.DeferStmt:
 		w.walkDeferStmt(s, held, deferred, stack)
 	case *ast.GoStmt:
@@ -2092,11 +2127,11 @@ func (w *lockWalker) walkGoStmt(s *ast.GoStmt, held, deferred map[string]bool, s
 		w.inspectExprCalls(arg, held, deferred, stack)
 	}
 	if fl, ok := unwrapCallFun(s.Call.Fun).(*ast.FuncLit); ok {
-		w.walkFuncLit(fl, map[string]bool{}, map[string]bool{}, stack)
+		w.walkFuncLit(fl, map[string]bool{}, stack)
 	}
 }
 
-func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, held, deferred map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
+func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
 	if fl == nil || fl.Body == nil || w.litStack[fl] {
 		return held
 	}
@@ -2104,9 +2139,9 @@ func (w *lockWalker) walkFuncLit(fl *ast.FuncLit, held, deferred map[string]bool
 		w.litStack = map[*ast.FuncLit]bool{}
 	}
 	w.litStack[fl] = true
-	after := w.walkBlock(fl.Body, held, deferred, stack)
+	exit := w.walkFuncExitLocks(fl.Body, held, stack)
 	delete(w.litStack, fl)
-	return after
+	return exit
 }
 
 func (w *lockWalker) snapshotLocals() (map[string]*ast.FuncLit, map[string]ast.Expr) {
@@ -2241,6 +2276,8 @@ func stmtTerminates(stmt ast.Stmt) bool {
 			return false
 		}
 		return stmtTerminates(s.List[len(s.List)-1])
+	case *ast.IfStmt:
+		return s.Else != nil && stmtTerminates(s.Body) && stmtTerminates(s.Else)
 	case *ast.ExprStmt:
 		if call, ok := s.X.(*ast.CallExpr); ok {
 			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "panic" {
@@ -2324,19 +2361,6 @@ func (w *lockWalker) handleCallEffects(expr ast.Expr, held, deferred map[string]
 	w.inspectExprCalls(call, held, deferred, stack)
 }
 
-func propagateUnDeferredLocks(dst, after, deferred map[string]bool) {
-	for k := range dst {
-		if !after[k] || deferred[k] {
-			delete(dst, k)
-		}
-	}
-	for k := range after {
-		if !deferred[k] {
-			dst[k] = true
-		}
-	}
-}
-
 func (w *lockWalker) applyLockOp(call *ast.CallExpr, name string, isUnlock bool, held map[string]bool) {
 	if isUnlock {
 		delete(held, name)
@@ -2368,9 +2392,7 @@ func (w *lockWalker) walkDeferStmt(s *ast.DeferStmt, held, deferred map[string]b
 	}
 	deferHeld := cloneStringBoolMap(held)
 	if fl, ok := unwrapCallFun(s.Call.Fun).(*ast.FuncLit); ok {
-		subDef := map[string]bool{}
-		after := w.walkFuncLit(fl, deferHeld, subDef, stack)
-		propagateUnDeferredLocks(deferHeld, after, subDef)
+		replaceBoolMap(deferHeld, w.walkFuncLit(fl, deferHeld, stack))
 	} else {
 		w.visitExprCall(s.Call, deferHeld, stack)
 	}
@@ -2439,17 +2461,13 @@ func (w *lockWalker) runIIFEExpr(call *ast.CallExpr, fl *ast.FuncLit, held, defe
 	for _, arg := range call.Args {
 		w.inspectExprCalls(arg, held, deferred, stack)
 	}
-	subDef := map[string]bool{}
-	after := w.walkFuncLit(fl, held, subDef, stack)
-	propagateUnDeferredLocks(held, after, subDef)
+	replaceBoolMap(held, w.walkFuncLit(fl, held, stack))
 }
 
 func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, stack map[*checkFuncInfo]bool) {
 	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
 		if fl := w.localFns[id.Name]; fl != nil {
-			subDef := map[string]bool{}
-			after := w.walkFuncLit(fl, held, subDef, stack)
-			propagateUnDeferredLocks(held, after, subDef)
+			replaceBoolMap(held, w.walkFuncLit(fl, held, stack))
 			return
 		}
 		if alias := w.localAliases[id.Name]; alias != nil {
@@ -2469,11 +2487,22 @@ func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]bool, sta
 
 func (w *lockWalker) checkCallWhileHeld(h callHit, held map[string]bool, stack map[*checkFuncInfo]bool) {
 	w.recordForbiddenCallUnderLock(h, held)
+	var union map[string]bool
 	for _, helper := range w.pkg.samePkgCallees(w.fn.dir, h.call, h.imp) {
 		if stack[helper] || helper.decl.Body == nil {
 			continue
 		}
-		w.runHelperLockCheck(helper, held, stack)
+		exit := w.runHelperLockCheck(helper, cloneStringBoolMap(held), stack)
+		if union == nil {
+			union = exit
+			continue
+		}
+		for k := range exit {
+			union[k] = true
+		}
+	}
+	if union != nil {
+		replaceBoolMap(held, union)
 	}
 }
 
@@ -2488,9 +2517,8 @@ func (w *lockWalker) recordForbiddenCallUnderLock(h callHit, held map[string]boo
 	}
 }
 
-func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, held map[string]bool, stack map[*checkFuncInfo]bool) {
+func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, held map[string]bool, stack map[*checkFuncInfo]bool) map[string]bool {
 	stack[helper] = true
-	subDef := map[string]bool{}
 	sub := &lockWalker{
 		pkg:         w.pkg,
 		fn:          helper,
@@ -2500,10 +2528,10 @@ func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, held map[string]b
 		forbidCalls: w.forbidCalls,
 		litStack:    w.litStack,
 	}
-	subAfter := sub.walkBlock(helper.decl.Body, held, subDef, stack)
+	exit := sub.walkFuncExitLocks(helper.decl.Body, held, stack)
 	w.violations = append(w.violations, sub.violations...)
-	propagateUnDeferredLocks(held, subAfter, subDef)
 	delete(stack, helper)
+	return exit
 }
 
 func lockOpName(call *ast.CallExpr) (lockName string, isUnlock bool) {
