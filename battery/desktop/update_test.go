@@ -81,6 +81,17 @@ type panickyPlatform struct{ fakeUpdatePlatform }
 
 func (p *panickyPlatform) Version() string { panic("boom in version read") }
 
+// waitingPlatform answers Bundle only once the run loop runs.
+type waitingPlatform struct {
+	*fakeUpdatePlatform
+	runLoop chan struct{}
+}
+
+func (p *waitingPlatform) Bundle() (string, string, bool) {
+	<-p.runLoop
+	return p.fakeUpdatePlatform.Bundle()
+}
+
 // updateFeedServer serves a signed feed plus its archive.
 type updateFeedServer struct {
 	srv    *httptest.Server
@@ -472,10 +483,30 @@ func TestStartUpdaterRemovesStaleOldBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	feed := newUpdateFeedServer(t, "1.2.0")
-	b, _ := updateTestBattery(t, feed.srv.URL+"/manifest.json", feed.pubHex, "1.2.0", "Notes.app", dir)
-	b.startUpdater(context.Background())
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Fatalf("stale .old bundle survived: %v", err)
+	b, fp := updateTestBattery(t, feed.srv.URL+"/manifest.json", feed.pubHex, "1.2.0", "Notes.app", dir)
+	b.cfg.Update.Interval = -1
+	// The lookup waits for a run loop that starts only once startUpdater
+	// has returned, as it does on macOS.
+	runLoop := make(chan struct{})
+	b.updaterFor().platform = &waitingPlatform{fakeUpdatePlatform: fp, runLoop: runLoop}
+	returned := make(chan struct{})
+	go func() {
+		b.startUpdater(context.Background())
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		t.Fatal("startUpdater waited for the run loop, which cannot start before it returns")
+	}
+	close(runLoop)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(old); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stale .old bundle survived")
+		}
 	}
 	if _, err := os.Stat(app); err != nil {
 		t.Fatalf("the running bundle was removed: %v", err)

@@ -28,6 +28,10 @@ invariants:
     enforced_by:
       - test: battery/desktop.TestInstallRefusedWhileAnotherProcessInstalls
       - test: battery/desktop.TestLinuxStaleCleanupWaitsForTheInstallLock
+  - id: launch-cleanup-off-the-ui-thread
+    rule: startUpdater removes the previous version's leftover on a goroutine of its own and returns at once, because on macOS the bundle lookup waits for the run loop, which starts on the same thread only after startUpdater returns.
+    enforced_by:
+      - test: battery/desktop.TestStartUpdaterRemovesStaleOldBundle
   - id: only-a-strictly-newer-release
     rule: Check and install treat the feed release as an update only when it is strictly newer than the running version by semver precedence, so an equal or older feed is never offered or installed.
     enforced_by:
