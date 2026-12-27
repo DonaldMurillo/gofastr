@@ -1169,8 +1169,12 @@ func isGoVersionTag(s string) bool {
 	if len(s) < 2 || s[0] != 'v' {
 		return false
 	}
-	_, err := strconv.Atoi(s[1:])
-	return err == nil
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func structFieldsSignature(src []byte) string {
