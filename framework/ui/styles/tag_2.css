@@ -2,18 +2,18 @@
   [data-cui-comp="ui-tag"] {
     max-inline-size: 100%;
   }
-  [data-cui-comp="ui-tag"].fui-tag--interactive {
-    position: relative;
+  /* The chip keeps its height; the margin holds its dismiss's touch
+     target, so on a wrapped row no target covers another chip. */
+  [data-cui-comp="ui-tag"]:where(:has(> .fui-tag__dismiss)) {
+    margin-block: max(0px, calc((var(--spacing-touch-target, 44px) - var(--ui-tag-line-height, 1rem)) / 2 - var(--spacing-xs, 2px) - var(--stroke-thin, 1px)));
   }
-  [data-cui-comp="ui-tag"].fui-tag--interactive::after,
+  /* The target ends at the chip's edge and grows over its own label. */
   [data-cui-comp="ui-tag"] .fui-tag__dismiss::after {
     content: "";
     position: absolute;
-    inset-block-start: 50%;
-    inset-inline-start: 50%;
-    inline-size: max(100%, var(--spacing-touch-target, 44px));
-    block-size: max(100%, var(--spacing-touch-target, 44px));
-    transform: translate(-50%, -50%);
+    inset-block: min(0px, calc((100% - var(--spacing-touch-target, 44px)) / 2));
+    inset-inline-end: calc(var(--spacing-sm, 4px) - var(--spacing-md, 8px) - var(--stroke-thin, 1px));
+    inline-size: var(--spacing-touch-target, 44px);
   }
 }
 [data-cui-comp="ui-tag"] .fui-tag__dismiss:focus-visible {

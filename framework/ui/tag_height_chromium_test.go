@@ -60,19 +60,32 @@ func assertFloatsClose(t *testing.T, label string, vals []float64) {
 	}
 }
 
-func TestTagUniformHeightAndBaseline(t *testing.T) {
-	t.Parallel()
-	if testing.Short() {
-		t.Skip("browser E2E disabled in short mode")
-	}
+func tagPageHead() string {
 	th := theme.Default()
 	var css strings.Builder
 	for _, e := range registry.All() {
 		css.WriteString(e.CSSFor(th))
 		css.WriteString("\n")
 	}
-	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+	return `<meta name="viewport" content="width=device-width, initial-scale=1">` +
 		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+}
+
+func touchPointer() []chromedp.Action[chromedp.Void] {
+	return []chromedp.Action[chromedp.Void]{
+		chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 5}),
+		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+			Features: []*emulation.MediaFeature{{Name: "pointer", Value: "coarse"}},
+		}),
+	}
+}
+
+func TestTagUniformHeightAndBaseline(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	head := tagPageHead()
 	island := headless.Island{Endpoint: "/tags", Signal: "tags"}
 	body := ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM},
 		ui.Tag(ui.TagConfig{ID: "t-icon", Label: "go", Icon: ui.Icon("tag", ui.IconConfig{Size: "14"})}),
@@ -116,12 +129,7 @@ func TestTagUniformHeightAndBaseline(t *testing.T) {
 		srv := themeTestPageWithHead(t, head, `<div style="padding: 16px">`+string(body)+`</div>`)
 		pre := []chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(tc.width, 800), prefersScheme("light")}
 		if tc.coarse {
-			pre = append(pre,
-				chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 5}),
-				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
-					Features: []*emulation.MediaFeature{{Name: "pointer", Value: "coarse"}},
-				}),
-			)
+			pre = append(pre, touchPointer()...)
 		}
 		ctx := moduleTestCtxURL(t, srv.URL, pre...)
 		var got tagMetrics
@@ -129,5 +137,60 @@ func TestTagUniformHeightAndBaseline(t *testing.T) {
 			t.Fatalf("%s: geometry: %v", tc.name, err)
 		}
 		assertTagMetrics(t, tc.name, tc.coarse, got)
+	}
+}
+
+// A dismiss's touch target reaches past its chip, so on a wrapped row it must
+// not cover the chip above, below or beside it: a tap there would remove the
+// wrong filter.
+func TestTagTouchTargetsStayApart(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	const probe = `(() => {
+		const bad = [];
+		const owner = (x, y, sel) => document.elementFromPoint(x, y)?.closest(sel);
+		const rows = new Set();
+		for (const chip of document.querySelectorAll('[data-cui-comp="ui-tag"]')) {
+			const r = chip.getBoundingClientRect(), name = chip.textContent.trim();
+			rows.add(Math.round(r.top));
+			for (const fx of [0.05, 0.5, 0.95]) for (const fy of [0.1, 0.5, 0.9]) {
+				const hit = owner(r.left + r.width * fx, r.top + r.height * fy, '[data-cui-comp="ui-tag"]');
+				if (hit !== chip) bad.push(name + ' at ' + fx + ',' + fy + ' hits ' + (hit?.textContent.trim() || 'nothing'));
+			}
+			const x = chip.querySelector('.fui-tag__dismiss');
+			if (!x) continue;
+			const rtl = getComputedStyle(chip).direction === 'rtl';
+			const mid = r.top + r.height / 2;
+			const into = d => rtl ? r.left + d : r.right - d;
+			for (const [px, py] of [[into(1), mid - 21], [into(1), mid + 21], [into(43), mid - 21], [into(43), mid + 21]])
+				if (owner(px, py, '.fui-tag__dismiss') !== x) bad.push(name + ' target misses ' + Math.round(px - r.left) + ',' + Math.round(py - mid));
+		}
+		if (!matchMedia('(pointer: coarse)').matches) bad.push('not a coarse pointer');
+		if (rows.size < 2) bad.push('the chips did not wrap');
+		return bad;
+	})()`
+	chips := []ui.FilterChip{}
+	for _, l := range []string{"Status: open", "Owner: mina", "Region: us-east-1", "Plan: team", "Tag: beta", "Year: 2026"} {
+		chips = append(chips, ui.FilterChip{Label: l, DismissPath: "/filters"})
+	}
+	links := ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
+		ui.Tag(ui.TagConfig{Label: "beta", Dismiss: "/?d=1", Island: headless.Island{Endpoint: "/tags", Signal: "tags"}}),
+		ui.Tag(ui.TagConfig{Label: "filter: ssr", Href: "/?filter=ssr"}),
+		ui.Tag(ui.TagConfig{Label: "deprecated"}),
+	)
+	bar := ui.FilterChipBar(ui.FilterChipBarConfig{ID: "bar", Label: "Filters", Filters: chips})
+	for _, dir := range []string{"ltr", "rtl"} {
+		srv := themeTestPageWithHead(t, tagPageHead(), `<div dir="`+dir+`" style="padding: 24px">`+string(bar)+string(links)+`</div>`)
+		pre := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(360, 800)}, touchPointer()...)
+		ctx := moduleTestCtxURL(t, srv.URL, pre...)
+		var bad []string
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &bad)); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range bad {
+			t.Errorf("%s: %s", dir, b)
+		}
 	}
 }

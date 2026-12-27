@@ -176,6 +176,14 @@ invariants:
       - test: framework/ui.TestCardHeadingHrefRefusesHeader
       - test: framework/ui.TestCardHeadingHrefNestedCardKeepsItsOwnLink
       - test: framework/ui.TestCardHeadingHrefKeepsImageMapRegions
+  - id: tags-share-one-height
+    rule: Static, linked and dismissible Tags share one height, font size and label baseline with a mouse and by touch.
+    enforced_by:
+      - test: framework/ui.TestTagUniformHeightAndBaseline
+  - id: tag-touch-targets-stay-apart
+    rule: On a touch screen a Tag's dismiss takes taps over a 44px square that ends at the chip's edge, and no point of another chip falls under it, wrapped rows and right-to-left pages included.
+    enforced_by:
+      - test: framework/ui.TestTagTouchTargetsStayApart
 decisions:
   - id: form-field-input-is-a-builder
     date: 2026-11-16

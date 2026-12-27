@@ -109,6 +109,23 @@ few lines, and link the PR or the docs page for the rest.
 - **`ShowFolder` works on an `.app` on macOS.** It answered `internal`
   instead of opening the folder in Finder.
 
+- **Seven component fixes from manual testing** (#1217):
+  - `ui.DetailList` wraps long values such as URLs instead of running past its box.
+  - `ui.Tag` keeps one height on touch screens, dismissible or not. The × still takes
+    a 44px tap, and that area no longer changes the chip's size.
+  - `ui.Gauge` keeps its reading clear of the arc. A reading too long to fit goes
+    below the dial.
+  - `ui.Lightbox` has a close button, and a click anywhere beside the image, caption
+    or toolbar closes it. The caption is white, so it reads on the backdrop in light
+    mode; `--ui-lightbox-caption-fg` changes it.
+  - `ui.Gallery` overlay captions let a click on the empty part of the bar open the
+    image. The words stay selectable.
+  - `ui.CommentThread` keeps its indent and thread line visible on phones.
+  - `ui.DrawerBar` puts its close button after its other controls, before `Actions`.
+
+  `headless.Gallery` now wraps each caption's text in a `<span>`, and
+  `headless.LightboxViewerProps` gains `Close` and `CloseIcon`.
+
 - **A generated app's tests no longer fail when another program takes their
   port.** The server in `e2e_test.go` and `axe_test.go` now picks its own. Your
   copies are yours to keep: `gofastr generate app gofastr.yml --force` rewrites
