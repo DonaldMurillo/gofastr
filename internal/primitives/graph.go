@@ -1157,8 +1157,8 @@ type CompiledRule struct {
 var (
 	reCompTypeAssert = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not|forbid|ban|disallow|no\s+\w+(?:\s+\w+){0,2})\s+type-?assert\w*\s+(?:(?:the|a|an|this|that|any|every|each|all|on|to|into|against)\s+)*([A-Za-z_][A-Za-z0-9_.]*)`)
 	reCompNoCallLock = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not)\s+calls?\s+([A-Za-z_][A-Za-z0-9_.]*)\s+(?:while\s+holding|under)\s+(?:the\s+)?((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b`)
-	reCompLockOrder  = regexp.MustCompile(`(?i)\b((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b[^.\n]*?\bbefore\b[^.\n]*?\b((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b`)
-	reCompCallOrder  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)\s+[^.\n]*?\bbefore\b[^.\n]*?\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)`)
+	reCompLockOrder  = regexp.MustCompile(`(?i)\b((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b[^.;\n!?]*?\bbefore\b[^.;\n!?]*?\b((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Za-z_][A-Za-z0-9_]*[Mm]u|mu))\b`)
+	reCompCallOrder  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)\s+[^.;\n!?]*?\bbefore\b[^.;\n!?]*?\b([a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]+)\s*\(\s*\)`)
 	reCompSymbolPin  = regexp.MustCompile(`(?i)\b(?:pin|keep|stamp\w*)\b[^.\n]*?\b(var|const|func|type)\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*(?:,\s*and|,|\band\b)\s*[A-Za-z_][A-Za-z0-9_]*)*)`)
 	reCompForbidCall = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not|no\s+\w+(?:\s+\w+){0,3})\s+calls?\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*(?:,\s*or|,|\bor\b)\s*[A-Za-z_][A-Za-z0-9_.]*)*)`)
 	reCompForbidPat  = regexp.MustCompile(`(?i)\b(?:never|must\s+not|forbid|ban|disallow)\s+(?:use|using|pattern|emit|write|contain|include)\s+(?:pattern\s+)?("[^"]+"|'[^']+'|` + "`[^`]+`" + `|[A-Za-z_\\][A-Za-z0-9_.*\\(\)|:-]+)`)
@@ -1172,7 +1172,8 @@ var (
 	reCompStructFld  = regexp.MustCompile(`(?i)\b(struct|field|spec\s+type|key)\b`)
 	reCompTestName   = regexp.MustCompile(`\b(Test[A-Z][A-Za-z0-9_]*)\b`)
 	reCompPathTok    = regexp.MustCompile(`(?:^|[\s` + "`" + `"'(\[])((?:\.?[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]*|[A-Za-z0-9_.-]+\.(?:go|md|yml|yaml|json|js|ts|tsx|jsx|py|rs|toml))`)
-	reCompOrderNeg   = regexp.MustCompile(`(?i)\b(?:never|must\s+not|do\s+not|cannot|can't)\b`)
+	reCompOrderNeg   = regexp.MustCompile(`(?i)\b(?:never|must\s+not|mustn't|do\s+not|don't|cannot|can't)\b`)
+	reCompClauseSep  = regexp.MustCompile(`(?i)[;\n!?]|[:.]\s+|,\s*(?:and|but|while|whereas|so|then|yet)\b`)
 )
 
 // CompileRule lowers an English invariant or on_change sentence into a locked
@@ -1250,12 +1251,23 @@ func (c *Registry) compileOrderCheck(english, op, reason string, re *regexp.Rege
 		return CompiledRule{}, false
 	}
 	first, second := trimCompiledSym(english[m[2]:m[3]]), trimCompiledSym(english[m[4]:m[5]])
-	if reCompOrderNeg.MatchString(english[:m[2]]) {
+	if orderRelationNegated(english, m[2], m[3], m[4]) {
 		first, second = second, first
 	}
 	funcClause := formatFuncClause(english, prim, idx, first, second)
 	expr := fmt.Sprintf("%s(%s < %s)%s%s", op, first, second, inClause, funcClause)
 	return c.verifyCompiledCheck(english, prim, expr, scope, reason), true
+}
+
+func orderRelationNegated(english string, firstStart, firstEnd, secondStart int) bool {
+	prefix := english[:firstStart]
+	if locs := reCompClauseSep.FindAllStringIndex(prefix, -1); len(locs) > 0 {
+		prefix = prefix[locs[len(locs)-1][1]:]
+	}
+	if reCompOrderNeg.MatchString(prefix) {
+		return true
+	}
+	return reCompOrderNeg.MatchString(english[firstEnd:secondStart])
 }
 
 func (c *Registry) tryCompileRequireCall(english string, prim *Primitive, inClause string, scope []string, idx *SymbolIndex) (CompiledRule, bool) {

@@ -5012,14 +5012,16 @@ func (w *lockWalker) walkLoopFixpoint(label string, isRange bool, cond ast.Expr,
 	baseLen := len(defers.items)
 	entry := cloneStringBoolMap(held)
 	entryEnv := w.env.clone()
+	condExit := map[string]bool{}
 	var lastDef *deferStack
 	for range 8 {
 		prevBreaks := len(target.breakHeld)
+		prevExit := len(condExit)
 		target.breakEnvGrew = false
 		loopDef := defers.clone()
-		grew := w.walkLoopIter(target, cond, body, post, entry, entryEnv, loopDef, stack)
+		grew := w.walkLoopIter(target, cond, body, post, entry, entryEnv, condExit, loopDef, stack)
 		lastDef = loopDef
-		if !grew && len(target.breakHeld) == prevBreaks && !target.breakEnvGrew {
+		if !grew && len(target.breakHeld) == prevBreaks && len(condExit) == prevExit && !target.breakEnvGrew {
 			break
 		}
 	}
@@ -5031,7 +5033,11 @@ func (w *lockWalker) walkLoopFixpoint(label string, isRange bool, cond ast.Expr,
 		}
 		return
 	}
-	mergeEscapingLocks(held, entry, false)
+	if cond != nil {
+		replaceBoolMap(held, condExit)
+	} else {
+		mergeEscapingLocks(held, entry, false)
+	}
 	w.env = entryEnv
 	if target.hasBreak {
 		mergeEscapingLocks(held, target.breakHeld, false)
@@ -5039,13 +5045,21 @@ func (w *lockWalker) walkLoopFixpoint(label string, isRange bool, cond ast.Expr,
 	}
 }
 
-func (w *lockWalker) walkLoopIter(target *branchTarget, cond ast.Expr, body *ast.BlockStmt, post ast.Stmt, entry map[string]bool, entryEnv *localEnv, loopDef *deferStack, stack map[*checkFuncInfo]bool) bool {
+func (w *lockWalker) walkLoopIter(target *branchTarget, cond ast.Expr, body *ast.BlockStmt, post ast.Stmt, entry map[string]bool, entryEnv *localEnv, condExit map[string]bool, loopDef *deferStack, stack map[*checkFuncInfo]bool) bool {
 	iterHeld := cloneStringBoolMap(entry)
 	w.env = entryEnv.clone()
+	var trueLocks map[string]bool
 	if cond != nil {
+		var falseLocks map[string]bool
+		trueLocks, falseLocks = w.tryLockCond(cond)
 		w.inspectExprCalls(cond, iterHeld, loopDef, stack)
+		exitHeld := cloneStringBoolMap(iterHeld)
+		addMissingKeys(exitHeld, falseLocks)
+		addMissingKeys(condExit, exitHeld)
 	}
-	after := w.walkBlock(body, iterHeld, loopDef, stack)
+	bodyIn := cloneStringBoolMap(iterHeld)
+	addMissingKeys(bodyIn, trueLocks)
+	after := w.walkBlock(body, bodyIn, loopDef, stack)
 	grew := addMissingKeys(entry, iterHeld)
 	if !stmtExitsFlow(body) && w.advanceLoopTail(post, after, w.env, entry, entryEnv, loopDef, stack) {
 		grew = true

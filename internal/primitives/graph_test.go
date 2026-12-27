@@ -502,7 +502,7 @@ func TestCompileRuleAdversarialReview(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, NeutralConfigFile, "strict: false\n")
 	write(t, root, "go.mod", "module example.test/comp\n")
-	write(t, root, "pkg/a/a.go", "package a\nimport \"sync\"\ntype S struct{ aMu, bMu sync.Mutex }\nfunc (s *S) Ok() { s.aMu.Lock(); s.bMu.Lock(); s.bMu.Unlock(); s.aMu.Unlock() }\n")
+	write(t, root, "pkg/a/a.go", "package a\nimport \"sync\"\ntype S struct{ aMu, bMu sync.Mutex }\nfunc (s *S) Ok() { s.aMu.Lock(); s.bMu.Lock(); s.bMu.Unlock(); s.aMu.Unlock() }\nfunc first() {}\nfunc second() {}\nfunc helper() {}\nfunc Start() { first(); second() }\n")
 	write(t, root, "docs/a.md", "# A\n")
 	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\ndocs: [docs/a.md]\n")
 	c, findings, err := Load(root)
@@ -514,6 +514,26 @@ func TestCompileRuleAdversarialReview(t *testing.T) {
 	lo := c.CompileRule("Never acquire bMu before aMu in pkg/a/.", "a", nil)
 	if lo.Status != StatusSettled || !strings.Contains(lo.CanonicalCheck, "lock_order(aMu < bMu)") {
 		t.Fatalf("negated lock_order failed to swap operands: %+v", lo)
+	}
+	coPrefixNeg := c.CompileRule("Never write files; first() must run before second() in pkg/a/.", "a", nil)
+	if !strings.Contains(coPrefixNeg.CanonicalCheck, "call_order(first < second)") {
+		t.Fatalf("unrelated earlier negation reversed call_order: %+v", coPrefixNeg)
+	}
+	coCommaNeg := c.CompileRule("Never write files, and first() must run before second() in pkg/a/.", "a", nil)
+	if !strings.Contains(coCommaNeg.CanonicalCheck, "call_order(first < second)") {
+		t.Fatalf("earlier comma-and negation reversed call_order: %+v", coCommaNeg)
+	}
+	coSameClauseNeg := c.CompileRule("Never write files; do not call second() before first() in pkg/a/.", "a", nil)
+	if !strings.Contains(coSameClauseNeg.CanonicalCheck, "call_order(first < second)") {
+		t.Fatalf("same-clause negation failed to swap call_order: %+v", coSameClauseNeg)
+	}
+	coInfixNeg := c.CompileRule("second() must not run before first() in pkg/a/.", "a", nil)
+	if !strings.Contains(coInfixNeg.CanonicalCheck, "call_order(first < second)") {
+		t.Fatalf("infix negation failed to swap call_order: %+v", coInfixNeg)
+	}
+	coEarlierCall := c.CompileRule("Never call helper(); first() must run before second() in pkg/a/.", "a", nil)
+	if !strings.Contains(coEarlierCall.CanonicalCheck, "call_order(first < second)") {
+		t.Fatalf("earlier clause call leaked into call_order match: %+v", coEarlierCall)
 	}
 	posAssert := c.CompileRule("Type assert any to error in pkg/a/", "a", nil)
 	if strings.HasPrefix(posAssert.CanonicalCheck, "forbid_type_assert(") {
