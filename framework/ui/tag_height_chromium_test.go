@@ -180,9 +180,13 @@ func TestTagTouchTargetsStayApart(t *testing.T) {
 		ui.Tag(ui.TagConfig{Label: "filter: ssr", Href: "/?filter=ssr"}),
 		ui.Tag(ui.TagConfig{Label: "deprecated"}),
 	)
+	column := ui.Stack(ui.StackConfig{Gap: ui.GapXS, TrimMargins: true},
+		ui.Tag(ui.TagConfig{Label: "first row", Dismiss: "/?d=1", Island: headless.Island{Endpoint: "/tags", Signal: "tags"}}),
+		ui.Tag(ui.TagConfig{Label: "second row", Dismiss: "/?d=2", Island: headless.Island{Endpoint: "/tags", Signal: "tags"}}),
+	)
 	bar := ui.FilterChipBar(ui.FilterChipBarConfig{ID: "bar", Label: "Filters", Filters: chips})
 	for _, dir := range []string{"ltr", "rtl"} {
-		srv := themeTestPageWithHead(t, tagPageHead(), `<div dir="`+dir+`" style="padding: 24px">`+string(bar)+string(links)+`</div>`)
+		srv := themeTestPageWithHead(t, tagPageHead(), `<div dir="`+dir+`" style="padding: 24px">`+string(bar)+string(links)+string(column)+`</div>`)
 		pre := append([]chromedp.Action[chromedp.Void]{chromedp.EmulateViewport(360, 800)}, touchPointer()...)
 		ctx := moduleTestCtxURL(t, srv.URL, pre...)
 		var bad []string

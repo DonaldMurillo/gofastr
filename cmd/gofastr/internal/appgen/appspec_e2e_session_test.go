@@ -68,7 +68,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println("Listening: http://" + ln.Addr().String())
+	fmt.Printf("Now Listening: Podcasts server ready\nPID: %d\nListening: http://%s\n", os.Getpid(), ln.Addr())
 	if err := http.Serve(ln, nil); err != nil {
 		panic(err)
 	}

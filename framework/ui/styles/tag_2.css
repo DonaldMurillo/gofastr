@@ -4,11 +4,13 @@
   }
   /* The chip keeps its height; the margin holds its dismiss's touch
      target, and the chip is at least as wide as it, so no target
-     covers another chip. */
+     covers another chip. A Stack with TrimMargins reads
+     --ui-touch-room, so it keeps that margin. */
   [data-cui-comp="ui-tag"]:where(:has(> .fui-tag__dismiss)) {
     box-sizing: border-box;
     min-inline-size: var(--spacing-touch-target, 44px);
-    margin-block: max(0px, calc((var(--spacing-touch-target, 44px) - var(--ui-tag-line-height, 1rem)) / 2 - var(--spacing-xs, 2px) - var(--stroke-thin, 1px)));
+    --ui-touch-room: max(0px, calc((var(--spacing-touch-target, 44px) - var(--ui-tag-line-height, 1rem)) / 2 - var(--spacing-xs, 2px) - var(--stroke-thin, 1px)));
+    margin-block: var(--ui-touch-room);
   }
   [data-cui-comp="ui-tag"] .fui-tag__dismiss { margin-inline-start: auto; }
   /* The target ends at the chip's edge and grows over its own label. */

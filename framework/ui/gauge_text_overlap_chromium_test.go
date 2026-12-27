@@ -54,7 +54,7 @@ func TestGaugeTextNeverOverlapsArc(t *testing.T) {
 		css.WriteString("\n")
 	}
 	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "body{font-family:var(--font-body,sans-serif)}</style>"
 	bands := []ui.GaugeBand{
 		{From: 0, Tone: ui.GaugeSuccess},
 		{From: 70, Tone: ui.GaugeWarning},

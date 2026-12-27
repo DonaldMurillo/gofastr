@@ -557,7 +557,7 @@ func e2eGoSlice(ss []string) string {
 func (g *e2eTestGen) writeImports() {
 	g.b.WriteString("package main\n\n")
 	g.b.WriteString("import (\n")
-	imports := []string{"context", "io", "net/http", "os", "os/exec", "path/filepath", "runtime", "strings", "testing", "time"}
+	imports := []string{"context", "io", "net/http", "os", "os/exec", "path/filepath", "runtime", "strconv", "strings", "testing", "time"}
 	if g.needsAuthClient {
 		imports = append(imports, "net/http/cookiejar", "net/url")
 	}
@@ -754,10 +754,12 @@ const e2eReadyHelpers = `// e2eAnyPort has the server take a free port itself. A
 // handed over can go to another process in between.
 const e2eAnyPort = "127.0.0.1:0"
 
-// e2eListening is the base URL srv prints once it listens, or "" before that.
+// e2eListening is the base URL srv prints below its own PID once it listens,
+// or "" before that.
 func e2eListening(srv *exec.Cmd) string {
 	data, _ := os.ReadFile(srv.Stdout.(*os.File).Name())
-	_, rest, _ := strings.Cut(string(data), "Listening: ")
+	_, own, _ := strings.Cut(string(data), "PID: "+strconv.Itoa(srv.Process.Pid)+"\n")
+	_, rest, _ := strings.Cut(own, "Listening: ")
 	base, _, _ := strings.Cut(rest, "\n")
 	return strings.TrimSpace(base)
 }

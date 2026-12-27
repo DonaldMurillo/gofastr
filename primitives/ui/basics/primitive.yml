@@ -181,7 +181,7 @@ invariants:
     enforced_by:
       - test: framework/ui.TestTagUniformHeightAndBaseline
   - id: tag-touch-targets-stay-apart
-    rule: On a touch screen a Tag's dismiss takes taps over a 44px square that ends at the chip's edge, and no point of another chip falls under it, wrapped rows and right-to-left pages included.
+    rule: On a touch screen a Tag's dismiss takes taps over a 44px square that ends at the chip's edge, and no point of another chip falls under it, wrapped rows, right-to-left pages and a ui.Stack with TrimMargins included.
     enforced_by:
       - test: framework/ui.TestTagTouchTargetsStayApart
 decisions:
