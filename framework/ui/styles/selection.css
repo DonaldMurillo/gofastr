@@ -30,6 +30,11 @@
   border-radius: var(--radii-xl, 14px);
   box-shadow: var(--shadow-lg);
 }
+.fui-selection--floating > .fui-selection__bar .fui-button--primary {
+  background-color: var(--color-background);
+  color: var(--color-text);
+  border-color: var(--color-background);
+}
 [data-cui-comp="ui-selection"].fui-selection--custom-bar > .fui-selection__bar {
   padding-block: var(--spacing-sm, 4px);
   padding-inline: var(--spacing-lg, 16px);
