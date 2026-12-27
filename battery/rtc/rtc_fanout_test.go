@@ -132,10 +132,10 @@ func TestRemotePeerExpiresAfterTTL(t *testing.T) {
 func TestRemoteReplacesLocalPeer(t *testing.T) {
 	base1, base2, _, _ := twoReplicas(t, func() Config { return Config{} })
 
-	old, _ := join(t, base1, "room1", "p1")
+	old, _ := joinAs(t, base1, "room1", "p1", "u1")
 	w, _ := join(t, base1, "room1", "pW")
 	defer w.close()
-	nu, _ := join(t, base2, "room1", "p1")
+	nu, _ := joinAs(t, base2, "room1", "p1", "u1")
 	defer nu.close()
 
 	le := w.expectEnv(t, "leave")

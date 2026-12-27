@@ -865,3 +865,90 @@ func TestHintsAndMetaNeverBypassGates(t *testing.T) {
 		t.Fatalf("authenticated control failed: err=%v calls=%d", resp.Error, calls.Load())
 	}
 }
+
+// mcp.Gated(...) wraps the tool handler, and its gates must govern tools/list,
+// ListToolsFor, and SSE notifications/tools/list_changed just like WithToolGate.
+func TestGatedHandlerHiddenFromListAndNotifications(t *testing.T) {
+	s := NewServer()
+	ts := newNotificationServer(t, s)
+	anonStream := openStream(t, ts, false)
+	authedStream := openStream(t, ts, true)
+
+	err := s.RegisterTool("handler_gated", "Gated via mcp.Gated", map[string]any{"type": "object"},
+		Gated(requireUser, func(context.Context, map[string]any) (any, error) { return "secret", nil }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expectNoSSE(t, anonStream, "list_changed for mcp.Gated tool on anonymous stream")
+	method, _ := decodeNotification(t, awaitSSE(t, authedStream, "list_changed for mcp.Gated tool on authed stream"))
+	if method != "notifications/tools/list_changed" {
+		t.Fatalf("notification method = %q, want notifications/tools/list_changed", method)
+	}
+
+	if names := listToolNames(t, s, context.Background()); contains(names, "handler_gated") {
+		t.Errorf("SECURITY: [disclosure] tools/list exposed mcp.Gated tool to anonymous caller: %v", names)
+	}
+	if tools, err := s.ListToolsFor(context.Background()); err != nil || len(tools) != 0 {
+		t.Errorf("SECURITY: [disclosure] ListToolsFor exposed mcp.Gated tool to anonymous caller: tools=%v err=%v", tools, err)
+	}
+	if names := listToolNames(t, s, authed(context.Background())); !contains(names, "handler_gated") {
+		t.Errorf("tools/list hid mcp.Gated tool from authenticated caller: %v", names)
+	}
+	if tools, err := s.ListToolsFor(authed(context.Background())); err != nil || len(tools) != 1 || tools[0].Name != "handler_gated" {
+		t.Errorf("ListToolsFor hid mcp.Gated tool from authenticated caller: tools=%v err=%v", tools, err)
+	}
+}
+
+// Layering WithToolGate with mcp.Gated(...) must compose every gate into
+// listingGate across tools/list, ListToolsFor, and SSE list_changed.
+func TestLayeredToolGateAndGatedHandlerCompose(t *testing.T) {
+	const roleKey ctxKey = "role"
+	requireAdmin := func(ctx context.Context) error {
+		if ctx.Value(roleKey) != "admin" {
+			return errors.New("admin required")
+		}
+		return nil
+	}
+	withAdmin := func(ctx context.Context) context.Context {
+		return context.WithValue(ctx, roleKey, "admin")
+	}
+
+	s := NewServer()
+	ts := newNotificationServer(t, s)
+	authedNonAdmin := openStream(t, ts, true)
+
+	err := s.RegisterTool("layered_secret", "Layered gates", map[string]any{"type": "object"},
+		Gated(requireAdmin, func(context.Context, map[string]any) (any, error) { return "ok", nil }),
+		WithToolGate(requireUser),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Authenticated user without admin passes WithToolGate but fails Gated.
+	expectNoSSE(t, authedNonAdmin, "list_changed for layered tool when Gated denies")
+	userOnly := authed(context.Background())
+	if names := listToolNames(t, s, userOnly); contains(names, "layered_secret") {
+		t.Errorf("SECURITY: [disclosure] tools/list bypassed Gated layer behind WithToolGate: %v", names)
+	}
+	if tools, err := s.ListToolsFor(userOnly); err != nil || len(tools) != 0 {
+		t.Errorf("SECURITY: [disclosure] ListToolsFor bypassed Gated layer: tools=%v err=%v", tools, err)
+	}
+
+	// Admin without user passes Gated but fails WithToolGate.
+	adminOnly := withAdmin(context.Background())
+	if names := listToolNames(t, s, adminOnly); contains(names, "layered_secret") {
+		t.Errorf("SECURITY: [disclosure] tools/list bypassed WithToolGate layer: %v", names)
+	}
+
+	// Both gates satisfied: visible in tools/list and ListToolsFor.
+	both := withAdmin(userOnly)
+	if names := listToolNames(t, s, both); !contains(names, "layered_secret") {
+		t.Errorf("tools/list hid layered tool when both gates allow: %v", names)
+	}
+	if tools, err := s.ListToolsFor(both); err != nil || len(tools) != 1 || tools[0].Name != "layered_secret" {
+		t.Errorf("ListToolsFor hid layered tool when both gates allow: tools=%v err=%v", tools, err)
+	}
+}
