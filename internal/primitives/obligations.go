@@ -474,6 +474,7 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 	var items []string
 	var seeds []ast.Node
 	var parsed []*ast.File
+	pkgNames := map[string]bool{}
 	nodesByFile := map[*ast.File][]ast.Node{}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		src := files[name]
@@ -486,6 +487,9 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 			continue
 		}
 		parsed = append(parsed, f)
+		if f.Name != nil && f.Name.Name != "" {
+			pkgNames[f.Name.Name] = true
+		}
 		for _, decl := range f.Decls {
 			ls, ns := exportedDeclItems(fset, decl)
 			items = append(items, ls...)
@@ -498,6 +502,11 @@ func exportedPackageAPISignature(files map[string][]byte) string {
 	items = append(items, referencedUnexportedDecls(unexported, seeds, nodesByFile)...)
 	for _, f := range parsed {
 		items = append(items, referencedExportImports(f, nodesByFile[f], pkgDecls)...)
+	}
+	if len(items) > 0 {
+		for name := range pkgNames {
+			items = append(items, "pkg:"+name)
+		}
 	}
 	slices.Sort(items)
 	return strings.Join(items, "\n")
