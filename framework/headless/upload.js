@@ -40,7 +40,8 @@
     if (!root) return;
     const box = root.closest('[data-hui-field]') || root, max = root.dataset.huiDropMax;
     const big = max && [...input.files].find((f) => f.size > max * 1048576);
-    const types = input.accept.toLowerCase().split(',').map(t => t.trim()).filter(t => /^\.|\//.test(t));
+    // Markup from a release with no sentence for this never promised the check.
+    const types = !root.dataset.huiDropType ? [] : input.accept.toLowerCase().split(',').map(t => t.trim()).filter(t => /^\.|\//.test(t));
     const bad = big || (types.length && [...input.files].find(f => !accepts(f, types)));
     clearError(box, input);
     if (bad) {
@@ -61,13 +62,18 @@
     const clear = root.querySelector('[data-hui-drop-clear]');
     if (clear) clear.hidden = !bad && !input.files.length;
   }
-  doc.addEventListener('change', e => validate(e.target), true);
+  let telling;
+  doc.addEventListener('change', e => { if (!telling) validate(e.target); }, true);
 
-  // A native pick can finish while this module is on the way.
+  // A native pick can finish while this module is on the way. The names
+  // and a preview may be showing by then, so a refusal is a change to them.
   for (const input of doc.querySelectorAll('[data-hui-drop] input[type="file"]')) {
     if (!input.files.length) continue;
     validate(input);
-    if (!input.files.length) clearNames(input.closest('[data-hui-drop]'));
+    if (input.files.length) continue;
+    telling = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    telling = false;
   }
 
   // A reset empties the field once its event is over, and with it what
@@ -86,9 +92,13 @@
   // A form does not go out without a file its reader chose: they choose
   // another, or take this one back.
   doc.addEventListener('submit', (e) => {
-    const no = e.target.querySelector?.('[data-hui-drop-error]'), box = no?.closest('[data-hui-field],[data-hui-drop]');
-    const clear = box?.querySelector('[data-hui-drop-clear]');
-    if (!clear || clear.hidden) return;
+    let box, clear;
+    for (const no of e.target.querySelectorAll?.('[data-hui-drop-error]') || []) {
+      box = no.closest('[data-hui-field],[data-hui-drop]');
+      clear = box?.querySelector('[data-hui-drop-clear]:not([hidden])');
+      if (clear) break;
+    }
+    if (!clear) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     clear.focus();

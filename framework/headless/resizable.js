@@ -195,7 +195,7 @@
       ro.observe(pane.parentElement);
     }
 
-    if (initCfg > 0) apply(initCfg);
+    if (initCfg > 0) apply(initCfg, presets.find(btn => Number(btn.dataset.huiResizablePreset) === initCfg));
     else sync();
   }
 

@@ -625,6 +625,65 @@ func TestE2E_DropRefusesALargeFileAndTakesOneBack(t *testing.T) {
 	}
 }
 
+// A file chosen before the module loads is checked as it arrives, and a
+// refusal tells the page's other change listeners the field is empty.
+func TestE2E_LateUploadCheckAnnouncesTheEmptyField(t *testing.T) {
+	b := startBehaviorServer(t, `<div data-hui-field>`+string(FileUpload(FileUploadProps{
+		Name: "backup", ID: "backup", Label: "Drag an archive here", Accept: ".zip", Clearable: true,
+	}, nil))+`</div><script>{
+		const dt = new DataTransfer(), input = document.getElementById('backup');
+		dt.items.add(new File(['a'], 'notes.txt', {type: 'text/plain'}));
+		input.files = dt.files;
+		document.addEventListener('change', e => { window.__heard = e.target.files.length; });
+	}</script>`)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+		t.Fatal("the modules never loaded")
+	}
+	got := evalString(t, ctx, `[document.getElementById('backup').files.length, window.__heard,
+		document.querySelectorAll('[data-hui-drop-error]').length, document.querySelector('[data-hui-drop-list]').children.length].join('|')`)
+	if got != "0|0|1|0" {
+		t.Errorf("files|files other listeners saw|errors|names = %s, want 0|0|1|0", got)
+	}
+}
+
+// Every refused file holds its form back, not only the first one's: a
+// field with no Remove button cannot, and the next one still does.
+func TestE2E_EveryRefusedFileHoldsTheForm(t *testing.T) {
+	field := func(id string, clearable bool) string {
+		return `<div data-hui-field>` + string(FileUpload(FileUploadProps{
+			Name: id, ID: id, Label: "Drag " + id, Accept: ".zip", Clearable: clearable,
+		}, nil)) + `</div>`
+	}
+	b := startBehaviorServer(t, `<form id="f" onsubmit="event.preventDefault(); window.__sent = 1">`+field("one", false)+field("two", true)+`<button>Send</button></form>`)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+		t.Fatal("the modules never loaded")
+	}
+	got := evalString(t, ctx, `(() => {
+		window.__sent = 0;
+		const pick = (id) => {
+			const dt = new DataTransfer(), input = document.getElementById(id);
+			dt.items.add(new File(['a'], 'notes.txt', {type: 'text/plain'}));
+			input.files = dt.files;
+			input.dispatchEvent(new Event('change', {bubbles: true}));
+			return input;
+		};
+		pick('one');
+		pick('two');
+		document.getElementById('f').requestSubmit();
+		const held = window.__sent;
+		// A release behind this module never sent the type sentence.
+		document.getElementById('one').closest('[data-hui-drop]').removeAttribute('data-hui-drop-type');
+		let threw = '';
+		window.addEventListener('error', e => { threw = e.message; });
+		return [held, pick('one').files.length, threw].join('|');
+	})()`)
+	if got != "0|1|" {
+		t.Errorf("sent|files kept by a field with no type sentence|its error = %s, want 0|1|", got)
+	}
+}
+
 // A form's reset empties its file field, so what was said about its files goes too: the refusal that held the
 // form back, Remove and the list of names. Another form's field keeps its own.
 func TestE2E_DropFollowsAFormReset(t *testing.T) {

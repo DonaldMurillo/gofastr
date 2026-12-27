@@ -130,7 +130,8 @@ few lines, and link the PR or the docs page for the rest.
   - `ui.TagInput` splits typed and pasted commas into tags, on phone keyboards too.
   - `ui.FileUpload` and `ui.FileDropzone` refuse a file outside `Accept`, picked or
     dropped. If you list only MIME types, add the extensions (`.csv,text/csv`):
-    Windows can report a CSV as a spreadsheet. The server must still check files.
+    Windows can report a CSV as a spreadsheet. A file the browser cannot name a
+    type for passes a MIME type, so the server must still check files.
     The message is a new phrase, `ui.fileUpload.wrongType`: add it to your own
     translations.
   - Choosing another file clears the error the server left on the field.
