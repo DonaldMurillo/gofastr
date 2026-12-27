@@ -1547,3 +1547,70 @@ export default class extends Base {
 		},
 	)
 }
+
+func TestLanguageAdapterPythonQuotedDelimitersInSig(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`def wrap(close: str = ")", *, value: int) -> str:
+    return close
+
+def fmt(
+    sep: str = "):[",
+    tag: str = '):',
+    count: int = 1,
+) -> str:
+    return sep
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"add-kwonly-param-after-quoted-paren", "*, value: int) -> str:", "*, value: int, extra: int) -> str:"},
+			{"change-return-after-quoted-paren", "*, value: int) -> str:", "*, value: int) -> bytes:"},
+			{"change-quoted-default", `close: str = ")"`, `close: str = "]"`},
+			{"add-param-multiline-quoted-colon", "    count: int = 1,\n", "    count: int = 1,\n    strict: bool = False,\n"},
+		},
+		[]apiSurfaceCase{
+			{"edit-wrap-body", "    return close", "    return close * 2"},
+			{"edit-fmt-body", "    return sep", "    return sep + tag"},
+		},
+	)
+	fldsA, _ := py.APISurface(TriggerStructField, []byte("class Model:\n    extra: \"Extra\"\n"))
+	fldsB, _ := py.APISurface(TriggerStructField, []byte("class Model:\n    extra: \"Other\"\n"))
+	if fldsA == "" || fldsA == fldsB {
+		t.Fatalf("Python forward-ref struct field annotation lost: A=%q B=%q", fldsA, fldsB)
+	}
+}
+
+func TestLanguageAdapterTSClassArrowProperties(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`export class Runner {
+  run = (x: number): number => { return x + 1; };
+  build = (n: number): { id: number } => {
+    return { id: n };
+  };
+  fn = function(a: string): void {
+    console.log(a);
+  };
+  cfg = { label: "=>" };
+  private secret = (x: number): number => {
+    return x;
+  };
+}
+export class InlineRunner { run = (x: number): number => { return x + 1; }; host: string; }
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"multiline-arrow-param", "run = (x: number): number =>", "run = (x: number, y: number): number =>"},
+			{"multiline-arrow-obj-return", "build = (n: number): { id: number } =>", "build = (n: number): { id: string } =>"},
+			{"multiline-fn-prop-param", "fn = function(a: string): void", "fn = function(a: number): void"},
+			{"non-func-obj-prop", `cfg = { label: "=>" };`, `cfg = { label: "->" };`},
+			{"inline-arrow-param", "InlineRunner { run = (x: number): number =>", "InlineRunner { run = (x: number): string =>"},
+			{"inline-sibling-prop", "host: string;", "host: number;"},
+		},
+		[]apiSurfaceCase{
+			{"multiline-arrow-body", "  run = (x: number): number => { return x + 1; };", "  run = (x: number): number => { return x + 2; };"},
+			{"multiline-block-arrow-body", "return { id: n };", "return { id: n + 1 };"},
+			{"multiline-fn-prop-body", "console.log(a);", "console.warn(a);"},
+			{"multiline-private-arrow-prop", "private secret = (x: number): number => {\n    return x;\n  };", "private secret = (x: string): string => {\n    return x;\n  };"},
+			{"inline-arrow-body", "InlineRunner { run = (x: number): number => { return x + 1; };", "InlineRunner { run = (x: number): number => { return x + 9; };"},
+		},
+	)
+}
