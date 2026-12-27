@@ -445,9 +445,11 @@ go() { shift 2; "$PRIMITIVES_BIN" "$@"; }
 	if !info.ModTime().Equal(old) {
 		t.Fatal("pre-commit registry check changed .git's timestamp")
 	}
-	// Another process stages a different blob after validation.
-	putFixture(t, root, manifest, original)
-	out, err = runGate(`GIT_INDEX_FILE="$source_index" git add primitives/a/primitive.yml`)
+	// An intent-to-add entry and a staged empty file have identical
+	// ls-files --stage output, but only the latter will be committed.
+	putFixture(t, root, "empty.txt", "")
+	gitRun(t, root, "add", "-N", "empty.txt")
+	out, err = runGate(`GIT_INDEX_FILE="$source_index" git add empty.txt`)
 	if err == nil || !strings.Contains(string(out), "Staged files changed") {
 		t.Fatalf("pre-commit did not catch concurrent staging: err=%v\n%s", err, out)
 	}
