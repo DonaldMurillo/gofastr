@@ -77,6 +77,11 @@ invariants:
     rule: Action.Attrs returns a fresh map each call, so changing it leaves the Action unchanged.
     enforced_by:
       - test: core-ui/interactive.TestAttrsIsCopy
+  - id: deferred-registrations-are-complete
+    rule: Every lazyStyle the package declares is in the catalog after EnsureRegistered, and every behavior it registers on first use resolves by name through resolveBuiltinBehavior.
+    enforced_by:
+      - test: core-ui/interactive.TestEveryDeferredStyleReachesTheCatalog
+      - test: core-ui/interactive.TestEveryDeferredBehaviorResolvesByName
 decisions:
   - id: confirm-is-on-the-action
     date: 2026-11-20
