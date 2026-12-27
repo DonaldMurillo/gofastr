@@ -240,6 +240,134 @@ obligations:
 	}
 }
 
+func TestEvaluateCoChangeCrossFileGoPackageAPI(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "go.mod", "module example.test/pkgapi\n")
+	write(t, root, "docs/store.md", "# Store\n")
+	write(t, root, "primitives/store/primitive.yml", `primitive: store
+summary: Store package.
+code: [pkg/store/]
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/store.md]
+`)
+	publicSrc := `package store
+
+type Public = private
+type PublicBox struct{ hidden }
+type PublicBuf [midLen]byte
+var Default = makeDefault()
+`
+	midSrc := `package store
+
+import "time"
+
+const midLen = leafLen
+
+type hidden struct {
+	When time.Time
+}
+`
+	privateSrc := `package store
+
+const leafLen = 8
+const unusedConst = 1
+
+type private int
+type unusedType int
+
+func makeDefault() int { return 1 }
+`
+	write(t, root, "pkg/store/public.go", publicSrc)
+	write(t, root, "pkg/store/mid.go", midSrc)
+	write(t, root, "pkg/store/private.go", privateSrc)
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	base := map[string][]byte{
+		"pkg/store/public.go":  []byte(publicSrc),
+		"pkg/store/mid.go":     []byte(midSrc),
+		"pkg/store/private.go": []byte(privateSrc),
+	}
+	readMap := func(m map[string][]byte) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) {
+			return m[p], nil
+		}
+	}
+
+	cases := []struct {
+		name      string
+		file      string
+		edit      func(string) string
+		wantAlert bool
+	}{
+		{
+			name:      "cross-file-type-alias-underlying-change",
+			file:      "pkg/store/private.go",
+			edit:      func(s string) string { return strings.Replace(s, "type private int", "type private string", 1) },
+			wantAlert: true,
+		},
+		{
+			name: "cross-file-embedded-hidden-import-swap",
+			file: "pkg/store/mid.go",
+			edit: func(s string) string {
+				return strings.Replace(s, `import "time"`, `import time "example.org/faketime"`, 1)
+			},
+			wantAlert: true,
+		},
+		{
+			name:      "cross-file-transitive-const-array-len",
+			file:      "pkg/store/private.go",
+			edit:      func(s string) string { return strings.Replace(s, "const leafLen = 8", "const leafLen = 16", 1) },
+			wantAlert: true,
+		},
+		{
+			name: "cross-file-var-inferred-from-unexported-func-sig",
+			file: "pkg/store/private.go",
+			edit: func(s string) string {
+				return strings.Replace(s, "func makeDefault() int { return 1 }", `func makeDefault() string { return "x" }`, 1)
+			},
+			wantAlert: true,
+		},
+		{
+			name:      "cross-file-unexported-func-body-only-no-trigger",
+			file:      "pkg/store/private.go",
+			edit:      func(s string) string { return strings.Replace(s, "return 1", "return 2", 1) },
+			wantAlert: false,
+		},
+		{
+			name:      "cross-file-unreferenced-private-decls-no-trigger",
+			file:      "pkg/store/private.go",
+			edit:      func(s string) string { return strings.Replace(s, "type unusedType int", "type unusedType string", 1) },
+			wantAlert: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			after := map[string][]byte{
+				"pkg/store/public.go":  base["pkg/store/public.go"],
+				"pkg/store/mid.go":     base["pkg/store/mid.go"],
+				"pkg/store/private.go": base["pkg/store/private.go"],
+			}
+			after[tc.file] = []byte(tc.edit(string(base[tc.file])))
+			got := c.EvaluateCoChange([]string{tc.file}, readMap(base), readMap(after))
+			if tc.wantAlert && len(got) != 1 {
+				t.Fatalf("got %d violations, want 1: %+v", len(got), got)
+			}
+			if !tc.wantAlert && len(got) != 0 {
+				t.Fatalf("got unexpected violations: %+v", got)
+			}
+		})
+	}
+}
+
 func findingStrings(fs []Finding) []string {
 	out := make([]string, len(fs))
 	for i, f := range fs {

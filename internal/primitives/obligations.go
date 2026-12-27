@@ -241,7 +241,7 @@ func (c *Registry) EvaluateCoChange(changed []string, readBefore, readAfter func
 			if ob.Kind != ObligCoChange || coChangeSatisfied(ob.Targets, changed) {
 				continue
 			}
-			triggers := matchingTriggerFiles(c.languages, ob.When, owned, readBefore, readAfter)
+			triggers := matchingTriggerFiles(c.fsys, c.languages, ob.When, owned, changed, readBefore, readAfter)
 			if len(triggers) == 0 {
 				continue
 			}
@@ -303,29 +303,149 @@ func refValues(refs []Ref) []string {
 	return out
 }
 
-func matchingTriggerFiles(langs []LanguageAdapter, when string, files []string, readBefore, readAfter func(string) ([]byte, error)) []string {
+func matchingTriggerFiles(fsys fs.FS, langs []LanguageAdapter, when string, files, allChanged []string, readBefore, readAfter func(string) ([]byte, error)) []string {
 	if when == TriggerAnyCode {
 		return files
 	}
+	changedSet := map[string]bool{}
+	for _, f := range allChanged {
+		changedSet[f] = true
+	}
 	var out []string
+	goDirs := map[string][]string{}
+	var goDirOrder []string
 	for _, f := range files {
 		ad := adapterForPath(langs, f)
 		if ad == nil {
 			continue
 		}
-		before, err1 := safeReadFile(readBefore, f)
-		after, err2 := safeReadFile(readAfter, f)
-		if err1 != nil || err2 != nil {
-			out = append(out, f)
+		if when == TriggerExportedAPI && ad.Name() == "go" {
+			dir := path.Dir(f)
+			if _, ok := goDirs[dir]; !ok {
+				goDirOrder = append(goDirOrder, dir)
+			}
+			goDirs[dir] = append(goDirs[dir], f)
 			continue
 		}
-		beforeSurf, ok1 := ad.APISurface(when, before)
-		afterSurf, ok2 := ad.APISurface(when, after)
-		if (ok1 != ok2) || (ok1 && ok2 && beforeSurf != afterSurf) {
+		if singleFileTriggerMatched(ad, when, f, readBefore, readAfter) {
 			out = append(out, f)
 		}
 	}
+	for _, dir := range goDirOrder {
+		out = append(out, goPackageAPIChangedTriggers(fsys, dir, goDirs[dir], changedSet, readBefore, readAfter)...)
+	}
 	return out
+}
+
+func singleFileTriggerMatched(ad LanguageAdapter, when, f string, readBefore, readAfter func(string) ([]byte, error)) bool {
+	before, err1 := safeReadFile(readBefore, f)
+	after, err2 := safeReadFile(readAfter, f)
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	beforeSurf, ok1 := ad.APISurface(when, before)
+	afterSurf, ok2 := ad.APISurface(when, after)
+	return (ok1 != ok2) || (ok1 && ok2 && beforeSurf != afterSurf)
+}
+
+func goPackageAPIChangedTriggers(fsys fs.FS, dir string, pkgFiles []string, changedSet map[string]bool, readBefore, readAfter func(string) ([]byte, error)) []string {
+	pkgPaths := collectGoPackageFiles(fsys, dir, pkgFiles, changedSet)
+	beforeMap, afterMap, err := loadGoPackageVersions(fsys, pkgPaths, changedSet, readBefore, readAfter)
+	if err != nil {
+		return pkgFiles
+	}
+	beforeSurf := exportedPackageAPISignature(beforeMap)
+	afterSurf := exportedPackageAPISignature(afterMap)
+	if beforeSurf == afterSurf {
+		return nil
+	}
+	if len(pkgFiles) == 1 {
+		return pkgFiles
+	}
+	var triggered []string
+	for _, f := range pkgFiles {
+		if fileAltersPackageAPI(f, beforeMap, afterMap, beforeSurf, afterSurf) {
+			triggered = append(triggered, f)
+		}
+	}
+	if len(triggered) == 0 {
+		return pkgFiles
+	}
+	return triggered
+}
+
+func fileAltersPackageAPI(f string, beforeMap, afterMap map[string][]byte, beforeSurf, afterSurf string) bool {
+	probeBefore := maps.Clone(beforeMap)
+	probeBefore[f] = afterMap[f]
+	if exportedPackageAPISignature(probeBefore) != beforeSurf {
+		return true
+	}
+	probeAfter := maps.Clone(afterMap)
+	probeAfter[f] = beforeMap[f]
+	return exportedPackageAPISignature(probeAfter) != afterSurf
+}
+
+func collectGoPackageFiles(fsys fs.FS, dir string, pkgFiles []string, changedSet map[string]bool) []string {
+	seen := map[string]bool{}
+	for _, f := range pkgFiles {
+		addNonTestGoFile(seen, f)
+	}
+	for f := range changedSet {
+		if path.Dir(f) == dir {
+			addNonTestGoFile(seen, f)
+		}
+	}
+	addDirGoFiles(fsys, dir, seen)
+	return slices.Sorted(maps.Keys(seen))
+}
+
+func addNonTestGoFile(seen map[string]bool, p string) {
+	if strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+		seen[p] = true
+	}
+}
+
+func addDirGoFiles(fsys fs.FS, dir string, seen map[string]bool) {
+	if fsys == nil {
+		return
+	}
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			addNonTestGoFile(seen, path.Join(dir, e.Name()))
+		}
+	}
+}
+
+func loadGoPackageVersions(fsys fs.FS, paths []string, changedSet map[string]bool, readBefore, readAfter func(string) ([]byte, error)) (map[string][]byte, map[string][]byte, error) {
+	beforeMap := make(map[string][]byte, len(paths))
+	afterMap := make(map[string][]byte, len(paths))
+	for _, p := range paths {
+		b, err1 := readPkgFileVersion(fsys, p, changedSet[p], readBefore)
+		a, err2 := readPkgFileVersion(fsys, p, changedSet[p], readAfter)
+		if err1 != nil || err2 != nil {
+			return nil, nil, errors.Join(err1, err2)
+		}
+		beforeMap[p] = b
+		afterMap[p] = a
+	}
+	return beforeMap, afterMap, nil
+}
+
+func readPkgFileVersion(fsys fs.FS, file string, isChanged bool, reader func(string) ([]byte, error)) ([]byte, error) {
+	data, err := safeReadFile(reader, file)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 && !isChanged && fsys != nil {
+		if disk, derr := fs.ReadFile(fsys, file); derr == nil {
+			return disk, nil
+		}
+	}
+	return data, nil
 }
 
 func safeReadFile(fn func(string) ([]byte, error), file string) ([]byte, error) {
@@ -343,22 +463,41 @@ func exportedAPISignature(src []byte) string {
 	if len(src) == 0 {
 		return ""
 	}
+	return exportedPackageAPISignature(map[string][]byte{"file.go": src})
+}
+
+func exportedPackageAPISignature(files map[string][]byte) string {
+	if len(files) == 0 {
+		return ""
+	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
-	if err != nil {
-		return string(src)
-	}
 	var items []string
-	var nodes []ast.Node
-	for _, decl := range f.Decls {
-		ls, ns := exportedDeclItems(fset, decl)
-		items = append(items, ls...)
-		nodes = append(nodes, ns...)
+	var seeds []ast.Node
+	var parsed []*ast.File
+	nodesByFile := map[*ast.File][]ast.Node{}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		src := files[name]
+		if len(src) == 0 {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+		if err != nil {
+			items = append(items, "raw:"+name+":"+string(src))
+			continue
+		}
+		parsed = append(parsed, f)
+		for _, decl := range f.Decls {
+			ls, ns := exportedDeclItems(fset, decl)
+			items = append(items, ls...)
+			seeds = append(seeds, ns...)
+			nodesByFile[f] = append(nodesByFile[f], ns...)
+		}
 	}
-	refLines, refNodes := referencedUnexportedDecls(fset, f, nodes)
-	items = append(items, refLines...)
-	nodes = append(nodes, refNodes...)
-	items = append(items, referencedExportImports(f, nodes)...)
+	unexported := indexPackageUnexportedDecls(fset, parsed)
+	items = append(items, referencedUnexportedDecls(unexported, seeds, nodesByFile)...)
+	for _, f := range parsed {
+		items = append(items, referencedExportImports(f, nodesByFile[f])...)
+	}
 	slices.Sort(items)
 	return strings.Join(items, "\n")
 }
@@ -466,14 +605,14 @@ func exprUsesIdent(expr ast.Expr, name string) bool {
 }
 
 type unexportedDecl struct {
+	owner *ast.File
 	line  string
 	nodes []ast.Node
 }
 
-func referencedUnexportedDecls(fset *token.FileSet, f *ast.File, seeds []ast.Node) ([]string, []ast.Node) {
-	unexported := indexUnexportedDecls(fset, f)
+func referencedUnexportedDecls(unexported map[string][]unexportedDecl, seeds []ast.Node, nodesByFile map[*ast.File][]ast.Node) []string {
 	if len(unexported) == 0 {
-		return nil, nil
+		return nil
 	}
 	var queue []string
 	for _, n := range seeds {
@@ -481,7 +620,6 @@ func referencedUnexportedDecls(fset *token.FileSet, f *ast.File, seeds []ast.Nod
 	}
 	visited := map[string]bool{}
 	var out []string
-	var nodes []ast.Node
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
@@ -489,50 +627,77 @@ func referencedUnexportedDecls(fset *token.FileSet, f *ast.File, seeds []ast.Nod
 			continue
 		}
 		visited[name] = true
-		decl, ok := unexported[name]
-		if !ok {
-			continue
-		}
-		out = append(out, decl.line)
-		nodes = append(nodes, decl.nodes...)
-		for _, dn := range decl.nodes {
-			collectDeclIdentRefs(dn, unexported, &queue)
-		}
-	}
-	return out, nodes
-}
-
-func indexUnexportedDecls(fset *token.FileSet, f *ast.File) map[string]unexportedDecl {
-	out := map[string]unexportedDecl{}
-	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		if gd.Tok == token.TYPE {
-			indexUnexportedTypes(fset, gd, out)
-		} else if gd.Tok == token.CONST {
-			indexUnexportedConsts(fset, gd, out)
+		for _, decl := range unexported[name] {
+			out = append(out, decl.line)
+			nodesByFile[decl.owner] = append(nodesByFile[decl.owner], decl.nodes...)
+			for _, dn := range decl.nodes {
+				collectDeclIdentRefs(dn, unexported, &queue)
+			}
 		}
 	}
 	return out
 }
 
-func indexUnexportedTypes(fset *token.FileSet, gd *ast.GenDecl, out map[string]unexportedDecl) {
+func indexPackageUnexportedDecls(fset *token.FileSet, files []*ast.File) map[string][]unexportedDecl {
+	out := map[string][]unexportedDecl{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			indexUnexportedFileDecl(fset, f, decl, out)
+		}
+	}
+	return out
+}
+
+func indexUnexportedFileDecl(fset *token.FileSet, owner *ast.File, decl ast.Decl, out map[string][]unexportedDecl) {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		if d.Recv != nil || d.Name.IsExported() || d.Name.Name == "init" || d.Name.Name == "_" {
+			return
+		}
+		stub := &ast.FuncDecl{Name: d.Name, Type: d.Type}
+		out[d.Name.Name] = append(out[d.Name.Name], unexportedDecl{
+			owner: owner,
+			line:  "ref-func:" + formatASTNode(fset, stub),
+			nodes: []ast.Node{stub},
+		})
+	case *ast.GenDecl:
+		switch d.Tok {
+		case token.TYPE:
+			indexUnexportedTypes(fset, owner, d, out)
+		case token.CONST:
+			indexUnexportedConsts(fset, owner, d, out)
+		case token.VAR:
+			indexUnexportedVars(fset, owner, d, out)
+		}
+	}
+}
+
+func indexUnexportedVars(fset *token.FileSet, owner *ast.File, gd *ast.GenDecl, out map[string][]unexportedDecl) {
+	for idx, sp := range gd.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		recordUnexportedValueSpec(fset, owner, token.VAR, idx, vs, vs.Type, vs.Values, out)
+	}
+}
+
+func indexUnexportedTypes(fset *token.FileSet, owner *ast.File, gd *ast.GenDecl, out map[string][]unexportedDecl) {
 	for _, sp := range gd.Specs {
 		ts, ok := sp.(*ast.TypeSpec)
 		if !ok || ts.Name.IsExported() {
 			continue
 		}
 		clean := &ast.TypeSpec{Name: ts.Name, TypeParams: ts.TypeParams, Assign: ts.Assign, Type: ts.Type}
-		out[ts.Name.Name] = unexportedDecl{
+		out[ts.Name.Name] = append(out[ts.Name.Name], unexportedDecl{
+			owner: owner,
 			line:  "ref-type:" + formatASTNode(fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{clean}}),
 			nodes: []ast.Node{clean},
-		}
+		})
 	}
 }
 
-func indexUnexportedConsts(fset *token.FileSet, gd *ast.GenDecl, out map[string]unexportedDecl) {
+func indexUnexportedConsts(fset *token.FileSet, owner *ast.File, gd *ast.GenDecl, out map[string][]unexportedDecl) {
 	var prevType ast.Expr
 	var prevVals []ast.Expr
 	for idx, sp := range gd.Specs {
@@ -544,16 +709,16 @@ func indexUnexportedConsts(fset *token.FileSet, gd *ast.GenDecl, out map[string]
 		if len(vs.Values) > 0 {
 			prevType, prevVals = vs.Type, vs.Values
 		}
-		recordUnexportedConstSpec(fset, idx, vs, effType, effVals, out)
+		recordUnexportedValueSpec(fset, owner, token.CONST, idx, vs, effType, effVals, out)
 	}
 }
 
-func recordUnexportedConstSpec(fset *token.FileSet, specIdx int, vs *ast.ValueSpec, effType ast.Expr, effVals []ast.Expr, out map[string]unexportedDecl) {
+func recordUnexportedValueSpec(fset *token.FileSet, owner *ast.File, tok token.Token, specIdx int, vs *ast.ValueSpec, effType ast.Expr, effVals []ast.Expr, out map[string][]unexportedDecl) {
 	for i, nm := range vs.Names {
 		if nm.Name == "_" || nm.IsExported() {
 			continue
 		}
-		val, valNode := exportedValueRHS(fset, token.CONST, specIdx, effType, effVals, i)
+		val, valNode := exportedValueRHS(fset, tok, specIdx, effType, effVals, i)
 		var ns []ast.Node
 		if effType != nil {
 			ns = append(ns, effType)
@@ -561,14 +726,15 @@ func recordUnexportedConstSpec(fset *token.FileSet, specIdx int, vs *ast.ValueSp
 		if valNode != nil {
 			ns = append(ns, valNode)
 		}
-		out[nm.Name] = unexportedDecl{
-			line:  fmt.Sprintf("ref-const:%s:%s%s", nm.Name, formatASTNode(fset, effType), val),
+		out[nm.Name] = append(out[nm.Name], unexportedDecl{
+			owner: owner,
+			line:  fmt.Sprintf("ref-%s:%s:%s%s", tok, nm.Name, formatASTNode(fset, effType), val),
 			nodes: ns,
-		}
+		})
 	}
 }
 
-func collectDeclIdentRefs(node ast.Node, unexported map[string]unexportedDecl, out *[]string) {
+func collectDeclIdentRefs(node ast.Node, unexported map[string][]unexportedDecl, out *[]string) {
 	if node == nil {
 		return
 	}
@@ -577,7 +743,7 @@ func collectDeclIdentRefs(node ast.Node, unexported map[string]unexportedDecl, o
 	})
 }
 
-func visitDeclIdentNode(n ast.Node, unexported map[string]unexportedDecl, out *[]string) bool {
+func visitDeclIdentNode(n ast.Node, unexported map[string][]unexportedDecl, out *[]string) bool {
 	switch x := n.(type) {
 	case *ast.Field:
 		collectExprDeclRefs(x.Type, unexported, out)
@@ -601,13 +767,13 @@ func visitDeclIdentNode(n ast.Node, unexported map[string]unexportedDecl, out *[
 	return true
 }
 
-func collectExprDeclRefs(e ast.Expr, unexported map[string]unexportedDecl, out *[]string) {
+func collectExprDeclRefs(e ast.Expr, unexported map[string][]unexportedDecl, out *[]string) {
 	if e != nil {
 		collectDeclIdentRefs(e, unexported, out)
 	}
 }
 
-func collectFieldListDeclRefs(fl *ast.FieldList, unexported map[string]unexportedDecl, out *[]string) {
+func collectFieldListDeclRefs(fl *ast.FieldList, unexported map[string][]unexportedDecl, out *[]string) {
 	if fl != nil {
 		collectDeclIdentRefs(fl, unexported, out)
 	}

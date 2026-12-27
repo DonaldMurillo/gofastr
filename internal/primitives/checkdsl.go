@@ -1589,6 +1589,9 @@ func evalCallOrder(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []stri
 			fn:          fn,
 			first:       spec.First,
 			second:      spec.Second[0],
+			env:         newLocalEnv(),
+			litStack:    map[*ast.FuncLit]bool{},
+			pkgVarStack: map[ast.Expr]bool{},
 			seenMsg:     map[string]bool{},
 			helperStack: map[*checkFuncInfo]bool{fn: true},
 			memo:        memo,
@@ -1611,6 +1614,7 @@ type callOrderMemoKey struct {
 	helper *checkFuncInfo
 	seen   bool
 	sync   bool
+	envKey string
 }
 
 type callOrderMemoVal struct {
@@ -1625,6 +1629,9 @@ type callOrderWalker struct {
 	fn            *checkFuncInfo
 	first         string
 	second        string
+	env           *localEnv
+	litStack      map[*ast.FuncLit]bool
+	pkgVarStack   map[ast.Expr]bool
 	sawFirst      bool
 	sawSecond     bool
 	hasReturn     bool
@@ -1635,6 +1642,51 @@ type callOrderWalker struct {
 	cycleMemo     map[callOrderMemoKey]callOrderMemoVal
 	cycleHits     map[*checkFuncInfo]bool
 	violations    []string
+}
+
+func (w *callOrderWalker) ensureEnv() {
+	if w.env == nil {
+		w.env = newLocalEnv()
+	}
+}
+
+func (w *callOrderWalker) pushEnv() {
+	w.ensureEnv()
+	w.env.push()
+}
+
+func (w *callOrderWalker) popEnv() {
+	if w.env != nil {
+		w.env.pop()
+	}
+}
+
+func (w *callOrderWalker) bindLocal(name string, val localVal, isDef bool) {
+	w.ensureEnv()
+	if isDef {
+		w.env.declare(name, val)
+		return
+	}
+	w.env.assign(name, val)
+}
+
+func (w *callOrderWalker) evalRHSBinding(rhs ast.Expr) localVal {
+	inner := unwrapCallFun(rhs)
+	switch x := inner.(type) {
+	case *ast.FuncLit:
+		return localVal{targets: []localTarget{{fn: x}}}
+	case *ast.Ident:
+		if isBuiltinBoolOrNil(x.Name) {
+			return localVal{}
+		}
+		if targets, found := w.env.lookupBindings(x.Name); found {
+			return localVal{targets: slices.Clone(targets)}
+		}
+		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
+	case *ast.SelectorExpr:
+		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
+	}
+	return localVal{}
 }
 
 func (w *callOrderWalker) addViolation(msg string) {
@@ -1648,9 +1700,11 @@ func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool)
 	if body == nil {
 		return seen
 	}
+	w.pushEnv()
+	defer w.popEnv()
 	prevHasRet, prevRetAll := w.hasReturn, w.returnAllSeen
 	w.hasReturn, w.returnAllSeen = false, true
-	fallSeen := w.walkBlock(body, seen, sync)
+	fallSeen := w.walkBlockStmts(body, seen, sync)
 	hasRet, retAll := w.hasReturn, w.returnAllSeen
 	w.hasReturn, w.returnAllSeen = prevHasRet, prevRetAll
 	fallsThrough := !stmtTerminates(body)
@@ -1668,6 +1722,15 @@ func (w *callOrderWalker) walkFuncExitSeen(body *ast.BlockStmt, seen, sync bool)
 }
 
 func (w *callOrderWalker) walkBlock(block *ast.BlockStmt, seen, sync bool) bool {
+	if block == nil {
+		return seen
+	}
+	w.pushEnv()
+	defer w.popEnv()
+	return w.walkBlockStmts(block, seen, sync)
+}
+
+func (w *callOrderWalker) walkBlockStmts(block *ast.BlockStmt, seen, sync bool) bool {
 	if block == nil {
 		return seen
 	}
@@ -1716,8 +1779,7 @@ func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
 	case *ast.ExprStmt:
 		return w.walkExpr(s.X, seen, sync)
 	case *ast.AssignStmt:
-		seen = w.walkExprs(s.Lhs, seen, sync)
-		return w.walkExprs(s.Rhs, seen, sync)
+		return w.walkAssignStmt(s, seen, sync)
 	case *ast.ReturnStmt:
 		seen = w.walkExprs(s.Results, seen, sync)
 		w.hasReturn = true
@@ -1736,15 +1798,70 @@ func (w *callOrderWalker) walkLeafStmt(stmt ast.Stmt, seen, sync bool) bool {
 	return seen
 }
 
+func (w *callOrderWalker) walkAssignStmt(s *ast.AssignStmt, seen, sync bool) bool {
+	w.ensureEnv()
+	seen = w.walkExprs(s.Lhs, seen, sync)
+	isDef := s.Tok == token.DEFINE
+	if len(s.Lhs) == len(s.Rhs) && (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) {
+		return w.walkParallelAssign(s.Lhs, s.Rhs, isDef, seen, sync)
+	}
+	seen = w.walkExprs(s.Rhs, seen, sync)
+	for _, lhs := range s.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			w.bindLocal(id.Name, localVal{}, isDef)
+		}
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDef, seen, sync bool) bool {
+	vals := make([]localVal, len(rhsList))
+	for i, rhs := range rhsList {
+		if !isFuncLitExpr(rhs) {
+			seen = w.walkExpr(rhs, seen, sync)
+		}
+		vals[i] = w.evalRHSBinding(rhs)
+	}
+	for i, lhs := range lhsList {
+		if id, ok := lhs.(*ast.Ident); ok {
+			w.bindLocal(id.Name, vals[i], isDef)
+		}
+	}
+	return seen
+}
+
+func isFuncLitExpr(e ast.Expr) bool {
+	_, ok := unwrapCallFun(e).(*ast.FuncLit)
+	return ok
+}
+
 func (w *callOrderWalker) walkDeclStmt(s *ast.DeclStmt, seen, sync bool) bool {
 	gd, ok := s.Decl.(*ast.GenDecl)
 	if !ok {
 		return seen
 	}
+	w.ensureEnv()
 	for _, sp := range gd.Specs {
 		if vs, ok := sp.(*ast.ValueSpec); ok {
-			seen = w.walkExprs(vs.Values, seen, sync)
+			seen = w.walkValueSpec(vs, seen, sync)
 		}
+	}
+	return seen
+}
+
+func (w *callOrderWalker) walkValueSpec(vs *ast.ValueSpec, seen, sync bool) bool {
+	if len(vs.Values) == len(vs.Names) {
+		for i, val := range vs.Values {
+			if !isFuncLitExpr(val) {
+				seen = w.walkExpr(val, seen, sync)
+			}
+			w.bindLocal(vs.Names[i].Name, w.evalRHSBinding(val), true)
+		}
+		return seen
+	}
+	seen = w.walkExprs(vs.Values, seen, sync)
+	for _, nm := range vs.Names {
+		w.bindLocal(nm.Name, localVal{}, true)
 	}
 	return seen
 }
@@ -1753,16 +1870,27 @@ func (w *callOrderWalker) walkDeferOrGo(call *ast.CallExpr, seen, sync bool) boo
 	if call == nil {
 		return seen
 	}
-	seen = w.walkExprs(call.Args, seen, sync)
-	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
-		w.walkFuncExitSeen(fl.Body, seen, false)
-		return seen
+	fl, isLit := unwrapCallFun(call.Fun).(*ast.FuncLit)
+	if !isLit {
+		seen = w.walkExpr(call.Fun, seen, sync)
 	}
-	w.visitCall(call, seen, false)
+	skipLits := isLit || w.callHasLocalOrPkgBody(call)
+	var argVals []localVal
+	argVals, seen = w.evalCallArgs(call.Args, skipLits, seen, sync)
+	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	savedEnv := w.env.clone()
+	if isLit {
+		w.walkFuncLitSeen(fl, call.Args, captured, seen, false)
+	} else {
+		w.visitCall(call, captured, seen, false)
+	}
+	w.env = savedEnv
 	return seen
 }
 
 func (w *callOrderWalker) walkIfStmt(s *ast.IfStmt, seen, sync bool) bool {
+	w.pushEnv()
+	defer w.popEnv()
 	if s.Init != nil {
 		seen = w.walkStmt(s.Init, seen, sync)
 	}
@@ -1773,12 +1901,22 @@ func (w *callOrderWalker) walkIfStmt(s *ast.IfStmt, seen, sync bool) bool {
 		return seen
 	}
 	seen = w.walkExpr(s.Cond, seen, sync)
+	postInitEnv := w.env.clone()
 	thenSeen := w.walkBlock(s.Body, seen, sync)
+	thenEnv := w.env
+	thenStops := stmtTerminates(s.Body)
+	w.env = postInitEnv
 	if s.Else == nil {
+		if !thenStops {
+			w.env = mergeLocalEnvs([]*localEnv{thenEnv, postInitEnv})
+		}
 		return seen
 	}
 	elseSeen := w.walkStmt(s.Else, seen, sync)
-	return mergeIfSeen(seen, thenSeen, elseSeen, stmtTerminates(s.Body), stmtTerminates(s.Else))
+	elseEnv := w.env
+	elseStops := stmtTerminates(s.Else)
+	w.env = mergeIfElseEnv(thenEnv, elseEnv, thenStops, elseStops)
+	return mergeIfSeen(seen, thenSeen, elseSeen, thenStops, elseStops)
 }
 
 func mergeIfSeen(before, thenSeen, elseSeen, thenStops, elseStops bool) bool {
@@ -1795,6 +1933,8 @@ func mergeIfSeen(before, thenSeen, elseSeen, thenStops, elseStops bool) bool {
 }
 
 func (w *callOrderWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.BlockStmt, seen, sync bool) bool {
+	w.pushEnv()
+	defer w.popEnv()
 	if init != nil {
 		seen = w.walkStmt(init, seen, sync)
 	}
@@ -1811,27 +1951,86 @@ func (w *callOrderWalker) walkClauses(body *ast.BlockStmt, seen, sync bool) bool
 	if body == nil {
 		return seen
 	}
-	hasDefault, allSeen := false, true
-	for _, st := range body.List {
-		stmts, isDef := w.walkClauseHeader(st, seen, sync)
-		hasDefault = hasDefault || isDef
-		cur := seen
-		for _, sub := range stmts {
-			cur = w.walkStmt(sub, cur, sync)
-			if stmtTerminates(sub) {
-				break
-			}
-		}
-		earlyExit := clauseHasSwitchBreak(stmts)
-		returns := len(stmts) > 0 && stmtTerminates(stmts[len(stmts)-1]) && !earlyExit
-		if !returns && (earlyExit || !cur) {
-			allSeen = false
-		}
+	headerEnv := w.env.clone()
+	st := &switchOrderState{headerEnv: headerEnv, allSeen: true, fallSeen: seen}
+	for _, clause := range body.List {
+		w.walkOneClause(clause, st, seen, sync)
 	}
-	if hasDefault && allSeen {
+	if !st.hasDefault {
+		st.exitEnvs = append(st.exitEnvs, headerEnv)
+	}
+	if len(st.exitEnvs) > 0 {
+		w.env = mergeLocalEnvs(st.exitEnvs)
+	} else {
+		w.env = headerEnv
+	}
+	if st.hasDefault && st.allSeen {
 		return true
 	}
 	return seen
+}
+
+type switchOrderState struct {
+	headerEnv  *localEnv
+	exitEnvs   []*localEnv
+	fallEnv    *localEnv
+	hasDefault bool
+	allSeen    bool
+	hasFall    bool
+	fallSeen   bool
+}
+
+func (w *callOrderWalker) walkOneClause(clause ast.Stmt, st *switchOrderState, seen, sync bool) {
+	w.env = combineFallthroughEnv(st.headerEnv, st.fallEnv, st.hasFall)
+	w.pushEnv()
+	stmts, isDef := w.walkClauseHeader(clause, seen, sync)
+	st.hasDefault = st.hasDefault || isDef
+	cur := seen
+	if st.hasFall {
+		cur = seen && st.fallSeen
+	}
+	cur = w.walkClauseStmts(stmts, cur, sync)
+	w.popEnv()
+	if clauseEndsWithFallthrough(stmts) {
+		st.hasFall, st.fallSeen, st.fallEnv = true, cur, w.env.clone()
+		return
+	}
+	st.hasFall, st.fallEnv = false, nil
+	if !clauseContinuesAfterSwitch(stmts) {
+		return
+	}
+	st.exitEnvs = append(st.exitEnvs, w.env.clone())
+	if clauseHasSwitchBreak(stmts) || !cur {
+		st.allSeen = false
+	}
+}
+
+func (w *callOrderWalker) walkClauseStmts(stmts []ast.Stmt, cur, sync bool) bool {
+	for _, sub := range stmts {
+		cur = w.walkStmt(sub, cur, sync)
+		if stmtTerminates(sub) {
+			break
+		}
+	}
+	return cur
+}
+
+func clauseEndsWithFallthrough(stmts []ast.Stmt) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	br, ok := stmts[len(stmts)-1].(*ast.BranchStmt)
+	return ok && br.Tok == token.FALLTHROUGH
+}
+
+func clauseContinuesAfterSwitch(stmts []ast.Stmt) bool {
+	if len(stmts) == 0 {
+		return true
+	}
+	if clauseHasSwitchBreak(stmts) {
+		return true
+	}
+	return !stmtTerminates(stmts[len(stmts)-1])
 }
 
 func (w *callOrderWalker) walkClauseHeader(stmt ast.Stmt, seen, sync bool) ([]ast.Stmt, bool) {
@@ -1871,23 +2070,60 @@ func clauseHasSwitchBreak(stmts []ast.Stmt) bool {
 }
 
 func (w *callOrderWalker) walkForStmt(s *ast.ForStmt, seen, sync bool) bool {
+	w.pushEnv()
+	defer w.popEnv()
 	if s.Init != nil {
 		seen = w.walkStmt(s.Init, seen, sync)
 	}
 	if s.Cond != nil {
 		seen = w.walkExpr(s.Cond, seen, sync)
 	}
-	w.walkBlock(s.Body, seen, sync)
-	if s.Post != nil {
-		w.walkStmt(s.Post, seen, sync)
+	loopEnv := w.env.clone()
+	for range 2 {
+		w.env = loopEnv.clone()
+		w.walkBlock(s.Body, seen, sync)
+		if s.Post != nil {
+			w.walkStmt(s.Post, seen, sync)
+		}
+		if s.Cond != nil {
+			w.walkExpr(s.Cond, seen, sync)
+		}
+		if !mergeEnvInto(loopEnv, w.env) {
+			break
+		}
 	}
+	w.env = loopEnv
 	return seen
 }
 
 func (w *callOrderWalker) walkRangeStmt(s *ast.RangeStmt, seen, sync bool) bool {
+	w.pushEnv()
+	defer w.popEnv()
 	seen = w.walkExpr(s.X, seen, sync)
-	w.walkBlock(s.Body, seen, sync)
+	loopEnv := w.env.clone()
+	for range 2 {
+		w.env = loopEnv.clone()
+		w.bindRangeVars(s)
+		w.walkBlock(s.Body, seen, sync)
+		if !mergeEnvInto(loopEnv, w.env) {
+			break
+		}
+	}
+	w.env = loopEnv
 	return seen
+}
+
+func (w *callOrderWalker) bindRangeVars(s *ast.RangeStmt) {
+	isDef := s.Tok == token.DEFINE
+	if !isDef && s.Tok != token.ASSIGN {
+		return
+	}
+	if id, ok := s.Key.(*ast.Ident); ok {
+		w.bindLocal(id.Name, localVal{}, isDef)
+	}
+	if id, ok := s.Value.(*ast.Ident); ok {
+		w.bindLocal(id.Name, localVal{}, isDef)
+	}
 }
 
 func (w *callOrderWalker) walkExprs(exprs []ast.Expr, seen, sync bool) bool {
@@ -1908,15 +2144,21 @@ func (w *callOrderWalker) walkExpr(e ast.Expr, seen, sync bool) bool {
 		w.walkFuncExitSeen(x.Body, seen, false)
 		return seen
 	case *ast.BinaryExpr:
-		seen = w.walkExpr(x.X, seen, sync)
-		rhsSeen := w.walkExpr(x.Y, seen, sync)
-		if x.Op == token.LAND || x.Op == token.LOR {
-			return seen
-		}
-		return rhsSeen
+		return w.walkBinaryExpr(x, seen, sync)
 	default:
 		return w.walkSubExpr(e, seen, sync)
 	}
+}
+
+func (w *callOrderWalker) walkBinaryExpr(x *ast.BinaryExpr, seen, sync bool) bool {
+	seen = w.walkExpr(x.X, seen, sync)
+	if x.Op == token.LAND || x.Op == token.LOR {
+		baseEnv := w.env.clone()
+		w.walkExpr(x.Y, seen, sync)
+		w.env = mergeLocalEnvs([]*localEnv{baseEnv, w.env})
+		return seen
+	}
+	return w.walkExpr(x.Y, seen, sync)
 }
 
 func (w *callOrderWalker) walkSubExpr(e ast.Expr, seen, sync bool) bool {
@@ -1952,37 +2194,159 @@ func (w *callOrderWalker) walkSubExpr(e ast.Expr, seen, sync bool) bool {
 
 func (w *callOrderWalker) walkCallExpr(call *ast.CallExpr, seen, sync bool) bool {
 	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
-		seen = w.walkExprs(call.Args, seen, sync)
-		return w.walkFuncExitSeen(fl.Body, seen, sync)
+		argVals, nextSeen := w.evalCallArgs(call.Args, true, seen, sync)
+		captured := &callArgBindings{args: argVals}
+		return w.walkFuncLitSeen(fl, call.Args, captured, nextSeen, sync)
 	}
 	seen = w.walkExpr(call.Fun, seen, sync)
-	seen = w.walkExprs(call.Args, seen, sync)
-	return w.visitCall(call, seen, sync)
+	skipLits := w.callHasLocalOrPkgBody(call)
+	argVals, seen := w.evalCallArgs(call.Args, skipLits, seen, sync)
+	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	return w.visitCall(call, captured, seen, sync)
 }
 
-func (w *callOrderWalker) visitCall(call *ast.CallExpr, seen, sync bool) bool {
-	if w.second != "" && callMatchesTarget(call, w.fn.imports, w.second) {
+func (w *callOrderWalker) evalCallArgs(args []ast.Expr, skipFuncLits, seen, sync bool) ([]localVal, bool) {
+	if len(args) == 0 {
+		return nil, seen
+	}
+	vals := make([]localVal, len(args))
+	for i, arg := range args {
+		if !(skipFuncLits && isFuncLitExpr(arg)) {
+			seen = w.walkExpr(arg, seen, sync)
+		}
+		vals[i] = w.evalRHSBinding(arg)
+	}
+	return vals, seen
+}
+
+func (w *callOrderWalker) evalCallRecv(call *ast.CallExpr) []localVal {
+	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok {
+		return []localVal{w.evalRHSBinding(sel.X)}
+	}
+	return nil
+}
+
+func (w *callOrderWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if _, found := w.env.lookupBindings(id.Name); found {
+			return true
+		}
+		if len(w.pkg.pkgVarsByDir[w.fn.dir][id.Name]) > 0 {
+			return true
+		}
+	}
+	return len(w.pkg.samePkgCallees(w.fn.dir, call, w.fn.imports)) > 0
+}
+
+func (w *callOrderWalker) visitCall(call *ast.CallExpr, captured *callArgBindings, seen, sync bool) bool {
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			return w.evalTargetsCall(call, targets, captured, seen, sync)
+		}
+	}
+	return w.visitResolvedCall(call, call.Pos(), w.fn.imports, captured, seen, sync)
+}
+
+func (w *callOrderWalker) evalTargetsCall(call *ast.CallExpr, targets []localTarget, captured *callArgBindings, seen, sync bool) bool {
+	if len(targets) == 0 {
+		return seen
+	}
+	if len(targets) == 1 {
+		return w.evalSingleTarget(call, targets[0], captured, seen, sync)
+	}
+	baseEnv := w.env.clone()
+	allSeen := true
+	envs := make([]*localEnv, 0, len(targets))
+	for _, tgt := range targets {
+		w.env = baseEnv.clone()
+		if !w.evalSingleTarget(call, tgt, captured, seen, sync) {
+			allSeen = false
+		}
+		envs = append(envs, w.env)
+	}
+	w.env = mergeLocalEnvs(envs)
+	if !sync {
+		return seen
+	}
+	return seen || allSeen
+}
+
+func (w *callOrderWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, captured *callArgBindings, seen, sync bool) bool {
+	if tgt.unknown {
+		return seen
+	}
+	if tgt.fn != nil {
+		return w.walkFuncLitSeen(tgt.fn, call.Args, captured, seen, sync)
+	}
+	if tgt.expr == nil {
+		return seen
+	}
+	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+	imp := w.fn.imports
+	if tgt.imp != nil {
+		imp = *tgt.imp
+	}
+	return w.visitResolvedCall(synth, call.Pos(), imp, captured, seen, sync)
+}
+
+func (w *callOrderWalker) walkFuncLitSeen(fl *ast.FuncLit, args []ast.Expr, captured *callArgBindings, seen, sync bool) bool {
+	if fl == nil || fl.Body == nil || w.litStack[fl] {
+		return seen
+	}
+	if w.litStack == nil {
+		w.litStack = map[*ast.FuncLit]bool{}
+	}
+	w.pushEnv()
+	if fl.Type != nil {
+		bindFieldListVals(w.env, fl.Type.Params, w.callArgVals(args, captured))
+	}
+	w.litStack[fl] = true
+	exitSeen := w.walkFuncExitSeen(fl.Body, seen, sync)
+	delete(w.litStack, fl)
+	w.popEnv()
+	if !sync {
+		return seen
+	}
+	return seen || exitSeen
+}
+
+func (w *callOrderWalker) callArgVals(args []ast.Expr, captured *callArgBindings) []localVal {
+	if captured != nil {
+		return captured.args
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]localVal, len(args))
+	for i, arg := range args {
+		out[i] = w.evalRHSBinding(arg)
+	}
+	return out
+}
+
+func (w *callOrderWalker) visitResolvedCall(call *ast.CallExpr, callPos token.Pos, imp importAliases, captured *callArgBindings, seen, sync bool) bool {
+	if w.second != "" && callMatchesTarget(call, imp, w.second) {
 		w.sawSecond = true
 		if !seen {
-			line := w.pkg.fset.Position(call.Pos()).Line
+			line := w.pkg.fset.Position(callPos).Line
 			w.addViolation(fmt.Sprintf("%s:%d: %s calls %s before %s", w.fn.file, line, w.fn.name, w.second, w.first))
 		}
 		return seen
 	}
-	if callMatchesTarget(call, w.fn.imports, w.first) {
+	if callMatchesTarget(call, imp, w.first) {
 		if sync {
 			w.sawFirst = true
 			return true
 		}
 		return seen
 	}
-	return w.visitHelperCallees(call, seen, sync)
+	return w.visitHelperCallees(call, callPos, imp, captured, seen, sync)
 }
 
-func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, seen, sync bool) bool {
-	callees := w.pkg.samePkgCallees(w.fn.dir, call, w.fn.imports)
+func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, callPos token.Pos, imp importAliases, captured *callArgBindings, seen, sync bool) bool {
+	callees := w.pkg.samePkgCallees(w.fn.dir, call, imp)
 	if len(callees) == 0 {
-		return seen
+		return w.visitPkgVarCallee(call, callPos, captured, seen, sync)
 	}
 	allSeen := true
 	for _, helper := range callees {
@@ -1995,7 +2359,7 @@ func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, seen, sync bool
 			allSeen = false
 			continue
 		}
-		res := w.runHelperCallOrder(helper, seen, sync)
+		res := w.runHelperCallOrder(helper, call, captured, seen, sync)
 		w.mergeHelperCallOrder(res)
 		if !res.exitSeen {
 			allSeen = false
@@ -2005,6 +2369,50 @@ func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, seen, sync bool
 		return seen
 	}
 	return seen || allSeen
+}
+
+func (w *callOrderWalker) visitPkgVarCallee(call *ast.CallExpr, callPos token.Pos, captured *callArgBindings, seen, sync bool) bool {
+	id, ok := unwrapCallFun(call.Fun).(*ast.Ident)
+	if !ok {
+		return seen
+	}
+	pvs := w.pkg.pkgVarsByDir[w.fn.dir][id.Name]
+	if len(pvs) == 0 {
+		return seen
+	}
+	if w.pkgVarStack == nil {
+		w.pkgVarStack = map[ast.Expr]bool{}
+	}
+	allSeen := true
+	for _, pv := range pvs {
+		if w.pkgVarStack[pv.expr] {
+			allSeen = false
+			continue
+		}
+		w.pkgVarStack[pv.expr] = true
+		if !w.evalPkgVarTarget(call, callPos, pv, captured, seen, sync) {
+			allSeen = false
+		}
+		delete(w.pkgVarStack, pv.expr)
+	}
+	if !sync {
+		return seen
+	}
+	return seen || allSeen
+}
+
+func (w *callOrderWalker) evalPkgVarTarget(call *ast.CallExpr, callPos token.Pos, pv pkgVarInit, captured *callArgBindings, seen, sync bool) bool {
+	inner := unwrapCallFun(pv.expr)
+	if fl, ok := inner.(*ast.FuncLit); ok {
+		return w.walkFuncLitSeen(fl, call.Args, captured, seen, sync)
+	}
+	if _, isID := inner.(*ast.Ident); !isID {
+		if _, isSel := inner.(*ast.SelectorExpr); !isSel {
+			return seen
+		}
+	}
+	synth := &ast.CallExpr{Fun: inner, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+	return w.visitResolvedCall(synth, callPos, pv.imports, captured, seen, sync)
 }
 
 func (w *callOrderWalker) mergeHelperCallOrder(res callOrderMemoVal) {
@@ -2026,8 +2434,14 @@ func (w *callOrderWalker) markCycleHit(helper *checkFuncInfo) {
 	w.cycleHits[helper] = true
 }
 
-func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, seen, sync bool) callOrderMemoVal {
-	key := callOrderMemoKey{helper: helper, seen: seen, sync: sync}
+func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings, seen, sync bool) callOrderMemoVal {
+	subEnv := w.bindHelperEnv(helper.decl, call, captured)
+	key := callOrderMemoKey{
+		helper: helper,
+		seen:   seen,
+		sync:   sync,
+		envKey: frameMemoKey(subEnv.frames[0]),
+	}
 	if cached, ok := w.memo[key]; ok {
 		return cached
 	}
@@ -2040,6 +2454,9 @@ func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, seen, sync b
 		fn:          helper,
 		first:       w.first,
 		second:      w.second,
+		env:         subEnv,
+		litStack:    w.litStack,
+		pkgVarStack: w.pkgVarStack,
 		seenMsg:     map[string]bool{},
 		helperStack: w.helperStack,
 		memo:        w.memo,
@@ -2055,6 +2472,26 @@ func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, seen, sync b
 	}
 	w.storeCallOrderMemo(helper, key, val, sub)
 	return val
+}
+
+func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captured *callArgBindings) *localEnv {
+	env := newLocalEnv()
+	if decl == nil || call == nil {
+		return env
+	}
+	if decl.Recv != nil {
+		var recv []localVal
+		if captured != nil {
+			recv = captured.recv
+		} else {
+			recv = w.evalCallRecv(call)
+		}
+		bindFieldListVals(env, decl.Recv, recv)
+	}
+	if decl.Type != nil {
+		bindFieldListVals(env, decl.Type.Params, w.callArgVals(call.Args, captured))
+	}
+	return env
 }
 
 func (w *callOrderWalker) storeCallOrderMemo(helper *checkFuncInfo, key callOrderMemoKey, val callOrderMemoVal, sub *callOrderWalker) {
@@ -2166,6 +2603,7 @@ type lockWalker struct {
 type localTarget struct {
 	fn       *ast.FuncLit
 	expr     ast.Expr
+	imp      *importAliases
 	lockOps  []string
 	isUnlock bool
 	unknown  bool
@@ -2356,7 +2794,13 @@ func sameTarget(a, b localTarget) bool {
 	if len(a.lockOps) > 0 || len(b.lockOps) > 0 {
 		return a.isUnlock == b.isUnlock && slices.Equal(a.lockOps, b.lockOps)
 	}
-	return a.expr == b.expr || (a.expr != nil && b.expr != nil && sameCallableExpr(a.expr, b.expr))
+	if a.expr == nil || b.expr == nil {
+		return a.expr == b.expr
+	}
+	if a.imp != b.imp && localTargetKey(a) != localTargetKey(b) {
+		return false
+	}
+	return a.expr == b.expr || sameCallableExpr(a.expr, b.expr)
 }
 
 func sameCallableExpr(a, b ast.Expr) bool {
@@ -4095,6 +4539,15 @@ func localTargetKey(t localTarget) string {
 	}
 	if len(t.lockOps) > 0 {
 		return fmt.Sprintf("op:%t:%s", t.isUnlock, strings.Join(t.lockOps, ","))
+	}
+	if t.imp != nil {
+		if sel, ok := unwrapCallFun(t.expr).(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok {
+				if pkgPath, ok := t.imp.byAlias[id.Name]; ok {
+					return "ex:" + pkgPath + "." + sel.Sel.Name
+				}
+			}
+		}
 	}
 	return "ex:" + lockExprName(t.expr)
 }

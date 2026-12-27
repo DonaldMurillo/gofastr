@@ -2034,6 +2034,152 @@ func Start(b bool) {
 			wantFail: true,
 		},
 		{
+			name: "call-order-local-func-alias-second-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := second
+	f()
+	first()
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-transitive-func-alias-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := second
+	g := f
+	g()
+	first()
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-local-closure-second-after-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := func() { second() }
+	first()
+	f()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-local-closure-second-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := func() { second() }
+	f()
+	first()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-conditional-alias-first-reassigned-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func noop() {}
+func Start(b bool) {
+	f := first
+	if b {
+		f = noop
+	}
+	f()
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-local-alias-first-then-second-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func Start() {
+	f := first
+	f()
+	second()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-helper-func-param-second-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func run(g func()) { g() }
+func Start() {
+	run(second)
+	first()
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-helper-func-param-after-first-accepted",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+func run(g func()) {
+	first()
+	g()
+}
+func Start() {
+	run(func() { second() })
+}`},
+			wantFail: false,
+		},
+		{
+			name: "call-order-pkg-var-alias-second-before-first-rejected",
+			expr: "call_order(first < second) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func first() {}
+func second() {}
+var triggerSecond = second
+func Start() {
+	triggerSecond()
+	first()
+	second()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-cross-file-import-alias-param-rejected",
+			expr: "call_order(issueToken < net.Listen) func=Start",
+			files: map[string]string{
+				"pkg/a/a.go": `package a
+import n "net"
+func issueToken() {}
+func Start() {
+	run(n.Listen)
+	issueToken()
+}`,
+				"pkg/a/b.go": `package a
+func run(g func(string, string) (any, error)) {
+	_, _ = g("tcp", ":0")
+}`,
+			},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
