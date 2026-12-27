@@ -32,6 +32,10 @@ twins:
       - path: framework/headless/panehost.js
         note: The MQ constant that switches an open pane to overlay mode.
 invariants:
+  - id: fullscreen-body-scrolls
+    rule: A touch swipe over a stacked Workbench reaches the fullscreen body and a PaneHost drawer leaves the exit reachable.
+    enforced_by:
+      - test: examples/site.TestFullscreenTouchScroll
   - id: size-contained-leaves-have-an-intrinsic-width
     rule: Size-contained StatStrip, Banner, Hero with media and HeroSplit have usable widths in shrink-to-fit and auto-track layouts.
     enforced_by:

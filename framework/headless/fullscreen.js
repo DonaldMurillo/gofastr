@@ -99,6 +99,7 @@
     }
 
     function restore() {
+      if (dialog.open) return;
       teardownState();
       window.dispatchEvent(new Event('resize'));
       try { trigger.focus({ preventScroll: true }); } catch {}
@@ -114,6 +115,11 @@
 
     function close() {
       if (!dialog.open) return;
+      dialog.close();
+    }
+
+    // History copies the open attribute, but cannot restore the top layer.
+    if (dialog.open && !dialog.matches(':modal')) {
       dialog.close();
     }
 

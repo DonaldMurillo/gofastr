@@ -21,6 +21,14 @@ code:
   - framework/headless/panehost.go
   - framework/headless/panehost_behavior.go
 invariants:
+  - id: hidden-drawer-releases-scroll
+    rule: A drawer in a closed dialog cannot keep the page locked.
+    enforced_by:
+      - test: examples/site.TestFullscreenTouchScroll
+  - id: history-rearms-back-to-top
+    rule: BackToTop tracks the live link on each threshold crossing after a history restore.
+    enforced_by:
+      - test: examples/site.TestBackToTopHistory
   - id: kit-marks-own-subtrees
     rule: Every subtree these components render that holds no caller content carries data-cui-internal on its topmost element, and no element holding caller content (an icon, a count, a panel, a trigger) carries it.
     enforced_by:
