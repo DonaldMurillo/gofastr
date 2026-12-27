@@ -3905,6 +3905,61 @@ func Start(b bool) bool {
 }`},
 			wantFail: false,
 		},
+		{
+			name: "require-call-entry-param-shadows-pkg-helper-caught",
+			expr: "require_call(authorize) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func helper() { authorize() }
+func Start(helper func()) {
+	helper()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-entry-param-shadows-pkg-helper-caught",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func helper() { authorize() }
+func Start(helper func()) {
+	helper()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-entry-param-shadows-unlock-helper-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func release() { mu.Unlock() }
+func Start(release func()) {
+	mu.Lock()
+	release()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "call-order-entry-unshadowed-pkg-helper-passes",
+			expr: "call_order(authorize < emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+func authorize() {}
+func emit() {}
+func helper() { authorize() }
+func Start(other func()) {
+	other()
+	helper()
+	emit()
+}`},
+			wantFail: false,
+		},
 	}
 	runCheckDSLCases(t, cases, scope)
 }
