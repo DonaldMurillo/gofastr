@@ -833,15 +833,15 @@ type commentCeiling struct {
 func TestCommentRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
 	ceilings := []commentCeiling{
-		{dir: ".", codeBps: 530, testBps: 1134},
-		{dir: "core", codeBps: 611, testBps: 1125},
-		{dir: "core-ui", codeBps: 533, testBps: 1433},
-		{dir: "framework", codeBps: 579, testBps: 1137},
-		{dir: "battery", codeBps: 542, testBps: 1045},
-		{dir: "cmd", codeBps: 272, testBps: 984},
-		{dir: "internal", codeBps: 385, testBps: 947},
-		{dir: "kiln", codeBps: 265, testBps: 1295},
-		{dir: "examples", codeBps: 950, testBps: 1322},
+		{dir: ".", codeBps: 487, testBps: 451},
+		{dir: "core", codeBps: 610, testBps: 197},
+		{dir: "core-ui", codeBps: 533, testBps: 857},
+		{dir: "framework", codeBps: 578, testBps: 382},
+		{dir: "battery", codeBps: 535, testBps: 250},
+		{dir: "cmd", codeBps: 272, testBps: 420},
+		{dir: "internal", codeBps: 357, testBps: 755},
+		{dir: "kiln", codeBps: 265, testBps: 986},
+		{dir: "examples", codeBps: 340, testBps: 322},
 	}
 	for _, c := range ceilings {
 		lines, err := countGoLines(os.DirFS(filepath.Join(root, c.dir)))
@@ -865,7 +865,7 @@ func checkCommentBps(t *testing.T, dir, kind string, comments, total, maxBps int
 	}
 }
 
-const repoTestFilesCeiling = 1500
+const repoTestFilesCeiling = 1410
 
 func TestTestToProdRatioStaysUnderCeiling(t *testing.T) {
 	root := filepath.Join("..", "..")
