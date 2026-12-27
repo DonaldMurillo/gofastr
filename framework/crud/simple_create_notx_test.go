@@ -18,6 +18,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
@@ -100,26 +101,31 @@ func TestComplexCreateUsesTransaction(t *testing.T) {
 }
 
 func testCreateExemptReadScopeUsesTx(t *testing.T) {
-	cdb := &txCountingDB{DB: setupDB(t, `CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, status TEXT, created_at TEXT, updated_at TEXT)`)}
-	ch := NewCrudHandler(entity.Define("posts", entity.EntityConfig{
-		Table: "posts",
-		Fields: []schema.Field{
-			{Name: "title", Type: schema.String, Required: true},
-			{Name: "status", Type: schema.String, Default: "draft"},
-		},
-		Exposure: &entity.ExposureConfig{Public: true, ReadScope: &entity.ReadScopeConfig{
-			Filter: []entity.RowPredicate{{Field: "status", Value: "published"}},
-		}},
-	}), cdb)
-	ctx := handler.SetUser(context.Background(), "ada")
-	if len(readScopeFilters(ctx, ch.Entity, nil)) != 0 {
-		t.Fatal("the caller is not exempt, so this proves nothing")
-	}
-	if _, err := ch.CreateOne(ctx, map[string]any{"title": "draft"}); err != nil {
-		t.Fatalf("CreateOne: %v", err)
-	}
-	if got := cdb.begins.Load(); got != 1 {
-		t.Fatalf("exempt ReadScope BeginTx count = %d, want 1", got)
+	for _, permission := range []string{"", "posts:all"} {
+		cdb := &txCountingDB{DB: setupDB(t, `CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, status TEXT, created_at TEXT, updated_at TEXT)`)}
+		ch := NewCrudHandler(entity.Define("posts", entity.EntityConfig{
+			Table: "posts",
+			Fields: []schema.Field{
+				{Name: "title", Type: schema.String, Required: true},
+				{Name: "status", Type: schema.String, Default: "draft"},
+			},
+			Exposure: &entity.ExposureConfig{Public: true, ReadScope: &entity.ReadScopeConfig{
+				Filter:       []entity.RowPredicate{{Field: "status", Value: "published"}},
+				Unrestricted: permission,
+			}},
+		}), cdb)
+		policy := access.NewRolePolicy()
+		policy.Grant("editor", "posts:all")
+		ctx := access.WithRoles(access.WithPolicy(handler.SetUser(context.Background(), "ada"), policy), []string{"editor"})
+		if len(readScopeFilters(ctx, ch.Entity, nil)) != 0 {
+			t.Fatalf("Unrestricted %q: the caller is not exempt, so this proves nothing", permission)
+		}
+		if _, err := ch.CreateOne(ctx, map[string]any{"title": "draft"}); err != nil {
+			t.Fatalf("CreateOne: %v", err)
+		}
+		if got := cdb.begins.Load(); got != 1 {
+			t.Errorf("Unrestricted %q: exempt ReadScope BeginTx count = %d, want 1", permission, got)
+		}
 	}
 }
 
