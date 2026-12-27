@@ -459,10 +459,7 @@ func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
 func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
 	ctx := popupPage(t, false)
 	const panel = `#mt-panel`
-	evalJS(t, ctx, `		(() => { const d = document.querySelector('details[data-hui-menu="mt"]'); const w = document.querySelector('[data-hui-menu-trigger="mt"]'); const big = document.createElement('div'); big.style.cssText = 'position: fixed;
-		top: 150px; left: 50px; width: 400px; height: 300px; overflow: hidden'; const pad = document.createElement('div'); pad.style.height = '280px'; big.append(pad, d); document.body.append(big);
-		const box = document.createElement('div'); box.id = 'tbox'; box.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 150px; height: 60px; overflow: auto'; const above = document.createElement('div');
-		above.style.height = '100px'; const below = document.createElement('div'); below.style.height = '200px'; box.append(above, w, below); document.body.append(box); box.scrollTop = 100; })()`, nil)
+	evalJS(t, ctx, `(() => { const d = document.querySelector('details[data-hui-menu="mt"]'); const w = document.querySelector('[data-hui-menu-trigger="mt"]'); const big = document.createElement('div'); big.style.cssText = 'position: fixed; top: 150px; left: 50px; width: 400px; height: 300px; overflow: hidden'; const pad = document.createElement('div'); pad.style.height = '280px'; big.append(pad, d); document.body.append(big); const box = document.createElement('div'); box.id = 'tbox'; box.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 150px; height: 60px; overflow: auto'; const above = document.createElement('div'); above.style.height = '100px'; const below = document.createElement('div'); below.style.height = '200px'; box.append(above, w, below); document.body.append(box); box.scrollTop = 100; })()`, nil)
 	evalJS(t, ctx, `document.getElementById('mtb').click()`, nil)
 	mustPollJS(t, ctx, `document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`, "the caller-trigger menu's panel did not float, drawn")
 	evalJS(t, ctx, `document.activeElement.blur(); document.getElementById('tbox').scrollTop = 0`, nil)
