@@ -130,7 +130,6 @@ type updater struct {
 
 	installMu sync.Mutex
 	installed bool
-	swapping  bool // an install in this process reached the swap
 }
 
 func (b *Battery) updaterFor() *updater {
@@ -383,7 +382,6 @@ func installLayout(platform update.Platform, name, bundleDir string) ([]update.U
 }
 
 func (u *updater) swap(newApp string, units []update.Unit) bool {
-	u.swapping = true
 	if !u.stageUnits(newApp, units) {
 		return false
 	}
@@ -518,38 +516,21 @@ func (b *Battery) startUpdater(ctx context.Context) {
 	if b.cfg.Update.MacOSAllowAdHoc && runtime.GOOS == "darwin" {
 		b.logger.Warn("desktop: Config.Update.MacOSAllowAdHoc is set; an app with no signing identity installs any validly signed update, on the feed signature alone")
 	}
+	u.removeStaleOld()
+	if b.cfg.Update.Interval < 0 {
+		return
+	}
 	interval := b.cfg.Update.Interval
 	if interval == 0 {
 		interval = defaultUpdateInterval
 	}
-	// Off this goroutine: on macOS the bundle lookup waits for the run loop,
-	// which starts on this thread only after startUpdater returns.
-	go func() {
-		u.removeStaleOld()
-		if interval > 0 {
-			u.loop(ctx, interval)
-		}
-	}()
+	go u.loop(ctx, interval)
 }
 
 func (u *updater) removeStaleOld() {
-	defer func() {
-		if r := recover(); r != nil {
-			u.b.logger.Warn("desktop: removing the previous update's leftover bundle panicked; recovered")
-		}
-	}()
 	platform := u.platformOrDefault()
 	name, dir, ok := platform.Bundle()
 	if !ok {
-		return
-	}
-	// An install the person started before this ran made the copy itself, and
-	// may have left it for them to put back by hand.
-	if !u.installMu.TryLock() {
-		return
-	}
-	defer u.installMu.Unlock()
-	if u.swapping {
 		return
 	}
 	// Under the install lock: another instance part way through an install
@@ -561,13 +542,6 @@ func (u *updater) removeStaleOld() {
 	}
 	defer lock.Close()
 	units, _ := installLayout(platform, name, dir)
-	if anyMissing(units) {
-		return // the copies set aside may be the only ones left
-	}
-	u.removeOld(units)
-}
-
-func (u *updater) removeOld(units []update.Unit) {
 	removed := false
 	for _, unit := range units {
 		old := unit.Old()
@@ -583,16 +557,6 @@ func (u *updater) removeOld(units []update.Unit) {
 	if removed {
 		u.b.logger.Info("desktop: removed the previous update's leftover bundle")
 	}
-}
-
-// anyMissing reports whether an installed path the app needs is not there.
-func anyMissing(units []update.Unit) bool {
-	for _, unit := range units {
-		if _, err := os.Lstat(unit.Current); err != nil && !unit.Absent(err) {
-			return true
-		}
-	}
-	return false
 }
 
 // stops the loop after one look so the

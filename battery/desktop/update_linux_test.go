@@ -65,7 +65,7 @@ func TestLinuxInstallSwapsTheInstallation(t *testing.T) {
 		t.Fatalf("relaunched %q, want %q", got, want)
 	}
 
-	cleanupAtNextLaunch(b)
+	b.updaterFor().removeStaleOld()
 	if _, err := os.Lstat(dir + update.SideSep + "old"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the previous installation survived the next launch's cleanup: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestLinuxUpdateLeavesOtherAppsAlone(t *testing.T) {
 			if err := b.InstallUpdate(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			cleanupAtNextLaunch(b)
+			b.updaterFor().removeStaleOld()
 			o, _, err := linuxbundle.OpenInstalled(otherDir, other.ID)
 			if err != nil {
 				t.Fatalf("%s's cleanup or update removed or damaged the separate app %s: %v", current.ID, other.ID, err)

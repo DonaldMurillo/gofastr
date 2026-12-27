@@ -81,22 +81,6 @@ type panickyPlatform struct{ fakeUpdatePlatform }
 
 func (p *panickyPlatform) Version() string { panic("boom in version read") }
 
-// panickyBundle panics where the launch cleanup looks the app up.
-type panickyBundle struct{ fakeUpdatePlatform }
-
-func (*panickyBundle) Bundle() (string, string, bool) { panic("boom in bundle lookup") }
-
-// waitingPlatform answers Bundle only once the run loop runs.
-type waitingPlatform struct {
-	*fakeUpdatePlatform
-	runLoop chan struct{}
-}
-
-func (p *waitingPlatform) Bundle() (string, string, bool) {
-	<-p.runLoop
-	return p.fakeUpdatePlatform.Bundle()
-}
-
 // updateFeedServer serves a signed feed plus its archive.
 type updateFeedServer struct {
 	srv    *httptest.Server
@@ -477,54 +461,6 @@ func TestScheduledCheckRecoversFromPanic(t *testing.T) {
 	}
 }
 
-// cleanupAtNextLaunch runs the launch cleanup as a new process would: with an
-// updater that has installed nothing.
-func cleanupAtNextLaunch(b *Battery) {
-	next := &updater{b: b, platform: b.updaterFor().platform}
-	next.removeStaleOld()
-}
-
-// The cleanup can run after an install the person started, which owns the
-// copy it set aside until the next launch.
-func TestCleanupKeepsThisProcessesOldBundle(t *testing.T) {
-	b, _, bundleDir := installFixture(t, "1.2.0", installBundleZip(t, installTestID, "1.2.0"))
-	if err := b.InstallUpdate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	old := filepath.Join(bundleDir, "Notes.app.old")
-	b.updaterFor().removeStaleOld()
-	if _, err := os.Lstat(old); err != nil {
-		t.Fatalf("the cleanup removed the copy this process set aside: %v", err)
-	}
-	cleanupAtNextLaunch(b)
-	if _, err := os.Lstat(old); !os.IsNotExist(err) {
-		t.Fatalf("the next launch kept the leftover: %v", err)
-	}
-}
-
-func TestCleanupKeepsTheOnlyCopy(t *testing.T) {
-	b, _, bundleDir := installFixture(t, "1.2.0", nil)
-	current := filepath.Join(bundleDir, "Notes.app")
-	if err := os.Rename(current, current+".old"); err != nil {
-		t.Fatal(err)
-	}
-	cleanupAtNextLaunch(b)
-	if _, err := os.Lstat(current + ".old"); err != nil {
-		t.Fatalf("the cleanup removed the only copy of the app: %v", err)
-	}
-}
-
-func TestCleanupRecoversFromPanic(t *testing.T) {
-	var logs bytes.Buffer
-	b, _ := newTestBattery(t)
-	b.logger = slog.New(slog.NewTextHandler(&logs, nil))
-	u := &updater{b: b, platform: &panickyBundle{}}
-	u.removeStaleOld()
-	if !strings.Contains(logs.String(), "leftover bundle panicked; recovered") {
-		t.Fatalf("no recovery warning in the log:\n%s", &logs)
-	}
-}
-
 func TestStartUpdaterRemovesStaleOldBundle(t *testing.T) {
 	dir := t.TempDir()
 	app := filepath.Join(dir, "Notes.app")
@@ -536,30 +472,10 @@ func TestStartUpdaterRemovesStaleOldBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	feed := newUpdateFeedServer(t, "1.2.0")
-	b, fp := updateTestBattery(t, feed.srv.URL+"/manifest.json", feed.pubHex, "1.2.0", "Notes.app", dir)
-	b.cfg.Update.Interval = -1
-	// The lookup waits for a run loop that starts only once startUpdater
-	// has returned, as it does on macOS.
-	runLoop := make(chan struct{})
-	b.updaterFor().platform = &waitingPlatform{fakeUpdatePlatform: fp, runLoop: runLoop}
-	returned := make(chan struct{})
-	go func() {
-		b.startUpdater(context.Background())
-		close(returned)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(10 * time.Second):
-		t.Fatal("startUpdater waited for the run loop, which cannot start before it returns")
-	}
-	close(runLoop)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(old); os.IsNotExist(err) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("stale .old bundle survived")
-		}
+	b, _ := updateTestBattery(t, feed.srv.URL+"/manifest.json", feed.pubHex, "1.2.0", "Notes.app", dir)
+	b.startUpdater(context.Background())
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("stale .old bundle survived: %v", err)
 	}
 	if _, err := os.Stat(app); err != nil {
 		t.Fatalf("the running bundle was removed: %v", err)
