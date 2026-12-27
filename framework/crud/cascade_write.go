@@ -123,6 +123,7 @@ func (ch *CrudHandler) childHandlerFor(target *entity.Entity) *CrudHandler {
 	child.Storage = ch.Storage
 	child.ImageDeriver = ch.ImageDeriver
 	child.StripUploadMetadata = ch.StripUploadMetadata
+	child.StrictInput = ch.strictInput() || (target != nil && target.Config.StrictInput)
 	child.Events = ch.Events
 	child.Outbox = ch.Outbox
 	child.ChildHooks = ch.ChildHooks
@@ -508,6 +509,11 @@ func (ch *CrudHandler) childColumns(r *http.Request, field string, m map[string]
 	}
 	seen := make(map[string]string, len(m))
 	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if ch.strictInput() && !ch.isAllowedBodyKey(k) {
+			return nil, &ValidationError{fields: map[string][]schema.Violation{field: {{
+				Reason: reasonUnknownBodyField, Params: map[string]any{"field": strconv.Quote(k)},
+			}}}}
+		}
 		col := ch.wireKeyColumn(k)
 		if prev, dup := seen[col]; dup {
 			return nil, &ValidationError{fields: map[string][]schema.Violation{field: {{

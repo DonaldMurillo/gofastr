@@ -150,6 +150,9 @@ func RenderEntityRegistration(decl framework.EntityDeclaration) (string, error) 
 	if len(decl.SearchFields) > 0 {
 		sb.WriteString("\t\tSearchFields: []string{" + stringSliceLiteral(decl.SearchFields) + "},\n")
 	}
+	if decl.StrictInput {
+		sb.WriteString("\t\tStrictInput: true,\n")
+	}
 	writeExposureConfig(&sb, decl.Exposure)
 	writePaginationConfig(&sb, decl.Pagination)
 	if err := writeEntityExtras(&sb, decl); err != nil {
