@@ -7,7 +7,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
 
-// maxPooledMapEntries is the largest map or slice put back in a pool.
 const maxPooledMapEntries = 4096
 
 var rowSlicePool = sync.Pool{
@@ -88,7 +87,6 @@ func scanRowsPooledWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields
 	return results, nil
 }
 
-// scanEntityRows is the one scan loop: each row becomes a map from newRow keyed by keys, bool columns typed.
 func scanEntityRows(rows *sql.Rows, cols, keys []string, fields []schema.Field, results []map[string]any, newRow func() map[string]any) ([]map[string]any, error) {
 	ncol := len(cols)
 	boolCols := databaseBoolColumnsForEntity(rows, ncol, fields, cols)

@@ -1,8 +1,12 @@
+//gofastr:test-reads core/i18n/cldr_langnames.bin.gz
+
 package main
 
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -38,5 +42,20 @@ func TestWidenMonth(t *testing.T) {
 		if got := widenMonth(pattern); got != want {
 			t.Errorf("widenMonth(%q) = %q, want %q", pattern, got, want)
 		}
+	}
+}
+
+func TestEncodeLangNamesBinMatchesCheckedInFile(t *testing.T) {
+	got, err := encodeLangNamesBin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join("..", "..", "cldr_langnames.bin.gz")
+	want, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("encodeLangNamesBin() output (%d B) differs from %s (%d B)", len(got), wantPath, len(want))
 	}
 }

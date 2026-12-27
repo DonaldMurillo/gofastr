@@ -223,7 +223,6 @@ func (ch *CrudHandler) upsertReloadPrevious(ctx context.Context, req *http.Reque
 	if u.previous, err = ch.upsertExistingRow(ctx, body); err != nil {
 		return err
 	}
-	// A hook moved the key: judge the echoes against the row it names now.
 	for name, sent := range u.echoed {
 		if _, set := body[name]; !set {
 			body[name] = sent
@@ -478,7 +477,6 @@ func (ch *CrudHandler) upsertFinish(ctx context.Context, req *http.Request, body
 	return err
 }
 
-// optional is s with Required cleared on the fields skip names.
 func optional(s schema.Schema, skip func(string) bool) schema.Schema {
 	s.Fields = slices.Clone(s.Fields)
 	for i := range s.Fields {
@@ -489,8 +487,6 @@ func optional(s schema.Schema, skip func(string) bool) schema.Schema {
 	return s
 }
 
-// upsertExistingRow reads the row holding the body's key, unscoped, or
-// nil.
 func (ch *CrudHandler) upsertExistingRow(ctx context.Context, body map[string]any) (map[string]any, error) {
 	key := ch.colKeyVals(body)
 	if key == nil {
@@ -500,7 +496,6 @@ func (ch *CrudHandler) upsertExistingRow(ctx context.Context, body map[string]an
 	columns := ch.visibleFields()
 	stmt := fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(query.QuoteKeywords(columns), ", "), query.QuoteKeyword(ch.Entity.GetTable()), kc)
 	if ch.onPostgres(ctx) {
-		// Hold the row to the write, so the pre-image is the row it updates.
 		stmt += " FOR UPDATE"
 	}
 	row, err := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, stmt, ka...), columns)
@@ -513,8 +508,6 @@ func (ch *CrudHandler) upsertExistingRow(ctx context.Context, body map[string]an
 	return row, nil
 }
 
-// upsertPreflight refuses a body whose key names a row of another owner
-// or tenant, or a soft-deleted one, reading it unscoped.
 func (ch *CrudHandler) upsertPreflight(ctx context.Context, body map[string]any) error {
 	cols := ch.upsertPreflightCols()
 	key := ch.colKeyVals(body)
@@ -577,8 +570,6 @@ func (ch *CrudHandler) checkUpsertPreflightVals(ctx context.Context, dest []sql.
 	return nil
 }
 
-// upsertConflictGuard is the DO UPDATE's WHERE: the stored row's owner and
-// tenant equal the incoming row's and it is live.
 func (ch *CrudHandler) upsertConflictGuard() string {
 	scope := ch.Entity.Config.Scope
 	tbl := upsertTarget
@@ -597,8 +588,6 @@ func (ch *CrudHandler) upsertConflictGuard() string {
 	return strings.Join(guards, " AND ")
 }
 
-// upsertTarget aliases the upsert's target table, so a table named
-// excluded works.
 const upsertTarget = "upsert_target"
 
 func isAutoField(ent *entity.Entity, col string) bool {
@@ -610,8 +599,6 @@ func isAutoField(ent *entity.Entity, col string) bool {
 	return false
 }
 
-// callerSuppliedIncrement reports whether v is a non-zero AutoIncrement
-// key, which the INSERT must carry as its conflict target.
 func callerSuppliedIncrement(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -633,8 +620,6 @@ func callerSuppliedIncrement(v any) bool {
 	}
 }
 
-// incrementBindValue binds a caller-supplied AutoIncrement key as int64,
-// refusing a float past exact precision.
 func incrementBindValue(v any) (any, error) {
 	switch x := v.(type) {
 	case int:
@@ -662,8 +647,6 @@ func incrementBindValue(v any) (any, error) {
 	return v, nil
 }
 
-// upsertSets reports whether an upsert writes f from the body on both
-// arms.
 func (ch *CrudHandler) upsertSets(ctx context.Context, f schema.Field) bool {
 	if f.AutoGenerate != schema.AutoNone || ch.isScopeColumn(f.Name) {
 		return false

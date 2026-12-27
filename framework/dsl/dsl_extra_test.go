@@ -496,3 +496,628 @@ func FuzzParseDSL(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, input string) { _, _ = ParseDSL(input) })
 }
+
+// TestParseDSL_AfterStripsControlBytes pins that ParseDSL never leaves
+// raw CR/LF/NUL inside a cursor literal. The cursor is opaque, its
+// internal validation happens in framework/crud, but the parse-time
+// scrub makes sure a CR/LF in after() can't reach a log line or a
+// re-emitted DSL string.
+func TestParseDSL_AfterStripsControlBytes(t *testing.T) {
+	for _, payload := range []string{"foo\rbar", "foo\nbar", "foo\x00bar", "foo\x1bbar"} {
+		t.Run(payload, func(t *testing.T) {
+			q, err := ParseDSL(`Post.after("` + payload + `")`)
+			if err != nil {
+				t.Fatalf("ParseDSL: %v", err)
+			}
+			if strings.ContainsAny(q.After, "\r\n\x00\x1b") {
+				t.Fatalf("after() retained control bytes: %q", q.After)
+			}
+		})
+	}
+}
+
+func TestParseDSL_RejectsExcessiveLimit(t *testing.T) {
+	for _, expr := range []string{"Post.limit(9999999)", "Post.limit(0)", "Post.limit(abc)"} {
+		if _, err := ParseDSL(expr); err == nil {
+			t.Fatalf("SECURITY: [dsl] invalid limit %q accepted.", expr)
+		}
+	}
+}
+
+func TestParseDSL_RejectsUnsafeIncludeName(t *testing.T) {
+	if _, err := ParseDSL("Post.include('; DROP TABLE posts; --')"); err == nil {
+		t.Fatal("SECURITY: [dsl] unsafe include name accepted. Attack: metachar-bearing relation names survive parser.")
+	}
+	if _, err := ParseDSL("Post.order(bad-col)"); err == nil {
+		t.Fatal("SECURITY: [dsl] unsafe order field accepted.")
+	}
+}
+
+func TestParseDSL_RejectsUnsafeEntityName(t *testing.T) {
+	if _, err := ParseDSL("Posts; DROP TABLE users --.limit(1)"); err == nil {
+		t.Fatal("SECURITY: [dsl] unsafe entity name accepted. Attack: parser accepts metachar-bearing entity identifiers.")
+	}
+}
+
+func TestParseDSL_RejectsUnsafeFilterFieldName(t *testing.T) {
+	if _, err := ParseDSL(`Post.where(name;DROP="x")`); err == nil {
+		t.Fatal("SECURITY: [dsl] unsafe filter field name accepted. Attack: parser accepts metachar-bearing field identifiers.")
+	}
+}
+
+func TestParseDSLEntity(t *testing.T) {
+	q, err := ParseDSL("Post")
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if q.Entity != "Post" {
+		t.Fatalf("Entity = %q, want %q", q.Entity, "Post")
+	}
+}
+
+func TestParseDSLWithWhere(t *testing.T) {
+	q, err := ParseDSL(`Post.where(status="published")`)
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if q.Entity != "Post" {
+		t.Fatalf("Entity = %q, want %q", q.Entity, "Post")
+	}
+	if len(q.Filters) != 1 {
+		t.Fatalf("Filters = %d, want 1", len(q.Filters))
+	}
+	if q.Filters[0].Field != "status" {
+		t.Fatalf("Filter field = %q, want %q", q.Filters[0].Field, "status")
+	}
+	if q.Filters[0].Operator != "=" {
+		t.Fatalf("Filter operator = %q, want %q", q.Filters[0].Operator, "=")
+	}
+	if q.Filters[0].Value != "published" {
+		t.Fatalf("Filter value = %q, want %q", q.Filters[0].Value, "published")
+	}
+}
+
+func TestParseDSLWithInclude(t *testing.T) {
+	q, err := ParseDSL("Post.include(author,tags)")
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if len(q.Includes) != 2 {
+		t.Fatalf("Includes = %d, want 2", len(q.Includes))
+	}
+	if q.Includes[0] != "author" || q.Includes[1] != "tags" {
+		t.Fatalf("Includes = %v, want [author tags]", q.Includes)
+	}
+}
+
+func TestParseDSLWithOrder(t *testing.T) {
+	q, err := ParseDSL("Post.order(created_at DESC)")
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if len(q.Orders) != 1 {
+		t.Fatalf("Orders = %d, want 1", len(q.Orders))
+	}
+	if q.Orders[0].Field != "created_at" {
+		t.Fatalf("Order field = %q, want %q", q.Orders[0].Field, "created_at")
+	}
+	if q.Orders[0].Direction != "DESC" {
+		t.Fatalf("Order direction = %q, want %q", q.Orders[0].Direction, "DESC")
+	}
+}
+
+func TestParseDSLWithLimit(t *testing.T) {
+	q, err := ParseDSL("Post.limit(10)")
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if q.Limit != 10 {
+		t.Fatalf("Limit = %d, want 10", q.Limit)
+	}
+}
+
+func TestParseDSLComplex(t *testing.T) {
+	q, err := ParseDSL(`Post.where(status="published").include(author).order(created_at DESC).limit(10)`)
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if q.Entity != "Post" {
+		t.Fatalf("Entity = %q", q.Entity)
+	}
+	if len(q.Filters) != 1 {
+		t.Fatalf("Filters = %d", len(q.Filters))
+	}
+	if len(q.Includes) != 1 {
+		t.Fatalf("Includes = %d", len(q.Includes))
+	}
+	if len(q.Orders) != 1 {
+		t.Fatalf("Orders = %d", len(q.Orders))
+	}
+	if q.Limit != 10 {
+		t.Fatalf("Limit = %d", q.Limit)
+	}
+}
+
+func TestParseDSLEmpty(t *testing.T) {
+	_, err := ParseDSL("")
+	if err == nil {
+		t.Fatal("expected error for empty input")
+	}
+}
+
+func TestParseDSLUnknownCall(t *testing.T) {
+	_, err := ParseDSL("Post.foo(bar)")
+	if err == nil {
+		t.Fatal("expected error for unknown call")
+	}
+	if !strings.Contains(err.Error(), "unknown call") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestParseDSLCacheHit(t *testing.T) {
+	// Parse the same query twice, second should be a cache hit
+	input := `Post.where(status="published").limit(10)`
+	q1, err := ParseDSL(input)
+	if err != nil {
+		t.Fatalf("first ParseDSL: %v", err)
+	}
+	q2, err := ParseDSL(input)
+	if err != nil {
+		t.Fatalf("second ParseDSL (cached): %v", err)
+	}
+	if q1.Entity != q2.Entity {
+		t.Fatalf("cached Entity mismatch: %q != %q", q1.Entity, q2.Entity)
+	}
+	if q1.Limit != q2.Limit {
+		t.Fatalf("cached Limit mismatch: %d != %d", q1.Limit, q2.Limit)
+	}
+}
+
+func TestParseDSLCacheBounded(t *testing.T) {
+	// Fill cache beyond maxParseCacheSize and verify it doesn't grow unbounded
+	for i := range maxParseCacheSize + 10 {
+		input := strings.Repeat("x", i+1) + ".limit(1)"
+		_, err := ParseDSL(input)
+		if err != nil {
+			// Some inputs may be too short for entity parsing, skip those
+			continue
+		}
+	}
+	parseCacheMu.RLock()
+	size := len(parseCache)
+	parseCacheMu.RUnlock()
+	if size > maxParseCacheSize {
+		t.Fatalf("cache size = %d, should be <= %d", size, maxParseCacheSize)
+	}
+}
+
+func TestParseDSLWhitespace(t *testing.T) {
+	q, err := ParseDSL("  Post.limit(5)  ")
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if q.Entity != "Post" {
+		t.Fatalf("Entity = %q", q.Entity)
+	}
+	if q.Limit != 5 {
+		t.Fatalf("Limit = %d, want 5", q.Limit)
+	}
+}
+
+func TestParseDSLRejectsHugeInput(t *testing.T) {
+	huge := "Post.where(name=\"" + strings.Repeat("a", 2*1024*1024) + "\")"
+	if _, err := ParseDSL(huge); err == nil {
+		t.Fatal("expected ParseDSL to reject 2MB input")
+	}
+}
+
+// TestContainsUsesCanonicalLikeEscape pins the `contains` operator onto
+// the canonical framework/filter LIKE helpers (EscapeLikePattern +
+// LikeEscapeSuffix): the caller's LIKE wildcards (%, _) and the escape
+// char are escaped literally, the pattern is wrapped in %…%, and the
+// fragment carries the ESCAPE clause. dsl used to re-implement the
+// replacer privately; this test pins the exact emitted SQL + args so
+// the dedup onto filter's exported helpers cannot drift behavior. The match
+// ignores case (LOWER on the column, the value lowered in Go), the shape
+// ?q= and ?field_like= use, so it answers the same on both dialects.
+func TestContainsUsesCanonicalLikeEscape(t *testing.T) {
+	cond, args, err := dslCondition(schema.Field{Name: "title", Type: schema.String}, "contains", `50%_OFF\x`)
+	if err != nil {
+		t.Fatalf("dslCondition: %v", err)
+	}
+	wantSQL := `LOWER(title) LIKE $1` + filter.LikeEscapeSuffix
+	if cond != wantSQL {
+		t.Errorf("contains SQL = %q, want %q", cond, wantSQL)
+	}
+	if len(args) != 1 {
+		t.Fatalf("args = %v, want 1", args)
+	}
+	if got, ok := args[0].(string); !ok || got != `%50\%\_off\\x%` {
+		t.Errorf("contains arg = %#v, want %%50\\%%\\_off\\\\x%% (wildcards + escape char escaped, wrapped)", args[0])
+	}
+}
+
+func TestParseDSLRequiresCompleteCallSeparators(t *testing.T) {
+	for _, input := range []string{"Post.", "Post.limit(2).", "Post.limit(2)order(id)"} {
+		if _, err := ParseDSL(input); err == nil {
+			t.Errorf("ParseDSL(%q) accepted an incomplete call chain", input)
+		}
+	}
+}
+
+func TestDSLRejectsDottedIdentifiers(t *testing.T) {
+	if _, err := ParseDSL("Post.where(a.b = 1)"); err == nil {
+		t.Fatal("ParseDSL accepted dotted column identifier a.b")
+	}
+	if _, err := ParseDSL("Post.order(a.b ASC)"); err == nil {
+		t.Fatal("ParseDSL accepted dotted order identifier a.b")
+	}
+	if _, err := ParseSort("a.b ASC", []schema.Field{{Name: "a", Type: schema.String}}); err == nil {
+		t.Fatal("ParseSort accepted dotted identifier a.b")
+	}
+}
+
+// Quote is the parser's inverse: every value with a quote or a
+// backslash parses back to itself.
+func TestQuoteRoundTripsParser(t *testing.T) {
+	for _, v := range []string{"", "open", `C:\reports`, `a"b`, `ends\`, `\"`, `x\\y`, `\\"\\`} {
+		p, err := ParsePredicate("status = "+Quote(v), predTestFields())
+		if err != nil {
+			t.Errorf("%q: %s does not parse: %v", v, Quote(v), err)
+			continue
+		}
+		if p.Value != v {
+			t.Errorf("%q: parsed back as %q", v, p.Value)
+		}
+	}
+}
+
+func predTestFields() []schema.Field {
+	return []schema.Field{
+		{Name: "status", Type: schema.String},
+		{Name: "kind", Type: schema.String},
+		{Name: "vat_number", Type: schema.String},
+		{Name: "amount", Type: schema.Int},
+		{Name: "active", Type: schema.Bool},
+		{Name: "due_on", Type: schema.Date},
+		{Name: "secret", Type: schema.String, Hidden: true},
+		{Name: "card", Type: schema.String, NoQuery: true},
+	}
+}
+
+func TestParsePredicateEmptyIsNil(t *testing.T) {
+	for _, in := range []string{"", "   ", "\t\n"} {
+		p, err := ParsePredicate(in, predTestFields())
+		if err != nil || p != nil {
+			t.Fatalf("ParsePredicate(%q) = (%v, %v), want (nil, nil)", in, p, err)
+		}
+	}
+}
+
+func TestParsePredicateSimpleEqual(t *testing.T) {
+	p, err := ParsePredicate(`status = "open"`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Field != "status" || p.Op != filter.OpEq || p.Value != "open" {
+		t.Fatalf("predicate = %+v", p)
+	}
+}
+
+func TestParsePredicateAllSymbolOps(t *testing.T) {
+	cases := []struct {
+		text string
+		op   filter.FilterOp
+	}{
+		{`status != "open"`, filter.OpNe},
+		{`amount < 10`, filter.OpLt},
+		{`amount > 10`, filter.OpGt},
+		{`amount <= 10`, filter.OpLte},
+		{`amount >= 10000`, filter.OpGte},
+	}
+	for _, c := range cases {
+		p, err := ParsePredicate(c.text, predTestFields())
+		if err != nil {
+			t.Fatalf("%s: %v", c.text, err)
+		}
+		if p.Op != c.op {
+			t.Fatalf("%s: op = %v, want %v", c.text, p.Op, c.op)
+		}
+	}
+}
+
+func TestParsePredicateContainsIsOpLike(t *testing.T) {
+	p, err := ParsePredicate(`status contains "open"`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Op != filter.OpLike || p.Value != "open" {
+		t.Fatalf("predicate = %+v", p)
+	}
+}
+
+// contains must match the user's text literally: BuildPredicate escapes
+// the LIKE metacharacters in the bound arg and appends ESCAPE, so a 50%
+// in the filter cannot act as a wildcard. The end-to-end row match is
+// pinned in framework/crud's ListAll tests against SQLite.
+func TestParsePredicateContainsEscapesWildcards(t *testing.T) {
+	p, err := ParsePredicate(`vat_number contains "50%"`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := filter.BuildPredicate(p)
+	arg, _ := c.Args[0].(string)
+	if arg != `%50\%%` {
+		t.Fatalf("bound pattern = %q, want %%50\\%%", arg)
+	}
+	if !strings.Contains(c.SQL, `ESCAPE '\'`) {
+		t.Fatalf("LIKE clause missing ESCAPE: %q", c.SQL)
+	}
+}
+
+func TestParsePredicateInList(t *testing.T) {
+	p, err := ParsePredicate(`status in ["open", "past_due"]`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Op != filter.OpIn || len(p.Values) != 2 || p.Values[0] != "open" || p.Values[1] != "past_due" {
+		t.Fatalf("predicate = %+v", p)
+	}
+}
+
+func TestParsePredicatePlanExamples(t *testing.T) {
+	for _, text := range []string{
+		`status = "open"`,
+		`amount >= 10000`,
+		`status in ["open", "past_due"] and due_on < "2026-10-01"`,
+		`(kind = "company" or vat_number != "") and active = true`,
+	} {
+		if _, err := ParsePredicate(text, predTestFields()); err != nil {
+			t.Fatalf("ParsePredicate(%q): %v", text, err)
+		}
+	}
+}
+
+// A chain of ands (or ors) is one flat group, so a long plain filter is
+// never refused by the depth cap that guards real nesting.
+func TestParsePredicateLongChainIsFlat(t *testing.T) {
+	terms := make([]string, 12)
+	for i := range terms {
+		terms[i] = `amount > 1`
+	}
+	for _, kw := range []string{" and ", " or "} {
+		p, err := ParsePredicate(strings.Join(terms, kw), predTestFields())
+		if err != nil {
+			t.Fatalf("12-term%schain refused: %v", kw, err)
+		}
+		if len(p.Children) != 12 {
+			t.Fatalf("12-term%schain has %d children, want one flat group", kw, len(p.Children))
+		}
+	}
+}
+
+func TestParsePredicateAndOrPrecedence(t *testing.T) {
+	// a or b and c parses as or(a, and(b, c)): and binds tighter.
+	p, err := ParsePredicate(`status = "a" or kind = "b" and vat_number = "c"`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Or || len(p.Children) != 2 {
+		t.Fatalf("root = %+v", p)
+	}
+	right := p.Children[1]
+	if right.Or || len(right.Children) != 2 {
+		t.Fatalf("right child must be the AND group: %+v", right)
+	}
+}
+
+func TestParsePredicateParensGroup(t *testing.T) {
+	p, err := ParsePredicate(`(status = "a" or kind = "b") and vat_number = "c"`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Or || len(p.Children) != 2 {
+		t.Fatalf("root must be the AND group: %+v", p)
+	}
+	left := p.Children[0]
+	if !left.Or || len(left.Children) != 2 {
+		t.Fatalf("left child must be the OR group: %+v", left)
+	}
+}
+
+func TestParsePredicateKeywordsCaseInsensitive(t *testing.T) {
+	if _, err := ParsePredicate(`status = "a" AND kind = "b" OR active = TRUE`, predTestFields()); err != nil {
+		t.Fatalf("case-insensitive keywords rejected: %v", err)
+	}
+	p, err := ParsePredicate(`active = TRUE`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Value != "true" {
+		t.Fatalf("bool spelling not normalized: %q", p.Value)
+	}
+}
+
+func TestParsePredicateStringEscapes(t *testing.T) {
+	p, err := ParsePredicate(`vat_number = "a\"b\\c"`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Value != `a"b\c` {
+		t.Fatalf("value = %q, want %q", p.Value, `a"b\c`)
+	}
+}
+
+func TestParsePredicateOverSizeRefused(t *testing.T) {
+	// Valid shape past the cap: were the size check removed, the text
+	// would parse (a very long quoted value), so the refusal observable
+	// here is the cap itself.
+	big := `status = "` + strings.Repeat("a", maxDSLInputSize) + `"`
+	if len(big) <= maxDSLInputSize {
+		t.Fatal("test input must exceed the cap")
+	}
+	if _, err := ParsePredicate(big, predTestFields()); err == nil {
+		t.Fatal("input over maxDSLInputSize must be refused")
+	}
+	if _, err := ParseSort(big, predTestFields()); err == nil {
+		t.Fatal("ParseSort must refuse the same size bound")
+	}
+}
+func TestParsePredicateFieldGuards(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"hidden", `secret = "x"`},
+		{"noquery", `card = "4111"`},
+		{"unknown", `nope = "x"`},
+		{"sql metacharacters", `id; DROP TABLE x-- = "1"`},
+		{"like on int", `amount contains "50"`},
+	}
+	for _, c := range cases {
+		if _, err := ParsePredicate(c.text, predTestFields()); err == nil {
+			t.Errorf("%s: ParsePredicate(%q) accepted", c.name, c.text)
+		}
+	}
+}
+
+func TestParsePredicateSyntaxErrors(t *testing.T) {
+	cases := []string{
+		`status =`,                               // missing value
+		`status`,                                 // missing operator
+		`= "x"`,                                  // missing field
+		`status = bare_word`,                     // bare word must be quoted
+		`status = "unterminated`,                 // unterminated string
+		`status = "bad \n escape"`,               // invalid escape
+		`status in "open"`,                       // in without a list
+		`status in []`,                           // empty list
+		`status in ["a" "b"]`,                    // missing comma
+		`(status = "a"`,                          // unclosed paren
+		`status = "a")`,                          // trailing paren
+		`status = "a" and`,                       // dangling and
+		`status = "a" or`,                        // dangling or
+		`status = "a" status = "b"`,              // missing boolean connective
+		`status = "a" amount >= 2 or kind = "b"`, // two ops
+	}
+	for _, text := range cases {
+		if _, err := ParsePredicate(text, predTestFields()); err == nil {
+			t.Errorf("ParsePredicate(%q) accepted", text)
+		}
+	}
+}
+
+// Errors name the offset and never echo control bytes or the whole payload.
+func TestParsePredicateErrorsScrubbedAndPositioned(t *testing.T) {
+	_, err := ParsePredicate("status = \"x\" and \x00 evil", predTestFields())
+	if err == nil {
+		t.Fatal("control byte input must fail somewhere")
+	}
+	if strings.ContainsRune(err.Error(), 0) {
+		t.Fatalf("error echoes a NUL byte: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "offset") {
+		t.Fatalf("error does not name a position: %v", err)
+	}
+
+	// A long payload is truncated to a short excerpt.
+	long := "status = \"" + strings.Repeat("A", 4000) + "\" and ="
+	_, err = ParsePredicate(long, predTestFields())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if len(err.Error()) > 200 {
+		t.Fatalf("error is a payload dump (%d bytes)", len(err.Error()))
+	}
+}
+
+func TestParsePredicateBoolCoercesAtBind(t *testing.T) {
+	p, err := ParsePredicate(`active != false`, predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := filter.BuildPredicate(p)
+	if b, ok := c.Args[0].(bool); !ok || b != false {
+		t.Fatalf("arg = %#v, want Go false", c.Args[0])
+	}
+}
+
+func TestParsePredicateAliasedFieldResolves(t *testing.T) {
+	fields := []schema.Field{{Name: "due_on", Type: schema.Date, WireName: "dueDate"}}
+	p, err := ParsePredicate(`dueDate = "2026-10-01"`, fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Field != "due_on" {
+		t.Fatalf("wire name not resolved to column: %q", p.Field)
+	}
+}
+
+// --- ParseSort ---
+
+func TestParseSortBasic(t *testing.T) {
+	sorts, err := ParseSort("due_on ASC", predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sorts) != 1 || sorts[0].Field != "due_on" || sorts[0].Desc {
+		t.Fatalf("sorts = %+v", sorts)
+	}
+}
+
+func TestParseSortMultipleKeys(t *testing.T) {
+	sorts, err := ParseSort("amount DESC, number ASC", []schema.Field{
+		{Name: "amount", Type: schema.Int},
+		{Name: "number", Type: schema.String},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sorts) != 2 || !sorts[0].Desc || sorts[1].Desc {
+		t.Fatalf("sorts = %+v", sorts)
+	}
+}
+
+func TestParseSortDirectionDefaultsAsc(t *testing.T) {
+	sorts, err := ParseSort("status", predTestFields())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sorts) != 1 || sorts[0].Desc {
+		t.Fatalf("sorts = %+v", sorts)
+	}
+}
+
+func TestParseSortCaseInsensitiveDirection(t *testing.T) {
+	if _, err := ParseSort("status desc", predTestFields()); err != nil {
+		t.Fatalf("lowercase direction refused: %v", err)
+	}
+}
+
+func TestParseSortEmptyIsNil(t *testing.T) {
+	sorts, err := ParseSort("  ", predTestFields())
+	if err != nil || sorts != nil {
+		t.Fatalf("ParseSort(blank) = (%v, %v)", sorts, err)
+	}
+}
+
+func TestParseSortRefuses(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"unknown field", "nope ASC"},
+		{"hidden field", "secret ASC"},
+		{"noquery field", "card ASC"},
+		{"bad direction", "status sideways"},
+		{"too many tokens", "status ASC extra"},
+		{"not an identifier", "status;-- ASC"},
+		{"empty key", "status ASC, "},
+		{"too many keys", strings.Repeat("status ASC, ", maxSortTerms) + "kind ASC"},
+	}
+	for _, c := range cases {
+		if _, err := ParseSort(c.text, predTestFields()); err == nil {
+			t.Errorf("%s: ParseSort(%q) accepted", c.name, c.text)
+		}
+	}
+}

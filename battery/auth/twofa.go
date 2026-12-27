@@ -255,14 +255,7 @@ func (p *TwoFAPlugin) Init(mgr *AuthManager) error {
 			slog.Default().Warn("auth: production mode is running on the in-memory 2FA store (acknowledged via AllowInMemoryStores): a restart wipes enrollment, reverting 2FA accounts to password-only auth")
 		}
 	}
-	if se, ok := p.store.(interface {
-		EnsureSchema(context.Context) error
-	}); ok {
-		if err := se.EnsureSchema(context.Background()); err != nil {
-			return fmt.Errorf("auth: 2FA store EnsureSchema: %w", err)
-		}
-	}
-	return nil
+	return ensureStoreSchema(p.store, "2FA")
 }
 
 // RegisterRoutes mounts the 2FA HTTP endpoints.

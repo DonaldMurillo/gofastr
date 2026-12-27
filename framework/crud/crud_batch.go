@@ -20,8 +20,6 @@ import (
 // MaxBatchSize caps how many items a single _batch request may contain.
 const MaxBatchSize = 100
 
-// decodeBatchEnvelope decodes a _batch body into v once its top-level
-// object carries exactly the allowed keys, each once, spelled exactly.
 func decodeBatchEnvelope(r *http.Request, v any, allowed ...string) error {
 	raw, err := readCappedBody(r)
 	if err != nil {
@@ -84,7 +82,6 @@ func envelopeError(detail i18n.Phrase, params map[string]any) error {
 
 var errBatchAborted = errors.New("batch aborted")
 
-// batchResult is one entry in a _batch response: Data, Error or Skipped.
 type batchResult struct {
 	Index        int                 `json:"index"`
 	Data         map[string]any      `json:"data,omitempty"`
@@ -101,7 +98,6 @@ type BatchResponse struct {
 	Results   []batchResult `json:"results"`
 }
 
-// classifyDoErr reports one item's error as the single write refuses it.
 func classifyDoErr(ctx context.Context, index int, err error, wireKeys ...func(string) string) batchResult {
 	f := crudRefusal(ctx, err, wireKeys...)
 	return batchResult{Index: index, Error: f.text, Reason: f.reason, Fields: f.fields, FieldReasons: f.fieldReasons}
@@ -115,8 +111,6 @@ func initSkipped(n int) []batchResult {
 	return out
 }
 
-// writeBatchResponse answers 200 when the batch committed, else 400 with
-// no item Data.
 func writeBatchResponse(w http.ResponseWriter, r *http.Request, resp BatchResponse) {
 	status := http.StatusOK
 	if !resp.Committed {
@@ -128,9 +122,6 @@ func writeBatchResponse(w http.ResponseWriter, r *http.Request, resp BatchRespon
 	writeJSONStatus(w, r, status, resp)
 }
 
-// shapeBatchResults runs each committed item's body through the response
-// hooks after commit, as the single-row routes do; a hidden row or a hook
-// error answers the id only.
 func (ch *CrudHandler) shapeBatchResults(r *http.Request, results []batchResult, hidden []bool) {
 	for i, res := range results {
 		if res.Data == nil {
@@ -149,8 +140,6 @@ func (ch *CrudHandler) shapeBatchResults(r *http.Request, results []batchResult,
 	}
 }
 
-// batchSpec is one _batch op's half of the shared runBatch scaffold:
-// what differs between create, update and delete.
 type batchSpec struct {
 	op         crudOp                     // the scope gate the op runs
 	envelope   any                        // pointer to the op's decode target
@@ -164,9 +153,6 @@ type batchSpec struct {
 	tx         func(ctx context.Context, r *http.Request, ch *CrudHandler, results []batchResult, hidden []bool) error
 }
 
-// runBatch is the shared _batch scaffold: event stamps, no-store, the
-// scope and JSON gates, the envelope admission, the item checks, the
-// transaction and its answer.
 func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) {
 	r = r.WithContext(withEventStamps(r.Context()))
 	w.Header().Set("Cache-Control", "no-store")
@@ -192,9 +178,6 @@ func (ch *CrudHandler) runBatch(w http.ResponseWriter, r *http.Request, spec bat
 	ch.settleBatch(w, r, spec, results, hidden, txErr)
 }
 
-// admitBatch reads the _batch envelope after the gates and answers a
-// refused one itself: a body past the cap, an invalid envelope, an empty
-// list or one past MaxBatchSize. n is the item count once admitted.
 func admitBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) (int, bool) {
 	limitJSONBody(w, r)
 	if err := decodeBatchEnvelope(r, spec.envelope, spec.key); err != nil {
@@ -216,8 +199,6 @@ func admitBatch(w http.ResponseWriter, r *http.Request, spec batchSpec) (int, bo
 	return n, true
 }
 
-// writeBatchDecodeError answers a refused _batch envelope: 413 for a body
-// past the cap, else 400 invalid_body.
 func writeBatchDecodeError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errBodyTooLarge) {
 		status, phrase := bodylimit.TooLargeRefusal()
@@ -227,10 +208,6 @@ func writeBatchDecodeError(w http.ResponseWriter, r *http.Request, err error) {
 	writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidBody)
 }
 
-// settleBatch answers the batch's transaction: a failure that is not an
-// item's refusal as a bare 500, an aborted batch as its rolled-back
-// envelope, and a committed one after each item's event and the response
-// hooks.
 func (ch *CrudHandler) settleBatch(w http.ResponseWriter, r *http.Request, spec batchSpec, results []batchResult, hidden []bool, txErr error) {
 	if txErr != nil && !errors.Is(txErr, errBatchAborted) {
 		writeInternalError(w, r, "crud: batch tx failed: %v", txErr)
@@ -253,8 +230,6 @@ type batchItemsRequest struct {
 	Items []map[string]any `json:"items"`
 }
 
-// checkBatchItems refuses, by index, an item that is not an object or
-// whose keys fold onto one column.
 func (ch *CrudHandler) checkBatchItems(w http.ResponseWriter, r *http.Request, items []map[string]any) bool {
 	for i, item := range items {
 		if item == nil {

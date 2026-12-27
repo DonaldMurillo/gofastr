@@ -117,8 +117,6 @@ func (ch *CrudHandler) PurgeOne(ctx context.Context, id string) error {
 	return nil
 }
 
-// selectTrashedRow reads row id, live or trashed, under the tenant and
-// owner write scope.
 func (ch *CrudHandler) selectTrashedRow(ctx context.Context, r *http.Request, id string) (map[string]any, error) {
 	cols := withDeletedAtColumn(ch.visibleFields())
 	kc, ka := ch.keyWhere(id)

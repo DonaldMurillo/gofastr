@@ -31,9 +31,11 @@ func chromiumCtx(t *testing.T, opts ...chromedp.ExecAllocatorOption) context.Con
 
 func serveChromiumHTML(t *testing.T, doc string) string {
 	t.Helper()
+	body := []byte(doc)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(doc))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL

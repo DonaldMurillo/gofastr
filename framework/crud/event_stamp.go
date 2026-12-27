@@ -23,7 +23,6 @@ type eventStamps struct {
 	rows map[stampKey]rowStamp
 }
 
-// withEventStamps gives ctx a stamp holder unless it has one.
 func withEventStamps(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(eventStampsKey{}).(*eventStamps); ok {
 		return ctx
@@ -39,8 +38,6 @@ func (ch *CrudHandler) stampColumns() (ownerCol, tenantCol string) {
 	return ownerCol, tenantCol
 }
 
-// stampRow reads row id's owner and tenant columns, unscoped, into ctx's
-// holder before a write changes the row.
 func (ch *CrudHandler) stampRow(ctx context.Context, id string) error {
 	st, ok := ctx.Value(eventStampsKey{}).(*eventStamps)
 	if !ok || id == "" {

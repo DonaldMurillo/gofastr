@@ -17,9 +17,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/file"
 )
 
-// objectsBefore reads the stored objects on the row a write is about to
-// change, nothing when there is no Storage or body (nil for a delete) sets no
-// file or variants column.
 func (ch *CrudHandler) objectsBefore(ctx context.Context, r *http.Request, id string, key []any, body map[string]any, trashed bool) ([]storedObject, error) {
 	if ch.Storage == nil || (body != nil && !setsMediaColumn(ch.mediaFields(), body)) {
 		return nil, nil
@@ -39,8 +36,6 @@ func setsMediaColumn(fields [][2]string, body map[string]any) bool {
 	return false
 }
 
-// releaseObjects queues the delete of the objects before held that the row,
-// re-read unless gone, no longer holds.
 func (ch *CrudHandler) releaseObjects(ctx context.Context, r *http.Request, id string, key []any, before []storedObject, gone bool) error {
 	if len(before) == 0 {
 		return nil
@@ -64,8 +59,6 @@ func (ch *CrudHandler) queueReleasedObjects(ctx context.Context, before, after [
 	return nil
 }
 
-// releasedObjects returns the keys of before's objects, with their
-// renditions, that after does not hold and no row of the table names.
 func (ch *CrudHandler) releasedObjects(ctx context.Context, before, after []storedObject) ([]string, error) {
 	if ch.Storage == nil || len(before) == 0 {
 		return nil, nil
@@ -100,7 +93,6 @@ func appendUnkeptRenditions(out []string, kept map[string]bool, renditions []str
 	return out
 }
 
-// tableNamesKey reports whether any row, trashed or in any tenant, holds key.
 func (ch *CrudHandler) tableNamesKey(ctx context.Context, key string) (bool, error) {
 	var conds []string
 	var args []any
@@ -117,8 +109,6 @@ func (ch *CrudHandler) tableNamesKey(ctx context.Context, key string) (bool, err
 	return err == nil, err
 }
 
-// deleteAfterCommit deletes keys once the write's transaction commits; a
-// write in a transaction with no commit queue deletes nothing.
 func (ch *CrudHandler) deleteAfterCommit(ctx context.Context, keys []string) {
 	if len(keys) == 0 || ch.Storage == nil {
 		return

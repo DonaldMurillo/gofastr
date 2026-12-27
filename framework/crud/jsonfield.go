@@ -12,9 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
 
-// bindJSONValue is a column value as the driver binds it: a Timestamp in
-// schema.TimestampLayout, a Bool spelling as the boolean, a JSON value as
-// its text. Other values pass through.
 func (ch *CrudHandler) bindJSONValue(col string, v any) any {
 	if v == nil {
 		return v
@@ -35,8 +32,6 @@ func (ch *CrudHandler) bindJSONValue(col string, v any) any {
 	return marshalJSONColumn(v)
 }
 
-// marshalJSONColumn encodes a JSON value as text; a string is already the
-// document and is stored verbatim.
 func marshalJSONColumn(v any) any {
 	switch v.(type) {
 	case nil, string, []byte, json.RawMessage:
@@ -54,7 +49,6 @@ func (ch *CrudHandler) isJSONColumn(col string) bool {
 	return ok
 }
 
-// decodeReadFields decodes a wire-keyed row's JSON, Decimal and Date columns in place.
 func (ch *CrudHandler) decodeReadFields(row map[string]any) {
 	if row == nil {
 		return
@@ -89,8 +83,6 @@ func (ch *CrudHandler) decodeReadRows(rows []map[string]any) {
 	}
 }
 
-// scanOne and scanMany are the scanners every read path uses: they apply the
-// entity's bool columns and decodeReadFields.
 func (ch *CrudHandler) scanOne(row *sql.Row, cols []string) (map[string]any, error) {
 	result, err := scanRowWithBoolColumns(row, cols, ch.convertKey, ch.boolColumns(cols))
 	if err != nil {
@@ -113,8 +105,6 @@ func (ch *CrudHandler) scanMany(rows *sql.Rows, cols []string) ([]map[string]any
 	return results, nil
 }
 
-// decodeEntityReadColumns is decodeReadFields for column-keyed rows of
-// another entity (eager-loaded includes).
 func decodeEntityReadColumns(ent *entity.Entity, rows []map[string]any) {
 	if ent == nil || len(rows) == 0 {
 		return
@@ -136,7 +126,6 @@ func decodeEntityReadColumns(ent *entity.Entity, rows []map[string]any) {
 	}
 }
 
-// dateText is a driver's DATE as YYYY-MM-DD, in the value's own location.
 func dateText(v any) any {
 	switch t := v.(type) {
 	case time.Time:
@@ -149,7 +138,6 @@ func dateText(v any) any {
 	return v
 }
 
-// decimalText is a driver's DECIMAL as the wire's text.
 func decimalText(v any) any {
 	switch t := v.(type) {
 	case int64:
@@ -162,8 +150,6 @@ func decimalText(v any) any {
 	return v
 }
 
-// decodeJSONColumn parses stored JSON text; anything else returns as it is,
-// and a document that is one JSON string returns as its JSON text.
 func decodeJSONColumn(v any) any {
 	var raw []byte
 	switch t := v.(type) {
@@ -195,8 +181,6 @@ func decodeJSONColumn(v any) any {
 	return storedJSONNumbers(out)
 }
 
-// storedJSONNumbers preserves the write path's precision while returning
-// small integer literals as float64 for compatibility.
 func storedJSONNumbers(v any) any {
 	switch x := v.(type) {
 	case map[string]any:

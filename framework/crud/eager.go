@@ -123,8 +123,6 @@ func dispatchEagerRelation(ctx context.Context, db DBExecutor, ent *entity.Entit
 	return nil
 }
 
-// attachChildRow puts a child row under its parent: HasOne replaces the
-// slot, HasMany appends.
 func attachChildRow(rel entity.Relation, parentID string, row map[string]any, result map[string]map[string]any) {
 	existing, ok := result[parentID]
 	if !ok {
@@ -141,7 +139,6 @@ func attachChildRow(rel entity.Relation, parentID string, row map[string]any, re
 	existing[rel.Name] = append(slice, row)
 }
 
-// eagerScopeFilters builds a relation target's owner and tenant predicates.
 func eagerScopeFilters(ctx context.Context, target *entity.Entity) []filter.ParsedFilter {
 	if target == nil {
 		return nil
@@ -183,9 +180,6 @@ func eagerTenantFilter(ctx context.Context, target *entity.Entity) (filter.Parse
 	return eagerScopePred(target.Config.TenantColumn(), tenant.GetTenantID(ctx)), true
 }
 
-// scopedTargetQuery builds a one-row target lookup: the caller's
-// equality conditions and args first, then the target's owner, tenant
-// and read scopes and its soft-delete guard.
 func scopedTargetQuery(ctx context.Context, target *entity.Entity, table, selectExpr string, conds []string, args []any, reg entity.Registry) (string, []any) {
 	clause, scopeArgs := filterClause(eagerScopeFilters(ctx, target), len(args)+1)
 	readClause, readArgs := renderReadScope(readScopeFilters(ctx, target, reg), "", len(args)+1+len(scopeArgs))

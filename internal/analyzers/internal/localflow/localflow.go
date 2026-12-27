@@ -11,7 +11,6 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// Def records one definition or write to a variable inside a function body.
 type Def struct {
 	Obj   types.Object
 	Expr  ast.Expr    // RHS expression (nil for range vars or zero-value var specs)
@@ -23,15 +22,12 @@ type Def struct {
 	Index int         // LHS position in the assignment or spec
 }
 
-// DefIndex indexes variable definitions, address-taking, and inc/dec
-// mutations in a body in source order.
 type DefIndex struct {
 	defs   map[types.Object][]Def
 	addr   map[types.Object]bool
 	incDec map[types.Object]bool
 }
 
-// Defs indexes all variable definitions and mutations within body.
 func Defs(pass *analysis.Pass, body ast.Node) *DefIndex {
 	idx := &DefIndex{
 		defs:   map[types.Object][]Def{},
@@ -118,7 +114,6 @@ func identObj(pass *analysis.Pass, e ast.Expr) types.Object {
 	return pass.TypesInfo.ObjectOf(id)
 }
 
-// All returns all definitions recorded for obj in source order.
 func (idx *DefIndex) All(obj types.Object) []Def {
 	if idx == nil || obj == nil {
 		return nil
@@ -126,8 +121,6 @@ func (idx *DefIndex) All(obj types.Object) []Def {
 	return idx.defs[obj]
 }
 
-// Count returns the total number of write sites (definitions plus
-// inc/dec mutations) recorded for obj.
 func (idx *DefIndex) Count(obj types.Object) int {
 	if idx == nil || obj == nil {
 		return 0
@@ -139,13 +132,10 @@ func (idx *DefIndex) Count(obj types.Object) int {
 	return n
 }
 
-// AddrTaken reports whether &obj appears anywhere in the indexed body.
 func (idx *DefIndex) AddrTaken(obj types.Object) bool {
 	return idx != nil && idx.addr[obj]
 }
 
-// LatestBefore returns the last plain single-value RHS expression
-// assigned to obj strictly before pos.
 func (idx *DefIndex) LatestBefore(obj types.Object, pos token.Pos) (ast.Expr, bool) {
 	d, ok := idx.LatestDefBefore(obj, pos)
 	if !ok || d.Expr == nil || d.Tuple || !isPlainBind(d.Tok) {
@@ -154,7 +144,6 @@ func (idx *DefIndex) LatestBefore(obj types.Object, pos token.Pos) (ast.Expr, bo
 	return d.Expr, true
 }
 
-// LatestDefBefore returns the last definition of obj strictly before pos.
 func (idx *DefIndex) LatestDefBefore(obj types.Object, pos token.Pos) (Def, bool) {
 	if idx == nil || obj == nil {
 		return Def{}, false
@@ -174,9 +163,6 @@ func isPlainBind(tok token.Token) bool {
 	return tok == token.ASSIGN || tok == token.DEFINE || tok == token.VAR
 }
 
-// SingleBindings maps each local defined exactly once in body by a plain
-// single-value assignment or declaration (and never incremented/decremented)
-// to its RHS expression.
 func SingleBindings(pass *analysis.Pass, body ast.Node) map[types.Object]ast.Expr {
 	idx := Defs(pass, body)
 	out := map[types.Object]ast.Expr{}
@@ -192,9 +178,6 @@ func SingleBindings(pass *analysis.Pass, body ast.Node) map[types.Object]ast.Exp
 	return out
 }
 
-// LastBindings maps each local defined in body by a plain assignment or
-// declaration to its last RHS expression in source order. Multi-value
-// tuple assignments map each LHS to the single RHS call.
 func LastBindings(pass *analysis.Pass, body ast.Node) map[types.Object]ast.Expr {
 	idx := Defs(pass, body)
 	out := map[types.Object]ast.Expr{}
@@ -208,8 +191,6 @@ func LastBindings(pass *analysis.Pass, body ast.Node) map[types.Object]ast.Expr 
 	return out
 }
 
-// Resolve follows identifier bindings in bound up to depth steps (8 when
-// depth <= 0), stripping parentheses around identifiers.
 func Resolve(pass *analysis.Pass, expr ast.Expr, bound map[types.Object]ast.Expr, depth int) ast.Expr {
 	if depth <= 0 {
 		depth = 8
@@ -228,10 +209,6 @@ func Resolve(pass *analysis.Pass, expr ast.Expr, bound map[types.Object]ast.Expr
 	return expr
 }
 
-// TaintFixpoint propagates taint from seeds across all plain bindings in
-// body until a fixpoint is reached. step receives each untainted
-// variable and one of its RHS expressions and returns true when the
-// variable becomes tainted.
 func TaintFixpoint(
 	pass *analysis.Pass,
 	body ast.Node,

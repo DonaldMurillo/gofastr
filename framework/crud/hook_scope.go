@@ -30,8 +30,6 @@ func clausesFindNothing(ctx context.Context, conn DBExecutor, qb *query.QueryBui
 	return conn.QueryRowContext(ctx, sqlStr, args...).Scan(&hit) != nil
 }
 
-// The rows a record write may target on a soft-delete entity: live only, or
-// live and trashed (restore and purge).
 const (
 	targetLive    = false
 	targetTrashed = true
@@ -46,8 +44,6 @@ func (ch *CrudHandler) hasAnyHook(types ...hook.HookType) bool {
 	return false
 }
 
-// refuseHiddenTarget answers errNotFound when the caller's BeforeGet hooks
-// hide record id or, with a guarded hook registered, the write's scope does.
 func (ch *CrudHandler) refuseHiddenTarget(ctx context.Context, r *http.Request, id string, trashed bool, guarded ...hook.HookType) error {
 	if ch.Hooks == nil {
 		return nil
@@ -137,8 +133,6 @@ func (ch *CrudHandler) hookScopeHidesKey(ctx context.Context, r *http.Request, v
 	return beforeScopeHidesKey(ctx, ch.conn(ctx), ch.Entity.GetTable(), ch.keyCols(), vals, clauses)
 }
 
-// cascadeReadBack is the child row a cascade write hands back under rel, or
-// its key alone when the child's ReadScope or Before hooks hide it.
 func (ch *CrudHandler) cascadeReadBack(ctx context.Context, r *http.Request, rel entity.Relation, child *CrudHandler, row map[string]any) (map[string]any, error) {
 	hidden, err := child.readScopeHidesRow(ctx, row)
 	if err != nil {
@@ -155,8 +149,6 @@ func (ch *CrudHandler) cascadeReadBack(ctx context.Context, r *http.Request, rel
 	return row, nil
 }
 
-// scopeRequest is the request a Before hook sees for a check made on ctx
-// for a write handed r, and whether the hooks bind it at all.
 func scopeRequest(ctx context.Context, r *http.Request) (*http.Request, bool) {
 	if real, ok := ctx.Value(realRequestKey{}).(*http.Request); ok && real != nil && !inProcess(real) {
 		return real, true
@@ -167,8 +159,6 @@ func scopeRequest(ctx context.Context, r *http.Request) (*http.Request, bool) {
 	return r, readHooksEnabled(ctx)
 }
 
-// childScopeHidesKey reports whether target's Before hooks, chosen for rel as
-// ?include= chooses them, hide target's row keyed by vals from the caller.
 func (ch *CrudHandler) childScopeHidesKey(ctx context.Context, r *http.Request, target *entity.Entity, rel entity.Relation, vals []any, id string) bool {
 	if ch.ChildHooks == nil || target == nil || serverWrites(ctx) {
 		return false

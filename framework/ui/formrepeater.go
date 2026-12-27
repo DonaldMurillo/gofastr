@@ -169,39 +169,38 @@ type RepeaterAddButtonConfig struct {
 	Ctx         context.Context
 }
 
+func buildRepeaterButton(fn, label, ariaInit, icon string, iconOnly bool, variant, defaultVariant ButtonVariant, size ButtonSize, rpcPath, signal, class string) (cls, aria string, island headless.Island, content []render.HTML) {
+	if variant == "" {
+		variant = defaultVariant
+	}
+	v := buttonVariant(fn, variant)
+	checkButtonSize(fn, size)
+	aria = ariaInit
+	lbl, resolvedIcon := buttonIcon(fn, label, icon, iconOnly, &aria)
+	cls = buttonClassTokens(v, size)
+	if iconOnly {
+		cls += " fui-button--icon-only"
+	}
+	cls = joinNonEmpty(cls, class)
+	if resolvedIcon != "" {
+		content = append(content, headless.Own(resolvedIcon))
+	}
+	if lbl != "" {
+		content = append(content, render.Text(lbl))
+	}
+	if rpcPath != "" {
+		island = headless.Island{Endpoint: rpcPath, Signal: signal}
+	}
+	return cls, aria, island, content
+}
+
 // RepeaterAddButton renders a button-styled submit wired to
 // headless-collections' add action so callers can place it anywhere inside
 // a FormRepeater or Repeater (for example, in Header).
 func RepeaterAddButton(cfg RepeaterAddButtonConfig) render.HTML {
 	ctx := bgCtx(cfg.Ctx)
-	label := cfg.Label
-	if label == "" {
-		label = StringsFor(ctx).RepeaterAdd
-	}
-	v := cfg.Variant
-	if v == "" {
-		v = ButtonSecondary
-	}
-	v = buttonVariant("RepeaterAddButton", v)
-	checkButtonSize("RepeaterAddButton", cfg.Size)
-	aria := ""
-	lbl, icon := buttonIcon("RepeaterAddButton", label, cfg.Icon, cfg.IconOnly, &aria)
-	cls := buttonClassTokens(v, cfg.Size)
-	if cfg.IconOnly {
-		cls += " fui-button--icon-only"
-	}
-	cls = joinNonEmpty(cls, cfg.Class)
-	var content []render.HTML
-	if icon != "" {
-		content = append(content, headless.Own(icon))
-	}
-	if lbl != "" {
-		content = append(content, render.Text(lbl))
-	}
-	var island headless.Island
-	if cfg.RPCPath != "" {
-		island = headless.Island{Endpoint: cfg.RPCPath, Signal: cfg.Signal}
-	}
+	label := orDefaultStr(cfg.Label, StringsFor(ctx).RepeaterAdd)
+	cls, aria, island, content := buildRepeaterButton("RepeaterAddButton", label, "", cfg.Icon, cfg.IconOnly, cfg.Variant, ButtonSecondary, cfg.Size, cfg.RPCPath, cfg.Signal, cfg.Class)
 	return buttonStyle.WrapHTML(headless.RepeaterAdd(headless.RepeaterAddProps{
 		Name:        cfg.Name,
 		ControlName: cfg.ControlName,
@@ -239,34 +238,8 @@ type RepeaterRemoveButtonConfig struct {
 // it anywhere inside a repeater row.
 func RepeaterRemoveButton(cfg RepeaterRemoveButtonConfig) render.HTML {
 	ctx := bgCtx(cfg.Ctx)
-	v := cfg.Variant
-	if v == "" {
-		v = ButtonGhost
-	}
-	v = buttonVariant("RepeaterRemoveButton", v)
-	checkButtonSize("RepeaterRemoveButton", cfg.Size)
-	label := cfg.Label
-	if label == "" {
-		label = i18nui.RepeaterRemove.Text(ctx)
-	}
-	aria := cfg.Label
-	lbl, icon := buttonIcon("RepeaterRemoveButton", label, cfg.Icon, cfg.IconOnly, &aria)
-	cls := buttonClassTokens(v, cfg.Size)
-	if cfg.IconOnly {
-		cls += " fui-button--icon-only"
-	}
-	cls = joinNonEmpty(cls, cfg.Class)
-	var content []render.HTML
-	if icon != "" {
-		content = append(content, headless.Own(icon))
-	}
-	if lbl != "" {
-		content = append(content, render.Text(lbl))
-	}
-	var island headless.Island
-	if cfg.RPCPath != "" {
-		island = headless.Island{Endpoint: cfg.RPCPath, Signal: cfg.Signal}
-	}
+	label := orDefaultStr(cfg.Label, i18nui.RepeaterRemove.Text(ctx))
+	cls, aria, island, content := buildRepeaterButton("RepeaterRemoveButton", label, cfg.Label, cfg.Icon, cfg.IconOnly, cfg.Variant, ButtonGhost, cfg.Size, cfg.RPCPath, cfg.Signal, cfg.Class)
 	return buttonStyle.WrapHTML(headless.RepeaterRemove(headless.RepeaterRemoveProps{
 		Name:        cfg.Name,
 		Index:       cfg.Index,

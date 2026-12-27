@@ -8,7 +8,6 @@ import (
 	"go/token"
 )
 
-// Parents maps every node in body to its parent node.
 func Parents(body ast.Node) map[ast.Node]ast.Node {
 	parents := map[ast.Node]ast.Node{}
 	var stack []ast.Node
@@ -28,9 +27,6 @@ func Parents(body ast.Node) map[ast.Node]ast.Node {
 	return parents
 }
 
-// Prefix returns the statement lists that dominate node: for each
-// enclosing block (BlockStmt, case or comm clause) on the path from node
-// up to body, the statements before the one on the path.
 func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast.Stmt {
 	var out [][]ast.Stmt
 	for cur := node; cur != nil; {
@@ -70,9 +66,6 @@ func stmtsBefore(stmts []ast.Stmt, cur, node ast.Node, parents map[ast.Node]ast.
 	return nil
 }
 
-// EnclosingIfConds returns the conditions of the enclosing if statements
-// whose then-branch holds node: node executes only when each such
-// condition held, so a bound in one of them dominates.
 func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) []ast.Expr {
 	var out []ast.Expr
 	for cur := node; cur != nil; {
@@ -91,10 +84,6 @@ func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Nod
 	return out
 }
 
-// Spine returns the parts of n that execute whenever n is reached: for
-// an if, its Init and Cond; for loops and switches, their controlling
-// expressions; for plain statements, their expressions — never the
-// bodies of nested conditionals, select clauses, or function literals.
 func Spine(n ast.Node) []ast.Node {
 	var out []ast.Node
 	if st, ok := n.(ast.Stmt); ok {
@@ -191,8 +180,6 @@ func collectSimpleSpine(s ast.Stmt, out *[]ast.Node) {
 	}
 }
 
-// IfStmtOf returns the if statement st carries: st itself when it is an
-// *ast.IfStmt, or the statement a LabeledStmt chain ends in.
 func IfStmtOf(st ast.Stmt) *ast.IfStmt {
 	switch v := st.(type) {
 	case *ast.IfStmt:
@@ -203,10 +190,6 @@ func IfStmtOf(st ast.Stmt) *ast.IfStmt {
 	return nil
 }
 
-// Diverges reports whether every path through st leaves the enclosing
-// statement list without falling through: it ends in a return, a panic,
-// a continue, or an os.Exit call, or is an if/else or block whose arms
-// all diverge.
 func Diverges(st ast.Stmt) bool {
 	switch v := st.(type) {
 	case *ast.ReturnStmt:

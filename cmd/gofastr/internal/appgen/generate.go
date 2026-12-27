@@ -1188,8 +1188,7 @@ func absOrDot(dir string) string {
 type GeneratedFile struct {
 	Name    string
 	Content string
-	// Mode, when non-zero, is the permission the file is written with (a .env, say).
-	Mode os.FileMode
+	Mode    os.FileMode
 }
 
 func removeOlderFiles(writeRoot string, older []GeneratedFile) error {

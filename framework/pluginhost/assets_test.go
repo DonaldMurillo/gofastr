@@ -1,6 +1,10 @@
+//gofastr:test-reads framework/docs/content/runtime-contract.md
+
 package pluginhost
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -8,15 +12,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/jstest"
 	"github.com/DonaldMurillo/gofastr/internal/rootfs"
 )
 
@@ -663,6 +673,748 @@ func TestJoinPathOneSlash(t *testing.T) {
 	for _, c := range [][3]string{{"", "a.js", "/a.js"}, {"/p/", "/a.js", "/p/a.js"}, {"/p", "a.js", "/p/a.js"}} {
 		if got := joinPath(c[0], c[1]); got != c[2] {
 			t.Errorf("joinPath(%q,%q)=%q want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+var pluginAttrPattern = regexp.MustCompile(`data-fui-plugin[a-z-]*`)
+
+func tokensIn(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	set := map[string]bool{}
+	for _, m := range pluginAttrPattern.FindAllString(string(raw), -1) {
+		set[strings.TrimRight(m, "-")] = true
+	}
+	return set
+}
+
+func funcBody(code, marker string) string {
+	start := strings.Index(code, marker)
+	if start < 0 {
+		return ""
+	}
+	depth := 0
+	for i := start; i < len(code); i++ {
+		switch code[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return code[start : i+1]
+			}
+		}
+	}
+	return code[start:]
+}
+
+func TestPluginAttrsAreDocumented(t *testing.T) {
+	const archPath = "../docs/content/runtime-contract.md"
+	documented := tokensIn(t, archPath)
+	used := map[string]bool{}
+	for _, p := range []string{"mount.go", "host/pluginhost.js"} {
+		for tok := range tokensIn(t, p) {
+			used[tok] = true
+		}
+	}
+	var missing []string
+	for tok := range used {
+		if !documented[tok] {
+			missing = append(missing, tok)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Fatalf("undocumented data-fui-plugin* attrs in %s: %v", archPath, missing)
+	}
+}
+
+func TestBrokerThemeTokenListMatchesTheme(t *testing.T) {
+	js := string(brokerJSBytes)
+	start := strings.Index(js, "const THEME_TOKENS = [")
+	if start < 0 {
+		t.Fatal("THEME_TOKENS missing")
+	}
+	end := strings.Index(js[start:], "];")
+	if end < 0 {
+		t.Fatal("THEME_TOKENS unterminated")
+	}
+	inJS := map[string]bool{}
+	for _, m := range regexp.MustCompile(`"--([A-Za-z0-9_-]+)"`).FindAllStringSubmatch(js[start:start+end], -1) {
+		inJS[m[1]] = true
+	}
+	canonical := style.TokenNames()
+	if len(canonical) == 0 {
+		t.Fatal("style.TokenNames() empty")
+	}
+	for _, name := range canonical {
+		if !inJS[name] {
+			t.Errorf("theme token %q missing from broker THEME_TOKENS", name)
+		}
+		delete(inJS, name)
+	}
+	for extra := range inJS {
+		t.Errorf("extra token %q in broker THEME_TOKENS", extra)
+	}
+}
+
+func TestBrokerJS_ValidatesMessageSource(t *testing.T) {
+	code := jstest.NonCommentJS(string(brokerJSBytes))
+	for _, want := range []string{"contentWindow === event.source", "msg.v !== ENVELOPE_VERSION", `msg.src !== "plugin"`} {
+		if !strings.Contains(code, want) {
+			t.Errorf("broker missing %q", want)
+		}
+	}
+}
+
+func TestBrokerJS_NeverEmitsAllowSameOrigin(t *testing.T) {
+	for line := range strings.SplitSeq(string(brokerJSBytes), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if idx := strings.Index(trimmed, "//"); idx >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:idx])
+		}
+		if strings.Contains(trimmed, "allow-same-origin") {
+			t.Errorf("allow-same-origin in executable code: %q", strings.TrimSpace(line))
+		}
+	}
+}
+
+func caseSlice(code, label string) string {
+	idx := strings.Index(code, label)
+	if idx < 0 {
+		return ""
+	}
+	s := code[idx:]
+	if end := strings.Index(s, "break;"); end >= 0 {
+		return s[:end]
+	}
+	return s
+}
+
+func TestBrokerJS_FallbackLifecycle(t *testing.T) {
+	code := jstest.NonCommentJS(string(brokerJSBytes))
+	if !strings.Contains(code, `querySelector("[data-fui-plugin-fallback]")`) {
+		t.Error("broker must locate fallback node")
+	}
+	if !strings.Contains(caseSlice(code, `case "bootError":`), "showFallback(st)") {
+		t.Error("bootError must showFallback")
+	}
+	if !strings.Contains(caseSlice(code, `case "ready":`), "showFrame(st)") {
+		t.Error("ready must showFrame")
+	}
+	if !strings.Contains(funcBody(code, "function mountMarker("), "showFallback(st)") {
+		t.Error("mountMarker must showFallback")
+	}
+	if !strings.Contains(funcBody(code, "function cleanup("), "showFallback(st)") {
+		t.Error("cleanup must showFallback")
+	}
+}
+
+func TestBrokerPostsToFrameWithWildcardOrigin(t *testing.T) {
+	code := jstest.NonCommentJS(string(brokerJSBytes))
+	if !strings.Contains(code, `frame.contentWindow.postMessage(env, "*")`) {
+		t.Fatal(`broker must postMessage(env, "*")`)
+	}
+	for _, line := range strings.Split(code, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.Contains(l, "postMessage(") && !strings.Contains(l, `postMessage(env, "*")`) && !strings.Contains(l, `postMessage(fallback, "*")`) {
+			t.Errorf("non-wildcard postMessage: %s", l)
+		}
+	}
+	if strings.Contains(code, "event.origin") || !strings.Contains(code, "event.source") {
+		t.Error("broker must gate on event.source, never event.origin")
+	}
+}
+
+func TestChannelPendingMapsArePrototypeFree(t *testing.T) {
+	client, broker := jstest.NonCommentJS(string(frameClientJSBytes)), jstest.NonCommentJS(string(brokerJSBytes))
+	for _, want := range []string{"pending = Object.create(null)", "pending[msg.id]"} {
+		if !strings.Contains(client, want) {
+			t.Errorf("frame client missing %q", want)
+		}
+	}
+	for _, want := range []string{"pending: Object.create(null)", "st.pending = Object.create(null)", "st.pending[msg.id]"} {
+		if !strings.Contains(broker, want) {
+			t.Errorf("broker missing %q", want)
+		}
+	}
+	for name, src := range map[string]string{"client": client, "broker": broker} {
+		if strings.Contains(src, "pending = {}") || strings.Contains(src, "pending: {}") {
+			t.Errorf("%s declares literal {} pending map", name)
+		}
+	}
+}
+
+func TestBrokerRedInboundSaturation(t *testing.T) {
+	code := jstest.NonCommentJS(string(brokerJSBytes))
+	body := funcBody(code, "function handleRequest(")
+	if body == "" {
+		t.Fatal("handleRequest not found")
+	}
+	disp := strings.Index(body, "then(run")
+	if disp < 0 {
+		disp = strings.Index(body, "handler(")
+	}
+	lower, boundAt := strings.ToLower(body), -1
+	for _, m := range []string{"max_inflight", "e_saturated", "saturat", "inflight", "in_flight", "semaphore"} {
+		if i := strings.Index(lower, m); i >= 0 && (boundAt < 0 || i < boundAt) {
+			boundAt = i
+		}
+	}
+	if boundAt < 0 || (disp >= 0 && boundAt > disp) {
+		t.Errorf("handleRequest lacks pre-dispatch saturation bound:\n%s", body)
+	}
+	if !strings.Contains(body, "reply(") || !(strings.Contains(body, "E_SATURATED") || strings.Contains(lower, "saturat") || strings.Contains(body, "E_BUSY")) {
+		t.Errorf("handleRequest lacks saturation reply:\n%s", body)
+	}
+}
+
+func TestFrameClientJS_ValidatesMessageSource(t *testing.T) {
+	code := jstest.NonCommentJS(string(frameClientJSBytes))
+	if !strings.Contains(code, "event.source === window.parent") && !strings.Contains(code, "window.parent === event.source") {
+		t.Error("onMessage must check event.source === window.parent")
+	}
+	if !strings.Contains(code, "msg.v !== ENVELOPE_VERSION") || !strings.Contains(code, `msg.src !== "host"`) {
+		t.Error("onMessage must check version and src:host")
+	}
+}
+
+func TestFrameClientJS_PostsWithWildcardTargetOrigin(t *testing.T) {
+	if !strings.Contains(string(frameClientJSBytes), `postMessage(env, "*")`) {
+		t.Error(`postToHost must use targetOrigin "*"`)
+	}
+}
+
+func TestFrameClientJS_NoExternalURLs(t *testing.T) {
+	for _, line := range jstest.ExternalURLCodeLines(string(frameClientJSBytes)) {
+		t.Errorf("external URL in executable code: %q", line)
+	}
+}
+
+func TestEnvelopeVersionsAgree(t *testing.T) {
+	re := regexp.MustCompile(`ENVELOPE_VERSION = (\d+)`)
+	b, c := re.FindStringSubmatch(string(brokerJSBytes)), re.FindStringSubmatch(string(frameClientJSBytes))
+	if b == nil || c == nil || b[1] != c[1] {
+		t.Fatalf("envelope versions disagree: broker=%v client=%v", b, c)
+	}
+}
+
+func TestChannelContractPins(t *testing.T) {
+	broker, client := string(brokerJSBytes), string(frameClientJSBytes)
+	for _, s := range []string{"MAX_INFLIGHT = 64", `"E_SATURATED"`, `"E_TEARDOWN"`, `"E_NO_HANDLER"`, `"E_HANDLER"`, `"E_SEND"`} {
+		if !strings.Contains(broker, s) || !strings.Contains(client, s) {
+			t.Errorf("channel contract literal %s missing from broker or client", s)
+		}
+	}
+	for _, s := range []string{
+		"st.requestHandlers[msg.method]", "onRequest: function (method, handler)",
+		"pending: Object.create(null)", "st.pending = Object.create(null)",
+		"Object.keys(st.pending).length >= MAX_INFLIGHT",
+	} {
+		if !strings.Contains(broker, s) {
+			t.Errorf("broker missing %q", s)
+		}
+	}
+	if !strings.Contains(client, "Object.keys(pending).length >= MAX_INFLIGHT") {
+		t.Error("frame client missing saturation check")
+	}
+	if !strings.Contains(funcBody(broker, "function cleanup("), `"E_TEARDOWN"`) {
+		t.Error("broker cleanup must reject with E_TEARDOWN")
+	}
+}
+
+func TestRegisterFrameClientRoute_Idempotent(t *testing.T) {
+	rt := router.New()
+	RegisterFrameClientRoute(rt)
+	RegisterFrameClientRoute(rt)
+	RegisterFrameClientRoute(rt)
+	n := 0
+	for _, rr := range rt.Routes() {
+		if rr.Method == FrameClientRouteMethod && rr.Pattern == FrameClientScriptURL {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("frame client route registered %d times, want 1", n)
+	}
+}
+
+func TestFrameClientRouteServedFramed(t *testing.T) {
+	rt := router.New()
+	RegisterFrameClientRoute(rt)
+	srv := httptest.NewServer(rt)
+	defer srv.Close()
+	resp, body := httpGetOK(t, srv.URL+FrameClientScriptURL)
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") ||
+		resp.Header.Get("Cross-Origin-Resource-Policy") != "cross-origin" ||
+		resp.Header.Get("X-Content-Type-Options") != "nosniff" || len(body) == 0 {
+		t.Errorf("unexpected frame client headers: %v len=%d", resp.Header, len(body))
+	}
+}
+
+func captureWarnings() (*slog.Logger, *strings.Builder) {
+	var buf strings.Builder
+	return slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})), &buf
+}
+
+func warnCount(buf *strings.Builder) int { return strings.Count(buf.String(), "level=WARN") }
+
+func scannerModule(t *testing.T, feature string) ClientModule {
+	t.Helper()
+	m, err := NewClientModule("scanner", Manifest{
+		Entry: "/__gofastr/plugin/scanner/scan.html", Sandbox: []string{"allow-scripts"},
+		HostRequirements: []string{HostRequirementPrefix + feature},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestManifestValidateRejectsAllowSameOrigin(t *testing.T) {
+	if err := (Manifest{Entry: "/p/editor.html", Sandbox: []string{"allow-scripts", "allow-same-origin"}}).Validate(); err == nil || !strings.Contains(err.Error(), "allow-same-origin") {
+		t.Fatalf("got %v, want allow-same-origin rejection", err)
+	}
+}
+
+func TestManifestValidateRequiresAllowScriptsWhenSandboxSpecified(t *testing.T) {
+	if err := (Manifest{Entry: "/p/editor.html", Sandbox: []string{}}).Validate(); err != nil {
+		t.Fatalf("empty sandbox rejected: %v", err)
+	}
+	if err := (Manifest{Entry: "/p/editor.html", Sandbox: []string{"allow-forms"}}).Validate(); err == nil || !strings.Contains(err.Error(), "allow-scripts") {
+		t.Fatalf("got %v, want allow-scripts error", err)
+	}
+}
+
+func TestManifestValidateEntryRequired(t *testing.T) {
+	if err := (Manifest{Sandbox: []string{"allow-scripts"}}).Validate(); err == nil || !strings.Contains(err.Error(), "entry") {
+		t.Fatalf("got %v, want entry error", err)
+	}
+}
+
+func TestManifestValidateRejectsUnknownIsolation(t *testing.T) {
+	if err := (Manifest{Entry: "/p/editor.html", Isolation: "same-origin-component"}).Validate(); err == nil || !strings.Contains(err.Error(), "unsupported isolation") {
+		t.Fatalf("got %v, want unsupported isolation", err)
+	}
+}
+
+func TestManifestValidateAcceptsV1Fixpoint(t *testing.T) {
+	for _, iso := range []string{IsolationSandboxOpaque, ""} {
+		if err := (Manifest{Entry: "/p/editor.html", Isolation: iso, Sandbox: []string{"allow-scripts"}}).Validate(); err != nil {
+			t.Fatalf("isolation %q rejected: %v", iso, err)
+		}
+	}
+}
+
+func TestManifestSandboxString(t *testing.T) {
+	for _, c := range []struct {
+		sandbox []string
+		want    string
+	}{
+		{nil, "allow-scripts"}, {[]string{}, "allow-scripts"},
+		{[]string{"allow-scripts"}, "allow-scripts"}, {[]string{"allow-scripts", "allow-popups"}, "allow-scripts allow-popups"},
+	} {
+		if got := (Manifest{Sandbox: c.sandbox}).SandboxString(); got != c.want {
+			t.Errorf("SandboxString(%v)=%q want %q", c.sandbox, got, c.want)
+		}
+	}
+}
+
+func TestManifestSandboxString_StripsSameOriginForcesScripts(t *testing.T) {
+	for _, c := range []struct {
+		sandbox []string
+		want    string
+	}{
+		{[]string{"allow-scripts", "allow-same-origin"}, "allow-scripts"},
+		{[]string{"allow-same-origin"}, "allow-scripts"},
+		{[]string{"allow-popups", "allow-same-origin"}, "allow-scripts allow-popups"},
+		{[]string{"allow-scripts", "allow-scripts"}, "allow-scripts"},
+		{[]string{" allow-scripts ", "allow-same-origin "}, "allow-scripts"},
+		{[]string{"allow-forms", "allow-same-origin", "allow-forms"}, "allow-scripts allow-forms"},
+		{[]string{"Allow-Same-Origin"}, "allow-scripts"},
+		{[]string{"ALLOW-SAME-ORIGIN"}, "allow-scripts"},
+		{[]string{"x allow-same-origin"}, "allow-scripts"},
+		{[]string{"allow-scripts allow-same-origin"}, "allow-scripts"},
+		{[]string{"allow-popups ALLOW-SAME-ORIGIN allow-forms"}, "allow-scripts allow-popups allow-forms"},
+	} {
+		got := (Manifest{Sandbox: c.sandbox}).SandboxString()
+		if got != c.want || strings.Contains(got, "allow-same-origin") || !strings.Contains(got, "allow-scripts") {
+			t.Errorf("SandboxString(%v)=%q want %q", c.sandbox, got, c.want)
+		}
+	}
+}
+
+func TestNewClientModule_ValidatesManifest(t *testing.T) {
+	if _, err := NewClientModule("p", Manifest{Entry: "/e.html", Sandbox: []string{"allow-scripts", "allow-same-origin"}}, nil); err == nil {
+		t.Fatal("accepted allow-same-origin")
+	}
+	if _, err := NewClientModule("", Manifest{Entry: "/e.html"}, nil); err == nil {
+		t.Fatal("accepted empty name")
+	}
+	if cm, err := NewClientModule("p", Manifest{Entry: "/e.html", Sandbox: []string{"allow-scripts"}}, nil); err != nil || cm.Name != "p" {
+		t.Fatalf("valid module: %v %+v", err, cm)
+	}
+}
+
+func TestBrokerJS_SandboxForIsAuthoritative(t *testing.T) {
+	js := string(brokerJSBytes)
+	if strings.Contains(js, `manifest.sandbox.join(" ")`) {
+		t.Error("sandboxFor must not join manifest.sandbox verbatim")
+	}
+	for _, want := range []string{"ALLOWED_SANDBOX", `unshift("allow-scripts")`, `.toLowerCase().split(/\s+/)`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("sandboxFor missing %q", want)
+		}
+	}
+}
+
+func TestManifestValidate_CaseAndWhitespaceSameOrigin(t *testing.T) {
+	for _, sb := range [][]string{{"allow-scripts", "Allow-Same-Origin"}, {"allow-scripts", "ALLOW-SAME-ORIGIN"}, {"allow-scripts x allow-same-origin"}} {
+		if err := (Manifest{Entry: "/e.html", Sandbox: sb}).Validate(); err == nil || !strings.Contains(err.Error(), "allow-same-origin") {
+			t.Errorf("Validate(%v) = %v", sb, err)
+		}
+	}
+}
+
+func TestManifestValidateRejectsBadCSP(t *testing.T) {
+	for _, kw := range []string{
+		"'unsafe-eval'", "'unsafe-inline'", "https://evil.example", "data:", "*",
+		"wasm-unsafe-eval", "'WASM-UNSAFE-EVAL'", "'wasm-unsafe-eval'; connect-src *",
+		"'wasm-unsafe-eval' 'unsafe-inline'", "'wasm-unsafe-eval", "wasm-unsafe-eval'", " 'wasm-unsafe-eval' ", "",
+	} {
+		if err := (Manifest{Entry: "/e.html", Sandbox: []string{"allow-scripts"}, CSP: []string{kw}}).Validate(); err == nil || !strings.Contains(err.Error(), "csp") {
+			t.Errorf("Validate(%q) = %v, want csp error", kw, err)
+		}
+	}
+}
+
+func TestManifestValidateAcceptsWasmKeyword(t *testing.T) {
+	for _, csp := range [][]string{{"'wasm-unsafe-eval'"}, {"'wasm-unsafe-eval'", "'wasm-unsafe-eval'"}} {
+		if err := (Manifest{Entry: "/e.html", Sandbox: []string{"allow-scripts"}, CSP: csp}).Validate(); err != nil {
+			t.Errorf("Validate(%v) = %v", csp, err)
+		}
+	}
+}
+
+func TestNewClientModuleRejectsBadCSP(t *testing.T) {
+	if _, err := NewClientModule("p", Manifest{Entry: "/e.html", Sandbox: []string{"allow-scripts"}, CSP: []string{"'unsafe-eval'"}}, nil); err == nil || !strings.Contains(err.Error(), "csp") {
+		t.Fatalf("got %v, want csp error", err)
+	}
+}
+
+func TestSandboxDropsEscapeTokens(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		sandbox []string
+		banned  string
+	}{
+		{"popup escape", []string{"allow-scripts", "allow-popups", "allow-popups-to-escape-sandbox"}, "allow-popups-to-escape-sandbox"},
+		{"top navigation", []string{"allow-scripts", "allow-top-navigation"}, "allow-top-navigation"},
+		{"top navigation by user", []string{"allow-scripts", "allow-top-navigation-by-user-activation"}, "allow-top-navigation-by-user-activation"},
+		{"downloads", []string{"allow-scripts", "allow-downloads"}, "allow-downloads"},
+		{"case + whitespace obfuscated", []string{"  Allow-Popups-To-Escape-Sandbox   allow-scripts "}, "allow-popups-to-escape-sandbox"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := Manifest{Sandbox: c.sandbox}.SandboxString()
+			if strings.Contains(got, c.banned) || !strings.Contains(got, "allow-scripts") {
+				t.Errorf("SandboxString=%q banned=%q", got, c.banned)
+			}
+		})
+	}
+	got := Manifest{Sandbox: []string{"allow-scripts", "allow-forms", "allow-modals", "allow-pointer-lock", "allow-orientation-lock", "allow-presentation", "allow-popups"}}.SandboxString()
+	for _, want := range []string{"allow-forms", "allow-modals", "allow-pointer-lock", "allow-popups"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dropped legitimate %q: %q", want, got)
+		}
+	}
+}
+
+func TestManifestRejectsOffOriginEntry(t *testing.T) {
+	for _, entry := range []string{
+		"https://evil.example/x.html", "http://evil.example/x.html", "//evil.example/x.html",
+		"javascript:alert(1)", "data:text/html,<script>alert(1)</script>",
+		`\\evil.example\x.html`, `/\evil.example/x.html`, "relative/path.html", "/plugin/x.html\nX-Injected: 1",
+	} {
+		if err := (Manifest{Entry: entry, Schema: "v1"}).Validate(); err == nil {
+			t.Errorf("Validate accepted off-origin entry %q", entry)
+		}
+	}
+}
+
+func TestManifestAcceptsSameOriginAbsolutePath(t *testing.T) {
+	for _, entry := range []string{"/__gofastr/plugin/wysiwyg/editor.html", "/__gofastr/plugin/wysiwyg/editor.html?v=2", "/plugins/x/index.html"} {
+		if err := (Manifest{Entry: entry, Schema: "v1"}).Validate(); err != nil {
+			t.Errorf("Validate rejected %q: %v", entry, err)
+		}
+	}
+}
+
+func TestBrokerJSValidatesEntry(t *testing.T) {
+	js := string(brokerJSBytes)
+	if !strings.Contains(js, "safeEntry") {
+		t.Fatal("pluginhost.js missing safeEntry")
+	}
+	for line := range strings.SplitSeq(js, "\n") {
+		if strings.Contains(line, `setAttribute("src"`) && !strings.Contains(line, "entry") {
+			t.Errorf("iframe src not from entry: %q", strings.TrimSpace(line))
+		}
+	}
+}
+
+func TestBrokerJSSandboxIsAllowList(t *testing.T) {
+	js := string(brokerJSBytes)
+	if strings.Contains(js, "SAME_ORIGIN_COLLAPSING") || !strings.Contains(js, "ALLOWED_SANDBOX") {
+		t.Fatal("pluginhost.js sandbox must use ALLOWED_SANDBOX")
+	}
+	for tok := range allowedSandboxTokens {
+		if !strings.Contains(js, `"`+tok+`"`) {
+			t.Errorf("JS allow-list missing %q", tok)
+		}
+	}
+	for _, tok := range []string{"allow-same-origin", "allow-popups-to-escape-sandbox", "allow-top-navigation", "allow-top-navigation-by-user-activation", "allow-downloads"} {
+		if strings.Contains(js, `"`+tok+`": true`) {
+			t.Errorf("JS allow-list grants %q", tok)
+		}
+	}
+}
+
+func TestManifestValidateHostRequirementGrammar(t *testing.T) {
+	for _, tok := range []string{"permissions-policy:camera", "permissions-policy:geolocation", "permissions-policy:clipboard-write", "  PERMISSIONS-POLICY:Camera  "} {
+		if err := (Manifest{Entry: "/e.html", HostRequirements: []string{tok}}).Validate(); err != nil {
+			t.Errorf("Validate(%q) = %v", tok, err)
+		}
+	}
+	for _, c := range []struct{ tok, wantIn string }{
+		{"", "unknown grammar"}, {"   ", "unknown grammar"}, {"permissions:camera", "unknown grammar"},
+		{"capability:document:read", "unknown grammar"}, {"permissions-policy:", "not a known permissions-policy feature"},
+		{"permissions-policy:camrea", `"camrea" is not a known permissions-policy feature`},
+		{"permissions-policy:camera; microphone=()", "not a known"}, {"permissions-policy:camera=(self)", "not a known"},
+		{"permissions-policy:camera microphone", "not a known"}, {"allow-scripts", "unknown grammar"},
+	} {
+		if err := (Manifest{Entry: "/e.html", HostRequirements: []string{c.tok}}).Validate(); err == nil || !strings.Contains(err.Error(), c.wantIn) {
+			t.Errorf("Validate(%q) = %v want %q", c.tok, err, c.wantIn)
+		}
+	}
+	if err := (Manifest{Entry: "/e.html"}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckWarnsOnDeniedFeature(t *testing.T) {
+	log, buf := captureWarnings()
+	charts, err := NewClientModule("charts", Manifest{Entry: "/c.html", HostRequirements: []string{"permissions-policy:fullscreen"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	CheckHostRequirements(log, "geolocation=(), microphone=(), camera=()", scannerModule(t, "camera"), charts)
+	out := buf.String()
+	if warnCount(buf) != 1 {
+		t.Fatalf("want 1 warning, got %d:\n%s", warnCount(buf), out)
+	}
+	for _, want := range []string{`plugin=scanner`, `requirement=permissions-policy:camera`, `camera=(self)`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("warning missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCheckWarnsAcrossParenCommas(t *testing.T) {
+	log, buf := captureWarnings()
+	CheckHostRequirements(log, "camera=(self, https://a.example), microphone=()", scannerModule(t, "microphone"))
+	if warnCount(buf) != 1 || !strings.Contains(buf.String(), "requirement=permissions-policy:microphone") {
+		t.Fatalf("unexpected warnings:\n%s", buf.String())
+	}
+}
+
+func TestCheckSilentWhenGrantedOrUndecidable(t *testing.T) {
+	for _, c := range []struct{ name, policy, feat string }{
+		{"self grant", "camera=(self)", ""}, {"wildcard grant", "camera=*", ""},
+		{"origin-list grant", "camera=(self, https://a.example)", ""}, {"feature absent", "geolocation=(), microphone=()", ""},
+		{"granted amid denials", "geolocation=(), camera=(self), microphone=()", ""}, {"bare feature", "camera", ""},
+		{"empty policy non-default feat", "", "usb"}, {"comma inside allowlist", "camera=(self, https://a.example), microphone=()", ""},
+		{"dup grant first", "camera=(self), camera=()", ""}, {"dup grant second", "camera=(), camera=(self)", ""}, {"padded empty", "camera=( )", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			feat := c.feat
+			if feat == "" {
+				feat = "camera"
+			}
+			log, buf := captureWarnings()
+			CheckHostRequirements(log, c.policy, scannerModule(t, feat))
+			if warnCount(buf) != 0 {
+				t.Fatalf("want 0 warnings, got:\n%s", buf.String())
+			}
+		})
+	}
+}
+
+func TestCheckNeverPanicsOnHostileInput(t *testing.T) {
+	hostile := []string{
+		"", "(", "))", "(())", "=()", ";;;", "====", "camera=(", "camera=)", "camera=();;;",
+		"ünïcode=()", "camera=(ünïcode, self)", strings.Repeat("(", 64), strings.Repeat("camera=(),", 64), "permissions-policy:camera=()",
+	}
+	garbage := []ClientModule{{}, {Name: "raw", Manifest: Manifest{HostRequirements: []string{"", "nope:nah", "permissions-policy:camera", "permissions-policy:"}}}}
+	log, buf := captureWarnings()
+	for _, p := range hostile {
+		CheckHostRequirements(log, p, garbage...)
+		CheckHostRequirements(log, p)
+	}
+	CheckHostRequirements(nil, "camera=(self)", garbage...)
+	if warnCount(buf) == 0 {
+		t.Fatal("expected at least one warning")
+	}
+}
+
+func TestCheckHostRequirementsEmptyMeansDefault(t *testing.T) {
+	rec := httptest.NewRecorder()
+	middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	emitted := rec.Header().Get("Permissions-Policy")
+	if !strings.Contains(emitted, "camera=()") {
+		t.Fatalf("default header=%q", emitted)
+	}
+	for _, feat := range []string{"camera", "microphone", "geolocation"} {
+		le, be := captureWarnings()
+		CheckHostRequirements(le, "", scannerModule(t, feat))
+		lr, br := captureWarnings()
+		CheckHostRequirements(lr, emitted, scannerModule(t, feat))
+		if warnCount(be) != 1 || warnCount(br) != 1 {
+			t.Errorf("%s: empty=%d real=%d", feat, warnCount(be), warnCount(br))
+		}
+	}
+}
+
+func TestWhitespacePolicyIsNotTheDefault(t *testing.T) {
+	log, buf := captureWarnings()
+	CheckHostRequirements(log, " ", scannerModule(t, "camera"))
+	if warnCount(buf) != 0 {
+		t.Errorf("whitespace policy warned: %s", buf.String())
+	}
+}
+
+func TestDenyRuleRequiresAllDirectivesEmpty(t *testing.T) {
+	for _, p := range []string{"camera=()", "camera=(), geolocation=()", "geolocation=(), camera=()", "CAMERA=()", "camera = ()", " geolocation=() , camera=() ", "microphone=(), camera=(), camera=()"} {
+		if !policyDeniesFeature(p, "camera") {
+			t.Errorf("policyDeniesFeature(%q) = false", p)
+		}
+	}
+	for _, p := range []string{"camera=(self)", "camera=(self), camera=()", "camera=*, camera=()", "camera=(https://a.example), camera=()", "fullscreen=(camera)", "camera=(())", "screen-orientation=()", ""} {
+		if policyDeniesFeature(p, "camera") {
+			t.Errorf("policyDeniesFeature(%q) = true", p)
+		}
+	}
+	for _, tc := range []struct {
+		policy string
+		warns  int
+	}{{"camera=()", 1}, {"camera=(self), camera=()", 0}, {"camera=(), camera=*", 0}} {
+		log, buf := captureWarnings()
+		CheckHostRequirements(log, tc.policy, scannerModule(t, "camera"))
+		if warnCount(buf) != tc.warns {
+			t.Errorf("%q warned %d want %d", tc.policy, warnCount(buf), tc.warns)
+		}
+	}
+}
+
+func TestAllow_NilGrantDeniesEvenUnscopedSession(t *testing.T) {
+	for _, c := range []string{"document:write", "upload:images", "theme:read"} {
+		if Allow(context.Background(), nil, c) {
+			t.Errorf("empty grant allowed %q", c)
+		}
+	}
+}
+
+func TestAllow_GrantedCapabilityPassesUnscopedSession(t *testing.T) {
+	ctx := context.Background()
+	if !Allow(ctx, []string{"document:write"}, "document:write") || Allow(ctx, []string{"document:write"}, "upload:images") {
+		t.Error("unexpected unscoped session Allow result")
+	}
+}
+
+func TestAllow_WildcardGrant(t *testing.T) {
+	if !Allow(context.Background(), []string{"*:*"}, "anything:goes") {
+		t.Error("*:* grant denied")
+	}
+}
+
+func TestAllow_ScopedTokenIntersectsGrant(t *testing.T) {
+	ctx := access.WithHeldScopes(context.Background(), []string{"document:write"})
+	if !Allow(ctx, []string{"document:write", "upload:images"}, "document:write") || Allow(ctx, []string{"document:write", "upload:images"}, "upload:images") {
+		t.Error("scoped token intersection failed")
+	}
+}
+
+func TestAllow_PluginGrantIsCeiling(t *testing.T) {
+	if Allow(access.WithHeldScopes(context.Background(), []string{"*:*"}), []string{"document:read"}, "document:write") {
+		t.Error("token exceeded plugin grant ceiling")
+	}
+}
+
+func TestGuard_BlocksDeniedRunsAllowed(t *testing.T) {
+	called := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { called = true; w.WriteHeader(http.StatusOK) })
+	rec := httptest.NewRecorder()
+	Guard(nil, "document:write", next).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	var body map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if called || rec.Code != http.StatusForbidden || body["error"] != "E_CAPABILITY_DENIED" {
+		t.Fatalf("denied: called=%v code=%d body=%v", called, rec.Code, body)
+	}
+	rec = httptest.NewRecorder()
+	Guard([]string{"document:write"}, "document:write", next).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	if !called || rec.Code != http.StatusOK {
+		t.Fatalf("allowed: called=%v code=%d", called, rec.Code)
+	}
+}
+
+func TestMountMarker_FallbackInsideMarker(t *testing.T) {
+	html := string(MountMarker(MountConfig{Plugin: "chart", Fallback: render.HTML(`<svg class="chart"><rect/></svg>`)}))
+	if !strings.Contains(html, `<div data-fui-plugin-fallback><svg class="chart"><rect/></svg></div></div>`) || strings.Contains(html, "&lt;svg") {
+		t.Fatalf("bad fallback marker:\n%s", html)
+	}
+}
+
+func TestMountMarker_NoFallbackNoWrapper(t *testing.T) {
+	if html := string(MountMarker(MountConfig{Plugin: "chart"})); strings.Contains(html, "data-fui-plugin-fallback") {
+		t.Fatalf("unexpected fallback wrapper:\n%s", html)
+	}
+}
+
+func TestMountMarker_EscapesValues(t *testing.T) {
+	p := `"><script>alert(1)</script>`
+	html := string(MountMarker(MountConfig{
+		Plugin: p, DocID: p, Capabilities: p, Doc: p,
+		Attributes: []Attribute{{Name: "data-x", Value: p}}, Fields: []Field{{Name: p, Value: p}},
+	}))
+	if strings.Contains(html, "<script>") || !strings.Contains(html, "&lt;script&gt;") {
+		t.Fatalf("unescaped payload:\n%s", html)
+	}
+}
+
+func TestMountMarker_DropsUnsafeAttributeName(t *testing.T) {
+	html := string(MountMarker(MountConfig{
+		Plugin:     "wysiwyg",
+		Attributes: []Attribute{{Name: `x" onload="alert(1)`, Value: "v"}, {Name: "data-fui-plugin-for", Value: "body_html"}},
+	}))
+	if strings.Contains(html, "onload") || !strings.Contains(html, `data-fui-plugin-for="body_html"`) {
+		t.Fatalf("bad attribute filtering:\n%s", html)
+	}
+}
+
+func TestValidAttributeName(t *testing.T) {
+	for _, s := range []string{"data-fui-plugin-for", "data-x", "aria-label", "id", "data:ns", "role"} {
+		if !validAttributeName(s) {
+			t.Errorf("validAttributeName(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"", "1abc", "data x", `x"y`, "x=y", "x>y", "x/y", "x<y", "-lead", "onclick", "onmouseover", "ONLOAD", "onError"} {
+		if validAttributeName(s) {
+			t.Errorf("validAttributeName(%q) = true", s)
 		}
 	}
 }

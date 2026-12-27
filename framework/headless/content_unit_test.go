@@ -2,18 +2,25 @@ package headless
 
 import (
 	"context"
+	"encoding/json"
 	stdhtml "html"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/accessibility"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 var anchorHrefAttr = regexp.MustCompile(`<a [^>]*?href="([^"]*)"`)
@@ -1038,5 +1045,565 @@ func TestSweepContentJSONTreeSortsKeys(t *testing.T) {
 	got := renderTree(JSONTreeProps{Value: map[string]any{"zeta": 1, "alpha": 2, "mid": 3}})
 	if a, m, z := strings.Index(got, "alpha"), strings.Index(got, "mid"), strings.Index(got, "zeta"); a < 0 || a > m || m > z {
 		t.Error("JSONTree keys not sorted")
+	}
+}
+
+func axNameOf(t *testing.T, ctx context.Context, sel string) string {
+	t.Helper()
+	var nodes []*chromedp.Node
+	chromedptest.MustDof(t, ctx, "finding "+sel, chromedptest.Into(&nodes, chromedp.Nodes(chromedp.CSS(sel))))
+	var name string
+	chromedptest.MustDof(t, ctx, "reading accessible name of "+sel, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		ax, err := chromedp.Call(ctx, accessibility.GetPartialAXTree, accessibility.GetPartialAXTreeParams{BackendNodeID: nodes[0].BackendNodeID, FetchRelatives: new(false)})
+		if err != nil || len(ax.Nodes) == 0 || ax.Nodes[0].Name == nil {
+			return err
+		}
+		return json.Unmarshal(ax.Nodes[0].Name.Value, &name)
+	}))
+	return name
+}
+
+func TestE2E_TextareaJSONCheck(t *testing.T) {
+	t.Parallel()
+	ctx := openBehavior(t, `<form id="f">`+string(Textarea(TextareaProps{Name: "meta", ID: "meta", JSON: "Enter valid JSON"}, nil))+`</form>`, ControlsBehaviorName)
+	type state struct {
+		Valid   bool   `json:"valid"`
+		Invalid string `json:"invalid"`
+		Msg     string `json:"msg"`
+	}
+	set := func(v string) state {
+		t.Helper()
+		return evalInto[state](t, ctx, `(() => {
+			const el = document.getElementById('meta');
+			el.value = `+"`"+v+"`"+`;
+			el.dispatchEvent(new Event('input', {bubbles: true}));
+			return {valid: document.getElementById('f').checkValidity(), invalid: el.getAttribute('aria-invalid') || '', msg: el.validationMessage};
+		})()`)
+	}
+	if s := set(`{"plan": `); s.Valid || s.Invalid != "true" || s.Msg != "Enter valid JSON" {
+		t.Errorf("broken JSON = %+v", s)
+	}
+	if s := set(`{"plan": "pro"}`); !s.Valid || s.Invalid != "" {
+		t.Errorf("valid JSON = %+v", s)
+	}
+	if s := set(``); !s.Valid {
+		t.Errorf("empty text = %+v", s)
+	}
+}
+
+type counterLiveCase struct {
+	name       string
+	firstFrame bool
+	liveValue  string
+}
+
+func TestE2E_CounterAnimationDoesNotOverwriteALiveValue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []counterLiveCase{
+		{name: "before-first-frame", liveValue: "42"},
+		{name: "between-frames", firstFrame: true, liveValue: "42"},
+		{name: "matching-painted-value", firstFrame: true, liveValue: "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { counterAnimationKeepsLiveValue(t, tc) })
+	}
+}
+
+func counterAnimationKeepsLiveValue(t *testing.T, tc counterLiveCase) {
+	from := 0
+	counter := Counter(CounterProps{Signal: "seats", Label: "Seats", Value: 10, AnimateFrom: &from, DurationMS: 1200}, nil)
+	ctx := openBehavior(t, `<script>window.__counterFrames=[];window.requestAnimationFrame=cb=>window.__counterFrames.push({callback:cb,requested:performance.now()});</script>`+string(counter), ControlsBehaviorName)
+	const read = `document.querySelector('[data-cui-signal="seats"]').textContent + '|' + window.__gofastr.getSignal('seats')`
+	const queued = `String(window.__counterFrames.length)`
+	if got := evalString(t, ctx, read); got != "10|10" {
+		t.Fatalf("before the first frame the counter shows|holds %q, want 10|10", got)
+	}
+	if got := evalString(t, ctx, queued); got != "1" {
+		t.Fatalf("module load queued %s animation frames, want 1", got)
+	}
+	if tc.firstFrame {
+		mustEval(t, ctx, `window.__counterFrames.splice(0).forEach(f => f.callback(f.requested))`)
+		if got := evalString(t, ctx, read); got != "0|10" {
+			t.Fatalf("the first frame shows|holds %q, want 0|10", got)
+		}
+	}
+	mustEval(t, ctx, `window.__gofastr.setSignal('seats', `+tc.liveValue+`)`)
+	want := tc.liveValue + "|" + tc.liveValue
+	if got := evalString(t, ctx, read); got != want {
+		t.Fatalf("the live write shows|holds %q, want %s", got, want)
+	}
+	mustEval(t, ctx, `window.__counterFrames.splice(0).forEach(f => f.callback(f.requested + 1200))`)
+	if got := evalString(t, ctx, read); got != want {
+		t.Fatalf("after the queued frame the counter shows|holds %q, want %s", got, want)
+	}
+	mustEval(t, ctx, `window.__gofastr._moduleScanners['headless-controls'](document)`)
+	if got := evalString(t, ctx, queued); got != "0" {
+		t.Fatalf("a rescan queued %s animation frames, want 0", got)
+	}
+	if got := evalString(t, ctx, read); got != want {
+		t.Fatalf("a rescan of the same counter shows|holds %q, want %s", got, want)
+	}
+}
+
+func TestE2E_StepperRespectsTheStepBase(t *testing.T) {
+	t.Parallel()
+	min, max := 1, 11
+	n := NumberInput(NumberInputProps{Name: "qty", Label: "Qty", Min: &min, Max: &max, Step: 5, Value: "3"}, nil)
+	ctx := openBehavior(t, `<form>`+string(n)+`</form>`, ControlsBehaviorName)
+	step := `document.querySelector('[data-hui-number-input-increment]').click(); (() => { const i = document.getElementById('qty'); return i.value + '|' + i.validity.stepMismatch; })()`
+	for _, want := range []string{"6|false", "11|false", "11|false"} {
+		if got := evalString(t, ctx, step); got != want {
+			t.Fatalf("+ (min 1, max 11, step 5) gave %q, want %s", got, want)
+		}
+	}
+	if got := evalString(t, ctx, `document.querySelector('[data-hui-number-input-decrement]').click(); document.getElementById('qty').value`); got != "6" {
+		t.Fatalf("- from 11 gave %q, want 6", got)
+	}
+}
+
+func TestE2E_NamedCounterStepMovesTheSubmittedValue(t *testing.T) {
+	body := `<form id="cf">` + string(Counter(CounterProps{Signal: "seats", Label: "Seats", Name: "seats", Value: 4}, nil)) + `</form>`
+	ctx := behaviorPage(t, startBehaviorServer(t, body))
+	mustEval(t, ctx, `window.__gofastr.setSignal('seats', 4); document.querySelector('[data-cui-signal-inc="seats"]').click()`)
+	if !pollTrue(ctx, `new FormData(document.getElementById('cf')).get('seats') === '5'`) {
+		t.Fatalf("after one step the form submits seats=%s, want 5",
+			evalString(t, ctx, `String(new FormData(document.getElementById('cf')).get('seats')) + ' text=' + document.querySelector('input[name=seats]').textContent`))
+	}
+	if role := evalString(t, ctx, `document.querySelector('input[name=seats]').getAttribute('role') || ''`); role != "" {
+		t.Fatalf("the counter's input was given role=%q over its spinbutton role", role)
+	}
+}
+
+func TestE2E_CounterStepsFromItsOwnValue(t *testing.T) {
+	t.Parallel()
+	body := string(Counter(CounterProps{Signal: "qty", Label: "Quantity", Value: 4}, nil)) +
+		`<form id="cf">` + string(Counter(CounterProps{Signal: "seats", Label: "Seats", Name: "seats", Value: 7}, nil)) + `</form>`
+	ctx := openBehavior(t, body, ControlsBehaviorName)
+	mustEval(t, ctx, `document.querySelector('[data-cui-signal-inc="qty"]').click(); document.querySelector('[data-cui-signal-inc="seats"]').click()`)
+	mustPollf(t, ctx, `window.__gofastr.getSignal('qty') === 5 && document.querySelector('[data-cui-signal="qty"]').textContent === '5'`,
+		"after one + on a counter showing 4 it reads %q (signal %q), want 5",
+		evalString(t, ctx, `document.querySelector('[data-cui-signal="qty"]').textContent`),
+		evalString(t, ctx, `String(window.__gofastr.getSignal('qty'))`))
+	mustPollf(t, ctx, `new FormData(document.getElementById('cf')).get('seats') === '8'`,
+		"after one + on a named counter holding 7 the form submits seats=%s, want 8",
+		evalString(t, ctx, `String(new FormData(document.getElementById('cf')).get('seats'))`))
+}
+
+func TestE2E_CounterIslandSwapTakesTheServersValue(t *testing.T) {
+	t.Parallel()
+	first := string(Counter(CounterProps{Signal: "qty", Label: "Quantity", Value: 4}, nil))
+	next := string(Counter(CounterProps{Signal: "qty", Label: "Quantity", Value: 9}, nil))
+	ctx := openBehavior(t, `<div id="isl">`+first+`</div><template id="next">`+next+`</template>`, ControlsBehaviorName)
+	const inc = `document.querySelector('[data-cui-signal-inc="qty"]').click()`
+	mustEval(t, ctx, inc+`; `+inc)
+	mustPoll(t, ctx, `window.__gofastr.getSignal('qty') === 6`, "two + from 4 did not reach 6")
+	mustEval(t, ctx, `window.__gofastr._moduleScanners['headless-controls'](document)`)
+	time.Sleep(200 * time.Millisecond)
+	if got := evalString(t, ctx, `document.querySelector('[data-cui-signal="qty"]').textContent + '|' + window.__gofastr.getSignal('qty')`); got != "6|6" {
+		t.Fatalf("a rescan of the same counter re-seeded it: shows|holds %q, want 6|6", got)
+	}
+	mustEval(t, ctx, `document.getElementById('isl').innerHTML = document.getElementById('next').innerHTML`)
+	mustPoll(t, ctx, `window.__gofastr.getSignal('qty') === 9`, "after swap signal did not become 9")
+	mustEval(t, ctx, inc)
+	mustPoll(t, ctx, `document.querySelector('[data-cui-signal="qty"]').textContent === '10'`, "one + after swap did not show 10")
+}
+
+func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
+	t.Parallel()
+	toggle := ToggleAction(ToggleActionProps{Endpoint: "/__hui/ok", IdleLabel: "Watch", CommittedLabel: "Watching", AllowUntoggle: true}, nil)
+	ctx := openBehavior(t, string(toggle), BehaviorName)
+	const btn = `[data-hui-action]`
+	if got := axNameOf(t, ctx, btn); got != "Watch" {
+		t.Fatalf("idle toggle is named %q, want Watch", got)
+	}
+	mustClick(t, ctx, btn)
+	mustPoll(t, ctx, `document.querySelector('[data-hui-action]').getAttribute('data-state') === 'committed'`, "the toggle never committed")
+	if got := evalString(t, ctx, `document.querySelector('[data-hui-action]').getAttribute('aria-pressed')`); got != "true" {
+		t.Fatalf("committed toggle has aria-pressed=%q, want true", got)
+	}
+	if got := axNameOf(t, ctx, btn); got != "Watch" {
+		t.Fatalf("committed toggle is named %q, want Watch", got)
+	}
+	if got := evalString(t, ctx, `String(document.querySelector('[data-hui-action-done]').hidden)`); got != "false" {
+		t.Fatal("the committed label is not shown")
+	}
+	mustClick(t, ctx, btn)
+	mustPoll(t, ctx, `document.querySelector('[data-hui-action]').getAttribute('data-state') === 'idle'`, "the toggle never untoggled")
+	if got := axNameOf(t, ctx, btn); got != "Watch" {
+		t.Fatalf("untoggled toggle is named %q, want Watch", got)
+	}
+}
+
+func TestE2E_PasswordRevealSwapsAccessibleName(t *testing.T) {
+	t.Parallel()
+	ctx := openBehavior(t, string(Password(PasswordProps{Name: "pw", ID: "pw"}, nil)), BehaviorName)
+	const reveal = `[data-hui-reveal]`
+	if got := axNameOf(t, ctx, reveal); got != "Show password" {
+		t.Fatalf("masked reveal button is named %q, want Show password", got)
+	}
+	mustClick(t, ctx, reveal)
+	if got := evalString(t, ctx, `String(document.querySelector('[data-hui-reveal]').hasAttribute('aria-pressed'))`); got != "false" {
+		t.Fatalf("revealed password's button must not set aria-pressed, got %q", got)
+	}
+	if got := axNameOf(t, ctx, reveal); got != "Hide password" {
+		t.Fatalf("revealed password button is named %q, want Hide password", got)
+	}
+	if got := evalString(t, ctx, `document.querySelector('[data-hui-reveal]').textContent`); got != "Hide" {
+		t.Fatalf("revealed password button text = %q, want Hide", got)
+	}
+	mustClick(t, ctx, reveal)
+	if got := axNameOf(t, ctx, reveal); got != "Show password" {
+		t.Fatalf("re-masked password button is named %q, want Show password", got)
+	}
+	if got := evalString(t, ctx, `document.querySelector('[data-hui-reveal]').textContent`); got != "Show" {
+		t.Fatalf("re-masked password button text = %q, want Show", got)
+	}
+}
+
+func TestE2E_RatingArrowsFollowReadingOrder(t *testing.T) {
+	t.Parallel()
+	ltr := Rating(RatingProps{Name: "ltr", Label: "LTR", Value: 3}, nil)
+	rtl := Rating(RatingProps{Name: "rtl", Label: "RTL", Value: 3}, nil)
+	ctx := behaviorPage(t, startBehaviorServer(t, string(ltr)+`<div dir="rtl">`+string(rtl)+`</div>`))
+	for _, step := range []struct{ sel, key, name, want string }{
+		{"#ltr-3", kb.ArrowRight, "ltr", "4"},
+		{"#ltr-4", kb.ArrowLeft, "ltr", "3"},
+		{"#ltr-3", kb.ArrowDown, "ltr", "4"},
+		{"#rtl-3", kb.ArrowLeft, "rtl", "4"},
+		{"#rtl-4", kb.ArrowRight, "rtl", "3"},
+	} {
+		chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(step.sel)), chromedp.KeyEvent(step.key))
+		if got := evalString(t, ctx, `(document.querySelector('input[name=`+step.name+`]:checked') || {}).value || ''`); got != step.want {
+			t.Fatalf("%s %s checked %q, want %s", step.sel, step.name, got, step.want)
+		}
+	}
+}
+
+func TestE2E_TagInputSafariCompositionEnterDoesNotCommit(t *testing.T) {
+	t.Parallel()
+	ctx := openBehavior(t, string(TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)), CollectionsBehaviorName)
+	got := evalString(t, ctx, `(function(){
+		var f = document.querySelector('[data-hui-tag-input-field]');
+		var chips = function () { return document.querySelectorAll('[data-hui-tag-input-remove]').length; };
+		f.value = '日本語';
+		f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', keyCode:229, bubbles:true, cancelable:true}));
+		var safari = chips() + ':' + f.value;
+		f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+		return safari + '|' + chips();
+	})()`)
+	if got != "1:日本語|2" {
+		t.Fatalf("[chips:field after Safari's composition Enter|chips after a plain Enter] = %q, want 1:日本語|2", got)
+	}
+}
+
+func TestE2E_WhenRegionFollowsAFormReset(t *testing.T) {
+	t.Parallel()
+	region := ConditionalField(ConditionalFieldProps{When: "plan", Value: "pro", ID: "pro-only"}, nil, render.HTML(`<input id="seats" name="seats">`))
+	body := `<form id="f"><select id="plan" name="plan"><option value="free" selected>Free</option><option value="pro">Pro</option></select>` + string(region) + `</form>`
+	ctx := openBehavior(t, body, "headless-when")
+	mustPoll(t, ctx, `document.getElementById('pro-only').hidden`, "the region never hid for the free plan")
+	setSelectValue(t, ctx, "plan", "pro")
+	mustPoll(t, ctx, `!document.getElementById('pro-only').hidden`, "the region never showed for pro")
+	mustEval(t, ctx, `document.getElementById('f').reset()`)
+	time.Sleep(300 * time.Millisecond)
+	if got := evalString(t, ctx, `document.getElementById('plan').value + '|' + document.getElementById('pro-only').hidden + '|' + document.getElementById('seats').disabled`); got != "free|true|true" {
+		t.Fatalf("after reset [plan|region hidden|seats disabled] = %q, want free|true|true", got)
+	}
+}
+
+func TestE2E_LeaveGuardCountsAFormAssociatedControl(t *testing.T) {
+	t.Parallel()
+	ctx := openBehavior(t, `<form id="lf" data-hui-leave-guard><input name="a"></form><input id="outside" name="b" form="lf">`, "headless-leaveguard")
+	chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.ID(`outside`), "x"))
+	time.Sleep(200 * time.Millisecond)
+	if !evalBool(t, ctx, `document.getElementById('lf').hasAttribute('data-hui-dirty')`) {
+		t.Fatal("typing into a form=lf control outside the form element left the guarded form clean")
+	}
+	mustEval(t, ctx, `document.getElementById('lf').reset()`)
+	mustPoll(t, ctx, `!document.getElementById('lf').hasAttribute('data-hui-dirty')`, "the guarded form's reset left it dirty")
+}
+
+func setSelectValue(t *testing.T, ctx context.Context, id, val string) {
+	t.Helper()
+	mustEval(t, ctx, `(() => { const sel = document.getElementById('`+id+`'); sel.value = `+string(mustJSON(val))+`; sel.dispatchEvent(new Event('change', {bubbles: true})); })()`)
+}
+
+func TestE2E_WhenFollowsBoolPair(t *testing.T) {
+	t.Parallel()
+	page := string(Form(FormProps{Action: "/x"}, nil,
+		Input(InputProps{Type: "hidden", Name: "rush", Value: "false"}, nil),
+		Choice(ChoiceProps{Type: "checkbox", Name: "rush", Value: "true", Label: "Rush", ID: "rush"}, nil),
+		ConditionalField(ConditionalFieldProps{When: "rush", Values: []string{"true"}}, nil, Input(InputProps{Name: "by", ID: "rush-by"}, nil)),
+		ConditionalField(ConditionalFieldProps{When: "rush", Values: []string{"false"}}, nil, Input(InputProps{Name: "slot", ID: "slow-slot"}, nil)),
+	))
+	ctx := behaviorPage(t, startBehaviorServer(t, page))
+	const regions = `document.querySelectorAll('[data-hui-when]')`
+	mustPoll(t, ctx, regions+`.length === 2 && `+regions+`[0].hidden && !`+regions+`[1].hidden`, `unchecked: true region must hide and false region show`)
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("rush")))
+	mustPoll(t, ctx, `!`+regions+`[0].hidden && `+regions+`[1].hidden`, `checked: true region must show and false region hide`)
+}
+
+func TestE2E_WhenInShowsEachListedValue(t *testing.T) {
+	t.Parallel()
+	hostile := `webhook, "both"]`
+	sel := Select(SelectProps{Name: "notify", ID: "notify-sel", Options: []Option{{Value: "email", Label: "Email"}, {Value: hostile, Label: "Both"}, {Value: "none", Label: "None"}}, Selected: "none"}, nil)
+	region := ConditionalField(ConditionalFieldProps{When: "notify", Values: []string{"email", hostile}}, nil, Input(InputProps{Name: "addr", ID: "in-addr"}, nil))
+	ctx := behaviorPage(t, startBehaviorServer(t, string(Form(FormProps{Action: "/x"}, nil, sel, region))))
+	mustPoll(t, ctx, `document.querySelector('[data-hui-when]').hidden`, "the region was never hidden for the unlisted value")
+	if !evalBool(t, ctx, `document.getElementById('in-addr').disabled`) {
+		t.Fatal("the hidden region left its control enabled")
+	}
+	for _, v := range []string{"email", hostile} {
+		setSelectValue(t, ctx, "notify-sel", v)
+		mustPollf(t, ctx, `!document.querySelector('[data-hui-when]').hidden`, "the region never showed for %q", v)
+		if evalBool(t, ctx, `document.getElementById('in-addr').disabled`) {
+			t.Fatalf("the shown region kept its control disabled for %q", v)
+		}
+	}
+	setSelectValue(t, ctx, "notify-sel", "none")
+	mustPoll(t, ctx, `document.querySelector('[data-hui-when]').hidden`, "the region never hid again for the unlisted value")
+}
+
+func TestE2E_WhenInFollowsRadioAndCheckbox(t *testing.T) {
+	t.Parallel()
+	page := string(Form(FormProps{Action: "/x"}, nil,
+		Choice(ChoiceProps{Type: "radio", Name: "freq", Value: "daily", Label: "Daily", ID: "freq-daily"}, nil),
+		Choice(ChoiceProps{Type: "radio", Name: "freq", Value: "weekly", Label: "Weekly", ID: "freq-weekly"}, nil),
+		ConditionalField(ConditionalFieldProps{When: "freq", Values: []string{"daily", "weekly"}}, nil, Input(InputProps{Name: "at", ID: "radio-at"}, nil)),
+		Choice(ChoiceProps{Type: "checkbox", Name: "digest", Value: "on", Label: "Digest", ID: "digest"}, nil),
+		ConditionalField(ConditionalFieldProps{When: "digest", Values: []string{"on"}}, nil, Input(InputProps{Name: "when", ID: "digest-when"}, nil)),
+	))
+	ctx := behaviorPage(t, startBehaviorServer(t, page))
+	mustPoll(t, ctx, `document.querySelectorAll('[data-hui-when]').length === 2 && document.querySelectorAll('[data-hui-when]')[0].hidden && document.querySelectorAll('[data-hui-when]')[1].hidden`,
+		"the regions never hid for the unlisted starting values")
+	for _, step := range []struct{ id, check, msg string }{
+		{"freq-weekly", `!document.querySelectorAll('[data-hui-when]')[0].hidden`, "never showed for listed radio"},
+		{"freq-daily", `!document.querySelectorAll('[data-hui-when]')[0].hidden`, "hid between two listed values"},
+		{"digest", `!document.querySelectorAll('[data-hui-when]')[1].hidden`, "never showed for listed checkbox"},
+		{"digest", `document.querySelectorAll('[data-hui-when]')[1].hidden`, "unchecked checkbox showed region"},
+	} {
+		chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("#"+step.id)))
+		mustPoll(t, ctx, step.check, step.msg)
+	}
+}
+
+func TestE2E_WhenInHidesOnAnUnparsableList(t *testing.T) {
+	t.Parallel()
+	ctx := behaviorPage(t, startBehaviorServer(t, `<select name="plan" id="plan"><option value="pro">Pro</option></select><div data-hui-when="plan" data-hui-when-in="not json"><input name="seats" id="seats"></div>`))
+	mustPoll(t, ctx, `document.querySelector('[data-hui-when]').hidden`, "unparsable list must hide")
+	setSelectValue(t, ctx, "plan", "pro")
+	mustPoll(t, ctx, `document.querySelector('[data-hui-when]').hidden && document.getElementById('seats').disabled`, "unparsable list matched a value")
+}
+
+func TestE2E_OneTimeCodeTypingPasteKeyboardAndFormSubmit(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	field := Field(FieldProps{Label: "Verification code", For: "otp-e2e", Required: true}, nil, func(c FieldControl) render.HTML {
+		return OneTimeCode(OneTimeCodeProps{Name: "code", ID: c.ID, Digits: 6, GroupSize: 3, Required: c.Required, DescribedBy: c.DescribedBy}, nil)
+	})
+	ctx := openBehavior(t, `<form id="f">`+string(field)+`<button type="submit">Send</button></form>`, "headless-otp", ValidityBehaviorName)
+	mustPoll(t, ctx, `!!document.querySelector('[data-hui-otp]')?.hasAttribute('data-hui-otp-ready')`, "OTP did not boot")
+	assertOTPTypingAndForm(t, ctx)
+	assertOTPBackspaceAndNav(t, ctx)
+	assertOTPPasteAutofillAndReset(t, ctx)
+}
+
+func assertOTPTypingAndForm(t *testing.T, ctx context.Context) {
+	t.Helper()
+	mustClick(t, ctx, `label[for="otp-e2e"]`)
+	mustPoll(t, ctx, `document.activeElement?.getAttribute('data-hui-otp-cell') === '0'`, "clicking label did not redirect focus to first digit cell")
+	mustSendKeys(t, ctx, `[data-hui-otp-cell="0"]`, "0a42819")
+	mustPoll(t, ctx, `document.getElementById('otp-e2e').value === '042819' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '042819'`, "typing digits did not sync")
+	mustPoll(t, ctx, `(() => { const fd = [...new FormData(document.getElementById('f')).entries()]; return fd.length === 1 && fd[0][0] === 'code' && fd[0][1] === '042819'; })()`, "form serialization mismatch")
+}
+
+func assertOTPBackspaceAndNav(t *testing.T, ctx context.Context) {
+	t.Helper()
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Backspace), chromedp.KeyEvent(kb.Backspace))
+	mustPoll(t, ctx, `document.getElementById('otp-e2e').value === '0428' && document.activeElement?.getAttribute('data-hui-otp-cell') === '4'`, "Backspace failed")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowLeft))
+	mustPoll(t, ctx, `document.activeElement?.getAttribute('data-hui-otp-cell') === '3'`, "ArrowLeft failed")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Tab))
+	mustPoll(t, ctx, `document.activeElement?.getAttribute('data-hui-otp-cell') === '4'`, "Tab failed")
+}
+
+func assertOTPPasteAutofillAndReset(t *testing.T, ctx context.Context) {
+	t.Helper()
+	mustEval(t, ctx, `(() => { const c = document.querySelector('[data-hui-otp-cell="4"]'); c.focus(); const dt = new DataTransfer(); dt.setData('text/plain', '009-321'); c.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: dt})); })()`)
+	mustPoll(t, ctx, `document.getElementById('otp-e2e').value === '009321' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '009321'`, "paste failed")
+	mustEval(t, ctx, `(() => { const c0 = document.querySelector('[data-hui-otp-cell="0"]'); c0.value = '123456'; c0.dispatchEvent(new Event('input', {bubbles: true})); })()`)
+	mustPoll(t, ctx, `document.getElementById('otp-e2e').value === '123456' && [...document.querySelectorAll('[data-hui-otp-cell]')].map(c => c.value).join('') === '123456'`, "SMS autofill failed")
+	assertOTPInvalidAfterBlur(t, ctx)
+	mustEval(t, ctx, `document.getElementById('f').reset()`)
+	mustPoll(t, ctx, `document.getElementById('otp-e2e').value === '' && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.value === '')`, "form reset did not clear segmented cells")
+}
+
+func assertOTPInvalidAfterBlur(t *testing.T, ctx context.Context) {
+	t.Helper()
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`new Promise(done => {
+		const digit = document.querySelector('[data-hui-otp-cell="0"]');
+		digit.focus(); digit.blur();
+		document.getElementById('otp-e2e').setAttribute('aria-invalid', 'true');
+		setTimeout(done, 0);
+	})`, chromedp.EvalAwaitPromise))
+	mustPoll(t, ctx, `document.getElementById('otp-e2e').getAttribute('aria-invalid') === 'true' && document.querySelector('[data-hui-otp]').hasAttribute('data-invalid') && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => c.getAttribute('aria-invalid') === 'true')`, "aria-invalid did not mirror to cells")
+	mustEval(t, ctx, `document.getElementById('otp-e2e').removeAttribute('aria-invalid')`)
+	mustPoll(t, ctx, `!document.querySelector('[data-hui-otp]').hasAttribute('data-invalid') && [...document.querySelectorAll('[data-hui-otp-cell]')].every(c => !c.hasAttribute('aria-invalid'))`, "clearing error left digits marked invalid")
+}
+
+func TestE2E_OneTimeCodeCanonicalAutofill(t *testing.T) {
+	t.Parallel()
+	field := Field(FieldProps{Label: "Recovery code", For: "otp"}, nil, func(c FieldControl) render.HTML {
+		return OneTimeCode(OneTimeCodeProps{ID: c.ID, Name: "code"}, nil)
+	})
+	ctx := behaviorPage(t, startBehaviorServer(t, string(field)))
+	mustPoll(t, ctx, `!!document.querySelector('[data-hui-otp-ready]')`, "OTP not bound")
+	if got := axNameOf(t, ctx, "[data-hui-otp-cells]"); got != "Recovery code" {
+		t.Errorf("group named %q", got)
+	}
+	got := evalString(t, ctx, `(() => {
+		const input=document.getElementById('otp'), cells=[...document.querySelectorAll('[data-hui-otp-cell]')];
+		const fill = (type, value) => { input.value = value; input.dispatchEvent(new Event(type, {bubbles: true})); return cells.map(c => c.value).join(''); };
+		const before = fill('input', '012-345'), after = fill('change', '789012');
+		cells[2].dispatchEvent(new KeyboardEvent('keydown', {key: 'Delete', bubbles: true}));
+		return [before, after, cells.map(c => c.value || '_').join(''), input.value].join('/');
+	})()`)
+	if got != "012345/789012/78_012/78012" {
+		t.Fatalf("canonical input/change and cell deletion: %q", got)
+	}
+}
+
+func TestE2E_OneTimeCodeAutofocusAfterArrival(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("e2e: -short")
+	}
+	code := func(id string) string {
+		return string(OneTimeCode(OneTimeCodeProps{Name: "code", ID: id, Digits: 4, Autofocus: true}, nil))
+	}
+	ctx := behaviorPage(t, startBehaviorServer(t, `<button id="busy">Busy</button><main id="page" tabindex="-1"></main><div id="first">`+code("one")+`</div>`))
+	mustPoll(t, ctx, `document.activeElement?.closest('#first') && document.activeElement.getAttribute('data-hui-otp-cell') === '0'`, "fresh page did not focus cell 0")
+	for from, want := range map[string]string{"page": "0", "busy": "null"} {
+		mustEval(t, ctx, `(() => {
+			const page = document.getElementById('page');
+			document.getElementById('`+from+`').focus();
+			page.innerHTML = `+strconv.Quote(code("two"))+`;
+			window.__gofastr._moduleScanners['headless-otp'](page);
+			window.settled = false;
+			requestAnimationFrame(() => requestAnimationFrame(() => { window.settled = true; }));
+		})()`)
+		if !pollTrue(ctx, `window.settled && String(document.activeElement.getAttribute('data-hui-otp-cell')) === '`+want+`'`) {
+			t.Errorf("from %s the focus is not cell %s", from, want)
+		}
+	}
+}
+
+func validityPage(t *testing.T, body string) func(...chromedp.Action[chromedp.Void]) {
+	t.Helper()
+	ctx := openBehavior(t, body, ValidityBehaviorName)
+	return func(a ...chromedp.Action[chromedp.Void]) {
+		t.Helper()
+		chromedptest.MustDo(t, ctx, a...)
+	}
+}
+
+func invalidOf(id string, out *string) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(`String(document.getElementById('`+id+`').getAttribute('aria-invalid'))`, out)
+}
+
+func waitFor(js string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(2*time.Second)))
+	})
+}
+
+func TestE2E_UserInvalidMirrorsToAriaInvalid(t *testing.T) {
+	t.Parallel()
+	run := validityPage(t, `<form id="f"><div data-hui-field=""><label for="email">Email</label><input id="email" name="email" type="email" required></div><div data-hui-field=""><label for="city">City</label><input id="city" name="city"></div></form>`)
+	var before, typing, left, fixed string
+	run(invalidOf("email", &before), chromedp.Click(chromedp.ID(`email`)), chromedp.SendKeys(chromedp.ID(`email`), "nope"), invalidOf("email", &typing),
+		chromedp.KeyEvent(kb.Tab), waitFor(`document.getElementById('email').getAttribute('aria-invalid') === 'true'`), invalidOf("email", &left),
+		chromedp.Click(chromedp.ID(`email`)), chromedp.SendKeys(chromedp.ID(`email`), "@example.com"), waitFor(`document.getElementById('email').getAttribute('aria-invalid') !== 'true'`), invalidOf("email", &fixed))
+	if before != "null" || typing != "null" {
+		t.Errorf("aria-invalid ran ahead: on load %q, while typing %q", before, typing)
+	}
+	if left != "true" {
+		t.Errorf("left invalid reads aria-invalid=%q, want true", left)
+	}
+	if fixed != "false" {
+		t.Errorf("fixed while typing reads aria-invalid=%q, want false", fixed)
+	}
+}
+
+func TestE2E_BlockedSubmitMarksRefusedControls(t *testing.T) {
+	t.Parallel()
+	run := validityPage(t, `<form id="f"><div data-hui-field=""><label for="name">Name</label><input id="name" name="name" required></div><div data-hui-field=""><label for="code">Code</label><input id="code" name="code" required></div><button id="go">Save</button></form>`)
+	var scripted, name, code string
+	run(chromedp.Evaluate[chromedp.Void](`document.getElementById('f').checkValidity()`), chromedp.Sleep(50*time.Millisecond), invalidOf("name", &scripted),
+		chromedp.Click(chromedp.ID(`go`)), waitFor(`document.getElementById('code').getAttribute('aria-invalid') === 'true'`), invalidOf("name", &name), invalidOf("code", &code))
+	if scripted != "null" {
+		t.Errorf("scripted checkValidity marked untouched field: %q", scripted)
+	}
+	if name != "true" || code != "true" {
+		t.Errorf("blocked submit marked name=%q code=%q, want both true", name, code)
+	}
+}
+
+func TestE2E_ServerVerdictStandsOverNativeValid(t *testing.T) {
+	t.Parallel()
+	run := validityPage(t, `<form id="f"><div data-hui-field=""><label for="slug">Slug</label><input id="slug" name="slug" aria-invalid="true" aria-describedby="slug-error" value="taken"><p id="slug-error" data-hui-field-error="">Already in use.</p></div><div data-hui-field=""><label for="other">Other</label><input id="other" name="other"></div></form>`)
+	var got string
+	run(chromedp.Click(chromedp.ID(`slug`)), chromedp.SendKeys(chromedp.ID(`slug`), "-2"), chromedp.Click(chromedp.ID(`other`)), chromedp.Sleep(100*time.Millisecond), invalidOf("slug", &got))
+	if got != "true" {
+		t.Errorf("native valid overwrote server verdict: %q", got)
+	}
+}
+
+func TestE2E_RadioGroupSharesOneVerdict(t *testing.T) {
+	t.Parallel()
+	run := validityPage(t, `<form id="f"><fieldset data-hui-field=""><legend>Plan</legend><label data-hui-choice=""><input type="radio" id="pa" name="plan" value="a" required> Alpha</label><label data-hui-choice=""><input type="radio" id="pb" name="plan" value="b"> Beta</label><label data-hui-choice=""><input type="radio" id="pc" name="plan" value="c"> Gamma</label></fieldset><button id="go">Save</button></form>`)
+	var refused, picked string
+	const all = `['pa','pb','pc'].map((id) => String(document.getElementById(id).getAttribute('aria-invalid'))).join(',')`
+	run(chromedp.Click(chromedp.ID(`go`)), waitFor(all+` === 'true,true,true'`), chromedptest.EvalInto(all, &refused),
+		chromedp.Click(chromedp.ID(`pb`)), waitFor(all+` === 'false,false,false'`), chromedptest.EvalInto(all, &picked))
+	if refused != "true,true,true" || picked != "false,false,false" {
+		t.Errorf("radio verdicts: refused=%s picked=%s", refused, picked)
+	}
+}
+
+func TestE2E_ServerVerdictStandsWithoutAnID(t *testing.T) {
+	t.Parallel()
+	run := validityPage(t, `<form id="f"><div data-hui-field=""><label>Slug <input name="slug" aria-invalid="true" value="taken"></label><p data-hui-field-error="live">Already in use.</p></div><div data-hui-field=""><label for="other">Other</label><input id="other" name="other"></div></form>`)
+	var got string
+	run(chromedp.Click(chromedp.CSS(`[name=slug]`)), chromedp.SendKeys(chromedp.CSS(`[name=slug]`), "-2"), chromedp.Click(chromedp.ID(`other`)), chromedp.Sleep(100*time.Millisecond),
+		chromedptest.EvalInto(`String(document.querySelector('[name=slug]').getAttribute('aria-invalid'))`, &got))
+	if got != "true" {
+		t.Errorf("native valid overwrote server verdict on control without id: %q", got)
+	}
+}
+
+func TestE2E_LiveValidationSummaryMirrorsClientPatternAndBlocksSubmit(t *testing.T) {
+	t.Parallel()
+	sum := ValidationSummary(ValidationSummaryProps{ID: "sum", Live: true}, nil)
+	run := validityPage(t, `<form id="f">`+string(sum)+`<div data-hui-field=""><label for="slug">Workspace slug</label><input id="slug" name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" title="Lowercase letters and hyphens only"></div><div data-hui-field=""><label for="other">Other</label><input id="other" name="other"></div><button id="go" type="submit">Save</button></form><script>window.__subs = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__subs++; });</script>`)
+	var initHidden, afterBlurText, focusedID string
+	var subs int
+	run(chromedptest.EvalInto(`String(document.getElementById('sum').hidden)`, &initHidden),
+		chromedp.Click(chromedp.ID(`slug`)), chromedp.SendKeys(chromedp.ID(`slug`), "My Space!"), chromedp.Click(chromedp.ID(`other`)),
+		waitFor(`!document.getElementById('sum').hidden && document.querySelector('#sum a[href="#slug"]') !== null`),
+		chromedptest.EvalInto(`document.querySelector('#sum a[href="#slug"]').textContent`, &afterBlurText),
+		chromedp.Click(chromedp.ID(`go`)), waitFor(`document.activeElement && document.activeElement.id === 'sum'`),
+		chromedptest.EvalInto(`document.activeElement.id`, &focusedID), chromedptest.EvalInto(`window.__subs`, &subs),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = document.getElementById('slug'); el.value = 'acme-prod'; el.dispatchEvent(new Event('input', {bubbles: true})); })()`),
+		waitFor(`document.getElementById('sum').hidden`))
+	if initHidden != "true" {
+		t.Errorf("empty Live summary should start hidden, got %q", initHidden)
+	}
+	if afterBlurText != "Workspace slug: Lowercase letters and hyphens only" {
+		t.Errorf("client pattern message = %q", afterBlurText)
+	}
+	if focusedID != "sum" || subs != 0 {
+		t.Errorf("blocked submit: activeElement=%q subs=%d; want sum and 0", focusedID, subs)
 	}
 }

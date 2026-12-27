@@ -13,26 +13,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
-// Shape is one sink call shape: its name for diagnostics, which calls
-// match, and which arguments carry the logged value.
 type Shape struct {
 	Name    string
 	Matches func(pass *analysis.Pass, call *ast.CallExpr) bool
 	Args    func(call *ast.CallExpr) []ast.Expr
 }
 
-// SlogLevels names the shared slog level-call shape.
 const SlogLevels = "slog.Debug/Info/Warn/Error key-value"
 
-// Shapes are the log sinks both analyzers list: slog.String/slog.Any
-// values, the key-value logger levels on a receiver or package-level,
-// slog.Log, the std log package (Print*, and the Fatal* and Panic*
-// families, which print the message before they exit or panic), fmt
-// print to os.Stdout/os.Stderr, and the streams' own WriteString/Write.
 var Shapes = buildShapes(nil)
 
-// ForPass returns the shared log-sink shapes with terminal-stream locals
-// resolved lazily once for pass rather than re-scanned per call.
 func ForPass(pass *analysis.Pass) []Shape {
 	var cached map[types.Object]bool
 	return buildShapes(func(p *analysis.Pass) map[types.Object]bool {
@@ -161,8 +151,6 @@ func isOSStdStream(pass *analysis.Pass, e ast.Expr) bool {
 	return astx.PkgPathOf(pass, sel) == "os"
 }
 
-// ValueArg1 returns the value argument of a two-argument key-value call
-// (offset 1).
 func ValueArg1(call *ast.CallExpr) []ast.Expr {
 	if len(call.Args) >= 2 {
 		return call.Args[1:2]

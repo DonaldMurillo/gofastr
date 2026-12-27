@@ -12,8 +12,6 @@ import (
 
 var defaultEventStreamSeats = stream.SeatCap(0)
 
-// streamSeat is one admitted EventStream connection; done is closed when
-// an EvictOldest admission takes its seat.
 type streamSeat struct {
 	principal string
 	done      chan struct{}
@@ -40,8 +38,6 @@ func (s *streamSeat) markReturned() {
 // SeatDone implements stream.SeatMember.
 func (s *streamSeat) SeatDone() chan struct{} { return s.done }
 
-// streamSeatRegistry holds each principal's live EventStream seats, oldest
-// first.
 type streamSeatRegistry struct {
 	mu    sync.Mutex
 	order map[string][]*streamSeat
@@ -51,13 +47,10 @@ func newStreamSeatRegistry() *streamSeatRegistry {
 	return &streamSeatRegistry{order: make(map[string][]*streamSeat)}
 }
 
-// spliceSeatLocked removes seat if still present; the caller holds r.mu.
 func (r *streamSeatRegistry) spliceSeatLocked(seat *streamSeat) {
 	stream.SpliceSeat(r.order, seat.principal, seat)
 }
 
-// admit seats one stream for principal, cut being its write interrupt, and
-// reports false when the principal is at cap under the Refuse policy.
 func (r *streamSeatRegistry) admit(principal string, cap int, overflow stream.SeatOverflowPolicy, cut func()) (*streamSeat, bool) {
 	r.mu.Lock()
 	var oldest *streamSeat
@@ -91,8 +84,6 @@ func (ch *CrudHandler) seatRegistry() *streamSeatRegistry {
 	return ch.seats
 }
 
-// streamSeatPrincipal is the identity the seat cap counts by: owner, else
-// user, else tenant, else the one anonymous bucket "".
 func (ch *CrudHandler) streamSeatPrincipal(r *http.Request, ownerID any) string {
 	if ownerID != nil {
 		return "owner:" + fmt.Sprint(ownerID)

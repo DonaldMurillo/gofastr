@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -17,11 +18,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // ─── shared OIDC test fixture ───────────────────────────────────────────────
@@ -735,5 +743,1092 @@ func TestOIDCTenantIdentityNeverEmailLinks(t *testing.T) {
 	oauthOK(t, store.LinkOAuth(ctxBg(), owner.GetID(), info.Provider, info.ID))
 	if got, _, err := plugin.resolveOAuthUser(ctxBg(), store, info); err != nil || got.GetID() != owner.GetID() {
 		t.Fatalf("linked tenant identity: %v %v", got, err)
+	}
+}
+
+type codeSender struct {
+	email, code string
+	sent        int
+}
+
+func (s *codeSender) SendSignInCode(_ context.Context, email, code string) error {
+	s.email, s.code = email, code
+	s.sent++
+	return nil
+}
+
+// newRequiredFixture is the passkey fixture on an app whose RequiredFor names u-alice and not u-bob.
+func newRequiredFixture(t *testing.T, rpID, origin string) (*passkeyFixture, *codeSender) {
+	t.Helper()
+	f := newPasskeyFixtureFor(t, rpID, origin)
+	f.sink, f.mail, f.notices = &recordingSink{}, &stubEmailSender{}, &stubEmailSender{}
+	f.mgr = New(AuthConfig{JWTSecret: "test-secret", AllowInMemoryStores: true, SessionTTL: time.Hour, SessionCookie: "session_id",
+		MailAddressRateLimit: &RateLimiterConfig{MaxAttempts: 1000, Window: time.Minute, BlockDuration: time.Minute},
+		UserStore:            f.mgr.UserStore(), AuditSink: f.sink})
+	f.pk = NewPasskeyPlugin(PasskeyConfig{NoticeSender: f.notices, RPID: rpID, Origins: []string{origin}, OnSuccessURL: "/app", TwoFactorURL: "/step",
+		RequiredFor: func(_ context.Context, userID string) (bool, error) { return userID == "u-alice", nil }})
+	f.twofa = nil
+	codes := &codeSender{}
+	f.mgr.Use(NewCorePlugin().WithTwoFactorURL("/step"))
+	f.mgr.Use(NewEmailCodePlugin(EmailCodeConfig{EmailSender: codes, TwoFactorURL: "/step"}))
+	f.mgr.Use(f.pk)
+	f.mgr.Use(NewPasswordResetPlugin(PasswordResetConfig{BaseURL: "https://example.com", EmailSender: f.mail}))
+	if err := f.mgr.Init(nil); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	pk := f.pk
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = pk.OnStop(ctx)
+	})
+	f.r = router.New()
+	f.mgr.RegisterRoutes(f.r)
+	return f, codes
+}
+
+func required(t *testing.T) *passkeyFixture {
+	f, _ := newRequiredFixture(t, "example.com", "https://example.com")
+	return f
+}
+
+func (f *passkeyFixture) stored(t *testing.T, token string) *Session {
+	t.Helper()
+	sess, err := f.mgr.SessionStore().Get(context.Background(), token)
+	if err != nil {
+		t.Fatalf("session %q: %v", token, err)
+	}
+	return sess
+}
+
+// add runs both halves of a registration as the session cookie names.
+func (f *passkeyFixture) add(t *testing.T, cookie, query string) (*fakeAuthenticator, *httptest.ResponseRecorder) {
+	t.Helper()
+	a := newFakeAuthenticator(t, coseAlgES256)
+	ch := challengeOf(t, f.do(t, "POST", "/passkey/register/options", cookie, nil))
+	return a, f.do(t, "POST", "/passkey/register"+query, cookie, registerBody(a, ch))
+}
+
+// The first passkey finishes the sign-in that waited for one, and every
+// later sign-in waits for it, whatever proved the mailbox.
+func TestPasskeyRequiredHoldsEverySignIn(t *testing.T) {
+	f := required(t)
+	held := f.session(t, "u-alice")
+	if !f.stored(t, held).PendingTwoFactor {
+		t.Fatal("alice signed in without a passkey")
+	}
+	if bob := f.session(t, "u-bob"); f.stored(t, bob).PendingTwoFactor {
+		t.Error("RequiredFor does not name bob, and he waits for a passkey")
+	}
+
+	a, w := f.add(t, held, "?next=/work/7")
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"redirect":"/work/7"`) {
+		t.Fatalf("first passkey: %d %s", w.Code, w.Body)
+	}
+	full := passkeySessionCookie(w)
+	if s := f.stored(t, full); s.PendingTwoFactor || !s.TwoFactorVerified || s.UserID != "u-alice" {
+		t.Fatalf("after the first passkey: %+v", s)
+	}
+	if _, err := f.mgr.SessionStore().Get(context.Background(), held); !errors.Is(err, ErrSessionNotFound) {
+		t.Errorf("the held session outlived the sign-in it became: %v", err)
+	}
+	if w := f.do(t, "GET", "/passkey/list", full, nil); w.Code != http.StatusOK {
+		t.Errorf("the released session cannot manage passkeys: %d", w.Code)
+	}
+
+	again := f.session(t, "u-alice")
+	if !f.stored(t, again).PendingTwoFactor {
+		t.Fatal("a later sign-in went without the passkey")
+	}
+	ch := challengeOf(t, f.do(t, "POST", "/passkey/login/options", again, nil))
+	in := f.do(t, "POST", "/passkey/login?next=/work/8", again, loginBody(a, ch, "u-alice"))
+	if in.Code != http.StatusOK || !strings.Contains(in.Body.String(), `"redirect":"/work/8"`) || strings.Contains(in.Body.String(), "two_factor_required") {
+		t.Fatalf("passkey sign-in: %d %s", in.Code, in.Body)
+	}
+	if s := f.stored(t, passkeySessionCookie(in)); s.PendingTwoFactor || !s.TwoFactorVerified {
+		t.Errorf("a passkey left the sign-in waiting: %+v", s)
+	}
+	if _, err := f.mgr.SessionStore().Get(context.Background(), again); !errors.Is(err, ErrSessionNotFound) {
+		t.Errorf("the held session outlived the passkey sign-in: %v", err)
+	}
+}
+
+// The page that finishes a sign-in asks which button to show.
+func TestPasskeyWaiting(t *testing.T) {
+	f := required(t)
+	ask := func(cookie, who string, first bool) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/step", nil)
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: "session_id", Value: cookie})
+		}
+		if got, isFirst, err := f.pk.Waiting(r); err != nil || got != who || isFirst != first {
+			t.Errorf("Waiting = %q %v %v, want %q %v", got, isFirst, err, who, first)
+		}
+	}
+	held := f.session(t, "u-alice")
+	ask("", "", false)
+	ask(held, "u-alice", true)
+	ask(f.session(t, "u-bob"), "", false)
+	_, w := f.add(t, held, "")
+	ask(passkeySessionCookie(w), "", false)
+	ask(f.session(t, "u-alice"), "u-alice", false)
+}
+
+// A mailbox alone adds no second passkey, however the request is shaped.
+func TestPasskeyRequiredMailboxCannotAddAnother(t *testing.T) {
+	f := required(t)
+	early, race := f.session(t, "u-alice"), f.session(t, "u-alice")
+	// Its challenge is from before the first passkey, its answer from after.
+	b := newFakeAuthenticator(t, coseAlgES256)
+	ch := challengeOf(t, f.do(t, "POST", "/passkey/register/options", race, nil))
+	if w := f.do(t, "POST", "/passkey/register/options", early, map[string]bool{"conditional": true}); w.Code != http.StatusForbidden {
+		t.Errorf("a silent create stood in for the second step: %d %s", w.Code, w.Body)
+	}
+	if _, w := f.add(t, early, ""); w.Code != http.StatusCreated {
+		t.Fatalf("first passkey: %d %s", w.Code, w.Body)
+	}
+	if w := f.do(t, "POST", "/passkey/register", race, registerBody(b, ch)); w.Code != http.StatusForbidden || passkeySessionCookie(w) != "" {
+		t.Errorf("a second mailbox session added a passkey: %d %s", w.Code, w.Body)
+	}
+	held := f.session(t, "u-alice")
+	for _, call := range []struct{ method, path string }{{"POST", "/passkey/register/options"}, {"GET", "/passkey/list"}, {"POST", "/passkey/reauth/options"},
+		{"POST", "/passkey/rename"}, {"POST", "/passkey/delete"}} {
+		if w := f.do(t, call.method, call.path, held, map[string]string{"id": "AQID", "name": "x"}); w.Code != http.StatusForbidden {
+			t.Errorf("held session, %s: %d %s", call.path, w.Code, w.Body)
+		}
+	}
+	if creds, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice"); len(creds) != 1 {
+		t.Errorf("%d passkeys, want 1", len(creds))
+	}
+}
+
+// Of two first passkeys added at once one is stored, whichever handler got further.
+func TestPasskeyRequiredFirstIsOne(t *testing.T) {
+	f := required(t)
+	var wg sync.WaitGroup
+	codes := make([]int, 6)
+	adds := make([]func(), len(codes))
+	for i := range codes {
+		held := f.session(t, "u-alice")
+		a := newFakeAuthenticator(t, coseAlgES256)
+		ch := challengeOf(t, f.do(t, "POST", "/passkey/register/options", held, nil))
+		body := registerBody(a, ch)
+		adds[i] = func() { codes[i] = f.do(t, "POST", "/passkey/register", held, body).Code }
+	}
+	for _, add := range adds {
+		wg.Go(add)
+	}
+	wg.Wait()
+	made := 0
+	for _, c := range codes {
+		if c == http.StatusCreated {
+			made++
+		} else if c != http.StatusForbidden {
+			t.Errorf("a losing first passkey answered %d", c)
+		}
+	}
+	if creds, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice"); made != 1 || len(creds) != 1 {
+		t.Errorf("%d answered 201 and %d are stored, want 1 and 1", made, len(creds))
+	}
+}
+
+// lateStore runs before between the handler's look at the account's passkeys and its write.
+type lateStore struct {
+	PasskeyStore
+	before func()
+}
+
+func (s lateStore) AddPasskey(ctx context.Context, cred PasskeyCredential, most int) error {
+	s.before()
+	return s.PasskeyStore.AddPasskey(ctx, cred, most)
+}
+
+// The write itself refuses a second first passkey, not only the look before it.
+func TestPasskeyRequiredFirstIsOneAtTheWrite(t *testing.T) {
+	f := required(t)
+	base := f.pk.store
+	f.pk.store = lateStore{base, func() {
+		if err := base.AddPasskey(context.Background(), PasskeyCredential{ID: []byte("other"), UserID: "u-alice", CreatedAt: time.Now()}, 5); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, w := f.add(t, f.session(t, "u-alice"), ""); w.Code != http.StatusForbidden || passkeySessionCookie(w) != "" {
+		t.Errorf("a passkey stored after the look: %d %s", w.Code, w.Body)
+	}
+	if creds, _ := base.ListPasskeys(context.Background(), "u-alice"); len(creds) != 1 {
+		t.Errorf("%d passkeys, want 1", len(creds))
+	}
+}
+
+// A silent create begun before the account had to have a passkey does not become its second step.
+func TestPasskeyRequiredSilentCreateReleasesNothing(t *testing.T) {
+	f := required(t)
+	named := f.pk.config.RequiredFor
+	f.pk.config.RequiredFor = func(context.Context, string) (bool, error) { return false, nil }
+	sess := f.session(t, "u-alice")
+	a := newFakeAuthenticator(t, coseAlgES256)
+	ch := challengeOf(t, f.do(t, "POST", "/passkey/register/options", sess, map[string]bool{"conditional": true}))
+	f.pk.config.RequiredFor = named
+	if w := f.do(t, "POST", "/passkey/register", sess, registerBody(a, ch)); w.Code != http.StatusForbidden || passkeySessionCookie(w) != "" {
+		t.Errorf("a silent create released the sign-in: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPasskeyRequiredKeepsTheLast(t *testing.T) {
+	f := required(t)
+	a, w := f.add(t, f.session(t, "u-alice"), "")
+	full := passkeySessionCookie(w)
+	id := func(a *fakeAuthenticator) map[string]string { return map[string]string{"id": PasskeyID(a.credID)} }
+	if w := f.do(t, "POST", "/passkey/delete", full, id(a)); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"reason":"passkey_last"`) {
+		t.Fatalf("removing the only passkey: %d %s", w.Code, w.Body)
+	}
+	if _, w := f.add(t, full, ""); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "redirect") {
+		t.Fatalf("a second passkey: %d %s", w.Code, w.Body)
+	}
+	if w := f.do(t, "POST", "/passkey/delete", full, id(a)); w.Code != http.StatusNoContent {
+		t.Errorf("removing one of two: %d %s", w.Code, w.Body)
+	}
+	// Another request removes a passkey between this one's look and its delete.
+	third, _ := f.add(t, full, "")
+	f.pk.store = &racedPasskeys{f.pk.store.(*MemoryPasskeyStore), third.credID}
+	left, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice")
+	other := slices.IndexFunc(left, func(c PasskeyCredential) bool { return string(c.ID) != string(third.credID) })
+	if w := f.do(t, "POST", "/passkey/delete", full, map[string]string{"id": PasskeyID(left[other].ID)}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"reason":"passkey_last"`) {
+		t.Errorf("removing the last of two at once: %d %s", w.Code, w.Body)
+	}
+	// An account RequiredFor does not name may go without.
+	b := f.enrol(t, "u-bob")
+	if w := f.do(t, "POST", "/passkey/delete", f.session(t, "u-bob"), id(b)); w.Code != http.StatusNoContent {
+		t.Errorf("bob removing his only passkey: %d %s", w.Code, w.Body)
+	}
+}
+
+// racedPasskeys loses gone to another request just before a delete.
+type racedPasskeys struct {
+	*MemoryPasskeyStore
+	gone []byte
+}
+
+func (s *racedPasskeys) DeletePasskeyButLast(ctx context.Context, userID string, id []byte) (bool, error) {
+	if _, err := s.MemoryPasskeyStore.DeletePasskeyButLast(ctx, userID, s.gone); err != nil {
+		return false, err
+	}
+	return s.MemoryPasskeyStore.DeletePasskeyButLast(ctx, userID, id)
+}
+
+// A reset proves the mailbox, which is what the passkey is there to outlast.
+func TestPasskeyRequiredSurvivesAReset(t *testing.T) {
+	f := required(t)
+	if _, w := f.add(t, f.session(t, "u-alice"), ""); w.Code != http.StatusCreated {
+		t.Fatalf("first passkey: %d", w.Code)
+	}
+	if w := f.do(t, "POST", "/forgot-password", "", map[string]string{"email": "alice@example.com"}); w.Code != http.StatusOK {
+		t.Fatalf("forgot-password: %d %s", w.Code, w.Body)
+	}
+	_, mail := f.mail.snapshot()
+	if w := f.do(t, "POST", "/reset-password", "", map[string]string{"token": extractTokenFromBody(mail), "password": "brandnewpw1"}); w.Code != http.StatusOK {
+		t.Fatalf("reset-password: %d %s", w.Code, w.Body)
+	}
+	if creds, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice"); len(creds) != 1 {
+		t.Errorf("%d passkeys after a reset, want 1", len(creds))
+	}
+	if w := f.do(t, "POST", "/passkey/register/options", f.session(t, "u-alice"), nil); w.Code != http.StatusForbidden {
+		t.Errorf("a reset opened the account to a new passkey: %d", w.Code)
+	}
+}
+
+// RequiredFor failing holds the sign-in back rather than letting it through.
+func TestPasskeyRequiredFailsClosed(t *testing.T) {
+	f := required(t)
+	a, _ := f.add(t, f.session(t, "u-alice"), "")
+	full, _, err := f.pk.mintPasskeySession(context.Background(), "u-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pk.config.RequiredFor = func(context.Context, string) (bool, error) { return false, errors.New("down") }
+	if _, _, err := f.mgr.MintSession(context.Background(), "u-alice", time.Hour); !errors.Is(err, ErrTwoFactorEnforcement) {
+		t.Errorf("a sign-in went through without the answer: %v", err)
+	}
+	if w := f.login(t, a, "u-alice"); w.Code != http.StatusInternalServerError || passkeySessionCookie(w) != "" {
+		t.Errorf("passkey sign-in: %d", w.Code)
+	}
+	if w := f.do(t, "POST", "/passkey/delete", full.Token, map[string]string{"id": PasskeyID(a.credID)}); w.Code != http.StatusInternalServerError {
+		t.Errorf("removing the last passkey: %d", w.Code)
+	}
+}
+
+// plainSessions is a session store that cannot hold a sign-in back.
+type plainSessions struct{ SessionStore }
+
+// plainPasskeys is a passkey store that cannot keep a last one.
+type plainPasskeys struct{ PasskeyStore }
+
+func TestPasskeyRequiredInit(t *testing.T) {
+	who := func(context.Context, string) (bool, error) { return true, nil }
+	boot := func(cfg PasskeyConfig, store SessionStore, more ...AuthPlugin) error {
+		mgr := New(AuthConfig{JWTSecret: "s", AllowInMemoryStores: true, SessionTTL: time.Hour, SessionCookie: "sid", UserStore: newMemoryUserStore(), SessionStore: store})
+		cfg.NoAddedNotice, cfg.RPID, cfg.Origins = true, "example.com", []string{"https://example.com"}
+		mgr.Use(NewPasskeyPlugin(cfg))
+		for _, p := range more {
+			mgr.Use(p)
+		}
+		return mgr.Init(nil)
+	}
+	mail := func(at string) AuthPlugin {
+		return NewEmailCodePlugin(EmailCodeConfig{EmailSender: &codeSender{}, TwoFactorURL: at})
+	}
+	for name, c := range map[string]struct {
+		err  error
+		says string
+	}{
+		"no page of its own":      {boot(PasskeyConfig{RequiredFor: who}, nil), "PasskeyConfig.TwoFactorURL"},
+		"no page for a code":      {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, nil, mail("")), "EmailCodeConfig.TwoFactorURL"},
+		"beside a 2FA plugin":     {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, nil, NewTwoFAPlugin(TwoFAConfig{})), "cannot run next to"},
+		"passkeys it can empty":   {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step", Store: plainPasskeys{NewMemoryPasskeyStore()}}, nil), "PasskeyLastKeeper"},
+		"a store that holds none": {boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, plainSessions{NewMemorySessionStore()}), "SessionPendingMarker"},
+	} {
+		if c.err == nil || !strings.Contains(c.err.Error(), c.says) {
+			t.Errorf("%s: Init = %v, want it to name %s", name, c.err, c.says)
+		}
+	}
+	if err := boot(PasskeyConfig{RequiredFor: who, TwoFactorURL: "/step"}, nil, mail("/step")); err != nil {
+		t.Errorf("a complete setup: %v", err)
+	}
+	// Passkeys nobody has to have ask nothing of the other sign-ins.
+	if err := boot(PasskeyConfig{}, nil, mail("")); err != nil {
+		t.Errorf("without RequiredFor: %v", err)
+	}
+}
+
+// A held mailed sign-in keeps the page the reader was after, and only a path of this app.
+func TestPasskeyRequiredCarriesNext(t *testing.T) {
+	f, codes := newRequiredFixture(t, "example.com", "https://example.com")
+	send := func(path string, in url.Values, jar []*http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "https://example.com/auth"+path, strings.NewReader(in.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		for _, c := range jar {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		f.r.ServeHTTP(w, req)
+		return w
+	}
+	for next, want := range map[string]string{"/work/7?tab=a": "/step?next=%2Fwork%2F7%3Ftab%3Da", "//evil.example": "/step", "": "/step"} {
+		asked := send("/email-code/send", url.Values{"email": {"alice@example.com"}}, nil)
+		code := codes.code
+		w := send("/email-code/verify", url.Values{"code": {code}, "next": {next}}, asked.Result().Cookies())
+		if got := w.Header().Get("Location"); w.Code != http.StatusSeeOther || got != want {
+			t.Errorf("next %q: %d to %q, want %q", next, w.Code, got, want)
+		}
+	}
+	a, _ := f.add(t, f.session(t, "u-alice"), "")
+	ch := challengeOf(t, f.do(t, "POST", "/passkey/login/options", "", nil))
+	if w := f.do(t, "POST", "/passkey/login?next=//evil.example", "", loginBody(a, ch, "u-alice")); !strings.Contains(w.Body.String(), `"redirect":"/app"`) {
+		t.Errorf("a passkey sign-in was sent to another site: %s", w.Body)
+	}
+}
+
+// ─── rate-limit bypass & forgery resistance ─────────────────────────────────
+
+type pkForgedReq struct {
+	name, contentType, origin, fetchSite string
+	cookie                               bool
+}
+
+var pkForgedReqs = []pkForgedReq{
+	{name: "cross-site form", contentType: "application/x-www-form-urlencoded", origin: "https://evil.example", fetchSite: "cross-site"},
+	{name: "cross-site text", contentType: "text/plain", origin: "https://evil.example", fetchSite: "cross-site"},
+	{name: "same-site form with the session", contentType: "application/x-www-form-urlencoded", origin: "https://cdn.example.com", fetchSite: "same-site", cookie: true},
+	{name: "cookieless JSON probe", contentType: "application/json"},
+}
+
+func pkSendForged(f *passkeyFixture, method, path, cookie string, s pkForgedReq) *httptest.ResponseRecorder {
+	var opts []reqOption
+	for k, v := range map[string]string{"Content-Type": s.contentType, "Sec-Fetch-Site": s.fetchSite, "Origin": s.origin} {
+		if v != "" {
+			opts = append(opts, withReqHeader(k, v))
+		}
+	}
+	if s.cookie {
+		opts = append(opts, withCookie(&http.Cookie{Name: "session_id", Value: cookie}))
+	}
+	return f.doRaw(method, path, strings.NewReader("id=x"), opts...)
+}
+
+func TestPasskeyRefusedPostsSpendNoBudget(t *testing.T) {
+	for _, rt := range []struct {
+		name, path string
+		anon       bool
+	}{
+		{"login options", "/passkey/login/options", true}, {"login", "/passkey/login", true},
+		{"register options", "/passkey/register/options", false}, {"register", "/passkey/register", false},
+		{"rename", "/passkey/rename", false}, {"delete", "/passkey/delete", false},
+		{"reauth options", "/passkey/reauth/options", false}, {"reauth", "/passkey/reauth", false},
+	} {
+		for _, shape := range pkForgedReqs {
+			if rt.anon && shape.contentType == "application/json" {
+				continue
+			}
+			t.Run(rt.name+"/"+shape.name, func(t *testing.T) {
+				f := newPasskeyFixture(t)
+				f.pk.limit = newScopedRateLimiter(pkTightLimit(3), "passkey")
+				alice := f.session(t, "u-alice")
+				ownCookie, want := alice, http.StatusUnsupportedMediaType
+				if rt.anon {
+					ownCookie = ""
+				} else if !shape.cookie {
+					want = http.StatusUnauthorized
+				}
+				pkAssertForgedSpendsNothing(t, f, rt.name, rt.path, alice, ownCookie, want, shape)
+			})
+		}
+	}
+}
+
+func pkAssertForgedSpendsNothing(t *testing.T, f *passkeyFixture, name, path, alice, ownCookie string, want int, shape pkForgedReq) {
+	t.Helper()
+	for range 3 {
+		wantCode(t, pkSendForged(f, "POST", path, alice, shape), want)
+	}
+	if f.post(t, path, ownCookie, map[string]string{}).Code == http.StatusTooManyRequests {
+		t.Errorf("%s: visitor's own request got 429 after forged posts", name)
+	}
+	wantCode(t, f.post(t, "/passkey/login/options", "", map[string]string{}), http.StatusOK)
+}
+
+func TestPasskeyListRefusalSpendsNoBudget(t *testing.T) {
+	f := newPasskeyFixture(t)
+	f.pk.listLimit = newScopedRateLimiter(pkTightLimit(3), "passkey-list")
+	for range 3 {
+		wantCode(t, f.doRaw("GET", "/passkey/list", nil, withReqHeader("Sec-Fetch-Site", "cross-site"), withReqHeader("Sec-Fetch-Dest", "image")), http.StatusUnauthorized)
+	}
+	wantCode(t, f.do(t, "GET", "/passkey/list", f.session(t, "u-alice"), nil), http.StatusOK)
+}
+
+func TestPasskeyAutofillRefusalSpendsNothing(t *testing.T) {
+	for _, shape := range pkForgedReqs[:3] {
+		t.Run(shape.name, func(t *testing.T) {
+			f := newPasskeyFixture(t)
+			f.pk.autofillLimit = newScopedRateLimiter(pkTightLimit(3), "passkey-autofill")
+			alice := f.session(t, "u-alice")
+			for range 3 {
+				wantCode(t, pkSendForged(f, "POST", "/passkey/login/options?autofill=1", alice, shape), http.StatusUnsupportedMediaType)
+			}
+			wantCode(t, f.post(t, "/passkey/login/options?autofill=1", "", nil), http.StatusOK)
+		})
+	}
+}
+
+// ─── step-up & reauth security ──────────────────────────────────────────────
+
+func TestReauthLookupErrorFailsClosed(t *testing.T) {
+	f := newPasskeyFixture(t)
+	old := f.enrol(t, "u-alice")
+	f.age(t, old)
+	alice := f.session(t, "u-alice")
+	fresh := f.enrolIn(t, alice, map[string]string{"proof": f.proof(t, alice, old, "u-alice")})
+	var armed atomic.Bool
+	var reads atomic.Int32
+	base := f.pk.store.(*MemoryPasskeyStore)
+	f.pk.store = &hookPasskeyStore{
+		MemoryPasskeyStore: base,
+		onGet: func(ctx context.Context, id []byte) (PasskeyCredential, error) {
+			reads.Add(1)
+			if armed.CompareAndSwap(true, false) {
+				return PasskeyCredential{}, errors.New("transient: connection reset")
+			}
+			return base.GetPasskey(ctx, id)
+		},
+	}
+	rch := f.optCh(t, "/passkey/reauth/options", alice, nil)
+	armed.Store(true)
+	if w := f.post(t, "/passkey/reauth", alice, loginBody(fresh, rch, "u-alice")); armed.Load() || w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), `"proof"`) {
+		t.Fatalf("after lookup error: armed=%v code=%d body=%s", armed.Load(), w.Code, w.Body)
+	}
+	rch = f.optCh(t, "/passkey/reauth/options", alice, nil)
+	reads.Store(0)
+	if w := f.post(t, "/passkey/reauth", alice, loginBody(fresh, rch, "u-alice")); w.Code != http.StatusForbidden || reads.Load() != 1 {
+		t.Fatalf("too-new passkey: %d after %d reads, want 403 after 1", w.Code, reads.Load())
+	}
+}
+
+func TestSQLPasskeyKeepsPredateOrder(t *testing.T) {
+	store := sqlPasskeyStore(t, sqltest.OpenMemory(t))
+	second := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	sess, a := &Session{UserID: "u-alice", CreatedAt: second.Add(400 * time.Millisecond)}, newFakeAuthenticator(t, coseAlgES256)
+	c := PasskeyCredential{ID: a.credID, UserID: "u-alice", PublicKey: []byte{1}, Algorithm: coseAlgES256, CreatedAt: second.Add(900 * time.Millisecond)}
+	pkMust(t, store.AddPasskey(context.Background(), c, 20))
+	got, err := store.GetPasskey(context.Background(), a.credID)
+	pkMust(t, err)
+	if (&PasskeyPlugin{config: PasskeyConfig{ReauthMinAge: time.Hour}}).reauthEligible(got, sess, time.Now()) {
+		t.Fatalf("passkey made at %v after session %v read back as %v and predated it", c.CreatedAt, sess.CreatedAt, got.CreatedAt)
+	}
+}
+
+func TestPasskeyBaseStaysSameOrigin(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	m := regexp.MustCompile(`const BASE = (/.*/);`).FindStringSubmatch(passkeyJS)
+	if m == nil {
+		t.Fatal("BASE regex not found in passkey.js")
+	}
+	script := `const BASE = ` + m[1] + `; for (const b of ["/", "/auth/", "/a//b"]) { if (BASE.test(b) && new URL(b + "/passkey/login", "https://app.example/").host !== "app.example") console.log("CROSS " + JSON.stringify(b)); }`
+	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	pkMust(t, err)
+	if s := strings.TrimSpace(string(out)); s != "" {
+		t.Fatalf("accepted base aims ceremony at another origin: %s", s)
+	}
+}
+
+func TestAnonymousRefusalNamesNoAccount(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a, forger := f.enrol(t, "u-alice"), newFakeAuthenticator(t, coseAlgES256)
+	forger.credID, forger.flags = a.credID, a.flags
+	wantCode(t, f.login(t, forger, "u-alice"), http.StatusUnauthorized)
+	wantCode(t, f.login(t, a, "u-bob"), http.StatusUnauthorized)
+	reasons := map[string]bool{}
+	for _, ev := range f.sink.findByKindAll("passkey.refused") {
+		if ev.UserID != "" {
+			t.Fatalf("unverified sign-in wrote refused event for %q (reason %s)", ev.UserID, ev.Meta["reason"])
+		}
+		reasons[ev.Meta["reason"]] = true
+	}
+	if !reasons["signature"] || !reasons["user_handle"] {
+		t.Fatalf("refused events %v, want signature and user_handle", reasons)
+	}
+}
+
+func TestOptionsFlagDecodeIsStrict(t *testing.T) {
+	f := newPasskeyFixture(t)
+	cookie := &http.Cookie{Name: "session_id", Value: f.session(t, "u-alice")}
+	for _, raw := range []string{`{"conditional":false,"conditional":true}`, `{"Conditional":true}`} {
+		if w := f.doRaw("POST", "/passkey/register/options", strings.NewReader(raw), withContentType("application/json"), withReqHeader("Sec-Fetch-Site", "same-origin"), withCookie(cookie)); !strings.Contains(w.Body.String(), `"userVerification":"required"`) {
+			t.Errorf("%s asked for conditional create: %s", raw, w.Body)
+		}
+	}
+}
+
+func TestReauthProofIsTheSessions(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a := f.enrol(t, "u-alice")
+	f.age(t, a)
+	first, second := f.session(t, "u-alice"), f.session(t, "u-alice")
+	pkWantErrIs(t, f.redeem(second, f.proof(t, first, a, "u-alice")), ErrReauthRequired)
+	pkMust(t, f.redeem(first, f.proof(t, first, a, "u-alice")))
+}
+
+func TestPasskeyChangesNeedStepUp(t *testing.T) {
+	f := newPasskeyFixture(t)
+	old := f.enrol(t, "u-alice")
+	f.age(t, old)
+	alice, other := f.session(t, "u-alice"), f.session(t, "u-alice")
+	wantStepUp := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		wantErrReason(t, w, http.StatusForbidden, "passkey_reauth_required")
+	}
+	wantStepUp(f.post(t, "/passkey/register/options", alice, nil))
+	wantStepUp(f.post(t, "/passkey/register/options", alice, map[string]bool{"conditional": true}))
+	wantStepUp(f.post(t, "/passkey/register/options", alice, map[string]string{"proof": f.proof(t, other, old, "u-alice")}))
+	p := f.proof(t, alice, old, "u-alice")
+	wantCode(t, f.post(t, "/passkey/register/options", alice, map[string]string{"proof": p}), http.StatusOK)
+	wantStepUp(f.post(t, "/passkey/register/options", alice, map[string]string{"proof": p}))
+	id := b64url.EncodeToString(old.credID)
+	wantStepUp(f.post(t, "/passkey/delete", alice, map[string]string{"id": id}))
+	wantCode(t, f.post(t, "/passkey/delete", alice, map[string]string{"id": id, "proof": f.proof(t, alice, old, "u-alice")}), http.StatusNoContent)
+	wantCode(t, f.post(t, "/passkey/register/options", alice, nil), http.StatusOK)
+}
+
+func TestPasskeyAddedNotifiesTheOwner(t *testing.T) {
+	f := newPasskeyFixture(t)
+	f.enrol(t, "u-alice")
+	if to, body := f.notices.snapshot(); to != "alice@example.com" || !strings.Contains(body, "A new passkey") || !strings.Contains(body, "remove it") {
+		t.Fatalf("added-passkey notice to %q: %q", to, body)
+	}
+	base := AuthConfig{AllowInMemoryStores: true}
+	pkWantErrSub(t, pkBootPlugin(base, PasskeyConfig{}), "NoticeSender")
+	pkWantErr(t, pkBootPlugin(AuthConfig{AllowInMemoryStores: true, RegisterEmailSender: &stubEmailSender{}}, PasskeyConfig{}), "RegisterEmailSender stood in for NoticeSender")
+	pkMust(t, pkBootPlugin(base, PasskeyConfig{NoticeSender: &stubEmailSender{}}))
+	pkMust(t, pkBootPlugin(base, PasskeyConfig{NoAddedNotice: true}))
+	pkMust(t, pkBootPlugin(AuthConfig{AllowInMemoryStores: true, DevMode: true}, PasskeyConfig{}))
+}
+
+// ─── replay, race, & expiry across memory + SQLite ──────────────────────────
+
+const pkRaceRacers = 12
+
+type pkBackend struct {
+	name   string
+	open   func(t *testing.T) (PasskeyStore, MagicLinkTokenStore)
+	ages   func(t *testing.T, f *passkeyFixture, a *fakeAuthenticator, d time.Duration)
+	expire func(t *testing.T, f *passkeyFixture, token string)
+}
+
+var pkBackends = []pkBackend{
+	{
+		name: "memory",
+		open: func(*testing.T) (PasskeyStore, MagicLinkTokenStore) {
+			return NewMemoryPasskeyStore(), NewMemoryMagicLinkTokenStore()
+		},
+		ages: func(t *testing.T, f *passkeyFixture, a *fakeAuthenticator, d time.Duration) { f.backdate(t, a, d) },
+		expire: func(_ *testing.T, f *passkeyFixture, token string) {
+			ms := f.pk.challenges.(*MemoryMagicLinkTokenStore)
+			ms.mu.Lock()
+			defer ms.mu.Unlock()
+			if e := ms.tokens[token]; e != nil {
+				e.expiresAt = time.Now().Add(-time.Second)
+			}
+		},
+	},
+	{
+		name: "sqlite",
+		open: func(t *testing.T) (PasskeyStore, MagicLinkTokenStore) {
+			t.Helper()
+			db, err := sql.Open("sqlite3", "file:"+filepath.Join(t.TempDir(), "passkeys.db")+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
+			pkMust(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			challenges, err := NewSQLMagicLinkTokenStore(db)
+			pkMust(t, err)
+			return sqlPasskeyStore(t, db), challenges
+		},
+		ages: func(t *testing.T, f *passkeyFixture, a *fakeAuthenticator, d time.Duration) {
+			tokMustExecSQL(t, f.pk.store.(*SQLPasskeyStore).db, `UPDATE auth_passkeys SET created_at = created_at - $1 WHERE id = $2`, int64(d/time.Second), b64url.EncodeToString(a.credID))
+		},
+		expire: func(t *testing.T, f *passkeyFixture, token string) {
+			tokMustExecSQL(t, f.pk.challenges.(*SQLMagicLinkTokenStore).db, `UPDATE magic_link_tokens SET expires_at = 1 WHERE token = $1`, sha256hex(token))
+		},
+	},
+}
+
+func (b pkBackend) fixtureOn(t *testing.T) *passkeyFixture {
+	t.Helper()
+	f := newPasskeyFixture(t)
+	f.pk.store, f.pk.challenges = b.open(t)
+	f.pk.limit = newScopedRateLimiter(pkTightLimit(1000), "passkey")
+	return f
+}
+
+func pkRace(fn func() bool) int {
+	var ok atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range pkRaceRacers {
+		wg.Go(func() {
+			<-start
+			if fn() {
+				ok.Add(1)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	return int(ok.Load())
+}
+
+func pkOldOn(t *testing.T, f *passkeyFixture, b pkBackend) *fakeAuthenticator {
+	t.Helper()
+	a := f.enrol(t, "u-alice")
+	b.ages(t, f, a, 2*time.Hour)
+	return a
+}
+
+func pkCountOf(t *testing.T, f *passkeyFixture, userID string) int {
+	t.Helper()
+	creds, err := f.pk.store.ListPasskeys(context.Background(), userID)
+	pkMust(t, err)
+	return len(creds)
+}
+
+func TestPasskeyCeremonyReplayRacesOnce(t *testing.T) {
+	ceremonies := []struct {
+		name  string
+		start func(*testing.T, *passkeyFixture, pkBackend) (string, string, map[string]string, int)
+	}{
+		{"registration", func(t *testing.T, f *passkeyFixture, _ pkBackend) (string, string, map[string]string, int) {
+			alice := f.session(t, "u-alice")
+			return "/passkey/register", alice, registerBody(newFakeAuthenticator(t, coseAlgES256), f.optCh(t, "/passkey/register/options", alice, nil)), http.StatusCreated
+		}},
+		{"sign-in", func(t *testing.T, f *passkeyFixture, _ pkBackend) (string, string, map[string]string, int) {
+			return "/passkey/login", "", loginBody(f.enrol(t, "u-alice"), f.optCh(t, "/passkey/login/options", "", nil), "u-alice"), http.StatusOK
+		}},
+		{"step-up", func(t *testing.T, f *passkeyFixture, b pkBackend) (string, string, map[string]string, int) {
+			a, alice := pkOldOn(t, f, b), f.session(t, "u-alice")
+			return "/passkey/reauth", alice, loginBody(a, f.optCh(t, "/passkey/reauth/options", alice, nil), "u-alice"), http.StatusOK
+		}},
+	}
+	for _, b := range pkBackends {
+		for _, c := range ceremonies {
+			t.Run(b.name+"/"+c.name, func(t *testing.T) {
+				f := b.fixtureOn(t)
+				path, cookie, body, done := c.start(t, f, b)
+				if n := pkRace(func() bool { return f.post(t, path, cookie, body).Code == done }); n != 1 {
+					t.Fatalf("%s: %d racers: %d completed, want 1", c.name, pkRaceRacers, n)
+				}
+			})
+		}
+	}
+}
+
+func TestPasskeyProofSpendsOnce(t *testing.T) {
+	surfaces := []struct {
+		name  string
+		spend func(*testing.T, *passkeyFixture, string, string, string) bool
+	}{
+		{"RedeemReauthProof", func(_ *testing.T, f *passkeyFixture, cookie, proof, _ string) bool {
+			return f.redeem(cookie, proof) == nil
+		}},
+		{"register options", func(t *testing.T, f *passkeyFixture, cookie, proof, _ string) bool {
+			return f.post(t, "/passkey/register/options", cookie, map[string]string{"proof": proof}).Code == http.StatusOK
+		}},
+		{"delete", func(t *testing.T, f *passkeyFixture, cookie, proof, id string) bool {
+			return f.post(t, "/passkey/delete", cookie, map[string]string{"id": id, "proof": proof}).Code == http.StatusNoContent
+		}},
+	}
+	for _, b := range pkBackends {
+		for _, s := range surfaces {
+			t.Run(b.name+"/"+s.name, func(t *testing.T) {
+				f := b.fixtureOn(t)
+				a, cookie := pkOldOn(t, f, b), f.session(t, "u-alice")
+				proof, id := f.proof(t, cookie, a, "u-alice"), b64url.EncodeToString(a.credID)
+				if n := pkRace(func() bool { return s.spend(t, f, cookie, proof, id) }); n != 1 {
+					t.Fatalf("%s: %d racers: %d went through, want 1", s.name, pkRaceRacers, n)
+				}
+			})
+		}
+	}
+}
+
+func TestPasskeyTakenIDRegistersOnce(t *testing.T) {
+	for _, b := range pkBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := b.fixtureOn(t)
+			a, alice, bob := f.enrol(t, "u-alice"), f.session(t, "u-alice"), f.session(t, "u-bob")
+			same := newFakeAuthenticator(t, coseAlgES256)
+			same.credID = a.credID
+			wantCode(t, f.post(t, "/passkey/register", bob, registerBody(same, f.optCh(t, "/passkey/register/options", bob, nil))), http.StatusConflict)
+
+			first, second := newFakeAuthenticator(t, coseAlgES256), newFakeAuthenticator(t, coseAlgES256)
+			second.credID = first.credID
+			chA, chB := f.optCh(t, "/passkey/register/options", alice, nil), f.optCh(t, "/passkey/register/options", bob, nil)
+			codes := pkRaceTwo(
+				func() int { return f.post(t, "/passkey/register", alice, registerBody(first, chA)).Code },
+				func() int { return f.post(t, "/passkey/register", bob, registerBody(second, chB)).Code },
+			)
+			created := 0
+			for _, c := range codes {
+				if c == http.StatusCreated {
+					created++
+				}
+			}
+			if created != 1 || pkCountOf(t, f, "u-alice")+pkCountOf(t, f, "u-bob") != 2 {
+				t.Fatalf("concurrent duplicate credID: answers %v, total held %d", codes, pkCountOf(t, f, "u-alice")+pkCountOf(t, f, "u-bob"))
+			}
+		})
+	}
+}
+
+func pkRaceTwo(fnA, fnB func() int) [2]int {
+	var out [2]int
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() { <-start; out[0] = fnA() })
+	wg.Go(func() { <-start; out[1] = fnB() })
+	close(start)
+	wg.Wait()
+	return out
+}
+
+func TestPasskeyExpiredTokensAreRefused(t *testing.T) {
+	for _, b := range pkBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := b.fixtureOn(t)
+			a, alice := pkOldOn(t, f, b), f.session(t, "u-alice")
+			pkExpiredRegRefused(t, f, b, alice, a)
+			pkExpiredChalRefused(t, f, b, alice, a)
+			pkExpiredProofRefused(t, f, b, alice, a)
+		})
+	}
+}
+
+func pkExpiredRegRefused(t *testing.T, f *passkeyFixture, b pkBackend, alice string, a *fakeAuthenticator) {
+	t.Helper()
+	for _, c := range []struct {
+		token  func(string) string
+		refuse string
+	}{
+		{func(ch string) string { return ch }, "expired registration challenge registered a passkey"},
+		{bindingOf, "expired session binding registered a passkey"},
+	} {
+		ch := f.optCh(t, "/passkey/register/options", alice, map[string]string{"proof": f.proof(t, alice, a, "u-alice")})
+		b.expire(t, f, c.token(ch))
+		if f.post(t, "/passkey/register", alice, registerBody(newFakeAuthenticator(t, coseAlgES256), ch)).Code == http.StatusCreated {
+			t.Fatal(c.refuse)
+		}
+	}
+}
+
+func pkExpiredChalRefused(t *testing.T, f *passkeyFixture, b pkBackend, alice string, a *fakeAuthenticator) {
+	t.Helper()
+	for _, c := range [][4]string{
+		{"/passkey/login/options", "/passkey/login", "", "expired sign-in challenge signed in"},
+		{"/passkey/reauth/options", "/passkey/reauth", alice, "expired step-up challenge earned a proof"},
+	} {
+		ch := f.optCh(t, c[0], c[2], nil)
+		b.expire(t, f, ch)
+		if w := f.post(t, c[1], c[2], loginBody(a, ch, "u-alice")); w.Code == http.StatusOK || passkeySessionCookie(w) != "" {
+			t.Fatalf("%s: %d %s", c[3], w.Code, w.Body)
+		}
+	}
+}
+
+func pkExpiredProofRefused(t *testing.T, f *passkeyFixture, b pkBackend, alice string, a *fakeAuthenticator) {
+	t.Helper()
+	proof := f.proof(t, alice, a, "u-alice")
+	b.expire(t, f, proof)
+	pkWantErr(t, f.redeem(alice, proof), "expired proof confirmed sensitive action")
+	if w := f.post(t, "/passkey/register/options", alice, map[string]string{"proof": proof}); w.Code == http.StatusOK {
+		t.Fatalf("expired proof opened registration options: %d %s", w.Code, w.Body)
+	}
+	if w := f.post(t, "/passkey/delete", alice, map[string]string{"id": b64url.EncodeToString(a.credID), "proof": proof}); w.Code == http.StatusNoContent || pkCountOf(t, f, "u-alice") != 1 {
+		t.Fatalf("expired proof removed a passkey: %d %s", w.Code, w.Body)
+	}
+}
+
+// ─── reset races & session purge failures ───────────────────────────────────
+
+func (f *passkeyFixture) pkSessionsOf(userID string) int {
+	mem := f.mgr.SessionStore().(*MemorySessionStore)
+	mem.mu.RLock()
+	defer mem.mu.RUnlock()
+	n := 0
+	for _, s := range mem.sessions {
+		if s.UserID == userID {
+			n++
+		}
+	}
+	return n
+}
+
+func TestPasskeyLoginOvertakenByReset(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a, base := f.enrol(t, "u-alice"), f.pk.store.(*MemoryPasskeyStore)
+	var once sync.Once
+	f.pk.store = &hookPasskeyStore{
+		MemoryPasskeyStore: base,
+		onRecordUse: func(ctx context.Context, id []byte, old, next uint32, backedUp bool, at time.Time) (bool, error) {
+			wrote, err := base.RecordPasskeyUse(ctx, id, old, next, backedUp, at)
+			once.Do(func() { f.resetAlice(t) })
+			return wrote, err
+		},
+	}
+	if f.login(t, a, "u-alice").Code == http.StatusOK || f.pkSessionsOf("u-alice") != 0 {
+		t.Error("SECURITY: passkey sign-in overtaken by reset succeeded or left live session")
+	}
+}
+
+func TestPasskeyResetPurgesBeforeRevoke(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a, base := f.enrol(t, "u-alice"), f.pk.store.(*MemoryPasskeyStore)
+	var tok string
+	var once sync.Once
+	f.pk.store = &hookPasskeyStore{
+		MemoryPasskeyStore: base,
+		onDeleteAll: func(ctx context.Context, userID string) (int, error) {
+			once.Do(func() {
+				w := f.login(t, a, "u-alice")
+				wantCode(t, w, http.StatusOK)
+				tok = passkeySessionCookie(w)
+			})
+			return base.DeletePasskeysForUser(ctx, userID)
+		},
+	}
+	f.resetAlice(t)
+	if tok == "" {
+		t.Fatal("setup: reset never purged passkeys")
+	}
+	if _, err := f.mgr.SessionStore().Get(context.Background(), tok); err == nil {
+		t.Error("SECURITY: passkey session minted during reset survived it")
+	}
+}
+
+type failingPurgeSessions struct{ SessionStore }
+
+func (failingPurgeSessions) DeleteByUser(context.Context, string) (int, error) {
+	return 0, errors.New("connection reset")
+}
+
+func TestResetFailsWhenRevokeFails(t *testing.T) {
+	f := newPasskeyFixture(t)
+	f.mgr.sessionStore = failingPurgeSessions{f.mgr.sessionStore}
+	wantCode(t, f.post(t, "/reset-password", "", map[string]string{"token": f.requestResetToken(t, "alice@example.com"), "password": "brandnewpw1"}), http.StatusInternalServerError)
+}
+
+func TestPasswordChangeFailsWhenRevokeFails(t *testing.T) {
+	h := newChangeHarness(t, nil)
+	h.mgr.sessionStore = failingPurgeSessions{h.mgr.sessionStore}
+	wantCode(t, h.change(h.sess.Token, map[string]string{"current_password": "oldpw123", "password": "brandnewpw1"}), http.StatusInternalServerError)
+}
+
+// ─── review & enrolling-session hardening ───────────────────────────────────
+
+func TestPasskeyRegistrationIsBoundToItsSession(t *testing.T) {
+	f := newPasskeyFixture(t)
+	asker, other, a := f.session(t, "u-alice"), f.session(t, "u-alice"), newFakeAuthenticator(t, coseAlgES256)
+	if f.post(t, "/passkey/register", other, registerBody(a, f.optCh(t, "/passkey/register/options", asker, nil))).Code == http.StatusCreated {
+		t.Fatal("another session completed asking session's registration")
+	}
+	body := registerBody(a, f.optCh(t, "/passkey/register/options", asker, nil))
+	delete(body, "binding")
+	if f.post(t, "/passkey/register", asker, body).Code == http.StatusCreated {
+		t.Fatal("registration without session binding accepted")
+	}
+	wantCode(t, f.post(t, "/passkey/register", asker, registerBody(a, f.optCh(t, "/passkey/register/options", asker, nil))), http.StatusCreated)
+}
+
+func TestStepUpAcceptsAMissingUserHandle(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a, s := f.enrol(t, "u-alice"), f.session(t, "u-alice")
+	f.age(t, a)
+	step := func(handle string) *httptest.ResponseRecorder {
+		body := loginBody(a, f.optCh(t, "/passkey/reauth/options", s, nil), "u-alice")
+		body["userHandle"] = handle
+		return f.post(t, "/passkey/reauth", s, body)
+	}
+	if w := step(""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "proof") {
+		t.Fatalf("step-up without user handle: %d %s", w.Code, w.Body)
+	}
+	if step(b64url.EncodeToString([]byte("u-bob"))).Code == http.StatusOK {
+		t.Fatal("step-up with another account's handle accepted")
+	}
+	body := loginBody(a, f.optCh(t, "/passkey/login/options", "", nil), "u-alice")
+	body["userHandle"] = ""
+	wantCode(t, f.post(t, "/passkey/login", "", body), http.StatusBadRequest)
+}
+
+type pkNoVerifiedStore struct{ UserStore }
+
+func TestNoticeNeedsAVerifiedChecker(t *testing.T) {
+	cfg := AuthConfig{AllowInMemoryStores: true, UserStore: pkNoVerifiedStore{newMemoryUserStore()}}
+	pkWantErrSub(t, pkBootPlugin(cfg, PasskeyConfig{NoticeSender: &stubEmailSender{}}), "EmailVerifiedChecker")
+	pkMust(t, pkBootPlugin(cfg, PasskeyConfig{NoAddedNotice: true}))
+}
+
+type pkScopeStore struct {
+	mu     sync.Mutex
+	scopes []string
+	n      map[string]int
+}
+
+func (s *pkScopeStore) Allow(_ context.Context, key string, cfg RateLimiterConfig) (bool, time.Duration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n == nil {
+		s.n = map[string]int{}
+	}
+	s.scopes = append(s.scopes, cfg.Scope)
+	s.n[cfg.Scope+"|"+key]++
+	return s.n[cfg.Scope+"|"+key] <= cfg.MaxAttempts, time.Minute, nil
+}
+
+func TestPasskeyBackgroundLimitsKeepTheirOwnScope(t *testing.T) {
+	store, cfg := &pkScopeStore{}, pkTightLimit(2)
+	cfg.Scope, cfg.Store = "pk", store
+	p := NewPasskeyPlugin(PasskeyConfig{RateLimit: &cfg})
+	req := func() *http.Request { return httptest.NewRequest("GET", "https://example.com/auth/passkey/list", nil) }
+	for range 3 {
+		p.listLimit.guard(httptest.NewRecorder(), req())
+		p.autofillLimit.guard(httptest.NewRecorder(), req())
+	}
+	if !p.limit.guard(httptest.NewRecorder(), req()) {
+		t.Fatal("background requests spent ceremonies' budget under shared scope")
+	}
+	if got := slices.Compact(slices.Sorted(slices.Values(store.scopes))); !slices.Equal(got, []string{"pk", "pk-autofill", "pk-list"}) {
+		t.Fatalf("scopes %v", got)
+	}
+}
+
+func TestReauthOptionsLeaveTheStoresSliceAlone(t *testing.T) {
+	f := newPasskeyFixture(t)
+	f.enrol(t, "u-alice")
+	creds, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice")
+	young, old := creds[0], creds[0]
+	young.ID, young.CreatedAt, old.CreatedAt = []byte("young-passkey-id"), time.Now().Add(time.Hour), time.Now().Add(-48*time.Hour)
+	shared := []PasskeyCredential{young, old}
+	f.pk.store = &hookPasskeyStore{
+		MemoryPasskeyStore: f.pk.store.(*MemoryPasskeyStore),
+		onList:             func(context.Context, string) ([]PasskeyCredential, error) { return shared, nil },
+	}
+	w := f.post(t, "/passkey/reauth/options", f.session(t, "u-alice"), nil)
+	wantCode(t, w, http.StatusOK)
+	if ac := decodeJSON[pkOptionsResp](t, w).PublicKey.Allow; len(ac) != 1 || ac[0].ID != b64url.EncodeToString(old.ID) {
+		t.Fatalf("allowCredentials %+v, want only old passkey", ac)
+	}
+	if string(shared[0].ID) != "young-passkey-id" || len(shared[1].ID) == 0 {
+		t.Fatalf("store's slice was rewritten: %+v", shared)
+	}
+}
+
+func TestStaleDeleteKeepsTheProof(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a := f.enrol(t, "u-alice")
+	f.age(t, a)
+	s := f.session(t, "u-alice")
+	proof := f.proof(t, s, a, "u-alice")
+	wantCode(t, f.post(t, "/passkey/delete", s, map[string]string{"id": b64url.EncodeToString([]byte("no-such-passkey")), "proof": proof}), http.StatusNotFound)
+	wantCode(t, f.post(t, "/passkey/delete", s, map[string]string{"id": b64url.EncodeToString(a.credID), "proof": proof}), http.StatusNoContent)
+}
+
+func (f *passkeyFixture) pkSetSessionCreatedAt(t *testing.T, token string, fn func(time.Time) time.Time) {
+	t.Helper()
+	ms := f.mgr.SessionStore().(*MemorySessionStore)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	s := ms.sessions[token]
+	if s == nil {
+		t.Fatal("no such session")
+	}
+	s.CreatedAt = fn(s.CreatedAt)
+}
+
+func TestEnrollingSessionIsGated(t *testing.T) {
+	f := newPasskeyFixture(t)
+	s := f.session(t, "u-alice")
+	a := f.enrolIn(t, s, nil)
+	f.backdate(t, a, 4*time.Hour)
+	f.pkSetSessionCreatedAt(t, s, func(c time.Time) time.Time { return c.Add(-5 * time.Hour) })
+	wantErrReason(t, f.post(t, "/passkey/delete", s, map[string]string{"id": b64url.EncodeToString(a.credID)}), http.StatusForbidden, "passkey_signin_required")
+}
+
+func TestZeroSessionTimeIsGated(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a := f.enrol(t, "u-alice")
+	f.age(t, a)
+	s := f.session(t, "u-alice")
+	f.pkSetSessionCreatedAt(t, s, func(time.Time) time.Time { return time.Time{} })
+	if f.post(t, "/passkey/delete", s, map[string]string{"id": b64url.EncodeToString(a.credID)}).Code == http.StatusNoContent {
+		t.Fatal("session with no sign-in time removed passkey without proof")
+	}
+}
+
+func TestAddedNoticeCarriesNoCallerText(t *testing.T) {
+	f := newPasskeyFixture(t)
+	s := f.session(t, "u-alice")
+	body := registerBody(newFakeAuthenticator(t, coseAlgES256), f.optCh(t, "/passkey/register/options", s, nil))
+	body["name"] = `<a href="https://evil.example/r">Restore access</a>`
+	wantCode(t, f.post(t, "/passkey/register", s, body), http.StatusCreated)
+	if to, got := f.notices.delivered(t, 10*time.Second); to != "alice@example.com" || strings.Contains(got, "evil.example") || strings.Contains(got, "<a") {
+		t.Fatalf("notice to %q carried caller text: %q", to, got)
+	}
+}
+
+func TestAddedNoticeSkipsUnverifiedAddress(t *testing.T) {
+	f := newPasskeyFixture(t)
+	f.users.byID["u-alice"].emailVerified = false
+	f.enrol(t, "u-alice")
+	if to, _ := f.notices.snapshot(); to != "" {
+		t.Fatalf("notice mailed to unverified %q", to)
 	}
 }

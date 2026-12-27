@@ -9,8 +9,6 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// Callee resolves a call target expression to its *types.Func, stripping
-// parentheses and generic type-argument index expressions.
 func Callee(pass *analysis.Pass, expr ast.Expr) *types.Func {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.Ident:
@@ -27,8 +25,6 @@ func Callee(pass *analysis.Pass, expr ast.Expr) *types.Func {
 	return nil
 }
 
-// QualifiedFunc renders a package-qualified selector callee as
-// "importpath.Func", resolving aliased imports through the type checker.
 func QualifiedFunc(pass *analysis.Pass, fun ast.Expr) string {
 	sel, ok := ast.Unparen(fun).(*ast.SelectorExpr)
 	if !ok {
@@ -45,7 +41,6 @@ func QualifiedFunc(pass *analysis.Pass, fun ast.Expr) string {
 	return pn.Imported().Path() + "." + sel.Sel.Name
 }
 
-// ArgAt returns call's i-th argument, or nil if out of range.
 func ArgAt(call *ast.CallExpr, i int) ast.Expr {
 	if call != nil && i >= 0 && i < len(call.Args) {
 		return call.Args[i]
@@ -53,8 +48,6 @@ func ArgAt(call *ast.CallExpr, i int) ast.Expr {
 	return nil
 }
 
-// UnwrapConversion strips parentheses and single-argument type
-// conversions (e.g. T(x)) from e.
 func UnwrapConversion(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	for e != nil {
 		e = ast.Unparen(e)
@@ -71,7 +64,6 @@ func UnwrapConversion(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	return nil
 }
 
-// IntConst returns the exact int64 constant value of e, if it has one.
 func IntConst(pass *analysis.Pass, e ast.Expr) (int64, bool) {
 	if e == nil {
 		return 0, false
@@ -83,7 +75,6 @@ func IntConst(pass *analysis.Pass, e ast.Expr) (int64, bool) {
 	return constant.Int64Val(constant.ToInt(tv.Value))
 }
 
-// BoolConst returns the boolean constant value of e, if it has one.
 func BoolConst(pass *analysis.Pass, e ast.Expr) (bool, bool) {
 	if e == nil {
 		return false, false
@@ -95,8 +86,6 @@ func BoolConst(pass *analysis.Pass, e ast.Expr) (bool, bool) {
 	return constant.BoolVal(tv.Value), true
 }
 
-// IsBuiltin reports whether e is the predeclared builtin name or a call
-// to it, unwrapping parentheses.
 func IsBuiltin(pass *analysis.Pass, e ast.Expr, name string) bool {
 	e = ast.Unparen(e)
 	if call, ok := e.(*ast.CallExpr); ok {
@@ -110,8 +99,6 @@ func IsBuiltin(pass *analysis.Pass, e ast.Expr, name string) bool {
 	return ok
 }
 
-// IsComparison reports whether op is one of the six Go comparison
-// operators (==, !=, <, <=, >, >=).
 func IsComparison(op token.Token) bool {
 	switch op {
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
@@ -120,9 +107,6 @@ func IsComparison(op token.Token) bool {
 	return false
 }
 
-// StructLitFields maps each struct field initialized by lit (keyed or
-// positional) to its value expression. Returns nil if lit is not a
-// struct literal.
 func StructLitFields(pass *analysis.Pass, lit *ast.CompositeLit) map[*types.Var]ast.Expr {
 	if lit == nil {
 		return nil
@@ -158,7 +142,6 @@ func recordKeyedField(pass *analysis.Pass, kv *ast.KeyValueExpr, out map[*types.
 	}
 }
 
-// MentionsObj reports whether any identifier inside n resolves to obj.
 func MentionsObj(pass *analysis.Pass, n ast.Node, obj types.Object) bool {
 	if n == nil || obj == nil {
 		return false
@@ -177,8 +160,6 @@ func MentionsObj(pass *analysis.Pass, n ast.Node, obj types.Object) bool {
 	return found
 }
 
-// MentionsAny reports whether any identifier inside n resolves to an
-// object present in objs.
 func MentionsAny(pass *analysis.Pass, n ast.Node, objs map[types.Object]bool) bool {
 	if n == nil || len(objs) == 0 {
 		return false
@@ -197,8 +178,6 @@ func MentionsAny(pass *analysis.Pass, n ast.Node, objs map[types.Object]bool) bo
 	return found
 }
 
-// RootObj follows field selectors, indexing, slicing, dereferencing,
-// addressing, and parentheses down to the root identifier's object.
 func RootObj(pass *analysis.Pass, e ast.Expr) types.Object {
 	for e != nil {
 		switch x := ast.Unparen(e).(type) {
@@ -230,9 +209,6 @@ func RootObj(pass *analysis.Pass, e ast.Expr) types.Object {
 	return nil
 }
 
-// DiscardedCalls collects every call inside node whose results are
-// ignored: expression statements, go/defer calls, and single-RHS
-// assignments whose every LHS is the blank identifier _.
 func DiscardedCalls(node ast.Node) map[*ast.CallExpr]bool {
 	out := map[*ast.CallExpr]bool{}
 	if node == nil {
@@ -274,7 +250,6 @@ func blankAssignedCall(s *ast.AssignStmt) *ast.CallExpr {
 	return c
 }
 
-// ConcatOperands flattens a left-associated ADD chain, leftmost first.
 func ConcatOperands(be *ast.BinaryExpr, out []ast.Expr) []ast.Expr {
 	if inner, ok := be.X.(*ast.BinaryExpr); ok && inner.Op == token.ADD {
 		out = ConcatOperands(inner, out)

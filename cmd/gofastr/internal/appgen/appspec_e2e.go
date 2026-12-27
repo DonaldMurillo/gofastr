@@ -226,11 +226,8 @@ func appSpecE2ECreateBody(decl framework.EntityDeclaration) (createJSON, updateJ
 	return createJSON, updateJSON, probe
 }
 
-// axeGoSlice renders ss as a Go []string literal.
 func axeGoSlice(ss []string) string { return "[]string{" + stringSliceLiteral(ss) + "}" }
 
-// splitAxeGated splits the gated screen routes into static routes and
-// dynamic route patterns.
 func splitAxeGated(gatedAll []string) (gated, patterns []string) {
 	for _, r := range gatedAll {
 		if isAppSpecDynamicRoute(r) {
@@ -242,8 +239,6 @@ func splitAxeGated(gatedAll []string) (gated, patterns []string) {
 	return gated, patterns
 }
 
-// writeAxeTestHeader writes the generated axe_test.go's package clause and
-// imports; login adds the ones the authenticated pass needs.
 func writeAxeTestHeader(b *strings.Builder, login bool) {
 	b.WriteString("package main\n\n")
 	writeImportGroups(b,

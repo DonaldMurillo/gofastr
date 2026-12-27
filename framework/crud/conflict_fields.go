@@ -31,8 +31,6 @@ type constraintFieldsError struct {
 func (e *constraintFieldsError) Error() string { return e.err.Error() }
 func (e *constraintFieldsError) Unwrap() error { return e.err }
 
-// withConstraintFields wraps a constraint refusal with the declared
-// fields it names; sent holds the body's keys from before the write.
 func (ch *CrudHandler) withConstraintFields(err error, sent map[string]bool) error {
 	msg := schema.ReasonUniqueTaken
 	switch {
@@ -89,7 +87,6 @@ func sentKeys(body map[string]any) map[string]bool {
 	return out
 }
 
-// fieldNamed finds the field a driver named, folded or not.
 func fieldNamed(e *entity.Entity, col string) (schema.Field, bool) {
 	for _, f := range e.Config.Fields {
 		if f.Name == col || f.Name == foldIdent(col) || foldIdent(f.Name) == col {
@@ -99,16 +96,12 @@ func fieldNamed(e *entity.Entity, col string) (schema.Field, bool) {
 	return schema.Field{}, false
 }
 
-// constraintGroup is one declared constraint; keys are names only MySQL
-// reports it by.
 type constraintGroup struct {
 	cols  []string
 	names []string
 	keys  []string
 }
 
-// uniqueGroups lists the entity's Unique fields and unique column
-// indices under every name a driver may report them by.
 func uniqueGroups(e *entity.Entity) []constraintGroup {
 	table := tableBase(e.Config.Table)
 	legacy := map[string]int{}
@@ -145,8 +138,6 @@ func mysqlKeyIs(msg, table, n string) bool {
 	return strings.HasSuffix(msg, "for key '"+n+"'") || strings.HasSuffix(msg, "for key '"+table+"."+n+"'")
 }
 
-// conflictColumns returns the columns of the declared constraint a
-// driver's refusal names, or nil.
 func conflictColumns(e *entity.Entity, msg string) []string {
 	table := tableBase(e.Config.Table)
 	if i := strings.Index(msg, sqliteUniqueLead); i >= 0 {
@@ -228,7 +219,6 @@ func pgFKeyMatches(msg, table, field string, fkeys map[string]int) bool {
 	return fkeys[foldIdent(fkey)] == 1 && (strings.Contains(msg, `"`+fkey+`"`) || strings.Contains(msg, `"`+foldIdent(fkey)+`"`))
 }
 
-// tableBase drops the schema: app.inv is inv.
 func tableBase(table string) string {
 	return table[strings.LastIndex(table, ".")+1:]
 }
@@ -237,8 +227,6 @@ func isNotNullViolation(err error) bool {
 	return errContainsAny(err, sqliteNotNullLead, "violates not-null constraint", "Error 1048")
 }
 
-// notNullColumn returns the column a NOT NULL refusal on table names, or
-// "" when it names another table's or none.
 func notNullColumn(table, msg string) string {
 	if i := strings.Index(msg, sqliteNotNullLead); i >= 0 {
 		rest := msg[i+len(sqliteNotNullLead):]

@@ -9,8 +9,6 @@ import (
 )
 
 type oaType struct {
-	// Kind is string, integer, number, boolean, array, map, struct or raw
-	// (any JSON value, kept as written).
 	Kind         string
 	Elem         *oaType
 	ElemNullable bool

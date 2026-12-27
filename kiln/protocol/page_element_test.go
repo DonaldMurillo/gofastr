@@ -2,11 +2,22 @@ package protocol_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/kiln/db"
+	"github.com/DonaldMurillo/gofastr/kiln/effect"
+	"github.com/DonaldMurillo/gofastr/kiln/internal/kilntest"
+	"github.com/DonaldMurillo/gofastr/kiln/journal"
+	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 // makeDashboard adds a small page to the world and returns the live
@@ -420,5 +431,961 @@ func TestElementIDsAreReadWhereTheToolsSay(t *testing.T) {
 	res := tools.WorldGet(t.Context(), protocol.WorldGetArgs{Path: "pages./dashboard"})
 	if page, ok := res.Result.(*world.Page); !ok || page.Tree.ID != want || !strings.Contains(unknown.Hint, "pages./dashboard") {
 		t.Errorf("world_get pages./dashboard = %+v, want the page with root id %s", res, want)
+	}
+}
+
+func TestSetAppConfigRejectsMissingNestedConfig(t *testing.T) {
+	tools := newTools(t)
+	res := tools.SetAppConfig(context.Background(), protocol.SetAppConfigArgs{})
+	if res.OK || res.Kind != "validation" || !strings.Contains(res.Hint, `{"config":`) {
+		t.Fatalf("empty app config = %+v, want validation with wrapper hint", res)
+	}
+	if got := tools.Live().Session().World.App.Name; got != "" {
+		t.Fatalf("invalid config mutated world name to %q", got)
+	}
+}
+
+func TestSetAppConfigAcceptsCurrentShapeAndDefaultsAPI(t *testing.T) {
+	tools := newTools(t)
+	if res := tools.SetAppConfig(context.Background(), protocol.SetAppConfigArgs{Config: world.AppConfig{Name: "forge", Module: "example.com/forge"}}); !res.OK {
+		t.Fatalf("SetAppConfig: %+v", res)
+	}
+	app := tools.Live().Session().World.App
+	if app.Name != "forge" || app.Module != "example.com/forge" || app.APIPrefix != "api" {
+		t.Fatalf("app config not preserved/defaulted: %+v", app)
+	}
+}
+
+func TestLiveEditGapsAnswerValidation(t *testing.T) {
+	hook := func(id, entity, when, kind string) protocol.AddHookArgs {
+		return protocol.AddHookArgs{Hook: &world.Hook{ID: id, Entity: entity, When: when, Action: world.Action{Kind: kind}}}
+	}
+	page := func(path, actionKind string) protocol.AddPageArgs {
+		tree := world.Node{Kind: "div"}
+		if actionKind != "" {
+			tree.Children = []world.Node{{Kind: "button", Actions: map[string]world.Action{"click": {Kind: actionKind}}}}
+		}
+		return protocol.AddPageArgs{Page: &world.Page{Path: path, Tree: tree}}
+	}
+	for _, tc := range []struct {
+		name string
+		call func(context.Context, *protocol.Tools) protocol.Result
+		want string
+	}{
+		{"route lowercase method", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "get", Path: "/x"}})
+		}, "method must be one of"},
+		{"route relative path", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "x"}})
+		}, "must start with /"},
+		{"route malformed pattern", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/x/{oops"}})
+		}, "/x/{oops"},
+		{"page brace param", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddPage(ctx, page("/users/{id}", ""))
+		}, "/users/{id}"},
+		{"hook bogus action", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddHook(ctx, hook("h1", "posts", "before_create", "bogus"))
+		}, `"bogus" is not supported`},
+		{"hook unknown when", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddHook(ctx, hook("h1", "posts", "whenever", "noop"))
+		}, `unknown hook event "whenever"`},
+		{"hook empty entity", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddHook(ctx, hook("h1", "", "before_create", "noop"))
+		}, "missing entity"},
+		{"page bogus node action", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddPage(ctx, page("/about", "bogus"))
+		}, `"bogus" is not supported`},
+		{"page relative path", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			return tl.AddPage(ctx, page("about", ""))
+		}, "must start with /"},
+		{"element patch bogus action", func(ctx context.Context, tl *protocol.Tools) protocol.Result {
+			if res := tl.AddPage(ctx, page("/about", "")); !res.OK {
+				return res
+			}
+			var root string
+			tl.Live().ReadSession(func(s *journal.Session) { root = s.World.Pages["/about"].Tree.ID })
+			return tl.UpdatePageElement(ctx, protocol.UpdatePageElementArgs{
+				Path: "/about", ElementID: root,
+				Patch: protocol.PageElementOp{Op: "append_child", Element: &world.Node{Kind: "button", Actions: map[string]world.Action{"click": {Kind: "bogus"}}}},
+			})
+		}, `"bogus" is not supported`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := tc.call(t.Context(), newTools(t))
+			if res.OK || res.Kind != "validation" || !strings.Contains(res.Error, tc.want) {
+				t.Errorf("got %+v, want kind validation naming %q", res, tc.want)
+			}
+		})
+	}
+}
+
+func TestActionKindCheckedPerSurface(t *testing.T) {
+	tools := newTools(t)
+	if r := tools.AddHook(t.Context(), protocol.AddHookArgs{Hook: &world.Hook{ID: "h1", Entity: "posts", When: "before_create", Action: world.Action{Kind: world.ActionRespondJSON}}}); r.OK || r.Kind != "validation" {
+		t.Errorf("add_hook respond_json = %+v, want validation", r)
+	}
+	if r := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/x", Action: world.Action{Kind: world.ActionValidate}}}); r.OK || r.Kind != "validation" {
+		t.Errorf("add_route validate = %+v, want validation", r)
+	}
+	if r := tools.AddHook(t.Context(), protocol.AddHookArgs{Hook: &world.Hook{ID: "h2", Entity: "posts", When: "before_create", Action: world.Action{Kind: world.ActionAudit}}}); !r.OK {
+		t.Errorf("add_hook audit refused: %+v", r)
+	}
+	if r := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/y", Action: world.Action{Kind: world.ActionRespondJSON}}}); !r.OK {
+		t.Errorf("add_route respond_json refused: %+v", r)
+	}
+}
+
+func TestAddPageMintsGeneration(t *testing.T) {
+	tools := newTools(t)
+	for _, path := range []string{"/a", "/b"} {
+		if res := tools.AddPage(context.Background(), protocol.AddPageArgs{Page: &world.Page{Path: path, Gen: "copied", Tree: world.Node{Kind: "div"}}}); !res.OK {
+			t.Fatalf("AddPage %s: %+v", path, res)
+		}
+	}
+	var a, b string
+	tools.Live().ReadSession(func(s *journal.Session) { a, b = s.World.Pages["/a"].Gen, s.World.Pages["/b"].Gen })
+	if a == "" || a == "copied" || b == "copied" || a == b {
+		t.Fatalf("generations = %q, %q, want two fresh distinct ones", a, b)
+	}
+}
+
+func runConcurrentPatchRound(t *testing.T, tools *protocol.Tools, round, n int) {
+	t.Helper()
+	want := fmt.Sprintf("r%d", round)
+	start := make(chan struct{})
+	results := make([]protocol.Result, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			results[i] = tools.UpdatePageElement(context.Background(), protocol.UpdatePageElementArgs{
+				Path: "/race", ElementID: fmt.Sprintf("p%d", i),
+				Patch: protocol.PageElementOp{Op: "set_props", SetProps: map[string]any{"text": want}},
+			})
+		})
+	}
+	close(start)
+	wg.Wait()
+	var got *world.Page
+	tools.Live().ReadSession(func(s *journal.Session) { got = world.ClonePage(s.World.Pages["/race"]) })
+	oks := 0
+	for i, r := range results {
+		if !r.OK {
+			if r.Kind != "conflict" {
+				t.Fatalf("round %d patch %d: kind %q (%s), want conflict", round, i, r.Kind, r.Error)
+			}
+			continue
+		}
+		oks++
+		if txt := got.Tree.Children[i].Props["text"]; txt != want {
+			t.Fatalf("round %d: patch %d OK but edit gone (text=%v)", round, i, txt)
+		}
+	}
+	if oks == 0 {
+		t.Fatalf("round %d: no patch applied", round)
+	}
+}
+
+func TestConcurrentPatchesKeepEdits(t *testing.T) {
+	tools := newTools(t)
+	const n = 12
+	kids := make([]world.Node, n)
+	for i := range kids {
+		kids[i] = world.Node{ID: fmt.Sprintf("p%d", i), Kind: "paragraph", Props: map[string]any{"text": "orig"}}
+	}
+	if res := tools.AddPage(context.Background(), protocol.AddPageArgs{Page: &world.Page{Path: "/race", Tree: world.Node{Kind: "div", Children: kids}}}); !res.OK {
+		t.Fatalf("AddPage: %+v", res)
+	}
+	for round := range 15 {
+		runConcurrentPatchRound(t, tools, round, n)
+	}
+}
+
+func TestPlanApprovalIsUXNudgeNotAuth(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	if res := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}}}); !res.OK {
+		t.Fatalf("add_entity: %+v", res)
+	}
+	if res := tools.DeleteEntity(ctx, protocol.DeleteEntityArgs{Name: "posts"}); res.OK || res.Kind != "needs_plan" {
+		t.Fatalf("delete without plan = %+v, want needs_plan", res)
+	}
+	if res := tools.ProposePlan(ctx, protocol.ProposePlanArgs{PlanID: "p1", Steps: []string{"drop posts"}, Targets: []journal.PlanTarget{{Op: "delete_entity", Name: "posts"}}}); !res.OK {
+		t.Fatalf("propose_plan: %+v", res)
+	}
+	if res := tools.ApprovePlan(ctx, protocol.ApprovePlanArgs{PlanID: "p1"}); !res.OK {
+		t.Fatalf("approve_plan: %+v", res)
+	}
+	if res := tools.DeleteEntity(ctx, protocol.DeleteEntityArgs{Name: "posts", PlanID: "p1"}); !res.OK {
+		t.Fatalf("delete with plan: %+v", res)
+	}
+}
+
+func TestPlansReadIsASnapshot(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	if res := tools.ProposePlan(ctx, protocol.ProposePlanArgs{PlanID: "p1", Steps: []string{"one"}}); !res.OK {
+		t.Fatalf("propose: %+v", res)
+	}
+	got := tools.WorldGet(ctx, protocol.WorldGetArgs{Path: "_plans"})
+	if !got.OK {
+		t.Fatalf("world_get: %+v", got)
+	}
+	plans, ok := got.Result.(map[string]*journal.Plan)
+	if !ok {
+		t.Fatalf("result is %T", got.Result)
+	}
+	if res := tools.ApprovePlan(ctx, protocol.ApprovePlanArgs{PlanID: "p1"}); !res.OK {
+		t.Fatalf("approve: %+v", res)
+	}
+	if res := tools.ProposePlan(ctx, protocol.ProposePlanArgs{PlanID: "p2", Steps: []string{"two"}}); !res.OK {
+		t.Fatalf("propose p2: %+v", res)
+	}
+	if plans["p1"].Approved || plans["p2"] != nil {
+		t.Fatal("subsequent plan edits leaked into previously returned _plans snapshot")
+	}
+}
+
+func TestSetThemeUpdatesWorldAppTheme(t *testing.T) {
+	tools := newTools(t)
+	if res := tools.SetTheme(context.Background(), protocol.SetThemeArgs{Theme: map[string]string{"background": "#0F172A", "primary": "#22D3EE", "primary-fg": "#0B1220"}}); !res.OK {
+		t.Fatalf("SetTheme failed: %+v", res)
+	}
+	app := tools.Live().Session().World.App
+	if app.Theme["background"] != "#0F172A" || app.Theme["primary"] != "#22D3EE" {
+		t.Errorf("theme = %v", app.Theme)
+	}
+	if res := tools.SetTheme(context.Background(), protocol.SetThemeArgs{Theme: nil}); !res.OK {
+		t.Fatalf("clear failed: %+v", res)
+	}
+	if got := tools.Live().Session().World.App.Theme; len(got) != 0 {
+		t.Errorf("Theme not cleared: %v", got)
+	}
+}
+
+func TestUnsafeThemeValueIsAValidationError(t *testing.T) {
+	if res := newTools(t).SetTheme(t.Context(), protocol.SetThemeArgs{Theme: map[string]string{"primary": "red;}"}}); res.OK || res.Kind != "validation" || !strings.Contains(res.Error, "primary") {
+		t.Errorf("refusal = %+v, want kind validation naming primary", res)
+	}
+}
+
+func TestOverlappingRouteIsConflict(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	if r := tools.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/x/{id}"}}); !r.OK {
+		t.Fatalf("first route: %+v", r)
+	}
+	if r := tools.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/{name}/y"}}); r.OK || r.Kind != "conflict" || !strings.Contains(r.Error, "GET /x/{id}") {
+		t.Fatalf("overlapping route = %+v, want conflict naming GET /x/{id}", r)
+	}
+	if r := tools.AddRoute(ctx, protocol.AddRouteArgs{Route: &world.Route{Method: "GET", Path: "/x/new"}}); !r.OK {
+		t.Fatalf("more specific route: %+v", r)
+	}
+}
+
+func TestPageOnCRUDMountIsConflict(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	if r := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}}}); !r.OK {
+		t.Fatalf("add_entity: %+v", r)
+	}
+	if r := tools.AddPage(ctx, protocol.AddPageArgs{Page: &world.Page{Path: "/api/posts", Tree: world.Node{Kind: "div"}}}); r.OK || r.Kind != "conflict" || !strings.Contains(r.Error, `"posts"`) {
+		t.Fatalf("page on CRUD mount = %+v, want conflict naming posts", r)
+	}
+}
+
+func TestEntityTableOntoPageIsConflict(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	fields := []world.Field{{Name: "title", Type: "string"}}
+	if r := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: &world.Entity{Name: "posts", Fields: fields}}); !r.OK {
+		t.Fatalf("add_entity: %+v", r)
+	}
+	if r := tools.AddPage(ctx, protocol.AddPageArgs{Page: &world.Page{Path: "/api/articles", Tree: world.Node{Kind: "div"}}}); !r.OK {
+		t.Fatalf("add_page: %+v", r)
+	}
+	if r := tools.ProposePlan(ctx, protocol.ProposePlanArgs{PlanID: "p", Steps: []string{"rename"}, Targets: []journal.PlanTarget{{Op: "update_entity", Name: "posts"}}}); !r.OK {
+		t.Fatalf("propose_plan: %+v", r)
+	}
+	if r := tools.ApprovePlan(ctx, protocol.ApprovePlanArgs{PlanID: "p"}); !r.OK {
+		t.Fatalf("approve_plan: %+v", r)
+	}
+	if r := tools.UpdateEntity(ctx, protocol.UpdateEntityArgs{PlanID: "p", Entity: &world.Entity{Name: "posts", Table: "articles", Fields: fields}}); r.OK || r.Kind != "conflict" {
+		t.Fatalf("table onto page = %+v, want conflict", r)
+	}
+}
+
+func TestEntityOnPagePathIsConflict(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	if r := tools.AddPage(ctx, protocol.AddPageArgs{Page: &world.Page{Path: "/api/posts", Tree: world.Node{Kind: "div"}}}); !r.OK {
+		t.Fatalf("add_page: %+v", r)
+	}
+	if r := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}}}); r.OK || r.Kind != "conflict" {
+		t.Fatalf("entity on page path = %+v, want conflict", r)
+	}
+}
+
+func callRecovered(fn func() protocol.Result) (res protocol.Result, panicked any) {
+	defer func() { panicked = recover() }()
+	return fn(), nil
+}
+
+func addRouteRecovered(t *testing.T, tools *protocol.Tools, method, path string) (protocol.Result, any) {
+	t.Helper()
+	return callRecovered(func() protocol.Result {
+		return tools.AddRoute(context.Background(), protocol.AddRouteArgs{Route: &world.Route{Method: method, Path: path}})
+	})
+}
+
+func addEntityRecovered(t *testing.T, tools *protocol.Tools, ent *world.Entity) (protocol.Result, any) {
+	t.Helper()
+	return callRecovered(func() protocol.Result {
+		return tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: ent})
+	})
+}
+
+func addPageRecovered(t *testing.T, tools *protocol.Tools, path string) (protocol.Result, any) {
+	t.Helper()
+	return callRecovered(func() protocol.Result {
+		return tools.AddPage(context.Background(), protocol.AddPageArgs{Page: &world.Page{Path: path, Tree: world.Node{Kind: "div"}}})
+	})
+}
+
+func simpleEntity(name string) *world.Entity {
+	return &world.Entity{Name: name, Fields: []world.Field{{Name: "title", Type: "string"}}}
+}
+
+func checkMuxPoisonRoute(t *testing.T, method, path string, needsEntity bool) {
+	t.Helper()
+	tools := newTools(t)
+	if needsEntity {
+		if er, p := addEntityRecovered(t, tools, simpleEntity("posts")); p != nil || !er.OK {
+			t.Fatalf("baseline AddEntity: panicked=%v res=%+v", p, er)
+		}
+	}
+	res, panicked := addRouteRecovered(t, tools, method, path)
+	if panicked != nil || res.OK || len(tools.Live().Session().World.Routes) != 0 {
+		t.Errorf("SECURITY: add_route(%s %s) panicked=%v ok=%v routes=%d", method, path, panicked, res.OK, len(tools.Live().Session().World.Routes))
+	}
+	if follow, fp := addEntityRecovered(t, tools, simpleEntity("comments")); fp != nil || !follow.OK {
+		t.Errorf("SECURITY: world wedged after rejected add_route: panicked=%v res=%+v", fp, follow)
+	}
+}
+
+func TestAddRouteRejectsMuxPoisonPatterns(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path string
+		needsEntity        bool
+	}{
+		{"lowercase method", "get", "/lower", false},
+		{"path without leading slash", "GET", "posts", false},
+		{"malformed wildcard", "GET", "/x/{oops", false},
+		{"conflicts with kiln openapi registration", "GET", "/openapi.json", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkMuxPoisonRoute(t, tc.method, tc.path, tc.needsEntity)
+		})
+	}
+}
+
+func TestAddPageRejectsScreenPoisonPaths(t *testing.T) {
+	for _, tc := range []struct{ name, path string }{
+		{"dynamic path without SetParams", "/users/{id}"},
+		{"catch-all not final", "/docs/{path...}/edit"},
+		{"unknown constraint", "/x/{v:string}"},
+		{"malformed catch-all constraint", "/x/{p...:int}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := newTools(t)
+			res, panicked := addPageRecovered(t, tools, tc.path)
+			_, stuck := tools.Live().Session().World.Pages[tc.path]
+			if panicked != nil || res.OK || stuck {
+				t.Errorf("SECURITY: add_page(%s) panicked=%v ok=%v stuck=%v", tc.path, panicked, res.OK, stuck)
+			}
+			if follow, fp := addEntityRecovered(t, tools, simpleEntity("comments")); fp != nil || !follow.OK {
+				t.Errorf("SECURITY: world wedged after rejected add_page: panicked=%v res=%+v", fp, follow)
+			}
+		})
+	}
+}
+
+func TestAddPageRejectsEntityMountCollisions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		entity   *world.Entity
+		pagePath string
+	}{
+		{"default table under api prefix", simpleEntity("posts"), "/api/posts"},
+		{"table override", &world.Entity{Name: "stuff", Table: "clashes", Fields: []world.Field{{Name: "title", Type: "string"}}}, "/api/clashes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := newTools(t)
+			if base, p := addEntityRecovered(t, tools, tc.entity); p != nil || !base.OK {
+				t.Fatalf("baseline AddEntity: panicked=%v res=%+v", p, base)
+			}
+			res, panicked := addPageRecovered(t, tools, tc.pagePath)
+			_, stuck := tools.Live().Session().World.Pages[tc.pagePath]
+			if panicked != nil || res.OK || stuck {
+				t.Errorf("SECURITY: add_page(%s) collided with %q: panicked=%v ok=%v stuck=%v", tc.pagePath, tc.entity.Name, panicked, res.OK, stuck)
+			}
+			if follow, fp := addPageRecovered(t, tools, "/later"); fp != nil || !follow.OK {
+				t.Errorf("SECURITY: world wedged after rejected collision: panicked=%v res=%+v", fp, follow)
+			}
+		})
+	}
+}
+
+func TestWorldGetSelectorsFailClosed(t *testing.T) {
+	tools := newTools(t)
+	if res, p := addEntityRecovered(t, tools, simpleEntity("posts")); p != nil || !res.OK {
+		t.Fatalf("baseline AddEntity: panicked=%v res=%+v", p, res)
+	}
+	for _, path := range []string{"entities.nonexistent", "entities.", "pages./../etc", "entities.posts.title", "./entities.posts", "_world", "world", "_plans.extra", "*"} {
+		res, panicked := callRecovered(func() protocol.Result {
+			return tools.WorldGet(context.Background(), protocol.WorldGetArgs{Path: path})
+		})
+		if panicked != nil || res.OK {
+			t.Errorf("SECURITY: world_get(%q) panicked=%v ok=%v", path, panicked, res.OK)
+		}
+	}
+	for _, okPath := range []string{"entities.posts", ""} {
+		if res := tools.WorldGet(context.Background(), protocol.WorldGetArgs{Path: okPath}); !res.OK {
+			t.Errorf("world_get(%q) failed: %+v", okPath, res)
+		}
+	}
+}
+
+func TestKilnToolsConcurrentUse(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	const n = 300
+	var wg sync.WaitGroup
+	var addErrs, getErrs int
+	var mu sync.Mutex
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range n {
+			if res := tools.AddPage(ctx, protocol.AddPageArgs{Page: &world.Page{Path: fmt.Sprintf("/p%d", i), Tree: world.Node{Kind: "div"}}}); !res.OK {
+				mu.Lock()
+				addErrs++
+				mu.Unlock()
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range n {
+			if res := tools.WorldGet(ctx, protocol.WorldGetArgs{Path: fmt.Sprintf("pages./p%d", i%50)}); !res.OK && res.Kind != "not_found" {
+				mu.Lock()
+				getErrs++
+				mu.Unlock()
+			}
+		}
+	}()
+	wg.Wait()
+	if addErrs > 0 || getErrs > 0 {
+		t.Fatalf("concurrent errors: add=%d get=%d", addErrs, getErrs)
+	}
+}
+
+type gatedJournal struct {
+	journal.Journal
+	mu        sync.Mutex
+	held      bool
+	entered   chan struct{}
+	release   chan struct{}
+	truncDone chan struct{}
+}
+
+func newGatedJournal(inner journal.Journal) *gatedJournal {
+	return &gatedJournal{Journal: inner, entered: make(chan struct{}), release: make(chan struct{}), truncDone: make(chan struct{}, 1)}
+}
+
+func (g *gatedJournal) hold() { g.mu.Lock(); g.held = true; g.mu.Unlock() }
+
+func (g *gatedJournal) Append(e journal.Entry) (int, error) {
+	g.mu.Lock()
+	held := g.held
+	g.mu.Unlock()
+	if held {
+		g.entered <- struct{}{}
+		<-g.release
+	}
+	return g.Journal.Append(e)
+}
+
+func (g *gatedJournal) TruncateAfter(n int) error {
+	err := g.Journal.TruncateAfter(n)
+	select {
+	case g.truncDone <- struct{}{}:
+	default:
+	}
+	return err
+}
+
+func waitRecv(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("setup broken: %s never fired", what)
+	}
+}
+
+func runSerializedGatedOp(t *testing.T, dbName string, seeds []string, opName string, op func(*protocol.Tools, context.Context) protocol.Result) (*protocol.Tools, *gatedJournal, bool) {
+	t.Helper()
+	d, cleanup, err := db.EphemeralSQLite(dbName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	gated := newGatedJournal(journal.NewMemory())
+	l, err := live.New(gated, func() *framework.App { return framework.NewApp(framework.WithDB(d)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := protocol.New(l)
+	ctx := context.Background()
+	for _, name := range seeds {
+		if res := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: simpleEntity(name)}); !res.OK {
+			t.Fatalf("seed add_entity %s: %+v", name, res)
+		}
+	}
+	gated.hold()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if res := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: simpleEntity("racer")}); !res.OK {
+			t.Errorf("racer add_entity: %+v", res)
+		}
+	}()
+	waitRecv(t, gated.entered, "racer Append")
+	opDone := make(chan struct{})
+	go func() {
+		defer wg.Done()
+		defer close(opDone)
+		if res := op(tools, ctx); !res.OK {
+			t.Errorf("%s: %+v", opName, res)
+		}
+	}()
+	select {
+	case <-opDone:
+		t.Errorf("SECURITY: [kiln-undo-reset-outside-funnel] %s returned while Apply was parked under Live mutex", opName)
+		close(gated.release)
+		wg.Wait()
+		return tools, gated, false
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(gated.release)
+	wg.Wait()
+	waitRecv(t, opDone, opName+" completion")
+	return tools, gated, true
+}
+
+func TestResetSessionSerializesApply(t *testing.T) {
+	tools, gated, ok := runSerializedGatedOp(t, "kiln-reset-serial", []string{"posts"}, "ResetSession", func(tl *protocol.Tools, ctx context.Context) protocol.Result {
+		return tl.ResetSession(ctx, protocol.ResetSessionArgs{})
+	})
+	if !ok {
+		return
+	}
+	if n, err := gated.Len(); err != nil || n != 0 {
+		t.Errorf("SECURITY: ResetSession left %d entries (err=%v)", n, err)
+	}
+	var racerSurvived bool
+	tools.Live().ReadSession(func(sess *journal.Session) { _, racerSurvived = sess.World.Entities["racer"] })
+	if racerSurvived {
+		t.Error("SECURITY: racer survived reset_session")
+	}
+}
+
+func TestUndoSerializesApply(t *testing.T) {
+	tools, gated, ok := runSerializedGatedOp(t, "kiln-undo-serial", []string{"alpha", "beta"}, "Undo", func(tl *protocol.Tools, ctx context.Context) protocol.Result {
+		return tl.Undo(ctx, protocol.UndoArgs{})
+	})
+	if !ok {
+		return
+	}
+	entries, err := gated.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Kind != journal.KindWorldEdit || e.Op != journal.OpAddEntity {
+			continue
+		}
+		var p journal.AddEntityPayload
+		if err := e.Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Entity != nil && p.Entity.Name == "racer" {
+			t.Errorf("SECURITY: racer entry survived Undo")
+		}
+	}
+	if _, ok := tools.Live().Session().World.Entities["racer"]; ok {
+		t.Error("SECURITY: racer entity survived Undo")
+	}
+}
+
+func TestUpdateEntityPlanGate(t *testing.T) {
+	tools := newTools(t)
+	ctx := context.Background()
+	if res := tools.AddEntity(ctx, protocol.AddEntityArgs{Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}, {Name: "body", Type: "text"}}}}); !res.OK {
+		t.Fatalf("add_entity: %+v", res)
+	}
+	if res := tools.UpdateEntity(ctx, protocol.UpdateEntityArgs{Entity: simpleEntity("posts")}); res.OK || res.Kind != "needs_plan" {
+		t.Errorf("SECURITY: ungated update_entity = %+v, want needs_plan", res)
+	}
+	got := tools.WorldGet(ctx, protocol.WorldGetArgs{Path: "entities.posts"})
+	if !got.OK {
+		t.Fatalf("world_get: %+v", got)
+	}
+	if ent, ok := got.Result.(*world.Entity); !ok || len(ent.Fields) != 2 {
+		t.Errorf("SECURITY: posts fields changed without plan: %+v", got.Result)
+	}
+}
+
+func newTools(t *testing.T) *protocol.Tools {
+	t.Helper()
+	return kilntest.NewTools(t, "kiln-proto")
+}
+
+func TestAddRouteRejectsLiteralResponseStatus(t *testing.T) {
+	tools := newTools(t)
+	for _, status := range []json.Number{"99", "103", "1000"} {
+		path := "/status-" + string(status)
+		res := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
+			Method: "GET", Path: path, Action: world.Action{Kind: world.ActionRespondJSON, Params: map[string]any{"status": status}},
+		}})
+		if res.OK || res.Kind != "validation" || !strings.Contains(res.Error, path) ||
+			!strings.Contains(res.Error, "respond_json status: "+string(status)+" out of range (200-999)") {
+			t.Errorf("AddRoute status %s = %+v, want route and out-of-range validation error", status, res)
+		}
+	}
+	if got := tools.Live().Session().World.Routes; len(got) != 0 {
+		t.Fatalf("rejected routes reached world: %+v", got)
+	}
+}
+
+func TestAddRouteLiteralResponseStatusMatchesResolve(t *testing.T) {
+	tools := newTools(t)
+	for _, tc := range []struct {
+		name   string
+		status any
+		wantOK bool
+	}{
+		{"zero-int", 0, false},
+		{"zero-float", float64(0), false},
+		{"zero-number", json.Number("0"), false},
+		{"negative-zero-number", json.Number("-0"), false},
+		{"fraction-float", float64(200.5), false},
+		{"fraction-number", json.Number("200.5"), false},
+		{"fraction-rounded-to-integer", json.Number("200.000000000000001"), false},
+		{"bool", true, false},
+		{"object", map[string]any{}, false},
+		{"integral-float", float64(200), true},
+		{"exponent", json.Number("2e2"), true},
+		{"decimal", json.Number("200.0"), true},
+		{"null", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := world.Action{Kind: world.ActionRespondJSON, Params: map[string]any{"status": tc.status}}
+			res := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
+				Method: "GET", Path: "/status-" + tc.name, Action: action,
+			}})
+			response, err := effect.Resolve(t.Context(), action, effect.Scope{})
+			if res.OK != tc.wantOK || (err == nil) != tc.wantOK {
+				t.Fatalf("AddRoute OK = %v (%s), Resolve error = %v, want both accept = %v", res.OK, res.Error, err, tc.wantOK)
+			}
+			if tc.wantOK && response.Status != 200 {
+				t.Fatalf("Resolve status = %d, want 200", response.Status)
+			}
+			if !tc.wantOK && res.Kind != "validation" {
+				t.Fatalf("AddRoute error kind = %q, want validation", res.Kind)
+			}
+		})
+	}
+}
+
+func TestAddEntityHappyPath(t *testing.T) {
+	tools := newTools(t)
+	res := tools.AddEntity(context.Background(), protocol.AddEntityArgs{
+		Entity: &world.Entity{
+			Name:   "posts",
+			Fields: []world.Field{{Name: "title", Type: "string", Required: true}},
+		},
+	})
+	if !res.OK {
+		t.Fatalf("expected OK, got %+v", res)
+	}
+}
+
+func TestSetScaffoldPreservesCurrentAppSpecSurfaces(t *testing.T) {
+	tools := newTools(t)
+	res := tools.SetScaffold(context.Background(), protocol.SetScaffoldArgs{
+		Nav:        []world.NavItem{{Label: "Home", Href: "/"}},
+		Endpoints:  []*world.EndpointStub{{Name: "health", Method: "GET", Path: "/healthz"}},
+		Middleware: []world.NamedStub{{Name: "request_logger"}},
+		Plugins:    []world.NamedStub{{Name: "metrics"}},
+		Helpers:    []world.NamedStub{{Name: "slug"}},
+	})
+	if !res.OK {
+		t.Fatalf("SetScaffold: %+v", res)
+	}
+	w := tools.Live().Session().World
+	if len(w.Nav) != 1 || len(w.Endpoints) != 1 || len(w.MiddlewareStubs) != 1 || len(w.Plugins) != 1 || len(w.Helpers) != 1 {
+		t.Fatalf("scaffold surface lost: %+v", w)
+	}
+}
+
+func TestAddPageRejectsSecondStylingSurface(t *testing.T) {
+	tools := newTools(t)
+	res := tools.AddPage(context.Background(), protocol.AddPageArgs{Page: &world.Page{
+		Path: "/bad", Tree: world.Node{Kind: "div", Props: map[string]any{"class": "app-local"}},
+	}})
+	if res.OK || res.Kind != "validation" {
+		t.Fatalf("app-local class should be rejected, got %+v", res)
+	}
+}
+
+func TestAddEntityDuplicate(t *testing.T) {
+	tools := newTools(t)
+	posts := &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}}
+	res := tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: posts})
+	if !res.OK {
+		t.Fatalf("first add: %+v", res)
+	}
+	res = tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: posts})
+	if res.OK {
+		t.Fatal("duplicate should fail")
+	}
+	if res.Kind != "conflict" {
+		t.Errorf("kind = %q, want conflict", res.Kind)
+	}
+}
+
+func TestAddFieldUnknownEntity(t *testing.T) {
+	tools := newTools(t)
+	res := tools.AddField(context.Background(), protocol.AddFieldArgs{
+		Entity: "missing",
+		Field:  world.Field{Name: "x", Type: "string"},
+	})
+	if res.OK {
+		t.Fatal("expected failure")
+	}
+	if res.Kind != "not_found" {
+		t.Errorf("kind = %q, want not_found", res.Kind)
+	}
+}
+
+func TestDeleteEntityRequiresApprovedPlan(t *testing.T) {
+	tools := newTools(t)
+	posts := &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}}
+	if r := tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: posts}); !r.OK {
+		t.Fatal("add: ", r)
+	}
+
+	// 1) No plan_id → needs_plan.
+	res := tools.DeleteEntity(context.Background(), protocol.DeleteEntityArgs{Name: "posts"})
+	if res.OK {
+		t.Fatal("first call without plan must be blocked")
+	}
+	if res.Kind != "needs_plan" {
+		t.Errorf("kind = %q, want needs_plan", res.Kind)
+	}
+
+	// 2) Propose a plan but don't approve → still blocked.
+	if r := tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
+		PlanID:  "p1",
+		Steps:   []string{"drop posts"},
+		Targets: []journal.PlanTarget{{Op: "delete_entity", Name: "posts"}},
+	}); !r.OK {
+		t.Fatal("propose: ", r)
+	}
+	res = tools.DeleteEntity(context.Background(), protocol.DeleteEntityArgs{Name: "posts", PlanID: "p1"})
+	if res.OK || res.Kind != "needs_plan" {
+		t.Errorf("unapproved plan should block, got %+v", res)
+	}
+
+	// 3) Approved plan → succeeds.
+	if r := tools.ApprovePlan(context.Background(), protocol.ApprovePlanArgs{PlanID: "p1"}); !r.OK {
+		t.Fatal("approve: ", r)
+	}
+	res = tools.DeleteEntity(context.Background(), protocol.DeleteEntityArgs{Name: "posts", PlanID: "p1"})
+	if !res.OK {
+		t.Fatalf("approved plan should authorize delete, got %+v", res)
+	}
+
+	// 4) Replay attempt: re-add posts and try the same plan again, must block.
+	if r := tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: posts}); !r.OK {
+		t.Fatal("re-add: ", r)
+	}
+	res = tools.DeleteEntity(context.Background(), protocol.DeleteEntityArgs{Name: "posts", PlanID: "p1"})
+	if res.OK {
+		t.Errorf("plan reuse should be blocked, got OK")
+	}
+	if res.Kind != "needs_plan" {
+		t.Errorf("replay kind = %q, want needs_plan", res.Kind)
+	}
+}
+
+func TestDeleteEntityWrongTargetBlocked(t *testing.T) {
+	tools := newTools(t)
+	if r := tools.AddEntity(context.Background(), protocol.AddEntityArgs{
+		Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}},
+	}); !r.OK {
+		t.Fatal(r)
+	}
+	if r := tools.AddEntity(context.Background(), protocol.AddEntityArgs{
+		Entity: &world.Entity{Name: "users", Fields: []world.Field{{Name: "email", Type: "string"}}},
+	}); !r.OK {
+		t.Fatal(r)
+	}
+	// Plan covers users, agent tries to delete posts.
+	if r := tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
+		PlanID:  "p1",
+		Steps:   []string{"drop users"},
+		Targets: []journal.PlanTarget{{Op: "delete_entity", Name: "users"}},
+	}); !r.OK {
+		t.Fatal(r)
+	}
+	if r := tools.ApprovePlan(context.Background(), protocol.ApprovePlanArgs{PlanID: "p1"}); !r.OK {
+		t.Fatal(r)
+	}
+	res := tools.DeleteEntity(context.Background(), protocol.DeleteEntityArgs{Name: "posts", PlanID: "p1"})
+	if res.OK {
+		t.Fatalf("plan covering users must not authorize deleting posts, got %+v", res)
+	}
+}
+
+func TestRejectPlanBlocksApproval(t *testing.T) {
+	tools := newTools(t)
+	if r := tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
+		PlanID:  "p1",
+		Steps:   []string{"drop posts"},
+		Targets: []journal.PlanTarget{{Op: "delete_entity", Name: "posts"}},
+	}); !r.OK {
+		t.Fatal(r)
+	}
+	if r := tools.RejectPlan(context.Background(), protocol.RejectPlanArgs{PlanID: "p1", Reason: "not now"}); !r.OK {
+		t.Fatal(r)
+	}
+	if r := tools.ApprovePlan(context.Background(), protocol.ApprovePlanArgs{PlanID: "p1"}); r.OK {
+		t.Fatal("approve after reject must fail")
+	}
+}
+
+func TestWorldGetReturnsCurrentState(t *testing.T) {
+	tools := newTools(t)
+	if r := tools.AddEntity(context.Background(), protocol.AddEntityArgs{
+		Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}},
+	}); !r.OK {
+		t.Fatal(r)
+	}
+	res := tools.WorldGet(context.Background(), protocol.WorldGetArgs{})
+	if !res.OK {
+		t.Fatalf("WorldGet: %+v", res)
+	}
+	w, ok := res.Result.(*world.World)
+	if !ok {
+		t.Fatalf("Result type = %T", res.Result)
+	}
+	if _, exists := w.Entities["posts"]; !exists {
+		t.Error("posts missing from WorldGet")
+	}
+}
+
+func TestWorldGetWithPath(t *testing.T) {
+	tools := newTools(t)
+	tools.AddEntity(context.Background(), protocol.AddEntityArgs{
+		Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}},
+	})
+	res := tools.WorldGet(context.Background(), protocol.WorldGetArgs{Path: "entities.posts"})
+	if !res.OK {
+		t.Fatalf("path get: %+v", res)
+	}
+	ent, ok := res.Result.(*world.Entity)
+	if !ok {
+		t.Fatalf("type = %T, want *world.Entity", res.Result)
+	}
+	if ent.Name != "posts" {
+		t.Errorf("got %q", ent.Name)
+	}
+}
+
+func TestPlanProposeApprove(t *testing.T) {
+	tools := newTools(t)
+	res := tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
+		PlanID: "p1",
+		Steps:  []string{"add posts", "add comments"},
+		Reason: "user wants a blog",
+	})
+	if !res.OK {
+		t.Fatalf("propose: %+v", res)
+	}
+	res = tools.ApprovePlan(context.Background(), protocol.ApprovePlanArgs{PlanID: "p1"})
+	if !res.OK {
+		t.Fatalf("approve: %+v", res)
+	}
+	res = tools.ApprovePlan(context.Background(), protocol.ApprovePlanArgs{PlanID: "missing"})
+	if res.OK {
+		t.Fatal("approving unknown plan should fail")
+	}
+}
+
+func TestUndoTruncatesJournal(t *testing.T) {
+	tools := newTools(t)
+	tools.AddEntity(context.Background(), protocol.AddEntityArgs{
+		Entity: &world.Entity{Name: "posts", Fields: []world.Field{{Name: "title", Type: "string"}}},
+	})
+	tools.AddField(context.Background(), protocol.AddFieldArgs{
+		Entity: "posts",
+		Field:  world.Field{Name: "body", Type: "text"},
+	})
+	res := tools.Undo(context.Background(), protocol.UndoArgs{})
+	if !res.OK {
+		t.Fatalf("undo: %+v", res)
+	}
+	w := tools.WorldGet(context.Background(), protocol.WorldGetArgs{}).Result.(*world.World)
+	if len(w.Entities["posts"].Fields) != 1 {
+		t.Errorf("after undo, fields = %d, want 1", len(w.Entities["posts"].Fields))
+	}
+}
+
+func TestChatRecordsMessages(t *testing.T) {
+	tools := newTools(t)
+	if r := tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "hello"}); !r.OK {
+		t.Fatal(r)
+	}
+	if r := tools.Chat(context.Background(), protocol.ChatArgs{Role: "assistant", Text: "hi back"}); !r.OK {
+		t.Fatal(r)
+	}
+	w := tools.WorldGet(context.Background(), protocol.WorldGetArgs{Path: "_chat"})
+	if !w.OK {
+		t.Fatalf("worldget _chat: %+v", w)
+	}
+	chat, ok := w.Result.([]journal.ChatEvent)
+	if !ok {
+		t.Fatalf("type = %T", w.Result)
+	}
+	if len(chat) != 2 {
+		t.Errorf("expected 2 chat events, got %d", len(chat))
+	}
+}
+
+func TestToolsListAndDescribe(t *testing.T) {
+	tools := newTools(t)
+	all := tools.List()
+	if len(all) == 0 {
+		t.Fatal("List returned no tools")
+	}
+	for _, name := range []string{"world_get", "add_entity", "delete_entity", "undo"} {
+		if _, ok := tools.Describe(name); !ok {
+			t.Errorf("missing tool descriptor for %q", name)
+		}
 	}
 }

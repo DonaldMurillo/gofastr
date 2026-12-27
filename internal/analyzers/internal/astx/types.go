@@ -9,8 +9,6 @@ import (
 
 var errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
-// DerefAll strips any number of pointer levels from t without unwrapping
-// type aliases.
 func DerefAll(t types.Type) types.Type {
 	for {
 		p, ok := t.(*types.Pointer)
@@ -21,8 +19,6 @@ func DerefAll(t types.Type) types.Type {
 	}
 }
 
-// IsNamedDeref reports whether t, after stripping aliases and all pointer
-// levels, is the named type pkg.name.
 func IsNamedDeref(t types.Type, pkg, name string) bool {
 	for t != nil {
 		t = types.Unalias(t)
@@ -35,13 +31,10 @@ func IsNamedDeref(t types.Type, pkg, name string) bool {
 	return false
 }
 
-// IsErrorType reports whether t is or implements the predeclared error
-// interface.
 func IsErrorType(t types.Type) bool {
 	return t != nil && types.Implements(t, errorIface)
 }
 
-// IsEmptyInterface reports whether t's underlying type is interface{}/any.
 func IsEmptyInterface(t types.Type) bool {
 	if t == nil {
 		return false
@@ -50,7 +43,6 @@ func IsEmptyInterface(t types.Type) bool {
 	return ok && iface.Empty()
 }
 
-// IsIntType reports whether t's underlying type is an integer basic type.
 func IsIntType(t types.Type) bool {
 	if t == nil {
 		return false
@@ -59,7 +51,6 @@ func IsIntType(t types.Type) bool {
 	return ok && b.Info()&types.IsInteger != 0
 }
 
-// IsBoolType reports whether t's underlying type is a boolean basic type.
 func IsBoolType(t types.Type) bool {
 	if t == nil {
 		return false
@@ -68,7 +59,6 @@ func IsBoolType(t types.Type) bool {
 	return ok && b.Info()&types.IsBoolean != 0
 }
 
-// ParamObjects collects every named parameter object of ft.
 func ParamObjects(pass *analysis.Pass, ft *ast.FuncType) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	if ft == nil || ft.Params == nil {
@@ -84,8 +74,6 @@ func ParamObjects(pass *analysis.Pass, ft *ast.FuncType) map[types.Object]bool {
 	return out
 }
 
-// ParamIndexes maps each named parameter object of ft to its zero-based
-// positional index.
 func ParamIndexes(pass *analysis.Pass, ft *ast.FuncType) map[types.Object]int {
 	out := map[types.Object]int{}
 	if ft == nil || ft.Params == nil {

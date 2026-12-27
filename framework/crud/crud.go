@@ -39,7 +39,6 @@ func getHandlerUser(ctx context.Context) (any, bool) {
 	return handler.GetUser(ctx)
 }
 
-// beforeHookError is a Before hook's rejection; hookRefusal answers it.
 type beforeHookError struct{ err error }
 
 func (e *beforeHookError) Error() string { return e.err.Error() }
@@ -81,9 +80,6 @@ func changedMidWrite(err error) bool {
 	return errors.Is(err, ErrReentrantMove) || errors.Is(err, errImageSourceChanged)
 }
 
-// hookRefusal answers a Before hook's returned error. A *handler.Error
-// comes first: as in handler.WriteError, the cause it wraps, a
-// ValidationError included, stays out of the body.
 func hookRefusal(ctx context.Context, err error, fieldKey func(string) string) refusal {
 	code := hookErrorStatus(err)
 	he, ok := errors.AsType[*handler.Error](err)
@@ -354,7 +350,6 @@ func (ch *CrudHandler) jsonKeysFor(cols []string) []string {
 	return convertedKeys(cols, ch.convertKey)
 }
 
-// convertKey is a column's wire key: its WireName, else the column in the JSONCase.
 func (ch *CrudHandler) convertKey(col string) string {
 	if wk, ok := ch.snapshot().wireKeyOf[col]; ok {
 		return wk
@@ -411,8 +406,6 @@ func (ch *CrudHandler) convertKeyRaw(col string) string {
 	}
 }
 
-// itemKeyFoldsUnambiguous refuses two keys of a batch item that fold onto
-// one column, naming both in sorted order.
 func (ch *CrudHandler) itemKeyFoldsUnambiguous(item map[string]any) error {
 	seen := make(map[string]string, len(item))
 	for _, k := range slices.Sorted(maps.Keys(item)) {
@@ -425,7 +418,6 @@ func (ch *CrudHandler) itemKeyFoldsUnambiguous(item map[string]any) error {
 	return nil
 }
 
-// wireKeyColumn is the column a wire key lands on.
 func (ch *CrudHandler) wireKeyColumn(key string) string {
 	if col, ok := ch.snapshot().columnOfWire[key]; ok {
 		return col
@@ -705,8 +697,6 @@ func (ch *CrudHandler) scanListRows(rows *sql.Rows, cols []string, pool bool) ([
 	return results, nil, err
 }
 
-// searchWhereClausesQ is ?q= as Where clauses. A non-blank ?q= on an entity
-// with no SearchFields is refused, unless ?q= is the entity's own filter.
 func (ch *CrudHandler) searchWhereClausesQ(q url.Values) ([]hook.WhereClause, error) {
 	if len(ch.Entity.Config.SearchFields) == 0 && ch.ownsQParam() {
 		return nil, nil
@@ -729,8 +719,6 @@ func (ch *CrudHandler) searchWhereClausesQ(q url.Values) ([]hook.WhereClause, er
 	return wheres, nil
 }
 
-// ownsQParam reports whether ?q= names a queryable (not Hidden, not NoQuery)
-// column or an AllowedFilterParams entry.
 func (ch *CrudHandler) ownsQParam() bool {
 	for _, f := range ch.queryFields() {
 		if !f.Hidden && !f.NoQuery && (f.Name == "q" || f.WireName == "q") {
@@ -926,13 +914,10 @@ func (ch *CrudHandler) Update() http.HandlerFunc {
 	}
 }
 
-// writeUpdated answers a committed update's row through the AfterGet hooks,
-// or its id alone when the caller may not read it or a hook fails.
 func (ch *CrudHandler) writeUpdated(w http.ResponseWriter, r *http.Request, result map[string]any, hidden bool) {
 	ch.writeRow(w, r, http.StatusOK, result, hidden, "update")
 }
 
-// writeRow is writeUpdated for the write named surface, answering status.
 func (ch *CrudHandler) writeRow(w http.ResponseWriter, r *http.Request, status int, result map[string]any, hidden bool, surface string) {
 	var resp map[string]any
 	if hidden || ch.getScopeHidesRow(r, result) {
@@ -1018,16 +1003,13 @@ func NewValidationError(fields map[string][]schema.Violation) *ValidationError {
 	return &ValidationError{fields: fields}
 }
 
-// validationFailed heads every validation-shaped refusal.
 var validationFailed = schema.Violation{Reason: handler.ReasonValidationFailed}
 
-// Sentinel errors for CRUD flows.
 var (
 	errNotFound         = errors.New("not found")
 	errNoFieldsToUpdate = errors.New("no fields to update")
 )
 
-// refusal is one error response; HTTP routes and batch items share it.
 type refusal struct {
 	code                 int
 	text                 string // "error"
@@ -1047,7 +1029,6 @@ func (f refusal) body() map[string]any {
 	return body
 }
 
-// phraseRefusal is reason translated into ctx's locale, with its code.
 func phraseRefusal(ctx context.Context, code int, reason i18n.Phrase, params ...map[string]any) refusal {
 	return refusal{code: code, text: reason.Text(ctx, params...), reason: reason.Code()}
 }
@@ -1070,8 +1051,6 @@ func writeCRUDError(w http.ResponseWriter, r *http.Request, err error, wireKeys 
 	writeErrorBody(w, r, f.code, f.body())
 }
 
-// crudRefusal maps a CRUD-flow error to its status; an unknown one is a
-// generic 500 whose text stays in the log.
 func crudRefusal(ctx context.Context, err error, wireKeys ...func(string) string) refusal {
 	fieldKey := func(column string) string {
 		if len(wireKeys) > 0 {
@@ -1154,20 +1133,16 @@ func errContainsAny(err error, sigs ...string) bool {
 	return false
 }
 
-// isUniqueViolation sniffs the drivers' UNIQUE-violation messages.
 func isUniqueViolation(err error) bool {
 	return errContainsAny(err, "UNIQUE constraint failed", "duplicate key value", "Error 1062")
 }
 
-// isForeignKeyViolation sniffs the drivers' FOREIGN KEY-violation messages.
 func isForeignKeyViolation(err error) bool {
 	return errContainsAny(err, "FOREIGN KEY constraint failed", "violates foreign key constraint", "SQLSTATE 23503", "Error 1451", "Error 1452")
 }
 
 const defaultListSize = 20
 
-// parsePaginationValues reads ?page and ?limit (alias ?per_page, ?limit wins),
-// defaulting to 1 and 20 and clamping the size to listLimitCap.
 func parsePaginationValues(q url.Values, entityMax int) (page, perPage int) {
 	sizeParam := q.Get("limit")
 	if sizeParam == "" {
@@ -1176,7 +1151,6 @@ func parsePaginationValues(q url.Values, entityMax int) (page, perPage int) {
 	return pagination.ParsePositiveInt(q.Get("page"), 1), pagination.ParseLimit(sizeParam, defaultListSize, listLimitCap(entityMax))
 }
 
-// explicitOffsetValues reads a non-negative ?offset=.
 func explicitOffsetValues(q url.Values) (int, bool) {
 	v := q.Get("offset")
 	if v == "" {
@@ -1189,7 +1163,6 @@ func explicitOffsetValues(q url.Values) (int, bool) {
 	return n, true
 }
 
-// maxListOffset is MaxOffset, or the page cap × 1000.
 func (ch *CrudHandler) maxListOffset() int {
 	if ch.MaxOffset > 0 {
 		return ch.MaxOffset
@@ -1197,8 +1170,6 @@ func (ch *CrudHandler) maxListOffset() int {
 	return listLimitCap(ch.Entity.Config.Pagination.MaxListLimit) * 1000
 }
 
-// requireBoundedOffset refuses with 400 a skip, explicit or page-derived,
-// past maxListOffset, reckoned exactly at any size.
 func (ch *CrudHandler) requireBoundedOffset(w http.ResponseWriter, r *http.Request, rawOffset, rawPage string, perPage int) bool {
 	offset := requestedOffset(rawOffset, rawPage, perPage)
 	if offset.Cmp(big.NewInt(int64(ch.maxListOffset()))) <= 0 {
@@ -1229,8 +1200,6 @@ func requestedOffset(rawOffset, rawPage string, perPage int) *big.Int {
 	return new(big.Int)
 }
 
-// listLimitCap is the per-request row cap of every list path: 100, or
-// MaxListLimit up to streamListThreshold.
 func listLimitCap(entityMax int) int {
 	if entityMax > 0 {
 		return min(entityMax, streamListThreshold)
@@ -1291,8 +1260,6 @@ func convertValue(v any) any {
 	return v
 }
 
-// databaseBoolColumns marks the columns whose database type is boolean, so
-// an integer column holding 0 or 1 stays an integer.
 func databaseBoolColumns(rows *sql.Rows, n int) []bool {
 	out := make([]bool, n)
 	types, err := rows.ColumnTypes()
@@ -1361,7 +1328,6 @@ func convertDatabaseValue(v any, boolean bool) any {
 	}
 }
 
-// textIsTrue accepts only "true" and "1", trimmed and in any case.
 func textIsTrue(s string) bool {
 	s = strings.TrimSpace(s)
 	return strings.EqualFold(s, "true") || s == "1"
@@ -1380,7 +1346,6 @@ func writeBadQuery(w http.ResponseWriter, r *http.Request, err error) {
 	writeErrJSON(w, r, http.StatusBadRequest, err, reasonInvalidQuery)
 }
 
-// writeErrJSON answers err; a hook panic answers the generic 500.
 func writeErrJSON(w http.ResponseWriter, r *http.Request, code int, err error, frame i18n.Phrase) {
 	if isHookPanic(err) {
 		writeInternalError(w, r, "crud: internal error: %v", err)
@@ -1394,8 +1359,6 @@ func writeErrorBody(w http.ResponseWriter, r *http.Request, code int, body map[s
 	writeJSONStatus(w, r, handler.ErrorStatus(code), body)
 }
 
-// writeJSONStatus marshals body before writing, so a body that cannot
-// encode answers 500.
 func writeJSONStatus(w http.ResponseWriter, r *http.Request, status int, body any) {
 	b, err := json.Marshal(body)
 	if err != nil {

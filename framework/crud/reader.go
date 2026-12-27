@@ -29,9 +29,6 @@ func (ch *CrudHandler) Reader(ctx context.Context) *Reader {
 	return &Reader{ch: ch, ctx: context.WithValue(WithReadHooks(ctx), scopedReaderKey{}, true)}
 }
 
-// shut refuses every read before its query when the entity's CRUD routes
-// are off and it does not set Exposure.Reader, or when a scope-restricted
-// caller (an API token, an embed grant) does not hold <table>:read.
 func (r *Reader) shut(op string) error {
 	if r.ch.readerShut() {
 		return fmt.Errorf("%s %s: CRUD routes are off and Exposure.Reader is not set: %w", op, r.ch.Entity.GetName(), ErrForbidden)

@@ -17,7 +17,6 @@
 16 battery/auth/passkey.go (*PasskeyPlugin).checkAssertion
 16 battery/auth/password.go parseArgon2PHC
 27 battery/auth/policy_test.go TestSessionPolicy_NextPathEdgeCases
-16 battery/auth/session_race_security_test.go TestMemSession_GetVsMarkersNoRace
 39 battery/auth/twofa.go (*TwoFAPlugin).RequireTwoFA
 17 battery/auth/verify_private.go VerifyAuthEntitiesPrivate
 42 battery/auth/webauthn.go (*cborDecoder).item
@@ -41,9 +40,6 @@
 17 battery/desktop/desktoptest/native.go NativeMain
 20 battery/desktop/handshake.go (*Battery).gateMiddleware
 21 battery/desktop/internal/fakecgo/fakecgo_shared_test.go TestThreadsAndGC
-27 battery/desktop/internal/ffi/bgcallback_linux_test.go TestCallbackFromForeignThread
-16 battery/desktop/internal/ffi/gc_darwin_test.go TestGCCallbackSurvival
-16 battery/desktop/internal/ffi/gc_linux_test.go TestGCCallbackSurvival
 20 battery/desktop/internal/gtk/gtk_linux.go load
 18 battery/desktop/internal/objc/msgsend_darwin_test.go TestFoundationMessageABI
 23 battery/desktop/internal/objc/spike_e2e_test.go (*scenario).run
@@ -107,7 +103,6 @@
 40 battery/desktop/linux/tray_native_linux_test.go TestNativeTray
 52 battery/desktop/linux/tray_protocol_linux.go (*trayBroker).method
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
-60 battery/desktop/macos/frame_scope_darwin_security_test.go frameScopeCheck
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
 18 battery/desktop/macos/shell_darwin_menu.go (*darwinShell).buildMenu
 18 battery/desktop/macos/shell_darwin_native.go (*darwinShell).ActivateMenu
@@ -136,7 +131,6 @@
 18 battery/desktop/windows/shell_windows.go (*winShell).installBootstrap
 17 battery/desktop/windows/shell_windows.go (*winShell).openWebViewWindow
 135 battery/desktop/windows/shell_windows.go wndProc
-16 battery/desktop/windows/tray_registration_test.go TestTrayLifecycleDecisions
 36 battery/desktop/windows/window_windows.go (*winWindow).EvalAsync
 24 battery/desktop/windows/window_windows.go (*winWindow).Snapshot
 74 battery/email/message.go buildMessage
@@ -153,7 +147,6 @@
 27 battery/relay/proxy.go guardedDialContext
 27 battery/relay/relay.go New
 18 battery/relay/relay.go validateUpstreamURL
-19 battery/relay/security_test.go TestHostileTailsRejectedOrStayOnHost
 18 battery/relay/tail.go validateTail
 19 battery/rtc/rtc.go New
 17 battery/rtc/turn.go validEndpointPort
@@ -228,7 +221,6 @@
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
 30 cmd/gofastr/examples_appspec_test.go exerciseGeneratedApp
-17 cmd/gofastr/internal/agentscmd/agents_args_test.go TestAgentsVerbsRefuseFlagsAndExtraArgs
 19 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).node
 24 cmd/gofastr/internal/appgen/a11y_blocks.go (*a11yMapper).siblings
 31 cmd/gofastr/internal/appgen/a11y_snapshot.go parseAriaSnapshot
@@ -284,7 +276,6 @@
 35 cmd/gofastr/internal/auditcmd/audit_a11y_axe.go discoverA11yPages
 21 cmd/gofastr/internal/auditcmd/audit_a11y_test.go TestAuditA11yReadsPasswordOnlyForValidatedRuntime
 22 cmd/gofastr/internal/cli/flags.go ParseFlags
-16 cmd/gofastr/internal/cli/json_test.go TestJSONSessionOwnsStdout
 27 cmd/gofastr/internal/cli/raw_print_test.go (inertness).inert
 56 cmd/gofastr/internal/cli/raw_print_test.go TestNoRawRepoTextReachesTheTerminal
 49 cmd/gofastr/internal/cli/styled_arg_test.go TestNoStyledArgumentReachesAStatusHelper
@@ -320,9 +311,6 @@
 18 cmd/gofastr/internal/newcmd/new_compiles_test.go TestScaffoldHandlerPackageImports
 23 cmd/gofastr/internal/newcmd/new_compiles_test.go TestScaffoldHandlerPreservesModuleFiles
 17 cmd/gofastr/internal/newcmd/new_compiles_test.go TestScaffoldHandlerTestPackageScope
-16 cmd/gofastr/internal/newcmd/new_handler_security_test.go TestNewHandlerRedNameIdentifier
-16 cmd/gofastr/internal/newcmd/new_handler_symlink_security_test.go TestNewHandlerRefusesALeafLinkOutOfTheProject
-16 cmd/gofastr/internal/newcmd/new_symlink_security_test.go TestNewHandlerStaysInsideTheProject
 16 cmd/gofastr/internal/plugincmd/dispatch.go DispatchNamespace
 16 cmd/gofastr/internal/plugincmd/dispatch.go HelpSummaryLines
 24 cmd/gofastr/internal/plugincmd/plugin.go computeApprovedGrants
@@ -362,7 +350,6 @@
 31 cmd/gofastr/internal/upgradecmd/upgrade.go RunUpgrade
 22 cmd/gofastr/internal/upgradecmd/upgrade.go parseUpgradeArgs
 23 cmd/gofastr/internal/upgradecmd/upgrade.go renderNotes
-16 cmd/gofastr/internal/verifycmd/catalog_golden_test.go TestVerifyCatalogOutputMatchesGolden
 20 cmd/gofastr/internal/verifycmd/provenance.go ScanProvenance
 17 cmd/gofastr/internal/verifycmd/verify.go runGoVet
 27 cmd/gofastr/internal/verifycmd/verify_test.go TestParseVerifyArgs
@@ -668,8 +655,6 @@
 66 framework/contracts/internal/codetext/codetext.go scan
 18 framework/contracts/internal/docgate/rule_count_test.go TestAdvertisedRuleCountMatchesTheCatalog
 17 framework/cron/cron.go parseFieldPart
-36 framework/crud/timestamp_layout_test.go TestLegacyTimestampLayouts
-17 framework/crud/timestamp_layout_test.go TestTypedQueryRefusesLegacyTimestamps
 18 framework/dev/htmlinject.go documentScripts
 57 framework/docs/doc_idents_test.go (*goIndex).checkDoc
 54 framework/docs/doc_idents_test.go TestGoCommentsNameRealIdentifiers
@@ -731,14 +716,10 @@
 17 framework/filter/filter.go ParseSortValues
 48 framework/filter/predicate.go parseNode
 23 framework/filter/validate.go validateLeaf
-22 framework/gallery/demo_form_test.go TestDemoFormsRedirectToDemo
-28 framework/gallery/demo_ids_test.go TestDemosWriteEachIDOnceAndResolveTheirReferences
 16 framework/gallery/icon_demo.go RenderIconCatalog
-23 framework/gallery/icon_demo_test.go TestIconCatalogSearchAndCategory
 33 framework/headless/behavior_test.go TestEveryDeclaredHookIsBoundOrForTheStylesheet
 28 framework/headless/behavior_test.go TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers
 19 framework/headless/behavior_test.go TestEveryRenderedHookInGoIsDeclared
-17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
 16 framework/headless/harness_test.go TestATextBindNeedsAFillablePart
 16 framework/headless/harness_test.go TestEveryCaseMeetsTheUniversalContract
 31 framework/headless/harness_test.go TestEveryControlHasAName
@@ -781,7 +762,6 @@
 22 framework/internal/testdb/testdb.go Open
 17 framework/internal/wstest/wstest_test.go TestMaskedTextFrameIsAValidClientFrame
 51 framework/isolation/isolation.go loadConfig
-40 framework/isolation/postgres_query_dsn_test.go TestPostgresQueryDatabaseIsIsolated
 27 framework/localapp/data_test.go TestOpenDBInAnOddlyNamedDir
 37 framework/localentity/localentity.go Define
 56 framework/localentity/localentity.go validDefault
@@ -866,14 +846,11 @@
 25 framework/ui/placement_lowering_test.go subjectRootClass
 16 framework/ui/pricing.go PricingCard
 23 framework/ui/record_summary.go RecordSummary
-19 framework/ui/reduced_motion_test.go mediaBlocks
 22 framework/ui/segmented.go SegmentedControl
-19 framework/ui/styles_ring_vars_test.go TestSheetVarsNameDeclaredTokens
 17 framework/ui/tabnav.go TabNav
 22 framework/ui/theme/options_test.go TestComponentOptionsStringParseRoundTrip
 24 framework/ui/theme/options_test.go TestOptionsCatalogueCoversTheFlattenedVocabulary
 19 framework/ui/toast.go AddToast
-19 framework/ui/token_references_test.go TestEveryThemeTokenReferenceResolves
 29 framework/ui/video.go Video
 16 framework/uihost/agentready.go (*UIHost).writeAgentLinkHeaders
 32 framework/uihost/agentready.go readAcceptPreferences
@@ -1277,8 +1254,6 @@
 25 kiln/chat/chat_security_test.go attrNames
 16 kiln/chat/chat_test.go TestStatusEndpointDefaults
 20 kiln/chat/chat_test.go TestToolJournalKeepsBigIntegers
-27 kiln/chat/events_seats_security_test.go TestKilnEventsSeatCapped
-16 kiln/chat/world_get_redact_test.go TestWorldGetRedactsSecrets
 17 kiln/effect/response_security_test.go TestInformationalStatusRejected
 41 kiln/expr/eval.go arith
 20 kiln/expr/expr_security_test.go TestBuiltinsTotalOnHostileArgs

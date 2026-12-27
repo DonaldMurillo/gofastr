@@ -10,9 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
-// Holds reports whether knowing expr evaluated to wantTrue implies the
-// property checked by leaf. It propagates polarity through parentheses,
-// unary !, &&, and ||.
 func Holds(expr ast.Expr, wantTrue bool, leaf func(e ast.Expr, wantTrue bool) bool) bool {
 	if expr == nil {
 		return false
@@ -28,7 +25,6 @@ func Holds(expr ast.Expr, wantTrue bool, leaf func(e ast.Expr, wantTrue bool) bo
 }
 
 func holdsLogical(be *ast.BinaryExpr, wantTrue bool, leaf func(ast.Expr, bool) bool) bool {
-	// Knowing (A && B) is true or (A || B) is false means BOTH sides hold.
 	conjunctive := (be.Op == token.LAND && wantTrue) || (be.Op == token.LOR && !wantTrue)
 	if conjunctive {
 		return Holds(be.X, wantTrue, leaf) || Holds(be.Y, wantTrue, leaf)
@@ -36,8 +32,6 @@ func holdsLogical(be *ast.BinaryExpr, wantTrue bool, leaf func(ast.Expr, bool) b
 	return Holds(be.X, wantTrue, leaf) && Holds(be.Y, wantTrue, leaf)
 }
 
-// Compare extracts a comparison expression normalized for wantTrue: when
-// wantTrue is false, the operator is logically negated.
 func Compare(expr ast.Expr, wantTrue bool) (left, right ast.Expr, op token.Token, ok bool) {
 	be, ok := ast.Unparen(expr).(*ast.BinaryExpr)
 	if !ok || !astx.IsComparison(be.Op) {
@@ -50,7 +44,6 @@ func Compare(expr ast.Expr, wantTrue bool) (left, right ast.Expr, op token.Token
 	return be.X, be.Y, op, true
 }
 
-// NegateOp returns the logical negation of a comparison operator.
 func NegateOp(op token.Token) token.Token {
 	switch op {
 	case token.EQL:
@@ -69,8 +62,6 @@ func NegateOp(op token.Token) token.Token {
 	return op
 }
 
-// FlipOp returns the comparison operator obtained by swapping operands
-// (e.g. a < b becomes b > a).
 func FlipOp(op token.Token) token.Token {
 	switch op {
 	case token.LSS:

@@ -106,8 +106,6 @@ func (q *TypedQuery[T]) requireTenantCtx(ctx context.Context) error {
 	return q.handler.requireTenantContext(ctx)
 }
 
-// applyNested resolves and scopes the query's nested filters, if any, and
-// appends them to where, the Where method of the statement builder in use.
 func (q *TypedQuery[T]) applyNested(ctx context.Context, where func(sql string, args ...any)) error {
 	if len(q.nestedFilters) == 0 {
 		return nil
@@ -123,7 +121,6 @@ func (q *TypedQuery[T]) applyNested(ctx context.Context, where func(sql string, 
 	return nil
 }
 
-// applyWheres appends the explicit Where chain and then any nested filters.
 func (q *TypedQuery[T]) applyWheres(ctx context.Context, where func(sql string, args ...any)) error {
 	for _, c := range q.wheres {
 		where(c.SQL(), c.Args()...)
@@ -266,7 +263,6 @@ func unmarshalRowToStruct(m map[string]any, dest any) error {
 
 var timeType = reflect.TypeOf(time.Time{})
 
-// widenDates spells each YYYY-MM-DD string t decodes into a time.Time as RFC 3339 midnight.
 func widenDates(v any, t reflect.Type) any {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()

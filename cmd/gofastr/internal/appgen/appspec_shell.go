@@ -98,9 +98,6 @@ func RenderAppSpecApp(bp appspec.AppSpec) string {
 	return appSpecChromeWithPhrases(g.sb.String(), g.bp.PhraseCollector())
 }
 
-// shellGen writes app.go. newShellGen computes every flag before the
-// import block is written, since the block's conditions can see only what
-// is declared above them.
 type shellGen struct {
 	bp   appspec.AppSpec
 	sb   strings.Builder

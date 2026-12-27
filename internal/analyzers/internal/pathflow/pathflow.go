@@ -18,7 +18,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/localflow"
 )
 
-// Thin forwarding wrappers for analyzers not yet migrated directly to astx/localflow.
 func CollectFuncs(pass *analysis.Pass) map[string][]*ast.FuncDecl { return astx.CollectFuncs(pass) }
 func IsTestFile(pass *analysis.Pass, f *ast.File) bool            { return astx.IsTestFile(pass, f) }
 func InTestFile(pass *analysis.Pass, n ast.Node) bool             { return astx.InTestFile(pass, n) }
@@ -35,7 +34,6 @@ func ParamIndexes(pass *analysis.Pass, decl *ast.FuncDecl) map[types.Object]int 
 	return astx.ParamIndexes(pass, decl.Type)
 }
 
-// Resolve follows local bindings starting at depth up to depth 8.
 func Resolve(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, depth int) ast.Expr {
 	if depth >= 8 {
 		return e
@@ -43,8 +41,6 @@ func Resolve(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, d
 	return localflow.Resolve(pass, e, bound, 8-depth)
 }
 
-// Bindings maps each local defined by a single-RHS assignment or var
-// initializer to its last binding.
 func Bindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]ast.Expr {
 	bound := map[types.Object]ast.Expr{}
 	if body == nil {
@@ -82,7 +78,6 @@ func nonBlankIdentObj(pass *analysis.Pass, e ast.Expr) types.Object {
 	return pass.TypesInfo.ObjectOf(id)
 }
 
-// PathBindings is Bindings with self-rebinding Join and EvalSymlinks unrolled.
 func PathBindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]ast.Expr {
 	bound := Bindings(pass, body)
 	if body == nil {
@@ -144,8 +139,6 @@ func unrollSelfCall(pass *analysis.Pass, rhs ast.Expr, obj types.Object, prior a
 	return &ast.CallExpr{Fun: call.Fun, Lparen: call.Lparen, Args: args, Rparen: call.Rparen}
 }
 
-// Derived follows a path back through local bindings, filepath.Dir,
-// filepath.EvalSymlinks and Join(x, filepath.Base(y)).
 func Derived(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr) ast.Expr {
 	budget := 6
 	return derived(pass, e, bound, &budget)
@@ -211,8 +204,6 @@ func baseArg(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]ast
 	return b.Args[0]
 }
 
-// JoinsUnderRooty reports whether e resolves to a path joined under a
-// root-, base- or dir-named parameter or field with a caller component.
 func JoinsUnderRooty(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, params map[types.Object]bool, pkgFuncs map[string][]*ast.FuncDecl, isGuard GuardFunc) bool {
 	e = Derived(pass, e, bound)
 	if be, ok := e.(*ast.BinaryExpr); ok && be.Op == token.ADD {
@@ -306,7 +297,6 @@ func helperResolvesReturn(pass *analysis.Pass, decl *ast.FuncDecl, isGuard Guard
 	return found
 }
 
-// RootyRoot resolves a Join's first argument to its rooty parameter or field.
 func RootyRoot(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, params map[types.Object]bool) ast.Expr {
 	if r := RootyParamOrField(pass, e, bound, params); r != nil {
 		return r
@@ -332,7 +322,6 @@ func RootyRoot(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr,
 	return nil
 }
 
-// RootyParamIndex returns the positional index of decl's parameter named rootParam, or -1.
 func RootyParamIndex(decl *ast.FuncDecl, rootParam string) int {
 	if decl.Type.Params == nil {
 		return -1
@@ -353,7 +342,6 @@ func RootyParamIndex(decl *ast.FuncDecl, rootParam string) int {
 	return -1
 }
 
-// RootyParam returns the name of decl's first root/base/dir parameter, or "".
 func RootyParam(decl *ast.FuncDecl) string {
 	if decl.Type.Params == nil {
 		return ""
@@ -368,7 +356,6 @@ func RootyParam(decl *ast.FuncDecl) string {
 	return ""
 }
 
-// RootyParamOrField returns the root expression when e is a root/base/dir parameter or struct field.
 func RootyParamOrField(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, params map[types.Object]bool) ast.Expr {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
@@ -384,13 +371,11 @@ func RootyParamOrField(pass *analysis.Pass, e ast.Expr, bound map[types.Object]a
 	return nil
 }
 
-// RootyName matches the root/base/dir family.
 func RootyName(name string) bool {
 	l := strings.ToLower(name)
 	return strings.Contains(l, "root") || strings.Contains(l, "base") || strings.Contains(l, "dir")
 }
 
-// IsTempRoot reports whether root is bound to os.MkdirTemp or t.TempDir.
 func IsTempRoot(pass *analysis.Pass, root ast.Expr, bound map[types.Object]ast.Expr) bool {
 	id, ok := root.(*ast.Ident)
 	if !ok {
@@ -407,7 +392,6 @@ func IsTempRoot(pass *analysis.Pass, root ast.Expr, bound map[types.Object]ast.E
 	return ok && sel.Sel.Name == "TempDir"
 }
 
-// CalleeDecl resolves a call to this package's function or method declaration.
 func CalleeDecl(pass *analysis.Pass, fun ast.Expr, pkgFuncs map[string][]*ast.FuncDecl) *ast.FuncDecl {
 	fn := astx.Callee(pass, fun)
 	if fn == nil || fn.Pkg() != pass.Pkg {
@@ -444,7 +428,6 @@ func walkBound(pass *analysis.Pass, root ast.Node, bound map[types.Object]ast.Ex
 	return found
 }
 
-// MentionsParam reports whether e involves a text-carrying parameter through bound locals.
 func MentionsParam(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, params map[types.Object]bool, depth int) bool {
 	if _, ok := e.(*ast.BasicLit); ok {
 		return false
@@ -458,7 +441,6 @@ func MentionsParam(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.E
 	})
 }
 
-// MentionsCall reports whether e involves a call matching pred through bound locals.
 func MentionsCall(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, pred func(*ast.CallExpr) bool, depth int) bool {
 	return walkBound(pass, e, bound, 6-depth, func(n ast.Node, _ types.Object) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -466,7 +448,6 @@ func MentionsCall(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Ex
 	})
 }
 
-// CallerParams collects fn's parameters, nested FuncLit parameters, and range vars over them.
 func CallerParams(pass *analysis.Pass, fn *ast.FuncDecl, bound map[types.Object]ast.Expr) map[types.Object]bool {
 	params := astx.ParamObjects(pass, fn.Type)
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -481,7 +462,6 @@ func CallerParams(pass *analysis.Pass, fn *ast.FuncDecl, bound map[types.Object]
 	return params
 }
 
-// SinkParam reports which of decl's parameters a helper's sink path is.
 func SinkParam(pass *analysis.Pass, p ast.Expr, bound map[types.Object]ast.Expr, idx map[types.Object]int) (int, bool) {
 	id, ok := Derived(pass, p, bound).(*ast.Ident)
 	if !ok {
@@ -491,20 +471,16 @@ func SinkParam(pass *analysis.Pass, p ast.Expr, bound map[types.Object]ast.Expr,
 	return i, ok
 }
 
-// SinkArg is one path argument a call touches.
 type SinkArg struct {
 	Path   ast.Expr
 	Leaf   bool
 	Helper string
 }
 
-// SinkCollector returns the SinkArgs touched by call.
 type SinkCollector func(*analysis.Pass, *ast.CallExpr, map[types.Object]ast.Expr, map[string][]*ast.FuncDecl, map[*ast.FuncDecl]map[int]bool) []SinkArg
 
-// SinkResolver reports whether s is confined at sink inside body.
 type SinkResolver func(*analysis.Pass, *ast.BlockStmt, SinkArg, map[types.Object]ast.Expr, GuardFunc, ast.Node) bool
 
-// ReportSink reports the first unresolved root-joined sink on call.
 func ReportSink(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr, bound map[types.Object]ast.Expr, params map[types.Object]bool, pkgFuncs map[string][]*ast.FuncDecl, isGuard GuardFunc, helpers map[*ast.FuncDecl]map[int]bool, sinksOf SinkCollector, resolved SinkResolver, verb, msg string) {
 	if bound == nil {
 		bound = map[types.Object]ast.Expr{}
@@ -529,8 +505,6 @@ func ReportSink(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr, bo
 	}
 }
 
-// HelperSinkParams summarizes, to a fixpoint, which parameters of each
-// same-package function reach an unresolved sink inside it.
 func HelperSinkParams(pass *analysis.Pass, pkgFuncs map[string][]*ast.FuncDecl, sinkOf SinkCollector, resolvedHere SinkResolver, isGuard GuardFunc) map[*ast.FuncDecl]map[int]bool {
 	if pkgFuncs == nil {
 		pkgFuncs = map[string][]*ast.FuncDecl{}
@@ -587,7 +561,6 @@ func recordHelperSink(helpers map[*ast.FuncDecl]map[int]bool, decl *ast.FuncDecl
 	return true
 }
 
-// HelperSinkArgs lists the sink parameters a call passes to a same-package helper.
 func HelperSinkArgs(pass *analysis.Pass, call *ast.CallExpr, pkgFuncs map[string][]*ast.FuncDecl, helpers map[*ast.FuncDecl]map[int]bool) []SinkArg {
 	decl := CalleeDecl(pass, call.Fun, pkgFuncs)
 	if decl == nil || len(helpers[decl]) == 0 {
@@ -602,7 +575,6 @@ func HelperSinkArgs(pass *analysis.Pass, call *ast.CallExpr, pkgFuncs map[string
 	return out
 }
 
-// ArgTouchesPath reports whether arg mentions a local bound to r, its Dir, or r itself.
 func ArgTouchesPath(pass *analysis.Pass, arg ast.Expr, bound map[types.Object]ast.Expr, r ast.Expr) bool {
 	rs := types.ExprString(r)
 	ra := Resolve(pass, arg, bound, 0)
@@ -628,10 +600,8 @@ func ArgTouchesPath(pass *analysis.Pass, arg ast.Expr, bound map[types.Object]as
 
 func sameExpr(a, b ast.Expr, bStr string) bool { return a == b || types.ExprString(a) == bStr }
 
-// GuardFunc reports whether a function is a verified symlink guard.
 type GuardFunc func(*types.Func) bool
 
-// SymlinkGuards finds symlink guards by their bodies, exports facts, and returns a GuardFunc.
 func SymlinkGuards(pass *analysis.Pass, newFact func() analysis.Fact) GuardFunc {
 	local := map[*types.Func]bool{}
 	decls := nonGOROOTFuncs(pass)
@@ -681,8 +651,6 @@ func markLocalGuards(pass *analysis.Pass, decls []*ast.FuncDecl, local map[*type
 	return changed
 }
 
-// ResolvesSymlinks reports whether body uses O_NOFOLLOW, calls a guard,
-// or reads the ModeSymlink bit of an os.Lstat result it holds.
 func ResolvesSymlinks(pass *analysis.Pass, body *ast.BlockStmt, isGuard GuardFunc) bool {
 	lstat, found := false, false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -777,7 +745,6 @@ func innermostStmt(stmts []ast.Stmt, n ast.Node) ast.Stmt {
 	return best
 }
 
-// GuardsPath reports whether body calls a guard with the sink's path or its Dir before sink.
 func GuardsPath(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, bound map[types.Object]ast.Expr, isGuard GuardFunc, sink ast.Node) bool {
 	if isGuard == nil || pathArg == nil {
 		return false
@@ -802,7 +769,6 @@ func GuardsPath(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, boun
 	return found
 }
 
-// LstatLeafCheck reports whether body Lstats the sink's target before sink and reads ModeSymlink.
 func LstatLeafCheck(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, bound map[types.Object]ast.Expr, sink ast.Node) bool {
 	r := Resolve(pass, pathArg, bound, 0)
 	parents := dominance.Parents(body)
@@ -826,7 +792,6 @@ func LstatLeafCheck(pass *analysis.Pass, body *ast.BlockStmt, pathArg ast.Expr, 
 	return consultsModeSymlink(pass, body, bound, lstatInfoObjs(pass, body, func(c *ast.CallExpr) bool { return c == touching }))
 }
 
-// FlagMentions reports whether e's flag expression mentions any named os.OpenFile flag bit.
 func FlagMentions(e ast.Expr, names ...string) bool {
 	want := map[string]bool{}
 	for _, n := range names {
@@ -842,12 +807,10 @@ func FlagMentions(e ast.Expr, names ...string) bool {
 	return found
 }
 
-// HasWriteFlag reports whether e contains any os.OpenFile write/create bit.
 func HasWriteFlag(e ast.Expr) bool {
 	return FlagMentions(e, "O_CREATE", "O_WRONLY", "O_RDWR", "O_APPEND", "O_TRUNC")
 }
 
-// AddRangeVars marks range variables over a parameter or its field as caller data.
 func AddRangeVars(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr, params map[types.Object]bool) {
 	if body == nil {
 		return

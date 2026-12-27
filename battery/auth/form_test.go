@@ -1,8 +1,12 @@
+//gofastr:test-reads /gofastr.settings.yml
+
 package auth
 
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -22,6 +27,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 const formURLEncoded = "application/x-www-form-urlencoded"
@@ -1347,5 +1355,1279 @@ func TestEmailCodeFormKeepsNext(t *testing.T) {
 	ok := f.sameOrigin(http.MethodPost, "/auth/email-code/verify", formURLEncoded, "code="+code+"&next=%2Fwork", sent.Result().Cookies()...)
 	if ok.Code != http.StatusSeeOther || ok.Header().Get("Location") != "/work" {
 		t.Fatalf("landed on %d %q", ok.Code, ok.Header().Get("Location"))
+	}
+}
+
+func newInProcessAssuranceRig(t *testing.T) (*AuthManager, *TwoFAPlugin, *MemorySessionStore, User) {
+	t.Helper()
+	return newInProcessAssuranceRigWithConfig(t, AuthConfig{GlobalSessionLookup: true})
+}
+
+func newInProcessAssuranceRigWithConfig(t *testing.T, config AuthConfig) (*AuthManager, *TwoFAPlugin, *MemorySessionStore, User) {
+	t.Helper()
+	users := newUserStoreWithPassword()
+	user := &BasicUser{ID: "42", Email: "local@example.com", Roles: []string{"user"}}
+	e := &storeEntry{user: user}
+	users.users[user.Email], users.byID[user.ID] = e, e
+	sessions, twofa := NewMemorySessionStore(), NewTwoFAPlugin(TwoFAConfig{Store: NewMemoryTwoFAStore()})
+	config.JWTSecret, config.UserStore, config.SessionStore, config.AllowInMemoryStores = "inprocess-assurance-test", users, sessions, true
+	manager := New(config)
+	manager.Use(NewCorePlugin().WithTwoFactorURL("/login/2fa"))
+	manager.Use(twofa)
+	okErr(t, manager.Init(nil))
+	t.Cleanup(func() { okErr(t, manager.OnStop(context.Background())) })
+	return manager, twofa, sessions, user
+}
+
+func newBuiltInAssuranceRig(t *testing.T) (*AuthManager, *TwoFAPlugin, *MemorySessionStore, User) {
+	t.Helper()
+	return newBuiltInAssuranceRigWithConfig(t, AuthConfig{})
+}
+
+func newBuiltInAssuranceRigWithConfig(t *testing.T, config AuthConfig) (*AuthManager, *TwoFAPlugin, *MemorySessionStore, User) {
+	t.Helper()
+	manager, twofa, sessions, user := newInProcessAssuranceRigWithConfig(t, config)
+	db := setupTestDB(t)
+	t.Cleanup(func() { okErr(t, db.Close()) })
+	pgExec(t, db, `INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)`, user.GetID(), user.GetEmail(), "unused")
+	manager.SetUserStore(NewEntityUserStore(db, "users"))
+	return manager, twofa, sessions, user
+}
+
+func newBuiltInSessionAssuranceRig(t *testing.T, storeKind string) (*AuthManager, *TwoFAPlugin, SessionStore, User) {
+	t.Helper()
+	manager, twofa, _, user := newBuiltInAssuranceRig(t)
+	if storeKind == "entity" {
+		manager.SetSessionStore(NewEntitySessionStore(manager.UserStore().(*EntityUserStore).db, "sessions"))
+	}
+	return manager, twofa, manager.SessionStore(), user
+}
+
+func inProcessOuterContext(t *testing.T, manager *AuthManager, tokens ...string) context.Context {
+	t.Helper()
+	return inProcessOuterContextThrough(t, t.Context(), manager, nil, tokens...)
+}
+
+func inProcessOuterContextThrough(t *testing.T, ctx context.Context, manager *AuthManager, derive func(http.Handler) http.Handler, tokens ...string) context.Context {
+	t.Helper()
+	var captured context.Context
+	var next http.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { captured = r.Context() })
+	if derive != nil {
+		next = derive(next)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/outer", nil).WithContext(ctx)
+	for _, tok := range tokens {
+		req.AddCookie(&http.Cookie{Name: manager.Config().SessionCookie, Value: tok})
+	}
+	SessionMiddleware(manager)(next).ServeHTTP(httptest.NewRecorder(), req)
+	if captured == nil || GetCurrentUser(captured) == nil {
+		t.Fatal("outer SessionMiddleware did not authenticate the cookie")
+	}
+	return captured
+}
+
+func inProcessAssuranceApp(manager *AuthManager, twofa *TwoFAPlugin) *framework.App {
+	app := framework.NewApp()
+	noContent := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	protected := twofa.RequireTwoFA()(noContent)
+	app.Router().Get("/protected", SessionMiddleware(manager)(RequireAuth(manager.JWT())(protected)))
+	app.Router().Get("/twofa-only", protected)
+	app.Router().Get("/session-only", SessionMiddleware(manager)(RequireSession()(noContent)))
+	manager.RegisterRoutes(app.Router())
+	return app
+}
+
+func enableAssuranceTwoFA(t *testing.T, twofa *TwoFAPlugin, userID string) {
+	t.Helper()
+	okErr(t, twofa.store.SetTwoFA(t.Context(), userID, &TwoFAState{Enabled: true}))
+}
+
+func mintAssuranceSession(t *testing.T, sessions SessionStore, userID string) *Session {
+	t.Helper()
+	sess, err := sessions.Create(t.Context(), userID, time.Hour)
+	okErr(t, err)
+	return sess
+}
+
+func mintVerifiedAssuranceSession(t *testing.T, sessions SessionStore, userID string) *Session {
+	t.Helper()
+	sess := mintAssuranceSession(t, sessions, userID)
+	okErr(t, sessions.(SessionTwoFAMarker).MarkTwoFactorVerified(t.Context(), sess.Token))
+	return sess
+}
+
+func serveCtx(h http.Handler, method, path string, ctx context.Context, opts ...reqOption) *httptest.ResponseRecorder {
+	all := append([]reqOption{withCtx(func(context.Context) context.Context { return ctx })}, opts...)
+	return serveReq(h, method, path, nil, all...)
+}
+
+// ─── tenant resolution & recheck ────────────────────────────────────────────
+
+func TestSessionRecheckAfterTenantResolution(t *testing.T) {
+	for _, storeKind := range []string{"memory", "entity"} {
+		t.Run(storeKind, func(t *testing.T) { testSessionRecheckAfterTenantResolution(t, storeKind) })
+	}
+}
+
+func testSessionRecheckAfterTenantResolution(t *testing.T, storeKind string) {
+	t.Helper()
+	manager, twofa, sessions, user := newBuiltInSessionAssuranceRig(t, storeKind)
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	session := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+	resolvedTenant := "tenant-a"
+	resolve := tenant.ResolveMiddleware(func(ctx context.Context) string {
+		if GetCurrentUser(ctx) == nil {
+			t.Fatal("tenant resolution ran before session authentication")
+		}
+		return resolvedTenant
+	})
+	ctx := inProcessOuterContextThrough(t, t.Context(), manager, resolve, session.Token)
+	for _, tenantID := range []string{"tenant-a", "tenant-b", ""} {
+		resolvedTenant = tenantID
+		refreshed, ok := handler.RecheckPrincipal(ctx)
+		if !ok || handler.GetTenantID(refreshed) != tenantID || GetCurrentUser(refreshed).GetID() != user.GetID() {
+			t.Fatalf("RecheckPrincipal(%q) failed: ok=%v", tenantID, ok)
+		}
+		wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", refreshed), http.StatusNoContent)
+		ctx = refreshed
+	}
+	_, err := sessions.(SessionUserPurger).DeleteByUser(t.Context(), user.GetID())
+	okErr(t, err)
+	if _, ok := handler.RecheckPrincipal(ctx); ok {
+		t.Fatal("revoked session kept the held request authenticated")
+	}
+}
+
+func TestInProcessTwoFAAssuranceAfterTenantResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name, storeKind string
+		mint            func(*testing.T, SessionStore, string) *Session
+		want            int
+	}{
+		{"memory/Verified", "memory", mintVerifiedAssuranceSession, http.StatusNoContent},
+		{"memory/Unverified", "memory", mintAssuranceSession, http.StatusForbidden},
+		{"entity/Verified", "entity", mintVerifiedAssuranceSession, http.StatusNoContent},
+		{"entity/Unverified", "entity", mintAssuranceSession, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, twofa, sessions, user := newBuiltInSessionAssuranceRig(t, tc.storeKind)
+			enableAssuranceTwoFA(t, twofa, user.GetID())
+			sess := tc.mint(t, sessions, user.GetID())
+			resolve := tenant.ResolveMiddleware(func(ctx context.Context) string {
+				if GetCurrentUser(ctx) == nil {
+					t.Fatal("tenant resolution ran before session authentication")
+				}
+				return "tenant-a"
+			})
+			ctx := inProcessOuterContextThrough(t, t.Context(), manager, resolve, sess.Token)
+			if handler.GetTenantID(ctx) != "tenant-a" {
+				t.Fatal("outer request did not resolve tenant-a")
+			}
+			wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", ctx), tc.want)
+		})
+	}
+}
+
+// ─── 2FA assurance matrix ───────────────────────────────────────────────────
+
+type assuranceCase struct {
+	name       string
+	unenrolled bool
+	verified   bool
+	second     string
+	status     int
+}
+
+func TestInProcessTwoFAAssurance(t *testing.T) {
+	for _, tc := range []assuranceCase{
+		{"SteppedUp", false, true, "", http.StatusNoContent},
+		{"Unenrolled", true, false, "", http.StatusNoContent},
+		{"Unverified", false, false, "", http.StatusForbidden},
+		{"UnverifiedThenVerified", false, false, "verified", http.StatusNoContent},
+		{"VerifiedThenUnverified", false, true, "unverified", http.StatusNoContent},
+		{"OtherUserVerified", false, false, "other", http.StatusForbidden},
+		{"PendingVerified", false, false, "pending", http.StatusForbidden},
+		{"ExpiredVerified", false, false, "expired", http.StatusForbidden},
+		{"RevokedVerified", false, false, "revoked", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runAssuranceCase(t, tc) })
+	}
+}
+
+func runAssuranceCase(t *testing.T, tc assuranceCase) {
+	t.Helper()
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	if !tc.unenrolled {
+		enableAssuranceTwoFA(t, twofa, user.GetID())
+	}
+	sess := mintAssuranceSession(t, sessions, user.GetID())
+	if tc.verified {
+		okErr(t, sessions.MarkTwoFactorVerified(t.Context(), sess.Token))
+	}
+	tokens := []string{sess.Token}
+	if tc.second != "" {
+		tokens = append(tokens, buildSecondAssuranceToken(t, manager, sessions, user, tc.second))
+	}
+	app, outerCtx := inProcessAssuranceApp(manager, twofa), inProcessOuterContext(t, manager, tokens...)
+	var ckOpts []reqOption
+	for _, tok := range tokens {
+		ckOpts = append(ckOpts, withCookie(&http.Cookie{Name: manager.Config().SessionCookie, Value: tok}))
+	}
+	t.Run("Network", func(t *testing.T) {
+		wantCode(t, serveCtx(app.Router(), http.MethodGet, "/twofa-only", outerCtx, ckOpts...), tc.status)
+	})
+	t.Run("Local", func(t *testing.T) {
+		wantCode(t, serveCtx(app.InProcessHandler(), http.MethodGet, "/protected", outerCtx), tc.status)
+	})
+}
+
+func buildSecondAssuranceToken(t *testing.T, manager *AuthManager, sessions *MemorySessionStore, user User, kind string) string {
+	t.Helper()
+	secondUser := user
+	if kind == "other" {
+		var err error
+		secondUser, err = manager.UserStore().CreateUser(t.Context(), "other@example.com", "", nil)
+		okErr(t, err)
+	}
+	steppedUp := mintAssuranceSession(t, sessions, secondUser.GetID())
+	if kind != "unverified" {
+		okErr(t, sessions.MarkTwoFactorVerified(t.Context(), steppedUp.Token))
+	}
+	mutateSessionState(t, sessions, steppedUp.Token, kind)
+	return steppedUp.Token
+}
+
+func mutateSessionState(t *testing.T, sessions *MemorySessionStore, token, kind string) {
+	t.Helper()
+	switch kind {
+	case "pending":
+		okErr(t, sessions.MarkPendingTwoFactor(t.Context(), token))
+	case "expired":
+		sessions.mu.Lock()
+		sessions.sessions[token].ExpiresAt = time.Now().Add(-time.Hour)
+		sessions.mu.Unlock()
+	case "revoked":
+		okErr(t, sessions.Delete(t.Context(), token))
+	}
+}
+
+// ─── principal, manager & tenant binding ────────────────────────────────────
+
+func TestInProcessTwoFAAssurancePrincipalBinding(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	outerCtx := inProcessOuterContext(t, manager, mintAssuranceSession(t, sessions, user.GetID()).Token)
+	app := inProcessAssuranceApp(manager, twofa)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"SwappedUser", handler.SetUser(outerCtx, &BasicUser{ID: "other-user"})},
+		{"ClearedUser", handler.SetUser(outerCtx, nil)},
+		{"NoAssurance", handler.SetUser(t.Context(), user)},
+		{"NoAssuranceEmptyUserID", handler.SetUser(t.Context(), &BasicUser{})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantErrReason(t, serveCtx(app.InProcessHandler(), http.MethodGet, "/twofa-only", tc.ctx), http.StatusUnauthorized, "no_session")
+		})
+	}
+}
+
+func TestInProcessTwoFAAssuranceManagerBinding(t *testing.T) {
+	issuer, _, issuerSessions, issuerUser := newInProcessAssuranceRig(t)
+	receiver, twofa, receiverSessions, receiverUser := newInProcessAssuranceRig(t)
+	if issuerUser.GetID() != "42" || receiverUser.GetID() != issuerUser.GetID() {
+		t.Fatal("auth realms must contain the same user id")
+	}
+	enableAssuranceTwoFA(t, twofa, receiverUser.GetID())
+	for _, tc := range []struct {
+		name     string
+		mgr      *AuthManager
+		sessions *MemorySessionStore
+		want     int
+	}{
+		{"OtherManager", issuer, issuerSessions, http.StatusUnauthorized},
+		{"OwnManager", receiver, receiverSessions, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := mintVerifiedAssuranceSession(t, tc.sessions, "42")
+			ctx := handler.SetUser(inProcessOuterContext(t, tc.mgr, sess.Token), receiverUser)
+			rec := serveCtx(inProcessAssuranceApp(receiver, twofa).InProcessHandler(), http.MethodGet, "/protected", ctx)
+			if tc.want == http.StatusUnauthorized {
+				wantErrReason(t, rec, http.StatusUnauthorized, "no_session")
+			} else {
+				wantCode(t, rec, tc.want)
+			}
+		})
+	}
+}
+
+type tenantScopedAssuranceUsers struct {
+	UserStore
+	tenantID string
+}
+
+func (s tenantScopedAssuranceUsers) FindByID(ctx context.Context, userID string) (User, error) {
+	if handler.GetTenantID(ctx) != s.tenantID {
+		return nil, ErrUserNotFound
+	}
+	return s.UserStore.FindByID(ctx, userID)
+}
+
+type tenantScopedAssuranceSessions struct {
+	SessionStore
+	tenantID string
+}
+
+func (s tenantScopedAssuranceSessions) Get(ctx context.Context, token string) (*Session, error) {
+	if handler.GetTenantID(ctx) != s.tenantID {
+		return nil, ErrSessionNotFound
+	}
+	return s.SessionStore.Get(ctx, token)
+}
+
+func newTenantScopedAssuranceRig(t *testing.T, tenantID string) (*AuthManager, *TwoFAPlugin, *MemorySessionStore, User) {
+	t.Helper()
+	manager, twofa, sessions, user := newInProcessAssuranceRigWithConfig(t, AuthConfig{})
+	manager.SetUserStore(tenantScopedAssuranceUsers{UserStore: manager.UserStore(), tenantID: tenantID})
+	manager.SetSessionStore(tenantScopedAssuranceSessions{SessionStore: sessions, tenantID: tenantID})
+	return manager, twofa, sessions, user
+}
+
+func TestInProcessTwoFAAssuranceTenantBinding(t *testing.T) {
+	manager, twofa, sessions, user := newTenantScopedAssuranceRig(t, "tenant-a")
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	sess := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+	ctx := inProcessOuterContextThrough(t, handler.SetTenantID(t.Context(), "tenant-a"), manager, nil, sess.Token)
+	for _, tc := range []struct {
+		tenant string
+		status int
+	}{{"tenant-a", http.StatusNoContent}, {"tenant-b", http.StatusUnauthorized}, {"", http.StatusUnauthorized}} {
+		t.Run(tc.tenant, func(t *testing.T) {
+			wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", handler.SetTenantID(ctx, tc.tenant)), tc.status)
+		})
+	}
+}
+
+func TestInProcessTwoFAAssuranceCustomStoreDefaultTenantBinding(t *testing.T) {
+	testInProcessTwoFAAssuranceCustomStoreTenantBinding(t, AuthConfig{}, func(target string) int {
+		if target == "tenant-a" {
+			return http.StatusNoContent
+		}
+		return http.StatusUnauthorized
+	})
+}
+
+func TestInProcessTwoFAAssuranceCustomStoreGlobalSessionLookup(t *testing.T) {
+	testInProcessTwoFAAssuranceCustomStoreTenantBinding(t, AuthConfig{GlobalSessionLookup: true}, func(string) int {
+		return http.StatusNoContent
+	})
+}
+
+func testInProcessTwoFAAssuranceCustomStoreTenantBinding(t *testing.T, config AuthConfig, wantFor func(string) int) {
+	t.Helper()
+	for _, storeKind := range []string{"users", "sessions", "both"} {
+		t.Run(storeKind, func(t *testing.T) {
+			manager, twofa, sessions, user := newBuiltInAssuranceRigWithConfig(t, config)
+			if storeKind != "sessions" {
+				manager.SetUserStore(tenantScopedAssuranceUsers{UserStore: manager.UserStore(), tenantID: "tenant-a"})
+			}
+			if storeKind != "users" {
+				manager.SetSessionStore(tenantScopedAssuranceSessions{SessionStore: sessions, tenantID: "tenant-a"})
+			}
+			enableAssuranceTwoFA(t, twofa, user.GetID())
+			sess := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+			ctx := inProcessOuterContextThrough(t, handler.SetTenantID(t.Context(), "tenant-a"), manager, nil, sess.Token)
+			checkCustomTenantTargets(t, manager, twofa, ctx, wantFor)
+		})
+	}
+}
+
+func checkCustomTenantTargets(t *testing.T, manager *AuthManager, twofa *TwoFAPlugin, ctx context.Context, wantFor func(string) int) {
+	t.Helper()
+	for _, targetTenant := range []string{"tenant-a", "tenant-b", ""} {
+		t.Run(targetTenant, func(t *testing.T) {
+			app := inProcessAssuranceApp(manager, twofa)
+			app.Use(tenant.ResolveMiddleware(func(context.Context) string { return targetTenant }))
+			wantCode(t, serveCtx(app.InProcessHandler(), http.MethodGet, "/protected", ctx), wantFor(targetTenant))
+		})
+	}
+}
+
+func TestSessionRecheckPreservesLookupTenant(t *testing.T) {
+	for _, lookupTenant := range []string{"tenant-a", ""} {
+		t.Run(lookupTenant, func(t *testing.T) { checkLookupTenantRecheck(t, lookupTenant) })
+	}
+}
+
+func checkLookupTenantRecheck(t *testing.T, lookupTenant string) {
+	t.Helper()
+	manager, twofa, sessions, user := newTenantScopedAssuranceRig(t, lookupTenant)
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	sess := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+	resolve := tenant.ResolveMiddleware(func(context.Context) string { return "tenant-b" })
+	ctx := inProcessOuterContextThrough(t, handler.SetTenantID(t.Context(), lookupTenant), manager, resolve, sess.Token)
+	for range 2 {
+		refreshed, ok := handler.RecheckPrincipal(ctx)
+		if !ok || handler.GetTenantID(refreshed) != "tenant-b" {
+			t.Fatal("identity recheck lost lookup tenant or overrode authorization tenant")
+		}
+		ctx = refreshed
+	}
+	for _, tc := range []struct {
+		target string
+		want   int
+	}{{lookupTenant, http.StatusNoContent}, {"tenant-b", http.StatusUnauthorized}} {
+		wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", handler.SetTenantID(ctx, tc.target)), tc.want)
+	}
+	_, err := sessions.DeleteByUser(t.Context(), user.GetID())
+	okErr(t, err)
+	if _, ok := handler.RecheckPrincipal(ctx); ok {
+		t.Fatal("revoked partitioned session kept the held request authenticated")
+	}
+}
+
+// ─── recheck candidates & boundary tests ────────────────────────────────────
+
+type recheckCandidateCase struct {
+	name, change, secondUserID string
+	recheck                    bool
+	status                     int
+}
+
+func TestInProcessTwoFAAssuranceRecheckCandidates(t *testing.T) {
+	for _, tc := range []recheckCandidateCase{
+		{"LaterVerified", "", "42", true, http.StatusNoContent},
+		{"FirstRevoked", "first-revoked", "42", true, http.StatusNoContent},
+		{"AllRevoked", "all-revoked", "42", false, 0},
+		{"LaterPending", "pending", "42", true, http.StatusForbidden},
+		{"LaterExpired", "expired", "42", true, http.StatusForbidden},
+		{"LaterRevoked", "second-revoked", "42", true, http.StatusForbidden},
+		{"OtherUser", "", "other-user", true, http.StatusForbidden},
+		{"CannotSwitchUser", "first-revoked", "other-user", false, 0},
+		{"DownstreamTenantChange", "tenant", "42", true, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runRecheckCandidateCase(t, tc) })
+	}
+}
+
+func runRecheckCandidateCase(t *testing.T, tc recheckCandidateCase) {
+	t.Helper()
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	first := mintAssuranceSession(t, sessions, user.GetID())
+	second := mintVerifiedAssuranceSession(t, sessions, tc.secondUserID)
+	manager.UserStore().(*userStoreWithPassword).byID["other-user"] = &storeEntry{user: &BasicUser{ID: "other-user"}}
+
+	ctx := inProcessOuterContextThrough(t, handler.SetTenantID(t.Context(), "tenant-a"), manager, nil, first.Token, second.Token)
+	if assurance, ok := ctx.Value(sessionAssuranceKey{}).(sessionAssurance); !ok || assurance.tenantID != "" {
+		t.Fatal("global lookup recorded a tenant binding from the pre-seeded context")
+	}
+	ctx = applyRecheckChange(t, sessions, first.Token, second.Token, ctx, tc.change)
+	refreshed, ok := handler.RecheckPrincipal(ctx)
+	if ok != tc.recheck {
+		t.Fatalf("RecheckPrincipal = %v, want %v", ok, tc.recheck)
+	}
+	if !ok {
+		return
+	}
+	for range 2 {
+		wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", refreshed), tc.status)
+		if refreshed, ok = handler.RecheckPrincipal(refreshed); !ok {
+			t.Fatal("refreshed principal lost its recheck")
+		}
+	}
+}
+
+func applyRecheckChange(t *testing.T, sessions *MemorySessionStore, firstTok, secondTok string, ctx context.Context, change string) context.Context {
+	t.Helper()
+	if change == "all-revoked" || change == "first-revoked" {
+		okErr(t, sessions.Delete(t.Context(), firstTok))
+	}
+	switch change {
+	case "all-revoked", "second-revoked":
+		mutateSessionState(t, sessions, secondTok, "revoked")
+	case "pending", "expired":
+		mutateSessionState(t, sessions, secondTok, change)
+	case "tenant":
+		return handler.SetTenantID(ctx, "tenant-b")
+	}
+	return ctx
+}
+
+func TestInProcessTwoFAAssuranceResolvesPrincipalOnce(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	unverified := mintAssuranceSession(t, sessions, user.GetID())
+	verified := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+	lookups, orig := 0, manager.UserStore()
+	uStore := newHookUserStore()
+	uStore.onFindByID = func(ctx context.Context, userID string) (User, error) {
+		lookups++
+		if lookups > 1 {
+			return nil, errors.New("a later user lookup failed")
+		}
+		return orig.FindByID(ctx, userID)
+	}
+	manager.SetUserStore(uStore)
+	outerCtx := inProcessOuterContext(t, manager, unverified.Token, verified.Token)
+	wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", outerCtx), http.StatusNoContent)
+	if lookups != 1 {
+		t.Fatalf("user lookups = %d, want 1", lookups)
+	}
+}
+
+func TestInProcessTwoFAAssuranceNetworkBoundary(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	outerCtx := inProcessOuterContext(t, manager, mintAssuranceSession(t, sessions, user.GetID()).Token)
+	outerCtx = context.WithValue(outerCtx, sessionAssuranceKey{}, sessionAssurance{manager: manager, userID: user.GetID(), verified: true})
+	wantErrReason(t, serveCtx(inProcessAssuranceApp(manager, twofa).Router(), http.MethodGet, "/twofa-only", outerCtx), http.StatusUnauthorized, "no_session")
+}
+
+func TestInProcessTwoFAAssuranceNestedAnonymous(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	sess := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+	outerCtx := inProcessOuterContext(t, manager, sess.Token)
+	other, _, _, _ := newInProcessAssuranceRig(t)
+	app := inProcessAssuranceApp(manager, twofa)
+	inner := SessionMiddleware(other)(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		if GetCurrentUser(req.Context()) != nil {
+			t.Fatal("inner anonymous SessionMiddleware retained outer principal")
+		}
+		wantCode(t, serveCtx(app.InProcessHandler(), http.MethodGet, "/twofa-only", handler.SetUser(req.Context(), user)), http.StatusUnauthorized)
+		for _, op := range []struct {
+			method, path string
+			status       int
+		}{
+			{http.MethodGet, "/twofa-only", http.StatusUnauthorized},
+			{http.MethodPost, "/auth/logout", http.StatusForbidden},
+			{http.MethodPost, "/auth/2fa/disable", http.StatusForbidden},
+		} {
+			wantCode(t, serveCtx(app.InProcessHandler(), op.method, op.path, req.Context()), op.status)
+		}
+	}))
+	serveCtx(inner, http.MethodGet, "/inner", outerCtx)
+	_, err := sessions.Get(t.Context(), sess.Token)
+	okErr(t, err)
+	if st, err := twofa.store.GetTwoFA(t.Context(), user.GetID()); err != nil || st == nil || !st.Enabled {
+		t.Fatalf("Local disable changed outer factor: %+v, %v", st, err)
+	}
+}
+
+func TestInProcessTwoFAAssuranceSnapshot(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	enableAssuranceTwoFA(t, twofa, user.GetID())
+	sess := mintVerifiedAssuranceSession(t, sessions, user.GetID())
+	outerCtx := inProcessOuterContext(t, manager, sess.Token)
+	okErr(t, sessions.Delete(t.Context(), sess.Token))
+	wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/protected", outerCtx), http.StatusNoContent)
+}
+
+func TestInProcessTwoFAAssuranceResolutionFailure(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	outerCtx := inProcessOuterContext(t, manager, mintAssuranceSession(t, sessions, user.GetID()).Token)
+	app := inProcessAssuranceApp(manager, twofa)
+	for _, tc := range []struct {
+		name       string
+		session    *Session
+		sessionErr error
+		user       User
+		userErr    error
+	}{
+		{"SessionStoreError", nil, errors.New("store unavailable"), user, nil},
+		{"MissingSession", nil, ErrSessionNotFound, user, nil},
+		{"NilSession", nil, nil, user, nil},
+		{"PendingSession", &Session{UserID: user.GetID(), PendingTwoFactor: true}, nil, user, nil},
+		{"UserStoreError", &Session{UserID: user.GetID()}, nil, nil, errors.New("store unavailable")},
+		{"MissingUser", &Session{UserID: user.GetID()}, nil, nil, ErrUserNotFound},
+		{"NilUser", &Session{UserID: user.GetID()}, nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sStore, uStore := newHookSessionStore(), newHookUserStore()
+			sStore.onGet = func(context.Context, string) (*Session, error) { return tc.session, tc.sessionErr }
+			uStore.onFindByID = func(context.Context, string) (User, error) { return tc.user, tc.userErr }
+			innerRig := newAuthRig(t, rigSessionStore(sStore), rigUserStore(uStore))
+			inner := SessionMiddleware(innerRig.mgr, WithSessionLogger(nil))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if GetCurrentUser(r.Context()) != nil {
+					t.Error("failed resolution kept the outer user")
+				}
+				app.InProcessHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/twofa-only", nil).WithContext(handler.SetUser(r.Context(), user)))
+			}))
+			rec := serveCtx(inner, http.MethodGet, "/inner", outerCtx, withCookie(&http.Cookie{Name: innerRig.mgr.Config().SessionCookie, Value: "inner"}))
+			wantCode(t, rec, http.StatusUnauthorized)
+		})
+	}
+}
+
+func TestInProcessRequireSessionTrustsContextUser(t *testing.T) {
+	manager, twofa, _, user := newInProcessAssuranceRig(t)
+	wantCode(t, serveCtx(inProcessAssuranceApp(manager, twofa).InProcessHandler(), http.MethodGet, "/session-only", handler.SetUser(t.Context(), user)), http.StatusNoContent)
+}
+
+func mountAccountGatePlugins(t *testing.T, manager *AuthManager, twofa *TwoFAPlugin, app *framework.App) {
+	t.Helper()
+	_, tokens, _ := newTokenTestDB(t)
+	plugins := []AuthPlugin{
+		NewAccountsPlugin(),
+		NewTokensPlugin(tokens),
+		NewPasskeyPlugin(PasskeyConfig{NoAddedNotice: true, RPID: "example.com", Origins: []string{"https://example.com"}, TwoFactorURL: "/2fa"}),
+		NewOAuth2Plugin(OAuth2Config{TwoFactorURL: "/2fa"}),
+		NewEmailVerificationPlugin(EmailVerificationConfig{BaseURL: "https://example.com"}),
+		NewPasswordResetPlugin(PasswordResetConfig{BaseURL: "https://example.com"}),
+		NewMagicLinkPlugin(MagicLinkConfig{BaseURL: "https://example.com", TwoFactorURL: "/2fa"}),
+	}
+	gateHandler := func(fn func(http.ResponseWriter, *http.Request) bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if fn(w, r) {
+				w.WriteHeader(http.StatusNoContent)
+			}
+		}
+	}
+	for _, plugin := range plugins {
+		okErr(t, plugin.Init(manager))
+		plugin.(AuthPluginRoutes).RegisterRoutes(app.Router(), manager.Config().BasePath)
+		switch g := plugin.(type) {
+		case *AccountsPlugin:
+			app.Router().Get("/account-gate/accounts", gateHandler(func(w http.ResponseWriter, r *http.Request) bool { _, ok := g.requireUserID(w, r); return ok }))
+		case *TokensPlugin:
+			app.Router().Get("/account-gate/tokens", gateHandler(func(w http.ResponseWriter, r *http.Request) bool { _, ok := g.requireSessionUserID(w, r); return ok }))
+		case *PasskeyPlugin:
+			app.Router().Get("/account-gate/passkeys", gateHandler(func(w http.ResponseWriter, r *http.Request) bool { _, ok := g.requireFullSession(w, r); return ok }))
+		case *OAuth2Plugin:
+			app.Router().Get("/account-gate/oauth", gateHandler(func(w http.ResponseWriter, r *http.Request) bool { _, ok := g.requireSessionUserID(w, r); return ok }))
+		}
+		if stopper, ok := plugin.(AuthPluginOnStop); ok {
+			t.Cleanup(func() { okErr(t, stopper.OnStop(context.Background())) })
+		}
+	}
+	app.Router().Post("/step-up", gateHandler(func(w http.ResponseWriter, r *http.Request) bool {
+		_, ok := twofa.requireStepUpSession(w, r)
+		return ok
+	}))
+}
+
+func TestInProcessAccountOperations(t *testing.T) {
+	manager, twofa, sessions, user := newInProcessAssuranceRig(t)
+	app := inProcessAssuranceApp(manager, twofa)
+	mountAccountGatePlugins(t, manager, twofa, app)
+	outerCtx := inProcessOuterContext(t, manager, mintAssuranceSession(t, sessions, user.GetID()).Token)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/auth/login"}, {http.MethodPost, "/auth/register"},
+		{http.MethodPost, "/auth/logout"}, {http.MethodGet, "/auth/me"},
+		{http.MethodPost, "/auth/password"}, {http.MethodPost, "/auth/2fa/enroll"},
+		{http.MethodPost, "/auth/2fa/verify"}, {http.MethodPost, "/auth/2fa/challenge"},
+		{http.MethodPost, "/auth/2fa/disable"}, {http.MethodPost, "/auth/2fa/backup-codes"},
+		{http.MethodPost, "/step-up"}, {http.MethodGet, "/account-gate/accounts"},
+		{http.MethodGet, "/account-gate/tokens"}, {http.MethodGet, "/account-gate/passkeys"},
+		{http.MethodGet, "/account-gate/oauth"}, {http.MethodPost, "/auth/passkey/login/options"},
+		{http.MethodPost, "/auth/passkey/login"}, {http.MethodPost, "/auth/passkey/register/options"},
+		{http.MethodPost, "/auth/passkey/register"}, {http.MethodGet, "/auth/passkey/list"},
+		{http.MethodPost, "/auth/passkey/delete"}, {http.MethodPost, "/auth/tokens"},
+		{http.MethodGet, "/auth/tokens"}, {http.MethodDelete, "/auth/tokens/token-id"},
+		{http.MethodGet, "/auth/oauth/provider"}, {http.MethodGet, "/auth/oauth/provider/link"},
+		{http.MethodGet, "/auth/oauth/provider/callback"}, {http.MethodGet, "/auth/accounts"},
+		{http.MethodDelete, "/auth/unlink/provider"}, {http.MethodPost, "/auth/send-verification"},
+		{http.MethodGet, "/auth/verify-email"}, {http.MethodPost, "/auth/forgot-password"},
+		{http.MethodPost, "/auth/reset-password"}, {http.MethodPost, "/auth/magic-link/send"},
+		{http.MethodGet, "/auth/magic-link/verify"}, {http.MethodPost, "/auth/magic-link/verify"},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			rec := serveReq(app.InProcessHandler(), tc.method, tc.path, strings.NewReader(`{}`),
+				withContentType("application/json"), withCtx(func(context.Context) context.Context { return outerCtx }))
+			wantCode(t, rec, http.StatusForbidden)
+		})
+	}
+}
+
+// ─── JWT claims, SameSite login/logout cookies, and init fail-closed ────────
+
+func newProdTestManager(t *testing.T) (*AuthManager, *memoryUserStore) {
+	t.Helper()
+	return newCoreManager(t, func(c *AuthConfig) { c.AllowInMemoryStores = true })
+}
+
+func mustGenerateJWT(t *testing.T, ja *JWTAuth, u User) string {
+	t.Helper()
+	tok, err := ja.GenerateToken(u)
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	return tok
+}
+
+func jwtRotationUser() User {
+	return &BasicUser{ID: "user-1", Email: "alice@example.com", Roles: []string{"user"}}
+}
+
+func TestJWTRejectsFutureIssuedAt(t *testing.T) {
+	ja := NewJWTAuth("test-secret-key", time.Hour)
+	tok, err := encodeToken(ja.Secret, ja.Issuer, Claims{
+		UserID: "user-1", Email: "alice@example.com", Roles: []string{"user"},
+		IssuedAt: time.Now().Add(2 * time.Hour), ExpiresAt: time.Now().Add(3 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("encodeToken: %v", err)
+	}
+	if _, err := ja.ValidateToken(tok); err == nil {
+		t.Fatal("SECURITY: [auth-jwt] JWT with future iat was accepted")
+	}
+}
+
+func TestJWTRejectsEmptySubject(t *testing.T) {
+	ja := NewJWTAuth("test-secret-key", time.Hour)
+	tok, err := encodeToken(ja.Secret, ja.Issuer, Claims{
+		UserID: "", Email: "alice@example.com", Roles: []string{"admin"},
+		IssuedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("encodeToken: %v", err)
+	}
+	if _, err := ja.ValidateToken(tok); err == nil {
+		t.Fatal("SECURITY: [auth-jwt] JWT with empty subject was accepted")
+	}
+}
+
+func TestCorePlugin_LoginCookieUsesStrictSameSite(t *testing.T) {
+	r := newAuthRig(t, rigProd(), rigCore())
+	r.seedUser("alice@test.com", "hunter22")
+	rec := r.postJSON("/auth/login", map[string]string{"email": "alice@test.com", "password": "hunter22"})
+	wantCode(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), "SameSite=Strict") {
+		t.Fatalf("SECURITY: [auth-cookie] login cookie not SameSite=Strict: %q", rec.Header().Get("Set-Cookie"))
+	}
+}
+
+func TestCorePlugin_LogoutCookieUsesStrictSameSite(t *testing.T) {
+	r := newAuthRig(t, rigProd(), rigCore())
+	r.seedUser("alice@test.com", "hunter22")
+	c := r.loginCookie("alice@test.com", "hunter22")
+	rec := r.do(http.MethodPost, "/auth/logout", nil, withCookie(c))
+	wantCode(t, rec, http.StatusNoContent)
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), "SameSite=Strict") {
+		t.Fatalf("SECURITY: [auth-cookie] logout cookie clear not SameSite=Strict: %q", rec.Header().Get("Set-Cookie"))
+	}
+}
+
+func TestInit_ProdEmptySecretFailsClosed(t *testing.T) {
+	err := New(AuthConfig{DevMode: false}).Init(nil)
+	if err == nil {
+		t.Fatal("Init must fail closed with DevMode=false and no JWTSecret")
+	}
+	for _, want := range []string{"JWTSecret", "DevMode: true"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should mention %q, got: %v", want, err)
+		}
+	}
+}
+
+func TestInit_ProdWithSecretOK(t *testing.T) {
+	r := newAuthRig(t, rigProd(), rigConfig(func(c *AuthConfig) { c.JWTSecret = "a-real-secret" }))
+	if r.mgr.JWT() == nil {
+		t.Error("JWT helper should be configured when a secret is set")
+	}
+}
+
+func TestInit_DevModeEmptySecretOK(t *testing.T) {
+	boot := func() *AuthManager {
+		r := newAuthRig(t, rigUserStore(nil), rigConfig(func(c *AuthConfig) { c.JWTSecret = "" }))
+		if r.mgr.JWT() == nil || len(r.mgr.Config().JWTSecret) < 43 {
+			t.Fatalf("DevMode minted invalid JWTSecret (len=%d)", len(r.mgr.Config().JWTSecret))
+		}
+		return r.mgr
+	}
+	a, b := boot(), boot()
+	tok := mustGenerateJWT(t, a.JWT(), &BasicUser{ID: "u1", Email: "u1@example.com"})
+	if _, err := a.JWT().ValidateToken(tok); err != nil {
+		t.Fatalf("token does not verify on its own manager: %v", err)
+	}
+	if _, err := b.JWT().ValidateToken(tok); err == nil {
+		t.Fatal("token verified on a second DevMode manager")
+	}
+}
+
+// ─── JWT lifecycle & credential binding ─────────────────────────────────────
+
+func (c *claimRig) loginJWT(email, pw string) string {
+	c.t.Helper()
+	w := c.json("/auth/login", map[string]string{"email": email, "password": pw}, "")
+	wantCode(c.t, w, http.StatusOK)
+	body := decodeJSON[struct {
+		Token string `json:"token"`
+	}](c.t, w)
+	if body.Token == "" {
+		c.t.Fatalf("login answer carries no token: %s", w.Body.String())
+	}
+	return body.Token
+}
+
+func (c *claimRig) jwtStatus(token string) int {
+	h := RequireAuth(c.mgr.JWT())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	return serveReq(h, http.MethodGet, "/private", nil, withBearer(token)).Code
+}
+
+func registerClaimUser(t *testing.T, email, pw string) *claimRig {
+	t.Helper()
+	c := newClaimRig(t)
+	wantCode(t, c.json("/auth/register", map[string]string{"email": email, "password": pw}, ""), http.StatusAccepted)
+	return c
+}
+
+func wantJWTStatus(t *testing.T, c *claimRig, tok string, want int, label string) {
+	t.Helper()
+	if got := c.jwtStatus(tok); got != want {
+		t.Fatalf("%s = %d, want %d", label, got, want)
+	}
+}
+
+func testJWTDiesOnPasswordlessClaim(t *testing.T, email string) {
+	c := newClaimRig(t)
+	u, err := c.store.CreateUserNoPassword(context.Background(), email, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := mustGenerateJWT(t, c.mgr.JWT(), u)
+	wantJWTStatus(t, c, tok, http.StatusOK, "fresh JWT")
+	if got := c.magicLink(email); got != u.GetID() {
+		t.Fatalf("magic link signed into %s, want %s", got, u.GetID())
+	}
+	wantJWTStatus(t, c, tok, http.StatusUnauthorized, "squatter JWT after claim")
+}
+
+func testJWTDiesOnPasswordReset(t *testing.T, email, pw string) {
+	c := registerClaimUser(t, email, pw)
+	tok := c.loginJWT(email, pw)
+	wantCode(t, c.json("/auth/forgot-password", map[string]string{"email": email}, ""), http.StatusOK)
+	_, body := c.resets.snapshot()
+	wantCode(t, c.json("/auth/reset-password", map[string]string{"token": extractTokenFromBody(body), "password": "owner-new-pw-1"}, ""), http.StatusOK)
+	wantJWTStatus(t, c, tok, http.StatusUnauthorized, "JWT after reset")
+	wantJWTStatus(t, c, c.loginJWT(email, "owner-new-pw-1"), http.StatusOK, "JWT from new password")
+}
+
+func testJWTDiesOnPasswordChange(t *testing.T, email, pw string) {
+	c := registerClaimUser(t, email, pw)
+	uid := c.sessionUser(c.login(email, pw))
+	if err := c.store.MarkEmailVerified(context.Background(), uid); err != nil {
+		t.Fatal(err)
+	}
+	tok, sess := c.loginJWT(email, pw), c.login(email, pw)
+	wantCode(t, c.json("/auth/password", map[string]string{"current_password": pw, "password": "changed-pw-2"}, sess), http.StatusOK)
+	wantJWTStatus(t, c, tok, http.StatusUnauthorized, "JWT after change")
+}
+
+func testJWTUntaggedRefused(t *testing.T, email, pw string) {
+	c := registerClaimUser(t, email, pw)
+	uid := c.sessionUser(c.login(email, pw))
+	bare := NewJWTAuth(c.mgr.JWT().Secret, time.Hour)
+	bare.Issuer = c.mgr.JWT().Issuer
+	tok := mustGenerateJWT(t, bare, &BasicUser{ID: uid, Email: email})
+	if _, err := c.mgr.JWT().ValidateToken(tok); err != nil {
+		t.Fatalf("signature should still verify: %v", err)
+	}
+	wantJWTStatus(t, c, tok, http.StatusUnauthorized, "untagged JWT")
+}
+
+func TestJWTDiesWithCredentialChange(t *testing.T) {
+	const email, pw = "victim@example.com", "attacker-chosen-pw-1"
+	t.Run("magic-link claim", func(t *testing.T) {
+		c := registerClaimUser(t, email, pw)
+		tok := c.loginJWT(email, pw)
+		wantJWTStatus(t, c, tok, http.StatusOK, "fresh JWT")
+		c.magicLink(email)
+		wantJWTStatus(t, c, tok, http.StatusUnauthorized, "squatter JWT after claim")
+	})
+	t.Run("passwordless account claim", func(t *testing.T) { testJWTDiesOnPasswordlessClaim(t, email) })
+	t.Run("password reset", func(t *testing.T) { testJWTDiesOnPasswordReset(t, email, pw) })
+	t.Run("password change", func(t *testing.T) { testJWTDiesOnPasswordChange(t, email, pw) })
+	t.Run("token without a credential tag", func(t *testing.T) { testJWTUntaggedRefused(t, email, pw) })
+	t.Run("rotated key keeps the tag", func(t *testing.T) {
+		c := registerClaimUser(t, email, pw)
+		tok := c.loginJWT(email, pw)
+		j := c.mgr.JWT()
+		j.PreviousSecrets, j.Secret = []string{j.Secret}, "rotated-signing-key-0123456789abcdef"
+		wantJWTStatus(t, c, tok, http.StatusOK, "JWT across key rotation")
+	})
+	t.Run("mint for another user's address", func(t *testing.T) {
+		c := registerClaimUser(t, email, pw)
+		if _, err := c.mgr.JWT().GenerateToken(&BasicUser{ID: "someone-else", Email: email}); err == nil {
+			t.Fatal("GenerateToken bound a token to another user's credential")
+		}
+	})
+}
+
+func TestJWTFailsClosedAfterUserDelete(t *testing.T) {
+	r := newAuthRig(t, rigCore())
+	admin := &BasicUser{ID: "admin-1", Email: "admin@example.com", Roles: []string{"admin"}}
+	hash, err := HashPassword("supersecret1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.users.mu.Lock()
+	entry := &storeEntry{user: admin, hash: hash, passwordSet: true}
+	r.users.users[admin.Email], r.users.byID[admin.ID] = entry, entry
+	r.users.mu.Unlock()
+
+	tok := mustGenerateJWT(t, r.mgr.JWT(), admin)
+	protected := RequireAuth(r.mgr.JWT())(RequireRole("admin")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	do := func() int { return serveReq(protected, http.MethodGet, "/admin", nil, withBearer(tok)).Code }
+	if code := do(); code != http.StatusOK {
+		t.Fatalf("pre-lifecycle status = %d, want 200", code)
+	}
+	r.users.mu.Lock()
+	admin.Roles = []string{"user"}
+	r.users.mu.Unlock()
+	if do() == http.StatusOK {
+		t.Error("SECURITY: [jwt-lifecycle] admin route answered 200 after role downgrade")
+	}
+	r.users.mu.Lock()
+	admin.Roles = []string{"admin"}
+	delete(r.users.users, admin.Email)
+	delete(r.users.byID, admin.ID)
+	r.users.mu.Unlock()
+	if do() == http.StatusOK {
+		t.Error("SECURITY: [jwt-lifecycle] admin route answered 200 after owner deletion")
+	}
+}
+
+// ─── JWT rotation & rules ───────────────────────────────────────────────────
+
+func TestJWT_KeyRotationAcceptsPreviousSecret(t *testing.T) {
+	const oldS, newS = "old-signing-secret-aaaaaaaaaaaaa", "new-signing-secret-bbbbbbbbbbbbb"
+	tok := mustGenerateJWT(t, NewJWTAuth(oldS, time.Hour), jwtRotationUser())
+	rotated := NewJWTAuth(newS, time.Hour)
+	rotated.PreviousSecrets = []string{oldS}
+	if _, err := rotated.ValidateToken(tok); err != nil {
+		t.Fatalf("rotated JWTAuth rejected previous-secret token: %v", err)
+	}
+}
+
+func TestJWT_KeyRotationRejectsWhenPreviousMissing(t *testing.T) {
+	tok := mustGenerateJWT(t, NewJWTAuth("old-signing-secret-aaaaaaaaaaaaa", time.Hour), jwtRotationUser())
+	if _, err := NewJWTAuth("new-signing-secret-bbbbbbbbbbbbb", time.Hour).ValidateToken(tok); err == nil {
+		t.Fatal("retired secret token was accepted")
+	}
+}
+
+func TestJWT_KeyRotationSignsWithCurrent(t *testing.T) {
+	const newS = "new-signing-secret-bbbbbbbbbbbbb"
+	tok := mustGenerateJWT(t, NewJWTAuth(newS, time.Hour), jwtRotationUser())
+	claims, err := NewJWTAuth(newS, time.Hour).ValidateToken(tok)
+	if err != nil || claims.UserID != "user-1" {
+		t.Fatalf("current-only validate = (%+v, %v)", claims, err)
+	}
+	retired := NewJWTAuth("third-signing-secret-ccccccccccccc", time.Hour)
+	retired.PreviousSecrets = []string{"some-other-retired-secret-dddddddddddddd"}
+	if _, err := retired.ValidateToken(tok); err == nil {
+		t.Fatal("token validated after its secret was retired")
+	}
+}
+
+func TestJWT_KeyRotationMultiplePreviousSecrets(t *testing.T) {
+	const secA, secB = "previous-secret-a-aaaaaaaaaaaa", "previous-secret-b-bbbbbbbbbbb"
+	rotated := NewJWTAuth("new-signing-secret-bbbbbbbbbbbbb", time.Hour)
+	rotated.PreviousSecrets = []string{secA, secB}
+	for _, old := range []string{secA, secB} {
+		tok := mustGenerateJWT(t, NewJWTAuth(old, time.Hour), jwtRotationUser())
+		if _, err := rotated.ValidateToken(tok); err != nil {
+			t.Fatalf("previous secret %q rejected: %v", old, err)
+		}
+	}
+}
+
+func TestJWT_RotationCoversRequireAuthMiddleware(t *testing.T) {
+	const oldS, newS = "old-signing-secret-aaaaaaaaaaaaa", "new-signing-secret-bbbbbbbbbbbbb"
+	tok := mustGenerateJWT(t, NewJWTAuth(oldS, time.Hour), jwtRotationUser())
+	rotated := NewJWTAuth(newS, time.Hour)
+	rotated.PreviousSecrets = []string{oldS}
+	reached := false
+	h := RequireAuth(rotated)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	rec := serveReq(h, http.MethodGet, "/protected", nil, withBearer(tok))
+	if !reached {
+		t.Fatalf("RequireAuth rejected previous-secret JWT: status %d", rec.Code)
+	}
+}
+
+func TestJWTConfig_RotationWiredFromAuthConfig(t *testing.T) {
+	const prev = "previous-config-secret-fffff"
+	r := newAuthRig(t, rigConfig(func(c *AuthConfig) {
+		c.JWTSecret = "current-config-secret-eeeeee"
+		c.JWTPreviousSecrets = []string{prev}
+	}))
+	ja := r.mgr.JWT()
+	if ja == nil || len(ja.PreviousSecrets) != 1 || ja.PreviousSecrets[0] != prev {
+		t.Fatalf("PreviousSecrets not wired: %v", ja)
+	}
+	if _, err := ja.ValidateToken(mustGenerateJWT(t, NewJWTAuth(prev, time.Hour), jwtRotationUser())); err != nil {
+		t.Fatalf("manager JWTAuth rejected previous-config-secret token: %v", err)
+	}
+}
+
+func TestJWTConfig_ProdModeRejectsPreviousOnly(t *testing.T) {
+	err := New(AuthConfig{DevMode: false, JWTPreviousSecrets: []string{"a-retired-secret-gggggggggggg"}}).Init(nil)
+	if err == nil || !strings.Contains(err.Error(), "JWTSecret") {
+		t.Fatalf("Init err = %v, want JWTSecret failure", err)
+	}
+}
+
+func TestJWTConfig_DevModeNoCurrentIgnoresPreviousOnly(t *testing.T) {
+	r := newAuthRig(t, rigConfig(func(c *AuthConfig) {
+		c.JWTSecret = ""
+		c.JWTPreviousSecrets = []string{"orphan-previous-secret-hhhhhhh"}
+	}))
+	if r.mgr.JWT() == nil || r.mgr.JWT().Secret == "" {
+		t.Fatal("DevMode minted no current JWTSecret")
+	}
+}
+
+func TestJWTWithoutCredentialTagRefused(t *testing.T) {
+	store := newMemoryUserStore()
+	u := seedUser(t, store, "a@example.com", "supersecret1")
+	tok := mustGenerateJWT(t, NewJWTAuth("s", time.Hour), u)
+	j := NewJWTAuth("s", time.Hour)
+	j.SetUserStore(store)
+	c, err := j.ValidateToken(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := j.resolveOwner(context.Background(), c); ok {
+		t.Error("token without credential tag resolved an owner")
+	}
+}
+
+func TestJWTCredentialLookupOtherUserRefused(t *testing.T) {
+	store := newHookUserStore()
+	u := seedUser(t, store, "a@example.com", "supersecret1")
+	j := NewJWTAuth("s", time.Hour)
+	j.SetUserStore(store)
+	c, _ := j.ValidateToken(mustGenerateJWT(t, j, u))
+	store.onFindByEmail = func(ctx context.Context, email string) (User, string, error) {
+		_, hash, err := store.memoryUserStore.FindByEmail(ctx, email)
+		return &BasicUser{ID: "someone-else", Email: email}, hash, err
+	}
+	if _, ok := j.resolveOwner(context.Background(), c); ok {
+		t.Error("credential read from another user's row vouched for the token")
+	}
+}
+
+func TestGenerateTokenRefusesUnknownUser(t *testing.T) {
+	j := NewJWTAuth("s", time.Hour)
+	j.SetUserStore(newMemoryUserStore())
+	if _, err := j.GenerateToken(&BasicUser{ID: "ghost", Email: "ghost@example.com"}); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("GenerateToken for unknown user = %v, want ErrUnauthorized", err)
+	}
+}
+
+func TestJWTSignsOnlyWithCurrentSecret(t *testing.T) {
+	j := NewJWTAuth("current-secret", time.Hour)
+	j.PreviousSecrets = []string{"old-secret"}
+	tok := mustGenerateJWT(t, j, &BasicUser{ID: "u1"})
+	if _, err := NewJWTAuth("current-secret", time.Hour).ValidateToken(tok); err != nil {
+		t.Errorf("new token did not verify under current secret alone: %v", err)
+	}
+}
+
+func TestJWTCredentialTagSurvivesRotation(t *testing.T) {
+	store := newMemoryUserStore()
+	u := seedUser(t, store, "a@example.com", "supersecret1")
+	old := NewJWTAuth("old-secret", time.Hour)
+	old.SetUserStore(store)
+	tok := mustGenerateJWT(t, old, u)
+	rotated := NewJWTAuth("new-secret", time.Hour)
+	rotated.PreviousSecrets = []string{"old-secret"}
+	rotated.SetUserStore(store)
+	c, err := rotated.ValidateToken(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rotated.resolveOwner(context.Background(), c); !ok {
+		t.Error("pre-rotation token lost its owner during drain window")
+	}
+}
+
+func TestExtractBearerTokenNeedsBearerScheme(t *testing.T) {
+	for hdr, want := range map[string]string{"Bearer abc": "abc", "bearer  abc ": "abc", "Basic abc": "", "abc": "", "": ""} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Authorization", hdr)
+		if got := extractBearerToken(r); got != want {
+			t.Errorf("extractBearerToken(%q) = %q, want %q", hdr, got, want)
+		}
+	}
+}
+
+type countingConnector struct {
+	drv     driver.Driver
+	dsn     string
+	queries *atomic.Int64
+}
+
+func (c countingConnector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := c.drv.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return countingConn{Conn: conn, queries: c.queries}, nil
+}
+
+func (c countingConnector) Driver() driver.Driver { return c.drv }
+
+type countingConn struct {
+	driver.Conn
+	queries *atomic.Int64
+}
+
+func (c countingConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	c.queries.Add(1)
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, args)
+}
+
+func (c countingConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
+}
+
+func (c countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
+		return b.BeginTx(ctx, opts)
+	}
+	return c.Conn.Begin()
+}
+
+func openCountingSQLite(t *testing.T) (*sql.DB, *atomic.Int64) {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "auth.db")
+	raw, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := raw.Driver()
+	_ = raw.Close()
+	var count atomic.Int64
+	db := sql.OpenDB(countingConnector{drv: drv, dsn: dsn, queries: &count})
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	return db, &count
+}
+
+type wrappedEntityUsers struct {
+	*EntityUserStore
+	findByIDCalls int
+}
+
+func (w *wrappedEntityUsers) FindByID(ctx context.Context, id string) (User, error) {
+	w.findByIDCalls++
+	return w.EntityUserStore.FindByID(ctx, id)
+}
+
+func TestJWTEntityUserStoreSingleQuery(t *testing.T) {
+	db, count := openCountingSQLite(t)
+	store := NewEntityUserStore(db, "auth_users")
+	store.reprobeEvery = time.Hour
+	if err := store.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := HashPassword("supersecret1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := store.CreateUser(t.Context(), "alice@example.com", hash, []string{"admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := NewJWTAuth("test-secret-key-0123456789abcdef", time.Hour)
+	j.SetUserStore(store)
+	if _, err := store.FindByID(t.Context(), u.GetID()); err != nil {
+		t.Fatal(err)
+	}
+	tok := mintCountingToken(t, j, u, count)
+	assertJWTConsumesQueries(t, j, tok, count, http.StatusOK, 1, "alice@example.com")
+	assertUntaggedTokenSkipsDB(t, j, u, count)
+	assertJWTSurvivesEmailChangeInOneQuery(t, db, store, j, u, tok, count)
+	assertJWTRevokesOnPasswordChangeInOneQuery(t, store, j, u, tok, count)
+	assertWrappedEntityStoreNotBypassed(t, store, j.Secret, u.GetID(), "alice-new@example.com")
+}
+
+func mintCountingToken(t *testing.T, j *JWTAuth, u User, count *atomic.Int64) string {
+	t.Helper()
+	count.Store(0)
+	tok := mustGenerateJWT(t, j, u)
+	if got := count.Load(); got != 1 {
+		t.Fatalf("GenerateToken ran %d queries, want 1", got)
+	}
+	return tok
+}
+
+func assertJWTConsumesQueries(t *testing.T, j *JWTAuth, tok string, count *atomic.Int64, wantStatus int, wantQueries int64, wantEmail string) {
+	t.Helper()
+	var gotUser User
+	h := RequireAuth(j)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := handler.GetUser(r.Context())
+		gotUser, _ = raw.(User)
+		w.WriteHeader(http.StatusOK)
+	}))
+	count.Store(0)
+	req := httptest.NewRequest(http.MethodGet, "/me", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != wantStatus {
+		t.Fatalf("status = %d, want %d", rec.Code, wantStatus)
+	}
+	if got := count.Load(); got != wantQueries {
+		t.Fatalf("RequireAuth ran %d SQL queries, want %d", got, wantQueries)
+	}
+	if wantEmail != "" && (gotUser == nil || gotUser.GetEmail() != wantEmail) {
+		t.Fatalf("resolved user = %#v, want email %q", gotUser, wantEmail)
+	}
+}
+
+func assertUntaggedTokenSkipsDB(t *testing.T, j *JWTAuth, u User, count *atomic.Int64) {
+	t.Helper()
+	bareTok := mustGenerateJWT(t, NewJWTAuth(j.Secret, time.Hour), u)
+	assertJWTConsumesQueries(t, j, bareTok, count, http.StatusUnauthorized, 0, "")
+}
+
+func assertJWTSurvivesEmailChangeInOneQuery(t *testing.T, db *sql.DB, store *EntityUserStore, j *JWTAuth, u User, tok string, count *atomic.Int64) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ChangeEmailTx(t.Context(), tx, u.GetID(), "alice-new@example.com"); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	assertJWTConsumesQueries(t, j, tok, count, http.StatusOK, 1, "alice-new@example.com")
+}
+
+func assertJWTRevokesOnPasswordChangeInOneQuery(t *testing.T, store *EntityUserStore, j *JWTAuth, u User, tok string, count *atomic.Int64) {
+	t.Helper()
+	newHash, err := HashPassword("brandnewsecret2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPassword(t.Context(), u.GetID(), newHash); err != nil {
+		t.Fatal(err)
+	}
+	assertJWTConsumesQueries(t, j, tok, count, http.StatusUnauthorized, 1, "")
+}
+
+func assertWrappedEntityStoreNotBypassed(t *testing.T, store *EntityUserStore, secret, userID, email string) {
+	t.Helper()
+	wrapped := &wrappedEntityUsers{EntityUserStore: store}
+	jw := NewJWTAuth(secret, time.Hour)
+	jw.SetUserStore(wrapped)
+	tok := mustGenerateJWT(t, jw, &BasicUser{ID: userID, Email: email})
+	c, err := jw.ValidateToken(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := jw.resolveOwner(t.Context(), c); !ok {
+		t.Fatal("resolveOwner via wrapper failed")
+	}
+	if wrapped.findByIDCalls == 0 {
+		t.Fatal("wrapper FindByID override was bypassed by *EntityUserStore fast path")
 	}
 }

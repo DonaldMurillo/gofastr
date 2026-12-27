@@ -19,14 +19,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// Read-scope operators the filter package does not define.
 const (
 	readOpNeq        filter.FilterOp = "neq"
 	readOpNotIn      filter.FilterOp = "not_in"
 	readOpFailClosed filter.FilterOp = "fail_closed"
 )
 
-// entityReadScope returns nil when ent has no Exposure block.
 func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 	if ent == nil || ent.Config.Exposure == nil {
 		return nil
@@ -34,7 +32,6 @@ func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 	return ent.Config.Exposure.ReadScope
 }
 
-// readScopeFilters is nil when the caller is unrestricted.
 func readScopeFilters(ctx context.Context, ent *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	rs := entityReadScope(ent)
 	if rs == nil || len(rs.Filter) == 0 || readScopeUnrestricted(ctx, ent) {
@@ -105,8 +102,6 @@ func readScopeUnrestricted(ctx context.Context, ent *entity.Entity) bool {
 	return signedIn
 }
 
-// renderReadScope renders preds as one parenthesised AND fragment, columns
-// qualified by qualifier when set, placeholders numbered from startIdx.
 func renderReadScope(preds []filter.ParsedFilter, qualifier string, startIdx int) (string, []any) {
 	if len(preds) == 0 {
 		return "", nil
@@ -187,7 +182,6 @@ func (ch *CrudHandler) ApplyReadScopeCount(cb *query.CountBuilder, r *http.Reque
 	applyReadScope(ch, cb, r.Context())
 }
 
-// readScopeAllowsRecord evaluates the read scope against an _events record.
 func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 	rs := entityReadScope(ch.Entity)
 	if rs == nil || len(rs.Filter) == 0 {
@@ -265,7 +259,6 @@ func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok 
 	return matched, true
 }
 
-// scopeText spells v the way readScopeAllowsRecord compares it.
 func scopeText(ft schema.FieldType, v any) (string, bool) {
 	if ft == schema.JSON {
 		return "", false

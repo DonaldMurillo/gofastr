@@ -11,8 +11,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// loadIncludeNode loads one include node's rows for the parent ids into
-// result, shaped as EagerLoad's.
 func loadIncludeNode(ctx context.Context, db DBExecutor, parentTable string, parentKey []string, node *IncludeNode, ids []string, result map[string]map[string]any, budget *includeBudget) error {
 	safeEntity, safeParentTable, err := validateIncludeNodeIdents(parentTable, parentKey, node)
 	if err != nil {
@@ -114,8 +112,6 @@ func loadIncludeManyToMany(ctx context.Context, db DBExecutor, safeEntity string
 	return loadManyToManyFiltered(ctx, db, safeEntity, targetPK, pivotKeys, node, scope, ids, result, tr.mtmSoftDelete(), tr.served, tr.budget)
 }
 
-// servedCols maps each served column, case-folded, to its declared name; nil
-// serves every column.
 type servedCols map[string]string
 
 func (s servedCols) set(row map[string]any, c string, v any) {
@@ -128,7 +124,6 @@ func (s servedCols) set(row map[string]any, c string, v any) {
 	}
 }
 
-// foldIdent lowercases ASCII letters, as Postgres folds an unquoted name.
 func foldIdent(s string) string {
 	b := []byte(s)
 	for i, c := range b {
@@ -155,8 +150,6 @@ func servedColumns(target *entity.Entity) servedCols {
 	return set
 }
 
-// hookScope is a Before-hook predicate numbered from $1; a loader renders it
-// first and numbers its own placeholders from next.
 type hookScope struct {
 	sql  string
 	args []any
@@ -173,8 +166,6 @@ func (h hookScope) and(where string) string {
 
 const hookScopeShell = "SELECT 1 FROM t WHERE "
 
-// also is h AND o as one scope numbered from $1, renumbered by the query
-// builder.
 func (h hookScope) also(o hookScope) hookScope {
 	if o.sql == "" {
 		return h
@@ -190,7 +181,6 @@ func (h hookScope) also(o hookScope) hookScope {
 	return hookScope{sql: where, args: args}
 }
 
-// targetRead reads a relation target's rows by key, filtered and scoped.
 type targetRead struct {
 	table               string
 	key                 []string
@@ -221,7 +211,6 @@ func (tr targetRead) mtmSoftDelete() string {
 	return " AND " + query.QuoteKeyword(tr.table) + ".deleted_at IS NULL"
 }
 
-// each calls add with every row whose key is one of ids, and that key.
 func (tr targetRead) each(ctx context.Context, db DBExecutor, ids []string, add func(key string, row map[string]any)) error {
 	return eachKeyChunk(ids, len(tr.key), func(ids []string) error {
 		q, args, ok, err := tr.statement(ids)
@@ -364,7 +353,6 @@ func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK str
 	if err != nil {
 		return err
 	}
-	// The pivot key follows target.*. A target may itself declare __parent_id.
 	targetCols := cols[:len(cols)-1]
 	boolCols := databaseBoolColumnsForEntity(rows, len(targetCols), entityFieldsOf(node.Target), targetCols)
 	vals := make([]any, len(targetCols))
@@ -390,13 +378,10 @@ func loadLinkedRows(ctx context.Context, db DBExecutor, safeEntity, targetPK str
 	return rows.Err()
 }
 
-// filterClause renders filters as " AND col OP $N ...", numbered from
-// startIdx, with a run of same-list IN values as one IN list.
 func filterClause(filters []filter.ParsedFilter, startIdx int) (string, []any) {
 	return renderFilterClause(filters, "", startIdx)
 }
 
-// filterClauseQualified is filterClause with each column qualified by table.
 func filterClauseQualified(filters []filter.ParsedFilter, table string, startIdx int) (string, []any) {
 	return renderFilterClause(filters, table, startIdx)
 }
