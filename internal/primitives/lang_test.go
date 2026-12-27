@@ -2266,3 +2266,94 @@ impl std::fmt::Display for Svc { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) 
 		},
 	)
 }
+
+func TestLanguageAdapterJSDestructuredExports(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`const { run } = { run: (x: number): number => x };
+const { a: renamed, nested: { deep }, ...rest } = makePair();
+const [first, , [second]] = makeTuple();
+const { unused } = { unused: (z: number): number => z };
+export const { direct } = { direct: (n: number): number => n };
+export { run, renamed, deep, rest, first, second };
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"obj-destruct-add-param", "(x: number): number => x", "(x: number, y: number): number => x"},
+			{"obj-destruct-aliased-source", "makePair()", "makePairV2()"},
+			{"array-destruct-source", "makeTuple()", "makeTupleV2()"},
+			{"direct-export-destruct-add-param", "(n: number): number => n", "(n: number, m: number): number => n"},
+		},
+		[]apiSurfaceCase{
+			{"unexported-destruct-change", "(z: number): number => z", "(z: string): string => z"},
+		},
+	)
+}
+
+func TestLanguageAdapterRustUnionAPISurface(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`union PrivRef {
+    a: u32,
+    b: f32,
+}
+
+union PrivUnused {
+    x: u8,
+}
+
+pub union Value {
+    pub data: u32,
+    pub raw: PrivRef,
+}
+
+pub union InlineUnion { pub count: u16, pub tag: u8 }
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"pub-union-field-type", "pub data: u32,", "pub data: u64,"},
+			{"pub-union-add-field", "    pub raw: PrivRef,\n}", "    pub raw: PrivRef,\n    pub extra: u8,\n}"},
+			{"inline-pub-union-field", "pub count: u16,", "pub count: u32,"},
+			{"referenced-priv-union-field", "    a: u32,", "    a: u64,"},
+		},
+		[]apiSurfaceCase{
+			{"unreferenced-priv-union", "    x: u8,", "    x: u16,"},
+		},
+	)
+	f1, ok1 := rs.APISurface(TriggerStructField, []byte("pub union Value { pub data: u32 }\n"))
+	f2, ok2 := rs.APISurface(TriggerStructField, []byte("pub union Value { pub data: u64 }\n"))
+	if !ok1 || !ok2 || f1 == f2 {
+		t.Fatalf("expected TriggerStructField to detect Rust union field type change: f1=%q f2=%q", f1, f2)
+	}
+}
+
+func TestLanguageAdapterPythonInlineClassFields(t *testing.T) {
+	py := PythonAdapter()
+	base := []byte(`from dataclasses import dataclass
+
+class Options: port: int
+
+@dataclass
+class InlineConfig: host: str = "localhost"; port: int = 8080; _secret: int = 1
+
+class GenericBox[T: int]: value: T
+
+class Outer:
+    class Inner: flag: bool
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"single-line-field-type", "class Options: port: int", "class Options: port: str"},
+			{"dataclass-inline-first-field", `host: str = "localhost"`, `host: bytes = b"localhost"`},
+			{"dataclass-inline-second-field", "port: int = 8080", "port: int = 9090"},
+			{"generic-single-line-field", "class GenericBox[T: int]: value: T", "class GenericBox[T: int]: value: list[T]"},
+			{"nested-single-line-field", "class Inner: flag: bool", "class Inner: flag: int"},
+		},
+		[]apiSurfaceCase{
+			{"inline-private-field", "_secret: int = 1", "_secret: str = 'x'"},
+		},
+	)
+	f1, ok1 := py.APISurface(TriggerStructField, []byte("class Options: port: int\n"))
+	f2, ok2 := py.APISurface(TriggerStructField, []byte("class Options: port: str\n"))
+	if !ok1 || !ok2 || f1 == f2 {
+		t.Fatalf("expected TriggerStructField to detect inline Python class field change: f1=%q f2=%q", f1, f2)
+	}
+}
