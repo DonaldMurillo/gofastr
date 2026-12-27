@@ -1701,6 +1701,146 @@ func Start(b bool) {
 			wantFail: true,
 		},
 		{
+			name: "lock-walker-deferred-func-arg-captured-at-registration",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func noop() {}
+func release() { mu.Unlock() }
+func emit() {}
+func Start() {
+	f := noop
+	defer func(g func()) { g(); emit() }(f)
+	f = release
+	_ = f
+	mu.Lock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-deferred-helper-func-arg-captured-at-registration",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func noop() {}
+func release() { mu.Unlock() }
+func emit() {}
+func run(g func()) {
+	g()
+	emit()
+}
+func Start() {
+	f := noop
+	defer run(f)
+	f = release
+	_ = f
+	mu.Lock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-deferred-mutex-arg-captured-at-registration",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu, other sync.Mutex
+func emit() {}
+func helper() {
+	m := &other
+	defer func(l *sync.Mutex) { l.Unlock() }(m)
+	m = &mu
+	_ = m
+	mu.Lock()
+}
+func Start() {
+	helper()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-local-mutex-pointer-alias-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	m := &mu
+	m.Lock()
+	emit()
+	m.Unlock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-local-mutex-alias-unlock-clears-lock",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu sync.Mutex
+func emit() {}
+func Start() {
+	m := &mu
+	m.Lock()
+	m.Unlock()
+	emit()
+}`},
+			wantFail: false,
+		},
+		{
+			name: "lock-walker-local-mutex-alias-chain-and-lock-order",
+			expr: "lock_order(a < b) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var a, b sync.Mutex
+func Start() {
+	m := &a
+	m2 := m
+	b.Lock()
+	m2.Lock()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-local-mutex-conditional-alias-reassignment-caught",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu, other sync.Mutex
+func emit() {}
+func Start(cond bool) {
+	m := &mu
+	if cond {
+		m = &other
+	}
+	mu.Lock()
+	m.Unlock()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
+			name: "lock-walker-local-mutex-method-value-captured-before-reassignment",
+			expr: "no_call_under_lock(mu -> emit) func=Start",
+			files: map[string]string{"pkg/a/a.go": `package a
+import "sync"
+var mu, other sync.Mutex
+func emit() {}
+func Start() {
+	m := &other
+	u := m.Unlock
+	m = &mu
+	_ = m
+	mu.Lock()
+	u()
+	emit()
+}`},
+			wantFail: true,
+		},
+		{
 			name: "forbid-type-assert-catches-interface-conv-and-composite",
 			expr: "forbid_type_assert(Conn) in pkg/a/",
 			files: map[string]string{"pkg/a/a.go": `package a
