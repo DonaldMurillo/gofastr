@@ -266,9 +266,11 @@ before the write: parallel tests can pass it by a few. The Manager finds
 the last test with the store's `LastDeliveryForEvent(ctx, subscriberID,
 event)`, which `MemoryStore` and `SQLStore` have: the newest delivery by
 `CreatedAt` for that exact event, or `(nil, nil)` when there is none. A
-custom store without it still works, but each test then reads all of the
-subscriber's deliveries. A user can resume
-(`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
+custom store without it still works, but each test then calls
+`ListDeliveries(ctx, subscriberID, 0)`, where a limit of 0 must return every
+delivery. A store that returns none for 0 lets tests skip the cooldown.
+
+A user can resume (`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
 suspension. To suspend a user, have `Options.AuthorizeScoped` refuse them,
 or delete their webhooks.
 

@@ -182,11 +182,11 @@ func (m *MemoryInboundStore) UpdateEnvelope(_ context.Context, e InboundEnvelope
 }
 
 // RegisterDedupeKey sets the envelope's dedupe key and nothing else; a missing
-// id is a no-op.
+// or fenced id is a no-op.
 func (m *MemoryInboundStore) RegisterDedupeKey(_ context.Context, id, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if rec, ok := m.envelopes[id]; ok {
+	if rec, ok := m.envelopes[id]; ok && rec.claimUntil >= 0 {
 		rec.env.DedupeKey = key
 		rec.claimUntil = 0
 		m.envelopes[id] = rec
