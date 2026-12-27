@@ -172,7 +172,7 @@ func TestTagTouchTargetsStayApart(t *testing.T) {
 		return bad;
 	})()`
 	chips := []ui.FilterChip{}
-	for _, l := range []string{"Status: open", "Owner: mina", "Region: us-east-1", "Plan: team", "Tag: beta", "Year: 2026"} {
+	for _, l := range []string{"Status: open", "i", "Owner: mina", "Region: us-east-1", "Plan: team", "Tag: beta", "Year: 2026"} {
 		chips = append(chips, ui.FilterChip{Label: l, DismissPath: "/filters"})
 	}
 	links := ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS},
