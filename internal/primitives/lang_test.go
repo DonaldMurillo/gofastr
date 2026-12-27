@@ -1106,3 +1106,98 @@ pub trait Value {
 		},
 	)
 }
+
+func TestLanguageAdapterTSReferencedImports(t *testing.T) {
+	js := JSAdapter()
+	base := []byte(`import type { Options, UnusedType } from './v1';
+import DefaultCfg, {
+  RawConfig as Cfg, // cfg comment
+  internalHelper,
+} from './cfg-v1'
+import * as Proto from './proto-v1';
+import { unusedOnly } from './internal';
+import SideEffect from './unused-default';
+
+type LocalConfig = Cfg & { retries: number };
+
+export function configure(opts: Options, cfg: LocalConfig, msg: Proto.Frame): void {
+  internalHelper();
+  unusedOnly();
+}
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"change-type-import-source", "from './v1';", "from './v2';"},
+			{"change-transitive-import-source", "from './cfg-v1'", "from './cfg-v2'"},
+			{"change-aliased-import-origin", "RawConfig as Cfg,", "NewConfig as Cfg,"},
+			{"change-namespace-import-source", "from './proto-v1';", "from './proto-v2';"},
+		},
+		[]apiSurfaceCase{
+			{"edit-unreferenced-import", "from './internal';", "from './internal-v2';"},
+			{"edit-unreferenced-sibling-in-type-import", ", UnusedType", ", UnusedType2"},
+			{"edit-unreferenced-sibling-in-mixed-import", "  internalHelper,\n", "  internalHelper2,\n"},
+			{"edit-unused-default-import", "from './unused-default';", "from './unused-default-v2';"},
+			{"edit-unused-default-on-mixed-import", "DefaultCfg, ", "OtherDefault, "},
+			{"comment-only-in-import", "// cfg comment", "// updated comment"},
+			{"body-only-edit", "unusedOnly();", "internalHelper();"},
+		},
+	)
+}
+
+func TestLanguageAdapterRustPrivateTypeDependencies(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`use crate::v1::{
+    Options, // opts comment
+    Config as InnerCfg,
+    internal_helper,
+};
+use crate::unused::HiddenDep;
+
+const MAX_ITEMS: usize = 16;
+const UNUSED_LIMIT: usize = 8;
+
+type Base = u32;
+type Inner = Vec<Base>;
+type UnusedAlias = u64;
+
+#[derive(Clone)]
+struct InnerRecord {
+    pub cfg: InnerCfg,
+}
+
+trait Sealed {
+    type Output;
+    fn secret(&self) -> Self::Output {
+        todo!()
+    }
+}
+
+pub type Public = Inner;
+pub type Items = [InnerRecord; MAX_ITEMS];
+pub trait PublicApi: Sealed {}
+pub fn configure(opts: Options) {
+    internal_helper();
+}
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"change-direct-private-alias", "type Inner = Vec<Base>;", "type Inner = String;"},
+			{"change-transitive-private-alias", "type Base = u32;", "type Base = u64;"},
+			{"change-private-const-in-public-type", "const MAX_ITEMS: usize = 16;", "const MAX_ITEMS: usize = 32;"},
+			{"change-private-struct-field", "pub cfg: InnerCfg,", "pub cfg: String,"},
+			{"change-private-struct-derive", "#[derive(Clone)]\n", ""},
+			{"change-private-supertrait-item", "type Output;", "type Out;"},
+			{"change-referenced-use-path", "use crate::v1::{", "use crate::v2::{"},
+			{"change-referenced-use-origin", "Config as InnerCfg,", "NewConfig as InnerCfg,"},
+		},
+		[]apiSurfaceCase{
+			{"edit-unused-alias", "type UnusedAlias = u64;", "type UnusedAlias = String;"},
+			{"edit-unused-const", "const UNUSED_LIMIT: usize = 8;", "const UNUSED_LIMIT: usize = 64;"},
+			{"edit-unused-use", "use crate::unused::HiddenDep;", "use crate::unused::OtherDep;"},
+			{"edit-unused-sibling-use", "    internal_helper,\n", "    other_helper,\n"},
+			{"edit-private-supertrait-default-body", "todo!()", "unimplemented!()"},
+			{"comment-only-in-use", "// opts comment", "// updated comment"},
+			{"body-only-edit", "internal_helper();", "let _ = opts;"},
+		},
+	)
+}

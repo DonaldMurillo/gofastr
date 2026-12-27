@@ -672,9 +672,11 @@ func findBraceOpen(structLines []string, start int) (int, bool) {
 func looksLikeNewDecl(line string) bool {
 	s := strings.TrimSpace(line)
 	for _, pref := range []string{
-		"export ", "function ", "async function ", "class ", "interface ", "type ",
-		"const ", "let ", "var ", "pub ", "fn ", "async fn ", "unsafe fn ",
-		"const fn ", "struct ", "enum ", "trait ", "impl ", "impl<", "unsafe impl ",
+		"import ", "import{", "import*", "export ", "export{", "export*",
+		"declare ", "abstract ", "function ", "async function ", "class ",
+		"interface ", "type ", "enum ", "const ", "let ", "var ",
+		"pub ", "use ", "fn ", "async fn ", "unsafe fn ",
+		"const fn ", "struct ", "trait ", "impl ", "impl<", "unsafe impl ",
 	} {
 		if strings.HasPrefix(s, pref) {
 			return true
@@ -978,6 +980,7 @@ var (
 	reJSClassProp          = regexp.MustCompile(`^\s*(?:(?:public|protected|private|readonly|static|declare|override|abstract|accessor)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*[?!]?\s*(?::|=|;|$)`)
 	reJSType               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
 	reJSEnum               = regexp.MustCompile(`^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\b`)
+	reJSImport             = regexp.MustCompile(`^\s*import(?:\s+|\{|\*)`)
 	reJSExport             = regexp.MustCompile(`^\s*export\s+`)
 	reJSBarrel             = regexp.MustCompile(`^\s*export\s*(?:type\s+)?(?:\{|\*)`)
 	reJSExportDefaultIdent = regexp.MustCompile(`^\s*export\s+default\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:;|$)`)
@@ -1170,11 +1173,16 @@ func jsExportedSurface(lines, structLines []string) string {
 	var out []string
 	localDecls := map[string][]string{}
 	localTypeDecls := map[string][]string{}
+	localImports := map[string][]string{}
 	var exportedLocals []string
 	depth := 0
 	for i := 0; i < len(lines); i++ {
 		if depth != 0 {
 			depth = updateBraceDepth(depth, structLines[i])
+			continue
+		}
+		if reJSImport.MatchString(structLines[i]) {
+			i = recordJSImportBindings(lines, structLines, i, localDecls, localTypeDecls, localImports)
 			continue
 		}
 		if reJSExport.MatchString(structLines[i]) {
@@ -1194,12 +1202,18 @@ func jsExportedSurface(lines, structLines []string) string {
 		}
 		depth = updateBraceDepth(depth, structLines[i])
 	}
-	out = appendJSReferencedLocals(out, exportedLocals, localDecls, localTypeDecls)
+	out = appendReferencedDecls(out, exportedLocals, localDecls, localImports, func(item string, enqueue func(string)) {
+		scanJSItemRefs(item, localDecls, localTypeDecls, localImports, enqueue)
+	})
 	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
-func appendJSReferencedLocals(out, exportedLocals []string, localDecls, localTypeDecls map[string][]string) []string {
+func appendReferencedDecls(
+	out, seedNames []string,
+	localDecls, leafDecls map[string][]string,
+	scanRefs func(item string, enqueue func(string)),
+) []string {
 	seen := map[string]bool{}
 	var queue []string
 	enqueue := func(nm string) {
@@ -1208,34 +1222,239 @@ func appendJSReferencedLocals(out, exportedLocals []string, localDecls, localTyp
 			queue = append(queue, nm)
 		}
 	}
-	for _, nm := range exportedLocals {
+	for _, nm := range seedNames {
 		enqueue(nm)
 	}
 	for _, item := range out {
-		scanJSItemRefs(item, localDecls, localTypeDecls, enqueue)
+		scanRefs(item, enqueue)
 	}
 	for len(queue) > 0 {
 		nm := queue[0]
 		queue = queue[1:]
+		out = append(out, leafDecls[nm]...)
 		for _, item := range localDecls[nm] {
 			out = append(out, item)
-			scanJSItemRefs(item, localDecls, localTypeDecls, enqueue)
+			scanRefs(item, enqueue)
 		}
 	}
 	return out
 }
 
-func scanJSItemRefs(item string, localDecls, localTypeDecls map[string][]string, enqueue func(string)) {
+func scanJSItemRefs(item string, localDecls, localTypeDecls, localImports map[string][]string, enqueue func(string)) {
 	for _, m := range reJSTypeofIdent.FindAllStringSubmatch(item, -1) {
 		if _, ok := localDecls[m[1]]; ok {
 			enqueue(m[1])
+		} else if _, ok := localImports[m[1]]; ok {
+			enqueue(m[1])
 		}
 	}
-	for _, tok := range reJSIdentToken.FindAllString(item, -1) {
+	for _, idx := range reJSIdentToken.FindAllStringIndex(item, -1) {
+		if idx[0] > 0 && item[idx[0]-1] == '.' {
+			continue
+		}
+		tok := item[idx[0]:idx[1]]
 		if _, ok := localTypeDecls[tok]; ok {
+			enqueue(tok)
+		} else if _, ok := localImports[tok]; ok {
 			enqueue(tok)
 		}
 	}
+}
+
+type jsImportBinding struct {
+	name    string
+	surface string
+	leaf    bool
+}
+
+func recordJSImportBindings(lines, structLines []string, i int, localDecls, localTypeDecls, localImports map[string][]string) int {
+	stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+	for _, b := range parseJSImportStmt(stmt) {
+		if b.leaf {
+			localImports[b.name] = append(localImports[b.name], b.surface)
+			continue
+		}
+		localDecls[b.name] = append(localDecls[b.name], b.surface)
+		localTypeDecls[b.name] = append(localTypeDecls[b.name], b.surface)
+	}
+	return endIdx
+}
+
+func parseJSImportStmt(stmt string) []jsImportBinding {
+	rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt), ";"))
+	if !strings.HasPrefix(rest, "import") {
+		return nil
+	}
+	rest = strings.TrimSpace(rest[len("import"):])
+	rest, stmtType := stripJSTypePrefix(rest)
+	if clause, source, ok := findJSImportFrom(rest); ok {
+		var out []jsImportBinding
+		for _, part := range splitTopLevelComma(clause) {
+			out = append(out, parseJSImportPart(part, source, stmtType)...)
+		}
+		return out
+	}
+	return parseJSImportEquals(rest, stmtType)
+}
+
+func stripJSTypePrefix(rest string) (string, bool) {
+	if !strings.HasPrefix(rest, "type ") && !strings.HasPrefix(rest, "type\t") {
+		return rest, false
+	}
+	after := strings.TrimSpace(rest[4:])
+	if after == "" || after[0] == ',' || after[0] == '=' || isJSFromKeyword(after, 0) {
+		return rest, false
+	}
+	if fields := strings.Fields(after); len(fields) == 2 && fields[0] == "as" {
+		return rest, false
+	}
+	return after, true
+}
+
+func jsImportPrefix(isType bool) string {
+	if isType {
+		return "import type "
+	}
+	return "import "
+}
+
+func parseJSImportPart(part, source string, stmtType bool) []jsImportBinding {
+	p := strings.TrimSpace(part)
+	if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
+		var out []jsImportBinding
+		for _, spec := range splitTopLevelComma(p[1 : len(p)-1]) {
+			if b, ok := parseJSNamedImportSpec(spec, source, stmtType); ok {
+				out = append(out, b)
+			}
+		}
+		return out
+	}
+	if strings.HasPrefix(p, "*") {
+		if idx := strings.Index(p, " as "); idx >= 0 {
+			local := strings.TrimSpace(p[idx+4:])
+			if isJSIdent(local) {
+				return []jsImportBinding{{name: local, surface: jsImportPrefix(stmtType) + "* as " + local + " " + source, leaf: true}}
+			}
+		}
+		return nil
+	}
+	if isJSIdent(p) {
+		return []jsImportBinding{{name: p, surface: jsImportPrefix(stmtType) + p + " " + source, leaf: true}}
+	}
+	return nil
+}
+
+func parseJSNamedImportSpec(spec, source string, stmtType bool) (jsImportBinding, bool) {
+	body, specType := stripJSTypePrefix(strings.TrimSpace(spec))
+	if body == "" {
+		return jsImportBinding{}, false
+	}
+	local := body
+	if idx := strings.LastIndex(body, " as "); idx >= 0 {
+		local = strings.TrimSpace(body[idx+4:])
+	}
+	if !isJSIdent(local) {
+		return jsImportBinding{}, false
+	}
+	return jsImportBinding{
+		name:    local,
+		surface: jsImportPrefix(stmtType || specType) + "{ " + body + " } " + source,
+		leaf:    true,
+	}, true
+}
+
+func parseJSImportEquals(rest string, stmtType bool) []jsImportBinding {
+	left, right, ok := strings.Cut(rest, "=")
+	if !ok {
+		return nil
+	}
+	local := strings.TrimSpace(left)
+	rhs := strings.TrimSpace(right)
+	if !isJSIdent(local) || rhs == "" {
+		return nil
+	}
+	return []jsImportBinding{{
+		name:    local,
+		surface: jsImportPrefix(stmtType) + local + " = " + rhs,
+		leaf:    strings.HasPrefix(rhs, "require(") || strings.HasPrefix(rhs, "require "),
+	}}
+}
+
+func findJSImportFrom(s string) (string, string, bool) {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"':
+			i = skipQuotedStr(s, i)
+		case '{':
+			depth++
+		case '}':
+			depth = max(0, depth-1)
+		default:
+			if depth == 0 && isJSFromKeyword(s, i) {
+				return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func isJSFromKeyword(s string, i int) bool {
+	if i+4 > len(s) || s[i:i+4] != "from" {
+		return false
+	}
+	if i > 0 && isJSWordByte(s[i-1]) {
+		return false
+	}
+	j := i + 4
+	if j < len(s) && isJSWordByte(s[j]) {
+		return false
+	}
+	for j < len(s) && isSpaceByte(s[j]) {
+		j++
+	}
+	return j < len(s) && (s[j] == '\'' || s[j] == '"')
+}
+
+func skipQuotedStr(s string, start int) int {
+	quote := s[start]
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == quote {
+			return i
+		}
+	}
+	return len(s) - 1
+}
+
+func splitTopLevelComma(s string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"':
+			i = skipQuotedStr(s, i)
+		case '{':
+			depth++
+		case '}':
+			depth = max(0, depth-1)
+		case ',':
+			if depth == 0 {
+				if part := strings.TrimSpace(s[start:i]); part != "" {
+					parts = append(parts, part)
+				}
+				start = i + 1
+			}
+		}
+	}
+	if tail := strings.TrimSpace(s[start:]); tail != "" {
+		parts = append(parts, tail)
+	}
+	return parts
 }
 
 func updateBraceDepth(depth int, sline string) int {
@@ -2024,9 +2243,15 @@ func (a rustAdapter) APISurface(trigger string, src []byte) (string, bool) {
 }
 
 var (
-	reRsPrivType  = regexp.MustCompile(`^\s*(?:struct|enum|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsPrivTrait = regexp.MustCompile(`^\s*(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	reRsAssocItem = regexp.MustCompile(`^\s*(?:type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivType       = regexp.MustCompile(`^\s*(?:struct|enum|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivTypeAlias  = regexp.MustCompile(`^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivConst      = regexp.MustCompile(`^\s*const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:`)
+	reRsPrivStructEnum = regexp.MustCompile(`^\s*(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivTrait      = regexp.MustCompile(`^\s*(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsPrivUse        = regexp.MustCompile(`^\s*use\b`)
+	reRsPubValueOrType = regexp.MustCompile(`^\s*pub(?:\([^)]*\))?\s+(?:type|const|static)\s+`)
+	reRsAssocItem      = regexp.MustCompile(`^\s*(?:type|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reRsIdentToken     = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\b`)
 )
 
 func collectRustPrivateDecls(structLines []string) (map[string]bool, map[string]bool) {
@@ -2049,45 +2274,226 @@ func collectRustPrivateDecls(structLines []string) (map[string]bool, map[string]
 	return privTypes, privTraits
 }
 
+type rustSurfaceState struct {
+	lines        []string
+	structLines  []string
+	privTypes    map[string]bool
+	privTraits   map[string]bool
+	out          []string
+	localDecls   map[string][]string
+	localUses    map[string][]string
+	pendingAttrs []string
+	curImpl      string
+	implEnd      int
+	depth        int
+}
+
 func rustExportedSurface(lines, structLines []string) string {
 	privTypes, privTraits := collectRustPrivateDecls(structLines)
-	var out []string
-	var pendingAttrs []string
-	curImpl := ""
-	implEnd := 0
-	for i := 0; i < len(lines); i++ {
-		if i+1 > implEnd {
-			curImpl = ""
-		}
-		trimmed := strings.TrimSpace(structLines[i])
-		if trimmed == "" {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "#[") {
-			attr, endIdx := collectRustAttr(lines, structLines, i)
-			if isRustAPIAttr(attr) {
-				pendingAttrs = append(pendingAttrs, attr)
-			}
-			i = endIdx
-			continue
-		}
-		attrs := pendingAttrs
-		pendingAttrs = nil
-		if _, openIdx, ok := rustImplHeader(lines, structLines, i); ok {
-			var items []string
-			items, curImpl, implEnd, i = rustImplBlockSurface(lines, structLines, i, openIdx, privTypes, privTraits)
-			out = append(out, items...)
-			continue
-		}
-		if !reRsPub.MatchString(structLines[i]) {
-			continue
-		}
-		items, nextIdx := rustPubItemSurface(lines, structLines, i, curImpl, attrs)
-		out = append(out, items...)
-		i = nextIdx
+	st := &rustSurfaceState{
+		lines:       lines,
+		structLines: structLines,
+		privTypes:   privTypes,
+		privTraits:  privTraits,
+		localDecls:  map[string][]string{},
+		localUses:   map[string][]string{},
 	}
-	slices.Sort(out)
-	return strings.Join(out, "\n")
+	for i := 0; i < len(lines); i++ {
+		i = st.stepLine(i)
+	}
+	st.out = appendReferencedDecls(st.out, nil, st.localDecls, st.localUses, func(item string, enqueue func(string)) {
+		scanRustItemRefs(item, st.localDecls, st.localUses, enqueue)
+	})
+	slices.Sort(st.out)
+	return strings.Join(st.out, "\n")
+}
+
+func (st *rustSurfaceState) stepLine(i int) int {
+	if i+1 > st.implEnd {
+		st.curImpl = ""
+	}
+	if st.curImpl == "" && st.depth != 0 {
+		st.depth = updateBraceDepth(st.depth, st.structLines[i])
+		return i
+	}
+	trimmed := strings.TrimSpace(st.structLines[i])
+	if trimmed == "" {
+		return i
+	}
+	if strings.HasPrefix(trimmed, "#[") {
+		attr, endIdx := collectRustAttr(st.lines, st.structLines, i)
+		if isRustAPIAttr(attr) {
+			st.pendingAttrs = append(st.pendingAttrs, attr)
+		}
+		return endIdx
+	}
+	attrs := st.pendingAttrs
+	st.pendingAttrs = nil
+	return st.stepDecl(i, attrs)
+}
+
+func (st *rustSurfaceState) stepDecl(i int, attrs []string) int {
+	if st.curImpl == "" {
+		if _, openIdx, ok := rustImplHeader(st.lines, st.structLines, i); ok {
+			items, privTarget, curImpl, implEnd, nextIdx := rustImplBlockSurface(st.lines, st.structLines, i, openIdx, st.privTypes, st.privTraits)
+			if privTarget != "" {
+				st.localDecls[privTarget] = append(st.localDecls[privTarget], items...)
+			} else {
+				st.out = append(st.out, items...)
+			}
+			st.curImpl = curImpl
+			st.implEnd = implEnd
+			return nextIdx
+		}
+	}
+	if reRsPub.MatchString(st.structLines[i]) {
+		limit := len(st.structLines)
+		if st.curImpl != "" {
+			limit = st.implEnd - 1
+		}
+		items, nextIdx := rustPubItemSurface(st.lines, st.structLines, i, st.curImpl, attrs, limit)
+		st.out = append(st.out, items...)
+		return nextIdx
+	}
+	if st.curImpl == "" {
+		if nextIdx, ok := rustRecordPrivateDecl(st.lines, st.structLines, i, attrs, st.localDecls, st.localUses); ok {
+			return nextIdx
+		}
+		st.depth = updateBraceDepth(st.depth, st.structLines[i])
+	}
+	return i
+}
+
+func rustRecordPrivateDecl(lines, structLines []string, i int, attrs []string, localDecls, localUses map[string][]string) (int, bool) {
+	sline := structLines[i]
+	if reRsPrivUse.MatchString(sline) {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		parseRustUseBindings(stmt, attrs, localUses)
+		return endIdx, true
+	}
+	if m := reRsPrivTypeAlias.FindStringSubmatch(sline); m != nil {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		localDecls[m[1]] = append(localDecls[m[1]], prefixRustAttrs(attrs, stmt))
+		return endIdx, true
+	}
+	if m := reRsPrivConst.FindStringSubmatch(sline); m != nil {
+		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+		localDecls[m[1]] = append(localDecls[m[1]], prefixRustAttrs(attrs, stmt))
+		return endIdx, true
+	}
+	if m := reRsPrivStructEnum.FindStringSubmatch(sline); m != nil {
+		item, nextIdx := rustStructEnumSurface(lines, structLines, i, "", attrs)
+		localDecls[m[1]] = append(localDecls[m[1]], item)
+		return nextIdx, true
+	}
+	if m := reRsPrivTrait.FindStringSubmatch(sline); m != nil {
+		items, nextIdx := rustTraitDeclSurface(lines, structLines, i, "", attrs)
+		localDecls[m[1]] = append(localDecls[m[1]], items...)
+		return nextIdx, true
+	}
+	return i, false
+}
+
+func scanRustItemRefs(item string, localDecls, localUses map[string][]string, enqueue func(string)) {
+	for _, idx := range reRsIdentToken.FindAllStringIndex(item, -1) {
+		tok := item[idx[0]:idx[1]]
+		if _, ok := localDecls[tok]; !ok {
+			if _, ok := localUses[tok]; !ok {
+				continue
+			}
+		}
+		if isRustNonSelfPathMember(item, idx[0]) {
+			continue
+		}
+		enqueue(tok)
+	}
+}
+
+func isRustNonSelfPathMember(item string, start int) bool {
+	if start < 2 || item[start-2:start] != "::" {
+		return false
+	}
+	prev := start - 2
+	if prev >= 4 && item[prev-4:prev] == "self" && (prev == 4 || !isIdentByte(item[prev-5])) {
+		return false
+	}
+	return true
+}
+
+func parseRustUseBindings(stmt string, attrs []string, localUses map[string][]string) {
+	rest := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt), ";"))
+	if !strings.HasPrefix(rest, "use") {
+		return
+	}
+	rest = strings.TrimSpace(rest[len("use"):])
+	parseRustUseTree("", rest, attrs, localUses)
+}
+
+func parseRustUseTree(prefix, tree string, attrs []string, localUses map[string][]string) {
+	t := strings.TrimSpace(tree)
+	if t == "" || t == "*" {
+		return
+	}
+	if open := strings.IndexByte(t, '{'); open >= 0 {
+		if closeIdx := strings.LastIndexByte(t, '}'); closeIdx > open {
+			subPrefix := joinRustUsePath(prefix, strings.TrimSuffix(strings.TrimSpace(t[:open]), "::"))
+			for _, part := range splitTopLevelComma(t[open+1 : closeIdx]) {
+				parseRustUseTree(subPrefix, part, attrs, localUses)
+			}
+			return
+		}
+	}
+	pathPart, alias, hasAlias := strings.Cut(t, " as ")
+	full := joinRustUsePath(prefix, strings.TrimSpace(pathPart))
+	local := rustUseBindingName(full, strings.TrimSpace(alias), hasAlias)
+	if local == "" {
+		return
+	}
+	entry := "use " + full
+	if hasAlias {
+		entry += " as " + local
+	}
+	localUses[local] = append(localUses[local], prefixRustAttrs(attrs, entry))
+}
+
+func joinRustUsePath(prefix, seg string) string {
+	seg = strings.TrimSpace(seg)
+	if seg == "" || seg == "self" {
+		return prefix
+	}
+	if prefix == "" {
+		return seg
+	}
+	return prefix + "::" + strings.TrimPrefix(seg, "::")
+}
+
+func rustUseBindingName(full, alias string, hasAlias bool) string {
+	if hasAlias {
+		if alias == "_" || !isRustIdent(alias) {
+			return ""
+		}
+		return alias
+	}
+	seg := full
+	if idx := strings.LastIndex(seg, "::"); idx >= 0 {
+		seg = seg[idx+2:]
+	}
+	if seg == "*" || seg == "self" || seg == "super" || seg == "crate" || !isRustIdent(seg) {
+		return ""
+	}
+	return seg
+}
+
+func isRustIdent(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isIdentByte(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func collectRustAttr(lines, structLines []string, startIdx int) (string, int) {
@@ -2136,23 +2542,23 @@ func prefixRustAttrs(attrs []string, item string) string {
 	return strings.Join(attrs, " ") + " " + item
 }
 
-func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, privTypes, privTraits map[string]bool) ([]string, string, int, int) {
+func rustImplBlockSurface(lines, structLines []string, startIdx, openIdx int, privTypes, privTraits map[string]bool) ([]string, string, string, int, int) {
 	implHeader, _ := collectSigHeader(lines, structLines, startIdx, '{')
 	end := braceBlockEnd(structLines, openIdx)
-	if isTrait, isPublic := classifyRustTraitImpl(implHeader, privTypes, privTraits); isTrait {
+	if isTrait, isPublic, privTarget := classifyRustTraitImpl(implHeader, privTypes, privTraits); isTrait {
 		var items []string
-		if isPublic {
+		if isPublic || privTarget != "" {
 			items = rustTraitBlockSurface(implHeader, lines, structLines, openIdx, end)
 		}
-		return items, "", 0, end - 1
+		return items, privTarget, "", 0, end - 1
 	}
 	if end == openIdx+1 {
-		return rustInlineBlockItems(implHeader, lines[openIdx], structLines[openIdx], true), "", 0, openIdx
+		return rustInlineBlockItems(implHeader, lines[openIdx], structLines[openIdx], true), "", "", 0, openIdx
 	}
-	return nil, implHeader, end, openIdx
+	return nil, "", implHeader, end, openIdx
 }
 
-func classifyRustTraitImpl(implHeader string, privTypes, privTraits map[string]bool) (isTrait, isPublic bool) {
+func classifyRustTraitImpl(implHeader string, privTypes, privTraits map[string]bool) (isTrait, isPublic bool, privTarget string) {
 	s := strings.TrimSpace(implHeader)
 	s = strings.TrimSpace(strings.TrimPrefix(s, "unsafe "))
 	s = strings.TrimSpace(strings.TrimPrefix(s, "impl"))
@@ -2162,15 +2568,15 @@ func classifyRustTraitImpl(implHeader string, privTypes, privTraits map[string]b
 	}
 	traitPart, targetPart, ok := splitTopLevelForBoth(s)
 	if !ok {
-		return false, false
+		return false, false, ""
 	}
 	if localName, unqualified := rustUnqualifiedIdent(traitPart); unqualified && privTraits[localName] {
-		return true, false
+		return true, false, ""
 	}
 	if localName, unqualified := rustUnqualifiedIdent(targetPart); unqualified && privTypes[localName] {
-		return true, false
+		return true, false, localName
 	}
-	return true, true
+	return true, true, ""
 }
 
 func rustUnqualifiedIdent(expr string) (string, bool) {
@@ -2256,32 +2662,48 @@ func skipRustBlockAfter(structLines []string, start, limit int) int {
 	return start
 }
 
-func rustPubItemSurface(lines, structLines []string, i int, curImpl string, attrs []string) ([]string, int) {
+func rustTraitDeclSurface(lines, structLines []string, i int, prefix string, attrs []string) ([]string, int) {
+	traitHeader, sigEnd := collectSigHeader(lines, structLines, i, '{')
+	header := prefixRustAttrs(attrs, prefix+traitHeader)
+	if openIdx, ok := findBraceOpen(structLines, sigEnd); ok {
+		end := braceBlockEnd(structLines, openIdx)
+		return rustTraitBlockSurface(header, lines, structLines, openIdx, end), end - 1
+	}
+	return []string{header}, sigEnd
+}
+
+func rustStructEnumSurface(lines, structLines []string, i int, prefix string, attrs []string) (string, int) {
+	if openIdx, ok := findBraceOpen(structLines, i); ok {
+		end := braceBlockEnd(structLines, openIdx)
+		return prefixRustAttrs(attrs, prefix+normalizeBlockLines(lines[i:end])), end - 1
+	}
+	stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
+	return prefixRustAttrs(attrs, prefix+stmt), endIdx
+}
+
+func rustPubItemSurface(lines, structLines []string, i int, curImpl string, attrs []string, limit int) ([]string, int) {
 	prefix := ""
 	if curImpl != "" {
 		prefix = curImpl + "::"
 	}
-	if reRsPubUse.MatchString(structLines[i]) {
+	sline := structLines[i]
+	if reRsPubUse.MatchString(sline) || (reRsPubValueOrType.MatchString(sline) && !reRsFn.MatchString(sline)) {
 		stmt, endIdx := collectStatementUntilSemiOrClose(lines, structLines, i)
 		return []string{prefixRustAttrs(attrs, prefix+stmt)}, endIdx
 	}
-	if reRsPubTrait.MatchString(structLines[i]) {
-		traitHeader, sigEnd := collectSigHeader(lines, structLines, i, '{')
-		header := prefixRustAttrs(attrs, prefix+traitHeader)
-		if openIdx, ok := findBraceOpen(structLines, sigEnd); ok {
-			end := braceBlockEnd(structLines, openIdx)
-			return rustTraitBlockSurface(header, lines, structLines, openIdx, end), end - 1
-		}
-		return []string{header}, sigEnd
+	if reRsPubTrait.MatchString(sline) {
+		return rustTraitDeclSurface(lines, structLines, i, prefix, attrs)
 	}
-	if reRsFieldBlock.MatchString(structLines[i]) {
-		if openIdx, ok := findBraceOpen(structLines, i); ok {
-			end := braceBlockEnd(structLines, openIdx)
-			return []string{prefixRustAttrs(attrs, prefix+normalizeBlockLines(lines[i:end]))}, end - 1
-		}
+	if reRsFieldBlock.MatchString(sline) {
+		item, endIdx := rustStructEnumSurface(lines, structLines, i, prefix, attrs)
+		return []string{item}, endIdx
 	}
 	header, endIdx := collectSigHeader(lines, structLines, i, '{')
-	return []string{prefixRustAttrs(attrs, prefix+header)}, endIdx
+	nextIdx := endIdx
+	if reRsFn.MatchString(sline) {
+		nextIdx = skipRustBlockAfter(structLines, endIdx, limit)
+	}
+	return []string{prefixRustAttrs(attrs, prefix+header)}, nextIdx
 }
 
 type rustInlineItem struct {
