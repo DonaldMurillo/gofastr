@@ -1654,3 +1654,109 @@ export function* items(limit: number): Generator<number> {
 		},
 	)
 }
+
+func TestLanguageAdapterJSComputedAndOpeningLineClassMembers(t *testing.T) {
+	js := JSAdapter()
+	suites := []struct {
+		name         string
+		base         string
+		expectChange []apiSurfaceCase
+		expectStable []apiSurfaceCase
+	}{
+		{
+			name: "computed-members",
+			base: `const KEY = "tag";
+const UNUSED = "noop";
+export class Values {
+  [Symbol.iterator](): Iterator<number> {
+    return [][Symbol.iterator]();
+  }
+  async *[Symbol.asyncIterator](limit: number): AsyncGenerator<number> {
+    yield limit;
+  }
+  get [Symbol.toStringTag](): string {
+    return "Values";
+  }
+  [KEY]: string;
+  private [Symbol.for("secret")](): void {
+    console.log("hidden");
+  }
+}
+export class InlineValues { [Symbol.iterator](): Iterator<number> { return [][Symbol.iterator](); } }
+`,
+			expectChange: []apiSurfaceCase{
+				{"remove-computed-iterator", "  [Symbol.iterator](): Iterator<number> {\n    return [][Symbol.iterator]();\n  }\n", ""},
+				{"change-computed-iterator-return", "[Symbol.iterator](): Iterator<number>", "[Symbol.iterator](): Iterator<string>"},
+				{"add-param-computed-async-gen", "async *[Symbol.asyncIterator](limit: number)", "async *[Symbol.asyncIterator](limit: number, step: number)"},
+				{"change-computed-getter-return", "get [Symbol.toStringTag](): string", "get [Symbol.toStringTag](): number"},
+				{"change-computed-prop-type", "[KEY]: string;", "[KEY]: number;"},
+				{"change-computed-prop-const", `const KEY = "tag";`, `const KEY = "label";`},
+				{"change-inline-computed-method", "InlineValues { [Symbol.iterator](): Iterator<number>", "InlineValues { [Symbol.iterator](): Iterator<string>"},
+			},
+			expectStable: []apiSurfaceCase{
+				{"edit-computed-iterator-body", "    return [][Symbol.iterator]();", "    return [1][Symbol.iterator]();"},
+				{"edit-computed-async-gen-body", "    yield limit;", "    yield limit + 1;"},
+				{"edit-computed-getter-body", `    return "Values";`, `    return "Items";`},
+				{"edit-private-computed-method", `    console.log("hidden");`, `    console.log("changed");`},
+				{"edit-inline-computed-body", "{ return [][Symbol.iterator](); }", "{ return [1][Symbol.iterator](); }"},
+				{"edit-unused-const", `const UNUSED = "noop";`, `const UNUSED = "other";`},
+			},
+		},
+		{
+			name: "multiline-opening-and-closing-lines",
+			base: `export class Values { run(x: number): void {
+  const local = x;
+  console.log(local);
+}
+}
+export class Mixed { host: string; run(x: number): number {
+  return x;
+}
+  extra(y: string): void {
+    console.log(y);
+  }
+}
+export class NoSemi { label: string
+  ping(): void {
+    console.log("ok");
+  }
+}
+export class Closing {
+  port: number;
+  get(): number { return 1; } }
+export class OpeningPrivate { private secret(x: number): void {
+  const hidden = x;
+  console.log(hidden);
+}
+  pub(n: number): number {
+    return n;
+  }
+}
+`,
+			expectChange: []apiSurfaceCase{
+				{"opening-multiline-method-add-param", "export class Values { run(x: number): void {", "export class Values { run(x: number, y: number): void {"},
+				{"opening-multiline-method-remove", "export class Values { run(x: number): void {\n  const local = x;\n  console.log(local);\n}\n}", "export class Values {\n}"},
+				{"opening-inline-prop-change", "export class Mixed { host: string;", "export class Mixed { host: number;"},
+				{"opening-second-multiline-method-change", "host: string; run(x: number): number {", "host: string; run(x: number): string {"},
+				{"following-method-after-opening-multiline", "extra(y: string): void", "extra(y: number): void"},
+				{"opening-nosemi-prop-change", "export class NoSemi { label: string", "export class NoSemi { label: number"},
+				{"following-method-after-nosemi-prop", "ping(): void", "ping(v: number): void"},
+				{"closing-line-method-change", "get(): number { return 1; } }", "get(k: string): number { return 1; } }"},
+				{"opening-private-following-pub-change", "pub(n: number): number", "pub(n: string): number"},
+			},
+			expectStable: []apiSurfaceCase{
+				{"opening-multiline-method-body", "  const local = x;", "  const local = x + 1;"},
+				{"opening-second-multiline-method-body", "  return x;", "  return x + 1;"},
+				{"nosemi-method-body", `    console.log("ok");`, `    console.log("done");`},
+				{"closing-line-method-body", "get(): number { return 1; } }", "get(): number { return 2; } }"},
+				{"opening-private-method-body", "  const hidden = x;", "  const hidden = x + 1;"},
+				{"opening-private-method-sig", "private secret(x: number): void", "private secret(x: string): void"},
+			},
+		},
+	}
+	for _, s := range suites {
+		t.Run(s.name, func(t *testing.T) {
+			assertAPISurfaceCases(t, js, []byte(s.base), s.expectChange, s.expectStable)
+		})
+	}
+}
