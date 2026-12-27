@@ -486,11 +486,14 @@ type pkgVarInit struct {
 }
 
 type checkGoPkg struct {
-	fset         *token.FileSet
-	files        map[string]*ast.File
-	fileImports  map[string]importAliases
-	funcsByDir   map[string]map[string][]*checkFuncInfo
-	pkgVarsByDir map[string]map[string][]pkgVarInit
+	fset              *token.FileSet
+	files             map[string]*ast.File
+	fileImports       map[string]importAliases
+	funcsByDir        map[string]map[string][]*checkFuncInfo
+	pkgVarsByDir      map[string]map[string][]pkgVarInit
+	structFieldsByDir map[string]map[string]map[string]string
+	typeNamesByDir    map[string]map[string]bool
+	ifaceNamesByDir   map[string]map[string]bool
 }
 
 func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []string, error) {
@@ -503,11 +506,14 @@ func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []strin
 		dirs[path.Dir(f)] = true
 	}
 	pkg := &checkGoPkg{
-		fset:         token.NewFileSet(),
-		files:        map[string]*ast.File{},
-		fileImports:  map[string]importAliases{},
-		funcsByDir:   map[string]map[string][]*checkFuncInfo{},
-		pkgVarsByDir: map[string]map[string][]pkgVarInit{},
+		fset:              token.NewFileSet(),
+		files:             map[string]*ast.File{},
+		fileImports:       map[string]importAliases{},
+		funcsByDir:        map[string]map[string][]*checkFuncInfo{},
+		pkgVarsByDir:      map[string]map[string][]pkgVarInit{},
+		structFieldsByDir: map[string]map[string]map[string]string{},
+		typeNamesByDir:    map[string]map[string]bool{},
+		ifaceNamesByDir:   map[string]map[string]bool{},
 	}
 	for dir := range dirs {
 		if err := pkg.loadDir(fsys, dir); err != nil {
@@ -527,6 +533,15 @@ func (p *checkGoPkg) loadDir(fsys fs.FS, dir string) error {
 	}
 	if p.pkgVarsByDir[dir] == nil {
 		p.pkgVarsByDir[dir] = map[string][]pkgVarInit{}
+	}
+	if p.structFieldsByDir[dir] == nil {
+		p.structFieldsByDir[dir] = map[string]map[string]string{}
+	}
+	if p.typeNamesByDir[dir] == nil {
+		p.typeNamesByDir[dir] = map[string]bool{}
+	}
+	if p.ifaceNamesByDir[dir] == nil {
+		p.ifaceNamesByDir[dir] = map[string]bool{}
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -568,9 +583,50 @@ func (p *checkGoPkg) loadFile(fsys fs.FS, dir, rel string) error {
 			p.funcsByDir[dir][info.name] = append(p.funcsByDir[dir][info.name], info)
 		case *ast.GenDecl:
 			p.recordPkgVarInits(dir, rel, d, aliases)
+			p.recordPkgTypeDecls(dir, d)
 		}
 	}
 	return nil
+}
+
+func (p *checkGoPkg) recordPkgTypeDecls(dir string, d *ast.GenDecl) {
+	if d.Tok != token.TYPE {
+		return
+	}
+	for _, sp := range d.Specs {
+		ts, ok := sp.(*ast.TypeSpec)
+		if !ok {
+			continue
+		}
+		p.typeNamesByDir[dir][ts.Name.Name] = true
+		if _, isIface := ts.Type.(*ast.InterfaceType); isIface {
+			p.ifaceNamesByDir[dir][ts.Name.Name] = true
+		}
+		if st, ok := ts.Type.(*ast.StructType); ok && st.Fields != nil {
+			p.recordStructFieldTypes(dir, ts.Name.Name, st.Fields)
+		}
+	}
+}
+
+func (p *checkGoPkg) recordStructFieldTypes(dir, structName string, fl *ast.FieldList) {
+	fields := p.structFieldsByDir[dir][structName]
+	if fields == nil {
+		fields = map[string]string{}
+		p.structFieldsByDir[dir][structName] = fields
+	}
+	for _, fld := range fl.List {
+		tname := baseIdentName(fld.Type)
+		if tname == "" {
+			continue
+		}
+		if len(fld.Names) == 0 {
+			fields[tname] = tname
+			continue
+		}
+		for _, nm := range fld.Names {
+			fields[nm.Name] = tname
+		}
+	}
 }
 
 func (p *checkGoPkg) recordPkgVarInits(dir, rel string, d *ast.GenDecl, aliases importAliases) {
@@ -1218,44 +1274,947 @@ func evalRequireCall(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []st
 		}
 		return evalRequireCallPerFunc(pkg, fns, spec.Args)
 	}
-	var hits []callHit
-	for _, f := range targetFiles {
-		pkg.walkInvokedCalls(pkg.files[f], f, pkg.fileImports[f], func(h callHit) {
-			hits = append(hits, h)
-		})
+	memo := map[requireMemoKey]map[string]bool{}
+	found := map[string]bool{}
+	for _, fn := range allOrNamedFuncs(pkg, targetFiles, "") {
+		w := newRequireCallWalker(pkg, fn, spec.Args, memo)
+		w.walkBlockStmts(fn.decl.Body)
+		addMissingKeys(found, w.found)
 	}
-	return missingRequiredCalls("", hits, spec.Args)
+	for _, f := range targetFiles {
+		pkg.walkPkgInitRequiredCalls(f, spec.Args, found)
+	}
+	return missingRequiredTargetMsgs("", found, spec.Args)
+}
+
+func (p *checkGoPkg) walkPkgInitRequiredCalls(file string, targets []string, found map[string]bool) {
+	f := p.files[file]
+	if f == nil {
+		return
+	}
+	imp := p.fileImports[file]
+	for _, decl := range f.Decls {
+		if gd, ok := decl.(*ast.GenDecl); ok {
+			p.walkInvokedCalls(gd, file, imp, func(h callHit) {
+				for _, target := range targets {
+					if callMatchesTarget(h.call, h.imp, target) {
+						found[target] = true
+					}
+				}
+			})
+		}
+	}
 }
 
 func evalRequireCallPerFunc(pkg *checkGoPkg, fns []*checkFuncInfo, targets []string) []string {
+	memo := map[requireMemoKey]map[string]bool{}
 	var violations []string
 	for _, fn := range fns {
-		var hits []callHit
-		pkg.collectTransitiveCallsMode(fn, map[*checkFuncInfo]bool{}, map[ast.Expr]bool{}, true, &hits)
+		w := newRequireCallWalker(pkg, fn, targets, memo)
+		w.walkBlockStmts(fn.decl.Body)
 		label := fn.file + ": " + fn.name
 		if fn.recv != "" {
 			label = fn.file + ": " + fn.recv + "." + fn.name
 		}
-		violations = append(violations, missingRequiredCalls(label, hits, targets)...)
+		violations = append(violations, missingRequiredTargetMsgs(label, w.found, targets)...)
 	}
 	return violations
 }
 
-func missingRequiredCalls(prefix string, hits []callHit, targets []string) []string {
+func missingRequiredTargetMsgs(prefix string, found map[string]bool, targets []string) []string {
 	var violations []string
 	for _, target := range targets {
-		found := slices.ContainsFunc(hits, func(h callHit) bool {
-			return callMatchesTarget(h.call, h.imp, target)
-		})
-		if !found {
-			if prefix != "" {
-				violations = append(violations, fmt.Sprintf("%s: required call %s not found", prefix, target))
-			} else {
-				violations = append(violations, fmt.Sprintf("required call %s not found", target))
-			}
+		if found[target] {
+			continue
+		}
+		if prefix != "" {
+			violations = append(violations, fmt.Sprintf("%s: required call %s not found", prefix, target))
+		} else {
+			violations = append(violations, fmt.Sprintf("required call %s not found", target))
 		}
 	}
 	return violations
+}
+
+type requireMemoKey struct {
+	helper *checkFuncInfo
+	envKey string
+}
+
+type requireCallWalker struct {
+	pkg         *checkGoPkg
+	fn          *checkFuncInfo
+	targets     []string
+	env         *localEnv
+	varTypes    map[string]string
+	found       map[string]bool
+	litStack    map[*ast.FuncLit]bool
+	pkgVarStack map[ast.Expr]bool
+	helperStack map[*checkFuncInfo]bool
+	memo        map[requireMemoKey]map[string]bool
+	cycleMemo   map[requireMemoKey]map[string]bool
+	cycleHits   map[*checkFuncInfo]bool
+}
+
+func newRequireCallWalker(pkg *checkGoPkg, fn *checkFuncInfo, targets []string, memo map[requireMemoKey]map[string]bool) *requireCallWalker {
+	return &requireCallWalker{
+		pkg:         pkg,
+		fn:          fn,
+		targets:     targets,
+		env:         newLocalEnv(),
+		varTypes:    collectFuncVarTypes(pkg, fn),
+		found:       map[string]bool{},
+		litStack:    map[*ast.FuncLit]bool{},
+		pkgVarStack: map[ast.Expr]bool{},
+		helperStack: map[*checkFuncInfo]bool{fn: true},
+		memo:        memo,
+		cycleMemo:   map[requireMemoKey]map[string]bool{},
+	}
+}
+
+func collectFuncVarTypes(pkg *checkGoPkg, fn *checkFuncInfo) map[string]string {
+	out := collectFileVarHints(pkg.files[fn.file])
+	if fn.decl == nil {
+		return out
+	}
+	addFieldTypes(fn.decl.Recv, out)
+	if fn.decl.Type != nil {
+		addFieldTypes(fn.decl.Type.Params, out)
+	}
+	return out
+}
+
+func addFieldTypes(fl *ast.FieldList, out map[string]string) {
+	if fl == nil {
+		return
+	}
+	for _, f := range fl.List {
+		tname := baseIdentName(f.Type)
+		if tname == "" {
+			continue
+		}
+		for _, nm := range f.Names {
+			out[nm.Name] = tname
+		}
+	}
+}
+
+func (w *requireCallWalker) pushEnv() {
+	if w.env == nil {
+		w.env = newLocalEnv()
+	}
+	w.env.push()
+}
+
+func (w *requireCallWalker) popEnv() {
+	if w.env != nil {
+		w.env.pop()
+	}
+}
+
+func (w *requireCallWalker) bindLocal(name string, val localVal, isDef bool) {
+	if w.env == nil {
+		w.env = newLocalEnv()
+	}
+	if isDef {
+		w.env.declare(name, val)
+		return
+	}
+	w.env.assign(name, val)
+}
+
+func (w *requireCallWalker) evalRHSBinding(rhs ast.Expr) localVal {
+	inner := unwrapCallFun(rhs)
+	switch x := inner.(type) {
+	case *ast.FuncLit:
+		return localVal{targets: []localTarget{{fn: x}}}
+	case *ast.Ident:
+		if isBuiltinBoolOrNil(x.Name) {
+			return localVal{}
+		}
+		if targets, found := w.env.lookupBindings(x.Name); found {
+			return localVal{targets: slices.Clone(targets)}
+		}
+		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
+	case *ast.SelectorExpr:
+		recvType := w.inferExprType(x.X)
+		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports, recvType: recvType}}}
+	}
+	return localVal{}
+}
+
+func (w *requireCallWalker) walkBlock(block *ast.BlockStmt) {
+	if block == nil {
+		return
+	}
+	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
+	w.walkBlockStmts(block)
+}
+
+func (w *requireCallWalker) walkBlockStmts(block *ast.BlockStmt) {
+	if block == nil {
+		return
+	}
+	for _, st := range block.List {
+		w.walkStmt(st)
+		if stmtTerminates(st) {
+			break
+		}
+	}
+}
+
+func (w *requireCallWalker) walkStmt(stmt ast.Stmt) {
+	if stmt == nil {
+		return
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		w.walkBlock(s)
+	case *ast.IfStmt:
+		w.walkIfStmt(s)
+	case *ast.SwitchStmt:
+		w.walkSwitchStmt(s.Init, s.Tag, s.Body)
+	case *ast.TypeSwitchStmt:
+		w.walkSwitchStmt(s.Init, s.Assign, s.Body)
+	case *ast.SelectStmt:
+		w.walkSwitchStmt(nil, nil, s.Body)
+	case *ast.ForStmt:
+		w.walkForStmt(s)
+	case *ast.RangeStmt:
+		w.walkRangeStmt(s)
+	case *ast.DeferStmt:
+		w.walkDeferOrGo(s.Call)
+	case *ast.GoStmt:
+		w.walkDeferOrGo(s.Call)
+	case *ast.LabeledStmt:
+		w.walkStmt(s.Stmt)
+	default:
+		w.walkLeafStmt(stmt)
+	}
+}
+
+func (w *requireCallWalker) walkLeafStmt(stmt ast.Stmt) {
+	switch s := stmt.(type) {
+	case *ast.ExprStmt:
+		w.walkExpr(s.X)
+	case *ast.AssignStmt:
+		w.walkAssignStmt(s)
+	case *ast.ReturnStmt:
+		for _, res := range s.Results {
+			w.walkExpr(res)
+			w.walkEscapingLocalFunc(res)
+		}
+	case *ast.SendStmt:
+		w.walkExpr(s.Chan)
+		w.walkExpr(s.Value)
+	case *ast.IncDecStmt:
+		w.walkExpr(s.X)
+	case *ast.DeclStmt:
+		w.walkDeclStmt(s)
+	}
+}
+
+func (w *requireCallWalker) walkAssignStmt(s *ast.AssignStmt) {
+	w.walkExprs(s.Lhs)
+	isDef := s.Tok == token.DEFINE
+	if len(s.Lhs) == len(s.Rhs) && (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) {
+		w.walkParallelAssign(s.Lhs, s.Rhs, isDef)
+		return
+	}
+	w.walkExprs(s.Rhs)
+	var retTypes []string
+	if len(s.Rhs) == 1 {
+		retTypes = w.inferCallReturnTypes(s.Rhs[0])
+	}
+	for i, lhs := range s.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+			w.bindLocal(id.Name, localVal{}, isDef)
+			if i < len(retTypes) && retTypes[i] != "" {
+				w.varTypes[id.Name] = retTypes[i]
+			} else {
+				delete(w.varTypes, id.Name)
+			}
+		}
+	}
+}
+
+func (w *requireCallWalker) walkParallelAssign(lhsList, rhsList []ast.Expr, isDef bool) {
+	vals := make([]localVal, len(rhsList))
+	types := make([]string, len(rhsList))
+	for i, rhs := range rhsList {
+		_, lhsIsIdent := lhsList[i].(*ast.Ident)
+		if !lhsIsIdent || !isFuncLitExpr(rhs) {
+			w.walkExpr(rhs)
+		}
+		if !lhsIsIdent {
+			w.walkEscapingLocalFunc(rhs)
+		}
+		vals[i] = w.evalRHSBinding(rhs)
+		types[i] = w.inferExprType(rhs)
+	}
+	for i, lhs := range lhsList {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+			w.bindLocal(id.Name, vals[i], isDef)
+			if types[i] != "" {
+				w.varTypes[id.Name] = types[i]
+			} else {
+				delete(w.varTypes, id.Name)
+			}
+		}
+	}
+}
+
+func (w *requireCallWalker) walkDeclStmt(s *ast.DeclStmt) {
+	gd, ok := s.Decl.(*ast.GenDecl)
+	if !ok {
+		return
+	}
+	for _, sp := range gd.Specs {
+		if vs, ok := sp.(*ast.ValueSpec); ok {
+			w.walkValueSpec(vs)
+		}
+	}
+}
+
+func (w *requireCallWalker) walkValueSpec(vs *ast.ValueSpec) {
+	declType := baseIdentName(vs.Type)
+	if len(vs.Values) == len(vs.Names) {
+		for i, val := range vs.Values {
+			w.bindValueSpecInit(vs.Names[i].Name, declType, val)
+		}
+		return
+	}
+	w.walkExprs(vs.Values)
+	for _, nm := range vs.Names {
+		if nm.Name == "_" {
+			continue
+		}
+		w.bindLocal(nm.Name, localVal{}, true)
+		if declType != "" && declType != "any" {
+			w.varTypes[nm.Name] = declType
+		}
+	}
+}
+
+func (w *requireCallWalker) bindValueSpecInit(name, declType string, val ast.Expr) {
+	if !isFuncLitExpr(val) {
+		w.walkExpr(val)
+	}
+	if name == "_" {
+		return
+	}
+	w.bindLocal(name, w.evalRHSBinding(val), true)
+	tname := declType
+	if tname == "" || tname == "any" {
+		tname = w.inferExprType(val)
+	}
+	if tname != "" {
+		w.varTypes[name] = tname
+	}
+}
+
+func (w *requireCallWalker) walkIfStmt(s *ast.IfStmt) {
+	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
+	if s.Init != nil {
+		w.walkStmt(s.Init)
+	}
+	if isDeadFalseIf(s) {
+		if s.Else != nil {
+			w.walkStmt(s.Else)
+		}
+		return
+	}
+	w.walkExpr(s.Cond)
+	postInitEnv := w.env.clone()
+	postInitTypes := maps.Clone(w.varTypes)
+	w.walkBlock(s.Body)
+	thenEnv := w.env
+	thenStops := stmtTerminates(s.Body)
+	w.env = postInitEnv
+	w.varTypes = postInitTypes
+	if s.Else == nil {
+		if !thenStops {
+			w.env = mergeLocalEnvs([]*localEnv{thenEnv, postInitEnv})
+		}
+		return
+	}
+	w.walkStmt(s.Else)
+	w.env = mergeIfElseEnv(thenEnv, w.env, thenStops, stmtTerminates(s.Else))
+}
+
+func (w *requireCallWalker) walkSwitchStmt(init ast.Stmt, header ast.Node, body *ast.BlockStmt) {
+	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
+	if init != nil {
+		w.walkStmt(init)
+	}
+	switch h := header.(type) {
+	case ast.Expr:
+		w.walkExpr(h)
+	case ast.Stmt:
+		w.walkStmt(h)
+	}
+	if body == nil {
+		return
+	}
+	headerEnv := w.env.clone()
+	headerTypes := maps.Clone(w.varTypes)
+	var exitEnvs []*localEnv
+	hasDef := false
+	for _, st := range body.List {
+		w.env = headerEnv.clone()
+		w.varTypes = maps.Clone(headerTypes)
+		w.pushEnv()
+		stmts, isDef := w.walkClauseHeader(st)
+		hasDef = hasDef || isDef
+		for _, sub := range stmts {
+			w.walkStmt(sub)
+			if stmtTerminates(sub) {
+				break
+			}
+		}
+		w.popEnv()
+		if clauseContinuesAfterSwitch(stmts) {
+			exitEnvs = append(exitEnvs, w.env.clone())
+		}
+	}
+	if !hasDef {
+		exitEnvs = append(exitEnvs, headerEnv)
+	}
+	if len(exitEnvs) > 0 {
+		w.env = mergeLocalEnvs(exitEnvs)
+	} else {
+		w.env = headerEnv
+	}
+}
+
+func (w *requireCallWalker) walkClauseHeader(stmt ast.Stmt) ([]ast.Stmt, bool) {
+	switch c := stmt.(type) {
+	case *ast.CaseClause:
+		w.walkExprs(c.List)
+		return c.Body, c.List == nil
+	case *ast.CommClause:
+		if c.Comm != nil {
+			w.walkStmt(c.Comm)
+		}
+		return c.Body, c.Comm == nil
+	}
+	return nil, false
+}
+
+func (w *requireCallWalker) walkForStmt(s *ast.ForStmt) {
+	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
+	if s.Init != nil {
+		w.walkStmt(s.Init)
+	}
+	if s.Cond != nil {
+		w.walkExpr(s.Cond)
+	}
+	loopEnv := w.env.clone()
+	for range 2 {
+		w.env = loopEnv.clone()
+		w.walkBlock(s.Body)
+		if s.Post != nil {
+			w.walkStmt(s.Post)
+		}
+		if s.Cond != nil {
+			w.walkExpr(s.Cond)
+		}
+		if !mergeEnvInto(loopEnv, w.env) {
+			break
+		}
+	}
+	w.env = loopEnv
+}
+
+func (w *requireCallWalker) walkRangeStmt(s *ast.RangeStmt) {
+	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	defer func() {
+		w.varTypes = savedTypes
+		w.popEnv()
+	}()
+	w.walkExpr(s.X)
+	loopEnv := w.env.clone()
+	for range 2 {
+		w.env = loopEnv.clone()
+		w.bindRangeVars(s)
+		w.walkBlock(s.Body)
+		if !mergeEnvInto(loopEnv, w.env) {
+			break
+		}
+	}
+	w.env = loopEnv
+}
+
+func (w *requireCallWalker) bindRangeVars(s *ast.RangeStmt) {
+	isDef := s.Tok == token.DEFINE
+	if !isDef && s.Tok != token.ASSIGN {
+		return
+	}
+	if id, ok := s.Key.(*ast.Ident); ok && id.Name != "_" {
+		w.bindLocal(id.Name, localVal{}, isDef)
+		delete(w.varTypes, id.Name)
+	}
+	if id, ok := s.Value.(*ast.Ident); ok && id.Name != "_" {
+		w.bindLocal(id.Name, localVal{}, isDef)
+		delete(w.varTypes, id.Name)
+	}
+}
+
+func (w *requireCallWalker) walkDeferOrGo(call *ast.CallExpr) {
+	if call == nil {
+		return
+	}
+	savedEnv := w.env.clone()
+	savedTypes := maps.Clone(w.varTypes)
+	w.walkCallExpr(call)
+	w.env = savedEnv
+	w.varTypes = savedTypes
+}
+
+func (w *requireCallWalker) walkExprs(exprs []ast.Expr) {
+	for _, e := range exprs {
+		w.walkExpr(e)
+	}
+}
+
+func (w *requireCallWalker) walkExpr(e ast.Expr) {
+	if e == nil {
+		return
+	}
+	switch x := e.(type) {
+	case *ast.CallExpr:
+		w.walkCallExpr(x)
+	case *ast.FuncLit:
+		w.walkFuncLit(x, nil, nil)
+	case *ast.BinaryExpr:
+		w.walkExpr(x.X)
+		w.walkExpr(x.Y)
+	case *ast.ParenExpr:
+		w.walkExpr(x.X)
+	case *ast.UnaryExpr:
+		w.walkExpr(x.X)
+	case *ast.StarExpr:
+		w.walkExpr(x.X)
+	case *ast.SelectorExpr:
+		w.walkExpr(x.X)
+	case *ast.TypeAssertExpr:
+		w.walkExpr(x.X)
+	case *ast.IndexExpr:
+		w.walkExpr(x.X)
+		w.walkExpr(x.Index)
+	case *ast.IndexListExpr:
+		w.walkExpr(x.X)
+		w.walkExprs(x.Indices)
+	case *ast.SliceExpr:
+		w.walkExprs([]ast.Expr{x.X, x.Low, x.High, x.Max})
+	case *ast.CompositeLit:
+		w.walkExprs(x.Elts)
+	case *ast.KeyValueExpr:
+		w.walkExpr(x.Key)
+		w.walkExpr(x.Value)
+	case *ast.Ellipsis:
+		w.walkExpr(x.Elt)
+	}
+}
+
+func (w *requireCallWalker) walkEscapingLocalFunc(e ast.Expr) {
+	id, ok := unwrapCallFun(e).(*ast.Ident)
+	if !ok {
+		return
+	}
+	targets, found := w.env.lookupBindings(id.Name)
+	if !found {
+		return
+	}
+	for _, tgt := range targets {
+		if tgt.fn != nil {
+			w.walkFuncLit(tgt.fn, nil, nil)
+		}
+	}
+}
+
+func (w *requireCallWalker) walkCallExpr(call *ast.CallExpr) {
+	if fl, ok := unwrapCallFun(call.Fun).(*ast.FuncLit); ok {
+		argVals := w.evalCallArgs(call.Args, true)
+		w.walkFuncLit(fl, call.Args, &callArgBindings{args: argVals})
+		return
+	}
+	w.walkExpr(call.Fun)
+	skipLits := w.callHasLocalOrPkgBody(call)
+	argVals := w.evalCallArgs(call.Args, skipLits)
+	if !skipLits {
+		for _, arg := range call.Args {
+			w.walkEscapingLocalFunc(arg)
+		}
+	}
+	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	w.visitCall(call, captured)
+}
+
+func (w *requireCallWalker) evalCallArgs(args []ast.Expr, skipLits bool) []localVal {
+	if len(args) == 0 {
+		return nil
+	}
+	vals := make([]localVal, len(args))
+	for i, arg := range args {
+		if !(skipLits && isFuncLitExpr(arg)) {
+			w.walkExpr(arg)
+		}
+		vals[i] = w.evalRHSBinding(arg)
+	}
+	return vals
+}
+
+func (w *requireCallWalker) evalCallRecv(call *ast.CallExpr) []localVal {
+	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok {
+		return []localVal{w.evalRHSBinding(sel.X)}
+	}
+	return nil
+}
+
+func (w *requireCallWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if _, found := w.env.lookupBindings(id.Name); found {
+			return true
+		}
+		if len(w.pkg.pkgVarsByDir[w.fn.dir][id.Name]) > 0 {
+			return true
+		}
+	}
+	callees, _ := w.samePkgRequireCallees(call, w.fn.imports, "")
+	return len(callees) > 0
+}
+
+func (w *requireCallWalker) visitCall(call *ast.CallExpr, captured *callArgBindings) {
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
+		if targets, found := w.env.lookupBindings(id.Name); found {
+			w.evalTargetsCall(call, targets, captured)
+			return
+		}
+	}
+	w.visitResolvedCall(call, w.fn.imports, "", captured)
+}
+
+func (w *requireCallWalker) evalTargetsCall(call *ast.CallExpr, targets []localTarget, captured *callArgBindings) {
+	baseEnv := w.env.clone()
+	baseTypes := maps.Clone(w.varTypes)
+	for _, tgt := range targets {
+		w.env = baseEnv.clone()
+		w.varTypes = maps.Clone(baseTypes)
+		w.evalSingleTarget(call, tgt, captured)
+	}
+	w.env = baseEnv
+	w.varTypes = baseTypes
+}
+
+func (w *requireCallWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, captured *callArgBindings) {
+	if tgt.unknown {
+		return
+	}
+	if tgt.fn != nil {
+		w.walkFuncLit(tgt.fn, call.Args, captured)
+		return
+	}
+	if tgt.expr == nil {
+		return
+	}
+	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+	imp := w.fn.imports
+	if tgt.imp != nil {
+		imp = *tgt.imp
+	}
+	w.visitResolvedCall(synth, imp, tgt.recvType, captured)
+}
+
+func (w *requireCallWalker) walkFuncLit(fl *ast.FuncLit, args []ast.Expr, captured *callArgBindings) {
+	if fl == nil || fl.Body == nil || w.litStack[fl] {
+		return
+	}
+	w.pushEnv()
+	savedTypes := maps.Clone(w.varTypes)
+	if fl.Type != nil {
+		addFieldTypes(fl.Type.Params, w.varTypes)
+		var argVals []localVal
+		if captured != nil {
+			argVals = captured.args
+		} else {
+			for _, arg := range args {
+				argVals = append(argVals, w.evalRHSBinding(arg))
+			}
+		}
+		bindFieldListVals(w.env, fl.Type.Params, argVals)
+	}
+	w.litStack[fl] = true
+	w.walkBlockStmts(fl.Body)
+	delete(w.litStack, fl)
+	w.varTypes = savedTypes
+	w.popEnv()
+}
+
+func (w *requireCallWalker) visitResolvedCall(call *ast.CallExpr, imp importAliases, boundRecv string, captured *callArgBindings) {
+	for _, target := range w.targets {
+		if callMatchesTarget(call, imp, target) {
+			w.found[target] = true
+		}
+	}
+	callees, ambiguous := w.samePkgRequireCallees(call, imp, boundRecv)
+	if len(callees) == 0 {
+		w.visitPkgVarCallee(call, captured)
+		return
+	}
+	if ambiguous {
+		w.visitAmbiguousCallees(callees, call, captured)
+		return
+	}
+	for _, helper := range callees {
+		addMissingKeys(w.found, w.evalHelperFound(helper, call, captured))
+	}
+}
+
+func (w *requireCallWalker) visitAmbiguousCallees(callees []*checkFuncInfo, call *ast.CallExpr, captured *callArgBindings) {
+	var common map[string]bool
+	for _, helper := range callees {
+		got := w.evalHelperFound(helper, call, captured)
+		if common == nil {
+			common = cloneStringBoolMap(got)
+			continue
+		}
+		for k := range common {
+			if !got[k] {
+				delete(common, k)
+			}
+		}
+	}
+	addMissingKeys(w.found, common)
+}
+
+func (w *requireCallWalker) evalHelperFound(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings) map[string]bool {
+	if helper.decl.Body == nil {
+		return nil
+	}
+	if w.helperStack[helper] {
+		w.markCycleHit(helper)
+		return nil
+	}
+	return w.runHelperRequireCall(helper, call, captured)
+}
+
+func (w *requireCallWalker) markCycleHit(helper *checkFuncInfo) {
+	if w.cycleHits == nil {
+		w.cycleHits = map[*checkFuncInfo]bool{}
+	}
+	w.cycleHits[helper] = true
+}
+
+func (w *requireCallWalker) runHelperRequireCall(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings) map[string]bool {
+	subEnv := newLocalEnv()
+	if helper.decl.Recv != nil && captured != nil {
+		bindFieldListVals(subEnv, helper.decl.Recv, captured.recv)
+	}
+	if helper.decl.Type != nil && captured != nil {
+		bindFieldListVals(subEnv, helper.decl.Type.Params, captured.args)
+	}
+	key := requireMemoKey{helper: helper, envKey: frameMemoKey(subEnv.frames[0])}
+	if cached, ok := w.memo[key]; ok {
+		return cached
+	}
+	if cached, ok := w.cycleMemo[key]; ok {
+		return cached
+	}
+	w.helperStack[helper] = true
+	sub := &requireCallWalker{
+		pkg:         w.pkg,
+		fn:          helper,
+		targets:     w.targets,
+		env:         subEnv,
+		varTypes:    collectFuncVarTypes(w.pkg, helper),
+		found:       map[string]bool{},
+		litStack:    w.litStack,
+		pkgVarStack: w.pkgVarStack,
+		helperStack: w.helperStack,
+		memo:        w.memo,
+		cycleMemo:   w.cycleMemo,
+	}
+	sub.walkBlockStmts(helper.decl.Body)
+	delete(w.helperStack, helper)
+	w.storeRequireMemo(helper, key, sub)
+	return sub.found
+}
+
+func (w *requireCallWalker) storeRequireMemo(helper *checkFuncInfo, key requireMemoKey, sub *requireCallWalker) {
+	closedSelf := sub.cycleHits[helper]
+	delete(sub.cycleHits, helper)
+	if closedSelf {
+		clear(w.cycleMemo)
+	}
+	val := cloneStringBoolMap(sub.found)
+	if len(sub.cycleHits) == 0 {
+		if w.memo != nil {
+			w.memo[key] = val
+		}
+		return
+	}
+	for hit := range sub.cycleHits {
+		w.markCycleHit(hit)
+	}
+	if w.cycleMemo != nil {
+		w.cycleMemo[key] = val
+	}
+}
+
+func (w *requireCallWalker) visitPkgVarCallee(call *ast.CallExpr, captured *callArgBindings) {
+	id, ok := unwrapCallFun(call.Fun).(*ast.Ident)
+	if !ok {
+		return
+	}
+	for _, pv := range w.pkg.pkgVarsByDir[w.fn.dir][id.Name] {
+		if w.pkgVarStack[pv.expr] {
+			continue
+		}
+		w.pkgVarStack[pv.expr] = true
+		inner := unwrapCallFun(pv.expr)
+		if fl, ok := inner.(*ast.FuncLit); ok {
+			w.walkFuncLit(fl, call.Args, captured)
+		} else if isIdentOrSelector(inner) {
+			synth := &ast.CallExpr{Fun: inner, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
+			w.visitResolvedCall(synth, pv.imports, "", captured)
+		}
+		delete(w.pkgVarStack, pv.expr)
+	}
+}
+
+func isIdentOrSelector(e ast.Expr) bool {
+	if _, ok := e.(*ast.Ident); ok {
+		return true
+	}
+	_, ok := e.(*ast.SelectorExpr)
+	return ok
+}
+
+func (w *requireCallWalker) samePkgRequireCallees(call *ast.CallExpr, imp importAliases, boundRecv string) ([]*checkFuncInfo, bool) {
+	switch fn := unwrapCallFun(call.Fun).(type) {
+	case *ast.Ident:
+		var out []*checkFuncInfo
+		for _, info := range w.pkg.funcsByDir[w.fn.dir][fn.Name] {
+			if info.recv == "" {
+				out = append(out, info)
+			}
+		}
+		return out, false
+	case *ast.SelectorExpr:
+		if id, ok := fn.X.(*ast.Ident); ok {
+			if _, isImp := imp.byAlias[id.Name]; isImp {
+				return nil, false
+			}
+		}
+		return w.resolveMethodCallees(fn, boundRecv)
+	}
+	return nil, false
+}
+
+func (w *requireCallWalker) resolveMethodCallees(sel *ast.SelectorExpr, boundRecv string) ([]*checkFuncInfo, bool) {
+	var methods []*checkFuncInfo
+	for _, info := range w.pkg.funcsByDir[w.fn.dir][sel.Sel.Name] {
+		if info.recv != "" {
+			methods = append(methods, info)
+		}
+	}
+	if len(methods) == 0 {
+		return nil, false
+	}
+	recvType := boundRecv
+	if recvType == "" {
+		recvType = w.inferExprType(sel.X)
+	}
+	if recvType != "" && !w.pkg.ifaceNamesByDir[w.fn.dir][recvType] {
+		var matched []*checkFuncInfo
+		for _, info := range methods {
+			if info.recv == recvType {
+				matched = append(matched, info)
+			}
+		}
+		return matched, false
+	}
+	return methods, len(methods) > 1
+}
+
+func (w *requireCallWalker) inferExprType(e ast.Expr) string {
+	switch x := unwrapCallFun(e).(type) {
+	case *ast.CompositeLit:
+		return baseIdentName(x.Type)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return w.inferExprType(x.X)
+		}
+	case *ast.StarExpr:
+		return w.inferExprType(x.X)
+	case *ast.TypeAssertExpr:
+		return baseIdentName(x.Type)
+	case *ast.Ident:
+		return w.varTypes[x.Name]
+	case *ast.SelectorExpr:
+		if owner := w.inferExprType(x.X); owner != "" {
+			return w.pkg.structFieldsByDir[w.fn.dir][owner][x.Sel.Name]
+		}
+	case *ast.CallExpr:
+		return w.inferCallExprType(x)
+	}
+	return ""
+}
+
+func (w *requireCallWalker) inferCallExprType(call *ast.CallExpr) string {
+	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok && id.Name == "new" && len(call.Args) == 1 {
+		return baseIdentName(call.Args[0])
+	}
+	if tname := baseIdentName(call.Fun); tname != "" && w.pkg.typeNamesByDir[w.fn.dir][tname] {
+		return tname
+	}
+	rets := w.inferCallReturnTypes(call)
+	if len(rets) > 0 {
+		return rets[0]
+	}
+	return ""
+}
+
+func (w *requireCallWalker) inferCallReturnTypes(e ast.Expr) []string {
+	call, ok := unwrapCallFun(e).(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	callees, ambiguous := w.samePkgRequireCallees(call, w.fn.imports, "")
+	if ambiguous || len(callees) != 1 || callees[0].decl.Type == nil || callees[0].decl.Type.Results == nil {
+		return nil
+	}
+	var out []string
+	for _, f := range callees[0].decl.Type.Results.List {
+		tname := baseIdentName(f.Type)
+		n := max(1, len(f.Names))
+		for range n {
+			out = append(out, tname)
+		}
+	}
+	return out
 }
 
 func evalForbidTypeAssert(pkg *checkGoPkg, targetFiles []string, spec CheckSpec) []string {
@@ -2758,6 +3717,7 @@ type localTarget struct {
 	fn       *ast.FuncLit
 	expr     ast.Expr
 	imp      *importAliases
+	recvType string
 	lockOps  []string
 	isUnlock bool
 	unknown  bool
@@ -2950,6 +3910,9 @@ func sameTarget(a, b localTarget) bool {
 	}
 	if a.expr == nil || b.expr == nil {
 		return a.expr == b.expr
+	}
+	if a.recvType != b.recvType {
+		return false
 	}
 	if a.imp != b.imp && localTargetKey(a) != localTargetKey(b) {
 		return false
@@ -4702,6 +5665,9 @@ func localTargetKey(t localTarget) string {
 				}
 			}
 		}
+	}
+	if t.recvType != "" {
+		return "ex:" + t.recvType + ":" + lockExprName(t.expr)
 	}
 	return "ex:" + lockExprName(t.expr)
 }
