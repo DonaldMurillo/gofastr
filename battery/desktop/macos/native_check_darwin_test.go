@@ -21,6 +21,12 @@ func nativeCheck(t *testing.T, envVar, failure string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	nativeCheckIn(t, executable, envVar, failure)
+}
+
+// nativeCheckIn is nativeCheck with a copy of the test binary.
+func nativeCheckIn(t *testing.T, executable, envVar, failure string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "-test.run=^$")
