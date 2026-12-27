@@ -902,6 +902,49 @@ func unwrapCallFun(e ast.Expr) ast.Expr {
 	}
 }
 
+func effectiveImports(imp importAliases, env *localEnv) importAliases {
+	if env == nil || len(imp.byAlias) == 0 {
+		return imp
+	}
+	var filtered map[string]string
+	for alias := range imp.byAlias {
+		if _, shadowed := env.lookupBindings(alias); shadowed {
+			if filtered == nil {
+				filtered = maps.Clone(imp.byAlias)
+			}
+			delete(filtered, alias)
+		}
+	}
+	if filtered == nil {
+		return imp
+	}
+	return importAliases{byAlias: filtered, dotPkgs: imp.dotPkgs}
+}
+
+func effectiveImportsPtr(imp importAliases, env *localEnv) *importAliases {
+	eff := effectiveImports(imp, env)
+	return &eff
+}
+
+func effectiveImportsFromMap(imp importAliases, shadowed map[string]bool) importAliases {
+	if len(shadowed) == 0 || len(imp.byAlias) == 0 {
+		return imp
+	}
+	var filtered map[string]string
+	for alias := range imp.byAlias {
+		if shadowed[alias] {
+			if filtered == nil {
+				filtered = maps.Clone(imp.byAlias)
+			}
+			delete(filtered, alias)
+		}
+	}
+	if filtered == nil {
+		return imp
+	}
+	return importAliases{byAlias: filtered, dotPkgs: imp.dotPkgs}
+}
+
 func resolveCallNames(call *ast.CallExpr, imp importAliases) (raw string, canonical string, sel string) {
 	switch fn := unwrapCallFun(call.Fun).(type) {
 	case *ast.Ident:
@@ -1603,7 +1646,7 @@ func (w *valueRefWalker) handleLeafOrExprNode(node ast.Node, shadowed map[string
 		w.walkAssign(x, shadowed)
 	case *ast.SelectorExpr:
 		if !w.callFuns[x] {
-			w.fn(identRefHit{file: w.file, line: w.pkg.fset.Position(x.Pos()).Line, expr: x, imp: w.imp})
+			w.fn(identRefHit{file: w.file, line: w.pkg.fset.Position(x.Pos()).Line, expr: x, imp: effectiveImportsFromMap(w.imp, shadowed)})
 		}
 		w.walkNode(x.X, shadowed)
 	case *ast.Ident:
@@ -1964,10 +2007,10 @@ func (w *requireCallWalker) evalRHSBinding(rhs ast.Expr) localVal {
 		if targets, found := w.env.lookupBindings(x.Name); found {
 			return localVal{targets: slices.Clone(targets)}
 		}
-		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
+		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env)}}}
 	case *ast.SelectorExpr:
 		recvType := w.inferExprType(x.X)
-		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports, recvType: recvType}}}
+		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env), recvType: recvType}}}
 	}
 	return localVal{}
 }
@@ -2431,7 +2474,7 @@ func (w *requireCallWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
 			return true
 		}
 	}
-	callees, _ := w.samePkgRequireCallees(call, w.fn.imports, "")
+	callees, _ := w.samePkgRequireCallees(call, effectiveImports(w.fn.imports, w.env), "")
 	return len(callees) > 0
 }
 
@@ -2442,7 +2485,7 @@ func (w *requireCallWalker) visitCall(call *ast.CallExpr, captured *callArgBindi
 			return
 		}
 	}
-	w.visitResolvedCall(call, w.fn.imports, "", captured)
+	w.visitResolvedCall(call, effectiveImports(w.fn.imports, w.env), "", captured)
 }
 
 func (w *requireCallWalker) evalTargetsCall(call *ast.CallExpr, targets []localTarget, captured *callArgBindings) {
@@ -2469,7 +2512,7 @@ func (w *requireCallWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget
 		return
 	}
 	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
-	imp := w.fn.imports
+	imp := effectiveImports(w.fn.imports, w.env)
 	if tgt.imp != nil {
 		imp = *tgt.imp
 	}
@@ -3359,6 +3402,7 @@ type callOrderDefer struct {
 	fl        *ast.FuncLit
 	targets   []localTarget
 	boundRecv string
+	imp       importAliases
 	captured  *callArgBindings
 	maybe     bool
 }
@@ -3551,10 +3595,10 @@ func (w *callOrderWalker) evalRHSBinding(rhs ast.Expr) localVal {
 		if targets, found := w.env.lookupBindings(x.Name); found {
 			return localVal{targets: slices.Clone(targets)}
 		}
-		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports}}}
+		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env)}}}
 	case *ast.SelectorExpr:
 		recvType := w.recvResolver().inferExprType(x.X)
-		return localVal{targets: []localTarget{{expr: x, imp: &w.fn.imports, recvType: recvType}}}
+		return localVal{targets: []localTarget{{expr: x, imp: effectiveImportsPtr(w.fn.imports, w.env), recvType: recvType}}}
 	}
 	return localVal{}
 }
@@ -3656,7 +3700,7 @@ func (w *callOrderWalker) callOrderDefersHaveRecover() bool {
 	}
 	r := w.recvResolver()
 	for _, dc := range w.defers.items {
-		if r.deferredCallMayRecover(dc.call, w.fn.imports, dc.boundRecv, dc.targets, dc.fl) {
+		if r.deferredCallMayRecover(dc.call, dc.imp, dc.boundRecv, dc.targets, dc.fl) {
 			return true
 		}
 	}
@@ -3670,7 +3714,7 @@ func (w *callOrderWalker) execDeferredOrderCall(dc callOrderDefer, seen, sync bo
 	if len(dc.targets) > 0 {
 		return w.evalTargetsCall(dc.call, dc.targets, dc.captured, seen, sync)
 	}
-	return w.visitResolvedCall(dc.call, dc.call.Pos(), w.fn.imports, dc.boundRecv, dc.captured, seen, sync)
+	return w.visitResolvedCall(dc.call, dc.call.Pos(), dc.imp, dc.boundRecv, dc.captured, seen, sync)
 }
 
 func (w *callOrderWalker) walkBlock(block *ast.BlockStmt, seen, sync bool) bool {
@@ -3973,6 +4017,7 @@ func (w *callOrderWalker) walkDeferStmt(call *ast.CallExpr, seen, sync bool) boo
 		fl:        fl,
 		targets:   targets,
 		boundRecv: boundRecv,
+		imp:       effectiveImports(w.fn.imports, w.env),
 		captured:  captured,
 	})
 	return seen
@@ -4679,7 +4724,7 @@ func (w *callOrderWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
 			return true
 		}
 	}
-	callees, _ := w.recvResolver().samePkgCallees(call, w.fn.imports, "")
+	callees, _ := w.recvResolver().samePkgCallees(call, effectiveImports(w.fn.imports, w.env), "")
 	return len(callees) > 0
 }
 
@@ -4689,7 +4734,7 @@ func (w *callOrderWalker) visitCall(call *ast.CallExpr, captured *callArgBinding
 			return w.evalTargetsCall(call, targets, captured, seen, sync)
 		}
 	}
-	return w.visitResolvedCall(call, call.Pos(), w.fn.imports, "", captured, seen, sync)
+	return w.visitResolvedCall(call, call.Pos(), effectiveImports(w.fn.imports, w.env), "", captured, seen, sync)
 }
 
 func (w *callOrderWalker) evalTargetsCall(call *ast.CallExpr, targets []localTarget, captured *callArgBindings, seen, sync bool) bool {
@@ -4730,7 +4775,7 @@ func (w *callOrderWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, 
 		return seen
 	}
 	synth := &ast.CallExpr{Fun: tgt.expr, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
-	imp := w.fn.imports
+	imp := effectiveImports(w.fn.imports, w.env)
 	if tgt.imp != nil {
 		imp = *tgt.imp
 	}
@@ -5469,6 +5514,7 @@ type deferredCall struct {
 	call      *ast.CallExpr
 	targets   []localTarget
 	boundRecv string
+	imp       importAliases
 	args      *callArgBindings
 	lockOps   []string
 	lockOp    string
@@ -5728,7 +5774,7 @@ func (w *lockWalker) deferStackHasRecover(defers *deferStack) bool {
 	}
 	r := w.recvResolver()
 	for _, dc := range defers.items {
-		if r.deferredCallMayRecover(dc.call, w.fn.imports, dc.boundRecv, dc.targets, nil) {
+		if r.deferredCallMayRecover(dc.call, dc.imp, dc.boundRecv, dc.targets, nil) {
 			return true
 		}
 	}
@@ -5831,7 +5877,7 @@ func (w *lockWalker) execDeferredCall(dc deferredCall, held map[string]int, stac
 		w.evalTargetsCall(dc.call, dc.targets, dc.args, held, stack)
 		return
 	}
-	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(dc.call.Pos()).Line, call: dc.call, imp: w.fn.imports}
+	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(dc.call.Pos()).Line, call: dc.call, imp: dc.imp}
 	w.checkCallWhileHeld(h, dc.boundRecv, dc.args, held, stack)
 }
 
@@ -6258,7 +6304,7 @@ func (w *lockWalker) evalRHSBinding(rhs ast.Expr) localVal {
 			val.targets = slices.Clone(targets)
 			return val
 		}
-		val.targets = []localTarget{{expr: inner, imp: &w.fn.imports}}
+		val.targets = []localTarget{{expr: inner, imp: effectiveImportsPtr(w.fn.imports, w.env)}}
 		return val
 	}
 	if sel, ok := inner.(*ast.SelectorExpr); ok {
@@ -6272,10 +6318,11 @@ func isBuiltinBoolOrNil(name string) bool {
 }
 
 func (w *lockWalker) selectorLocalTarget(sel *ast.SelectorExpr) localTarget {
+	imp := effectiveImportsPtr(w.fn.imports, w.env)
 	if raw, isUnlock, isRead, ok := lockMethodName(sel); ok {
-		return localTarget{expr: sel, imp: &w.fn.imports, lockOps: w.resolveLockNames(raw), isUnlock: isUnlock, isRead: isRead}
+		return localTarget{expr: sel, imp: imp, lockOps: w.resolveLockNames(raw), isUnlock: isUnlock, isRead: isRead}
 	}
-	return localTarget{expr: sel, imp: &w.fn.imports, recvType: w.recvResolver().inferExprType(sel.X)}
+	return localTarget{expr: sel, imp: imp, recvType: w.recvResolver().inferExprType(sel.X)}
 }
 
 func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]int, defers *deferStack, stack map[*checkFuncInfo]bool) {
@@ -6351,7 +6398,7 @@ func (w *lockWalker) walkGoBody(call *ast.CallExpr, fl *ast.FuncLit, isLit bool,
 			return
 		}
 	}
-	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: w.fn.imports}
+	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: effectiveImports(w.fn.imports, w.env)}
 	w.checkCallWhileHeld(h, "", captured, asyncHeld, stack)
 }
 
@@ -7187,7 +7234,7 @@ func (w *lockWalker) walkDeferStmt(s *ast.DeferStmt, held map[string]int, defers
 }
 
 func (w *lockWalker) captureDefer(call *ast.CallExpr) deferredCall {
-	dc := deferredCall{call: call, args: w.captureCallArgs(call)}
+	dc := deferredCall{call: call, imp: effectiveImports(w.fn.imports, w.env), args: w.captureCallArgs(call)}
 	if names, isUnlock, isRead := w.lockOps(call); len(names) > 0 {
 		setDeferredLockOps(&dc, names, isUnlock, isRead)
 		return dc
@@ -7301,7 +7348,7 @@ func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]int, stac
 		w.applyLockOps(call, names, false, isRead, cloneLockMap(held))
 		return
 	}
-	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: w.fn.imports}
+	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: effectiveImports(w.fn.imports, w.env)}
 	w.checkCallWhileHeld(h, "", nil, held, stack)
 }
 
@@ -7350,7 +7397,7 @@ func (w *lockWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, captu
 		w.applyLockOps(synth, names, isUnlock, isRead, held)
 		return
 	}
-	imp := w.fn.imports
+	imp := effectiveImports(w.fn.imports, w.env)
 	if tgt.imp != nil {
 		imp = *tgt.imp
 	}
@@ -8080,7 +8127,10 @@ func collectGenDeclSymbols(d *ast.GenDecl, kind string, found map[string]bool) {
 }
 
 func evalForbidPattern(fsys fs.FS, spec CheckSpec, scope []string, langs []LanguageAdapter) []string {
-	re, err := regexp.Compile(spec.Pattern)
+	if _, err := regexp.Compile(spec.Pattern); err != nil {
+		return []string{err.Error()}
+	}
+	re, err := regexp.Compile("(?m)" + spec.Pattern)
 	if err != nil {
 		return []string{err.Error()}
 	}
@@ -8122,17 +8172,48 @@ func scanForbidPatternFile(f string, src []byte, spec CheckSpec, re *regexp.Rege
 	if !hitFunc {
 		return nil, false
 	}
+	text := strings.ReplaceAll(string(scan), "\r\n", "\n")
+	matches := re.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return nil, hitFunc
+	}
+	lineStarts := lineStartOffsets(text)
+	seenLine := map[int]bool{}
 	var violations []string
-	for idx, line := range strings.Split(string(scan), "\n") {
-		lineNum := idx + 1
-		if spec.Func != "" && !lineInFuncSpans(spans, lineNum) {
+	for _, m := range matches {
+		startLine := offsetToLine(lineStarts, m[0])
+		endOff := m[0]
+		if m[1] > m[0] {
+			endOff = m[1] - 1
+		}
+		endLine := offsetToLine(lineStarts, endOff)
+		if spec.Func != "" && !matchInFuncSpans(spans, startLine, endLine) {
 			continue
 		}
-		if re.MatchString(strings.TrimSuffix(line, "\r")) {
-			violations = append(violations, fmt.Sprintf("%s:%d: forbidden pattern %q", f, lineNum, spec.Pattern))
+		if !seenLine[startLine] {
+			seenLine[startLine] = true
+			violations = append(violations, fmt.Sprintf("%s:%d: forbidden pattern %q", f, startLine, spec.Pattern))
 		}
 	}
 	return violations, hitFunc
+}
+
+func lineStartOffsets(s string) []int {
+	starts := []int{0}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+
+func offsetToLine(lineStarts []int, off int) int {
+	idx, exact := slices.BinarySearch(lineStarts, off)
+	if exact {
+		return idx + 1
+	}
+	return idx
 }
 
 func matchingFuncSpans(ad LanguageAdapter, f string, src []byte, target string) ([]FuncSpan, bool) {
@@ -8163,9 +8244,9 @@ func funcSpanMatchesTarget(spanName, want string) bool {
 	return false
 }
 
-func lineInFuncSpans(spans []FuncSpan, line int) bool {
+func matchInFuncSpans(spans []FuncSpan, startLine, endLine int) bool {
 	for _, sp := range spans {
-		if line >= sp.Start && line <= sp.End {
+		if startLine >= sp.Start && endLine <= sp.End {
 			return true
 		}
 	}

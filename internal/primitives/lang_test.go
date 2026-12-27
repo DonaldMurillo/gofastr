@@ -2445,3 +2445,47 @@ def traced(x: int) -> int:
 		},
 	)
 }
+
+func TestLanguageAdapterRustExternBlocks(t *testing.T) {
+	rs := RustAdapter()
+	base := []byte(`unsafe extern "C" {
+    pub fn configure(x: u32);
+    pub safe fn query(id: u32) -> i32;
+    pub static GLOBAL_FLAG: i32;
+    fn internal_hook(v: u8);
+}
+
+extern "system" { pub fn win_open(h: usize); }
+
+pub mod ffi {
+    extern "C" {
+        pub fn mod_init(n: u32);
+    }
+}
+
+mod hidden {
+    extern "C" {
+        pub fn reexported_fn(v: u32);
+        pub fn unexported_fn(v: u32);
+    }
+}
+
+pub use hidden::reexported_fn;
+`)
+	assertAPISurfaceCases(t, rs, base,
+		[]apiSurfaceCase{
+			{"multiline-extern-fn-param", "pub fn configure(x: u32);", "pub fn configure(x: u64);"},
+			{"multiline-extern-fn-removed", "    pub fn configure(x: u32);\n", ""},
+			{"extern-abi-change", `unsafe extern "C" {`, `unsafe extern "C-unwind" {`},
+			{"extern-safe-fn-return", "pub safe fn query(id: u32) -> i32;", "pub safe fn query(id: u32) -> i64;"},
+			{"extern-static-type", "pub static GLOBAL_FLAG: i32;", "pub static GLOBAL_FLAG: u64;"},
+			{"single-line-extern-block", "pub fn win_open(h: usize);", "pub fn win_open(h: u64);"},
+			{"pub-mod-extern-block", "pub fn mod_init(n: u32);", "pub fn mod_init(n: u64);"},
+			{"private-mod-reexported-extern-fn", "pub fn reexported_fn(v: u32);", "pub fn reexported_fn(v: u64);"},
+		},
+		[]apiSurfaceCase{
+			{"private-extern-fn-ignored", "fn internal_hook(v: u8);", "fn internal_hook(v: u16);"},
+			{"unreexported-private-mod-extern-fn", "pub fn unexported_fn(v: u32);", "pub fn unexported_fn(v: u64);"},
+		},
+	)
+}
