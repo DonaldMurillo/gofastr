@@ -127,8 +127,7 @@ func (ds *UIHost) viewerless(r *http.Request, scr *app.Screen) context.Context {
 		ctx = i18n.WithPathLocaleStripped(ctx)
 	}
 	ctx = i18n.WithHourCycle(ctx, i18n.HourCycleFor(from))
-	u := *r.URL
-	u.RawQuery = sharedQuery(scr, r.URL.Query())
+	u := url.URL{Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: sharedQuery(scr, r.URL.Query())}
 	req := (&http.Request{
 		Method: http.MethodGet, URL: &u, Host: r.Host, Header: http.Header{},
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, RequestURI: u.RequestURI(),

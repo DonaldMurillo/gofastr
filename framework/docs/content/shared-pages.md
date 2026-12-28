@@ -161,8 +161,8 @@ app := framework.NewApp(framework.WithDB(db),
 ```
 
 The server that took the write is never behind. Another server drops its copy when
-the message arrives, usually within milliseconds. A lost message leaves the old
-page there until `SharedPage.MaxAge`. Without a fanout, every other server is
+the message arrives. A lost message leaves the old page there until
+`SharedPage.MaxAge`. Without a fanout, every other server is
 behind by up to `MaxAge` after each write, and the app logs a warning when the
 [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) says there
 is more than one.

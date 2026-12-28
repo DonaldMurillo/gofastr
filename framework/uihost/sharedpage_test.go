@@ -164,6 +164,34 @@ func notShared(t *testing.T, probe *sharedProbe, edit func(*http.Request) *http.
 	}
 }
 
+// Whoever comes first writes the request line, so nothing on it may reach the copy that the key
+// does not hold.
+func TestSharedCopyIsNotPoisonedByTheFirstRequest(t *testing.T) {
+	url := func(ctx context.Context) string { return app.RequestFromContext(ctx).URL.String() }
+	for _, first := range []string{"ftp://example.com/p", "http://ana:pw@example.com/p", "/p?", "/p?x=1", "//example.com/p"} {
+		var seen []string
+		probe := &sharedProbe{load: func(ctx context.Context) error { seen = append(seen, url(ctx)); return nil }}
+		_, h := sharedHost(t, probe, app.SharedPage{})
+		rec := visit(h, first)
+		if rec.Code == 200 && (len(seen) != 1 || seen[0] != "/p") {
+			t.Errorf("%s: the shared render sees the address %q", first, seen)
+		}
+	}
+}
+
+func TestMountRefusesASharedScreenWithAPolicy(t *testing.T) {
+	a := app.NewApp("x")
+	a.Register("/p", &sharedProbe{}, nil, app.Shared(app.SharedPage{}))
+	scr, _ := a.Router.ScreenByPattern("/p")
+	scr.WithPolicy(app.PolicyFunc(func(context.Context) app.Decision { return app.Decision{Kind: app.DecisionAllow} }))
+	defer func() {
+		if recover() == nil {
+			t.Error("Mount took a shared screen that has a policy")
+		}
+	}()
+	New(a).Mount(router.New())
+}
+
 func TestSharedScreenFallsBackToAPagePerVisitor(t *testing.T) {
 	html := func(s string) *sharedProbe {
 		return &sharedProbe{render: func() render.HTML { return render.HTML(s) }}

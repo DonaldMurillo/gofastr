@@ -14,9 +14,10 @@ on_change:
   - A new value a render reads from the request goes in viewerless and in sharedKey together, or two visitors get one copy.
 invariants:
   - id: shared-render-knows-no-visitor
-    rule: A shared screen renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path and the query parameters its SharedPage lists, and no user, cookie, header or session.
+    rule: A shared screen renders, for a document, a partial and its markdown alike, under a context that holds the locale, the origin, the path and the query parameters its SharedPage lists, and no user, cookie, header, session or other part of the request line, such as a scheme or a user name in an absolute address.
     enforced_by:
       - test: framework/uihost.TestSharedRenderSeesNoVisitor
+      - test: framework/uihost.TestSharedCopyIsNotPoisonedByTheFirstRequest
       - test: framework/uihost.TestSharedCopiesAreKeptApart
   - id: shared-page-holds-no-visitor
     rule: A shared document is the same bytes for every visitor, with no CSRF token, session or stream address in it and no session or CSRF cookie on its answer.
@@ -30,6 +31,7 @@ invariants:
     rule: Mount panics when an app.Shared screen has a policy of its own or of a group.
     enforced_by:
       - test: core-ui/app.TestSharedScreenHasNoPolicy
+      - test: framework/uihost.TestMountRefusesASharedScreenWithAPolicy
     applies:
       - core-ui/app/shared.go
   - id: saved-is-never-stale
