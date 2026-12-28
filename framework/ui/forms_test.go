@@ -34,6 +34,7 @@ func guardRefuses(f func()) (refused bool) {
 }
 
 func TestSameOriginPathGuardsAgree(t *testing.T) {
+	t.Parallel()
 	sites := map[string]func(p string){
 		"CommandPalette FallbackHref": func(p string) {
 			CommandPaletteTrigger(context.Background(), CommandPaletteConfig{RPCPath: "/s", FallbackHref: p})
@@ -67,6 +68,7 @@ func TestSameOriginPathGuardsAgree(t *testing.T) {
 }
 
 func TestSignalNameGuardsAgree(t *testing.T) {
+	t.Parallel()
 	sites := map[string]func(name string){
 		"ConfirmAction SuccessSignal": func(n string) {
 			ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", Title: "T", Body: "B", RPCPath: "/d", SuccessSignal: n})
@@ -91,6 +93,7 @@ func TestSignalNameGuardsAgree(t *testing.T) {
 }
 
 func TestShortcutSheetFallbackHrefStaysOnOrigin(t *testing.T) {
+	t.Parallel()
 	base, _ := url.Parse("https://app.example/page")
 	hrefRe := regexp.MustCompile(`href="([^"]*)"`)
 	browserStrip := strings.NewReplacer("\t", "", "\n", "", "\r", "")
@@ -119,6 +122,7 @@ func unescapeAttr(s string) string {
 }
 
 func TestActionList(t *testing.T) {
+	t.Parallel()
 	out := string(ActionList(ActionListConfig{Label: "Account", Items: []ActionListItem{{Label: "Account settings", Href: "/admin/account", Icon: "user"}, {Label: "Sign out", Action: new(interactive.Post("/auth/logout"))}}}))
 	mustContainS(t, out, `<ul aria-label="Account" class="fui-action-list"`, `<a class="fui-action-list__item" href="/admin/account"`, `<button class="fui-action-list__item" data-cui-rpc="/auth/logout" data-cui-rpc-method="POST" type="button"`, `data-cui-rpc="/auth/logout"`, `>Sign out<`)
 	mustNotContainS(t, out, `role="menu`)
@@ -135,6 +139,7 @@ func TestActionList(t *testing.T) {
 }
 
 func TestActionListSeparatorDisabledExternalDescriptionAndDangerCSS(t *testing.T) {
+	t.Parallel()
 	act := interactive.Post("/api/delete")
 	out := string(ActionList(ActionListConfig{
 		Label: "Workspace",
@@ -154,6 +159,7 @@ func TestActionListSeparatorDisabledExternalDescriptionAndDangerCSS(t *testing.T
 }
 
 func TestDropdownAvatarTrigger(t *testing.T) {
+	t.Parallel()
 	out := string(Dropdown(DropdownConfig{Label: "Account", Avatar: &AvatarConfig{Name: "Ada Lovelace"}, Content: "<p>x</p>", Align: DropdownEnd}))
 	mustContainS(t, out, "fui-dropmenu__trigger--avatar", ">AL<", `<span class="fui-visually-hidden" data-cui-internal="">Account</span></summary>`)
 	mustNotContainS(t, out, "fui-dropmenu__label")
@@ -168,6 +174,7 @@ func TestDropdownAvatarTrigger(t *testing.T) {
 }
 
 func TestThemePillFill(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, string(ThemeToggle(ThemeToggleConfig{Variant: ThemeTogglePill, Fill: true})), "fui-theme-toggle--fill")
 	mustNotContainS(t, string(ThemeToggle(ThemeToggleConfig{Variant: ThemeTogglePill})), "fui-theme-toggle--fill")
 	th := style.DefaultTheme()
@@ -177,6 +184,7 @@ func TestThemePillFill(t *testing.T) {
 }
 
 func TestParseButtonVariant(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want ButtonVariant
@@ -204,6 +212,7 @@ func TestParseButtonVariant(t *testing.T) {
 const controlBorder = "var(--ui-control-border, var(--color-text-subtle))"
 
 func TestControlBordersMeetNonTextContrast(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	for _, c := range []struct {
 		style    *registry.LazyStyle
@@ -258,6 +267,7 @@ func hasBorderRule(css, selector, want string) (matched, ok bool) {
 }
 
 func TestLinkButtonIcon(t *testing.T) {
+	t.Parallel()
 	RegisterIcon("test-glyph", `<circle cx="12" cy="12" r="10"/>`)
 	h := string(LinkButton(LinkButtonConfig{Label: "Repo", Href: "https://example.com", Icon: "test-glyph", External: true}))
 	svg := strings.Index(h, "<svg")
@@ -270,28 +280,33 @@ func TestLinkButtonIcon(t *testing.T) {
 }
 
 func TestConditionalFieldRequiresWhenName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		ConditionalField(ConditionalFieldConfig{WhenValue: "pro", Children: []render.HTML{render.Text("x")}})
 	})
 }
 
 func TestConditionalFieldRequiresWhenValue(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		ConditionalField(ConditionalFieldConfig{WhenName: "plan", Children: []render.HTML{render.Text("x")}})
 	})
 }
 
 func TestConditionalFieldRendersVisible(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{WhenName: "plan", WhenValue: "pro", Children: []render.HTML{render.Text("Pro content")}}))
 	mustContainS(t, h, `data-cui-comp="ui-conditional-field"`, `data-hui-when="plan"`, `data-hui-when-value="pro"`, "Pro content", "fui-when")
 	mustNotContainS(t, h, "hidden", "aria-hidden")
 }
 
 func TestConditionalFieldCustomClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ConditionalField(ConditionalFieldConfig{WhenName: "plan", WhenValue: "pro", Class: "extra", Children: []render.HTML{render.Text("x")}}), `"fui-when extra"`)
 }
 
 func TestConditionalFieldExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName: "plan", WhenValue: "pro",
 		ExtraAttrs: map[string]string{"data-test": "hook", "hidden": "", "aria-hidden": "true", "data-hui-when": "evil", "data-hui-when-value": "evil"},
@@ -302,6 +317,7 @@ func TestConditionalFieldExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestConditionalFieldInRendersJSONList(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{WhenName: "notify", WhenValues: []string{"email", `webhook, "both"]`}, Children: []render.HTML{render.Text("x")}}))
 	mustContainS(t, h, `data-cui-comp="ui-conditional-field"`, `data-hui-when="notify"`, `data-hui-when-in="`)
 	mustNotContainS(t, h, "data-hui-when-value")
@@ -313,18 +329,21 @@ func TestConditionalFieldInRendersJSONList(t *testing.T) {
 }
 
 func TestConditionalFieldInRefusesAmbiguous(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	ConditionalField(ConditionalFieldConfig{WhenName: "plan", WhenValue: "pro", WhenValues: []string{"pro"}, Children: []render.HTML{render.Text("x")}})
 	t.Fatal("expected panic with both WhenValue and WhenValues")
 }
 
 func TestConditionalFieldInRequiresValues(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	ConditionalField(ConditionalFieldConfig{WhenName: "plan", Children: []render.HTML{render.Text("x")}})
 	t.Fatal("expected panic without WhenValue or WhenValues")
 }
 
 func TestConditionalFieldInExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(ConditionalField(ConditionalFieldConfig{
 		WhenName:   "plan",
 		WhenValues: []string{"pro"},
@@ -336,22 +355,26 @@ func TestConditionalFieldInExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestControlCarriesWiringAndTypedAttributes(t *testing.T) {
+	t.Parallel()
 	fc := headless.FieldControl{ID: "ctl-email", DescribedBy: "ctl-email-hint", Invalid: true, Required: true}
 	h := string(Control(ControlConfig{Field: fc, Type: "email", Name: "email", Value: "a@b.c", AutoComplete: "email", MinLength: 3, MaxLength: 120}))
 	mustContainS(t, h, `type="email"`, `name="email"`, `id="ctl-email"`, `value="a@b.c"`, `autocomplete="email"`, `minlength="3"`, `maxlength="120"`, `aria-describedby="ctl-email-hint"`, `aria-invalid="true"`, `required=""`, `class="fui-input"`)
 }
 
 func TestControlCarriesOwnedBounds(t *testing.T) {
+	t.Parallel()
 	h := string(Control(ControlConfig{Field: headless.FieldControl{ID: "n"}, Type: "number", Name: "n", Min: "0", Max: "10", Step: "0.5"}))
 	mustContainS(t, h, `min="0"`, `max="10"`, `step="0.5"`)
 	mustNotContain(t, Control(ControlConfig{Field: headless.FieldControl{ID: "n2"}, Type: "number", Name: "n2", ExtraAttrs: map[string]string{"max": "999"}}), `max="999"`)
 }
 
 func TestControlTakesTheIDAndRequiredFromTheField(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Control(ControlConfig{Field: headless.FieldControl{ID: "from-field", Required: true}, Type: "text", Name: "t"}), `id="from-field"`, `required=""`)
 }
 
 func TestControlRequiresTheFieldAndName(t *testing.T) {
+	t.Parallel()
 	mustPanic := func(why string, fn func()) {
 		t.Helper()
 		mustPanic(t, func() { fn() })
@@ -374,6 +397,7 @@ func TestControlRequiresTheFieldAndName(t *testing.T) {
 }
 
 func TestCopyButtonBasic(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "#code-1"}))
 	wants := []string{
 		`data-hui-copy-target="code-1"`, `data-hui-copy-sentence="Copied"`, `type="button"`, `class="fui-copy-btn__label"`, `>Copy<`,
@@ -385,6 +409,7 @@ func TestCopyButtonBasic(t *testing.T) {
 }
 
 func TestCopyButtonTile(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "icon-name-search", Label: "search", Icon: "search", Tile: true, AriaLabel: "Copy search icon name"}))
 	mustContainS(t, out, `fui-copy-btn-wrap--tile`, `fui-copy-btn--tile`, `width="24"`, `title="search"`, `aria-label="Copy search icon name"`, `data-hui-copy-target="icon-name-search"`, `role="status"`)
 	for _, cfg := range []CopyButtonConfig{{Target: "x", Tile: true, IconOnly: true}, {Target: "x", Tile: true, Inline: true}, {Target: "x", Tile: true, Ghost: true}} {
@@ -395,15 +420,18 @@ func TestCopyButtonTile(t *testing.T) {
 }
 
 func TestCopyButtonPanicsWithoutTarget(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { CopyButton(CopyButtonConfig{}) })
 }
 
 func TestCopyButtonCustomLabels(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "#tok", Label: "Copy token", CopiedLabel: "Token copied", AnnounceText: "Token copied to clipboard"}))
 	mustContainS(t, out, ">Copy token<", ">Token copied<", `data-hui-copy-sentence="Token copied to clipboard"`)
 }
 
 func TestCopyButtonIconOnly(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "#code", IconOnly: true}))
 	mustContainS(t, out, `aria-label="Copy to clipboard"`)
 	failIf(t, classTokenPresent(out, "fui-copy-btn__label") || classTokenPresent(out, "ui-copy-btn__label"), "icon-only must not render visible label span, got: %s", out)
@@ -418,24 +446,29 @@ func wantCopyModifier(t *testing.T, cfg CopyButtonConfig, class, rule string) {
 }
 
 func TestCopyButtonInline(t *testing.T) {
+	t.Parallel()
 	wantCopyModifier(t, CopyButtonConfig{Target: "x", IconOnly: true, Inline: true}, "fui-copy-btn--inline", "--ui-copy-btn-size: 1.5rem;")
 }
 
 func TestCopyButtonGhost(t *testing.T) {
+	t.Parallel()
 	wantCopyModifier(t, CopyButtonConfig{Target: "x", IconOnly: true, Ghost: true}, "fui-copy-btn--ghost",
 		"--ui-copy-btn-size: auto; --ui-copy-btn-border: transparent;")
 }
 
 func TestCopyButtonAriaLabelOverride(t *testing.T) {
+	t.Parallel()
 	mustContain(t, CopyButton(CopyButtonConfig{Target: "#x", IconOnly: true, AriaLabel: "Copy API key"}), `aria-label="Copy API key"`)
 }
 
 func TestCopyButtonExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := CopyButton(CopyButtonConfig{Target: "#code", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "wrapper root")
 }
 
 func TestCopyButtonTargetRefusesSelector(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"#code .line", ".code", "pre > code", "[data-x]", "code:first-child", "div#code"} {
 		func() {
 			defer func() {
@@ -447,6 +480,7 @@ func TestCopyButtonTargetRefusesSelector(t *testing.T) {
 }
 
 func TestCopyButtonIDOnButtonOnly(t *testing.T) {
+	t.Parallel()
 	out := string(CopyButton(CopyButtonConfig{Target: "code", ID: "x"}))
 	if n := strings.Count(out, `id="x"`); n != 1 {
 		t.Fatalf("id=\"x\" appears %d times, want once on the button:\n%s", n, out)
@@ -458,6 +492,7 @@ func TestCopyButtonIDOnButtonOnly(t *testing.T) {
 }
 
 func TestCopyButtonTargetAcceptsID(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"code-1", "#code-1"} {
 		out := string(CopyButton(CopyButtonConfig{Target: target}))
 		mustContainS(t, out, `data-hui-copy-target="code-1"`)
@@ -465,6 +500,7 @@ func TestCopyButtonTargetAcceptsID(t *testing.T) {
 }
 
 func TestCopyButtonShowsAFailure(t *testing.T) {
+	t.Parallel()
 	h := string(CopyButton(CopyButtonConfig{Target: "code"}))
 	mustContainS(t, h, `class="fui-copy-btn__failed"`, ">Not copied<")
 	css := sheetCSS(&copyButtonStyle)
@@ -472,12 +508,14 @@ func TestCopyButtonShowsAFailure(t *testing.T) {
 }
 
 func TestCopyButtonKeepsItsNameWhileAStateShows(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&copyButtonStyle)
 	mustNotContainS(t, css, `[data-hui-copy-state="done"] .fui-copy-btn .fui-copy-btn__label {display: none;}`, `[data-hui-copy-state="failed"] .fui-copy-btn .fui-copy-btn__label {display: none;}`)
 	mustNotContain(t, CopyButton(CopyButtonConfig{Target: "code"}), `class="fui-copy-btn__label" aria-hidden`, `aria-hidden="true" class="fui-copy-btn__label"`)
 }
 
 func TestDropzoneAndUploadMarkupGolden(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		html render.HTML
@@ -513,35 +551,43 @@ func TestDropzoneAndUploadMarkupGolden(t *testing.T) {
 }
 
 func TestFileDropzoneRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { FileDropzone(FileDropzoneConfig{Label: "x"}) })
 }
 
 func TestFileDropzoneRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { FileDropzone(FileDropzoneConfig{Name: "x"}) })
 }
 
 func TestFileDropzoneEmitsFileInput(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FileDropzone(FileDropzoneConfig{Name: "f", Label: "Files", Accept: "image/*", Multiple: true}), `type="file"`, `accept="image/*"`, "multiple")
 }
 
 func TestFileDropzoneAriaLabelOnRegion(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FileDropzone(FileDropzoneConfig{Name: "f", Label: "Upload"}), `role="region"`, `aria-label="Upload"`)
 }
 
 func TestFileDropzoneUsesTheHeadlessDropHooks(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "Upload"}))
 	mustContainS(t, h, `data-hui-drop`, `data-hui-drop-input="f"`, `data-hui-drop-list`, `data-hui-drop-status`, `data-hui-drop-one="`, `data-hui-drop-many="`)
 }
 
 func TestFileDropzoneShowPreviewEmitsMarkers(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FileDropzone(FileDropzoneConfig{Name: "photos", Label: "Photos", ShowPreview: true}), "data-fui-dropzone-preview", `data-fui-dropzone-preview-for="photos"`)
 }
 
 func TestFileDropzoneShowPreviewDefaultOff(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, FileDropzone(FileDropzoneConfig{Name: "f", Label: "x"}), "data-fui-dropzone-preview")
 }
 
 func TestFileDropzoneErrorState(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "f", Label: "x", Error: "Too big"}))
 	mustContainS(t, h, "is-error")
 	if !strings.Contains(h, `id="`) || strings.Contains(h, `role="alert"`) {
@@ -550,15 +596,18 @@ func TestFileDropzoneErrorState(t *testing.T) {
 }
 
 func TestFileDropzoneMaxSizeMBInHelp(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FileDropzone(FileDropzoneConfig{Name: "f", Label: "x", MaxSizeMB: 8}), "Max 8 MB")
 }
 
 func TestFileDropzoneExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FileDropzone(FileDropzoneConfig{Name: "f", Label: "x", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "dropzone root")
 }
 
 func TestFileDropzoneRefusesForgedRuntimeHooks(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{
 		Name: "docs", ID: "docs", Label: "Drop files",
 		ExtraAttrs: html.Attrs{
@@ -572,12 +621,14 @@ func TestFileDropzoneRefusesForgedRuntimeHooks(t *testing.T) {
 }
 
 func TestFileUploadWrapperRefusesForgedDropHook(t *testing.T) {
+	t.Parallel()
 	h := string(FileUpload(FileUploadConfig{Name: "avatar", ID: "avatar", Label: "Avatar", ExtraAttrs: html.Attrs{"data-hui-drop": "", "data-testid": "field"}}))
 	mustCount(t, h, "data-hui-drop=", 1)
 	mustContainS(t, h, `data-testid="field"`)
 }
 
 func TestFileDropzonePreviewDoesNotStealDropOwnership(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "files", Label: "Files", ShowPreview: true}))
 	mustCount(t, h, `data-hui-drop-list`, 1)
 	mustCount(t, h, `data-hui-drop-status`, 1)
@@ -587,10 +638,12 @@ func TestFileDropzonePreviewDoesNotStealDropOwnership(t *testing.T) {
 }
 
 func TestDropzoneErrorKeepsHelpDescribed(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FileDropzone(FileDropzoneConfig{Name: "f", Label: "Files", Help: "PDF only", Error: "Too big"}), `aria-describedby="f-error f-help"`)
 }
 
 func TestUploadAndDropzoneDisabledCSS(t *testing.T) {
+	t.Parallel()
 	upload := sheetCSS(&fileUploadStyle)
 	if !strings.Contains(upload, ".fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone") ||
 		!strings.Contains(upload, "cursor: not-allowed") {
@@ -601,34 +654,41 @@ func TestUploadAndDropzoneDisabledCSS(t *testing.T) {
 }
 
 func TestFileUploadRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { FileUpload(FileUploadConfig{Label: "Pick"}) })
 }
 
 func TestFileUploadRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { FileUpload(FileUploadConfig{Name: "f"}) })
 }
 
 func TestFileUploadRendersInputAndZone(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "doc", Label: "Document"})
 	mustContain(t, h, `data-cui-comp="ui-fileupload"`, `type="file"`, `name="doc"`, `id="doc"`, `for="doc"`, "Document", `data-hui-drop`, `data-hui-drop-input="doc"`, `data-hui-drop-list`, `data-hui-drop-status`, "fui-upload__zone")
 }
 
 func TestFileUploadCarriesTheAnnouncementSentences(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "doc", Label: "Document"})
 	mustContain(t, h, `data-hui-drop-one="`, `data-hui-drop-many="`)
 }
 
 func TestFileUploadMultipleEnablesMultipleAttr(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Multiple: true})
 	mustContain(t, h, "multiple", "Choose files, or drop them here")
 }
 
 func TestFileUploadAcceptIsPassthrough(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Accept: "image/*"})
 	mustContain(t, h, `accept="image/*"`)
 }
 
 func TestFileUploadErrorWiresAria(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Error: "Too large"})
 	mustContain(t, h, `aria-invalid="true"`, `aria-describedby="f-error"`, `id="f-error"`)
 	mustNotContain(t, h, `role="alert"`)
@@ -636,27 +696,32 @@ func TestFileUploadErrorWiresAria(t *testing.T) {
 }
 
 func TestFileUploadHelpAndMaxSizeCompose(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Help: "PDF only", MaxSizeMB: 5})
 	mustContain(t, h, "PDF only", "Max 5 MB", `id="f-accept"`, `aria-describedby="f-accept"`)
 }
 
 func TestFileUploadDisabledDisablesTheInput(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Disabled: true})
 	mustContain(t, h, "disabled")
 }
 
 func TestFileUploadNoErrorRendersNoErrorNode(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", Help: "Hi"})
 	mustNotContain(t, h, "fui-upload__error")
 }
 
 func TestFileUploadExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FileUpload(FileUploadConfig{Name: "f", Label: "x", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, "fui-upload-field")
 }
 
 func TestTextFieldWiresLabelHelpAndTypedAttributes(t *testing.T) {
+	t.Parallel()
 	h := string(TextField(TextFieldConfig{
 		Name: "email", Label: "Email", Value: "a@example.com",
 		Placeholder: "you@example.com", AutoComplete: "email",
@@ -666,6 +731,7 @@ func TestTextFieldWiresLabelHelpAndTypedAttributes(t *testing.T) {
 }
 
 func TestTextFieldDictateAddsMarker(t *testing.T) {
+	t.Parallel()
 	on := string(TextField(TextFieldConfig{Name: "note", Label: "Note", Dictate: true}))
 	mustContainS(t, on, "data-cui-dictate")
 	off := string(TextField(TextFieldConfig{Name: "note", Label: "Note"}))
@@ -675,6 +741,7 @@ func TestTextFieldDictateAddsMarker(t *testing.T) {
 }
 
 func TestNumberFieldWiresBoundsAndError(t *testing.T) {
+	t.Parallel()
 	min, max, step := -10.5, 25.0, 0.5
 	h := string(NumberField(NumberFieldConfig{Name: "temperature", Label: "Temperature", Value: "3.5", Min: &min, Max: &max, Step: &step, Error: "Outside supported range"}))
 	mustContainS(t, h, `type="number"`, `min="-10.5"`, `max="25"`, `step="0.5"`, `aria-invalid="true"`, `aria-describedby="temperature-error"`)
@@ -682,6 +749,7 @@ func TestNumberFieldWiresBoundsAndError(t *testing.T) {
 }
 
 func TestNumberFieldInputMode(t *testing.T) {
+	t.Parallel()
 	zero, max, dec, whole := 0.0, 100.0, 0.5, 1.0
 	mustContainS(t, string(NumberField(NumberFieldConfig{Name: "pct", Label: "Discount", Min: &zero, Max: &max, Step: &dec})), `inputmode="decimal"`)
 	mustContainS(t, string(NumberField(NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &zero, Step: &whole})), `inputmode="numeric"`)
@@ -689,11 +757,13 @@ func TestNumberFieldInputMode(t *testing.T) {
 }
 
 func TestDateFieldWiresDateBounds(t *testing.T) {
+	t.Parallel()
 	h := string(DateField(DateFieldConfig{Name: "starts_on", Label: "Starts on", Value: "2026-07-22", Min: "2026-01-01", Max: "2026-12-31", Disabled: true}))
 	mustContainS(t, h, `type="date"`, `value="2026-07-22"`, `min="2026-01-01"`, `max="2026-12-31"`, `disabled`)
 }
 
 func TestDateTimeFieldWiresBoundsAndStep(t *testing.T) {
+	t.Parallel()
 	h := string(DateTimeField(DateTimeFieldConfig{Name: "paid_at", Label: "Paid at", Value: "2026-07-22T09:30", Min: "2026-01-01T00:00", Max: "2026-12-31T23:59", Step: 1}))
 	mustContainS(t, h, `type="datetime-local"`, `value="2026-07-22T09:30"`, `min="2026-01-01T00:00"`, `max="2026-12-31T23:59"`, `step="1"`)
 	mustNotContainS(t, string(DateTimeField(DateTimeFieldConfig{Name: "at", Label: "At"})), "step=")
@@ -703,10 +773,12 @@ func TestDateTimeFieldWiresBoundsAndStep(t *testing.T) {
 }
 
 func TestDateTimeFieldFractionalStep(t *testing.T) {
+	t.Parallel()
 	mustContain(t, DateTimeField(DateTimeFieldConfig{Name: "at", Label: "At", Value: "2026-10-27T10:00:00.531", Step: 0.001}), `step="0.001"`)
 }
 
 func TestTypedFieldsRequireNameAndLabel(t *testing.T) {
+	t.Parallel()
 	for name, render := range map[string]func(){
 		"text":   func() { TextField(TextFieldConfig{Label: "Label"}) },
 		"number": func() { NumberField(NumberFieldConfig{Name: "n"}) },
@@ -727,6 +799,7 @@ func inputOpenTag(t *testing.T, h string) string {
 }
 
 func TestTypedFieldExtraAttrsOnInput(t *testing.T) {
+	t.Parallel()
 	hook := map[string]string{"data-test": "hook"}
 	for _, c := range []struct {
 		name string
@@ -746,12 +819,14 @@ func TestTypedFieldExtraAttrsOnInput(t *testing.T) {
 }
 
 func TestTextAreaJSONCheck(t *testing.T) {
+	t.Parallel()
 	h := string(TextArea(TextAreaConfig{Name: "meta", Label: "Meta", JSON: true}))
 	mustContainS(t, h, `data-hui-json="Enter valid JSON"`)
 	mustNotContainS(t, string(TextArea(TextAreaConfig{Name: "notes", Label: "Notes"})), "data-hui-json")
 }
 
 func TestTypedFieldsLabelHidden(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]render.HTML{
 		"text":     TextField(TextFieldConfig{Name: "a", Label: "A", LabelHidden: true}),
 		"number":   NumberField(NumberFieldConfig{Name: "a", Label: "A", LabelHidden: true}),
@@ -766,11 +841,13 @@ func TestTypedFieldsLabelHidden(t *testing.T) {
 }
 
 func TestFormFieldCSSStylesDisabledInput(t *testing.T) {
+	t.Parallel()
 	css := formFieldCSS(style.DefaultTheme())
 	mustContainS(t, css, ".fui-input:disabled", "cursor: not-allowed;", "var(--opacity-muted, 0.6)")
 }
 
 func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
+	t.Parallel()
 	fieldCSS := formFieldCSS(style.DefaultTheme())
 	mustContainS(t, fieldCSS, "max-width: 100%;", "min-width: 0;", "-webkit-appearance: none;", "appearance: none;", "::-webkit-date-and-time-value")
 	tpCSS := timePickerCSS(style.DefaultTheme())
@@ -778,6 +855,7 @@ func TestTemporalInputsResetAppearanceAndBoundWidth(t *testing.T) {
 }
 
 func TestNumberFieldFractionalMinimum(t *testing.T) {
+	t.Parallel()
 	minimum, step := 0.25, 1.0
 	cfg := NumberFieldConfig{Name: "qty", Label: "Quantity", Min: &minimum, Step: &step}
 	mustContainS(t, string(NumberField(cfg)), `inputmode="decimal"`)
@@ -786,10 +864,12 @@ func TestNumberFieldFractionalMinimum(t *testing.T) {
 }
 
 func TestFormRequiresAction(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Form(FormConfig{}) })
 }
 
 func TestFormRefusesAnUnsafeAction(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected a panic for a javascript: action")
@@ -805,17 +885,20 @@ func testControl(name string) func(headless.FieldControl) render.HTML {
 }
 
 func TestFormRendersDefaultsAndSubmitButton(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x"}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
 	mustContainS(t, h, `<form`, `action="/x"`, `method="POST"`, `fui-form__body`, `fui-form__actions`, `>Save<`)
 }
 
 func TestFormMultipartSetsEnctype(t *testing.T) {
+	t.Parallel()
 	const enc = `enctype="multipart/form-data"`
 	mustContainS(t, string(Form(FormConfig{Action: "/x", Multipart: true})), enc)
 	mustNotContainS(t, string(Form(FormConfig{Action: "/x"})), "enctype")
 }
 
 func TestFormErrorsRenderTheSummary(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", ID: "f", Errors: FieldErrors{"e": "Invalid email"}},
 		FormFieldFor(FieldErrors{"e": "Invalid email"}, "e", FormFieldConfig{Label: "Email", For: "e", Input: testControl("e")}),
 	))
@@ -823,6 +906,7 @@ func TestFormErrorsRenderTheSummary(t *testing.T) {
 }
 
 func TestFormErrorsRequireAnID(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected a panic for Errors without ID")
@@ -832,6 +916,7 @@ func TestFormErrorsRequireAnID(t *testing.T) {
 }
 
 func TestTwoErroredFormsKeepDistinctSummaryIDs(t *testing.T) {
+	t.Parallel()
 	a := string(Form(FormConfig{Action: "/x", ID: "form-a", Errors: FieldErrors{"e": "a"}}))
 	b := string(Form(FormConfig{Action: "/x", ID: "form-b", Errors: FieldErrors{"e": "b"}}))
 	if !strings.Contains(a, `id="form-a-errors"`) || !strings.Contains(b, `id="form-b-errors"`) {
@@ -841,78 +926,93 @@ func TestTwoErroredFormsKeepDistinctSummaryIDs(t *testing.T) {
 }
 
 func TestFormSummaryGeneralRowRendersAsText(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", ID: "f", Errors: FieldErrors{"e": "Invalid"}, Summary: "Those credentials do not match."}))
 	mustContainS(t, h, "Those credentials do not match.")
 	mustNotContainS(t, h, `href="#">Those credentials`)
 }
 
 func TestFormFieldForPullsErrorByName(t *testing.T) {
+	t.Parallel()
 	errs := FieldErrors{"n": "Required"}
 	mustContain(t, FormFieldFor(errs, "n", FormFieldConfig{Label: "Name", For: "n", Input: testControl("n")}), `aria-invalid="true"`, "Required")
 }
 
 func TestFormFieldForNoErrorWhenNotInMap(t *testing.T) {
+	t.Parallel()
 	errs := FieldErrors{"other": "X"}
 	mustNotContain(t, FormFieldFor(errs, "n", FormFieldConfig{Label: "Name", For: "n", Input: testControl("n")}), `aria-invalid="true"`)
 }
 
 func TestValidationSummaryRendersErrors(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"email": "Invalid email", "name": "Required"}}))
 	mustContainS(t, h, "fui-validation-summary", `role="alert"`, "Please fix the following errors:", "email: Invalid email", "name: Required", `href="#email"`, `href="#name"`, "<ul", "<li")
 }
 
 func TestValidationSummaryLinksMeetTouchTargetFloor(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&validationSummaryStyle)
 	mustContainS(t, css, "display: inline-flex", "min-block-size: var(--ui-validation-summary-link-min-height, 24px)")
 }
 
 func TestValidationSummaryWithFieldLabels(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"email": "Invalid"}, FieldLabels: map[string]string{"email": "Email Address"}}))
 	mustContainS(t, h, "Email Address: Invalid")
 }
 
 func TestValidationSummaryEmptyErrors(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{}}))
 	mustTrue(t, h == "", "empty errors should render nothing, got: %s", h)
 }
 
 func TestValidationSummaryURLEncodesFieldName(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"user[email]": "Invalid"}}))
 	mustContainS(t, h, `href="#user[email]"`)
 	mustNotContainS(t, h, "user%5Bemail%5D")
 }
 
 func TestValidationSummaryUsesFieldIDs(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"val-name": "Name is required"}, FieldIDs: map[string]string{"val-name": "f-name"}}))
 	mustContainS(t, h, `href="#f-name"`)
 }
 
 func TestValidationSummaryFallsBackToKeyWithoutFieldIDs(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"email": "Invalid"}}), `href="#email"`)
 }
 
 func TestValidationSummaryUnknownFieldRendersAsText(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"mystery": "No control has this name"}, FieldIDs: map[string]string{"email": "f-email"}}))
 	mustContainS(t, h, "No control has this name")
 	mustNotContainS(t, h, "<a")
 }
 
 func TestValidationSummarySafeWithSpecialChars(t *testing.T) {
+	t.Parallel()
 	h := string(ValidationSummary(ValidationSummaryConfig{ID: "sum", Errors: FieldErrors{"x": "<script>alert(1)</script> & \"quotes\""}}))
 	mustNotContainS(t, h, "<script>")
 	mustContainS(t, h, "&lt;script&gt;")
 }
 
 func TestFormPanicOnInvalidMethod(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Form(FormConfig{Action: "/x", Method: "DELETE"}) })
 }
 
 func TestFormCustomMethodAndSubmitLabel(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", Method: "GET", SubmitLabel: "Go"}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
 	mustContainS(t, h, `method="GET"`, ">Go<", `data-cui-spa=""`)
 }
 
 func TestFormSPADefaultsAndOptOut(t *testing.T) {
+	t.Parallel()
 	nativeGet := string(Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true}))
 	mustNotContainS(t, nativeGet, `data-cui-spa`)
 	plainPost := string(Form(FormConfig{Action: "/login", Method: "POST"}))
@@ -928,6 +1028,7 @@ func TestFormSPADefaultsAndOptOut(t *testing.T) {
 }
 
 func TestFormAutoStampsCSRFInput(t *testing.T) {
+	t.Parallel()
 	ctx, token := ctxWithCSRFToken(t)
 	h := string(Form(FormConfig{Action: "/x", Ctx: ctx}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})))
 	want := `<input type="hidden" name="_csrf" value="m1.`
@@ -939,15 +1040,18 @@ func TestFormAutoStampsCSRFInput(t *testing.T) {
 }
 
 func TestFormCSRFOmittedWithoutCtx(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Form(FormConfig{Action: "/x"}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})), "_csrf")
 }
 
 func TestFormCSRFOmittedOnGET(t *testing.T) {
+	t.Parallel()
 	ctx, _ := ctxWithCSRFToken(t)
 	mustNotContain(t, Form(FormConfig{Action: "/x", Method: "GET", Ctx: ctx}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})), "_csrf")
 }
 
 func TestFormCSRFOmittedWhenNoTokenOnCtx(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Form(FormConfig{Action: "/x", Ctx: context.Background()}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})), "_csrf")
 }
 
@@ -967,10 +1071,12 @@ func ctxWithCSRFToken(t *testing.T) (ctx context.Context, token string) {
 }
 
 func TestFormHideSubmitOmitsButton(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Form(FormConfig{Action: "/x", HideSubmit: true}, FormField(FormFieldConfig{Label: "n", For: "n", Input: testControl("n")})), "fui-form__actions", "<button")
 }
 
 func TestFormRequestNewsletterShape(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/__site/headless/subscribe", Method: "POST", ID: "hl-subscribe",
 		ExtraAttrs: html.MergeAttrs(html.Attrs{"novalidate": ""}, interactive.Post("/__site/headless/subscribe").OnSuccess(interactive.SetSignal("hl-subscribe")).Attrs()),
@@ -979,6 +1085,7 @@ func TestFormRequestNewsletterShape(t *testing.T) {
 }
 
 func TestFormRequestResourcePUTShape(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/api/customers/42", Method: "POST",
 		ExtraAttrs: interactive.Put("/api/customers/42").
@@ -988,6 +1095,7 @@ func TestFormRequestResourcePUTShape(t *testing.T) {
 }
 
 func TestFormRequestGeneratorShape(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/api/products", Method: "POST",
 		ExtraAttrs: html.MergeAttrs(
@@ -999,6 +1107,7 @@ func TestFormRequestGeneratorShape(t *testing.T) {
 }
 
 func TestFormRequestRefusesUnknownKeys(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected a panic for an unknown wiring key")
@@ -1009,6 +1118,7 @@ func TestFormRequestRefusesUnknownKeys(t *testing.T) {
 }
 
 func TestFormRequestAdmitsCloseOpenRefreshTrigger(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/x",
 		ExtraAttrs: html.MergeAttrs(
@@ -1020,6 +1130,7 @@ func TestFormRequestAdmitsCloseOpenRefreshTrigger(t *testing.T) {
 }
 
 func TestFormRendersASummaryForAGeneralOnlyFailure(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/save", ID: "settings", Summary: "That name is taken by another workspace."}))
 	for _, want := range []string{
 		`id="settings-errors"`, "That name is taken by another workspace.",
@@ -1030,10 +1141,12 @@ func TestFormRendersASummaryForAGeneralOnlyFailure(t *testing.T) {
 }
 
 func TestFormWithNoErrorsAndNoSummaryRendersNoSummary(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Form(FormConfig{Action: "/save", ID: "settings"}), "settings-errors", "data-hui-form-errors")
 }
 
 func TestControlsShareControlPaddingKnob(t *testing.T) {
+	t.Parallel()
 	for _, css := range map[string]string{
 		"button":         buttonCSS(style.Theme{}),
 		"form-field":     formFieldCSS(style.Theme{}),
@@ -1049,12 +1162,14 @@ func TestControlsShareControlPaddingKnob(t *testing.T) {
 }
 
 func TestTextareaFloorsAtDensityHeight(t *testing.T) {
+	t.Parallel()
 	for _, css := range map[string]string{"select": selectCSS(style.Theme{}), "textarea": textAreaCSS(style.Theme{})} {
 		mustContainS(t, css, "min-block-size: var(--fui-density-control-h);")
 	}
 }
 
 func TestFormSubmitVariant(t *testing.T) {
+	t.Parallel()
 	if got := string(Form(FormConfig{Action: "/x", SubmitVariant: ButtonSecondary})); !strings.Contains(got, "fui-button--secondary") || strings.Contains(got, "fui-button--primary") {
 		t.Errorf("a secondary submit is not one:\n%s", got)
 	}
@@ -1062,6 +1177,7 @@ func TestFormSubmitVariant(t *testing.T) {
 }
 
 func TestFormLeaveGuard(t *testing.T) {
+	t.Parallel()
 	guarded := string(Form(FormConfig{Action: "/x", LeaveGuard: "You have unsaved changes.",
 		LeaveGuardTitle: "Discard changes?", LeaveGuardAccept: "Discard", LeaveGuardCancel: "Keep writing", LeaveGuardAnyQuery: true}))
 	mustContainS(t, guarded, `data-hui-leave-guard=""`, `data-hui-leave-guard-message="You have unsaved changes."`, `data-hui-leave-guard-title="Discard changes?"`, `data-hui-leave-guard-accept="Discard"`, `data-hui-leave-guard-cancel="Keep writing"`, `data-hui-carry=""`)
@@ -1072,6 +1188,7 @@ func TestFormLeaveGuard(t *testing.T) {
 }
 
 func TestFormCarriesRPCSuccessToast(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{
 		Action: "/api/things",
 		ExtraAttrs: interactive.Post("/api/things").
@@ -1083,6 +1200,7 @@ func TestFormCarriesRPCSuccessToast(t *testing.T) {
 }
 
 func TestFormNativeSubmitRejectsSPAAttribute(t *testing.T) {
+	t.Parallel()
 	for _, attr := range []string{"data-cui-spa", "Data-CuI-SpA"} {
 		assertPanics(t, attr, func() {
 			Form(FormConfig{Action: "/x", Method: "GET", NativeSubmit: true, ExtraAttrs: html.Attrs{attr: ""}})
@@ -1091,24 +1209,28 @@ func TestFormNativeSubmitRejectsSPAAttribute(t *testing.T) {
 }
 
 func TestFormFrameRendersMainAndSide(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{Main: []render.HTML{render.Text("main body")}, Side: []render.HTML{render.Text("side body")}}))
 	mustContainS(t, h, `data-cui-comp="ui-form-frame"`, `class="fui-form-frame"`, `fui-form-frame__columns`, `fui-form-frame__main`, `fui-form-frame__side`, "main body", "side body")
 	mustNotContainS(t, h, "role=", "aria-label", "<form", "<aside", "<section")
 }
 
 func TestFormFrameEmptySideDropsTheColumn(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{Main: []render.HTML{render.Text("solo")}}))
 	mustContainS(t, h, `fui-form-frame__main`)
 	mustNotContainS(t, h, "fui-form-frame__side", "fui-form-frame--with-side")
 }
 
 func TestFormFrameEmptyMainDropsTheColumn(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{Side: []render.HTML{render.Text("solo")}}))
 	mustContainS(t, h, `fui-form-frame__side`)
 	mustNotContainS(t, h, "fui-form-frame__main")
 }
 
 func TestFormFrameSwitchesOnItsOwnWidth(t *testing.T) {
+	t.Parallel()
 	css := formFrameStyle.Entry().CSSFor(theme.Default())
 	mustContainS(t, css, "@container (min-width:")
 	mustNotContainS(t, css, "@media")
@@ -1116,6 +1238,7 @@ func TestFormFrameSwitchesOnItsOwnWidth(t *testing.T) {
 }
 
 func TestFormFrameSideWidthIsANamedModifier(t *testing.T) {
+	t.Parallel()
 	narrow := string(FormFrame(FormFrameConfig{Side: []render.HTML{render.Text("s")}, SideWidth: FormFrameSideNarrow}))
 	mustContainS(t, narrow, `fui-form-frame--side-narrow`)
 	wide := string(FormFrame(FormFrameConfig{Side: []render.HTML{render.Text("s")}, SideWidth: FormFrameSideWide}))
@@ -1130,6 +1253,7 @@ func TestFormFrameSideWidthIsANamedModifier(t *testing.T) {
 }
 
 func TestFormFrameSeams(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{
 		Main: []render.HTML{render.Text("m")},
 		Side: []render.HTML{render.Text("s")},
@@ -1148,6 +1272,7 @@ func TestFormFrameSeams(t *testing.T) {
 }
 
 func TestFormFrameSidePanelSticksBesideFields(t *testing.T) {
+	t.Parallel()
 	h := string(FormFrame(FormFrameConfig{Main: []render.HTML{render.Text("m")}, Side: []render.HTML{render.Text("s")}, SidePanel: true}))
 	mustContainS(t, h, `fui-form-frame--side-panel`)
 	mustNotContainS(t, string(FormFrame(FormFrameConfig{Side: []render.HTML{render.Text("s")}})), "side-panel")
@@ -1167,6 +1292,7 @@ func TestFormFrameSidePanelSticksBesideFields(t *testing.T) {
 }
 
 func TestFormRepeaterControlsWearKitButtonClasses(t *testing.T) {
+	t.Parallel()
 	h := string(FormRepeater(FormRepeaterConfig{Name: "links", Items: [][]render.HTML{{render.Text("a")}, {render.Text("b")}}}))
 	assertControlsWearKitButtonClasses(t, h, []kitButtonCase{
 		{`data-hui-repeater-action="remove"`, []string{"fui-button", "fui-button--danger", "fui-form-repeater__remove"}},
@@ -1175,6 +1301,7 @@ func TestFormRepeaterControlsWearKitButtonClasses(t *testing.T) {
 }
 
 func TestFormRepeaterSheetCarriesNoButtonRules(t *testing.T) {
+	t.Parallel()
 	css := formRepeaterCSS(style.DefaultTheme())
 	rule := regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`)
 	drawing := regexp.MustCompile(`(?m)^\s*(border|background|color|padding|font|cursor|min-block-size|min-height|outline|opacity|display)\b`)
@@ -1192,40 +1319,48 @@ func TestFormRepeaterSheetCarriesNoButtonRules(t *testing.T) {
 }
 
 func TestFormRepeaterRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { FormRepeater(FormRepeaterConfig{}) })
 }
 
 func TestFormRepeaterRendersEmpty(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FormRepeater(FormRepeaterConfig{Name: "items"}), `data-cui-comp="ui-form-repeater"`, "fui-form-repeater", ">Add item<", `name="items_add"`, `value="1"`)
 }
 
 func TestFormRepeaterRendersItems(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "items[0].name", ID: "i0"})
 	h := string(FormRepeater(FormRepeaterConfig{Name: "items", Items: [][]render.HTML{{in}}}))
 	mustContainS(t, h, "fui-form-repeater__item", `data-hui-repeater-index="0"`, `aria-label="Remove item 1"`, `name="items_remove"`, `value="0"`, ">Add item<")
 }
 
 func TestFormRepeaterMinItemsDisablesRemove(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "n", ID: "n"})
 	mustContain(t, FormRepeater(FormRepeaterConfig{Name: "items", Items: [][]render.HTML{{in}}, MinItems: 1}), `disabled`)
 }
 
 func TestFormRepeaterPanicOnMinExceedsMax(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		FormRepeater(FormRepeaterConfig{Name: "items", Items: [][]render.HTML{{render.Text("x")}}, MinItems: 5, MaxItems: 3})
 	})
 }
 
 func TestFormRepeaterMaxItemsDisablesAdd(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "n", ID: "n"})
 	mustContain(t, FormRepeater(FormRepeaterConfig{Name: "items", Items: [][]render.HTML{{in}}, MaxItems: 1}), `disabled`)
 }
 
 func TestFormRepeaterCustomLabels(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FormRepeater(FormRepeaterConfig{Name: "links", AddLabel: "Add link", RemoveLabel: "Delete", Items: [][]render.HTML{{render.Text("x")}}}), ">Add link<", ">Delete<")
 }
 
 func TestFormRepeaterMultipleItems(t *testing.T) {
+	t.Parallel()
 	in1 := html.Input(html.InputConfig{Type: "text", Name: "n1", ID: "n1"})
 	in2 := html.Input(html.InputConfig{Type: "text", Name: "n2", ID: "n2"})
 	h := string(FormRepeater(FormRepeaterConfig{Name: "items", Items: [][]render.HTML{{in1}, {in2}}}))
@@ -1234,19 +1369,23 @@ func TestFormRepeaterMultipleItems(t *testing.T) {
 }
 
 func TestFormRepeaterCustomClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FormRepeater(FormRepeaterConfig{Name: "items", Class: "extra"}), "fui-form-repeater extra")
 }
 
 func TestFormRepeaterHasAriaLive(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FormRepeater(FormRepeaterConfig{Name: "items"}), `data-hui-repeater-status="" role="status"`)
 }
 
 func TestFormRepeaterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FormRepeater(FormRepeaterConfig{Name: "items", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "form repeater root")
 }
 
 func TestFormRepeaterIconsAndCustomPlacement(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "urls[0]", ID: "u0"})
 	withIcons := string(FormRepeater(FormRepeaterConfig{Name: "urls", AddLabel: "Add URL", AddIcon: "plus", RemoveIcon: "trash-2", RemoveIconOnly: true, Items: [][]render.HTML{{in}}}))
 	mustContainS(t, withIcons, `aria-label="Add URL"`, `>Add URL<`, `fui-button--icon-only`, `aria-label="Remove item 1"`, `<svg`)
@@ -1260,6 +1399,7 @@ func TestFormRepeaterIconsAndCustomPlacement(t *testing.T) {
 }
 
 func TestInlineEdit(t *testing.T) {
+	t.Parallel()
 	h := string(InlineEdit(InlineEditConfig{
 		Display: render.Text("Open"), Label: "Edit Status of INV-1", Control: render.HTML(`<select name="status"></select>`), Action: "/api/invoices/inv-1",
 		Return: "/invoices?sort=number",
@@ -1272,10 +1412,12 @@ func TestInlineEdit(t *testing.T) {
 }
 
 func TestInputGroupRequiresInput(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { InputGroup(InputGroupConfig{}) })
 }
 
 func TestInputGroupRendersInputOnly(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{Input: in}))
 	mustContainS(t, h, `name="price"`)
@@ -1283,6 +1425,7 @@ func TestInputGroupRendersInputOnly(t *testing.T) {
 }
 
 func TestInputGroupWithPrepend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{Prepend: render.Text("$"), Input: in}))
 	mustClass(t, h, "fui-input-group__prepend")
@@ -1290,6 +1433,7 @@ func TestInputGroupWithPrepend(t *testing.T) {
 }
 
 func TestInputGroupWithAppend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "weight", ID: "weight"})
 	h := string(InputGroup(InputGroupConfig{Input: in, Append: render.Text("kg")}))
 	mustClass(t, h, "fui-input-group__append")
@@ -1297,6 +1441,7 @@ func TestInputGroupWithAppend(t *testing.T) {
 }
 
 func TestInputGroupWithPrependAndAppend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "url", ID: "url"})
 	h := string(InputGroup(InputGroupConfig{Prepend: render.Text("https://"), Input: in, Append: render.Text(".com")}))
 	mustClass(t, h, "fui-input-group__prepend", "fui-input-group__append")
@@ -1304,21 +1449,25 @@ func TestInputGroupWithPrependAndAppend(t *testing.T) {
 }
 
 func TestInputGroupPrependHasAriaHidden(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	mustContain(t, InputGroup(InputGroupConfig{Prepend: render.Text("$"), Input: in}), `aria-hidden="true"`)
 }
 
 func TestInputGroupAppendHasAriaHidden(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "weight", ID: "weight"})
 	mustContain(t, InputGroup(InputGroupConfig{Input: in, Append: render.Text("kg")}), `aria-hidden="true"`)
 }
 
 func TestInputGroupCustomClass(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "x", ID: "x"})
 	mustContain(t, InputGroup(InputGroupConfig{Input: in, Class: "my-extra"}), "my-extra")
 }
 
 func TestInputGroupComposesPrependInputAppend(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "price", ID: "price"})
 	h := string(InputGroup(InputGroupConfig{Prepend: render.Text("$"), Input: in, Append: render.Text("USD")}))
 
@@ -1333,12 +1482,14 @@ func TestInputGroupComposesPrependInputAppend(t *testing.T) {
 }
 
 func TestInputGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := InputGroup(InputGroupConfig{Input: html.Input(html.InputConfig{Type: "text", Name: "price"}), ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestInputGroupCSSDisabled(t *testing.T) {
+	t.Parallel()
 	css := inputGroupCSS(style.Theme{})
 	mustContainS(t, css, `.fui-input-group:has(> :is(input, select):disabled)`, `background: var(--color-surface-soft, #F4F4F5);`, `.fui-input-group > :is(input, select):disabled`, `color: var(--color-text-muted, #52525B);`)
 }
@@ -1419,6 +1570,7 @@ func TestNumberInputCSSInvalidAndDisabled(t *testing.T) {
 }
 
 func TestOneTimeCodeIsAFillableCodeField(t *testing.T) {
+	t.Parallel()
 	out := string(FormField(FormFieldConfig{Label: "Authentication code", For: "otp", Required: true,
 		Input: func(c headless.FieldControl) render.HTML { return OneTimeCode(OneTimeCodeConfig{Field: c}) }}))
 	mustContainS(t, out, `type="text"`, `name="code"`, `autocomplete="one-time-code"`, `inputmode="numeric"`, `pattern="[0-9]{6}"`, `minlength="6"`, `maxlength="6"`, `spellcheck="false"`, `autocapitalize="off"`, `enterkeyhint="done"`, `id="otp"`, `for="otp"`, `required`)
@@ -1428,10 +1580,12 @@ func TestOneTimeCodeIsAFillableCodeField(t *testing.T) {
 }
 
 func TestOneTimeCodePlaceholderAndDisabled(t *testing.T) {
+	t.Parallel()
 	mustContain(t, OneTimeCode(OneTimeCodeConfig{Field: headless.FieldControl{ID: "otp-d"}, Placeholder: "000000", Disabled: true}), `placeholder="000000"`, "disabled")
 }
 
 func TestOneTimeCodeSegmentedCellsAndGrouping(t *testing.T) {
+	t.Parallel()
 	out := string(OneTimeCode(OneTimeCodeConfig{Field: headless.FieldControl{ID: "otp-seg", Required: true}, Digits: 6, GroupSize: 3, Value: "042819"}))
 	mustContainS(t, out, `data-cui-comp="ui-onetimecode"`, `data-hui-otp=""`, `class="fui-otp"`, `class="fui-otp__cells"`, `class="fui-otp__cell"`, `class="fui-otp__sep"`, `class="fui-otp__input"`, `value="042819"`)
 	mustCount(t, out, `data-hui-otp-cell=`, 6)
@@ -1439,6 +1593,7 @@ func TestOneTimeCodeSegmentedCellsAndGrouping(t *testing.T) {
 }
 
 func TestPasswordInputSignInHints(t *testing.T) {
+	t.Parallel()
 	out := string(PasswordInput(PasswordInputConfig{Name: "password", ID: "pw", Autocomplete: "new-password", MinLength: 8, EnterKeyHint: "go"}))
 	input := out[strings.Index(out, "<input"):]
 	input = input[:strings.Index(input, ">")]
@@ -1446,11 +1601,13 @@ func TestPasswordInputSignInHints(t *testing.T) {
 }
 
 func TestControlSignInHints(t *testing.T) {
+	t.Parallel()
 	out := string(Control(ControlConfig{Field: headless.FieldControl{ID: "e"}, Type: "email", Name: "email", AutoComplete: "username", EnterKeyHint: "next", InputMode: "email", NoSpellCheck: true}))
 	mustContainS(t, out, `autocomplete="username"`, `enterkeyhint="next"`, `inputmode="email"`, `spellcheck="false"`, `autocapitalize="off"`)
 }
 
 func TestControlAutoCapitalize(t *testing.T) {
+	t.Parallel()
 	out := string(Control(ControlConfig{Field: headless.FieldControl{ID: "n"}, Name: "name", AutoCapitalize: AutoCapitalizeWords, NoSpellCheck: true}))
 	if !strings.Contains(out, `autocapitalize="words"`) || strings.Contains(out, `autocapitalize="off"`) {
 		t.Errorf("the control should carry autocapitalize=words only: %s", out)
@@ -1463,6 +1620,7 @@ func TestControlAutoCapitalize(t *testing.T) {
 }
 
 func TestOneTimeCodeRequiresFieldAndWaitsForBinding(t *testing.T) {
+	t.Parallel()
 	assertPanics(t, "missing Field.ID", func() { OneTimeCode(OneTimeCodeConfig{}) })
 	css := flatCSS(sheetCSS(&oneTimeCodeStyle))
 	failIf(t, strings.Contains(css, "scripting: enabled") || !strings.Contains(css, "[data-hui-otp-ready] .fui-otp__input"), "the submitted input must remain usable until the cells have been bound")
@@ -1526,50 +1684,61 @@ func TestOptimisticActionDisabledStatusVisuallyHiddenAndIcons(t *testing.T) {
 }
 
 func TestPasswordInputRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { PasswordInput(PasswordInputConfig{ID: "pw"}) })
 }
 
 func TestPasswordInputRequiresID(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { PasswordInput(PasswordInputConfig{Name: "pw"}) })
 }
 
 func TestPasswordInputEmitsTypePassword(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PasswordInput(PasswordInputConfig{Name: "secret", ID: "secret"}), `type="password"`, `name="secret"`, `id="secret"`)
 }
 
 func TestPasswordInputEmitsTheHeadlessRevealHooks(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw"}))
 	mustContainS(t, h, `type="button"`, `data-hui-reveal`, `data-hui-reveal-hide="Hide"`, `data-hui-reveal-hide-label="Hide password"`, `data-hui-affix`, `data-hui-affix-input`, `aria-label="Show password"`, `>Show<`)
 	mustNotContainS(t, h, "aria-pressed")
 }
 
 func TestPasswordInputPlaceholder(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", Placeholder: "Enter password"}), `placeholder="Enter password"`)
 }
 
 func TestPasswordInputAutocomplete(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", Autocomplete: "new-password"}), `autocomplete="new-password"`)
 }
 
 func TestPasswordInputInvalidMarksTheShell(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", Field: headless.FieldControl{ID: "pw", Invalid: true}}), `data-invalid`, `aria-invalid="true"`)
 }
 
 func TestPasswordInputAttrsCannotOverrideType(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", ExtraAttrs: map[string]string{"type": "text"}}))
 	mustContainS(t, h, `type="password"`)
 	mustNotContainS(t, h, `type="text"`)
 }
 
 func TestPasswordInputAttrsCannotOverrideName(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", ExtraAttrs: map[string]string{"name": "evil"}}), `name="evil"`)
 }
 
 func TestPasswordInputAttrsCannotOverrideID(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", ExtraAttrs: map[string]string{"id": "evil"}}), `id="evil"`)
 }
 
 func TestPasswordInputExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", ExtraAttrs: map[string]string{"data-testid": "pw-field", "data-hui-reveal": "forged", "data-cui-rpc": "/evil"}}))
 	root := h[:strings.Index(h, ">")+1]
 	mustContainS(t, root, `data-testid="pw-field"`)
@@ -1580,6 +1749,7 @@ func TestPasswordInputExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestPasswordInputCarriesTheFieldsWiring(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "ignored", Field: headless.FieldControl{ID: "f1", DescribedBy: "f1-error f1-hint", Invalid: true, Required: true}}))
 	s := string(h)
 	i := strings.Index(s, "<input")
@@ -1589,6 +1759,7 @@ func TestPasswordInputCarriesTheFieldsWiring(t *testing.T) {
 }
 
 func TestPasswordInputDisabled(t *testing.T) {
+	t.Parallel()
 	h := string(PasswordInput(PasswordInputConfig{Name: "pw", ID: "pw", Disabled: true}))
 	input := extraAttrsOpeningTag(t, h, "input")
 	mustContainS(t, input, "disabled")
@@ -1618,6 +1789,7 @@ func classTokens(tag string) []string {
 }
 
 func TestRepeaterControlsWearKitButtonClasses(t *testing.T) {
+	t.Parallel()
 	h := string(Repeater(RepeaterConfig{Name: "guests", Label: "Guests", Items: []render.HTML{render.Text("a"), render.Text("b")}}))
 	assertControlsWearKitButtonClasses(t, h, []kitButtonCase{
 		{`data-hui-repeater-action="remove"`, []string{"fui-button", "fui-button--ghost", "fui-repeater__remove"}},
@@ -1645,6 +1817,7 @@ func assertControlsWearKitButtonClasses(t *testing.T, h string, cases []kitButto
 }
 
 func TestDefaultActionTakesNoClass(t *testing.T) {
+	t.Parallel()
 	for _, m := range map[string]headless.Classes{"repeaterClasses": repeaterClasses.get(), "formRepeaterClasses": formRepeaterClasses.get(), "stepWizardClasses": stepWizardClasses.get()} {
 		mustEq(t, m.Class(headless.PartDefaultAction), "")
 	}
@@ -1676,11 +1849,13 @@ func containsToken(toks []string, want string) bool {
 }
 
 func TestRepeaterRendersItems(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "tags", Label: "Tags", Items: []render.HTML{render.Text("ITEM_A"), render.Text("ITEM_B")}})
 	mustContain(t, h, "fui-repeater", "Tags", "ITEM_A", "ITEM_B", "fui-repeater__item", "fui-repeater__add", "Add item", "Remove")
 }
 
 func TestRepeaterUsesTemplateWhenNoItems(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name: "links", MinItems: 2,
 		Template: func(i int) render.HTML { return render.HTML(fmt.Sprintf("TPL_%d", i)) },
@@ -1689,16 +1864,19 @@ func TestRepeaterUsesTemplateWhenNoItems(t *testing.T) {
 }
 
 func TestRepeaterMinMaxAttrs(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", MinItems: 1, MaxItems: 5, Items: []render.HTML{render.Text("x")}})
 	mustContain(t, h, `data-hui-repeater-action="remove" disabled=""`)
 }
 
 func TestRepeaterRPCAttrs(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", ID: "items", RPCPath: "/api/items/repeater", Items: []render.HTML{render.Text("x")}})
 	mustContain(t, h, `data-cui-rpc="/api/items/repeater?op=add"`, `data-cui-rpc="/api/items/repeater?index=0&amp;op=remove`, `data-cui-rpc-signal="items-items"`)
 }
 
 func TestRepeaterHidesRemoveOnMinItems(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{
 		Name: "items", MinItems: 1,
 		Template: func(i int) render.HTML { return render.Text("t") },
@@ -1707,6 +1885,7 @@ func TestRepeaterHidesRemoveOnMinItems(t *testing.T) {
 }
 
 func TestRepeaterRPCPathWithExistingQuery(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", RPCPath: "/api/items?tenant=42", Items: []render.HTML{render.Text("x")}})
 	s := string(h)
 	mustNotContainS(t, s, `/api/items?tenant=42?action=add`)
@@ -1714,21 +1893,25 @@ func TestRepeaterRPCPathWithExistingQuery(t *testing.T) {
 }
 
 func TestRepeaterItemsAriaLive(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", Items: []render.HTML{render.Text("x")}})
 	mustContain(t, h, `data-hui-repeater-status="" role="status"`)
 }
 
 func TestRepeaterCustomLabels(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", AddLabel: "Add row", RemoveLabel: "Delete", Items: []render.HTML{render.Text("x")}})
 	mustContain(t, h, "Add row", "Delete")
 }
 
 func TestRepeaterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Repeater(RepeaterConfig{Name: "items", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "Repeater root")
 }
 
 func TestRepeaterClassAndRowAlignment(t *testing.T) {
+	t.Parallel()
 	h := string(Repeater(RepeaterConfig{Name: "items", Class: "custom-rep"}))
 	mustContainS(t, h, "fui-repeater custom-rep")
 	css := sheetCSS(&repeaterStyle)
@@ -1736,6 +1919,7 @@ func TestRepeaterClassAndRowAlignment(t *testing.T) {
 }
 
 func TestSearchInputActionVariantKeepsBoxStyle(t *testing.T) {
+	t.Parallel()
 	h := SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search"})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	if !strings.Contains(root, "<search") || !strings.Contains(root, `data-cui-comp="ui-search-input"`) {
@@ -1748,6 +1932,7 @@ func TestSearchInputActionVariantKeepsBoxStyle(t *testing.T) {
 }
 
 func TestSearchInputSubmitButton(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search", SubmitLabel: "Find <it>"}))
 	if !strings.Contains(h, `type="submit"`) || !strings.Contains(h, "Find &lt;it&gt;") || strings.Index(h, "</label>") > strings.Index(h, `type="submit"`) {
 		t.Errorf("the submit button should follow the field's label, inside the form:\n%s", h)
@@ -1760,42 +1945,52 @@ func TestSearchInputSubmitButton(t *testing.T) {
 }
 
 func TestSearchInputRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { SearchInput(SearchInputConfig{ID: "q"}) })
 }
 
 func TestSearchInputRequiresID(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { SearchInput(SearchInputConfig{Name: "q"}) })
 }
 
 func TestSearchInputEmitsTypeSearch(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), `type="search"`, `name="q"`, `id="q"`)
 }
 
 func TestSearchInputDefaultPlaceholder(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), `placeholder="Search..."`)
 }
 
 func TestSearchInputCustomPlaceholder(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q", Placeholder: "Find users..."}), `placeholder="Find users..."`)
 }
 
 func TestSearchInputHasAriaLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), `aria-label="Search"`)
 }
 
 func TestSearchInputEmitsSearchIcon(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), "fui-search__icon")
 }
 
 func TestSearchInputEmitsClearButton(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), "fui-search__clear", `aria-label="Clear search"`)
 }
 
 func TestSearchInputWithoutActionNoForm(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), `<form`)
 }
 
 func TestSearchInputWithActionWrapsForm(t *testing.T) {
+	t.Parallel()
 	h := string(SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search"}))
 	mustContainS(t, h, `<form`, `<search class="fui-search__landmark" data-cui-comp="ui-search-input"><form action="/search" class="fui-search__form" data-cui-internal=""`)
 	mustNotContainS(t, h, `role="search"`)
@@ -1803,18 +1998,22 @@ func TestSearchInputWithActionWrapsForm(t *testing.T) {
 }
 
 func TestSearchInputClearButtonKeyboardReachable(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q"}), `tabindex="-1"`)
 }
 
 func TestSearchInputCustomMethod(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/search", Method: "POST"}), `method="POST"`)
 }
 
 func TestSearchInputPanicOnInvalidMethod(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { SearchInput(SearchInputConfig{Name: "q", ID: "q", Action: "/s", Method: "DELETE"}) })
 }
 
 func TestSearchInputExtraAttrsSanitizedValuePasses(t *testing.T) {
+	t.Parallel()
 	h := SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Class: "mine",
 		ExtraAttrs: map[string]string{"data-test": "hook", "value": "needle", "type": "hidden", "Name": "evil"},
@@ -1825,6 +2024,7 @@ func TestSearchInputExtraAttrsSanitizedValuePasses(t *testing.T) {
 }
 
 func TestSearchInputTypedValueAndLabel(t *testing.T) {
+	t.Parallel()
 	h := SearchInput(SearchInputConfig{
 		Name: "q", ID: "q", Value: "invoice", Label: "Filter invoices",
 		ExtraAttrs: map[string]string{"value": "ignored", "aria-label": "ignored-label"},
@@ -1835,6 +2035,7 @@ func TestSearchInputTypedValueAndLabel(t *testing.T) {
 }
 
 func TestSearchInputKeepsThePagesWords(t *testing.T) {
+	t.Parallel()
 	for _, tc := range map[string]struct {
 		cfg  SearchInputConfig
 		want string
@@ -1849,6 +2050,7 @@ func TestSearchInputKeepsThePagesWords(t *testing.T) {
 }
 
 func TestSegmentedControlBasic(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name: "view", Label: "View mode",
 		Options: []SegmentedOption{{Label: "Day", Value: "day"}, {Label: "Week", Value: "week"}, {Label: "Month", Value: "month"}},
@@ -1879,6 +2081,7 @@ func inputTagFor(html, val string) string {
 }
 
 func TestSegmentedControlSelected(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name: "view", Label: "View mode", Selected: "week",
 		Options: []SegmentedOption{{Label: "Day", Value: "day"}, {Label: "Week", Value: "week"}},
@@ -1891,6 +2094,7 @@ func TestSegmentedControlSelected(t *testing.T) {
 }
 
 func TestSegmentedUnlistedChecksNothing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ sel, want string }{{"garbage", ""}, {"", "day"}} {
 		out := string(SegmentedControl(SegmentedControlConfig{
 			Name: "view", Label: "View mode", Selected: tc.sel,
@@ -1903,6 +2107,7 @@ func TestSegmentedUnlistedChecksNothing(t *testing.T) {
 }
 
 func TestSegmentedControlRPC(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name: "view", Label: "View mode", RPCPath: "/views/set", RPCSignal: "current-view",
 		Options: []SegmentedOption{{Label: "Day", Value: "day"}, {Label: "Week", Value: "week"}},
@@ -1911,12 +2116,14 @@ func TestSegmentedControlRPC(t *testing.T) {
 }
 
 func TestSegmentedDisabledOptionDoesNotHoverHighlight(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&segmentedStyle)
 	want := `.fui-segmented__option:not(:has(.fui-segmented__input:disabled)):hover`
 	mustContainS(t, css, want)
 }
 
 func TestSegmentedControlRPCCarriesSelectionContract(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{
 		Name: "view", Label: "View mode", RPCPath: "/views/set", RPCSignal: "current-view",
 		Options: []SegmentedOption{{Label: "Day", Value: "day"}, {Label: "Week", Value: "week"}, {Label: "Month", Value: "month"}},
@@ -1939,12 +2146,14 @@ func TestSegmentedControlRPCCarriesSelectionContract(t *testing.T) {
 }
 
 func TestSegmentedControlDisabled(t *testing.T) {
+	t.Parallel()
 	out := string(SegmentedControl(SegmentedControlConfig{Name: "x", Label: "x", Options: []SegmentedOption{{Label: "A", Value: "a"}, {Label: "B", Value: "b", Disabled: true}}}))
 	bTag := inputTagFor(out, "b")
 	mustContainS(t, bTag, "disabled")
 }
 
 func TestSegmentedControlPanics(t *testing.T) {
+	t.Parallel()
 	cases := []func(){
 		func() {
 			SegmentedControl(SegmentedControlConfig{Name: "x", Options: []SegmentedOption{{Label: "A", Value: "a"}}})
@@ -1964,6 +2173,7 @@ func TestSegmentedControlPanics(t *testing.T) {
 }
 
 func TestSegmentedExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SegmentedControl(SegmentedControlConfig{
 		Name:       "view",
 		Options:    []SegmentedOption{{Label: "A", Value: "a"}, {Label: "B", Value: "b"}},
@@ -1974,17 +2184,20 @@ func TestSegmentedExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSegmentedLinks(t *testing.T) {
+	t.Parallel()
 	h := string(SegmentedLinks(SegmentedLinksConfig{Label: "Layout", IconOnly: true, Items: []SegmentLink{{Text: "Table", Icon: "list", Href: "/x?as=table", Current: true}, {Text: "Cards", Icon: "grid", Href: "/x?as=cards"}}}))
 	mustContainS(t, h, `role="group"`, `aria-label="Layout"`, `aria-current="true"`, `aria-label="Cards"`, `href="/x?as=cards"`)
 	mustCount(t, h, "aria-current", 1)
 }
 
 func TestSegmentedLinksCSSFocusHoverDisabledAndTouchTargets(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&segmentedLinksStyle)
 	mustContainS(t, css, `@media (hover: hover)`, `a.fui-seglinks__item:not([aria-disabled="true"]):hover`, `.fui-seglinks__item:focus-visible`, `.fui-seglinks__item[aria-disabled="true"]`, `@media (pointer: coarse)`, `min-block-size: var(--spacing-touch-target, 44px);`, `min-inline-size: var(--spacing-touch-target, 44px);`)
 }
 
 func TestSelectOptionMetadata(t *testing.T) {
+	t.Parallel()
 	out := string(Select(SelectConfig{Name: "locale", Label: "Language", Options: []SelectOption{
 		{Value: "/es", Text: "Español", Selected: true, ExtraAttrs: html.Attrs{"lang": "es", "data-short-label": "ES", "VALUE": "/forged", "selected": "false", "data-cui-open": "forged"}},
 	}}))
@@ -1999,6 +2212,7 @@ func requiredSelect() string {
 }
 
 func TestSelectRequiredMarksLabelAndControl(t *testing.T) {
+	t.Parallel()
 	h := requiredSelect()
 	marker := strings.Index(h, `data-required`)
 	fatalIf(t, marker == -1, "Required: true marked no label:\n%s", h)
@@ -2013,6 +2227,7 @@ func TestSelectRequiredMarksLabelAndControl(t *testing.T) {
 }
 
 func TestSelectCarriesItsOwnMarkerBesideTheFields(t *testing.T) {
+	t.Parallel()
 	h := requiredSelect()
 	root := h[:strings.Index(h, ">")+1]
 	mustContainS(t, root, `data-cui-comp="ui-form-field"`)
@@ -2024,11 +2239,13 @@ func TestSelectCarriesItsOwnMarkerBesideTheFields(t *testing.T) {
 }
 
 func TestSelectCSSStylesItsOwnClasses(t *testing.T) {
+	t.Parallel()
 	css := selectCSS(style.Theme{})
 	mustContainS(t, css, ".fui-select", "var(--fui-field-radius)")
 }
 
 func TestSelectExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{
 		Name: "country", Label: "Country", Class: "mine", Required: true,
 		Options:    []SelectOption{{Value: "fr", Text: "France"}},
@@ -2042,6 +2259,7 @@ func TestSelectExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestSelectActionSitsOnTheRow(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "owner", Label: "Owner", Options: []SelectOption{{Value: "1", Text: "One"}}, Action: `<a href="/users/1" id="open">Open</a>`}))
 	row := strings.Index(h, `<div class="fui-select__row">`)
 	sel := strings.Index(h, "<select")
@@ -2054,6 +2272,7 @@ func TestSelectActionSitsOnTheRow(t *testing.T) {
 }
 
 func TestSelectHelpAndErrorBothVisible(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "policy", Label: "Policy", Options: []SelectOption{{Value: "a", Text: "A"}}, Help: "Pick the strictest that fits.", Error: "Pick one."}))
 	mustContainS(t, h, `aria-describedby="policy-error policy-hint"`)
 	errAt := strings.Index(h, `id="policy-error"`)
@@ -2065,6 +2284,7 @@ func TestSelectHelpAndErrorBothVisible(t *testing.T) {
 }
 
 func TestSelectLabelHidden(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "scope", Label: "Apply to", LabelHidden: true, Options: []SelectOption{{Value: "a", Text: "A"}}}))
 	mustContainS(t, h, "fui-field--label-hidden", ">Apply to</label>")
 	mustNotContainS(t, string(Select(SelectConfig{Name: "s", Label: "S", Options: []SelectOption{{Value: "a", Text: "A"}}})), "label-hidden")
@@ -2079,55 +2299,66 @@ func optionTag(t *testing.T, h, text string) string {
 }
 
 func TestSelectSelectsEmptyValue(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "status", Label: "Status", Options: []SelectOption{{Value: "open", Text: "Open"}, {Value: "", Text: "All", Selected: true}}}))
 	mustContainS(t, optionTag(t, h, "All"), "selected")
 	mustNotContainS(t, optionTag(t, h, "Open"), "selected")
 }
 
 func TestSelectPlaceholderOverridesEmptyFlag(t *testing.T) {
+	t.Parallel()
 	markup := string(Select(SelectConfig{Name: "status", Label: "Status", Placeholder: "Choose status", Options: []SelectOption{{Value: "open", Text: "Open"}, {Value: "", Text: "All", Selected: true}}}))
 	failIf(t, !strings.Contains(optionTag(t, markup, "Choose status"), "selected") || strings.Contains(optionTag(t, markup, "All"), "selected"), "placeholder did not win over the flagged empty option:\n%s", markup)
 }
 
 func TestSelectUnflaggedKeepsFirstOption(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "status", Label: "Status", Options: []SelectOption{{Value: "open", Text: "Open"}, {Value: "", Text: "All"}}}))
 	mustNotContainS(t, optionTag(t, h, "All"), "selected")
 }
 
 func TestSignOutRendersFormAndButton(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SignOut(SignOutConfig{}), `data-cui-comp="ui-sign-out"`, `method="post"`, `action="/auth/logout"`, `type="submit"`)
 }
 
 func TestSignOutExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SignOut(SignOutConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSignalToggleBasic(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "dark"}))
 	mustContainS(t, s, `data-cui-signal-toggle="dark"`, `data-cui-signal="dark"`, `data-cui-signal-mode="attr"`, `data-cui-signal-attr="aria-checked"`, `role="switch"`, `aria-checked="false"`, `type="button"`)
 }
 
 func TestSignalToggleLabelFallsBackToSignal(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SignalToggle(SignalToggleConfig{SignalName: "wifi"}), `aria-label="wifi"`)
 }
 
 func TestSignalToggleCustomLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SignalToggle(SignalToggleConfig{SignalName: "wifi", Label: "Wi-Fi"}), `aria-label="Wi-Fi"`)
 }
 
 func TestSignalToggleLabelEscaped(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "dark", Label: `"><img src=x onerror=alert(1)>`}))
 	mustNotContainS(t, s, `<img src=x onerror=alert(1)>`)
 	mustContainS(t, s, `aria-label="&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"`)
 }
 
 func TestSignalToggleNameEscaped(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, SignalToggle(SignalToggleConfig{SignalName: `x" onmouseover="alert(1)`}), `onmouseover="alert(1)"`)
 }
 
 func TestSignalTogglePanicsMissingSignal(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic for empty SignalName")
@@ -2137,15 +2368,18 @@ func TestSignalTogglePanicsMissingSignal(t *testing.T) {
 }
 
 func TestSignalToggleRegistersCSS(t *testing.T) {
+	t.Parallel()
 	css := signalToggleStyle.Entry().CSSFor(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="fui-toggle"]`, ".fui-toggle__track", ".fui-toggle__thumb")
 }
 
 func TestSignalToggleCarriesCompMarker(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SignalToggle(SignalToggleConfig{SignalName: "x"}), `data-cui-comp="fui-toggle"`)
 }
 
 func TestSignalToggleExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	s := string(SignalToggle(SignalToggleConfig{SignalName: "dark", ExtraAttrs: map[string]string{"data-test": "hook", "type": "submit", "TYPE": "reset"}}))
 	root := s[:strings.Index(s, ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -2155,20 +2389,24 @@ func TestSignalToggleExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStepWizardRequiresAtLeastOneStep(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { StepWizard(StepWizardConfig{Action: "/wiz"}) })
 }
 
 func TestStepWizardRequiresAction(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}}}) })
 }
 
 func TestStepWizardRejectsOutOfRangeCurrentStep(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}}, Action: "/wiz", CurrentStep: 5})
 	t.Fatal("expected panic for out-of-range CurrentStep")
 }
 
 func TestStepWizardRendersSingleStep(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "name", ID: "name"})
 	h := string(StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "Personal Info", Description: "Enter your details", Fields: []render.HTML{in}}}, Action: "/wiz"}))
 	mustContainS(t, h, `data-cui-comp="ui-step-wizard"`, `action="/wiz"`, `method="POST"`, "fui-step-wizard__indicator", `data-state="current"`, "Personal Info", "Enter your details", "fui-step-wizard__actions", `name="wizard_action"`, `value="next"`, ">Submit<")
@@ -2176,6 +2414,7 @@ func TestStepWizardRendersSingleStep(t *testing.T) {
 }
 
 func TestStepWizardRendersMultiStepWithNavigation(t *testing.T) {
+	t.Parallel()
 	in1 := html.Input(html.InputConfig{Type: "text", Name: "n1", ID: "n1"})
 	in2 := html.Input(html.InputConfig{Type: "text", Name: "n2", ID: "n2"})
 	in3 := html.Input(html.InputConfig{Type: "text", Name: "n3", ID: "n3"})
@@ -2196,6 +2435,7 @@ func TestStepWizardRendersMultiStepWithNavigation(t *testing.T) {
 }
 
 func TestStepWizardSecondStepShowsBackAndSubmit(t *testing.T) {
+	t.Parallel()
 	in := html.Input(html.InputConfig{Type: "text", Name: "n", ID: "n"})
 	h := string(StepWizard(StepWizardConfig{
 		Steps:       []StepWizardStep{{Heading: "A", Fields: []render.HTML{in}}, {Heading: "B", Fields: []render.HTML{in}}},
@@ -2205,10 +2445,12 @@ func TestStepWizardSecondStepShowsBackAndSubmit(t *testing.T) {
 }
 
 func TestStepWizardCustomMethod(t *testing.T) {
+	t.Parallel()
 	mustContain(t, StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}}, Action: "/wiz", Method: "GET"}), `method="GET"`)
 }
 
 func TestStepWizardHiddenFields(t *testing.T) {
+	t.Parallel()
 	h := string(StepWizard(StepWizardConfig{
 		Steps:        []StepWizardStep{{Heading: "A"}},
 		Action:       "/wiz",
@@ -2218,10 +2460,12 @@ func TestStepWizardHiddenFields(t *testing.T) {
 }
 
 func TestStepWizardCustomClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}}, Action: "/wiz", Class: "extra"}), "fui-step-wizard extra")
 }
 
 func TestStepWizardCurrentStepHasAriaCurrent(t *testing.T) {
+	t.Parallel()
 	in1 := html.Input(html.InputConfig{Type: "text", Name: "n1", ID: "n1"})
 	in2 := html.Input(html.InputConfig{Type: "text", Name: "n2", ID: "n2"})
 	h := string(StepWizard(StepWizardConfig{
@@ -2234,12 +2478,14 @@ func TestStepWizardCurrentStepHasAriaCurrent(t *testing.T) {
 }
 
 func TestStepWizardPanicOnInvalidMethod(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		StepWizard(StepWizardConfig{Steps: []StepWizardStep{{Heading: "A"}, {Heading: "B"}}, CurrentStep: 0, Action: "/wizard", Method: "DELETE"})
 	})
 }
 
 func TestStepWizardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StepWizard(StepWizardConfig{
 		Steps:      []StepWizardStep{{Heading: "A"}},
 		Action:     "/wizard",
@@ -2250,6 +2496,7 @@ func TestStepWizardExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestStepWizardRendersValidationSummaryForErrors(t *testing.T) {
+	t.Parallel()
 	h := StepWizard(StepWizardConfig{
 		Action: "/wiz", CurrentStep: 0, ID: "wiz-form",
 		Errors:      FieldErrors{"name": "Your full name is required."},
@@ -2268,6 +2515,7 @@ func TestStepWizardRendersValidationSummaryForErrors(t *testing.T) {
 }
 
 func TestStepWizardErrorsRequireID(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  StepWizardConfig
@@ -2290,6 +2538,7 @@ func TestStepWizardErrorsRequireID(t *testing.T) {
 }
 
 func TestStepWizardSPADefaultsAndCSRF(t *testing.T) {
+	t.Parallel()
 	steps := []StepWizardStep{{Heading: "Step 1"}}
 	getHTML := string(StepWizard(StepWizardConfig{Steps: steps, Action: "/wiz", Method: "GET"}))
 	mustContainS(t, getHTML, "data-cui-spa")
@@ -2328,6 +2577,7 @@ func sweepActionsBefore(t *testing.T, h, first, second string) {
 }
 
 func TestSweepActionsPaletteTriggerLinksToFallback(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []PaletteTrigger{PaletteTriggerHidden, PaletteTriggerField} {
 		h := string(CommandPaletteTrigger(context.Background(), CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/find", Trigger: kind}))
 		if !strings.HasPrefix(strings.TrimSpace(h), "<a ") || !strings.Contains(h, `href="/find"`) || !strings.Contains(h, `data-cui-open="command-palette"`) {
@@ -2337,10 +2587,12 @@ func TestSweepActionsPaletteTriggerLinksToFallback(t *testing.T) {
 }
 
 func TestSweepActionsPaletteNeedsASource(t *testing.T) {
+	t.Parallel()
 	sweepActionsPanics(t, "a palette with no RPCPath or Commands", func() { CommandPalette(CommandPaletteConfig{FallbackHref: "/s"}) })
 }
 
 func TestSweepActionsPaletteCommandsSeedRPC(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/s", Commands: []PaletteCommand{{Label: "Docs", Href: "/docs"}}})
 	h := renderBody(t, b, context.Background())
 	mustContainS(t, h, `data-cui-rpc="/s"`, `data-cui-signal="command-palette-results"`, `data-value="Docs"`, `href="/docs"`)
@@ -2348,16 +2600,19 @@ func TestSweepActionsPaletteCommandsSeedRPC(t *testing.T) {
 }
 
 func TestSweepActionsPaletteComboboxIsInline(t *testing.T) {
+	t.Parallel()
 	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/s", FallbackHref: "/s"})
 	mustContainS(t, renderBody(t, b, context.Background()), "data-hui-combobox-inline")
 }
 
 func TestSweepActionsConfirmActionCancelFirst(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", Title: "T", Body: "B", RPCPath: "/d"})
 	sweepActionsBefore(t, renderBody(t, b, context.Background()), "fui-button--ghost", "fui-button--danger")
 }
 
 func TestSweepActionsConfirmTemplateCancelFirst(t *testing.T) {
+	t.Parallel()
 	h := string(confirmDialogTemplate(context.Background()))
 	sweepActionsBefore(t, h, `data-cui-confirm-part="cancel"`, `data-cui-confirm-part="accept"`)
 	sweepActionsBefore(t, h, `data-cui-confirm-part="cancel"`, `data-cui-confirm-part="accept-danger"`)
@@ -2365,16 +2620,19 @@ func TestSweepActionsConfirmTemplateCancelFirst(t *testing.T) {
 }
 
 func TestSweepActionsConfirmTemplateWordsPerRequest(t *testing.T) {
+	t.Parallel()
 	h := string(confirmDialogTemplate(frenchWords(map[i18n.Phrase]string{i18nui.DialogConfirmTitle: "Êtes-vous sûr ?", i18nui.DialogCancel: "Annuler", i18nui.DialogConfirm: "Confirmer"})))
 	mustContainS(t, h, "Êtes-vous sûr ?", ">Annuler<", ">Confirmer<")
 }
 
 func TestSweepActionsConfirmUnknownVariantIsDanger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", TriggerVariant: "loud", Title: "T", Body: "B", RPCPath: "/d"})
 	mustContain(t, trigger, "fui-button--danger")
 }
 
 func TestSweepActionsSignalNamesRefuseReservedKeys(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"__proto__", "constructor", "prototype"} {
 		sweepActionsPanics(t, "ConfirmAction SuccessSignal "+name, func() {
 			ConfirmAction(ConfirmActionConfig{Name: "d", TriggerLabel: "Delete", Title: "T", Body: "B", RPCPath: "/d", SuccessSignal: name})
@@ -2384,17 +2642,20 @@ func TestSweepActionsSignalNamesRefuseReservedKeys(t *testing.T) {
 }
 
 func TestSweepActionsConfirmWithoutEndpointIsPlain(t *testing.T) {
+	t.Parallel()
 	h := string((&confirmDialogSlot{titleID: "t", bodyID: "b", title: "T", body: "B", confirmLabel: "OK", cancelLabel: "Cancel"}).Render())
 	mustNotContainS(t, h, "data-cui-rpc=", "data-cui-rpc-method")
 }
 
 func TestSweepActionsCopyIconFallback(t *testing.T) {
+	t.Parallel()
 	icon := string(CopyButton(CopyButtonConfig{Target: "c", IconOnly: true, Icon: "no-such-icon"}))
 	mustContainS(t, icon, "⧉")
 	mustNotContain(t, CopyButton(CopyButtonConfig{Target: "c", Icon: "no-such-icon"}), "fui-copy-btn__icon")
 }
 
 func TestSweepActionsShortcutHintRefusesBadTarget(t *testing.T) {
+	t.Parallel()
 	for _, sel := range []string{"#a\nb", "#a\x7f", "<b>"} {
 		sweepActionsPanics(t, "BindTarget "+sel, func() { ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", BindTarget: sel}) })
 	}
@@ -2402,22 +2663,26 @@ func TestSweepActionsShortcutHintRefusesBadTarget(t *testing.T) {
 }
 
 func TestSweepActionsAriaKeyShortcuts(t *testing.T) {
+	t.Parallel()
 	for chord, want := range map[string]string{"Mod+S": "Meta+S Control+S", "Shift+Mod+p": "Meta+Shift+P Control+Shift+P", "Alt+/": "Alt+/", "Esc": "Esc"} {
 		mustEq(t, ariaKeyShortcuts(chord), want)
 	}
 }
 
 func TestSweepActionsToolbarSkipsEmptyGroups(t *testing.T) {
+	t.Parallel()
 	h := string(Toolbar(ToolbarConfig{Label: "Edit", Groups: []ToolbarGroup{{Label: "Empty"}, {Children: []render.HTML{render.Text("B")}}}}))
 	mustCount(t, h, "fui-toolbar__group", 1)
 	mustNotContainS(t, h, "Empty")
 }
 
 func TestSweepActionsSignalToggleEscapesClass(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, SignalToggle(SignalToggleConfig{SignalName: "on", Class: `x" onclick="alert(1)`}), `" onclick="`)
 }
 
 func TestSweepActionsSearchInputLabelTargetsInput(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"", "/search"} {
 		h := string(SearchInput(SearchInputConfig{Name: "q", ID: "find", Action: action}))
 		mustContainS(t, h, `<label class="fui-search" `, `for="find"`)
@@ -2425,6 +2690,7 @@ func TestSweepActionsSearchInputLabelTargetsInput(t *testing.T) {
 }
 
 func TestSweepActionsSearchInputRefusesUnsafeAction(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"javascript:alert(1)", "//evil.example/q"} {
 		sweepActionsPanics(t, "SearchInput unsafe Action "+action, func() {
 			SearchInput(SearchInputConfig{Name: "q", ID: "find", Action: action})
@@ -2433,6 +2699,7 @@ func TestSweepActionsSearchInputRefusesUnsafeAction(t *testing.T) {
 }
 
 func TestSweepActionsShortcutSheetTriggerOwnsItsWiring(t *testing.T) {
+	t.Parallel()
 	h := string(ShortcutSheetTrigger(context.Background(), ShortcutSheetConfig{
 		FallbackHref: "/keys", Items: []ShortcutItem{{Chord: "?", Label: "Help"}},
 		ExtraAttrs: map[string]string{"href": "/evil", "aria-label": "evil", "data-hui-shortcut-click": "evil", "data-test": "hook"},
@@ -2449,6 +2716,7 @@ func TestSweepActionsShortcutSheetTriggerOwnsItsWiring(t *testing.T) {
 }
 
 func TestSweepActionsShortcutHintStaysExposed(t *testing.T) {
+	t.Parallel()
 	h := string(ShortcutHint(ShortcutHintConfig{Chord: "Mod+K", ExtraAttrs: map[string]string{"aria-hidden": "true"}}))
 	root := h[:strings.Index(h, ">")+1]
 	if strings.Contains(root, `aria-hidden="true"`) || !strings.Contains(root, `aria-hidden="false"`) {
@@ -2457,6 +2725,7 @@ func TestSweepActionsShortcutHintStaysExposed(t *testing.T) {
 }
 
 func TestSweepActionsActionButtonsOwnTheirLifecycle(t *testing.T) {
+	t.Parallel()
 	spoof := map[string]string{"type": "submit", "data-state": "spoofed", "aria-pressed": "mixed", "data-test": "hook"}
 	for name, h := range map[string]render.HTML{
 		"OptimisticAction": OptimisticAction(OptimisticActionConfig{Endpoint: "/x", IdleLabel: "Follow", SuccessLabel: "Following", ExtraAttrs: spoof}),
@@ -2470,6 +2739,7 @@ func TestSweepActionsActionButtonsOwnTheirLifecycle(t *testing.T) {
 }
 
 func TestSweepActionsSignalToggleOwnsTheSwitch(t *testing.T) {
+	t.Parallel()
 	h := string(SignalToggle(SignalToggleConfig{SignalName: "dark", Label: "Dark", ExtraAttrs: map[string]string{"role": "evil", "aria-checked": "evil", "aria-label": "evil"}}))
 	root := h[:strings.Index(h, ">")+1]
 	if strings.Contains(root, "evil") || !strings.Contains(root, `role="switch"`) {
@@ -2478,6 +2748,7 @@ func TestSweepActionsSignalToggleOwnsTheSwitch(t *testing.T) {
 }
 
 func TestSweepActionsActionButtonsCheckVariantAndSize(t *testing.T) {
+	t.Parallel()
 	sweepActionsPanics(t, "OptimisticAction variant", func() {
 		OptimisticAction(OptimisticActionConfig{Endpoint: "/x", IdleLabel: "A", SuccessLabel: "B", Variant: "bogus"})
 	})
@@ -2490,6 +2761,7 @@ func TestSweepActionsActionButtonsCheckVariantAndSize(t *testing.T) {
 }
 
 func TestSweepActionsFallbackHrefParity(t *testing.T) {
+	t.Parallel()
 	refused := func(f func()) (r bool) {
 		defer func() { r = recover() != nil }()
 		f()
@@ -2516,12 +2788,14 @@ func sweepFormsField() render.HTML {
 }
 
 func TestSweepFormsDefaultSummarySentence(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", ID: "f", Errors: FieldErrors{"n": "Required"}}, sweepFormsField()))
 	want := i18nui.FormErrorsSummary.Text(context.Background())
 	fatalIf(t, want == "" || !strings.Contains(h, want), "summary should carry the default sentence %q: %s", want, h)
 }
 
 func TestSweepFormsWiringKeysTakeTheRequestSeam(t *testing.T) {
+	t.Parallel()
 	h := string(Form(FormConfig{Action: "/x", ExtraAttrs: html.Attrs{"Data-Cui-Rpc": "/save"}}, sweepFormsField()))
 	if !strings.Contains(h, `data-cui-rpc="/save"`) {
 		t.Fatalf("a mixed-case wiring key should reach the request seam: %s", h)
@@ -2532,6 +2806,7 @@ func TestSweepFormsWiringKeysTakeTheRequestSeam(t *testing.T) {
 }
 
 func TestSweepFormsOneKeyTwoSpellingsPanics(t *testing.T) {
+	t.Parallel()
 	sweepFormsPanics(t, "wiring key twice", func() {
 		Form(FormConfig{Action: "/x", ExtraAttrs: html.Attrs{"data-cui-rpc": "/a", "DATA-CUI-RPC": "/b"}}, sweepFormsField())
 	})
@@ -2541,6 +2816,7 @@ func TestSweepFormsOneKeyTwoSpellingsPanics(t *testing.T) {
 }
 
 func TestSweepFormsCSRFStampPassesTheDefaultMiddleware(t *testing.T) {
+	t.Parallel()
 	mw := middleware.CSRF(middleware.CSRFConfig{})
 	var page string
 	get := httptest.NewRecorder()
@@ -2562,11 +2838,13 @@ func TestSweepFormsCSRFStampPassesTheDefaultMiddleware(t *testing.T) {
 }
 
 func TestSweepFormsTextAreaJSONSentenceIsTranslated(t *testing.T) {
+	t.Parallel()
 	ctx := makeCtxWithLocale(i18nui.TextAreaInvalidJSON, "JSON invalide")
 	mustContain(t, TextArea(TextAreaConfig{Name: "doc", Label: "Doc", JSON: true, Ctx: ctx}), "JSON invalide")
 }
 
 func TestSweepFormsSelectLastFlaggedOptionWins(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "s", Label: "S", Options: []SelectOption{{Value: "a", Text: "A", Selected: true}, {Value: "b", Text: "B", Selected: true}}}))
 	selected := regexp.MustCompile(`<option[^>]*\bselected\b[^>]*>`).FindAllString(h, -1)
 	if len(selected) != 1 || !strings.Contains(selected[0], `value="b"`) {
@@ -2575,6 +2853,7 @@ func TestSweepFormsSelectLastFlaggedOptionWins(t *testing.T) {
 }
 
 func TestSweepFormsSelectedOverridesTheFlags(t *testing.T) {
+	t.Parallel()
 	h := string(Select(SelectConfig{Name: "s", Label: "S", Selected: "a", Options: []SelectOption{{Value: "a", Text: "A"}, {Value: "b", Text: "B", Selected: true}}}))
 	selected := regexp.MustCompile(`<option[^>]*\bselected\b[^>]*>`).FindAllString(h, -1)
 	if len(selected) != 1 || !strings.Contains(selected[0], `value="a"`) {
@@ -2583,12 +2862,14 @@ func TestSweepFormsSelectedOverridesTheFlags(t *testing.T) {
 }
 
 func TestSweepFormsNumberInputStateClasses(t *testing.T) {
+	t.Parallel()
 	h := string(NumberInput(NumberInputConfig{Name: "q", Label: "Q", Disabled: true, Error: "Too many"}))
 	root := regexp.MustCompile(`class="fui-number-input[^"]*"`).FindString(h)
 	fatalIf(t, !strings.Contains(root, "is-disabled") || !strings.Contains(root, "is-error"), "the root should carry is-disabled and is-error, got %q in: %s", root, h)
 }
 
 func TestSweepFormsAuthCardAlertInterrupts(t *testing.T) {
+	t.Parallel()
 	h := string(AuthCard(AuthCardConfig{Title: "Sign in", Alert: render.Text("Wrong password")}))
 	if !regexp.MustCompile(`<div class="fui-auth-card__alert" role="alert">`).MatchString(h) {
 		t.Fatalf("the alert slot should be role=alert: %s", h)
@@ -2596,6 +2877,7 @@ func TestSweepFormsAuthCardAlertInterrupts(t *testing.T) {
 }
 
 func TestSweepFormsRepeaterRPCSwapsItsItems(t *testing.T) {
+	t.Parallel()
 	h := string(Repeater(RepeaterConfig{Name: "g", ID: "guests", RPCPath: "/r", Items: []render.HTML{render.Text("x")}}))
 	if got := strings.Count(h, `data-cui-rpc-signal="guests-items"`); got != 2 {
 		t.Fatalf("add and remove should both swap the guests-items region, found %d in: %s", got, h)
@@ -2603,6 +2885,7 @@ func TestSweepFormsRepeaterRPCSwapsItsItems(t *testing.T) {
 }
 
 func TestSweepFormsSwitchShipsRequiredAndNoFor(t *testing.T) {
+	t.Parallel()
 	h := string(Switch(ToggleConfig{Name: "on", Label: "On", Required: true, ExtraAttrs: html.Attrs{"for": "elsewhere"}}))
 	input := regexp.MustCompile(`<input[^>]*>`).FindString(h)
 	mustContainS(t, input, "required")
@@ -2610,19 +2893,23 @@ func TestSweepFormsSwitchShipsRequiredAndNoFor(t *testing.T) {
 }
 
 func TestSweepFormsRadioIDSlugsTheValue(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Radio(ToggleConfig{Name: "size", Value: "Extra Large", Label: "XL"}), `id="size-extra-large"`)
 }
 
 func TestSweepFormsChoiceErrorReplacesHelp(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Checkbox(ToggleConfig{Name: "tos", Label: "Agree", Help: "HELPTEXT", Error: "You must agree"}), "HELPTEXT")
 }
 
 func TestSweepFormsGroupErrorReplacesHelp(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{Name: "plan", Legend: "Plan", Help: "HELPTEXT", Error: "Pick one", Options: []RadioGroupOption{{Value: "a", Label: "A"}}}))
 	fatalIf(t, strings.Contains(h, "HELPTEXT") || !strings.Contains(h, "Pick one"), "a group's Error should replace its Help: %s", h)
 }
 
 func TestSweepFormsFieldsOwnTheirAttributes(t *testing.T) {
+	t.Parallel()
 	forged := html.Attrs{"name": "forged", "aria-describedby": "forged", "placeholder": "forged", "maxlength": "forged"}
 	for _, h := range map[string]render.HTML{
 		"TextField": TextField(TextFieldConfig{Name: "n", Label: "N", ExtraAttrs: forged}),
@@ -2633,29 +2920,35 @@ func TestSweepFormsFieldsOwnTheirAttributes(t *testing.T) {
 }
 
 func TestSweepFormsNumberFieldKeepsAZeroBound(t *testing.T) {
+	t.Parallel()
 	zero := 0.0
 	mustContain(t, NumberField(NumberFieldConfig{Name: "n", Label: "N", Min: &zero}), `min="0"`)
 }
 
 func TestSweepFormsChoiceErrorCarriesTheFormErrorsHook(t *testing.T) {
+	t.Parallel()
 	h := string(Checkbox(ToggleConfig{Name: "tos", Label: "Agree", Error: "You must agree"}))
 	p := regexp.MustCompile(`<p[^>]*fui-choice-field__error[^>]*>`).FindString(h)
 	mustContainS(t, p, "data-hui-field-error")
 }
 
 func TestTagInputRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { TagInput(TagInputConfig{Label: "x"}) })
 }
 
 func TestTagInputRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { TagInput(TagInputConfig{Name: "x"}) })
 }
 
 func TestTagInputEmitsTextInputWithMarker(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TagInput(TagInputConfig{Name: "tags", Label: "Tags"}), `type="text"`, `data-hui-tag-input="tags"`, `autocomplete="off"`)
 }
 
 func TestTagInputInitialValuesRenderAsHiddenInputs(t *testing.T) {
+	t.Parallel()
 	h := string(TagInput(TagInputConfig{Name: "tags", Label: "Tags", Values: []string{"go", "rust", "ts"}}))
 	mustCount(t, h, `type="hidden"`, 3)
 	if c := strings.Count(h, ` name="tags"`); c < 3 {
@@ -2665,24 +2958,29 @@ func TestTagInputInitialValuesRenderAsHiddenInputs(t *testing.T) {
 }
 
 func TestTagInputAriaLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TagInput(TagInputConfig{Name: "tags", Label: "Tags"}), `aria-label="Tags"`)
 }
 
 func TestTagInputMaxLength(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TagInput(TagInputConfig{Name: "tags", Label: "Tags", MaxLength: 32}), `maxlength="32"`)
 }
 
 func TestTagInputExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TagInput(TagInputConfig{Name: "tags", Label: "Tags", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "wrapper div")
 }
 
 func TestTagInputDisabledCSS(t *testing.T) {
+	t.Parallel()
 	css := tagInputCSS(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="ui-tag-input"].is-disabled .fui-tag-input__zone`, `background: var(--color-surface-soft`, `[data-hui-tag-input-remove] > button:disabled`)
 }
 
 func TestTagInputAnchorsAddButtonAndShrinksField(t *testing.T) {
+	t.Parallel()
 	css := tagInputCSS(style.Theme{})
 	mustContainS(t, css, `position: relative;`, `min-inline-size: 0;`, `position: absolute;`, `inset-inline-end: var(--spacing-sm, 4px);`)
 }
@@ -2775,6 +3073,7 @@ func TestTextAreaCSSSizingAndDisabled(t *testing.T) {
 }
 
 func TestRadioAndCheckboxGroupsMapEveryField(t *testing.T) {
+	t.Parallel()
 	extra := html.Attrs{"data-x": "1", "role": "dropped"}
 	radio := string(RadioGroup(RadioGroupConfig{
 		Name: "n", Legend: "L", Help: "h", Error: "e", Required: true, ID: "g", Class: "c", ExtraAttrs: extra,
@@ -2796,20 +3095,24 @@ func TestRadioAndCheckboxGroupsMapEveryField(t *testing.T) {
 }
 
 func TestCheckboxRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Checkbox(ToggleConfig{Label: "x"}) })
 }
 
 func TestCheckboxRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Checkbox(ToggleConfig{Name: "n"}) })
 }
 
 func TestCheckboxRendersWrappedLabel(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "notify", Label: "Email me"})
 	mustContain(t, h, `data-cui-comp="ui-toggle"`, `type="checkbox"`, `name="notify"`, `id="notify"`, "Email me", "fui-choice--checkbox")
 	mustNotContain(t, h, " for=")
 }
 
 func TestCheckboxLabelHidden(t *testing.T) {
+	t.Parallel()
 	h := string(Checkbox(ToggleConfig{Name: "ids", Value: "r1", ID: "sel-r1", Label: "Select INV-1", LabelHidden: true, ExtraAttrs: map[string]string{"form": "bulk"}}))
 	mustContainS(t, h, `class="fui-choice__text fui-visually-hidden"`)
 	mustContain(t, render.HTML(h), "Select INV-1", `form="bulk"`)
@@ -2817,11 +3120,13 @@ func TestCheckboxLabelHidden(t *testing.T) {
 }
 
 func TestCheckboxCheckedAndDisabled(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Checked: true, Disabled: true})
 	mustContain(t, h, "checked", "disabled")
 }
 
 func TestCheckboxErrorWiresAriaAndAlertOutsideTheRun(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Error: "Must agree"})
 	mustContain(t, h, `aria-invalid="true"`, `aria-describedby="n-error"`, `id="n-error"`)
 	mustNotContain(t, h, `role="alert"`)
@@ -2829,12 +3134,14 @@ func TestCheckboxErrorWiresAriaAndAlertOutsideTheRun(t *testing.T) {
 }
 
 func TestCheckboxHelpRidesTheRunAsTheHintPart(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Help: "Optional"})
 	mustContain(t, h, "Optional", "fui-choice__hint")
 	mustNotContain(t, h, "aria-describedby")
 }
 
 func TestChoiceHintAlignsFlushWithLabelText(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	hintRule := css[strings.Index(css, ".fui-choice__hint {"):]
 	hintRule = hintRule[:strings.Index(hintRule, "}")+1]
@@ -2843,11 +3150,13 @@ func TestChoiceHintAlignsFlushWithLabelText(t *testing.T) {
 }
 
 func TestCheckedChoiceInvalidBeatsCheckedSpecificity(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	mustContainS(t, css, `.fui-choice--checkbox .fui-choice__input:is(:user-invalid, [aria-invalid="true"])`, `.fui-choice--radio .fui-choice__input:is(:user-invalid, [aria-invalid="true"])`)
 }
 
 func TestSwitchScalesUpOnTouchAndNarrowViewports(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	fatalIf(t, !strings.Contains(css, "--ui-switch-track-width-touch") || !strings.Contains(css, "circle closest-side"), "toggleCSS must scale switch track and thumb proportionally on touch/narrow screens:\n%s", css)
 	stCSS := signalToggleCSS(style.Theme{})
@@ -2855,21 +3164,25 @@ func TestSwitchScalesUpOnTouchAndNarrowViewports(t *testing.T) {
 }
 
 func TestRadioRequiresValue(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Radio(ToggleConfig{Name: "n", Label: "x"}) })
 }
 
 func TestRadioEmitsCorrectTypeAndDerivedID(t *testing.T) {
+	t.Parallel()
 	h := Radio(ToggleConfig{Name: "color", Value: "red", Label: "Red"})
 	mustContain(t, h, `type="radio"`, `value="red"`, "fui-choice--radio", `id="color-red"`)
 }
 
 func TestSwitchRendersSwitchSemantics(t *testing.T) {
+	t.Parallel()
 	h := Switch(ToggleConfig{Name: "wifi", Label: "Wi-Fi"})
 	mustContain(t, h, `type="checkbox"`, `role="switch"`, "fui-switch")
 	mustNotContain(t, h, "fui-choice--")
 }
 
 func TestSwitchMessageWiresDescribedBy(t *testing.T) {
+	t.Parallel()
 	h := Switch(ToggleConfig{Name: "wifi", Label: "Wi-Fi", Help: "Turns off at 2am"})
 	mustContain(t, h, `aria-describedby="wifi-hint"`, `id="wifi-hint"`, "Turns off at 2am")
 
@@ -2879,17 +3192,20 @@ func TestSwitchMessageWiresDescribedBy(t *testing.T) {
 }
 
 func TestToggleCustomIDOverridesName(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", ID: "custom"})
 	mustContain(t, h, `id="custom"`)
 	mustNotContain(t, h, `id="n"`)
 }
 
 func TestToggleRequiredAttribute(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", Required: true})
 	mustContain(t, h, "required")
 }
 
 func TestToggleCustomClassReachesTheRootOfAllThree(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		html string
@@ -2908,6 +3224,7 @@ func TestToggleCustomClassReachesTheRootOfAllThree(t *testing.T) {
 }
 
 func TestRequiredGroupMarksTheLegendAndTheLeaves(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{Name: "plan", Legend: "Plan", Required: true, Options: []RadioGroupOption{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}}}))
 	if got := strings.Count(h, ` required=""`); got != 2 {
 		t.Fatalf("required group marked %d leaves, want 2:\n%s", got, h)
@@ -2918,6 +3235,7 @@ func TestRequiredGroupMarksTheLegendAndTheLeaves(t *testing.T) {
 }
 
 func TestRadioGroupStructure(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{
 		Name: "freq", Legend: "Notification frequency",
 		Options: []RadioGroupOption{{Value: "all", Label: "Always"}, {Value: "none", Label: "Never"}},
@@ -2927,6 +3245,7 @@ func TestRadioGroupStructure(t *testing.T) {
 }
 
 func TestGroupErrorBelongsOnTheGroup(t *testing.T) {
+	t.Parallel()
 	h := string(RadioGroup(RadioGroupConfig{Name: "plan", Legend: "Plan", Error: "Pick one", Options: []RadioGroupOption{{Value: "a", Label: "A"}}}))
 	mustContainS(t, h, `aria-describedby="plan-group-error"`)
 	if !strings.Contains(h, `id="plan-group-error"`) || !strings.Contains(h, "Pick one") {
@@ -2936,16 +3255,19 @@ func TestGroupErrorBelongsOnTheGroup(t *testing.T) {
 }
 
 func TestGroupHelpWiresDescribedBy(t *testing.T) {
+	t.Parallel()
 	h := RadioGroup(RadioGroupConfig{Name: "plan", Legend: "Plan", Help: "You can change this later", Options: []RadioGroupOption{{Value: "a", Label: "A"}}})
 	mustContain(t, h, `aria-describedby="plan-group-hint"`, `id="plan-group-hint"`, "You can change this later")
 }
 
 func TestToggleCSSStylesTheFamily(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	mustContainS(t, css, ".fui-choice", ".fui-choice--checkbox", ".fui-choice--radio", ".fui-switch", ".fui-choice-group", ".fui-choice-field")
 }
 
 func TestToggleExtraAttrsLandOnTheInput(t *testing.T) {
+	t.Parallel()
 	h := Checkbox(ToggleConfig{Name: "n", Label: "x", ExtraAttrs: map[string]string{"data-test": "hook", "for": "evil"}})
 	s := string(h)
 	i := strings.Index(s, "<input")
@@ -2956,6 +3278,7 @@ func TestToggleExtraAttrsLandOnTheInput(t *testing.T) {
 }
 
 func TestRadioGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := RadioGroup(RadioGroupConfig{
 		Name: "plan", Legend: "Plan",
 		Options:    []RadioGroupOption{{Value: "pro", Label: "Pro"}},
@@ -2965,6 +3288,7 @@ func TestRadioGroupExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCheckboxGroupExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := CheckboxGroup(CheckboxGroupConfig{
 		Name: "feats", Legend: "Features",
 		Options:    []CheckboxGroupOption{{Value: "a", Label: "A"}},
@@ -2974,6 +3298,7 @@ func TestCheckboxGroupExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestCheckboxCheckUsesCornerGradients(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	i := strings.Index(css, ".fui-choice--checkbox .fui-choice__input:checked {")
 	fatalIf(t, i < 0, "no checked-checkbox rule")
@@ -2983,6 +3308,7 @@ func TestCheckboxCheckUsesCornerGradients(t *testing.T) {
 }
 
 func TestSwitchStylesLiveFieldError(t *testing.T) {
+	t.Parallel()
 	css := toggleCSS(style.Theme{})
 	mustContainS(t, css, ".fui-switch + [data-hui-field-error]")
 }
@@ -3076,33 +3402,40 @@ func TestToggleActionVisuallyHiddenStatusIconsAndDisabled(t *testing.T) {
 }
 
 func TestSummaryEmpty(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{}))
 	mustTrue(t, got == "", "expected empty render for no errors, got: %s", got)
 }
 
 func TestListsEachError(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"email": "must be a valid email", "name": "is required"}}))
 	mustContainS(t, got, "must be a valid email", "is required")
 }
 
 func TestAnchorLinksFieldName(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"email": "bad"}}), `href="#email"`)
 }
 
 func TestFieldIDsOverrideAnchor(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"email": "bad"}, FieldIDs: map[string]string{"email": "form-email-input"}}))
 	mustContainS(t, got, `href="#form-email-input"`)
 }
 
 func TestUsesFieldLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"email": "bad"}, FieldLabels: map[string]string{"email": "Email address"}}), "Email address")
 }
 
 func TestRoleAlertAndFocusableByScript(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"x": "y"}}), `role="alert"`, `tabindex="-1"`)
 }
 
 func TestFieldOrderControlsRowOrder(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:         "tsum",
 		Errors:     FieldErrors{"email": "bad", "name": "required", "age": "must be a number"},
@@ -3115,6 +3448,7 @@ func TestFieldOrderControlsRowOrder(t *testing.T) {
 }
 
 func TestFieldOrderSkipsMissing(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{
 		ID:         "tsum",
 		Errors:     FieldErrors{"email": "bad"},
@@ -3124,6 +3458,7 @@ func TestFieldOrderSkipsMissing(t *testing.T) {
 }
 
 func TestAlphabeticalFallback(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"zip": "bad zip", "alpha": "bad alpha", "name": "bad name"}}))
 	a := strings.Index(got, "bad alpha")
 	n := strings.Index(got, "bad name")
@@ -3132,16 +3467,19 @@ func TestAlphabeticalFallback(t *testing.T) {
 }
 
 func TestCustomTitle(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"x": "y"}, Title: "Fix these problems"}), "Fix these problems")
 }
 
 func TestValidationSummaryExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ValidationSummary(ValidationSummaryConfig{ID: "tsum", Errors: FieldErrors{"email": "required"}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestValidationSummaryLiveRendersHiddenShell(t *testing.T) {
+	t.Parallel()
 	got := string(ValidationSummary(ValidationSummaryConfig{ID: "tsum-live", Live: true}))
 	mustContainS(t, got, `id="tsum-live"`, `data-hui-validation-live=""`, ` hidden`, `role="alert"`)
 	css := flatCSS(sheetCSS(&validationSummaryStyle))

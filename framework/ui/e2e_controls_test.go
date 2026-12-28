@@ -49,6 +49,7 @@ import (
 )
 
 func TestE2E_SearchInputWiresAsSwapRoot(t *testing.T) {
+	chromedptest.Parallel(t)
 	first := ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "first", Placeholder: "Filter"})
 	second := ui.SearchInput(ui.SearchInputConfig{Name: "q2", ID: "second", Placeholder: "Filter"})
 	ctx := moduleTestCtx(t, string(first)+`<template id="tpl">`+string(second)+`</template><div id="slot"></div>`)
@@ -60,6 +61,7 @@ func TestE2E_SearchInputWiresAsSwapRoot(t *testing.T) {
 }
 
 func TestE2E_DropzonePreviewsAsSwapRoot(t *testing.T) {
+	chromedptest.Parallel(t)
 	zone := ui.FileDropzone(ui.FileDropzoneConfig{Name: "a", Label: "Images", ShowPreview: true})
 	ctx := moduleTestCtx(t, string(zone)+`<div data-fui-dropzone-preview-for="late"></div><div id="slot"></div>`)
 	mustPollJS(t, ctx, moduleLoaded("filedropzone"), "the preview marker never loaded the filedropzone module")
@@ -68,6 +70,7 @@ func TestE2E_DropzonePreviewsAsSwapRoot(t *testing.T) {
 }
 
 func TestE2E_LightboxArrowsDeferToTopModal(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, `<div data-cui-widget="lb">
   <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
     <button data-fui-lightbox-prev>prev</button><button data-fui-lightbox-next>next</button>
@@ -95,6 +98,7 @@ func TestE2E_LightboxArrowsDeferToTopModal(t *testing.T) {
 }
 
 func TestE2E_SearchInputClearResubmitsAGetForm(t *testing.T) {
+	chromedptest.Parallel(t)
 	box := func(id, name, value string) string {
 		return string(ui.SearchInput(ui.SearchInputConfig{Name: name, ID: id, ExtraAttrs: map[string]string{"value": value}}))
 	}
@@ -114,6 +118,7 @@ func TestE2E_SearchInputClearResubmitsAGetForm(t *testing.T) {
 }
 
 func TestBellRequestLocaleLiveCount(t *testing.T) {
+	chromedptest.Parallel(t)
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", i18nui.HuiNotificationCount.Key(), i18n.Message{Text: "{{n}} notifications non lues"})
 	ctx := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
@@ -145,6 +150,7 @@ func TestBellRequestLocaleLiveCount(t *testing.T) {
 }
 
 func TestButtonShortcutSkipsInertLayers(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -178,6 +184,7 @@ func TestButtonShortcutSkipsInertLayers(t *testing.T) {
 }
 
 func TestCollapsibleOpensOnFieldError(t *testing.T) {
+	chromedptest.Parallel(t)
 	section := ui.Collapsible(ui.CollapsibleConfig{Summary: "Advanced", ID: "outer"},
 		ui.Collapsible(ui.CollapsibleConfig{Summary: "Billing", ID: "sec"},
 			ui.TextField(ui.TextFieldConfig{Name: "estimate", Label: "Estimate", ID: "f-estimate"})))
@@ -214,6 +221,7 @@ func counterRequestSeedPage(t *testing.T) string {
 }
 
 func TestE2E_CounterSliceRequestSeedIsTheFirstPaint(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := counterRequestSeedPage(t)
 	read := `document.querySelector('[data-cui-signal="reqseed.qty"]').textContent`
 	nojs := moduleTestCtx(t, body, chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}))
@@ -235,6 +243,7 @@ func TestE2E_CounterSliceRequestSeedIsTheFirstPaint(t *testing.T) {
 var counterSeedQty = store.New("seedtest").Int("qty", 0)
 
 func TestE2E_CounterSliceSeedWinsOverTheMarkup(t *testing.T) {
+	chromedptest.Parallel(t)
 	c := string(ui.Counter(ui.CounterConfig{Slice: counterSeedQty}))
 	body := `<script type="application/json" id="gofastr-signals">{"seedtest.qty":7}</script>` +
 		`<div id="isl">` + c + `</div>` +
@@ -600,6 +609,7 @@ func assertDictateLifecycleGuards(t *testing.T, got dictateEdgeResult) {
 }
 
 func TestFileFieldsStyleALiveRefusal(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -633,6 +643,7 @@ func TestFileFieldsStyleALiveRefusal(t *testing.T) {
 }
 
 func TestFilterToolbarScopesControlIDs(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, mode := range []string{"inline", "dropdown", "request scope"} {
 		t.Run(mode, func(t *testing.T) { filterToolbarScopesControlIDs(t, mode) })
 	}
@@ -683,6 +694,7 @@ const offlineForms = `<main><h1>Page</h1><a id="away" href="/other">Other</a>
 <form id="kept" method="post" action="/save" data-cui-spa data-hui-leave-guard><input id="draft" name="draft"><button>Save</button></form></main>`
 
 func TestFormsAnswerOffline(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -729,6 +741,7 @@ func TestFormsAnswerOffline(t *testing.T) {
 }
 
 func TestFieldInstancesKeepOwnLabels(t *testing.T) {
+	chromedptest.Parallel(t)
 	fields := map[string]func(context.Context) render.HTML{
 		"text": func(ctx context.Context) render.HTML {
 			return ui.TextField(ui.TextFieldConfig{Ctx: ctx, Name: "shared", Label: "Text", Help: "Hint", Error: "Error"})
@@ -764,6 +777,7 @@ func TestFieldInstancesKeepOwnLabels(t *testing.T) {
 }
 
 func TestFormRepeatersHaveScopedIDs(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := render.WithIDScope(context.Background())
 	config := ui.FormRepeaterConfig{Name: "rows", Ctx: ctx}
 	server := menuTriggerAxeServer(t, string(ui.FormRepeater(config))+string(ui.FormRepeater(config)))
@@ -776,6 +790,7 @@ func TestFormRepeatersHaveScopedIDs(t *testing.T) {
 }
 
 func TestFieldIDFamiliesStayReserved(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := render.WithIDScope(context.Background())
 	body := ui.TextField(ui.TextFieldConfig{Ctx: ctx, ID: "shared", Name: "first", Label: "First", Help: "Hint", Error: "Error"}) +
 		ui.NumberField(ui.NumberFieldConfig{Ctx: ctx, Name: "shared", Label: "Second", Help: "Hint", Error: "Error"}) +
@@ -795,6 +810,7 @@ func TestFieldIDFamiliesStayReserved(t *testing.T) {
 const clipboardOK = `Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.resolve()}})`
 
 func TestCopyButtonToastOnCopyShowsAToast(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := `<pre id="snippet">go get gofastr</pre>` +
 		string(ui.CopyButton(ui.CopyButtonConfig{Target: "snippet", ToastOnCopy: true, ToastTitle: "Copied it"})) +
 		string(preset.ToastSlotHTML(context.Background(), "toasts"))
@@ -809,6 +825,7 @@ func TestCopyButtonToastOnCopyShowsAToast(t *testing.T) {
 }
 
 func TestMenuCopyRowShowsAToast(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := `<span id="row-url">/notes/n1</span>` +
 		string(ui.Menu(ui.MenuConfig{Label: "Row", Items: []ui.MenuItem{{Label: "Copy link", Copy: &ui.MenuCopy{Target: "row-url", Toast: "Link copied"}}}})) +
 		string(preset.ToastSlotHTML(context.Background(), "toasts"))
@@ -835,6 +852,7 @@ const schemeState = `document.documentElement.getAttribute('data-color-scheme')+
 	`(document.querySelector('meta[name="color-scheme"]')||{content:'<none>'}).content`
 
 func TestThemeChoiceSetsSchemeAndMeta(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, colorSchemeScript(t)+string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeTogglePill})), prefersScheme("light"))
 	mustPollJS(t, ctx, moduleLoaded("headless-navigation"), "the theme toggle never loaded headless-navigation")
 	if got := evalString(ctx, schemeState); got != "light|light dark" {
@@ -850,6 +868,7 @@ func TestThemeChoiceSetsSchemeAndMeta(t *testing.T) {
 }
 
 func TestThemeAutoWithoutBootstrapResolves(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeTogglePill})), prefersScheme("light"))
 	mustPollJS(t, ctx, moduleLoaded("headless-navigation"), "the theme toggle never loaded headless-navigation")
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-theme-option="dark"]').click();`+
@@ -858,6 +877,7 @@ func TestThemeAutoWithoutBootstrapResolves(t *testing.T) {
 }
 
 func TestThemeCycleFirstClickChangesScheme(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, colorSchemeScript(t)+string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeToggleIcon})), prefersScheme("dark"))
 	mustPollJS(t, ctx, moduleLoaded("headless-navigation"), "the theme toggle never loaded headless-navigation")
 	if got := evalString(ctx, schemeState); got != "dark|light dark" {
@@ -876,6 +896,7 @@ func TestThemeCycleFirstClickChangesScheme(t *testing.T) {
 }
 
 func TestThemeCycleStoresNoChoiceTheOSShows(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, colorSchemeScript(t)+string(ui.ThemeToggle(ui.ThemeToggleConfig{ID: "tt", Variant: ui.ThemeToggleIcon})), prefersScheme("light"))
 	mustPollJS(t, ctx, moduleLoaded("headless-navigation"), "the theme toggle never loaded headless-navigation")
 	stored := `String(localStorage.getItem('gofastr.colorScheme'))`
@@ -891,6 +912,7 @@ func TestThemeCycleStoresNoChoiceTheOSShows(t *testing.T) {
 }
 
 func TestIslandComboboxAnnouncesResults(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.Combobox(ui.ComboboxConfig{ID: "q", Name: "q", Label: "Search",
 		Island: &headless.Island{Endpoint: "/__test/search", Signal: "search"}, NoScriptAction: "/search", DebounceMs: 50}))
 	ctx := moduleTestCtxMux(t, body, func(mux *http.ServeMux) {
@@ -919,6 +941,7 @@ func TestIslandComboboxAnnouncesResults(t *testing.T) {
 }
 
 func TestBellLabelFollowsUnreadSignal(t *testing.T) {
+	chromedptest.Parallel(t)
 	trigger, _ := ui.NotificationBell(ui.NotificationBellConfig{Name: "bell", Href: "/notifications", Label: "Notifications", UnreadCount: 2, SignalUnread: "unread", ID: "bell"})
 	ctx := moduleTestCtx(t, string(trigger))
 	mustPollJS(t, ctx, moduleLoaded("headless-bell"), "the bell marker never loaded headless-bell")
@@ -942,6 +965,7 @@ const innerTabsState = `[0,1,2].map(function(i){var t=document.getElementById('i
 	`return (t.getAttribute('aria-selected')==='true'?'s':'u')+t.getAttribute('tabindex');}).join(',')`
 
 func TestNestedTabsKeepTheirOwnState(t *testing.T) {
+	chromedptest.Parallel(t)
 	inner := ui.Tabs(ui.TabsConfig{SignalName: "inner", ID: "inner", Tabs: []ui.TabItem{{Label: "One", Content: "1"}, {Label: "Two", Content: "2"}, {Label: "Three", Content: "3"}}})
 	outer := ui.Tabs(ui.TabsConfig{SignalName: "outer", ID: "outer", Tabs: []ui.TabItem{{Label: "A", Content: inner}, {Label: "B", Content: "b"}, {Label: "C", Content: "c"}}})
 	ctx := moduleTestCtx(t, string(outer))
@@ -959,6 +983,7 @@ func TestNestedTabsKeepTheirOwnState(t *testing.T) {
 }
 
 func TestTabsSignalMovesRovingTabindex(t *testing.T) {
+	chromedptest.Parallel(t)
 	strip := ui.Tabs(ui.TabsConfig{SignalName: "tb", ID: "tb", Tabs: []ui.TabItem{{Label: "A", Content: "a"}, {Label: "B", Content: "b"}, {Label: "C", Content: "c"}}})
 	ctx := moduleTestCtx(t, string(strip))
 	mustPollJS(t, ctx, moduleLoaded("headless-tabs"), "the tabs marker never loaded headless-tabs")
@@ -975,6 +1000,7 @@ func TestTabsSignalMovesRovingTabindex(t *testing.T) {
 var toastProbeStatus = ui.RegisterStatusVariant("toastprobe", ui.StatusVariantCSS{Color: "{colors.primary}", Icon: "γ"})
 
 func TestRuntimeToastKeepsItsVariant(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, string(preset.ToastSlotHTML(context.Background(), "toasts")))
 	mustPollJS(t, ctx, moduleLoaded("headless-feedback"), "the stack marker never loaded headless-feedback")
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`(function(){var T=window.__gofastr.toast;`+
@@ -996,6 +1022,7 @@ func TestRuntimeToastKeepsItsVariant(t *testing.T) {
 }
 
 func TestInsertedMultiSelectRendersChips(t *testing.T) {
+	chromedptest.Parallel(t)
 	first := ui.MultiSelect(ui.MultiSelectConfig{Name: "a", Label: "A", ID: "ms-a", Options: []ui.MultiSelectOption{{Value: "x", Label: "X"}}})
 	later := ui.MultiSelect(ui.MultiSelectConfig{Name: "b", Label: "B", ID: "ms-b",
 		Options: []ui.MultiSelectOption{{Value: "red", Label: "Red", Selected: true}, {Value: "blue", Label: "Blue", Selected: true}, {Value: "green", Label: "Green"}}})
@@ -1011,6 +1038,7 @@ func TestInsertedMultiSelectRendersChips(t *testing.T) {
 }
 
 func TestDismissedBannerCookieIsTheOneBannerReads(t *testing.T) {
+	chromedptest.Parallel(t)
 	cfg := ui.BannerConfig{Title: "Sale", Dismissible: true, DismissID: "promo 2026/é(1)!'*;x=y"}
 	ctx := moduleTestCtx(t, string(ui.Banner(cfg)))
 	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`.fui-banner__dismiss`)))
@@ -1022,6 +1050,7 @@ func TestDismissedBannerCookieIsTheOneBannerReads(t *testing.T) {
 }
 
 func TestInputGroupInvalidMarksTheGroup(t *testing.T) {
+	chromedptest.Parallel(t)
 	field := func(id, errText string) render.HTML {
 		return ui.FormField(ui.FormFieldConfig{
 			Label: "Amount", For: id, Error: errText,
@@ -1059,6 +1088,7 @@ func narrowColumn(t *testing.T, body render.HTML) string {
 }
 
 func TestSearchInputSizeStaysInsideItsColumn(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1069,6 +1099,7 @@ func TestSearchInputSizeStaysInsideItsColumn(t *testing.T) {
 }
 
 func TestOneTimeCodeStaysOnOneLine(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1085,6 +1116,7 @@ func TestOneTimeCodeStaysOnOneLine(t *testing.T) {
 }
 
 func TestPasswordInvalidAfterSubmitMarksShell(t *testing.T) {
+	chromedptest.Parallel(t)
 	field := func(id, errText string) render.HTML {
 		return ui.FormField(ui.FormFieldConfig{
 			Label: "Password", For: id, Error: errText,
@@ -1108,6 +1140,7 @@ func TestPasswordInvalidAfterSubmitMarksShell(t *testing.T) {
 }
 
 func TestSearchClearTracksFormReset(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, initial := range []string{"server search", ""} {
 		t.Run(initial, func(t *testing.T) {
 			input := ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "query", ExtraAttrs: map[string]string{"value": initial}})
@@ -1122,6 +1155,7 @@ func TestSearchClearTracksFormReset(t *testing.T) {
 }
 
 func TestSearchClearWithNamedFormControl(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, control, clear, legacy string }{
 		{name: "click", control: "requestSubmit", clear: `document.querySelector('.fui-search__clear').click()`},
 		{name: "Escape with legacy submit", control: "submit",
@@ -1145,6 +1179,7 @@ func TestSearchClearWithNamedFormControl(t *testing.T) {
 }
 
 func TestSearchAutofocusAfterArrival(t *testing.T) {
+	chromedptest.Parallel(t)
 	field := func(id, value string) string {
 		return string(ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: id, Value: value, Autofocus: true}))
 	}
@@ -1178,6 +1213,7 @@ func segmentedDays(n int) []ui.SegmentedOption {
 }
 
 func TestSegmentedPillOnAnySegment(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := `<div style="width:900px;padding:16px">` +
 		string(ui.SegmentedControl(ui.SegmentedControlConfig{Name: "a", ID: "seven", Label: "A", Selected: "Sun", Options: segmentedDays(7)})) +
 		`<br>` +
@@ -1213,6 +1249,7 @@ func TestSegmentedPillOnAnySegment(t *testing.T) {
 }
 
 func TestSegmentedCSSHasNoPerCountRules(t *testing.T) {
+	t.Parallel()
 	var css string
 	for _, e := range registry.All() {
 		if e.Name == "ui-segmented" {
@@ -1227,6 +1264,7 @@ func TestSegmentedCSSHasNoPerCountRules(t *testing.T) {
 }
 
 func TestSegmentLabelsChooseOwnValue(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := `<form>` + string(ui.SegmentedControl(ui.SegmentedControlConfig{Name: "language", Label: "Language", Options: []ui.SegmentedOption{{Label: "C++", Value: "C++"}, {Label: "C#", Value: "C#"}}})) + `</form>`
 	server := themeTestPageWithHead(t, "", body)
 	ctx := moduleTestCtxURL(t, server.URL)
@@ -1241,6 +1279,7 @@ func TestSegmentLabelsChooseOwnValue(t *testing.T) {
 }
 
 func TestSegmentedUncheckedHidesPill(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1261,6 +1300,7 @@ func TestSegmentedUncheckedHidesPill(t *testing.T) {
 }
 
 func TestSelectKeepsRetiredValue(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, placeholder := range []string{"", "Choose a plan"} {
 		t.Run(placeholder, func(t *testing.T) {
 			selectHTML := ui.Select(ui.SelectConfig{
@@ -1279,6 +1319,7 @@ func TestSelectKeepsRetiredValue(t *testing.T) {
 }
 
 func TestE2E_SelectionBarFollowsTheChecks(t *testing.T) {
+	chromedptest.Parallel(t)
 	sel := ui.Selection(ui.SelectionConfig{ID: "s",
 		Bar:  render.HTML(`<p id="bar">2 actions</p>`),
 		Body: render.HTML(`<label><input type="checkbox" id="r1"> one</label>` + `<label><input type="checkbox" id="r2"> two</label>`),
@@ -1303,6 +1344,7 @@ func TestE2E_SelectionBarFollowsTheChecks(t *testing.T) {
 }
 
 func TestE2E_FloatingSelectionCountsAndClears(t *testing.T) {
+	chromedptest.Parallel(t)
 	sel := ui.Selection(ui.SelectionConfig{ID: "s", Floating: true, Form: "bulk",
 		Bar: render.HTML(`<form id="bulk"><button>Apply</button></form>`),
 		Body: render.HTML(`<div data-hui-table><label><input type="checkbox" id="all" data-hui-table-select-all="ids"> all</label>` +
@@ -1331,6 +1373,7 @@ func TestE2E_FloatingSelectionCountsAndClears(t *testing.T) {
 }
 
 func TestE2E_SelectionIgnoresABodyFormsCheckbox(t *testing.T) {
+	chromedptest.Parallel(t)
 	sel := ui.Selection(ui.SelectionConfig{ID: "s", Floating: true, Form: "bulk",
 		Bar: render.HTML(`<form id="bulk"><button>Apply</button></form>`),
 		Body: render.HTML(`<label><input type="checkbox" name="ids" form="bulk" id="r1"> one</label>` +
@@ -1357,6 +1400,7 @@ func TestE2E_SelectionIgnoresABodyFormsCheckbox(t *testing.T) {
 }
 
 func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
+	chromedptest.Parallel(t)
 	sel := ui.Selection(ui.SelectionConfig{ID: "s", Floating: true, Form: "bulk", Copy: "/api/apps/_export.csv",
 		Bar: render.HTML(`<form id="bulk"><button>Apply</button></form>`),
 		Body: render.HTML(`<div data-hui-table><label><input type="checkbox" id="all" data-hui-table-select-all="ids"> all</label>` +
@@ -1418,6 +1462,7 @@ func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
 }
 
 func TestE2E_SelectionSignalCustomBarAndEvent(t *testing.T) {
+	chromedptest.Parallel(t)
 	sel := ui.SelectionConfig{ID: "custom-sel", Floating: true, CustomBar: true, Form: "custom-bulk", Name: "ids", SignalName: "picked-count"}
 	sel.Bar = html.Form(html.FormConfig{ID: sel.Form, Method: "GET"},
 		interactive.BindText(html.Span(html.TextConfig{ID: "bar-count"}, render.Text("0")), sel.SignalName),
@@ -1477,6 +1522,7 @@ func buildSkipLinkTestPage(dir string) string {
 }
 
 func TestSkipLinkKeyboardAndScreenReaderContract(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1605,6 +1651,7 @@ func sortableAxeViolations(t *testing.T, browser context.Context, srvURL, scheme
 }
 
 func TestSortableInteractiveItemsAxeClean(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.SortableList(ui.SortableListConfig{Label: "Backlog", RPCPath: "/commit", InteractiveItems: true, Items: interactiveSortableCards()}))
 	srv := menuTriggerAxeServer(t, body)
 	browser := axetest.NewBrowser(t)
@@ -1618,6 +1665,7 @@ func TestSortableInteractiveItemsAxeClean(t *testing.T) {
 }
 
 func TestSortableListboxAroundCardsFailsAxe(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.SortableList(ui.SortableListConfig{Label: "Backlog", RPCPath: "/commit", Items: interactiveSortableCards()}))
 	srv := menuTriggerAxeServer(t, body)
 	for _, v := range sortableAxeViolations(t, axetest.NewBrowser(t), srv.URL, axetest.Schemes[0], false) {
@@ -1655,6 +1703,7 @@ type sortableShot struct {
 }
 
 func TestSortableInteractiveCardsLayout(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1696,6 +1745,7 @@ func checkSortableCardsShot(t *testing.T, url string, s sortableShot) {
 }
 
 func TestE2E_TabNavStyledInBothShapes(t *testing.T) {
+	chromedptest.Parallel(t)
 	items := []ui.TabNavItem{{Text: "All", Href: "/", Current: true}, {Text: "Open", Href: "/?v=open"}}
 	plain := ui.TabNav(ui.TabNavConfig{ID: "plain", Label: "Plain", Items: items})
 	row := ui.TabNav(ui.TabNavConfig{ID: "inrow", Label: "Row", Items: items, End: render.HTML(`<a href="/save">Save</a>`)})
@@ -1724,6 +1774,7 @@ func TestE2E_TabNavStyledInBothShapes(t *testing.T) {
 }
 
 func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1749,6 +1800,7 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 }
 
 func TestTagInputAddedChipMatchesSSRChip(t *testing.T) {
+	chromedptest.Parallel(t)
 	th := theme.Default()
 	e, ok := registry.Lookup("ui-tag-input")
 	fatalIf(t, !ok, "ui-tag-input is not registered")
@@ -1874,6 +1926,7 @@ func assertDesktopMouseSizes(t *testing.T, got textControlProbe) {
 }
 
 func TestTextControlsFloorAt16pxInChrome(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1910,6 +1963,7 @@ func TestTextControlsFloorAt16pxInChrome(t *testing.T) {
 }
 
 func TestAutogrowStopsAtMostOfTheScreen(t *testing.T) {
+	chromedptest.Parallel(t)
 	box := func(id string, lines int) string {
 		return string(ui.TextArea(ui.TextAreaConfig{Name: id, Label: id, ID: id, Autogrow: true, Value: strings.Repeat("a line of the log\n", lines)}))
 	}
@@ -1926,6 +1980,7 @@ func TestAutogrowStopsAtMostOfTheScreen(t *testing.T) {
 }
 
 func TestUploadStatusIsOutOfSight(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.FileUpload(ui.FileUploadConfig{Name: "one", Label: "One"})) + string(ui.FileDropzone(ui.FileDropzoneConfig{Name: "two", Label: "Two"}))
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
@@ -1943,6 +1998,7 @@ const pickerState = `		(() => { const cls = [...document.documentElement.classLi
 		return cls + '|' + primary + '|' + (on ? on.getAttribute('data-hui-theme-pick') : '<none>'); })()`
 
 func TestThemePickerSwitchesThePage(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -2001,6 +2057,7 @@ func TestThemePickerSwitchesThePage(t *testing.T) {
 }
 
 func TestThemePickerStaleStoreShowsDefault(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -2025,6 +2082,7 @@ func TestThemePickerStaleStoreShowsDefault(t *testing.T) {
 }
 
 func TestThemePickerArrowKeysPick(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -2057,6 +2115,7 @@ func TestThemePickerArrowKeysPick(t *testing.T) {
 }
 
 func TestThemePickerFitsANarrowRow(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -2097,6 +2156,7 @@ func TestThemePickerFitsANarrowRow(t *testing.T) {
 }
 
 func TestThemeToggleIconVariantCyclesScheme(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := themeToggleTestPage(t, string(ui.ThemeToggle(ui.ThemeToggleConfig{Variant: ui.ThemeToggleIcon, ID: "tt-icon"})))
 	ctx := chromedptest.Context(t)
 	var before, after string
@@ -2110,6 +2170,7 @@ func TestThemeToggleIconVariantCyclesScheme(t *testing.T) {
 }
 
 func TestChoiceIDsSurviveSlugClashes(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := render.WithIDScope(context.Background())
 	markup := ui.RadioGroup(ui.RadioGroupConfig{Name: "language", Legend: "Radio language", Help: "Choose one", Options: []ui.RadioGroupOption{{Value: "C", Label: "C"}, {Value: "C++", Label: "C++"}, {Value: "C#", Label: "C#"}}}) + ui.CheckboxGroup(ui.CheckboxGroupConfig{Name: "languages", Legend: "Checkbox languages", Help: "Choose some", Options: []ui.CheckboxGroupOption{{Value: "C", Label: "C"}, {Value: "C++", Label: "C++"}, {Value: "C#", Label: "C#"}}})
 	for _, value := range []string{"C", "C++", "C#"} {
@@ -2128,6 +2189,7 @@ func TestChoiceIDsSurviveSlugClashes(t *testing.T) {
 }
 
 func TestChoiceFamiliesStayScoped(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := render.WithIDScope(context.Background())
 	group := ui.RadioGroupConfig{Ctx: ctx, ID: "language-group", Name: "language", Legend: "Languages", Help: "Choose one", Options: []ui.RadioGroupOption{{Value: "C", Label: "C"}, {Value: "C++", Label: "C++"}}}
 	markup := ui.RadioGroup(group)
@@ -2148,6 +2210,7 @@ func TestChoiceFamiliesStayScoped(t *testing.T) {
 }
 
 func TestTreeIconsCompactAndCSSContract(t *testing.T) {
+	t.Parallel()
 	unsizedSVG := render.HTML(`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`)
 	customCaret := render.HTML(`<svg viewBox="0 0 16 16"><path d="M5 3l6 5-6 5z"/></svg>`)
 	defHTML := string(ui.Tree(ui.TreeConfig{
@@ -2169,6 +2232,7 @@ func TestTreeIconsCompactAndCSSContract(t *testing.T) {
 }
 
 func TestTreeVisualHierarchyAndSVGContainment(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}

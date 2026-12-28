@@ -42,6 +42,7 @@ import (
 )
 
 func TestE2E_DropdownInsideAForm(t *testing.T) {
+	chromedptest.Parallel(t)
 	dd := ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Icon: "filter",
 		Content: render.HTML(`<select name="status" id="status" aria-label="Status">` + `<option value="">Any</option><option value="paid" selected>Paid</option></select>`)})
 	srv := menuTriggerAxeServer(t, `<form method="get" action="/">`+`<input name="q" id="q" aria-label="Search">`+string(dd)+`</form>`+`<p id="below">below</p>`)
@@ -71,6 +72,7 @@ func TestE2E_DropdownInsideAForm(t *testing.T) {
 }
 
 func TestE2E_PopupPanelStaysInTheViewport(t *testing.T) {
+	chromedptest.Parallel(t)
 	dd := ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Content: render.HTML(`<p>a panel at least fourteen rem wide</p>`)})
 	mn := ui.Menu(ui.MenuConfig{ID: "mn", Label: "Columns", Items: []ui.MenuItem{{Label: "A column with a long name", Href: "/a"}}})
 	srv := menuTriggerAxeServer(t, `<div class="cui-test-end">`+string(dd)+string(mn)+`</div>`+
@@ -94,6 +96,7 @@ func TestE2E_PopupPanelStaysInTheViewport(t *testing.T) {
 }
 
 func TestIMEKeepsEscapeConsumers(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, fixture := range []struct{ name, body, module, selector, setup, kept, closed string }{
 		{
 			name: "section menu", body: string(interactive.SectionMenu(interactive.SectionMenuConfig{
@@ -151,6 +154,7 @@ func TestIMEKeepsEscapeConsumers(t *testing.T) {
 }
 
 func TestE2E_LightboxSkipsModifiedArrows(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, `<div data-cui-widget="lb">
   <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
     <button data-fui-lightbox-prev>prev</button><button data-fui-lightbox-next>next</button>
@@ -190,6 +194,7 @@ func lightboxZoomTestCtx(t *testing.T, pre ...chromedp.Action[chromedp.Void]) co
 }
 
 func TestE2E_LightboxStepResetsZoom(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := lightboxZoomTestCtx(t)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`		(() => { const g = window.__gofastr; g._signals = g._signals || {}; g._signals.group = {value: 'g'}; g._signals.src = {value: '1.jpg'}; g._modalStack.length = 0; g._modalStack.push('lb');
 		g.openWidget = (_, opts) => { window.steppedTo = opts.params.src; }; const viewport = document.querySelector('[data-fui-lightbox-viewport]'); const img = viewport.firstElementChild;
@@ -220,6 +225,7 @@ func TestE2E_LightboxStepResetsZoom(t *testing.T) {
 }
 
 func TestE2E_LightboxDesktopZoomPanAndReset(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := lightboxZoomTestCtx(t, chromedp.EmulateViewport(1280, 800))
 	var point []float64
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`		(() => { document.documentElement.lang = 'en'; const image = document.querySelector('[data-fui-lightbox-image]'); image.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='; image.width = 960; image.height = 540;
@@ -272,6 +278,7 @@ const lightboxZoomCleared = `		(() => { const viewport = document.querySelector(
 		&& viewport.querySelector('[data-fui-lightbox-zoom-status]').textContent === '100%'; })()`
 
 func TestE2E_LightboxArrowsFlipInRTL(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := moduleTestCtx(t, `<div dir="rtl"><div data-cui-widget="lb">
   <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
     <button data-fui-lightbox-prev>prev</button><button data-fui-lightbox-next>next</button>
@@ -346,6 +353,7 @@ func lifted(t *testing.T, ctx context.Context, sel string) bool {
 }
 
 func TestDropdownPanelEscapesAClippingBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
@@ -362,6 +370,7 @@ func TestDropdownPanelEscapesAClippingBox(t *testing.T) {
 }
 
 func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="mb"] > .fui-menu__panel`
 	evalJS(t, ctx, `document.querySelector('[data-hui-menu="mb"] > summary').focus()`, nil)
@@ -375,6 +384,7 @@ func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
 }
 
 func TestMenuEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="me"] > .fui-menu__panel`
 	p, trig := openRaised(t, ctx, `[data-hui-menu="me"] > summary`, panel, "end-aligned menu")
@@ -385,24 +395,28 @@ func TestMenuEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 }
 
 func TestMenuTopEndPanelOpensAboveTheTriggerEnd(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	p, trig := openRaised(t, ctx, `[data-hui-menu="mu"] > summary`, `[data-hui-menu="mu"] > .fui-menu__panel`, "top-end menu")
 	fatalIf(t, !near(p.Right, trig.Right) || !near(p.Bottom, trig.Top-4), "the panel spans (%v, %v)–(%v, %v), want it 4px above the trigger (%v) with its end at the trigger's (%v)", p.Left, p.Top, p.Right, p.Bottom, trig.Top, trig.Right)
 }
 
 func TestDropdownEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	p, trig := openRaised(t, ctx, `#de > summary`, `#de > .fui-dropmenu__panel`, "end-aligned dropdown")
 	fatalIf(t, !near(p.Right, trig.Right) || !near(p.Top, trig.Bottom+4), "the panel spans (%v, %v)–(%v, %v), want its end at the trigger's (%v) 4px below it (%v)", p.Left, p.Top, p.Right, p.Bottom, trig.Right, trig.Bottom)
 }
 
 func TestCallerTriggerMenuPanelHangsFromTheElement(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	p, trig := openRaised(t, ctx, `#mtb`, `details[data-hui-menu="mt"] > .fui-menu__panel`, "caller-trigger menu")
 	fatalIf(t, !near(p.Top, trig.Bottom+4) || !near(p.Left, trig.Left), "the panel spans (%v, %v)–(%v, %v), want it 4px under the caller's button at (%v, %v)", p.Left, p.Top, p.Right, p.Bottom, trig.Left, trig.Bottom)
 }
 
 func TestPopupPanelFloatsWithoutAnchorPositioning(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
@@ -411,6 +425,7 @@ func TestPopupPanelFloatsWithoutAnchorPositioning(t *testing.T) {
 }
 
 func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'auto'; c.style.marginTop = '300px'; const s = document.createElement('div'); s.style.height = '400px'; c.append(s); })()`, nil)
@@ -436,6 +451,7 @@ func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
 }
 
 func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `(() => { document.getElementById('clip').style.marginTop = '300px'; const s = document.createElement('div'); s.style.height = '3000px'; document.body.append(s); })()`, nil)
@@ -459,6 +475,7 @@ func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
 }
 
 func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, false)
 	const panel = `#mt-panel`
 	evalJS(t, ctx, `(() => { const d = document.querySelector('details[data-hui-menu="mt"]'); const w = document.querySelector('[data-hui-menu-trigger="mt"]'); const big = document.createElement('div'); big.style.cssText = 'position: fixed; top: 150px; left: 50px; width: 400px; height: 300px; overflow: hidden'; const pad = document.createElement('div'); pad.style.height = '280px'; big.append(pad, d); document.body.append(big); const box = document.createElement('div'); box.id = 'tbox'; box.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 150px; height: 60px; overflow: auto'; const above = document.createElement('div'); above.style.height = '100px'; const below = document.createElement('div'); below.style.height = '200px'; box.append(above, w, below); document.body.append(box); box.scrollTop = 100; })()`, nil)
@@ -472,6 +489,7 @@ func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
 }
 
 func TestPopupPanelChecksOnlyTheAxesABoxClips(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
 	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = ''; c.style.overflowX = 'clip'; c.style.overflowY = 'visible'; c.style.height = '10px'; const s = document.createElement('div'); s.style.height = '20px'; c.prepend(s); })()`, nil)
@@ -488,10 +506,12 @@ func TestPopupPanelChecksOnlyTheAxesABoxClips(t *testing.T) {
 }
 
 func TestPopupPanelHidesInAnEmptyClippingBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	hidesInAnEmptyClip(t, `c.style.height = '0'`, `translateY(-10px)`, `r.top < c.top && r.bottom > c.top`, "empty box")
 }
 
 func TestPopupPanelHidesInAZeroWidthClippingBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	hidesInAnEmptyClip(t, `c.style.width = '0'; c.style.height = '60px'`, `translateX(-10px)`, `r.left < c.left && r.right > c.left`, "zero-width box")
 }
 
@@ -514,6 +534,7 @@ func hidesInAnEmptyClip(t *testing.T, shrink, nudge, straddle, box string) {
 }
 
 func TestBareDismissDisclosureStaysInPlace(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	evalJS(t, ctx, `document.querySelector('#bare > summary').click()`, nil)
 	mustPollJS(t, ctx, `document.getElementById('bare').open`, "the bare disclosure did not open")
@@ -524,6 +545,7 @@ func TestBareDismissDisclosureStaysInPlace(t *testing.T) {
 }
 
 func TestDropdownRenderedOpenIsRaisedOnArrival(t *testing.T) {
+	chromedptest.Parallel(t)
 	dd := ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Open: true, Content: render.HTML(`<div style="height: 160px">Filter fields</div>`)})
 	ctx := openKitPage(t, `<div style="overflow: hidden; height: 60px; width: 300px; margin: 20px">`+string(dd)+`</div>`, 900, 600)
 	mustPollJS(t, ctx, moduleLoaded("headless-disclosure"), "headless-disclosure did not load")
@@ -535,6 +557,7 @@ func TestDropdownRenderedOpenIsRaisedOnArrival(t *testing.T) {
 }
 
 func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := popupPage(t, true)
 	const panel = `#dd > .fui-dropmenu__panel`
 	var anchored string
@@ -555,6 +578,7 @@ type popupCase struct {
 }
 
 func TestPopupHangsFromItsTriggerAsSoonAsItOpens(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -600,6 +624,7 @@ func popupHangsFromItsTrigger(t *testing.T, c popupCase) {
 }
 
 func TestPopupOpenInItsFlowHangsFromItsTriggerWhenRaised(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -699,6 +724,7 @@ func renderTriggerMenu() string {
 var menuTriggerAxeAllowlist = map[string]string{"aria-allowed-role": "summary role=menuitem is the existing submenu-parent dialect, not the trigger-element surface"}
 
 func TestMenuTriggerAxeClean(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := menuTriggerAxeServer(t, renderTriggerMenu())
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {
@@ -735,6 +761,7 @@ func menuAxeScan(t *testing.T, browser context.Context, srvURL, scheme, label st
 }
 
 func TestMenuTriggerAxeNestingControl(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.Menu(ui.MenuConfig{
 		ID: "sm", TriggerHTML: render.HTML(`<button type="button" class="rounded-full">Open user menu</button>`),
 		Items: []ui.MenuItem{{Label: "Profile", Href: "/me"}},
@@ -758,6 +785,7 @@ func TestMenuTriggerAxeNestingControl(t *testing.T) {
 }
 
 func TestMenuLazyAxeClean(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := menuTriggerAxeServer(t, renderLazyMenu())
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {
@@ -781,6 +809,7 @@ func renderCarousel() string {
 }
 
 func TestCarouselAxeClean(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := menuTriggerAxeServer(t, renderCarousel())
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {
@@ -817,6 +846,7 @@ func renderSummaryMenu() string {
 }
 
 func TestMenuTriggerPanelDisplay(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := menuTriggerAxeServer(t, renderTriggerMenu()+"\n"+renderSummaryMenu())
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
@@ -853,6 +883,7 @@ func menuPanelVisible(dst *string, id string) chromedp.Action[chromedp.Void] {
 }
 
 func TestMenuTriggerPanelSubmenuDisplay(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := menuTriggerAxeServer(t, renderTriggerMenu())
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
@@ -918,6 +949,7 @@ func headSheetNames(t *testing.T, url string) map[string]bool {
 }
 
 func TestOfflineToastStylesInFirstDocument(t *testing.T) {
+	t.Parallel()
 	for name, opts := range map[string][]uihost.Option{"inline": nil, "linked": {uihost.WithNoInlineFirstPaint()}} {
 		t.Run(name, func(t *testing.T) {
 			got := headSheetNames(t, toastOfflineServer(t, opts...).URL+"/")
@@ -929,6 +961,7 @@ func TestOfflineToastStylesInFirstDocument(t *testing.T) {
 }
 
 func TestOfflineToastIsStyled(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -998,6 +1031,7 @@ func rowCount(t *testing.T, ctx context.Context) int {
 }
 
 func TestToastStackRisesIntoTheTopLayer(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `document.getElementById('cover').showPopover()`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -1011,6 +1045,7 @@ func TestToastStackRisesIntoTheTopLayer(t *testing.T) {
 }
 
 func TestToastStackLeavesTheTopLayerWhenEmpty(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__toastID = window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
 	mustPollJS(t, ctx, stackHost+`.matches(':popover-open')`, "the stack did not rise for a toast")
@@ -1019,6 +1054,7 @@ func TestToastStackLeavesTheTopLayerWhenEmpty(t *testing.T) {
 }
 
 func TestToastHeldWhileAModalIsOpen(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `document.getElementById('dlg').showModal()`, nil)
 	var id string
@@ -1033,6 +1069,7 @@ func TestToastHeldWhileAModalIsOpen(t *testing.T) {
 }
 
 func TestToastHeldWhileTheStackIsInert(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, stackHost+`.setAttribute('inert', '')`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -1045,6 +1082,7 @@ func TestToastHeldWhileTheStackIsInert(t *testing.T) {
 }
 
 func TestToastHeldWhileAWidgetModalIsOpen(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `(window.__gofastr._modalStack = window.__gofastr._modalStack || []).push('custom')`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -1057,6 +1095,7 @@ func TestToastHeldWhileAWidgetModalIsOpen(t *testing.T) {
 }
 
 func TestToastRisesAgainOverALaterPopover(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'First', ttl: 0})`, nil)
 	mustPollJS(t, ctx, stackHost+`.matches(':popover-open')`, "the stack did not rise for the first toast")
@@ -1078,6 +1117,7 @@ func TestToastRisesAgainOverALaterPopover(t *testing.T) {
 }
 
 func TestToastRowSwappedIntoAStackOpensIt(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `document.querySelector('[data-cui-toast-stack="toasts"]').insertAdjacentHTML('beforeend', '<div id="slot"></div>')`, nil)
 	settle()
@@ -1089,6 +1129,7 @@ func TestToastRowSwappedIntoAStackOpensIt(t *testing.T) {
 }
 
 func TestToastDismissInASlotKeepsTheStackUp(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Kept', ttl: 0})`, nil)
 	evalJS(t, ctx, `document.querySelector('[data-cui-toast-stack="toasts"]').insertAdjacentHTML('beforeend', '<div id="slot"><div data-hui-toast data-hui-toast-id="swapped" role="status">Swapped</div></div>')`, nil)
@@ -1102,6 +1143,7 @@ func TestToastDismissInASlotKeepsTheStackUp(t *testing.T) {
 }
 
 func TestToastShowsOverAFullscreenElement(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `(() => { const b = document.createElement('button'); b.id = 'fs'; b.textContent = 'Fullscreen'; b.addEventListener('click', () => document.getElementById('cover').requestFullscreen()); document.body.prepend(b); })()`, nil)
 	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`fs`)))
@@ -1113,6 +1155,7 @@ func TestToastShowsOverAFullscreenElement(t *testing.T) {
 }
 
 func TestToastStackTheBrowserWillNotRaiseStillDraws(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `HTMLElement.prototype.showPopover = function () { throw new DOMException('refused', 'InvalidStateError'); }`, nil)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
@@ -1123,6 +1166,7 @@ func TestToastStackTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 }
 
 func TestMovedToastStackRisesAgain(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t)
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
 	mustPollJS(t, ctx, stackHost+`.matches(':popover-open')`, "the stack did not rise for a toast")
@@ -1131,6 +1175,7 @@ func TestMovedToastStackRisesAgain(t *testing.T) {
 }
 
 func TestToastStackRisesBeforeTheWidgetRuntimeLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := toastPage(t, chromedptest.Send(network.Enable, network.EnableParams{}), chromedptest.Send(network.SetBlockedURLs, network.SetBlockedURLsParams{URLPatterns: []*network.BlockPattern{{URLPattern: "*://*:*/__gofastr/runtime/widgets.js*", Block: true}}}))
 	settle()
 	var loaded bool
@@ -1207,6 +1252,7 @@ func side(pop, trigger tipRect) string {
 }
 
 func TestTooltipOpensOnItsPreferredSide(t *testing.T) {
+	chromedptest.Parallel(t)
 	cases := []struct {
 		name      string
 		placement ui.TooltipPlacement
@@ -1242,6 +1288,7 @@ func TestTooltipOpensOnItsPreferredSide(t *testing.T) {
 }
 
 func TestTooltipLeavesItsTriggerUncoveredOnANarrowScreen(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, mode := range []tipMode{anchoredKit, fallbackKit} {
 		t.Run(mode.String(), func(t *testing.T) {
 			tip := ui.Tooltip(ui.TooltipConfig{Text: "Opens the settings for this workspace", ID: "tip", Placement: ui.TooltipRight},
@@ -1256,6 +1303,7 @@ func TestTooltipLeavesItsTriggerUncoveredOnANarrowScreen(t *testing.T) {
 }
 
 func TestTooltipDismissalHoldsWhileEitherStays(t *testing.T) {
+	chromedptest.Parallel(t)
 	open := func(t *testing.T) context.Context {
 		ctx := tooltipPage(t, true)
 		mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
@@ -1286,6 +1334,7 @@ func TestTooltipDismissalHoldsWhileEitherStays(t *testing.T) {
 }
 
 func TestTooltipOneOpenAtATime(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	evalJS(t, ctx, cloneTooltip, nil)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
@@ -1297,6 +1346,7 @@ func TestTooltipOneOpenAtATime(t *testing.T) {
 }
 
 func TestTooltipHoverOutlastsFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1308,6 +1358,7 @@ func TestTooltipHoverOutlastsFocus(t *testing.T) {
 }
 
 func TestTooltipFallbackFollowsScrollAndStaysOnScreen(t *testing.T) {
+	chromedptest.Parallel(t)
 	t.Run("scroll", func(t *testing.T) {
 		tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"}, render.HTML(`<button id="trigger" type="button">Save</button>`))
 		ctx := tooltipBodyPage(t, fallbackKit, `<div style="height: 2000px; padding-top: 300px; text-align: center">`+string(tip)+`</div>`, 900, 600)
@@ -1335,6 +1386,7 @@ func TestTooltipFallbackFollowsScrollAndStaysOnScreen(t *testing.T) {
 }
 
 func TestTooltipFallbackHidesWithItsClippedTrigger(t *testing.T) {
+	chromedptest.Parallel(t)
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"}, render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, fallbackKit, `<div id="box" style="overflow: auto; height: 120px; width: 300px; margin: 300px 0 0 200px"><div style="height: 400px; padding-top: 40px">`+string(tip)+`</div></div>`, 900, 700)
 	focusID(t, ctx, "trigger")
@@ -1347,6 +1399,7 @@ func TestTooltipFallbackHidesWithItsClippedTrigger(t *testing.T) {
 }
 
 func TestTooltipStaysAfterATap(t *testing.T) {
+	chromedptest.Parallel(t)
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Ada Lovelace", ID: "tip"},
 		render.HTML(`<span id="trigger" style="display: inline-block; width: 40px; height: 40px; background: #888; border-radius: 50%"></span>`))
 	ctx := tooltipBodyPage(t, anchoredKit, `<div style="padding: 150px 200px">`+string(tip)+`</div>`, 600, 500)
@@ -1369,6 +1422,7 @@ func TestTooltipStaysAfterATap(t *testing.T) {
 }
 
 func TestTooltipClickOnThePopStaysOnThePop(t *testing.T) {
+	chromedptest.Parallel(t)
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Explains the option", ID: "tip", Placement: ui.TooltipBottom},
 		render.HTML(`<span id="trigger" tabindex="0">Remember me</span>`))
 	ctx := tooltipBodyPage(t, anchoredKit, `<label style="display: block; padding: 150px 200px"><input type="checkbox" id="box"> `+string(tip)+`</label>`, 900, 600)
@@ -1385,6 +1439,7 @@ func TestTooltipClickOnThePopStaysOnThePop(t *testing.T) {
 }
 
 func TestTooltipNestedLetsGoOfTheOuter(t *testing.T) {
+	chromedptest.Parallel(t)
 	inner := ui.Tooltip(ui.TooltipConfig{Text: "Inner help", ID: "inner", Placement: ui.TooltipBottom},
 		render.HTML(`<button id="inner-trigger" type="button">Inner</button>`))
 	outer := ui.Tooltip(ui.TooltipConfig{Text: "Outer help", ID: "outer"},
@@ -1405,6 +1460,7 @@ func TestTooltipNestedLetsGoOfTheOuter(t *testing.T) {
 }
 
 func TestTooltipLeavesAnEscapeAlreadyTaken(t *testing.T) {
+	chromedptest.Parallel(t)
 	taker := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__takeEscape) e.preventDefault(); }, true)`})
 		return err
@@ -1420,6 +1476,7 @@ func TestTooltipLeavesAnEscapeAlreadyTaken(t *testing.T) {
 }
 
 func TestHeadlessTooltipWithoutTheKitSheetSitsBesideItsTrigger(t *testing.T) {
+	chromedptest.Parallel(t)
 	tip := headless.Tooltip(headless.TooltipProps{Text: "Saves the draft", ID: "tip", Trigger: render.HTML(`<button id="trigger" type="button">Save</button>`)}, nil)
 	ctx := tooltipBodyPage(t, noKit, `<div style="padding: 40px">`+string(tip)+`</div>`, 900, 600)
 	hoverID(t, ctx, "trigger")
@@ -1434,6 +1491,7 @@ func TestHeadlessTooltipWithoutTheKitSheetSitsBesideItsTrigger(t *testing.T) {
 }
 
 func TestTooltipClickOnThePopGetsItOutOfTheWay(t *testing.T) {
+	chromedptest.Parallel(t)
 	row := func(n string) string {
 		tip := ui.Tooltip(ui.TooltipConfig{Text: "Edits this row and everything in it", ID: "tip" + n},
 			render.HTML(`<button id="edit`+n+`" type="button" onclick="window.__clicks`+n+` = (window.__clicks`+n+` || 0) + 1">Edit</button>`))
@@ -1459,6 +1517,7 @@ func TestTooltipClickOnThePopGetsItOutOfTheWay(t *testing.T) {
 }
 
 func TestTooltipKeepsAnEdgeInForcedColours(t *testing.T) {
+	chromedptest.Parallel(t)
 	forced := chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "forced-colors", Value: "active"}}})
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"}, render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, anchoredKit, `<div style="padding: 200px; text-align: center">`+string(tip)+`</div>`, 900, 600, forced)
@@ -1470,6 +1529,7 @@ func TestTooltipKeepsAnEdgeInForcedColours(t *testing.T) {
 }
 
 func TestTooltipLongTextWrapsOnAPhone(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, mode := range []tipMode{anchoredKit, fallbackKit} {
 		t.Run(mode.String(), func(t *testing.T) {
 			tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft to your workspace without closing the editor, so you can keep writing", ID: "tip"},
@@ -1486,6 +1546,7 @@ func TestTooltipLongTextWrapsOnAPhone(t *testing.T) {
 }
 
 func TestTooltipEscapePassesWhenItsPopIsAlreadyHidden(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1498,6 +1559,7 @@ func TestTooltipEscapePassesWhenItsPopIsAlreadyHidden(t *testing.T) {
 }
 
 func TestTooltipFocusedOneComesBackAfterAHover(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	evalJS(t, ctx, cloneTooltip, nil)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
@@ -1511,6 +1573,7 @@ func TestTooltipFocusedOneComesBackAfterAHover(t *testing.T) {
 }
 
 func TestTooltipGapFollowsTheSpacingToken(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, mode := range []tipMode{anchoredKit, fallbackKit} {
 		t.Run(mode.String(), func(t *testing.T) {
 			tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip", Placement: ui.TooltipBottom},
@@ -1527,6 +1590,7 @@ func TestTooltipGapFollowsTheSpacingToken(t *testing.T) {
 }
 
 func TestTooltipFallbackClipsOnlyOnTheAxisABoxClips(t *testing.T) {
+	chromedptest.Parallel(t)
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"}, render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, fallbackKit, `<div style="overflow-x: clip; overflow-y: visible; height: 40px; width: 300px; margin: 150px 0 0 200px"><div style="padding-top: 80px">`+string(tip)+`</div></div>`, 900, 700)
 	focusID(t, ctx, "trigger")
@@ -1537,6 +1601,7 @@ func TestTooltipFallbackClipsOnlyOnTheAxisABoxClips(t *testing.T) {
 }
 
 func TestTooltipFallbackHidesInAnEmptyClippingBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"}, render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, fallbackKit, `<div id="box" style="overflow: hidden; height: 0; width: 300px; margin: 150px 0 0 200px"><div style="transform: translateY(-10px)">`+string(tip)+`</div></div>`, 900, 700)
 	focusID(t, ctx, "trigger")
@@ -1551,6 +1616,7 @@ func TestTooltipFallbackHidesInAnEmptyClippingBox(t *testing.T) {
 }
 
 func TestTooltipNestedHoverReachesTheOuter(t *testing.T) {
+	chromedptest.Parallel(t)
 	inner := ui.Tooltip(ui.TooltipConfig{Text: "Inner help", ID: "inner", Placement: ui.TooltipBottom},
 		render.HTML(`<button id="inner-trigger" type="button">Inner</button>`))
 	outer := ui.Tooltip(ui.TooltipConfig{Text: "Outer help", ID: "outer"},
@@ -1628,6 +1694,7 @@ func pressEscape(t *testing.T, ctx context.Context) {
 func settle() { time.Sleep(400 * time.Millisecond) }
 
 func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1643,6 +1710,7 @@ func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
 }
 
 func TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1658,6 +1726,7 @@ func TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves(t *testing.T) {
 }
 
 func TestTooltipEscapeDismissesWithoutMovingThePointer(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1680,6 +1749,7 @@ func TestTooltipEscapeDismissesWithoutMovingThePointer(t *testing.T) {
 }
 
 func TestTooltipFollowsFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`#trigger`)))
@@ -1690,6 +1760,7 @@ func TestTooltipFollowsFocus(t *testing.T) {
 }
 
 func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustExecJS(t, ctx, `document.getElementById('dlg').showModal()`)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
@@ -1706,6 +1777,7 @@ func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 }
 
 func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
+	chromedptest.Parallel(t)
 	noAnchor := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`})
 		return err
@@ -1724,6 +1796,7 @@ func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
 }
 
 func TestTooltipEscapeIsConsumed(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__escSeen = 0; document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }); document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }, true)`))
@@ -1739,6 +1812,7 @@ func TestTooltipEscapeIsConsumed(t *testing.T) {
 }
 
 func TestTooltipFocusAndDismissalOutlastThePointer(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1779,6 +1853,7 @@ func gateModule(requested, release chan struct{}) func(mux *http.ServeMux) {
 }
 
 func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, how := range []string{"focus", "hover", "focus and hover", "focus here, hover there"} {
 		t.Run(how, func(t *testing.T) { tooltipOpensForEarlyTrigger(t, how) })
 	}
@@ -1827,6 +1902,7 @@ func tooltipOpensForEarlyTrigger(t *testing.T, how string) {
 }
 
 func TestTooltipEscapePassesWhenItsTooltipIsGone(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1838,6 +1914,7 @@ func TestTooltipEscapePassesWhenItsTooltipIsGone(t *testing.T) {
 }
 
 func TestTooltipDismissedOneLetsTheOpenOneClose(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx := tooltipPage(t, true)
 	mustExecJS(t, ctx, cloneTooltip)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")

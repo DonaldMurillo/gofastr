@@ -27,6 +27,7 @@ import (
 )
 
 func TestBannerSkipsRenderOnDismissCookie(t *testing.T) {
+	t.Parallel()
 	cfg := BannerConfig{Title: "Notice", Dismissible: true, DismissID: "test-note"}
 
 	if h := string(Banner(cfg)); !strings.Contains(h, "Notice") {
@@ -48,6 +49,7 @@ func TestBannerSkipsRenderOnDismissCookie(t *testing.T) {
 }
 
 func TestBannersRenderTheirID(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, string(Banner(BannerConfig{Title: "T", ID: "promo"})), ` id="promo"`)
 	mustContainS(t, string(NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/health", ID: "offline"})), ` id="offline"`)
 }
@@ -66,6 +68,7 @@ func tooltipID(t *testing.T, h render.HTML) string {
 }
 
 func TestTooltipsGetDistinctIDs(t *testing.T) {
+	t.Parallel()
 	page := render.WithIDScope(context.Background())
 	trigger := render.HTML(`<button>?</button>`)
 	a := tooltipID(t, Tooltip(TooltipConfig{Text: "Need help?", Ctx: page}, trigger))
@@ -77,10 +80,12 @@ func TestTooltipsGetDistinctIDs(t *testing.T) {
 }
 
 func TestBannerRequiresTitle(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Banner(BannerConfig{}) })
 }
 
 func TestBannerRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "Banner with unknown Variant should panic")
@@ -91,6 +96,7 @@ func TestBannerRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestBannerVariantsRoleSemantics(t *testing.T) {
+	t.Parallel()
 	info := string(Banner(BannerConfig{Title: "x", Variant: BannerInfo}))
 	mustContainS(t, info, `role="status"`)
 	mustNotContainS(t, info, `role="alert"`)
@@ -104,25 +110,30 @@ func TestBannerVariantsRoleSemantics(t *testing.T) {
 }
 
 func TestBannerDismissibleEmitsButtonAndMarker(t *testing.T) {
+	t.Parallel()
 	h := string(Banner(BannerConfig{Title: "x", Dismissible: true, DismissID: "feature-X-2026"}))
 	mustContainS(t, h, "data-hui-system-dismiss", `data-hui-system-id="feature-X-2026"`, `aria-label="Dismiss"`)
 }
 
 func TestBannerNotDismissibleByDefault(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Banner(BannerConfig{Title: "x"}), "data-hui-system-dismiss")
 }
 
 func TestBannerActionRenders(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Banner(BannerConfig{Title: "Heads up", Action: Link(LinkConfig{Href: "/x", Text: "Go"})}), "fui-banner__action", `href="/x"`)
 }
 
 func TestBannerCSSAvoidsDecorativeSideStripe(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&bannerStyle)
 	mustNotContainS(t, css, "border-left:", "border-left-color")
 	mustContainS(t, css, "--ui-banner-accent")
 }
 
 func TestBannerExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := Banner(BannerConfig{Title: "Heads up", ExtraAttrs: map[string]string{"data-test": "hook", "role": "evil", "Class": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `role="status"`)
@@ -130,6 +141,7 @@ func TestBannerExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestBannerCSSStacksTheActionInNarrowContainers(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&bannerStyle)
 	i := strings.Index(css, "@container fui-banner (inline-size <= 30rem)")
 	fatalIf(t, i < 0, "bannerCSS has no narrow-container rule:\n%s", css)
@@ -173,6 +185,7 @@ func TestBellTriggerRequestLocale(t *testing.T) {
 }
 
 func TestBellTriggerKeepsCallerText(t *testing.T) {
+	t.Parallel()
 	cfg := NotificationBellConfig{Name: "inbox", Href: "/inbox", Label: "Delivery alerts", EmptyText: "All delivered"}
 	ctx := frenchWords(map[i18n.Phrase]string{i18nui.NotificationEmpty: "Aucune notification"})
 	_, body := NotificationBell(cfg)
@@ -183,6 +196,7 @@ func TestBellTriggerKeepsCallerText(t *testing.T) {
 }
 
 func TestConfirmActionTrigger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ConfirmAction(ConfirmActionConfig{Name: "delete-user-1", TriggerLabel: "Delete", Title: "Delete user?", Body: "Permanent.", RPCPath: "/users/1/delete"})
 	out := string(trigger)
 	wants := []string{`<button`, `data-cui-open="delete-user-1"`, `fui-button fui-button--danger`, `>Delete</button>`}
@@ -192,6 +206,7 @@ func TestConfirmActionTrigger(t *testing.T) {
 }
 
 func TestConfirmActionPanics(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  ConfirmActionConfig
@@ -210,11 +225,13 @@ func TestConfirmActionPanics(t *testing.T) {
 }
 
 func TestConfirmActionVariant(t *testing.T) {
+	t.Parallel()
 	trigger, _ := ConfirmAction(ConfirmActionConfig{Name: "save-draft", TriggerLabel: "Save", TriggerVariant: "primary", Title: "Save?", Body: "Now?", RPCPath: "/save"})
 	mustContain(t, trigger, "fui-button--primary")
 }
 
 func TestConfirmActionSlotRendersAlertdialog(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{Name: "delete-row-9", TriggerLabel: "Delete", Title: "Delete row?", Body: "This cannot be undone.", RPCPath: "/row/9"})
 	d := b.Definition()
 	mustTrue(t, d.Role == "alertdialog", "expected Role=alertdialog, got %q", d.Role)
@@ -236,6 +253,7 @@ func TestConfirmActionSlotRendersAlertdialog(t *testing.T) {
 }
 
 func TestConfirmActionCancelUsesWidgetCloseAction(t *testing.T) {
+	t.Parallel()
 	_, modal := ConfirmAction(ConfirmActionConfig{Name: "delete-item", TriggerLabel: "Delete", Title: "Delete item?", Body: "Cannot undo.", RPCPath: "/items/1"})
 	body := string(modal.Definition().Slots[0].Component.Render())
 	cancelIdx := strings.Index(body, ">Cancel<")
@@ -258,6 +276,7 @@ func substringFromTag(html, tagOpen string, idx int) string {
 }
 
 func TestConfirmActionAutofocusConfirm(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name: "apply-1", TriggerLabel: "Apply", TriggerVariant: "primary", Title: "Apply?", Body: "Looks good?",
 		RPCPath: "/apply", AutofocusConfirm: true,
@@ -270,6 +289,7 @@ func TestConfirmActionAutofocusConfirm(t *testing.T) {
 }
 
 func TestConfirmActionSuccessSignal(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name: "delete-row-1", TriggerLabel: "Delete", Title: "Delete row?", Body: "Permanent.", RPCPath: "/row/1/delete",
 		SuccessSignal: "row-list",
@@ -282,12 +302,14 @@ func TestConfirmActionSuccessSignal(t *testing.T) {
 }
 
 func TestConfirmActionNoSignalByDefault(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{Name: "fire-and-forget", TriggerLabel: "Go", Title: "Go?", Body: "Now?", RPCPath: "/go"})
 	body := string(b.Definition().Slots[0].Component.Render())
 	mustNotContainS(t, body, "data-cui-rpc-signal")
 }
 
 func TestConfirmActionSuccessSignalRejectedNames(t *testing.T) {
+	t.Parallel()
 	bad := []string{`x"],[data-cui-signal="secret`, `na"me`, `with space`, `hash#`, `dot.name`, `[bracket]`, `preserved"quote`, `non-ascii-é`, `back\slash`}
 	for _, name := range bad {
 		t.Run("bad/"+name, func(t *testing.T) {
@@ -306,6 +328,7 @@ func TestConfirmActionSuccessSignalRejectedNames(t *testing.T) {
 }
 
 func TestConfirmActionExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	_, b := ConfirmAction(ConfirmActionConfig{
 		Name: "delete-x", TriggerLabel: "Delete", Title: "Delete?", Body: "Sure?", RPCPath: "/x",
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -372,6 +395,7 @@ func consentButtons(doc *html.Node) []*html.Node {
 }
 
 func TestConsentRejectAsProminentAsAccept(t *testing.T) {
+	t.Parallel()
 	doc := parseConsent(t, string(ConsentBanner(consentTestConfig(context.Background()))))
 	var reject, accept *html.Node
 	order := []string{}
@@ -400,6 +424,7 @@ func TestConsentRejectAsProminentAsAccept(t *testing.T) {
 }
 
 func TestConsentBannerIsANamedRegion(t *testing.T) {
+	t.Parallel()
 	out := string(ConsentBanner(consentTestConfig(context.Background())))
 	doc := parseConsent(t, out)
 	var section *html.Node
@@ -432,6 +457,7 @@ func consentText(n *html.Node) string {
 }
 
 func TestConsentBannerFormWiring(t *testing.T) {
+	t.Parallel()
 	ctx, token := ctxWithCSRFToken(t)
 	out := string(ConsentBanner(consentTestConfig(ctx)))
 	for _, want := range []string{
@@ -448,6 +474,7 @@ func TestConsentBannerFormWiring(t *testing.T) {
 }
 
 func TestConsentPostsFrom(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	if out := string(ConsentBanner(cfg)); strings.Contains(out, `name="from"`) || strings.Contains(out, `name="policy"`) {
 		t.Error("an empty From or Policy is posted")
@@ -462,6 +489,7 @@ func TestConsentPostsFrom(t *testing.T) {
 }
 
 func TestConsentEnterSavesTheBoxes(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	for name, out := range map[string]render.HTML{"banner": ConsentBanner(cfg), "settings": ConsentSettings(cfg)} {
 		forms := consentFormsWithBoxes(parseConsent(t, string(out)))
@@ -492,6 +520,7 @@ func consentHasBox(form *html.Node) bool {
 }
 
 func TestConsentSettingsRejectLooksLikeAccept(t *testing.T) {
+	t.Parallel()
 	class := map[string]string{}
 	for _, b := range consentButtons(parseConsent(t, string(ConsentSettings(consentTestConfig(context.Background()))))) {
 		v, _ := consentAttr(b, "value")
@@ -501,6 +530,7 @@ func TestConsentSettingsRejectLooksLikeAccept(t *testing.T) {
 }
 
 func TestConsentOptionalBoxesStartOff(t *testing.T) {
+	t.Parallel()
 	doc := parseConsent(t, string(ConsentBanner(consentTestConfig(context.Background()))))
 	var boxes []*html.Node
 	consentWalk(doc, func(n *html.Node) {
@@ -527,6 +557,7 @@ func TestConsentOptionalBoxesStartOff(t *testing.T) {
 }
 
 func TestConsentNoticeModeIsAStrip(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	cfg.Categories = nil
 	cfg.Notice = true
@@ -542,6 +573,7 @@ func TestConsentNoticeModeIsAStrip(t *testing.T) {
 }
 
 func TestConsentPostsAsADocument(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	notice := cfg
 	notice.Notice, notice.Categories = true, nil
@@ -551,6 +583,7 @@ func TestConsentPostsAsADocument(t *testing.T) {
 }
 
 func TestConsentSettingsShowsCurrentChoice(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	cfg.Categories[1].Checked = true
 	out := string(ConsentSettings(cfg))
@@ -568,6 +601,7 @@ func TestConsentSettingsShowsCurrentChoice(t *testing.T) {
 }
 
 func TestConsentHasNoBespokeCSS(t *testing.T) {
+	t.Parallel()
 	for _, e := range registry.All() {
 		mustNotContainS(t, e.Name, "consent")
 	}
@@ -581,6 +615,7 @@ func TestConsentHasNoBespokeCSS(t *testing.T) {
 }
 
 func TestConsentConfigRefusesMissingFields(t *testing.T) {
+	t.Parallel()
 	for name, mut := range map[string]func(*ConsentBannerConfig){
 		"no title":    func(c *ConsentBannerConfig) { c.Title = "" },
 		"no action":   func(c *ConsentBannerConfig) { c.Action = "" },
@@ -596,6 +631,7 @@ func TestConsentConfigRefusesMissingFields(t *testing.T) {
 }
 
 func TestConsentForwardsExtraAttrs(t *testing.T) {
+	t.Parallel()
 	cfg := consentTestConfig(context.Background())
 	cfg.ExtraAttrs = map[string]string{"data-track": "consent", "data-cui-rpc": "/evil", "style": "display:none"}
 	notice := cfg
@@ -607,6 +643,7 @@ func TestConsentForwardsExtraAttrs(t *testing.T) {
 }
 
 func TestConsentBodyCarriesThePolicyLink(t *testing.T) {
+	t.Parallel()
 	out := string(ConsentBanner(consentTestConfig(context.Background())))
 	doc := parseConsent(t, out)
 	var desc string
@@ -619,6 +656,7 @@ func TestConsentBodyCarriesThePolicyLink(t *testing.T) {
 }
 
 func TestRetryBannerRequiresHealth(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic without HealthEndpoint")
@@ -628,6 +666,7 @@ func TestRetryBannerRequiresHealth(t *testing.T) {
 }
 
 func TestRetryBannerRefusesUnsafeHealth(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic on a javascript: HealthEndpoint")
@@ -637,16 +676,19 @@ func TestRetryBannerRefusesUnsafeHealth(t *testing.T) {
 }
 
 func TestRetryBannerHiddenByDefault(t *testing.T) {
+	t.Parallel()
 	mustContain(t, NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/health"}), "hidden=")
 }
 
 func TestRetryBannerAttrs(t *testing.T) {
+	t.Parallel()
 	got := string(NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/health", Title: "Offline"}))
 	mustContainS(t, got, `data-cui-comp="ui-network-retry-banner"`, `role="alert"`, `href="/health"`, `data-hui-network-retry=""`, `data-hui-system-offline=""`, `data-hui-system=""`, "Offline")
 	mustNotContainS(t, got, "aria-live=")
 }
 
 func TestRetryBannerDefaults(t *testing.T) {
+	t.Parallel()
 	got := string(NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/h"}))
 	for _, want := range []string{
 		`data-hui-system-offline=""`, // default
@@ -658,15 +700,18 @@ func TestRetryBannerDefaults(t *testing.T) {
 }
 
 func TestRetryBannerCustomRetryLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/h", RetryLabel: "Try again"}), "Try again")
 }
 
 func TestRetryBannerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := NetworkRetryBanner(NetworkRetryBannerConfig{HealthEndpoint: "/health", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "banner root")
 }
 
 func TestNotificationDismissIsGhost(t *testing.T) {
+	t.Parallel()
 	css := notificationCSS(style.DefaultTheme())
 	sel := `[data-cui-comp="ui-notification"] .fui-notification__dismiss`
 	body := ruleBody(t, css, sel)
@@ -677,16 +722,19 @@ func TestNotificationDismissIsGhost(t *testing.T) {
 }
 
 func TestNotificationRequiresTitle(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Notification(NotificationConfig{}) })
 }
 
 func TestNotificationDefaultsToInfo(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "Hello"}))
 	mustContainS(t, h, "fui-notification--info")
 	mustNotContainS(t, h, `role="alert"`)
 }
 
 func TestNotificationRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Errorf("expected panic for unknown Notification Variant, got none")
@@ -696,6 +744,7 @@ func TestNotificationRejectsUnknownVariant(t *testing.T) {
 }
 
 func TestNotificationDangerGetsAlertRole(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "x", Variant: StatusDanger}))
 	mustContainS(t, h, `role="alert"`)
 	mustNotContainS(t, h, `aria-live=`)
@@ -703,6 +752,7 @@ func TestNotificationDangerGetsAlertRole(t *testing.T) {
 }
 
 func TestNotificationVariantsRenderClass(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusSuccess, StatusWarning, StatusInfo, StatusNeutral} {
 		h := string(Notification(NotificationConfig{Title: "x", Variant: v}))
 		want := "fui-notification--" + string(v)
@@ -714,6 +764,7 @@ func TestNotificationVariantsRenderClass(t *testing.T) {
 }
 
 func TestNotificationDismissLink(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{
 		Title: "Saved", Variant: StatusSuccess, DismissHref: "/notif/dismiss/123",
 		Island: headless.Island{Endpoint: "/island/notifications", Signal: "notifications"},
@@ -725,14 +776,17 @@ func TestNotificationDismissLink(t *testing.T) {
 }
 
 func TestNotificationOmitsDismissWhenNoHref(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Notification(NotificationConfig{Title: "x"}), "fui-notification__dismiss")
 }
 
 func TestNotificationBodyRenders(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Notification(NotificationConfig{Title: "Saved", Body: "All changes persisted."}), "All changes persisted.")
 }
 
 func TestNotificationPositionAddsFloatingClasses(t *testing.T) {
+	t.Parallel()
 	cases := map[NotificationPosition]string{
 		NotificationTopRight: "fui-notification--at-top-right", NotificationTopLeft: "fui-notification--at-top-left",
 		NotificationBottomRight: "fui-notification--at-bottom-right", NotificationBottomLeft: "fui-notification--at-bottom-left",
@@ -744,10 +798,12 @@ func TestNotificationPositionAddsFloatingClasses(t *testing.T) {
 }
 
 func TestNotificationInlineHasNoFloatingClass(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Notification(NotificationConfig{Title: "x"}), "fui-notification--floating")
 }
 
 func TestNotificationGlyphPerVariant(t *testing.T) {
+	t.Parallel()
 	cases := map[StatusVariant]string{StatusSuccess: "✓", StatusWarning: "!", StatusDanger: "✕", StatusInfo: "i", StatusNeutral: "•"}
 	for v, want := range cases {
 		got := notificationGlyph(v)
@@ -756,27 +812,33 @@ func TestNotificationGlyphPerVariant(t *testing.T) {
 }
 
 func TestNotificationExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Notification(NotificationConfig{Title: "Saved", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "notification root")
 }
 
 func TestNotificationBellRequiresHref(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { NotificationBell(NotificationBellConfig{Name: "nb", Label: "x"}) })
 }
 
 func TestNotificationBellRefusesHashHref(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { NotificationBell(NotificationBellConfig{Name: "nb", Label: "x", Href: "#"}) })
 }
 
 func TestNotificationBellRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { NotificationBell(NotificationBellConfig{Label: "x"}) })
 }
 
 func TestNotificationBellRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { NotificationBell(NotificationBellConfig{Name: "x"}) })
 }
 
 func TestBellRowHrefDropsUnsafeScheme(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"javascript:alert(1)", "data:text/html,<x>"} {
 		h := string(renderBellRow(NotificationItem{Title: "T", Href: payload}))
 		low := strings.ToLower(h)
@@ -788,36 +850,42 @@ func TestBellRowHrefDropsUnsafeScheme(t *testing.T) {
 }
 
 func TestNotificationBellEmitsButtonWithAnchorTrigger(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "bell", Label: "Notifications", Href: "/notifications"})
 	h := string(trigger)
 	mustContainS(t, h, `<a `, `href="/notifications"`, `data-cui-open="bell"`, `data-cui-popover-anchor="bottom"`, `aria-label="Notifications: 0 unread notifications"`)
 }
 
 func TestNotificationBellBadgeHiddenAtZero(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "bell", Label: "x", UnreadCount: 0, Href: "/notifications"})
 	h := string(trigger)
 	mustNotContainS(t, h, `fui-notification-bell__badge"`)
 }
 
 func TestNotificationBellBadgeRendersCount(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "bell", Label: "x", UnreadCount: 7, Href: "/notifications"})
 	h := string(trigger)
 	mustContainS(t, h, `fui-notification-bell__badge"`, ">7<")
 }
 
 func TestNotificationBellBadgeOverflow(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "bell", Label: "x", UnreadCount: 250, Href: "/notifications"})
 	h := string(trigger)
 	mustContainS(t, h, ">250<")
 }
 
 func TestNotificationBellSignalBindings(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "bell", Label: "x", SignalUnread: "unread-count", SignalList: "notification-list", Href: "/notifications"})
 	h := string(trigger)
 	mustContainS(t, h, `data-cui-signal="unread-count"`)
 }
 
 func TestNotificationBellReturnsPopoverBuilder(t *testing.T) {
+	t.Parallel()
 	_, pop := NotificationBell(NotificationBellConfig{Name: "bell", Label: "x", Href: "/notifications"})
 	fatalIf(t, pop == nil, "NotificationBell should return non-nil *widget.Builder")
 	def := pop.Definition()
@@ -825,6 +893,7 @@ func TestNotificationBellReturnsPopoverBuilder(t *testing.T) {
 }
 
 func TestNotificationBellExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{
 		Name: "nb", Label: "Notifications", UnreadCount: 3, Href: "/notifications",
 		ExtraAttrs: map[string]string{"data-test": "hook", "type": "evil", "Class": "evil"},
@@ -836,12 +905,14 @@ func TestNotificationBellExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestNotificationBellZeroUnreadDropsDescribedbyVariant(t *testing.T) {
+	t.Parallel()
 	trigger, _ := NotificationBell(NotificationBellConfig{Name: "nb", Label: "Notifications", Href: "/notifications", ExtraAttrs: map[string]string{"ARIA-DESCRIBEDBY": "evil"}})
 	root := string(trigger)[:strings.Index(string(trigger), ">")+1]
 	mustNotContainS(t, strings.ToLower(root), "aria-describedby")
 }
 
 func TestPollingIndicator_DefaultRendersLiveLabelAndDot(t *testing.T) {
+	t.Parallel()
 	got := string(PollingIndicator(PollingIndicatorConfig{}))
 	checks := []string{
 		"ui-polling-indicator", "fui-polling-indicator__dot",
@@ -854,26 +925,31 @@ func TestPollingIndicator_DefaultRendersLiveLabelAndDot(t *testing.T) {
 }
 
 func TestPollingIndicator_CustomLabel(t *testing.T) {
+	t.Parallel()
 	got := string(PollingIndicator(PollingIndicatorConfig{Label: "Syncing"}))
 	mustContainS(t, got, "Syncing")
 	mustNotContainS(t, got, ">Live<")
 }
 
 func TestPollingIndicator_PausedVariant(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(PollingIndicator(PollingIndicatorConfig{Paused: true})), "fui-polling-indicator--paused")
 }
 
 func TestPollingIndicator_CSSRegistered(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, pollingIndicatorCSSText, ".fui-polling-indicator", ".fui-polling-indicator__dot", ".fui-polling-indicator--paused", "prefers-reduced-motion")
 }
 
 func TestPollingIndicatorExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PollingIndicator(PollingIndicatorConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSkeletonCard_RendersCardWithSkeletonLines(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonCard(SkeletonCardConfig{}))
 	checks := []string{
 		"fui-card",           // wrapped in a Card surface
@@ -888,6 +964,7 @@ func TestSkeletonCard_RendersCardWithSkeletonLines(t *testing.T) {
 }
 
 func TestSkeletonPresets_HiddenBarsOneAnnouncement(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]string{
 		"card":   string(SkeletonCard(SkeletonCardConfig{BodyLines: 5, ShowFooter: true})),
 		"row":    string(SkeletonRow(SkeletonRowConfig{})),
@@ -901,6 +978,7 @@ func TestSkeletonPresets_HiddenBarsOneAnnouncement(t *testing.T) {
 }
 
 func TestSkeletonCard_BodyLines(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonCard(SkeletonCardConfig{BodyLines: 4, ShowFooter: true}))
 	if n := strings.Count(got, `class="fui-skeleton__line"`); n != 6 { // title + 4 body + footer
 		t.Errorf("expected 6 bars (title + 4 body + footer), got %d:\n%s", n, got)
@@ -909,6 +987,7 @@ func TestSkeletonCard_BodyLines(t *testing.T) {
 }
 
 func TestSkeletonCard_FooterOptional(t *testing.T) {
+	t.Parallel()
 	withFooter := string(SkeletonCard(SkeletonCardConfig{ShowFooter: true}))
 	withoutFooter := string(SkeletonCard(SkeletonCardConfig{}))
 	mustContainS(t, withFooter, "data-hui-skeleton-last")
@@ -918,6 +997,7 @@ func TestSkeletonCard_FooterOptional(t *testing.T) {
 }
 
 func TestSkeletonPresets_LabelCustomAndLocalised(t *testing.T) {
+	t.Parallel()
 	custom := string(SkeletonCard(SkeletonCardConfig{Label: "Loading the invoice"}))
 	mustContainS(t, custom, "Loading the invoice")
 	mustNotContainS(t, custom, "Loading…")
@@ -931,10 +1011,12 @@ func TestSkeletonPresets_LabelCustomAndLocalised(t *testing.T) {
 }
 
 func TestSkeletonCard_RespectsCustomClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, SkeletonCard(SkeletonCardConfig{Class: "my-custom"}), "my-custom")
 }
 
 func TestSkeletonRow_RendersLabelValueChevron(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonRow(SkeletonRowConfig{}))
 	checks := []string{
 		"fui-skeleton-row",
@@ -949,10 +1031,12 @@ func TestSkeletonRow_RendersLabelValueChevron(t *testing.T) {
 }
 
 func TestSkeletonRow_NoChevron(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, SkeletonRow(SkeletonRowConfig{HideChevron: true}), "fui-skeleton-row--chevron")
 }
 
 func TestSkeletonAvatar_RendersCircleAndLines(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonAvatar(SkeletonAvatarConfig{}))
 	if n := strings.Count(got, `class="fui-skeleton__line"`); n != 3 { // circle + name + sub
 		t.Errorf("expected 3 bars (circle, name, sub), got %d:\n%s", n, got)
@@ -963,24 +1047,28 @@ func TestSkeletonAvatar_RendersCircleAndLines(t *testing.T) {
 }
 
 func TestSkeletonCardExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkeletonCard(SkeletonCardConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSkeletonRowExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkeletonRow(SkeletonRowConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSkeletonAvatarExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := SkeletonAvatar(SkeletonAvatarConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSkeletonPresets_CSSCarriesThePatternPins(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, skeletonPresetsCSS, "@keyframes fui-skeleton-shimmer", "prefers-reduced-motion", ".fui-skeleton-avatar > .fui-skeleton__line:first-child")
 	circle := ".fui-skeleton-avatar > .fui-skeleton__line:first-child"
 	at := strings.Index(skeletonPresetsCSS, circle)
@@ -989,11 +1077,13 @@ func TestSkeletonPresets_CSSCarriesThePatternPins(t *testing.T) {
 }
 
 func TestSkeletonCardKeepsThePatternWidths(t *testing.T) {
+	t.Parallel()
 	css := skeletonPresetsCSS
 	mustContainS(t, css, ".fui-skeleton-card > .fui-skeleton__line[data-hui-skeleton-last]:nth-child(n+3) { inline-size: 65%;", ".fui-skeleton-card--footed > .fui-skeleton__line[data-hui-skeleton-last] { inline-size: 35%;")
 }
 
 func TestSkeletonTimelineRowsAndRail(t *testing.T) {
+	t.Parallel()
 	got := string(SkeletonTimeline(SkeletonTimelineConfig{}))
 	mustContainS(t, got, `data-hui-lines="12"`)
 	mustCount(t, got, `class="fui-skeleton__line`, 12)
@@ -1004,33 +1094,39 @@ func TestSkeletonTimelineRowsAndRail(t *testing.T) {
 }
 
 func TestSkeletonRowChevronFollowsDirection(t *testing.T) {
+	t.Parallel()
 	rule := `.fui-skeleton-row--chevron:dir(rtl)::after { transform: rotate(-45deg); }`
 	mustContainS(t, skeletonPresetsCSS, rule)
 }
 
 func TestSpinnerDefaultsRingMd(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{})
 	mustContain(t, h, `data-cui-comp="ui-spinner"`, `role="status"`, "fui-spinner__ring", "Loading…")
 	mustNotContain(t, h, "fui-spinner--md")
 }
 
 func TestSpinnerCustomLabel(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Label: "Saving"})
 	mustContain(t, h, "Saving")
 }
 
 func TestSpinnerSizeAndInlineVariants(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Size: SpinnerLg, Inline: true})
 	mustContain(t, h, "fui-spinner--lg", "fui-spinner--inline")
 }
 
 func TestSpinnerDotsVariant(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Variant: SpinnerDots})
 	mustContain(t, h, "fui-spinner__dots", "fui-spinner__dot")
 	mustNotContain(t, h, "fui-spinner__ring")
 }
 
 func TestSpinnerGridVariantRendersNineCells(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{Variant: SpinnerGrid})
 	mustContain(t, h, "fui-spinner__grid")
 	count := strings.Count(string(h), `class="fui-spinner__cell"`)
@@ -1039,33 +1135,39 @@ func TestSpinnerGridVariantRendersNineCells(t *testing.T) {
 }
 
 func TestSpinnerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Spinner(SpinnerConfig{ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestSpinnerWritesNoLiveOrBusy(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Spinner(SpinnerConfig{}), "aria-live", "aria-busy")
 }
 
 func TestStatusPillRendersLabelAndMarker(t *testing.T) {
+	t.Parallel()
 	h := StatusPill(StatusPillConfig{Label: "Get started · v0.0.4"})
 	mustContain(t, h, `data-cui-comp="ui-status-pill"`, "Get started · v0.0.4")
 }
 
 func TestStatusPillDotOptIn(t *testing.T) {
+	t.Parallel()
 	with := string(StatusPill(StatusPillConfig{Label: "x", Dot: true}))
 	mustContainS(t, with, "fui-status-pill__dot")
 	mustNotContain(t, StatusPill(StatusPillConfig{Label: "x"}), "fui-status-pill__dot")
 }
 
 func TestStatusPillAccentToneModifier(t *testing.T) {
+	t.Parallel()
 	h := string(StatusPill(StatusPillConfig{Label: "x", Tone: StatusPillAccent}))
 	mustContainS(t, h, "fui-status-pill--accent")
 	mustNotContain(t, StatusPill(StatusPillConfig{Label: "x"}), "fui-status-pill--accent")
 }
 
 func TestStatusPillRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("StatusPill with neither Label nor Slice should panic")
@@ -1075,6 +1177,7 @@ func TestStatusPillRequiresLabel(t *testing.T) {
 }
 
 func TestStatusPillRejectsUnknownTone(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("StatusPill with unknown Tone should panic")
@@ -1084,16 +1187,19 @@ func TestStatusPillRejectsUnknownTone(t *testing.T) {
 }
 
 func TestStatusPillExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := StatusPill(StatusPillConfig{Label: "v0.1.0", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "StatusPill root")
 }
 
 func TestStatusPillHonorsHidden(t *testing.T) {
+	t.Parallel()
 	css := flatCSS(sheetCSS(&statusPillStyle))
 	mustContainS(t, css, `[data-cui-comp="ui-status-pill"][hidden]:not([hidden="until-found"]) { display: none; }`)
 }
 
 func TestStatusPillAndFactBoxKeepTheirHostKnobs(t *testing.T) {
+	t.Parallel()
 	pill := sheetCSS(&statusPillStyle)
 	mustContainS(t, pill, "var(--ui-status-pill-accent-border,")
 	box := sheetCSS(&factBoxStyle)
@@ -1109,6 +1215,7 @@ var (
 )
 
 func TestStatusPillSliceBindsTheLabel(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	statusPillState.Seed(ctx, "Degraded")
 	h := string(StatusPill(StatusPillConfig{Slice: statusPillState, Ctx: ctx, Dot: true, Tone: StatusPillAccent}))
@@ -1124,6 +1231,7 @@ func TestStatusPillSliceBindsTheLabel(t *testing.T) {
 }
 
 func TestStatusPillComputedSliceKeepsItsReducer(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	statusPillDerived.Seed(ctx, "All clear")
 	h := string(StatusPill(StatusPillConfig{Slice: statusPillDerived, Ctx: ctx, Label: "ignored"}))
@@ -1132,6 +1240,7 @@ func TestStatusPillComputedSliceKeepsItsReducer(t *testing.T) {
 }
 
 func TestStatusPillSliceRefusesExtraAttrWiring(t *testing.T) {
+	t.Parallel()
 	h := string(StatusPill(StatusPillConfig{Slice: statusPillState, ExtraAttrs: corehtml.Attrs{"data-cui-signal": "other", "aria-live": "polite"}}))
 	mustNotContainS(t, h, `data-cui-signal="other"`)
 	mustContainS(t, h, `aria-live="polite"`)
@@ -1151,12 +1260,14 @@ func bannerSystemID(t *testing.T, h render.HTML) string {
 }
 
 func TestSweepFeedbackDismissCookieMatchesTheModule(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile("../headless/behavior.js")
 	mustNoErr(t, err)
 	mustContainS(t, string(js), `'`+bannerDismissCookiePrefix+`' + encodeURIComponent(id)`)
 }
 
 func TestSweepFeedbackBannerIdentityIsStable(t *testing.T) {
+	t.Parallel()
 	base := BannerConfig{Title: "Maintenance", Body: "Tonight at nine"}
 	first := bannerSystemID(t, Banner(base))
 	if again := bannerSystemID(t, Banner(base)); again != first {
@@ -1179,12 +1290,14 @@ func TestSweepFeedbackBannerIdentityIsStable(t *testing.T) {
 }
 
 func TestSweepFeedbackNotificationIDKeepsItsClasses(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "x", ID: "n1", Class: "mine", Position: NotificationTopRight}))
 	root := h[:strings.IndexByte(h, '>')+1]
 	mustContainS(t, root, `id="n1"`, "mine", "fui-notification--floating", "fui-notification--at-top-right")
 }
 
 func TestSweepFeedbackNotificationRegisteredVariantKeepsTheInfoTone(t *testing.T) {
+	t.Parallel()
 	h := string(Notification(NotificationConfig{Title: "Beta", Variant: testBetaStatus}))
 	root := h[:strings.IndexByte(h, '>')+1]
 	mustContainS(t, root, "fui-notification--info", "fui-notification--beta", `role="status"`)
@@ -1192,6 +1305,7 @@ func TestSweepFeedbackNotificationRegisteredVariantKeepsTheInfoTone(t *testing.T
 }
 
 func TestSweepFeedbackNotificationWarningInterrupts(t *testing.T) {
+	t.Parallel()
 	for v, role := range map[StatusVariant]string{StatusWarning: "alert", StatusDanger: "alert", StatusInfo: "status", StatusSuccess: "status", StatusNeutral: "status"} {
 		h := string(Notification(NotificationConfig{Title: "x", Variant: v}))
 		mustContainS(t, h, `role="`+role+`"`)
@@ -1199,6 +1313,7 @@ func TestSweepFeedbackNotificationWarningInterrupts(t *testing.T) {
 }
 
 func TestSweepFeedbackToastTriggerFieldsMatchTheModule(t *testing.T) {
+	t.Parallel()
 	js, err := os.ReadFile("../headless/feedback.js")
 	mustNoErr(t, err)
 	typ := reflect.TypeFor[ToastTrigger]()
@@ -1219,16 +1334,19 @@ func toastHeader(t *testing.T, existing string, add ToastTrigger) []ToastTrigger
 }
 
 func TestSweepFeedbackAddToastKeepsAManualObject(t *testing.T) {
+	t.Parallel()
 	got := toastHeader(t, `{"title":"manual"}`, ToastTrigger{Title: "mine"})
 	fatalIf(t, len(got) != 2 || got[0].Title != "manual" || got[1].Title != "mine", "a single-object header was not kept before the new toast: %+v", got)
 }
 
 func TestSweepFeedbackAddToastDropsAMalformedArray(t *testing.T) {
+	t.Parallel()
 	got := toastHeader(t, `[{"title":"half"},{"title":5}]`, ToastTrigger{Title: "mine"})
 	fatalIf(t, len(got) != 1 || got[0].Title != "mine", "a malformed array header was not dropped whole: %+v", got)
 }
 
 func TestSweepFeedbackToastTemplateCarriesEveryVariant(t *testing.T) {
+	t.Parallel()
 	tpl := string(toastTemplate(context.Background()))
 	const key = `data-hui-toast-variants="`
 	i := strings.Index(tpl, key)
@@ -1247,21 +1365,25 @@ func TestSweepFeedbackToastTemplateCarriesEveryVariant(t *testing.T) {
 }
 
 func TestSweepFeedbackTooltipSkipsLeadingComments(t *testing.T) {
+	t.Parallel()
 	h := string(Tooltip(TooltipConfig{Text: "x", Ctx: render.WithIDScope(context.Background())}, render.HTML(` <!-- a > b --><button>Hi</button>`)))
 	mustContainS(t, h, `<!-- a > b --><button aria-describedby="tip-x">`)
 }
 
 func TestSweepFeedbackTooltipSplicesBeforeASelfClose(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Tooltip(TooltipConfig{Text: "x", Ctx: render.WithIDScope(context.Background())}, render.HTML(`<input type="text"/>`)), `<input type="text" aria-describedby="tip-x"/>`)
 }
 
 func TestSweepFeedbackPollingIndicatorOwnsItsLiveRegion(t *testing.T) {
+	t.Parallel()
 	h := string(PollingIndicator(PollingIndicatorConfig{ExtraAttrs: map[string]string{"role": "alert", "aria-live": "assertive", "data-test": "hook"}}))
 	root := h[:strings.IndexByte(h, '>')+1]
 	mustContainS(t, root, `role="status"`, `aria-live="polite"`, `data-test="hook"`)
 }
 
 func TestSweepFeedbackBellSignalListSwapsTheList(t *testing.T) {
+	t.Parallel()
 	h := string((&notificationBellSlot{name: "bell", label: "Inbox", emptyText: "none", signalList: "inbox.list"}).Render())
 	if !strings.Contains(h, `class="fui-notification-bell__body" data-cui-signal="inbox.list" data-cui-signal-mode="html"`) {
 		t.Fatalf("SignalList did not bind the list body as html:\n%s", h)
@@ -1271,6 +1393,7 @@ func TestSweepFeedbackBellSignalListSwapsTheList(t *testing.T) {
 }
 
 func TestSweepFeedbackSkeletonModifiersMarkTheShape(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, html, class string
 		want              bool
@@ -1286,6 +1409,7 @@ func TestSweepFeedbackSkeletonModifiersMarkTheShape(t *testing.T) {
 }
 
 func TestSweepFeedbackSkeletonLineIsOneBar(t *testing.T) {
+	t.Parallel()
 	h := string(SkeletonLine(SkeletonLineConfig{}))
 	if n := strings.Count(h, `class="fui-skeleton__line"`); n != 1 {
 		t.Fatalf("SkeletonLine draws %d bars, want 1:\n%s", n, h)
@@ -1293,36 +1417,43 @@ func TestSweepFeedbackSkeletonLineIsOneBar(t *testing.T) {
 }
 
 func TestTooltipRequiresText(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Tooltip(TooltipConfig{}, render.Text("x")) })
 }
 
 func TestTooltipWrapsTriggerAndAddsAriaDescribedBy(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button class="fui-button">Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", Ctx: render.WithIDScope(context.Background())}, trigger)
 	mustContain(t, h, `data-cui-comp="ui-tooltip"`, `role="tooltip"`, "Need help?", `aria-describedby="tip-need-help"`)
 }
 
 func TestTooltipPlacementVariantClass(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "x", Placement: TooltipBottom}, render.Text("trigger"))
 	mustContain(t, h, "fui-tooltip--bottom")
 }
 
 func TestTooltipDefaultPlacementOmitsModifier(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "x"}, render.Text("trigger"))
 	mustNotClass(t, string(h), "fui-tooltip--top")
 }
 
 func TestTooltipCustomIDOverridesSlug(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "Hello", ID: "my-id"}, render.HTML(`<span>x</span>`))
 	mustContain(t, h, `aria-describedby="my-id"`, `id="my-id"`)
 }
 
 func TestTooltipExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "tip", ExtraAttrs: map[string]string{"data-test": "hook"}}, render.Text("trigger"))
 	wantRootHook(t, string(h), "wrapper span")
 }
 
 func TestTooltipWiresTheRootWhenADescendantCarriesDescribedBy(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button class="fui-button"><svg aria-label="info" aria-describedby="icon-note"></svg>Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", Ctx: render.WithIDScope(context.Background())}, trigger)
 	s := string(h)
@@ -1330,6 +1461,7 @@ func TestTooltipWiresTheRootWhenADescendantCarriesDescribedBy(t *testing.T) {
 }
 
 func TestTooltipSplicesPastAGtInsideAQuotedValue(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button type="button" title="small > large">Sort</button>`)
 	h := Tooltip(TooltipConfig{Text: "Sort order", Ctx: render.WithIDScope(context.Background())}, trigger)
 	mustContain(t, h, `<button type="button" title="small > large" aria-describedby="tip-sort-order">`)
@@ -1337,24 +1469,28 @@ func TestTooltipSplicesPastAGtInsideAQuotedValue(t *testing.T) {
 }
 
 func TestTooltipIdempotentWhenRootCarriesDescribedBy(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button aria-describedby="tip-x">Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", ID: "tip-x"}, trigger)
 	mustEq(t, strings.Count(string(h), `aria-describedby="tip-x"`), 1)
 }
 
 func TestTooltipWiresTriggerWithDescribedByInTitle(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button title="example aria-describedby=help">Help</button>`)
 	h := Tooltip(TooltipConfig{Text: "Need help?", ID: "tip-help"}, trigger)
 	mustContain(t, h, `<button title="example aria-describedby=help" aria-describedby="tip-help">`)
 }
 
 func TestTooltipKeepsTextOnlyTrigger(t *testing.T) {
+	t.Parallel()
 	h := Tooltip(TooltipConfig{Text: "Need help?", ID: "tip-help"}, render.Text("Help & support"))
 	mustContain(t, h, `>Help &amp; support<span`)
 	mustNotContain(t, h, "aria-describedby=")
 }
 
 func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
+	t.Parallel()
 	trigger := render.HTML(`<button>?</button>`)
 	for _, ctx := range []context.Context{nil, context.Background()} {
 		a := tooltipID(t, Tooltip(TooltipConfig{Text: "Need help?", Ctx: ctx}, trigger))
@@ -1364,6 +1500,7 @@ func TestTooltipsWithoutAScopeGetDistinctIDs(t *testing.T) {
 }
 
 func TestTooltipCSSNoHiddenOverflowAndPopoverBackdropNone(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&tooltipStyle)
 	mustContainS(t, css, "display: none;", "display: block;", "block-size: max-content;", ".fui-tooltip__pop[popover]::backdrop {\n  display: none;")
 }
