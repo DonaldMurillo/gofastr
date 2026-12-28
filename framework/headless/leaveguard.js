@@ -228,14 +228,15 @@
   // push). A destination without a usable tag falls back to pushing
   // the left URL again. `repair` is the position the undo must land
   // on; a landing anywhere else falls back the same way. Discard makes
-  // the move again: by the same distance (the dialog answers after the
-  // undo has landed), or, when the distance was not known, to the URL
+  // the move again: by the same distance, once the undo has landed
+  // (`again` holds it until then), or, when the distance was not known, to the URL
   // it was headed for.
   let here = location.pathname + location.search;
   let inner = NS._interceptPopstate;
   let numbering = '';
   let pos = 0;
   let repair = null;
+  let again = null;
   function tagOf() {
     const t = history.state?.hlg;
     return t?.d === numbering ? t : null;
@@ -258,13 +259,16 @@
     if (repair !== null) {
       if (t?.i !== repair || to !== here) pushBack();
       repair = null;
+      again?.();
+      again = null;
       return true;
     }
     if (!NS._interceptOpen?.()) {
       if (to !== here) {
         const delta = t && pos !== null && t.i !== pos ? t.i - pos : 0;
         const dest = to + location.hash;
-        if (!ask(document, () => { delta ? history.go(delta) : NS.navigate?.(dest); })) {
+        const move = () => { delta ? history.go(delta) : NS.navigate?.(dest); };
+        if (!ask(document, () => { repair === null ? move() : again = move; })) {
           if (delta) {
             repair = pos;
             history.go(-delta);
