@@ -50,7 +50,7 @@ func (l *linter) productionCommentLimit(e Enforcer) {
 	}
 }
 
-func scanProductionComments(fsys fs.FS) (productionComments, error) {
+func scanProductionComments(fsys fs.FS, directivePrefixes ...string) (productionComments, error) {
 	var counts productionComments
 	err := walkGoProse(fsys, func(path string) error {
 		if strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, ".gen.go") || strings.HasSuffix(path, "_generated.go") {
@@ -65,16 +65,16 @@ func scanProductionComments(fsys fs.FS) (productionComments, error) {
 		if err != nil {
 			return err
 		}
-		counts.addFile(fset, file)
+		counts.addFile(fset, file, directivePrefixes)
 		return nil
 	})
 	return counts, err
 }
 
-func measureComment(fset *token.FileSet, group *ast.CommentGroup) commentSite {
+func measureComment(fset *token.FileSet, group *ast.CommentGroup, directivePrefixes []string) commentSite {
 	site := commentSite{}
 	for _, comment := range group.List {
-		if goDirective.MatchString(comment.Text) {
+		if isDirectiveComment(comment.Text, directivePrefixes) {
 			continue
 		}
 		if site.size == 0 {
@@ -86,10 +86,10 @@ func measureComment(fset *token.FileSet, group *ast.CommentGroup) commentSite {
 	return site
 }
 
-func (c *productionComments) addFile(fset *token.FileSet, file *ast.File) {
+func (c *productionComments) addFile(fset *token.FileSet, file *ast.File, directivePrefixes []string) {
 	docs := exportedDocs(file)
 	for _, group := range file.Comments {
-		site := measureComment(fset, group)
+		site := measureComment(fset, group, directivePrefixes)
 		if site.size == 0 {
 			continue
 		}
