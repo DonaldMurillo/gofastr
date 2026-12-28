@@ -996,6 +996,31 @@ func TestPack_PublicEntityRoundTrips(t *testing.T) {
 	}
 }
 
+// TestPack_StrictInputRoundTrips guards that strict_input survives YAML decode,
+// code generation, AST read-back, and pack serialization.
+func TestPack_StrictInputRoundTrips(t *testing.T) {
+	bp := appspec.AppSpec{
+		App: appspec.AppSpecApp{Name: "Strict", Module: "example.com/strict", DBDriver: "sqlite", DBURL: "file:x.db"},
+		Entities: []framework.EntityDeclaration{{
+			Name:        "posts",
+			StrictInput: true,
+			Fields:      []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}},
+		}},
+	}
+	dir := materializeAppSpec(t, bp)
+	got, err := appgen.PackReadEntities(dir)
+	if err != nil {
+		t.Fatalf("packReadEntities: %v", err)
+	}
+	if len(got) != 1 || !got[0].StrictInput {
+		t.Fatalf("strict_input lost on read-back: %#v", got)
+	}
+	m := entityToMap(got[0])
+	if m["strict_input"] != true {
+		t.Errorf("entityToMap strict_input = %#v, want true", m["strict_input"])
+	}
+}
+
 // TestPack_ReaderEntityRoundTrips guards that a CRUD-off entity's
 // exposure.reader survives generate and pack, so packing never closes an
 // entity the app opened to a crud.Reader.
