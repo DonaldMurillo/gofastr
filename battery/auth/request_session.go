@@ -80,7 +80,7 @@ func (m *AuthManager) checkSecondFactor(ctx context.Context, sess *Session, look
 	if sess.TwoFactorVerified {
 		return 0, i18n.Phrase{}, true
 	}
-	on, err := m.twoFactorEnabled(ctx, sess.UserID)
+	on, err := m.TwoFactorEnabled(ctx, sess.UserID)
 	if err != nil {
 		return http.StatusInternalServerError, lookupErrReason, false
 	}

@@ -386,6 +386,8 @@ func (d *directoryResolver) leadFetch(ctx context.Context, ref *agentRef, call *
 	case call.err == nil:
 		d.neg.delete(ref.identifier)
 		d.pos.put(ref.identifier, &cacheEntry{keys: call.set.keys, expiresAt: d.now().Add(call.set.ttl)})
+	case held && errors.Is(call.err, ErrResolverBusy):
+		// Never tried: the held keys stay, and the next request tries again.
 	case held && !contextEnded(ctx):
 		e := v.(*cacheEntry)
 		d.pos.put(ref.identifier, &cacheEntry{keys: e.keys, expiresAt: e.expiresAt, retryAt: d.now().Add(d.negativeTTL)})

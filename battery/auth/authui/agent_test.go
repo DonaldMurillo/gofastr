@@ -1,15 +1,21 @@
 package authui_test
 
 import (
+	"context"
 	"encoding/json"
 	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"crypto/sha256"
+	"encoding/base64"
+	"sync"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/auth/authui"
@@ -18,7 +24,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
+	"github.com/chromedp/chromedp"
 )
 
 func TestAgentDeviceToMCP(t *testing.T) {
@@ -165,5 +173,119 @@ func approveDevice(t *testing.T, send agentBrowser, userCode string) {
 	form = url.Values{"_csrf": {field(w, "_csrf")}, "ticket": {field(w, "ticket")}, "decision": {"allow"}}
 	if w = send("/auth/agent/decision", form.Encode(), true, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Access granted") {
 		t.Fatalf("decision %d %.300s", w.Code, w.Body.String())
+	}
+}
+
+// The consent form posts to this origin and the client's callback is on
+// another. Under the default security headers (form-action 'self') Chrome
+// blocks a redirect of that post, so the client must be reached another way.
+func TestAgentDecisionReachesClient(t *testing.T) {
+	for decision, want := range map[string]string{"allow": "code", "deny": "error"} {
+		t.Run(decision, func(t *testing.T) {
+			authorize, cb, calls := consentServers(t)
+			ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.Flag("ignore-certificate-errors", true)))
+			button := `document.querySelector('input[name=decision][value=` + decision + `]')`
+			chromedptest.MustDof(t, ctx, "open the consent page",
+				chromedp.Navigate(strings.Replace(authorize, "/auth/agent/authorize", "/test-sign-in", 1)),
+				chromedp.Navigate(authorize),
+			)
+			if !submitWhenShown(ctx, button) {
+				t.Fatal("the consent page never showed the " + decision + " button")
+			}
+			// On a blocked redirect the page stays where it is, so the wait is bounded.
+			var landed string
+			for deadline := time.Now().Add(8 * time.Second); landed != cb && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+				_, _ = chromedp.Run(ctx, chromedptest.EvalInto(`location.origin + location.pathname`, &landed))
+			}
+			got := calls()
+			if landed != cb || len(got) != 1 || got[0].Get(want) == "" || got[0].Get("state") != "s" {
+				t.Fatalf("the browser landed on %s and the client was called with %v; want one call to %s with %s and state", landed, got, cb, want)
+			}
+		})
+	}
+}
+
+// submitWhenShown submits the form of the element the script finds. The page
+// may still be settling, and a script that runs as it changes fails with its
+// context, so it tries until one script finds the element. That script submits
+// from a timer, since the form leaves the page and would take the reply with it.
+func submitWhenShown(ctx context.Context, element string) (sent bool) {
+	submit := `(() => { const b = ` + element + `; if (!b) return false; setTimeout(() => b.form.requestSubmit(), 0); return true })()`
+	for deadline := time.Now().Add(10 * time.Second); !sent && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		_, _ = chromedp.Run(ctx, chromedptest.EvalInto(submit, &sent))
+	}
+	return sent
+}
+
+// consentServers starts an app with the default middleware, whose headers are
+// what a person runs, and a client on another origin. It returns the authorize
+// URL for that client, the client's callback and the calls the callback got.
+// The app's /test-sign-in sets the session cookie of its one user.
+func consentServers(t *testing.T) (authorize, cb string, calls func() []url.Values) {
+	t.Helper()
+	var mu sync.Mutex
+	var got []url.Values
+	client := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cb" {
+			mu.Lock()
+			got = append(got, r.URL.Query())
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte("client"))
+	}))
+	t.Cleanup(client.Close)
+	cu, _ := url.Parse(client.URL)
+	cb = "https://client.localhost:" + cu.Port() + "/cb"
+
+	var h http.Handler
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
+	_, port, _ := strings.Cut(srv.Listener.Addr().String(), ":")
+	origin := "https://app.localhost:" + port
+
+	db := sqltest.OpenMemory(t)
+	store := auth.NewEntityUserStore(db, "agent_users")
+	mgr := auth.New(auth.AuthConfig{DevMode: true, UserStore: store})
+	tokens, err := auth.NewSQLAPITokenStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := uihost.New(app.NewApp("agentui"))
+	p := &auth.AgentPlugin{DB: db, Key: []byte(strings.Repeat("a", 32)), Resource: origin + "/mcp", LoginPath: "/login",
+		Clients: map[string]auth.AgentClient{"web": {Name: "Web", Scopes: []string{"notes:read"}, RedirectURIs: []string{cb}}},
+		Render:  authui.AgentPages(host)}
+	mgr.Use(auth.NewTokensPlugin(tokens)).Use(p)
+	if err = mgr.Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	u, err := store.CreateUser(t.Context(), "me@example.com", "hash", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := mgr.MintSession(t.Context(), u.GetID(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw := framework.NewUIHostApp(host, append(p.Discovery(), framework.WithDB(db), framework.WithAPIPrefix("/api"), framework.WithMCP())...)
+	fw.Use(auth.SessionMiddleware(mgr), p.Protect("notes:read"), auth.CSRF(p.CSRFOption()), auth.RequireAPIScopes("/api"))
+	mgr.RegisterRoutes(fw.Router())
+	routes := fw.Router()
+	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/test-sign-in" {
+			http.SetCookie(w, &http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token, Path: "/"})
+			_, _ = w.Write([]byte("in"))
+			return
+		}
+		routes.ServeHTTP(w, r)
+	})
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	sum := sha256.Sum256([]byte(strings.Repeat("v", 43)))
+	q := url.Values{"client_id": {"web"}, "resource": {origin + "/mcp"}, "scope": {"notes:read"}, "response_type": {"code"},
+		"redirect_uri": {cb}, "state": {"s"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+	return origin + "/auth/agent/authorize?" + q.Encode(), cb, func() []url.Values {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
 	}
 }
