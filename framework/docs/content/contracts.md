@@ -15,6 +15,25 @@ and the fix attached to every finding.
 gofastr verify
 ```
 
+In a runnable app directory, the unfiltered command runs vet and
+`go test -count=1 -timeout=60m ./...` before evaluating contracts. It also opens
+public UI screens in Chrome, runs axe in both color schemes and
+[checks SEO and Core Web Vitals](seo.md#browser-audit). A rendered axe
+violation is an error (`GOFASTR1207`). A failed test stops the run.
+
+Only run full verification on trusted code. It can execute the app.
+GoFastr first looks for a matching loopback dev server. Otherwise it
+builds the main package and starts it in a temporary working directory
+with fresh environment settings, a temporary home and copies of
+`static/`, `pages/` and `public/` when present. This does not sandbox
+the process. Apps with special startup requirements can set
+`GOFASTR_SEO_URL` to an existing server. The URL overrides discovery.
+
+From a monorepo root, select one app with `gofastr verify examples/site`.
+Library roots, capability and rule filters, `--changed`, `--no-vet`,
+`--fix` and `--baseline-write` skip test execution and automatic startup.
+Use the full command after a fix to refresh browser evidence.
+
 ## What it checks
 
 Rules are grouped into capabilities, and each capability is also a filter:
@@ -30,6 +49,7 @@ Rules are grouped into capabilities, and each capability is also a filter:
 | `architecture` | imports that point up the layer stack, explicitly forbidden edges |
 | `rendering` | CSS outside the design system, stylesheets with no owner, `location.href` used as navigation, bespoke `EventSource`, inline `style=`, `<script>` with an inline body, `var(--…)` in project CSS naming a token the theme does not emit, design-system CSS hardcoding a literal a theme token already declares, the owned-style (`*.style.css`) checks |
 | `accessibility` | the static WCAG floor: missing alt text, unnamed controls and landmarks, incomplete form controls, implicit heading levels, elements missing required metadata |
+| `seo` | [public page audits](seo.md#browser-audit) covering rendered metadata, reachability, sitemap membership, crawler directives and Core Web Vitals |
 | `performance` | regexps compiled per call, N+1 queries, reflection on the request path |
 | `testing` | routes, permissions, roles, entity operations, lifecycle hooks, and event subscribers no test exercised; disabled tests; a line-coverage floor; an unreadable coverage manifest |
 | `ai` | hand-rolled CRUD for a declared entity, subsystems a battery already provides, raw SQL bypassing entity scoping |
@@ -268,6 +288,69 @@ The app spec (`gofastr.yml`) is not read for this. Every relaxation is
 printed in the report footer: a run that passes because half of it was
 switched off says so.
 
+## Deferring work until production
+
+Use `contracts.defer` in `gofastr.settings.yml` when a test or page
+decision needs to wait. Each entry names one rule, one exact target and
+the reason. Commit the settings with the change so reviewers see both.
+
+```yaml
+contracts:
+  defer:
+    - rule: testing/route-not-exercised
+      route: "POST /api/payments"
+      reason: Waiting for the payment sandbox
+    - rule: testing/entity-crud-not-exercised
+      entity: invoices
+      reason: Invoice fixtures are being migrated
+    - rule: seo/missing-canonical
+      route: /pricing
+      reason: Launch domain pending
+```
+
+You can also manage the list from the project root.
+
+```sh
+gofastr defer GOFASTR1102 --permission invoices:read --reason "Waiting for the billing test account"
+gofastr defer --list
+gofastr verify --deferred --json
+gofastr defer --clean
+```
+
+| Rule | Target field | What resolves the entry |
+|---|---|---|
+| `GOFASTR1003` | `route` | The route exists and a test mentions its path |
+| `GOFASTR1101` | `route` | A recorded request matches the method and pattern |
+| `GOFASTR1102` | `permission` | A recorded permission check evaluates the permission |
+| `GOFASTR1103` | `entity` | A recorded request exercises a CRUD operation on the entity |
+| `GOFASTR1107` | `hook` | The named hook fires, using the target format `entity hookType` |
+| `GOFASTR1108` | `event` | A test publishes the subscribed event type |
+| `GOFASTR1109` | `role` | A caller holds the role during a recorded permission check |
+| `accessibility/missing-axe-coverage` | `route` | The axe manifest includes a scan of the exact page path |
+| `seo/missing-title`, `seo/missing-description`, `seo/missing-canonical` | `route` | The [browser audit](seo.md#browser-audit) finds the required metadata on that page |
+| `seo/missing-sitemap`, `seo/missing-robots`, `seo/indexing-conflict` | `route` | The audit verifies the corresponding crawl check for that page |
+| `seo/slow-lcp`, `seo/high-cls`, `seo/slow-inp` | `route` | Chrome measures a value within the [public page limit](seo.md#core-web-vitals) for that metric |
+
+Use `METHOD /pattern` for route tests and just the path for accessibility
+and SEO. Catalog slugs and IDs are interchangeable. Wildcards, duplicate
+targets for the same rule, blank reasons and other rules are rejected.
+For example, you can defer testing a permission, but an unguarded write
+route (`GOFASTR1902`) still fails verification.
+
+`gofastr verify` and `gofastr dev` keep these items visible. Even with
+`--strict`, only the exact deferred finding leaves the ordinary verdict.
+`gofastr verify --deferred` and `gofastr defer --list` inspect the whole
+checklist. Both support `--json` and exit successfully when the list can
+be read, even with work pending.
+
+**Production builds block on every unresolved entry.** An `open` item
+still lacks coverage. An `unverified` item lacks evidence, for example
+when a manifest is missing or a route has moved. Re-run the browser
+audit after an SEO change. A baseline, line waiver or `--no-contracts`
+cannot clear these obligations. After running tests or audits, use
+`gofastr defer --clean` to remove only entries marked `resolved`.
+Resolved entries already allow the build to proceed.
+
 ## Adopting it on an existing codebase
 
 Strict-by-default and adoption pull against each other. Switch `verify` on
@@ -463,6 +546,10 @@ per check:
 | Lifecycle hooks | a *registered* hook body actually runs | `GOFASTR1107` |
 | Event subscribers | the type a handler subscribes to is published | `GOFASTR1108` |
 | Roles | a caller holds the role during a permission check | `GOFASTR1109` |
+
+With a semantic coverage manifest, missing route, permission, entity and
+role coverage is an error by default. Without a manifest, `GOFASTR1106`
+reports that the checks did not run. Run tests before verification in CI.
 
 Two of those distinctions carry the weight. A permission **denial** is
 recorded as coverage, because a test asserting a rejection proves the
@@ -772,14 +859,10 @@ obvious. Changing `/users/:id` to `/users/{id}` on its own turns a loud
 fails quietly; the handler has to change in the same edit, and only you
 know what it should read.
 
-`gofastr build` runs the analyzers too, but fails only on error-severity
-findings: a build that fails on "this route has no test" is a build
-people learn to bypass. `--no-contracts` skips it.
-
-The build gate reads the same baseline `verify` does. Recording one has
-to fix both, or adopting a baseline leaves `build` permanently red and
-the only exit a user finds is `--no-contracts`, which turns every check
-off. New findings the baseline never recorded still stop the build.
+`gofastr build` reads the same baseline as `verify` and stops on findings
+at the configured threshold (errors by default). It also stops on
+unresolved entries in `contracts.defer`. The latter check still runs
+with `--no-contracts`.
 
 Every rule carries at least one bad/good example pair, required rather
 encouraged: `RegisterRules` rejects a rule without one at init, the same
@@ -789,7 +872,7 @@ cannot see is a rule they will not apply.
 The catalog is checked against the analyzers, not just against itself: no
 rule may fire on its own documented *good* example, and a rule's *bad*
 example has to produce it. A rule and its documentation cannot drift apart
-without a test failing. Twenty-one rules whose examples need context one file
+without a test failing. Rules whose examples need context one file
 cannot express, such as a coverage manifest, a multi-package layout, or a `_test.go`,
 are listed with the reason, and that list is guarded too: if such an
 example starts firing, the entry is stale and the test says so.

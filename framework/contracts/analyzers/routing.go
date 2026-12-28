@@ -242,6 +242,7 @@ func checkUntested(p *contracts.Pass, table *RouteTable) []contracts.Diagnostic 
 	var out []contracts.Diagnostic
 	for _, r := range table.Routes {
 		if routeMentioned(r.Pattern, literals) {
+			p.RecordCovered(contracts.RuleUntestedRoute, r.Method+" "+r.Pattern)
 			continue
 		}
 		d := diag(p, contracts.RuleUntestedRoute, r.File, r.Pos,

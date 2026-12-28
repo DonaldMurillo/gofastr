@@ -43,6 +43,8 @@ const (
 	// CapAI covers idiomatic-usage guidance: the hand-rolled shape an
 	// agent reaches for when a framework primitive already exists.
 	CapAI Capability = "ai"
+	// CapSEO checks the anonymous, browser-rendered public surface.
+	CapSEO Capability = "seo"
 )
 
 // allCapabilities is the canonical order capabilities are reported in:
@@ -57,6 +59,7 @@ var allCapabilities = []Capability{
 	CapArchitecture,
 	CapRendering,
 	CapAccessibility,
+	CapSEO,
 	CapPerformance,
 	CapTesting,
 	CapAI,
@@ -88,6 +91,8 @@ func (c Capability) String() string { return string(c) }
 // Title is the capability rendered for a section header.
 func (c Capability) Title() string {
 	switch c {
+	case CapSEO:
+		return "SEO"
 	case CapAI:
 		return "AI guidance"
 	case CapAccessibility:
@@ -131,6 +136,8 @@ func ParseCapability(s string) (Capability, error) {
 		return CapData, nil
 	case "ai", "guidance", "idiomatic":
 		return CapAI, nil
+	case "seo":
+		return CapSEO, nil
 	case "meta":
 		return CapMeta, nil
 	}

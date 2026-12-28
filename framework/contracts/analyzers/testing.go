@@ -58,12 +58,16 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 	hooks := Hooks(p)
 	subs := EventSubs(p)
 	roles := Roles(p)
+	var permissions map[string]permSite
+	if cfg.Permissions {
+		permissions = declaredPermissions(p)
+	}
 	// Nothing discoverable to demand coverage of. Hooks and subscriptions
 	// count here too: a package that registers them but whose routes are
 	// wired elsewhere still has a surface worth checking, and leaving them
 	// out of the guard meant they were never examined.
 	if !table.Registered && len(entities) == 0 && len(hooks) == 0 &&
-		len(subs) == 0 && len(roles) == 0 {
+		len(subs) == 0 && len(roles) == 0 && len(permissions) == 0 {
 		return nil
 	}
 
@@ -99,6 +103,7 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 	if cfg.Routes {
 		for _, r := range table.Routes {
 			if manifest.CoveredRoute(r.Method, r.Pattern) {
+				p.RecordCovered(contracts.RuleRouteNotExercised, r.Method+" "+r.Pattern)
 				continue
 			}
 			d := diag(p, contracts.RuleRouteNotExercised, r.File, r.Pos,
@@ -109,7 +114,11 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 	}
 	if cfg.Entities {
 		for _, e := range entities {
-			if !e.Exposed() || manifest.CoveredEntity(e.Name) {
+			if !e.Exposed() {
+				continue
+			}
+			if manifest.CoveredEntity(e.Name) {
+				p.RecordCovered(contracts.RuleEntityNotExercised, e.Name)
 				continue
 			}
 			d := diag(p, contracts.RuleEntityNotExercised, e.File, e.Pos,
@@ -122,6 +131,7 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 		// of this too.
 		for _, h := range hooks {
 			if manifest.CoveredHook(h.Entity, h.Type) {
+				p.RecordCovered(contracts.RuleHookNotFired, h.Entity+" "+h.Type)
 				continue
 			}
 			d := diag(p, contracts.RuleHookNotFired, h.File, h.Pos, fmt.Sprintf(
@@ -136,6 +146,7 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 		// operation can trigger.
 		for _, s := range subs {
 			if manifest.CoveredEvent(s.Type) {
+				p.RecordCovered(contracts.RuleEventNotEmitted, s.Type)
 				continue
 			}
 			d := diag(p, contracts.RuleEventNotEmitted, s.File, s.Pos, fmt.Sprintf(
@@ -145,9 +156,10 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 		}
 	}
 	if cfg.Permissions {
-		out = append(out, uncoveredPermissions(p, manifest)...)
+		out = append(out, uncoveredPermissions(p, manifest, permissions)...)
 		for _, r := range roles {
 			if manifest.CoveredRole(r.Role) {
+				p.RecordCovered(contracts.RuleRoleNotExercised, r.Role)
 				continue
 			}
 			d := diag(p, contracts.RuleRoleNotExercised, r.File, r.Pos, fmt.Sprintf(
@@ -161,8 +173,7 @@ func semanticCoverage(p *contracts.Pass) []contracts.Diagnostic {
 
 // uncoveredPermissions compares the permission strings declared in source
 // against the ones the manifest saw evaluated.
-func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest) []contracts.Diagnostic {
-	declared := declaredPermissions(p)
+func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest, declared map[string]permSite) []contracts.Diagnostic {
 	names := make([]string, 0, len(declared))
 	for name := range declared {
 		names = append(names, name)
@@ -172,6 +183,7 @@ func uncoveredPermissions(p *contracts.Pass, manifest *semcov.Manifest) []contra
 	var out []contracts.Diagnostic
 	for _, name := range names {
 		if manifest.CoveredPermission(name) {
+			p.RecordCovered(contracts.RulePermissionNotExercised, name)
 			continue
 		}
 		site := declared[name]

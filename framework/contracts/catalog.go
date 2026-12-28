@@ -25,6 +25,7 @@ package contracts
 //	1200  accessibility   1800  rendering
 //	1300  architecture    1900  permissions
 //	1400  security        2000  ai
+//	                      2100  seo
 //
 // # Writing a rule
 //
@@ -50,6 +51,7 @@ var capabilityBlocks = map[Capability]int{
 	CapRendering:     1800,
 	CapPermissions:   1900,
 	CapAI:            2000,
+	CapSEO:           2100,
 }
 
 func capabilityBlock(c Capability) (int, bool) {
@@ -97,6 +99,7 @@ const (
 	RuleIncompleteFormControl = "GOFASTR1204"
 	RuleImplicitHeadingLevel  = "GOFASTR1205"
 	RuleMissingElementMeta    = "GOFASTR1206"
+	RuleAxeViolation          = "GOFASTR1207"
 )
 
 // Architecture rules.
@@ -190,6 +193,21 @@ const (
 	RuleRawSQLOverRepo    = "GOFASTR2003"
 )
 
+// Public page SEO rules.
+const (
+	RuleSEOTitle       = "GOFASTR2101"
+	RuleSEODescription = "GOFASTR2102"
+	RuleSEOCanonical   = "GOFASTR2103"
+	RuleSEOSitemap     = "GOFASTR2104"
+	RuleSEORobots      = "GOFASTR2105"
+	RuleSEOIndexing    = "GOFASTR2106"
+	RuleSEOUnreachable = "GOFASTR2107"
+	RuleSEOCoverage    = "GOFASTR2108"
+	RuleSEOLCP         = "GOFASTR2109"
+	RuleSEOCLS         = "GOFASTR2110"
+	RuleSEOINP         = "GOFASTR2111"
+)
+
 func init() {
 	RegisterRules(metaRules()...)
 	RegisterRules(routingRules()...)
@@ -203,6 +221,7 @@ func init() {
 	RegisterRules(renderingRules()...)
 	RegisterRules(permissionRules()...)
 	RegisterRules(aiRules()...)
+	RegisterRules(seoRules()...)
 }
 
 func metaRules() []Rule {
@@ -368,7 +387,7 @@ func routingRules() []Rule {
 func testingRules() []Rule {
 	return []Rule{{
 		ID: RuleRouteNotExercised, Slug: "testing/route-not-exercised",
-		Title: "Route never reached by a test", Capability: CapTesting, Severity: SeverityWarn,
+		Title: "Route never reached by a test", Capability: CapTesting, Severity: SeverityError,
 		Summary: "The semantic-coverage manifest records no test request that resolved to this route.",
 		Why: "Line coverage says a function ran. It does not say a request ever reached it through " +
 			"the real router, the real middleware chain, and the real auth check, which is where " +
@@ -381,7 +400,7 @@ func testingRules() []Rule {
 		}},
 	}, {
 		ID: RulePermissionNotExercised, Slug: "testing/permission-not-exercised",
-		Title: "Permission never checked by a test", Capability: CapTesting, Severity: SeverityWarn,
+		Title: "Permission never checked by a test", Capability: CapTesting, Severity: SeverityError,
 		Summary: "A declared permission was never evaluated during the recorded test run.",
 		Why: "An unexercised permission is an unproven boundary. The common failure is not that " +
 			"the check rejects the wrong person. It is that the check is never reached at all, " +
@@ -394,7 +413,7 @@ func testingRules() []Rule {
 		}},
 	}, {
 		ID: RuleEntityNotExercised, Slug: "testing/entity-crud-not-exercised",
-		Title: "Entity operation never exercised", Capability: CapTesting, Severity: SeverityWarn,
+		Title: "Entity operation never exercised", Capability: CapTesting, Severity: SeverityError,
 		Summary: "An auto-generated CRUD operation was never called during the recorded test run.",
 		Why: "Auto-CRUD is generated, so it is easy to assume it works. The parts that break are " +
 			"the app-specific ones bolted to it: hooks, validators, owner scoping, includes. None " +
@@ -466,7 +485,7 @@ func testingRules() []Rule {
 		}},
 	}, {
 		ID: RuleRoleNotExercised, Slug: "testing/role-not-exercised",
-		Title: "Role never authenticated as", Capability: CapTesting, Severity: SeverityWarn,
+		Title: "Role never authenticated as", Capability: CapTesting, Severity: SeverityError,
 		Summary: "A role is granted permissions but no recorded test ever ran a request holding it.",
 		Why: "Granting a role permissions is a claim about who can do what, and the claim is " +
 			"unverified until a request arrives carrying that role. The failure mode is not a " +
@@ -499,6 +518,13 @@ func testingRules() []Rule {
 
 func accessibilityRules() []Rule {
 	return []Rule{{
+		ID: RuleAxeViolation, Slug: "accessibility/axe-violation",
+		Title: "Rendered page fails an accessibility check", Capability: CapAccessibility, Severity: SeverityError,
+		Summary: "Axe found a violation in light or dark mode.",
+		Why:     "The rendered document can contain accessibility problems invisible in individual components.",
+		Fix:     "Fix the named axe rule on this page and run gofastr verify again.", Doc: "accessibility",
+		Examples: []Example{{Bad: "<button></button>", Good: "<button>Save</button>"}},
+	}, {
 		ID: RuleMissingAlt, Slug: "accessibility/missing-alt",
 		Title: "Image without alt text", Capability: CapAccessibility, Severity: SeverityError,
 		Summary: "An `html.Image` omits the Alt field.",
@@ -1416,7 +1442,7 @@ func permissionRules() []Rule {
 		}},
 	}, {
 		ID: RuleUnguardedMutation, Slug: "permissions/unguarded-mutation",
-		Title: "Mutating route with no access declaration", Capability: CapPermissions, Severity: SeverityWarn,
+		Title: "Mutating route with no access declaration", Capability: CapPermissions, Severity: SeverityError,
 		Summary: "A POST, PUT, PATCH, or DELETE route declares no middleware, group, or access rule.",
 		Why: "A write endpoint that nothing guards is reachable by anyone who can reach the process. " +
 			"This is the single most common way an internal admin action becomes a public one, not " +

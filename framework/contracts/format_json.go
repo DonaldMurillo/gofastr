@@ -27,10 +27,11 @@ type jsonReport struct {
 	// Vet reports the precondition stage. Absent when the caller ran no
 	// vet at all; present with ran:false when it was deliberately
 	// skipped, so "we did not check" never looks like "it was fine".
-	Vet         *VetResult          `json:"vet,omitempty"`
-	Summary     []CapabilitySummary `json:"summary"`
-	Diagnostics []Diagnostic        `json:"diagnostics"`
-	Suppressed  int                 `json:"suppressed"`
+	Vet         *VetResult            `json:"vet,omitempty"`
+	Summary     []CapabilitySummary   `json:"summary"`
+	Diagnostics []Diagnostic          `json:"diagnostics"`
+	Suppressed  int                   `json:"suppressed"`
+	Deferred    []DeferredRequirement `json:"deferred,omitempty"`
 	// Baselined, BaselineFixed, and OutsideChange tell a machine reader
 	// what the run did NOT report and why. Without them a narrowed or
 	// baselined `--json` run is indistinguishable from a clean whole-tree
@@ -79,6 +80,7 @@ func FormatJSON(r *Report) ([]byte, error) {
 		Summary:       r.Summary,
 		Diagnostics:   r.Diagnostics,
 		Suppressed:    r.Suppressed,
+		Deferred:      r.Deferred,
 		Baselined:     r.Baselined,
 		BaselineFixed: r.BaselineFixed,
 		Notices:       r.Notices,
@@ -203,7 +205,8 @@ func FormatSARIF(r *Report, version string) ([]byte, error) {
 		Driver sarifDriver `json:"driver"`
 	}
 	type sarifRun struct {
-		Tool sarifTool `json:"tool"`
+		Properties map[string]any `json:"properties,omitempty"`
+		Tool       sarifTool      `json:"tool"`
 		// OriginalUriBaseIds declares the absolute directory the relative
 		// artifact URIs resolve against, so a consumer maps them
 		// correctly however verify was invoked.
@@ -284,6 +287,9 @@ func FormatSARIF(r *Report, version string) ([]byte, error) {
 			},
 			Results: results,
 		}},
+	}
+	if len(r.Deferred) > 0 {
+		log.Runs[0].Properties = map[string]any{"deferred": r.Deferred}
 	}
 	return json.MarshalIndent(log, "", "  ")
 }

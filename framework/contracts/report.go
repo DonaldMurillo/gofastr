@@ -83,18 +83,14 @@ type Report struct {
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	// Diagnostics is every surviving finding, worst first.
 	Diagnostics []Diagnostic `json:"diagnostics"`
+	// Deferred contains explicit commitments outside the ordinary verdict.
+	Deferred []DeferredRequirement `json:"deferred,omitempty"`
 	// Suppressed counts findings silenced by a `//gofastr:allow`
 	// directive. Reported so a clean run still admits what it skipped.
 	Suppressed int `json:"suppressed"`
-	// suppressedAt keys the suppressed *gating* findings by rule then
-	// file. [Report.ApplyBaseline] needs the identities, not merely the
-	// count: a suppressed finding still occupies its baseline slot, and
-	// without knowing where the suppressions landed, adding an allow
-	// directive to baselined debt would free that slot to absorb the next
-	// NEW finding of the rule in the file, growth hidden behind a
-	// balanced count. Unexported: the JSON document already admits the
-	// total via Suppressed, and narrowed copies drop it with the other
-	// run-wide counters.
+	// suppressedAt reserves baseline slots by rule and file. Waiving or
+	// deferring an existing finding must never free a baseline slot for
+	// a new finding of the same rule in the same file.
 	suppressedAt map[string]map[string]int
 	// baselineApplied makes [Report.ApplyBaseline] one-shot; see there.
 	baselineApplied bool
@@ -185,6 +181,10 @@ func (r *Report) summarize() {
 // waived stale directive's freed slot absorbed brand-new stale debt.
 func (r *Report) noteSuppressed(ruleID, file string) {
 	r.Suppressed++
+	r.claimSlot(ruleID, file)
+}
+
+func (r *Report) claimSlot(ruleID, file string) {
 	if r.suppressedAt == nil {
 		r.suppressedAt = map[string]map[string]int{}
 	}
@@ -264,6 +264,11 @@ func (r *Report) Only(rules ...string) *Report {
 	for _, d := range r.Diagnostics {
 		if want[d.RuleID] {
 			out.Diagnostics = append(out.Diagnostics, d)
+		}
+	}
+	for _, d := range r.Deferred {
+		if want[d.RuleID] {
+			out.Deferred = append(out.Deferred, d)
 		}
 	}
 	// Summary, Counts and therefore Passed are derived from Diagnostics.
