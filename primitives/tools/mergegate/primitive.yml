@@ -42,6 +42,10 @@ invariants:
       - test: cmd/mergegate.TestEveryHarnessRunsTheGate
     applies:
       - scripts/review-nudge.sh
+  - id: omp-runs-the-stop-nudge
+    rule: The omp extension runs scripts/review-nudge.sh from its session_stop handler when the primitives stop check does not send the agent back, and passes its message on; a reminder that cannot run lets the session end.
+    enforced_by:
+      - test: cmd/primitives.TestOMPExtensionGuards
   - id: every-harness-runs-it
     rule: The Claude Code, Codex and Antigravity configs run scripts/merge-gate.sh before shell commands, and the first two before merge tools; the omp extension does the same from its tool_call handler.
     enforced_by:
