@@ -1510,7 +1510,14 @@ func TestBrowser_ResetClearsPanelImmediately(t *testing.T) {
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
-	t.Errorf("panel chat list still showed seeded message 2s after Reset — the Reset button's data-cui-rpc-refresh=\"kiln-panel\" cross-widget pollNow did not fire (only the 2s cadence would clear it)")
+	var page string
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({
+		modalOpen: !!document.querySelector('.kiln-modal-danger'),
+		streamUp: document.body.classList.contains('cui-sse-up'),
+		hidden: document.hidden,
+		requests: performance.getEntriesByType('resource').map(r => Math.round(r.startTime) + ' ' + new URL(r.name).pathname).filter(r => /panel|events/.test(r)),
+	})`, &page))
+	t.Errorf("panel chat list still showed the seeded message 2s after Reset: %s", page)
 }
 
 // The empty-state landing page shows a curl example. Previously the

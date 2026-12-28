@@ -2052,10 +2052,13 @@ func TestP9LoadingMinHoldE2E(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`(() => {
 			const el = document.querySelector('[data-cui-outlet="l:shell#toolbar"]');
 			window.__minHold = { shown: 0, ended: 0, loading: false };
+			el.setAttribute = (name, value) => {
+				if (value === 'shown') window.__minHold.shown ||= performance.now();
+				Element.prototype.setAttribute.call(el, name, value);
+			};
 			const observer = new MutationObserver(() => {
 				const sample = window.__minHold;
 				if (el.getAttribute('data-cui-loadstate') === 'shown') {
-					if (!sample.shown) sample.shown = performance.now();
 					sample.loading = el.textContent.includes('Loading');
 				} else if (sample.shown && !sample.ended) {
 					sample.ended = performance.now();
@@ -2066,6 +2069,7 @@ func TestP9LoadingMinHoldE2E(t *testing.T) {
 			window.__gofastr.navigate('/slow/300');
 		})()`),
 		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-300`)),
+		chromedp.Poll[chromedp.Void](`window.__minHold.ended > 0`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedptest.EvalInto(`window.__minHold.loading && window.__minHold.ended
 			? window.__minHold.ended - window.__minHold.shown : -1`, &heldMS),
 	); err != nil {
@@ -2074,7 +2078,7 @@ func TestP9LoadingMinHoldE2E(t *testing.T) {
 	if heldMS < 0 {
 		t.Fatal("the toolbar spinner never completed its shown state")
 	}
-	// Allow one millisecond for MutationObserver delivery and timer rounding.
+	// Allow one millisecond for timer rounding.
 	if heldMS < 299 {
 		t.Errorf("toolbar spinner remained shown for %.1fms, want its 300ms minimum", heldMS)
 	}

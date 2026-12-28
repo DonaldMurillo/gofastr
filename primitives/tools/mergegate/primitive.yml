@@ -35,6 +35,10 @@ invariants:
       - test: cmd/mergegate.TestScript
     applies:
       - scripts/merge-gate.sh
+  - id: advice-is-in-its-own-words
+    rule: The advice never repeats the description of the review's commit status, which anyone who may write commit statuses can set. It names the summary comment instead.
+    enforced_by:
+      - test: cmd/mergegate.TestAdviceNamesAnUnfinishedReview
   - id: stop-nudges-a-green-pull-request-nobody-handed-over
     rule: When an agent stops, scripts/review-nudge.sh sends it back once for each pushed commit if its branch's open pull request is at that commit, every check run finished without a failure, the review app has set no check on the commit, and the labels do not hold ready-to-merge, changes-needed or needs-owner; the message gives the command that swaps agent-working for ready-to-merge, which starts the review. In every other case, and when the state cannot be read, it says nothing. The Claude Code, Codex and Antigravity configs run it as a Stop hook.
     enforced_by:

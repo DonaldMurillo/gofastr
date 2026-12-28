@@ -321,6 +321,15 @@ func (g *postQueueRig) got() []string {
 	return append([]string(nil), g.bodies...)
 }
 
+// await waits up to 10 s for n bodies and returns what arrived.
+func (g *postQueueRig) await(n int) []string {
+	deadline := time.Now().Add(10 * time.Second)
+	for len(g.got()) < n && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return g.got()
+}
+
 func (g *postQueueRig) serveRPC(t *testing.T, w http.ResponseWriter, r *http.Request, dropFirst bool) {
 	b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 	g.mu.Lock()
@@ -409,18 +418,20 @@ func TestFormPOSTResubmitSamePayloadDropped(t *testing.T) {
 	}
 }
 
-// A hung POST unlocks the form after the runtime's 30 s request window: the test page scales that one delay to 300 ms.
+// A hung POST unlocks the form after the runtime's 30 s request window: the test page ends that window by hand.
 func TestFormPOSTHungRequestUnlocks(t *testing.T) {
 	chromedptest.Parallel(t)
-	scale := `<script>(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 30000 ? 600 : ms, ...a); })()</script>`
-	srv, g := newPostQueueRig(t, scale+postQueueForm, false)
+	hold := `<script>(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(...(ms === 30000 ? [() => {}, 0, window.__endWindow = f] : [f, ms, ...a])); })()</script>`
+	srv, g := newPostQueueRig(t, hold+postQueueForm, false)
 	ctx := chromedptest.Context(t, chromedptest.Reusable())
-	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](submitAs("A")), chromedp.Sleep(150*time.Millisecond), chromedp.Evaluate[chromedp.Void](submitAs("B")), chromedp.Sleep(150*time.Millisecond))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate[chromedp.Void](submitAs("A")))
+	g.await(1)
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](submitAs("B")), chromedp.Sleep(300*time.Millisecond))
 	if b := g.got(); len(b) != 1 {
 		t.Fatalf("before the window closed the form sent %q, want A alone", b)
 	}
-	chromedptest.MustDo(t, ctx, chromedp.Sleep(1200*time.Millisecond))
-	if b := g.got(); len(b) != 2 || b[1] != `{"title":"B"}` {
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__endWindow()`))
+	if b := g.await(2); len(b) != 2 || b[1] != `{"title":"B"}` {
 		t.Fatalf("after A hung past the window the form sent %q, want A then B", b)
 	}
 }

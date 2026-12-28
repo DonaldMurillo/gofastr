@@ -213,11 +213,16 @@ func TestAMergedPullRequestIsReviewed(t *testing.T) {
 			origin, clone, _, path := pull(t)
 			printed, diff, rules := prepared(t, clone, path)
 			merged := land(t, origin, merge...)
-			gotPrinted, gotDiff, gotRules := prepared(t, clone, path, `MERGED="merged":true,"merge_commit_sha":"`+merged+`",`)
+			env := `MERGED="merged":true,"merge_commit_sha":"` + merged + `",`
+			if _, _, got := prepared(t, clone, path, env); got != rules {
+				t.Errorf("with a checkout that lacks the change rules.txt = %q, want %q", got, rules)
+			}
+			git(t, clone, "pull", "-q", "--ff-only")
+			gotPrinted, gotDiff, gotRules := prepared(t, clone, path, env)
 			if gotPrinted != printed || gotDiff != diff {
 				t.Errorf("after the merge prepare printed %q for\n%s\nwant %q for\n%s", gotPrinted, gotDiff, printed, diff)
 			}
-			if want := "This pull request is merged already, so the default branch here has the change in it.\n" + rules; gotRules != want {
+			if want := "This pull request is merged already: the checkout here is not from before the change, it has the change in it.\n" + rules; gotRules != want {
 				t.Errorf("after the merge rules.txt = %q, want %q", gotRules, want)
 			}
 		})
