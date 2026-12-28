@@ -63,9 +63,9 @@ func TestPackReadsNoQueryFromSource(t *testing.T) {
 		}
 		return true
 	})
-	fields, err := packReadFields(lit)
-	if err != nil || len(fields) != 2 || !fields[0].NoQuery || fields[1].NoQuery {
-		t.Fatalf("packReadFields = %+v, %v", fields, err)
+	fields := packReadFields(lit)
+	if len(fields) != 2 || !fields[0].NoQuery || fields[1].NoQuery {
+		t.Fatalf("packReadFields = %+v", fields)
 	}
 }
 
