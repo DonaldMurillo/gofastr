@@ -280,6 +280,10 @@ invariants:
     rule: A snapshot from before v0.94 lists no primary keys, so the generator proposes no key change from it (framework.TestGenerateKeyChange) and none of the foreign keys onto such a table for a key that only its recorded CREATE TABLE shows to differ. Boot and DiffSchema read the key from the database.
     enforced_by:
       - test: framework/migrate.TestOldSnapshotLeavesKeysAlone
+  - id: generated-rebuild-guards-a-child-it-creates
+    rule: The snapshot cannot say that a table the file creates is empty, since boot creates tables it never records. So when such a table holds an ON DELETE CASCADE or SET NULL foreign key to a table the file rebuilds on SQLite, the file creates it before the rebuild and fails, changing nothing, when it holds a row. An Unmanaged table is created by no file, so the action its entity declares always refuses the rebuild. The action a table made outside the migrations really has, one written by hand, by a battery or for an Unmanaged entity, is in neither the registry nor the snapshot, so before every rebuild the file also fails, changing nothing, when such a table holds an ON DELETE CASCADE, SET NULL or SET DEFAULT foreign key to the rebuilt table.
+    enforced_by:
+      - test: framework/migrate.TestRebuildKeepsUnrecordedChildRows
   - id: generated-rebuild-refuses-linked-copies
     rule: GeneratePlan also refuses a SQLite rebuild of a table that a foreign key the plan declares on the table itself, or on a table rebuilt earlier in the file, references, since the copied rows hold on to the old table when it is dropped. A foreign key of a table the file creates, which has no rows yet, and one of the table's own that the plan removes do not stop it, save ON DELETE RESTRICT, which SQLite checks for each row the DROP deletes.
     enforced_by:
