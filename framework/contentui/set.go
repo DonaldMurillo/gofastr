@@ -72,9 +72,10 @@ type Config struct {
 
 // Set is the blocks and marks of one kind of content, such as an article.
 type Set struct {
-	blocks map[string]*Block
-	marks  map[string]*Mark
-	order  []string
+	blocks    map[string]*Block
+	marks     map[string]*Mark
+	order     []string // of blocks
+	markOrder []string
 }
 
 var (
@@ -140,7 +141,7 @@ func New(cfg Config) *Set {
 		s.blocks[b.Name], s.order = &b, append(s.order, b.Name)
 	}
 	for _, m := range standardMarks() {
-		s.marks[m.Name] = &m
+		s.marks[m.Name], s.markOrder = &m, append(s.markOrder, m.Name)
 	}
 	for _, name := range cfg.Without {
 		if s.blocks[name] == nil && s.marks[name] == nil {
@@ -161,6 +162,7 @@ func New(cfg Config) *Set {
 		s.addMark(m)
 	}
 	s.order = slices.DeleteFunc(s.order, func(name string) bool { return s.blocks[name] == nil })
+	s.markOrder = slices.DeleteFunc(s.markOrder, func(name string) bool { return s.marks[name] == nil })
 	return s
 }
 
@@ -196,7 +198,7 @@ func (s *Set) addMark(m Mark) {
 		panic(fmt.Sprintf("contentui: mark %q needs a Render and a name of its own", m.Name))
 	}
 	checkFields("mark "+m.Name, m.Fields)
-	s.marks[m.Name] = &m
+	s.marks[m.Name], s.markOrder = &m, append(s.markOrder, m.Name)
 }
 
 func checkFields(owner string, fields []schema.Field) {
@@ -206,14 +208,20 @@ func checkFields(owner string, fields []schema.Field) {
 			panic(fmt.Sprintf("contentui: %s has a field without a name or two named %q", owner, f.Name))
 		}
 		seen[f.Name] = true
-		if f.Hidden || f.ReadOnly || f.AutoGenerate != schema.AutoNone || f.Unique || f.Many {
-			panic(fmt.Sprintf("contentui: %s field %q sets an option that does nothing in a block: Hidden, ReadOnly, AutoGenerate, Unique or Many", owner, f.Name))
+		if f.Hidden || f.ReadOnly || f.AutoGenerate != schema.AutoNone || f.Unique || f.Many || f.WireName != "" {
+			panic(fmt.Sprintf("contentui: %s field %q sets an option that does nothing in a block: Hidden, ReadOnly, AutoGenerate, Unique, Many or WireName", owner, f.Name))
 		}
 	}
 }
 
-// BlockInfo describes a block to an editor, for its menu and for the form
-// that edits the block's properties.
+// Catalog is the content authors may write, for an editor to make its menus
+// and forms from. The standard blocks and marks come first.
+type Catalog struct {
+	Blocks []BlockInfo `json:"blocks"`
+	Marks  []MarkInfo  `json:"marks"`
+}
+
+// BlockInfo describes a block to an editor.
 type BlockInfo struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
@@ -224,22 +232,35 @@ type BlockInfo struct {
 	Fields map[string]any `json:"fields"` // a JSON Schema object
 }
 
-// Catalog lists the blocks authors may use, the standard ones first.
-func (s *Set) Catalog() []BlockInfo {
-	out := make([]BlockInfo, 0, len(s.order))
+// MarkInfo describes a mark to an editor.
+type MarkInfo struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Own is set for a mark that is not a standard one.
+	Own    bool           `json:"own,omitempty"`
+	Fields map[string]any `json:"fields"` // a JSON Schema object
+}
+
+// Catalog lists the blocks and marks authors may use.
+func (s *Set) Catalog() Catalog {
+	c := Catalog{Blocks: make([]BlockInfo, 0, len(s.order)), Marks: make([]MarkInfo, 0, len(s.markOrder))}
 	for _, name := range s.order {
 		b := s.blocks[name]
 		_, standard := content.StandardBlock(name)
-		out = append(out, BlockInfo{Name: name, Label: label(b.Label, name), Own: !standard, Text: b.Text, Blocks: b.Blocks, Fields: schema.JSONSchema(b.Fields)})
+		c.Blocks = append(c.Blocks, BlockInfo{Name: name, Label: label(b.Label, name), Own: !standard, Text: b.Text, Blocks: b.Blocks, Fields: schema.JSONSchema(b.Fields)})
 	}
-	return out
+	for _, name := range s.markOrder {
+		m := s.marks[name]
+		c.Marks = append(c.Marks, MarkInfo{Name: name, Label: label(m.Label, name), Own: !content.StandardMark(name), Fields: schema.JSONSchema(m.Fields)})
+	}
+	return c
 }
 
 // CatalogJSON is Catalog as JSON, for a data attribute or a script.
 func (s *Set) CatalogJSON() string {
 	raw, err := json.Marshal(s.Catalog())
 	if err != nil {
-		panic(fmt.Sprintf("contentui: a block's field has a Default that is not JSON: %v", err))
+		panic(fmt.Sprintf("contentui: a field has a Default that is not JSON: %v", err))
 	}
 	return string(raw)
 }

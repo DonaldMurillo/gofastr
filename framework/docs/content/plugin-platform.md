@@ -53,7 +53,7 @@ mod.AssetServer("/plugins/diagram", []pluginhost.AssetSpec{
 }).Register(app.Router())
 ```
 
-Bytes built at startup go in with `AssetServer.AddBytes(route, contentType, framed, b, opts...)`. Two options apply per asset:
+Bytes built at startup go in with `AssetServer.AddBytes(route, contentType, framed, b, opts...)`. Three options apply per asset:
 
 - `pluginhost.WithWorkerCSP(pluginhost.WorkerCSP{WASM: true})` marks a trusted worker script (OpenCV, ONNX) and gives its own response a narrow CSP that allows `'wasm-unsafe-eval'` (or `'unsafe-eval'` in `ScriptKeywords`) and `connect-src 'self'` at most. The host page's CSP stays as it is. It panics on a framed asset or a keyword outside that list.
 - `pluginhost.WithCache(profile)` sets `Cache-Control`: `CacheDefault` (`no-store`), `CachePublicImmutable` (a year, immutable; only for content-hashed URLs with no secrets in them), `CachePrivateRevalidate`, or `CachePrivateNoStore`.
@@ -63,6 +63,29 @@ assets.AddBytes("/plugins/vision/worker.js", "text/javascript", false, workerJS,
 	pluginhost.WithWorkerCSP(pluginhost.WorkerCSP{WASM: true}),
 	pluginhost.WithCache(pluginhost.CachePublicImmutable))
 ```
+
+- `pluginhost.WithInlineScript(js)` lets a framed document run `js`, the exact text
+  of a `<script>` in it. Its hash goes in that one response's policy.
+
+### Let the browser keep the frame
+
+A browser gives every sandboxed frame an empty cache, so a script file the frame
+loads is downloaded again on each page view. It does keep the frame document. Put
+the script inside the document, serve that under a name with a hash of its bytes,
+and register it as `cached`:
+
+```go
+page := bytes.Replace(frameHTML, []byte("%SCRIPT%"), script, 1)
+sum := sha256.Sum256(page)
+entry := fmt.Sprintf("/plugins/diagram/frame.%x.html", sum[:8])
+assets.AddBytes(entry, "text/html; charset=utf-8", true, page,
+	pluginhost.WithInlineScript(script),
+	pluginhost.WithCache(pluginhost.CachePublicImmutable))
+```
+
+The adapter script then registers `manifest: {entry: "/plugins/diagram/frame.….html",
+cached: true}`. Without `cached` the broker adds a query that differs every time, so
+an entry with a fixed name is always read fresh.
 
 ### Host-page permissions
 

@@ -225,7 +225,7 @@ func (f *format) decodeBlock(n *Node) ([]content.Block, error) {
 		}
 		return []content.Block{b}, nil
 	}
-	if hasText(n) {
+	if f.hasText(n) {
 		return f.decodeText(b, n.Content)
 	}
 	var err error
@@ -233,8 +233,8 @@ func (f *format) decodeBlock(n *Node) ([]content.Block, error) {
 	return []content.Block{b}, err
 }
 
-func hasText(n *Node) bool {
-	return slices.ContainsFunc(n.Content, func(c Node) bool { return c.Type == "text" })
+func (f *format) hasText(n *Node) bool {
+	return slices.ContainsFunc(n.Content, func(c Node) bool { return c.Type == "text" || f.blocks[c.Type] == "break" })
 }
 
 func (f *format) takeAttrs(b *content.Block, n *Node, standard bool) {

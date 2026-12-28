@@ -295,6 +295,38 @@ func TestFramedCSPWasmTierScriptSrcOnly(t *testing.T) {
 	}
 }
 
+func TestInlineScriptRunsByItsHashAlone(t *testing.T) {
+	js := []byte(`parent.postMessage("up", "*")`)
+	srv := NewAssetServer(fstest.MapFS{}, "/__p", nil)
+	srv.AddBytes("/__p/frame.html", "text/html; charset=utf-8", true, []byte("<!doctype html>"), WithInlineScript(js))
+	srv.AddBytes("/__p/other.html", "text/html; charset=utf-8", true, []byte("<!doctype html>"))
+	rt := router.New()
+	srv.Register(rt)
+	const hash = "'sha256-opkaR6oxdMxcSLiuJWiMppC9GDc7wQ4Fl78/ZkC1bNY='"
+	if csp := serveReq(rt, "/__p/frame.html", "", "").Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src http://example.com "+hash+";") {
+		t.Errorf("the script's hash is not in %q", csp)
+	}
+	if csp := serveReq(rt, "/__p/other.html", "", "").Header().Get("Content-Security-Policy"); strings.Contains(csp, "sha256") {
+		t.Errorf("another document got the hash: %q", csp)
+	}
+	refused := map[string]func(){
+		"not framed":      func() { srv.AddBytes("/x.html", "", false, nil, WithInlineScript(js)) },
+		"ends the script": func() { WithInlineScript([]byte(`"</Script>"`)) },
+		"opens a comment": func() { WithInlineScript([]byte(`"<!--"`)) },
+		"a line ending":   func() { WithInlineScript([]byte("a\r\nb")) },
+	}
+	for name, add := range refused {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s was accepted", name)
+				}
+			}()
+			add()
+		}()
+	}
+}
+
 func TestFramedCSPDefaultByteIdentical(t *testing.T) {
 	want := "sandbox allow-scripts; default-src http://h; script-src http://h; style-src http://h 'unsafe-inline'; img-src http://h data:; font-src http://h data:; connect-src 'none'; form-action 'none'; frame-ancestors http://h; base-uri http://h"
 	for _, csp := range [][]string{nil, {}} {

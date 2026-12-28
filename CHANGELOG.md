@@ -36,6 +36,12 @@ few lines, and link the PR or the docs page for the rest.
   until you connect an editor. See
   [Rich content](framework/docs/content/content.md).
 
+- **A plugin's frame can stay in the browser's cache.** `pluginhost.WithInlineScript`
+  allows one script inside a framed document by its hash, and `cached: true` in the
+  manifest loads an entry with a hash in its name as it is. Browsers fetch a script
+  file again for every sandboxed frame, but keep the document. See
+  [Plugin platform](framework/docs/content/plugin-platform.md#let-the-browser-keep-the-frame).
+
 - **`ui.MarkdownHTML`** draws prose that is already HTML as `ui.Markdown` draws its
   source. `ui.Markdown` tables now follow the alignment row (`|:-:|--:|`), which
   they ignored before.

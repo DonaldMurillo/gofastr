@@ -170,7 +170,7 @@ body := contentui.Field{Set: article, Editor: contentui.Editor{
 			Label: c.Label, For: c.Control.ID, Help: c.Help,
 			Input: func(headless.FieldControl) render.HTML {
 				return render.Tag("div",
-					map[string]string{"data-editor": c.Label, "data-blocks": c.Set.CatalogJSON()},
+					map[string]string{"data-editor": c.Label, "data-catalog": c.Set.CatalogJSON()},
 					render.VoidTag("input", map[string]string{"type": "hidden", "name": c.Name, "value": c.Document}))
 			},
 		})
@@ -179,7 +179,7 @@ body := contentui.Field{Set: article, Editor: contentui.Editor{
 ```
 
 And its script. It makes one Tiptap node for each block you wrote in Go, from the
-list in `data-blocks`:
+list in `data-catalog`:
 
 ```js
 import { Editor, Node } from '@tiptap/core'
@@ -198,7 +198,7 @@ function mount(el) {
   el.dataset.mounted = '1'
   el.style.whiteSpace = 'pre-wrap'
   const input = el.querySelector('input')
-  const blocks = JSON.parse(el.dataset.blocks).filter(block => block.own)
+  const blocks = JSON.parse(el.dataset.catalog).blocks.filter(block => block.own)
   new Editor({
     element: el,
     injectCSS: false,
@@ -219,6 +219,12 @@ app._moduleScanners = app._moduleScanners || {}
 app._moduleScanners['article-editor'] = scan
 scan()
 ```
+
+`Set.CatalogJSON` is everything the set allows: `blocks` and `marks`, each with its
+`name`, its `label`, its `fields` as a JSON Schema object and `own` when it is yours.
+Leave a button out of your editor when its mark is not in the list. A list item, a
+quote and a table cell hold text, lists, code, images and tables, but not a callout,
+a toggle, columns or a block of your own.
 
 Bundle it as one file (`esbuild editor.js --bundle --minify --format=iife`) and
 embed it. The default [security policy](security.md#trusted-types) lets a page load

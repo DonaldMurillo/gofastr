@@ -38,3 +38,10 @@ func TestEncodeRefusesWhatTheEditorWouldDrop(t *testing.T) {
 		t.Errorf("a Tiptap whose code mark excludes nothing: %v", err)
 	}
 }
+
+func TestALineBreakAloneIsText(t *testing.T) {
+	d, err := prosemirror.Tiptap().With("own").Format().Decode([]byte(`{"type":"doc","content":[{"type":"own","content":[{"type":"hardBreak"}]}]}`))
+	if err != nil || len(d.Blocks) != 1 || len(d.Blocks[0].Blocks) != 0 {
+		t.Errorf("%+v, %v", d, err)
+	}
+}

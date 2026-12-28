@@ -134,17 +134,29 @@ func TestDrawingAStandardBlockAnotherWay(t *testing.T) {
 	}
 }
 
-func TestCatalogDescribesTheBlocks(t *testing.T) {
-	names := map[string]contentui.BlockInfo{}
-	for _, b := range article.Catalog() {
-		names[b.Name] = b
+func TestCatalogDescribesTheBlocksAndMarks(t *testing.T) {
+	blocks, marks := map[string]contentui.BlockInfo{}, map[string]contentui.MarkInfo{}
+	catalog := article.Catalog()
+	for _, b := range catalog.Blocks {
+		blocks[b.Name] = b
 	}
-	card := names["product_card"]
-	if card.Label != "Product card" || !card.Own || names["paragraph"].Own || names["columns"].Name != "" {
-		t.Errorf("%+v", names)
+	for _, m := range catalog.Marks {
+		marks[m.Name] = m
 	}
-	if js := article.CatalogJSON(); !strings.Contains(js, `"required":["sku"]`) || !strings.Contains(js, `"enum":["small","large"]`) {
-		t.Error(js)
+	card := blocks["product_card"]
+	if card.Label != "Product card" || !card.Own || blocks["paragraph"].Own || blocks["columns"].Name != "" {
+		t.Errorf("%+v", blocks)
+	}
+	if term := marks["term"]; term.Label != "Term" || !term.Own || marks["bold"].Name == "" || marks["bold"].Own || marks["underline"].Name != "" {
+		t.Errorf("%+v", marks)
+	}
+	if first, last := catalog.Marks[0].Name, catalog.Marks[len(catalog.Marks)-1].Name; first != content.Link || last != "term" {
+		t.Errorf("the marks go from %s to %s", first, last)
+	}
+	for _, want := range []string{`"required":["sku"]`, `"enum":["small","large"]`, `"required":["id"]`} {
+		if js := article.CatalogJSON(); !strings.Contains(js, want) {
+			t.Errorf("no %s in %s", want, js)
+		}
 	}
 }
 
@@ -158,6 +170,7 @@ func TestNewRefusesWhatCouldNotWork(t *testing.T) {
 		"new standard rules": {Blocks: []contentui.Block{{Name: content.Image, Render: draw, Text: true}}},
 		"drawn and without":  {Blocks: []contentui.Block{{Name: content.Image, Render: draw}}, Without: []string{content.Image}},
 		"a hidden field":     {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", Hidden: true}}}}},
+		"a field's API name": {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a", WireName: "b"}}}}},
 		"two of one field":   {Blocks: []contentui.Block{{Name: "x", Render: draw, Fields: []schema.Field{{Name: "a"}, {Name: "a"}}}}},
 		"a standard mark":    {Marks: []contentui.Mark{{Name: content.Bold, Render: draw}}},
 	} {

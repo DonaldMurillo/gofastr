@@ -14,8 +14,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/rootfs"
 )
 
-func framedCSP(origin string, csp []string) string {
+func framedCSP(origin string, csp []string, inline ...string) string {
 	scriptSrc := origin
+	for _, hash := range inline {
+		scriptSrc += " '" + hash + "'"
+	}
 	seen := map[string]bool{}
 	for _, kw := range csp {
 		if !allowedCSPKeywords[kw] || seen[kw] {
@@ -93,6 +96,7 @@ type loadedAsset struct {
 	contentType string
 	framed      bool
 	worker      *WorkerCSP
+	inline      []string
 	cache       CacheProfile
 	bytes       []byte
 }
@@ -122,6 +126,9 @@ func (s *AssetServer) AddBytes(route, contentType string, framed bool, b []byte,
 			panic(err.Error())
 		}
 	}
+	if len(o.inline) > 0 && !framed {
+		panic("pluginhost: WithInlineScript on an asset that is not framed: the host page's own policy decides its scripts")
+	}
 	if !o.cache.valid() {
 		panic("pluginhost: unknown cache profile " + strconv.Itoa(int(o.cache)))
 	}
@@ -130,6 +137,7 @@ func (s *AssetServer) AddBytes(route, contentType string, framed bool, b []byte,
 		contentType: resolveContentType(route, contentType),
 		framed:      framed,
 		worker:      o.worker,
+		inline:      o.inline,
 		cache:       o.cache,
 		bytes:       b,
 	})
@@ -223,6 +231,7 @@ func (s *AssetServer) serveBytes(a loadedAsset) http.HandlerFunc {
 			framed: a.framed,
 			csp:    s.csp,
 			worker: a.worker,
+			inline: a.inline,
 			cache:  a.cache,
 		})
 	}
@@ -232,6 +241,7 @@ type responsePolicy struct {
 	framed bool
 	csp    []string
 	worker *WorkerCSP
+	inline []string
 	cache  CacheProfile
 }
 
@@ -252,7 +262,7 @@ func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType st
 	if p.framed {
 		h.Add("Vary", "Host, X-Forwarded-Proto")
 		h.Del("X-Frame-Options")
-		h.Set("Content-Security-Policy", framedCSP(origin, p.csp))
+		h.Set("Content-Security-Policy", framedCSP(origin, p.csp, p.inline...))
 		h.Set("Cross-Origin-Resource-Policy", "cross-origin")
 	}
 	if p.worker != nil {
