@@ -1908,6 +1908,7 @@ func TestE2E_DisclosureRunsInTheEmbedFrame(t *testing.T) {
 }
 
 func TestE2E_TrapHiddenByBreakpointLetsGo(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, tc := range []struct {
 		name     string
 		observer bool
@@ -1978,6 +1979,7 @@ func TestE2E_TrapDrawnSurvivesResize(t *testing.T) {
 // --- Overlay ---
 
 func TestOverlayPanicsOnUnknownPlacement(t *testing.T) {
+	t.Parallel()
 	mustRefuse(t, "unknown Placement", func() { _ = Overlay(OverlayProps{Placement: "diagonal"}, nil) })
 }
 
@@ -2530,6 +2532,7 @@ type toastFocusCase struct {
 }
 
 func TestToastDismissRestoresFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, control := range []string{"dismiss", "action"} {
 		for _, tc := range []toastFocusCase{{"external", false, "0"}, {"next", true, "0"}, {"programmatic", false, "-1"}} {
 			t.Run(control+"/"+tc.name, func(t *testing.T) { toastDismissRestoresFocus(t, control, tc) })
@@ -2604,6 +2607,7 @@ type islandToastCase struct {
 }
 
 func TestIslandToastReturnsFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, tc := range []islandToastCase{{name: "persistent"}, {name: "timed", ttl: 60000}, {name: "focus moved", moveFocus: true}, {name: "refused dismissal", refuse: true}} {
 		t.Run(tc.name, func(t *testing.T) { islandToastReturnsFocus(t, tc) })
 	}
@@ -2649,6 +2653,7 @@ func islandToastReturnsFocus(t *testing.T, tc islandToastCase) {
 }
 
 func TestRuntimeToastUsesRoleOnly(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, tc := range []struct{ name, body string }{
 		{"bare", string(ToastStack(ToastStackProps{Label: "Updates"}, nil))},
 		{"template", toastStackWithTemplate()},
@@ -2727,6 +2732,7 @@ func TestE2E_SelectionCountUsesPageDigits(t *testing.T) {
 }
 
 func TestSelectionInitialCountUsesTheReadersDigits(t *testing.T) {
+	t.Parallel()
 	ctx := i18n.WithContext(context.Background(), i18n.Locale{Tag: "ar-EG"})
 	if i18n.Number(ctx, 0) == "0" {
 		t.Skip("number formatter writes ar-EG zero as 0")
