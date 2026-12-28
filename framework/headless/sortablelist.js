@@ -176,6 +176,10 @@
       if (!ok && latest) l.__huiBad = mine[i];
       if (l.__huiBad === l.__huiSeq) {
         const r = l.__huiRefresh;
+        if ((r || ok || latest) && kbGrab && (kbSrc === l || listOf(kbGrab) === l)) {
+          const k = kbEnd();
+          queueMicrotask(() => k.focus());
+        }
         if (r) {
           if (i) putBack(l, l.__huiAck);
           delete l.__huiRefresh;
