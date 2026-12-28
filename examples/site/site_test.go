@@ -254,6 +254,15 @@ func TestExamplesHaveSourceLinksAndAnchors(t *testing.T) {
 			t.Errorf("/examples missing source link for %q", slug)
 		}
 	}
+	// Verify from the repository root, including the nested generated app.
+	for _, slug := range append(slugs, "acme-site", "tracker", "hn", "team-builder", "desktop-notes", "desktop-focus", "gofastr-runs", "layoutlab", "lms", "portfolio", "project-manager", "real-estate") {
+		if slug == "ecommerce" {
+			slug += "/app"
+		}
+		if !strings.Contains(html, "gofastr verify examples/"+slug) {
+			t.Errorf("missing verification command for %s", slug)
+		}
+	}
 	// The copy count derives from exRowItems, this pins the row set itself.
 	if got := len(exRowItems()); got != len(slugs) {
 		t.Errorf("exRowItems has %d rows, test expects %d — update both", got, len(slugs))

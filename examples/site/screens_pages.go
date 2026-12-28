@@ -232,6 +232,10 @@ func gsBody() render.HTML {
 
 	li := func(s string) render.HTML { return html.ListItem(html.ListItemConfig{}, render.Text(s)) }
 	step6 := step(6, "now",
+		p(t("Run the checks from the app directory. GoFastr runs your tests, checks route, permission and entity coverage, then opens public pages in Chrome for accessibility, technical SEO and Core Web Vitals.")),
+		ui.CodeBlock(ui.CodeBlockConfig{Filename: "terminal", Language: "shell", Code: "gofastr verify", ShowCopy: true}),
+		p(t("If verification reports a missing description on /about and the copy is still under review, record that one decision in "), codeText("gofastr.settings.yml"), t(". Verification keeps it visible. "), codeText("gofastr build"), t(" blocks production until the page passes.")),
+		ui.CodeBlock(ui.CodeBlockConfig{Filename: "gofastr.settings.yml", Language: "yaml", Code: "contracts:\n  defer:\n    - rule: seo/missing-description\n      route: /about\n      reason: Waiting for approved About copy", ShowCopy: true}),
 		p(t("Four minutes in, this is on disk and running:")),
 		ui.Card(ui.CardConfig{Heading: "Running, on disk, yours", Variant: ui.CardOutlined},
 			html.UnorderedList(html.ListConfig{},
@@ -261,7 +265,7 @@ func gsNext() render.HTML {
 	return ui.Section(ui.SectionConfig{ID: "next", Eyebrow: "Next", Heading: "Where next", Compact: true},
 		ui.Grid(ui.GridConfig{Min: "16rem"},
 			card("Browse the docs", fmt.Sprintf("%d docs grouped by what you're trying to do.", docCount()), "/docs/"),
-			card("Read an example", fmt.Sprintf("%d full apps you can clone and modify.", len(exRowItems())), "/examples"),
+			card("Read an example", fmt.Sprintf("%d runnable examples you can clone and modify.", runnableExampleCount()), "/examples"),
 			card("Try Kiln", "Build the app by chatting with an agent; freeze the result into an app spec you commit.", "/kiln", experimentalPill()),
 			card("Stuck?", "Ask in GitHub Discussions.", "https://github.com/DonaldMurillo/gofastr/discussions"),
 		),
@@ -388,7 +392,7 @@ type ExamplesScreen struct{}
 
 func (s *ExamplesScreen) ScreenTitle(ctx context.Context) string { return "Examples" }
 func (s *ExamplesScreen) ScreenDescription(ctx context.Context) string {
-	return fmt.Sprintf("%d reference apps. Each runs in one command.", len(exRowItems()))
+	return "Run and verify GoFastr examples, from a blog and a storefront to desktop apps and a documentation site."
 }
 func (s *ExamplesScreen) ScreenType() app.ScreenType { return app.ScreenPage }
 
@@ -404,16 +408,16 @@ func exHero() render.HTML {
 	// derived from landingRoutes, so a new theme cannot miss it); the
 	// hero points there instead of repeating them as buttons.
 	return ui.Hero(ui.HeroConfig{
-		Eyebrow: fmt.Sprintf("Examples · %d apps", len(exRowItems())),
-		Title:   fmt.Sprintf("%d reference apps. Each runs in one command.", len(exRowItems())),
+		Eyebrow: fmt.Sprintf("Examples · %d runnable apps", runnableExampleCount()),
+		Title:   "Run an example. Check it before you push.",
 		Lede: render.Join(
-			render.Text("Clone the one that looks like your problem; swap the entity declarations. Each app's full source is under "),
+			render.Text("Find the source for each app under "),
 			ui.InlineCode("examples/"),
-			render.Text(" in the repo. Run it with "),
+			render.Text(" in the repo. Run "),
 			ui.InlineCode("gofastr dev"),
-			render.Text(" for rebuild-on-save, livereload, and the dev MCP tools; plain "),
-			ui.InlineCode("go run ."),
-			render.Text(" works too. The in-site demo apps and the theme-layer showcases are in the menu."),
+			render.Text(" to work on a server app. From the same directory, run "),
+			ui.InlineCode("gofastr verify"),
+			render.Text(" before you push. It runs tests and contract checks, then checks public screens in Chrome. The menu also links to the in-site demos and theme showcases."),
 		),
 		AriaLabel: "Examples",
 	})
@@ -429,7 +433,7 @@ var exampleLoC = map[string]int{
 	"site":                 12000,
 	"api-tour":             160,
 	"semantic-demo":        120,
-	"spa":                  140,
+	"spa":                  190,
 	"embed-demo":           310,
 	"static-site":          60,
 	"backoffice":           310,
@@ -444,10 +448,7 @@ func locBadge(slug, suffix string) string {
 	return fmt.Sprintf("~%d LoC%s", exampleLoC[slug], suffix)
 }
 
-// exRowItems builds every example row. Copy that cites an app count
-// (the hero pill, the H1, the get-started card, the meta description)
-// derives it from len() of this slice, so the number can't drift from
-// the content again.
+// exRowItems builds the walkthroughs. The total also includes moreApps.
 func exRowItems() []render.HTML {
 	return []render.HTML{
 		exRow("01", "examples/meridian", "Meridian: SaaS console", "flagship", "seeded + hand-evolved",
@@ -506,7 +507,7 @@ func exRowItems() []render.HTML {
 			})),
 		exRow("07", "examples/spa", "Vue + GoFastr API", "BYO client", locBadge("spa", " server"),
 			"For teams who already have a client app. Shows the framework is happy to just be your typed API.",
-			[]string{"Same auto-CRUD entities", "Vue 3 + Vue Router from a CDN, no npm, no build step", "No SSR: the Go app serves JSON and the static files"},
+			[]string{"Same auto-CRUD entities", "Vue 3 + Vue Router served locally, no npm, no build step", "No SSR: the Go app serves JSON and the static files"},
 			"cd examples/spa && gofastr dev",
 			codeBlock("examples/spa/main.go", []render.HTML{
 				ln(render.Text("app."), fn_("Entity"), pn("("), str_(`"articles"`), pn(","), render.Text(" …"), pn(")")),
@@ -589,38 +590,68 @@ func exAppSpecs() render.HTML {
 	points := make([]render.HTML, 0, len(items))
 	links := make([]render.HTML, 0, len(items))
 	for _, it := range items {
-		points = append(points, html.ListItem(html.ListItemConfig{}, render.Text(it.slug+": "+it.domain)))
+		points = append(points, html.ListItem(html.ListItemConfig{}, render.Text(it.domain+" · "), ui.InlineCode("gofastr verify examples/"+it.slug)))
 		links = append(links, exSourceLink(
 			"https://github.com/DonaldMurillo/gofastr/tree/main/examples/"+it.slug,
 			"examples/"+it.slug+" ↗"))
 	}
 	body := exRowBody(exRowBodyConfig{
-		Tag:     "gofastr.yml only",
-		LoC:     "0 LoC until you generate",
-		Desc:    "Each is one gofastr.yml with no Go beside it. Generate in the directory to get a runnable app you own; every one is validated by the CLI's app spec test suite.",
-		Points:  points,
-		Command: "cd examples/lms && gofastr generate app gofastr.yml",
-		Extra:   ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD}, links...),
+		Tag:       "gofastr.yml only",
+		LoC:       "0 LoC until you generate",
+		Desc:      "Run the generator once inside the chosen directory. Then run its verification command from the repository root.",
+		Points:    points,
+		Command:   "cd examples/lms && gofastr generate app gofastr.yml",
+		VerifyDir: "examples/lms",
+		Extra:     ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD}, links...),
 	})
 	code := codeBlock("examples/lms/gofastr.yml", []render.HTML{
 		ln(com("# entities, screens, nav, endpoints, seed: one YAML")),
 		ln(render.Text("$ gofastr generate app gofastr.yml")),
-		ln(render.Text("$ go run .")),
+		ln(render.Text("$ gofastr verify")),
 	})
 	return exRowShell("14", "app-spec", "examples/…", "Four more app specs", body, code)
 }
 
 func exRows() render.HTML {
-	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, append(exRowItems(), exAppSpecs())...)
+	return ui.Stack(ui.StackConfig{Gap: ui.Gap2XL}, append(exRowItems(), exAppSpecs(), exMoreApps())...)
+}
+
+// Additional runnable examples use the same directory as their source link.
+var moreApps = []struct{ dir, title, summary string }{
+	{"acme-site", "Acme Tracker site", "Marketing pages and a help center with a URL for each article."},
+	{"tracker", "Issue tracker", "Shared layouts for projects, issue details and reports."},
+	{"hn", "News reader", "Ranked stories, comment threads and user profiles in SQLite."},
+	{"team-builder", "Team builder", "Build a team and store it locally in IndexedDB."},
+	{"desktop-notes", "Desktop notes", "Owner-scoped notes with native menus and file dialogs."},
+	{"desktop-focus", "Desktop focus timer", "A timer with tray controls, notifications and multiple windows."},
+	{"gofastr-runs", "Local processes", "Inspect running apps through a private service and its MCP tools."},
+	{"layoutlab", "Layout lab", "Exercise nested layouts and deliberate render failures. These failures also surface during verification."},
+}
+
+func runnableExampleCount() int { return len(exRowItems()) + len(moreApps) }
+
+func exMoreApps() render.HTML {
+	var rows []render.HTML
+	for _, item := range moreApps {
+		dir := "examples/" + item.dir
+		rows = append(rows, ui.Card(ui.CardConfig{Heading: item.title, Variant: ui.CardOutlined},
+			ui.Stack(ui.StackConfig{Gap: ui.GapMD},
+				html.Paragraph(html.TextConfig{}, render.Text(item.summary)),
+				ui.CodeBlock(ui.CodeBlockConfig{Filename: "verify · from repo root", Code: "gofastr verify " + dir, Language: "shell", ShowCopy: true}),
+				exSourceLink("https://github.com/DonaldMurillo/gofastr/tree/main/"+dir, dir+" ↗"),
+			)))
+	}
+	return ui.Section(ui.SectionConfig{Heading: "More runnable examples", Compact: true},
+		ui.Grid(ui.GridConfig{Min: "21rem", Gap: ui.GapLG}, rows...))
 }
 
 // exRowBodyConfig is the left column of one example row. Points are
 // pre-built <li>s so a row can decide whether a point is text or a link.
 type exRowBodyConfig struct {
-	Tag, LoC, Desc, Command string
-	Points                  []render.HTML
-	Source                  string      // "View source" href; empty hides the link
-	Extra                   render.HTML // optional trailing block (the app spec row's source links)
+	Tag, LoC, Desc, Command, VerifyDir string
+	Points                             []render.HTML
+	Source                             string      // "View source" href; empty hides the link
+	Extra                              render.HTML // optional trailing block (the app spec row's source links)
 }
 
 // exSourceLink is an off-site link to an example's source tree.
@@ -640,6 +671,7 @@ func exRowBody(c exRowBodyConfig) render.HTML {
 		html.UnorderedList(html.ListConfig{}, c.Points...),
 		ui.CodeBlock(ui.CodeBlockConfig{Filename: "run", Code: c.Command, Language: "shell", ShowCopy: true}),
 	}
+	parts = append(parts, ui.CodeBlock(ui.CodeBlockConfig{Filename: "verify · from repo root", Code: "gofastr verify " + c.VerifyDir, Language: "shell", ShowCopy: true}))
 	if c.Extra != "" {
 		parts = append(parts, c.Extra)
 	}
@@ -674,8 +706,13 @@ func exRow(num, path, title, tag, loc, desc string, points []string, cmd string,
 	for _, p := range points {
 		pointLis = append(pointLis, html.ListItem(html.ListItemConfig{}, render.Text(p)))
 	}
+	verifyDir := path
+	if path == "examples/ecommerce" {
+		verifyDir += "/app"
+	}
 	body := exRowBody(exRowBodyConfig{
-		Tag: tag, LoC: loc, Desc: desc,
+		VerifyDir: verifyDir,
+		Tag:       tag, LoC: loc, Desc: desc,
 		Points:  pointLis,
 		Command: cmd,
 		Source:  "https://github.com/DonaldMurillo/gofastr/tree/main/" + path,

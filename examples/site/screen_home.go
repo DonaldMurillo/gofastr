@@ -3,7 +3,7 @@ package main
 // =============================================================================
 // Home, top-level outline:
 //
-//   HERO        status pill · h1 · lede · CTAs · install command · agent lede
+//   HERO        status pill · h1 · lede · CTAs · install command · verification · agent lede
 //               RHS: ui.CodeTabs with the three README Quickstart programs
 //   §01         the numbers: countable claims, measured or test-gated
 //   §02         server-rendered UI: the SSR/islands model beside a sample
@@ -107,7 +107,13 @@ func heroSection() render.HTML {
 			ui.LinkButton(ui.LinkButtonConfig{Label: "Get started", Href: "/get-started", Variant: ui.ButtonPrimary, Size: ui.ButtonSizeLarge}),
 			ui.LinkButton(ui.LinkButtonConfig{Label: "Read the docs", Href: "/docs/", Variant: ui.ButtonGhost, Size: ui.ButtonSizeLarge}),
 		},
-		Footer:    render.Join(install, agents),
+		Footer: render.Join(install, html.Paragraph(html.TextConfig{},
+			render.Text("Before you push, run "), ui.InlineCode("gofastr verify"),
+			render.Text(" to see which routes, permissions and entities your tests cover. Chrome checks public pages for accessibility, SEO and Core Web Vitals. Defer a decision in "),
+			ui.InlineCode("gofastr.settings.yml"),
+			render.Text(" and the production build will flag it until it passes. "),
+			ui.Link(ui.LinkConfig{Href: "/docs/contracts", Text: "See what blocks a build"}),
+		), agents),
 		Media:     heroCodeTabs(),
 		AriaLabel: "Hero",
 	})
@@ -214,7 +220,8 @@ func main() {
 	host := uihost.New(ui,
 		uihost.WithDescription("A tiny notes app."),
 		uihost.WithOpenGraph(uihost.OG{Title: "Notes", Type: "website"}),
-		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example"}),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://notes.example", AutoCanonical: true}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
 	)
 
 	// MCP for agents.
@@ -482,7 +489,7 @@ func exploreSection() render.HTML {
 			render.Text("Scaffold a Go app from a declaration when you want a head start. It writes plain Go you own and edit."), false,
 		),
 		routeCard("/examples", "examples/", "The example apps",
-			render.Text(fmt.Sprintf("%d runnable reference apps, including a blog, a SaaS console, a storefront, an API tour, an entity admin, a process-isolated module, a WebMCP support console, and this site. Each starts with one command.", len(exRowItems()))), false,
+			render.Text(fmt.Sprintf("%d runnable reference apps, including a blog, a SaaS console, a storefront, an API tour, an entity admin, a process-isolated module, a WebMCP support console, and this site. Each includes a verification command.", runnableExampleCount())), false,
 		),
 	)
 
