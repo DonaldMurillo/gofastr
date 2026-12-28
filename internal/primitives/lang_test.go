@@ -3178,3 +3178,59 @@ impl API {
 		t.Fatalf("expected Rust struct field reorder to change TriggerStructField: %q", b)
 	}
 }
+
+func TestTSEnumValueDependencies(t *testing.T) {
+	js := JSAdapter()
+	before := []byte("const base = 1;\nexport enum Mode { A = base }\n")
+	after := []byte("const base = 2;\nexport enum Mode { A = base }\n")
+	sBefore, ok := js.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := js.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == sAfter || !strings.Contains(sBefore, "const base = 1;") {
+		t.Fatalf("expected enum initializer const dependency to be included:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`import { EXT } from './v1';
+
+const A = 999;
+const UNUSED = 5;
+const ROOT = 1;
+const STEP = ROOT + 1;
+const NS_BASE = 10;
+const FLAG_BASE = 20;
+
+function compute() {
+  return STEP;
+}
+
+enum Local {
+  X = compute(),
+}
+
+export enum Mode {
+  A = Local.X,
+  B = EXT,
+}
+
+export const enum Flags {
+  F = FLAG_BASE,
+}
+
+export namespace NS {
+  export enum Inner {
+    V = NS_BASE,
+  }
+}
+`)
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{
+			{"enum-transitive-root-const", "const ROOT = 1;", "const ROOT = 2;"},
+			{"enum-import-dependency", "import { EXT } from './v1';", "import { EXT } from './v2';"},
+			{"const-enum-local-const", "const FLAG_BASE = 20;", "const FLAG_BASE = 21;"},
+			{"namespace-enum-local-const", "const NS_BASE = 10;", "const NS_BASE = 11;"},
+		},
+		[]apiSurfaceCase{
+			{"unrelated-const-matching-member-name", "const A = 999;", "const A = 1000;"},
+			{"unused-local-const", "const UNUSED = 5;", "const UNUSED = 6;"},
+		},
+	)
+}

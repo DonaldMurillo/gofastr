@@ -1640,23 +1640,67 @@ func scanJSItemRefs(item string, localDecls, localTypeDecls, localImports map[st
 }
 
 func scanJSValueRefs(item string, localDecls map[string][]string, enqueue func(string)) {
-	if reJSType.MatchString(item) || reJSEnum.MatchString(item) {
+	unqual := stripJSQualPrefix(item)
+	if reJSType.MatchString(unqual) {
 		return
 	}
-	for _, expr := range []string{jsItemValueExpr(item), jsComputedMemberKeyExpr(item), jsItemBodyExpr(item)} {
-		if expr == "" {
+	var exprs []string
+	if reJSEnum.MatchString(unqual) {
+		exprs = jsEnumValueExprs(item)
+	} else {
+		exprs = []string{jsItemValueExpr(item), jsComputedMemberKeyExpr(item), jsItemBodyExpr(item)}
+	}
+	for _, expr := range exprs {
+		enqueueJSValueIdents(expr, localDecls, enqueue)
+	}
+}
+
+func stripJSQualPrefix(item string) string {
+	s := strings.TrimSpace(item)
+	for {
+		dot := strings.IndexByte(s, '.')
+		if dot <= 0 || !isJSIdent(s[:dot]) {
+			return s
+		}
+		s = strings.TrimSpace(s[dot+1:])
+	}
+}
+
+func enqueueJSValueIdents(expr string, localDecls map[string][]string, enqueue func(string)) {
+	if expr == "" {
+		return
+	}
+	for _, idx := range reJSIdentToken.FindAllStringIndex(expr, -1) {
+		if idx[0] > 0 && expr[idx[0]-1] == '.' {
 			continue
 		}
-		for _, idx := range reJSIdentToken.FindAllStringIndex(expr, -1) {
-			if idx[0] > 0 && expr[idx[0]-1] == '.' {
-				continue
-			}
-			tok := expr[idx[0]:idx[1]]
-			if _, ok := localDecls[tok]; ok {
-				enqueue(tok)
-			}
+		tok := expr[idx[0]:idx[1]]
+		if _, ok := localDecls[tok]; ok {
+			enqueue(tok)
 		}
 	}
+}
+
+func jsEnumValueExprs(item string) []string {
+	structItem := string(blankCStyleStructure([]byte(item), jsCommentOpts))
+	open := strings.IndexByte(structItem, '{')
+	closeIdx := strings.LastIndexByte(structItem, '}')
+	if open < 0 || closeIdx <= open || closeIdx > len(item) {
+		return nil
+	}
+	rawInner := item[open+1 : closeIdx]
+	structInner := structItem[open+1 : closeIdx]
+	var out []string
+	for _, span := range splitTopLevelCommaSpans(structInner) {
+		rawM, structM := trimAlignedPair(rawInner[span[0]:span[1]], structInner[span[0]:span[1]])
+		if structM == "" {
+			continue
+		}
+		if eq := findJSTopLevelAssign(structM); eq >= 0 {
+			out = append(out, rawM[eq+1:])
+		}
+	}
+	return out
 }
 
 func jsItemBodyExpr(item string) string {
