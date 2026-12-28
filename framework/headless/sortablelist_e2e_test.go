@@ -438,8 +438,9 @@ func conflict409Server(t *testing.T, contentType, body409 string, observed ...fu
 }
 
 // sortableBodyServer serves the body with a POST /rpc that records
-// every raw request body and answers 204.
-func sortableBodyServer(t *testing.T, body string) (*behaviorServer, *[]string) {
+// every raw request body and answers 204, and a func that returns the
+// last one recorded, "" before the first.
+func sortableBodyServer(t *testing.T, body string) (*behaviorServer, func() string) {
 	t.Helper()
 	var mu sync.Mutex
 	var bodies []string
@@ -453,15 +454,22 @@ func sortableBodyServer(t *testing.T, body string) (*behaviorServer, *[]string) 
 		})
 	}
 	b := startBehaviorServer(t, body, extra)
-	return b, &bodies
+	return b, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(bodies) == 0 {
+			return ""
+		}
+		return bodies[len(bodies)-1]
+	}
 }
 
 // waitCommit yields until the server has seen a commit and returns
 // the last raw body, "" when none arrived in the window.
-func waitCommit(ctx context.Context, bodies *[]string) string {
+func waitCommit(ctx context.Context, last func() string) string {
 	for range 30 {
-		if len(*bodies) > 0 {
-			return (*bodies)[len(*bodies)-1]
+		if got := last(); got != "" {
+			return got
 		}
 		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			return ""
@@ -773,7 +781,7 @@ func TestE2E_SortableCrossBlockedDiffGroup(t *testing.T) {
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}) +
 		sortableColumn("Column B", "b", "g1", SortableItem{Key: "k3", Label: "B1"}) +
 		sortableColumn("Column C", "c", "g2", SortableItem{Key: "k4", Label: "C1"})
-	b, bodies := sortableBodyServer(t, page)
+	b, last := sortableBodyServer(t, page)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
@@ -790,7 +798,7 @@ func TestE2E_SortableCrossBlockedDiffGroup(t *testing.T) {
 	if containerAfter != "a" {
 		t.Errorf("k1 should stay in column a (cross-group blocked), got %q", containerAfter)
 	}
-	if got := waitCommit(ctx, bodies); got != "" {
+	if got := waitCommit(ctx, last); got != "" {
 		t.Errorf("a blocked cross-group drag must not commit, got %q", got)
 	}
 }
@@ -801,7 +809,7 @@ func TestE2E_SortableCrossBlockedDiffGroup(t *testing.T) {
 // column from the key set.
 func TestE2E_SortableSameContainerPayload(t *testing.T) {
 	t.Parallel()
-	b, bodies := sortableBodyServer(t, sortableColumn("Column A", "a", "",
+	b, last := sortableBodyServer(t, sortableColumn("Column A", "a", "",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
@@ -810,7 +818,7 @@ func TestE2E_SortableSameContainerPayload(t *testing.T) {
 	if err := chromedp.Do(ctx, kbReorder("k1")); err != nil {
 		t.Fatal(err)
 	}
-	got := waitCommit(ctx, bodies)
+	got := waitCommit(ctx, last)
 	if got == "" {
 		t.Fatal("the reorder never committed")
 	}
@@ -838,7 +846,7 @@ func TestE2E_SortableCrossCommitNoContainer(t *testing.T) {
 	page := sortableColumn("Column A", "", "g1",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}) +
 		sortableColumn("Column B", "", "g1", SortableItem{Key: "k3", Label: "B1"})
-	b, bodies := sortableBodyServer(t, page)
+	b, last := sortableBodyServer(t, page)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
@@ -846,7 +854,7 @@ func TestE2E_SortableCrossCommitNoContainer(t *testing.T) {
 	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
-	got := waitCommit(ctx, bodies)
+	got := waitCommit(ctx, last)
 	if got == "" {
 		t.Fatal("the crossing never committed")
 	}
@@ -870,7 +878,7 @@ func TestE2E_SortableCrossCommitNoContainer(t *testing.T) {
 // container= too — the payload rules cover drag and keyboard alike.
 func TestE2E_SortableSameContainerDragWithContainer(t *testing.T) {
 	t.Parallel()
-	b, bodies := sortableBodyServer(t, sortableColumn("Column A", "a", "",
+	b, last := sortableBodyServer(t, sortableColumn("Column A", "a", "",
 		SortableItem{Key: "k1", Label: "A1"}, SortableItem{Key: "k2", Label: "A2"}))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
@@ -879,7 +887,7 @@ func TestE2E_SortableSameContainerDragWithContainer(t *testing.T) {
 	if err := chromedp.Do(ctx, dispatchDrag("k1", "k2")); err != nil {
 		t.Fatal(err)
 	}
-	got := waitCommit(ctx, bodies)
+	got := waitCommit(ctx, last)
 	if got == "" {
 		t.Fatal("the drag never committed")
 	}
@@ -902,7 +910,7 @@ func TestE2E_SortableDragIntoEmptyColumn(t *testing.T) {
 	t.Parallel()
 	page := sortableLayout + sortableColumn("Column A", "a", "g1", SortableItem{Key: "k1", Label: "A1"}) +
 		sortableColumn("Column B", "b", "g1")
-	b, bodies := sortableBodyServer(t, page)
+	b, last := sortableBodyServer(t, page)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
@@ -913,7 +921,7 @@ func TestE2E_SortableDragIntoEmptyColumn(t *testing.T) {
 	if !pollTrue(ctx, `!!document.querySelector('[data-hui-sortable-container="b"] [data-hui-sort-key="k1"]')`) {
 		t.Fatal("the row never dropped into the empty column")
 	}
-	got := waitCommit(ctx, bodies)
+	got := waitCommit(ctx, last)
 	v, _ := url.ParseQuery(got)
 	if v.Get("moved") != "k1" || v.Get("container") != "b" {
 		t.Errorf("the drop into the empty column should commit moved=k1 container=b, got %q", got)

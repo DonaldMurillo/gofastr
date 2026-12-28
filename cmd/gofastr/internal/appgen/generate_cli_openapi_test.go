@@ -1082,10 +1082,20 @@ const unflaggedDoc = `{"openapi":"3.0.3",
 
 func TestSECURITY_CLIBodyFieldIsNotTheServer(t *testing.T) {
 	bin := buildOAPets(t, oaTempModule(t), unflaggedDoc)
+	var mu sync.Mutex
 	var sent []string
+	take := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := strings.Join(sent, "\n")
+		sent = nil
+		return got
+	}
 	answer := func(who string) *oaRecorder {
 		return newOARecorder(t, "Authorization", func(_ http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			defer mu.Unlock()
 			sent = append(sent, strings.TrimSpace(who+" "+r.Method+" "+string(body)))
 		})
 	}
@@ -1104,11 +1114,10 @@ func TestSECURITY_CLIBodyFieldIsNotTheServer(t *testing.T) {
 		{"help", "create-hook --help", `"events", "token", "url"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sent = nil
 			cmd := exec.Command(bin, strings.Fields(strings.ReplaceAll(tc.args, "OTHER", other.URL))...)
 			cmd.Env = oaCLIEnv(t, "PETS_TOKEN=secret", "PETS_URL="+home.URL)
 			out, err := cmd.CombinedOutput()
-			if got := strings.Join(sent, "\n"); got != tc.want {
+			if got := take(); got != tc.want {
 				t.Errorf("sent %q, want %q\n%s", got, tc.want, out)
 			}
 			if refused := err != nil; refused != (tc.want == "" && tc.name != "help") || !strings.Contains(string(out), tc.says) {
