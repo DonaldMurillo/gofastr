@@ -2344,6 +2344,7 @@ type requireMemoKey struct {
 type requireMemoVal struct {
 	found     map[string]bool
 	callerEnv *localEnv
+	argOuts   helperArgOuts
 }
 
 type requireCallWalker struct {
@@ -3184,6 +3185,7 @@ func (w *requireCallWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captur
 	w.pushEnv()
 	if fl.Type != nil {
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
+		bindTopFrameParamAliases(w.env, fl.Type.Params)
 		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
@@ -3193,11 +3195,13 @@ func (w *requireCallWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captur
 	}
 	w.walkBlockStmts(fl.Body)
 	delete(w.litStack, fl)
+	paramOuts := extractFuncLitParamOuts(w.env, fl)
 	w.popEnv()
 	if swapped {
 		updated := w.env
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
 	}
+	applyFuncLitParamOuts(w.env, w.recvResolver(), fl, args, paramOuts)
 }
 
 func (w *requireCallWalker) resolveFuncLitArgs(args []ast.Expr, captured *callArgBindings) []localVal {
@@ -3235,8 +3239,8 @@ func (w *requireCallWalker) visitResolvedCall(call *ast.CallExpr, imp importAlia
 		w.env = baseEnv.clone()
 		res := w.evalHelperFound(helper, call, captured)
 		addMissingKeys(w.found, res.found)
-		if res.callerEnv != nil {
-			exitEnvs = append(exitEnvs, res.callerEnv.clone())
+		if exitEnv := applyHelperExitEnv(baseEnv, w.recvResolver(), helper, call, captured, res.callerEnv, res.argOuts); exitEnv != nil {
+			exitEnvs = append(exitEnvs, exitEnv)
 		}
 	}
 	w.env = applyHelperCallerEnvs(baseEnv, exitEnvs)
@@ -3249,8 +3253,8 @@ func (w *requireCallWalker) visitAmbiguousCallees(callees []*checkFuncInfo, call
 	for _, helper := range callees {
 		w.env = baseEnv.clone()
 		res := w.evalHelperFound(helper, call, captured)
-		if res.callerEnv != nil {
-			exitEnvs = append(exitEnvs, res.callerEnv.clone())
+		if exitEnv := applyHelperExitEnv(baseEnv, w.recvResolver(), helper, call, captured, res.callerEnv, res.argOuts); exitEnv != nil {
+			exitEnvs = append(exitEnvs, exitEnv)
 		}
 		if common == nil {
 			common = cloneStringBoolMap(res.found)
@@ -3312,6 +3316,7 @@ func (w *requireCallWalker) runHelperRequireCall(helper *checkFuncInfo, call *as
 	val := requireMemoVal{
 		found:     cloneStringBoolMap(sub.found),
 		callerEnv: sub.env.caller.clone(),
+		argOuts:   extractHelperArgOuts(sub.env, helper.decl),
 	}
 	storeCycleAwareMemo(helper, key, val, w.memo, w.cycleMemo, sub.cycleHits, &w.cycleHits)
 	return val
@@ -3343,6 +3348,7 @@ func (w *requireCallWalker) bindRequireHelperEnv(decl *ast.FuncDecl, call *ast.C
 		bindFieldListVals(subEnv, decl.Type.Params, args)
 		bindFieldListVals(subEnv, decl.Type.Results, nil)
 	}
+	bindHelperParamAliases(subEnv, decl)
 	if hasClosure && w.env != nil {
 		subEnv.caller = w.env.clone()
 	}
@@ -4993,6 +4999,7 @@ type callOrderMemoVal struct {
 	sawSecond  bool
 	violations []string
 	callerEnv  *localEnv
+	argOuts    helperArgOuts
 }
 
 type callOrderDefer struct {
@@ -6461,6 +6468,7 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 	w.pushEnv()
 	if fl.Type != nil {
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
+		bindTopFrameParamAliases(w.env, fl.Type.Params)
 		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
@@ -6471,11 +6479,13 @@ func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, capt
 		exitSeen = w.walkFuncExitSeen(fl.Body, seen, sync)
 	}
 	delete(w.litStack, fl)
+	paramOuts := extractFuncLitParamOuts(w.env, fl)
 	w.popEnv()
 	if swapped {
 		updated := w.env
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
 	}
+	applyFuncLitParamOuts(w.env, w.recvResolver(), fl, args, paramOuts)
 	if !sync {
 		return seen
 	}
@@ -6571,8 +6581,8 @@ func (w *callOrderWalker) visitHelperCallees(call *ast.CallExpr, callPos token.P
 		w.env = baseEnv.clone()
 		res := w.runHelperCallOrder(helper, call, captured, seen, sync)
 		w.mergeHelperCallOrder(res)
-		if res.callerEnv != nil {
-			exitEnvs = append(exitEnvs, res.callerEnv.clone())
+		if exitEnv := applyHelperExitEnv(baseEnv, w.recvResolver(), helper, call, captured, res.callerEnv, res.argOuts); exitEnv != nil {
+			exitEnvs = append(exitEnvs, exitEnv)
 		}
 		if !res.exitSeen {
 			allSeen = false
@@ -6693,6 +6703,7 @@ func (w *callOrderWalker) runHelperCallOrder(helper *checkFuncInfo, call *ast.Ca
 		sawSecond:  sub.sawSecond,
 		violations: slices.Clone(sub.violations),
 		callerEnv:  sub.env.caller.clone(),
+		argOuts:    extractHelperArgOuts(sub.env, helper.decl),
 	}
 	storeCycleAwareMemo(helper, key, val, w.memo, w.cycleMemo, sub.cycleHits, &w.cycleHits)
 	return val
@@ -6723,6 +6734,7 @@ func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, 
 		bindFieldListVals(env, decl.Type.Params, args)
 		bindFieldListVals(env, decl.Type.Results, nil)
 	}
+	bindHelperParamAliases(env, decl)
 	if hasClosure && w.env != nil {
 		env.caller = w.env.clone()
 	}
@@ -6818,6 +6830,7 @@ type helperMemoVal struct {
 	exit       map[string]int
 	violations []string
 	callerEnv  *localEnv
+	argOuts    helperArgOuts
 }
 
 type lockGotoState struct {
@@ -7974,6 +7987,7 @@ func (e *localEnv) mergeField(root, fieldPath string, val localVal) {
 	cur := readFrameBinding(f, key)
 	setFrameBinding(f, key, mergeLocalVal(cur, val))
 	e.propagateToAliases(fi, key, val)
+	e.propagateToAliases(fi, root, localVal{fields: map[string]localVal{fieldPath: clearLocalValAliasKeys(val)}})
 	e.propagatePtrField(fi, root, fieldPath, val)
 }
 
@@ -9780,6 +9794,7 @@ func (w *lockWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *cal
 	w.pushEnv()
 	if fl.Type != nil {
 		bindFieldListVals(w.env, fl.Type.Params, argVals)
+		bindTopFrameParamAliases(w.env, fl.Type.Params)
 		bindFieldListVals(w.env, fl.Type.Results, nil)
 	}
 	w.litStack[fl] = true
@@ -9790,11 +9805,13 @@ func (w *lockWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *cal
 		exit = w.walkFuncExitLocks(fl.Body, held, stack)
 	}
 	delete(w.litStack, fl)
+	paramOuts := extractFuncLitParamOuts(w.env, fl)
 	w.popEnv()
 	if swapped {
 		updated := w.env
 		w.env, w.fn = restoreClosureScope(tgt, prevEnv, updated), prevFn
 	}
+	applyFuncLitParamOuts(w.env, w.recvResolver(), fl, args, paramOuts)
 	return exit
 }
 
@@ -11029,9 +11046,9 @@ func (w *lockWalker) checkCallWhileHeld(h callHit, boundRecv string, captured *c
 			continue
 		}
 		w.env = baseEnv.clone()
-		exit, callerEnv := w.runHelperLockCheck(helper, h.call, captured, cloneLockMap(held), stack)
-		if callerEnv != nil {
-			exitEnvs = append(exitEnvs, callerEnv.clone())
+		exit, callerEnv, argOuts := w.runHelperLockCheck(helper, h.call, captured, cloneLockMap(held), stack)
+		if exitEnv := applyHelperExitEnv(baseEnv, w.recvResolver(), helper, h.call, captured, callerEnv, argOuts); exitEnv != nil {
+			exitEnvs = append(exitEnvs, exitEnv)
 		}
 		if union == nil {
 			union = exit
@@ -11144,7 +11161,7 @@ func (w *lockWalker) recordForbiddenCallUnderLock(h callHit, held map[string]int
 	}
 }
 
-func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings, held map[string]int, stack map[*checkFuncInfo]bool) (map[string]int, *localEnv) {
+func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings, held map[string]int, stack map[*checkFuncInfo]bool) (map[string]int, *localEnv, helperArgOuts) {
 	subEnv := w.bindHelperEnv(helper.decl, call, captured)
 	key := helperMemoKey{
 		helper:  helper,
@@ -11153,7 +11170,7 @@ func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExp
 	}
 	if cached, ok := w.lookupHelperMemo(key); ok {
 		w.violations = append(w.violations, cached.violations...)
-		return cloneLockMap(cached.exit), cached.callerEnv.clone()
+		return cloneLockMap(cached.exit), cached.callerEnv.clone(), cached.argOuts
 	}
 	stack[helper] = true
 	sub := &lockWalker{
@@ -11175,8 +11192,9 @@ func (w *lockWalker) runHelperLockCheck(helper *checkFuncInfo, call *ast.CallExp
 	w.violations = append(w.violations, sub.violations...)
 	delete(stack, helper)
 	callerEnv := sub.env.caller.clone()
-	w.storeHelperMemo(helper, key, exit, callerEnv, sub)
-	return exit, callerEnv
+	argOuts := extractHelperArgOuts(sub.env, helper.decl)
+	w.storeHelperMemo(helper, key, exit, callerEnv, argOuts, sub)
+	return exit, callerEnv, argOuts
 }
 
 func (w *lockWalker) lookupHelperMemo(key helperMemoKey) (helperMemoVal, bool) {
@@ -11189,11 +11207,12 @@ func (w *lockWalker) lookupHelperMemo(key helperMemoKey) (helperMemoVal, bool) {
 	return helperMemoVal{}, false
 }
 
-func (w *lockWalker) storeHelperMemo(helper *checkFuncInfo, key helperMemoKey, exit map[string]int, callerEnv *localEnv, sub *lockWalker) {
+func (w *lockWalker) storeHelperMemo(helper *checkFuncInfo, key helperMemoKey, exit map[string]int, callerEnv *localEnv, argOuts helperArgOuts, sub *lockWalker) {
 	val := helperMemoVal{
 		exit:       cloneLockMap(exit),
 		violations: slices.Clone(sub.violations),
 		callerEnv:  callerEnv.clone(),
+		argOuts:    argOuts,
 	}
 	storeCycleAwareMemo(helper, key, val, w.memo, w.cycleMemo, sub.cycleHits, &w.cycleHits)
 }
@@ -11281,6 +11300,255 @@ func applyHelperCallerEnvs(base *localEnv, updated []*localEnv) *localEnv {
 		return updated[0]
 	}
 	return mergeLocalEnvs(updated)
+}
+
+const helperParamShadowPrefix = "\x00param:"
+
+type helperArgOuts struct {
+	recv   []localVal
+	params []localVal
+}
+
+func bindHelperParamAliases(env *localEnv, decl *ast.FuncDecl) {
+	if env == nil || decl == nil || len(env.frames) == 0 {
+		return
+	}
+	bindFieldListParamAliases(&env.frames[0], 0, decl.Recv)
+	if decl.Type != nil {
+		bindFieldListParamAliases(&env.frames[0], 0, decl.Type.Params)
+	}
+}
+
+func bindTopFrameParamAliases(env *localEnv, fl *ast.FieldList) {
+	if env == nil || fl == nil || len(env.frames) == 0 {
+		return
+	}
+	idx := len(env.frames) - 1
+	bindFieldListParamAliases(&env.frames[idx], idx, fl)
+}
+
+func bindFieldListParamAliases(f *localFrame, frameIdx int, fl *ast.FieldList) {
+	for _, p := range fieldListParams(fl) {
+		if p.name == "" || p.name == "_" {
+			continue
+		}
+		shadow := helperParamShadowPrefix + p.name
+		key := "param:" + strconv.Itoa(frameIdx) + ":" + p.name
+		f.aliasKeys[p.name] = appendUniqueString(f.aliasKeys[p.name], key)
+		f.aliasKeys[shadow] = appendUniqueString(f.aliasKeys[shadow], key)
+		if isPtrParamType(p.typ) {
+			ptrKey := "ptr:" + key
+			f.aliasKeys[p.name] = appendUniqueString(f.aliasKeys[p.name], ptrKey)
+			f.aliasKeys[shadow] = appendUniqueString(f.aliasKeys[shadow], ptrKey)
+		}
+		bindParamFieldAliases(f, frameIdx, p.name, shadow)
+	}
+}
+
+func bindParamFieldAliases(f *localFrame, frameIdx int, paramName, shadow string) {
+	prefix := paramName + "."
+	keys := make([]string, 0)
+	for k := range f.bindings {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	for k := range f.lockAliases {
+		if strings.HasPrefix(k, prefix) && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		rest := strings.TrimPrefix(k, prefix)
+		ak := "param:" + strconv.Itoa(frameIdx) + ":" + k
+		f.aliasKeys[k] = appendUniqueString(f.aliasKeys[k], ak)
+		f.aliasKeys[shadow+"."+rest] = appendUniqueString(f.aliasKeys[shadow+"."+rest], ak)
+	}
+}
+
+func isPtrParamType(typ ast.Expr) bool {
+	for {
+		switch t := typ.(type) {
+		case *ast.ParenExpr:
+			typ = t.X
+		case *ast.Ellipsis:
+			typ = t.Elt
+		case *ast.StarExpr:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func extractHelperArgOuts(env *localEnv, decl *ast.FuncDecl) helperArgOuts {
+	if env == nil || decl == nil || len(env.frames) == 0 {
+		return helperArgOuts{}
+	}
+	f := &env.frames[0]
+	var out helperArgOuts
+	out.recv = extractFieldListOuts(f, decl.Recv)
+	if decl.Type != nil {
+		out.params = extractFieldListOuts(f, decl.Type.Params)
+	}
+	return out
+}
+
+func extractFuncLitParamOuts(env *localEnv, fl *ast.FuncLit) []localVal {
+	if env == nil || fl == nil || fl.Type == nil || len(env.frames) == 0 {
+		return nil
+	}
+	return extractFieldListOuts(&env.frames[len(env.frames)-1], fl.Type.Params)
+}
+
+func extractFieldListOuts(f *localFrame, fl *ast.FieldList) []localVal {
+	params := fieldListParams(fl)
+	if len(params) == 0 {
+		return nil
+	}
+	outs := make([]localVal, len(params))
+	anyNonEmpty := false
+	for i, p := range params {
+		if p.name == "" || p.name == "_" {
+			continue
+		}
+		v := clearLocalValAliasKeys(readFrameBinding(f, helperParamShadowPrefix+p.name))
+		v.targets = concreteLocalTargets(v.targets)
+		if !isEmptyLocalVal(v) {
+			outs[i] = v
+			anyNonEmpty = true
+		}
+	}
+	if !anyNonEmpty {
+		return nil
+	}
+	return outs
+}
+
+func isEmptyLocalVal(v localVal) bool {
+	return len(v.targets) == 0 && len(v.lockAliases) == 0 && len(v.tryLocks) == 0 && len(v.fields) == 0
+}
+
+func applyHelperExitEnv(base *localEnv, res recvTypeResolver, helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings, callerEnv *localEnv, outs helperArgOuts) *localEnv {
+	hasOuts := len(outs.recv) > 0 || len(outs.params) > 0
+	if callerEnv == nil && !hasOuts {
+		return nil
+	}
+	env := callerEnv.clone()
+	if env == nil {
+		if base != nil {
+			env = base.clone()
+		} else {
+			env = newLocalEnv()
+		}
+	}
+	if !hasOuts || helper == nil || helper.decl == nil || call == nil {
+		return env
+	}
+	recvExpr, argExprs := splitHelperRecvArgExprs(helper.decl, call, isMethodExprBinding(res, call, captured))
+	if len(outs.recv) > 0 && recvExpr != nil {
+		applyHelperArgOut(env, res, recvExpr, outs.recv[0])
+	}
+	if helper.decl.Type != nil {
+		applyFieldListArgOuts(env, res, helper.decl.Type.Params, argExprs, outs.params)
+	}
+	return env
+}
+
+func applyFuncLitParamOuts(env *localEnv, res recvTypeResolver, fl *ast.FuncLit, args []ast.Expr, outs []localVal) {
+	if env == nil || fl == nil || fl.Type == nil || len(outs) == 0 {
+		return
+	}
+	applyFieldListArgOuts(env, res, fl.Type.Params, args, outs)
+}
+
+func applyFieldListArgOuts(env *localEnv, res recvTypeResolver, fl *ast.FieldList, argExprs []ast.Expr, outs []localVal) {
+	for i, p := range fieldListParams(fl) {
+		if i >= len(outs) || isEmptyLocalVal(outs[i]) {
+			continue
+		}
+		if _, isVariadic := p.typ.(*ast.Ellipsis); isVariadic {
+			for j := i; j < len(argExprs); j++ {
+				applyHelperArgOut(env, res, argExprs[j], outs[i])
+			}
+			continue
+		}
+		if i < len(argExprs) {
+			applyHelperArgOut(env, res, argExprs[i], outs[i])
+		}
+	}
+}
+
+func splitHelperRecvArgExprs(decl *ast.FuncDecl, call *ast.CallExpr, isMethodExpr bool) (ast.Expr, []ast.Expr) {
+	if decl == nil || call == nil {
+		return nil, nil
+	}
+	if decl.Recv != nil && isMethodExpr {
+		if len(call.Args) == 0 {
+			return nil, nil
+		}
+		return call.Args[0], call.Args[1:]
+	}
+	var recvExpr ast.Expr
+	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok {
+		recvExpr = sel.X
+	}
+	return recvExpr, call.Args
+}
+
+func unwrapArgOutTarget(e ast.Expr) ast.Expr {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.UnaryExpr:
+			if x.Op != token.AND {
+				return e
+			}
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		default:
+			return e
+		}
+	}
+}
+
+func applyHelperArgOut(env *localEnv, res recvTypeResolver, argExpr ast.Expr, out localVal) {
+	if env == nil || argExpr == nil || isEmptyLocalVal(out) {
+		return
+	}
+	target := unwrapArgOutTarget(argExpr)
+	if len(out.targets) > 0 || len(out.lockAliases) > 0 || len(out.tryLocks) > 0 {
+		mergeCollectionTarget(env, res, target, localVal{
+			targets:     out.targets,
+			lockAliases: out.lockAliases,
+			tryLocks:    out.tryLocks,
+		})
+	}
+	if len(out.fields) > 0 {
+		applyHelperArgFields(env, res, target, out.fields)
+	}
+}
+
+func applyHelperArgFields(env *localEnv, res recvTypeResolver, target ast.Expr, fields map[string]localVal) {
+	switch x := target.(type) {
+	case *ast.Ident:
+		if x.Name == "_" {
+			return
+		}
+		for fieldPath, fv := range fields {
+			mergeSelectorFieldBinding(env, res, x.Name, fieldPath, fv)
+		}
+	case *ast.SelectorExpr:
+		if root, basePath, _, ok := selectorFieldPath(x); ok && root != "_" {
+			for fieldPath, fv := range fields {
+				mergeSelectorFieldBinding(env, res, root, basePath+"."+fieldPath, fv)
+			}
+		}
+	default:
+		mergeCollectionTarget(env, res, target, localVal{fields: fields})
+	}
 }
 
 func writeBindingsKey(b *strings.Builder, m map[string][]localTarget) {
@@ -11560,6 +11828,7 @@ func (w *lockWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captu
 		bindFieldListVals(env, decl.Type.Params, args)
 		bindFieldListVals(env, decl.Type.Results, nil)
 	}
+	bindHelperParamAliases(env, decl)
 	if hasClosure && w.env != nil {
 		env.caller = w.env.clone()
 	}
