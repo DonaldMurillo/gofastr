@@ -77,6 +77,11 @@ invariants:
     enforced_by:
       - test: cmd/affected.TestModuleFilesWidenToEverything
       - test: cmd/affected.TestWorkspaceFilesWidenToEverything
+  - id: floor-rows-select-their-packages
+    rule: A change to scripts/coverage-floors.txt selects the package of every row that differs between the base and the working tree, added, dropped and bucket rows included, and none of its importers; with no base to compare with, as when the change set is passed in, it selects every package.
+    enforced_by:
+      - test: cmd/affected.TestFloorTableRowsSelectTheirPackages
+      - test: cmd/affected.TestModuleFilesWidenToEverything
   - id: all-if-changed-is-a-prefix
     rule: An -all-if-changed entry ending in a slash widens on any changed path that starts with it, never on one that merely contains it, and any other entry widens only on that exact path.
     enforced_by:
@@ -188,6 +193,16 @@ decisions:
       - option: Let it select by ownership like any other file.
         why: The script owns no package, so a pull request that only edited a floor checked none of the floored packages, and CI's coverage gate reads the profile the widened run writes.
     upholds: [module-files-widen-to-all]
+  - id: floor-rows-not-the-whole-table
+    date: 2026-12-28
+    status: accepted
+    decision: A change to the coverage-floor table selects the packages whose rows changed.
+    rejected:
+      - option: Make the table an always-all trigger like the script that reads it.
+        why: The gate asks for a table edit whenever tests lift a package two points above its row (tools.coverage/a-stale-floor-fails), so every such pull request would run every package.
+      - option: Select by ownership like any other file.
+        why: The table owns no package, so an edited row would be checked by nothing.
+    upholds: [floor-rows-select-their-packages]
   - id: embed-patterns-not-embed-files
     date: 2026-11-26
     status: accepted
