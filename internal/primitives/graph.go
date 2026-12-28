@@ -547,7 +547,12 @@ func (c *Registry) collectWorkOwners(files []string, g *IntentGraph) (map[string
 	owners := map[string]*Primitive{}
 	northStars := map[string]bool{}
 	for _, f := range files {
-		for _, p := range c.Chain(f) {
+		chain := c.Chain(f)
+		if len(chain) == 0 {
+			continue
+		}
+		g.AddNode(&GraphNode{ID: "path:" + f, Kind: NodePath, Status: StatusSettled, Label: f})
+		for _, p := range chain {
 			owners[p.ID] = p
 			g.AddNode(&GraphNode{ID: "prim:" + p.ID, Kind: NodePrimitive, Status: StatusSettled, Label: p.ID, Detail: p.Summary})
 			g.AddEdge("prim:"+p.ID, "path:"+f, EdgeOwns, "")
@@ -791,6 +796,9 @@ func (c *Registry) discoverSiblingSymbols(syms []string, symFiles map[string][]s
 			Primitives: prims,
 		})
 		for _, pid := range prims {
+			if p := c.Primitive(pid); p != nil {
+				g.AddNode(&GraphNode{ID: "prim:" + p.ID, Kind: NodePrimitive, Status: StatusSettled, Label: p.ID, Detail: p.Summary})
+			}
 			g.AddEdge("sym:"+sym, "prim:"+pid, EdgeSiblingSymbol, "shared_symbol")
 		}
 	}
@@ -942,6 +950,9 @@ func collectMatchedDecisions(owners map[string]*Primitive, prompt string, syms [
 	}
 	for _, sd := range scored {
 		plan.RelevantDecisions = append(plan.RelevantDecisions, sd.hint)
+		if p := owners[sd.hint.Owner]; p != nil {
+			g.AddNode(&GraphNode{ID: "prim:" + p.ID, Kind: NodePrimitive, Status: StatusSettled, Label: p.ID, Detail: p.Summary})
+		}
 		nid := "dec:" + sd.hint.Owner + "/" + sd.hint.ID
 		g.AddNode(&GraphNode{ID: nid, Kind: NodeDecision, Status: StatusSettled, Label: sd.hint.Owner + "/" + sd.hint.ID, Detail: sd.hint.Decision})
 		g.AddEdge("prim:"+sd.hint.Owner, nid, EdgeDecidedBy, "accepted")
