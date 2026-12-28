@@ -269,6 +269,10 @@ invariants:
     rule: Thumbnail returns "" for an empty Src or one the image policy refuses.
     enforced_by:
       - test: framework/ui.TestThumbnailRefusesUnsafeSrc
+  - id: collapsible-renders-a-blank-title
+    rule: Collapsible panics on an empty Summary and renders one made only of blanks, since a stored title can be blank and must not take the page down; CollapsibleNode panics on both.
+    enforced_by:
+      - test: framework/ui.TestCollapsibleRendersATitleOfBlanks
   - id: collapsible-chevron-motion-is-opt-in
     rule: The collapsible chevron's turn transition sits only inside a prefers-reduced-motion no-preference block, so a reader who asked for reduced motion sees it flip without animating.
     enforced_by:

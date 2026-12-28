@@ -1897,6 +1897,14 @@ func assertNodeMatchesHTML(t *testing.T, name string, got, want render.HTML) {
 	}
 }
 
+func TestCollapsibleRendersATitleOfBlanks(t *testing.T) {
+	for _, title := range []string{" ", "\u00a0"} {
+		mustContain(t, Collapsible(CollapsibleConfig{Summary: title}, "body"), `<div class="fui-collapsible__content">body</div>`)
+	}
+	assertPanics(t, "no title", func() { Collapsible(CollapsibleConfig{}, "body") })
+	assertPanics(t, "CollapsibleNode with a title of blanks", func() { CollapsibleNode(CollapsibleConfig{Summary: " "}) })
+}
+
 func assertPanics(t *testing.T, name string, fn func()) {
 	t.Helper()
 	defer func() {

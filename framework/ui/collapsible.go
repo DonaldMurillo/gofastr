@@ -43,7 +43,9 @@ type CollapsibleConfig struct {
 }
 
 // Collapsible renders a <details> with a clickable summary and the body
-// in a fui-collapsible__content div. It panics without Summary.
+// in a fui-collapsible__content div. It panics without Summary; a
+// title of blanks, which a stored one can be, still renders.
 func Collapsible(cfg CollapsibleConfig, body ...render.HTML) render.HTML {
-	return render.Render(CollapsibleNode(cfg, htmlNodes(body)...))
+	header := render.Tag("span", nil, render.Text(cfg.Summary))
+	return render.Render(newCollapsibleNode(cfg, header, htmlNodes(body)))
 }
