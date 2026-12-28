@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/docs"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 func codeText(s string) render.HTML { return ui.InlineCode(s) }
@@ -200,7 +201,7 @@ func gsBody() render.HTML {
 }
 
 // gsNextItem is one Where next entry: "- [Title](doc.md): what it covers."
-var gsNextItem = lazyRegexp{expr: `^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`}
+var gsNextItem = lazyre.Pattern{Expr: `^- \[([^\]]+)\]\(([^)\s]+)\):\s*(.+)$`}
 
 // gsNext renders the Where next list as cards, or as prose when a line
 // is not a card entry.

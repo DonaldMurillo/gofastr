@@ -4,15 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/lazyre"
 )
 
 // Path is the endpoint a choice posts to; gated scripts are served below it.
@@ -89,23 +88,12 @@ type Battery struct {
 
 var ownCookies = []string{"gofastr*", "__gofastr*", "__Host-*", "session_id", "auth_csrf", "csrf_token"}
 
-type consentRegex struct {
-	expr string
-	once sync.Once
-	re   *regexp.Regexp
-}
-
-func (p *consentRegex) MatchString(s string) bool {
-	p.once.Do(func() { p.re = regexp.MustCompile(p.expr) })
-	return p.re.MatchString(s)
-}
-
 var (
-	categoryName = consentRegex{expr: `^[a-z][a-z0-9]{0,23}$`}
-	scriptName   = consentRegex{expr: `^[a-z][a-z0-9-]{0,31}$`}
-	policyHref   = consentRegex{expr: `^(/|(?i:https?)://)`}
-	policyName   = consentRegex{expr: `^[a-z0-9-]{1,16}$`}
-	cookieLike   = consentRegex{expr: `^[A-Za-z0-9!#$%&'+.^_|~\x60-]+\*?$`}
+	categoryName = lazyre.Pattern{Expr: `^[a-z][a-z0-9]{0,23}$`}
+	scriptName   = lazyre.Pattern{Expr: `^[a-z][a-z0-9-]{0,31}$`}
+	policyHref   = lazyre.Pattern{Expr: `^(/|(?i:https?)://)`}
+	policyName   = lazyre.Pattern{Expr: `^[a-z0-9-]{1,16}$`}
+	cookieLike   = lazyre.Pattern{Expr: `^[A-Za-z0-9!#$%&'+.^_|~\x60-]+\*?$`}
 )
 
 // New returns a consent battery; a config it cannot act on panics.

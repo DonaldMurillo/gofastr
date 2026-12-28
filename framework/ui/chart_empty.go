@@ -36,18 +36,5 @@ func chartEmpty(ctx context.Context, id, labelledBy, class, message string, extr
 }
 
 var chartEmptyStyle = lazyStyle{name: "ui-chart-empty", fn: func(_ style.Theme) string {
-	return `[data-cui-comp="ui-chart-empty"] {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 100%;
-	min-height: var(--ui-chart-empty-min-height, 10rem);
-	color: var(--color-text-muted, #52525B);
-	font-size: var(--text-sm, 0.875rem);
-	background: var(--color-surface-soft, transparent);
-	border: var(--stroke-thin, 1px) dashed var(--color-border, #E4E4E7);
-	border-radius: var(--radii-md, 8px);
-	padding: var(--spacing-lg, 1rem);
-	text-align: center;
-}`
+	return staticCSS("ui_chart_empty.css")
 }}

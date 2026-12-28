@@ -41,4 +41,7 @@ func (p *Pattern) ReplaceAllLiteralString(src, repl string) string {
 func (p *Pattern) ReplaceAllStringFunc(src string, repl func(string) string) string {
 	return p.Get().ReplaceAllStringFunc(src, repl)
 }
+func (p *Pattern) ReplaceAllFunc(src []byte, repl func([]byte) []byte) []byte {
+	return p.Get().ReplaceAllFunc(src, repl)
+}
 func (p *Pattern) Split(s string, n int) []string { return p.Get().Split(s, n) }

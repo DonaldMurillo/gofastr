@@ -1,6 +1,9 @@
 package lazyre
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestPattern(t *testing.T) {
 	p := Pattern{Expr: `^([a-z]+)-([0-9]+)$`}
@@ -18,6 +21,9 @@ func TestPattern(t *testing.T) {
 	}
 	if got := p.ReplaceAllString("abc-123", "$2:$1"); got != "123:abc" {
 		t.Fatalf("ReplaceAllString = %q", got)
+	}
+	if got := p.ReplaceAllFunc([]byte("abc-123"), bytes.ToUpper); string(got) != "ABC-123" {
+		t.Fatalf("ReplaceAllFunc = %q", got)
 	}
 	if p.Get() != p.Get() {
 		t.Fatal("Get returned different *regexp.Regexp instances")

@@ -30,13 +30,11 @@ var (
 	defaultDictateButtonOnce                                              sync.Once
 	defaultDictateButtonHTML                                              render.HTML
 	dictateRegOnce                                                        sync.Once
-	dictatePhrasesOnce                                                    sync.Once
 )
 
 func ensureDictateRegistered() {
 	ensureCoreUI()
 	dictateRegOnce.Do(func() {
-		ensureDictatePhrases()
 		registry.RegisterBuiltins(func() {
 			_ = registry.RegisterStyle("ui-dictate", dictateCSS)
 			_ = registry.RegisterTemplate(preset.DictateButtonTemplate, dictateButtonTemplate)
@@ -86,7 +84,6 @@ func dictateButtonTemplate(ctx context.Context) render.HTML {
 }
 
 func renderDictateButtonTemplate(ctx context.Context) render.HTML {
-	ensureDictatePhrases()
 	return Button(ButtonConfig{
 		Ctx:      ctx,
 		Label:    dictateButtonLabel.Text(ctx),
@@ -96,10 +93,8 @@ func renderDictateButtonTemplate(ctx context.Context) render.HTML {
 	})
 }
 
-func ensureDictatePhrases() {
-	dictatePhrasesOnce.Do(func() {
-		i18n.DefineTable(phraseDsts_dictate[:], packedPhrases_dictate)
-	})
+func init() {
+	i18n.DefineTable(phraseDsts_dictate[:], packedPhrases_dictate)
 }
 
 var phraseDsts_dictate = [...]*i18n.Phrase{

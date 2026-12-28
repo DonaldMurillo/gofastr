@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io/fs"
 	"net/url"
 	"os"
@@ -14,23 +13,22 @@ import (
 	"strings"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/internal/lazyre"
-	"github.com/DonaldMurillo/gofastr/internal/staticbanner"
 )
 
 func (b *Builder) applyStaticMode(ctx context.Context, page string) string {
 	page = stampStatic(page)
 	page = applyStaticCSP(page, b.policy())
 	page = b.rewriteBaseURLs(page)
-	title := pageStaticTitle.Text(ctx)
-	body := pageStaticBody.Text(ctx)
-	var notice string
-	if staticbanner.Render != nil {
-		notice = staticbanner.Render(ctx, title, body, "gofastr-static-preview")
-	} else {
-		notice = `<div role="status" data-gofastr-static-preview="1"><strong>` +
-			html.EscapeString(title) + `</strong> ` + html.EscapeString(body) + `</div>`
-	}
+	notice := string(ui.Banner(ui.BannerConfig{
+		Ctx:         ctx,
+		Title:       pageStaticTitle.Text(ctx),
+		Body:        pageStaticBody.Text(ctx),
+		Variant:     ui.BannerInfo,
+		Dismissible: true,
+		DismissID:   "gofastr-static-preview",
+	}))
 	if j := strings.Index(page, "<body"); j >= 0 {
 		if k := strings.IndexByte(page[j:], '>'); k >= 0 {
 			at := j + k + 1
