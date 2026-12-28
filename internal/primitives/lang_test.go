@@ -3359,3 +3359,59 @@ class Plain:
 		},
 	)
 }
+
+func TestPythonUnpackingAssignments(t *testing.T) {
+	py := PythonAdapter()
+	before := []byte("HOST, PORT = ('localhost', 80)\n")
+	after := []byte("HOST, PORT = ('localhost', '80')\n")
+	sBefore, ok := py.APISurface(TriggerExportedAPI, before)
+	sAfter, _ := py.APISurface(TriggerExportedAPI, after)
+	if !ok || sBefore == "" || sBefore == sAfter {
+		t.Fatalf("expected Python tuple unpacking change to alter exported API surface:\nbefore=%q\nafter=%q", sBefore, sAfter)
+	}
+
+	base := []byte(`from cfg import DEF_PORT
+from unused import NOOP
+
+_ROOT = 10
+_P1, _P2 = (_ROOT, 20)
+_U1, _U2 = (1, 2)
+
+HOST, PORT = ('localhost', DEF_PORT)
+(PAR_A, PAR_B) = (1, 2)
+[LIST_A, *LIST_REST] = [1, 2, 3]
+(
+    MULTI_A,
+    (MULTI_B, MULTI_C),
+) = (1, (2, 3))
+_ignored, MIXED_PUB = ('skip', 42)
+_CHAIN_PRIV = CHAIN_PUB = 99
+EXPORTED = _P2
+
+class Settings:
+    ADDR, TLS = ('0.0.0.0', True)
+
+configure(host="a", port=1)
+obj.x, obj.y = (1, 2)
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"tuple-unpack-value", "HOST, PORT = ('localhost', DEF_PORT)", "HOST, PORT = ('127.0.0.1', DEF_PORT)"},
+			{"tuple-unpack-import-dep", "from cfg import DEF_PORT", "from cfg_v2 import DEF_PORT"},
+			{"paren-unpack", "(PAR_A, PAR_B) = (1, 2)", "(PAR_A, PAR_B) = (1, '2')"},
+			{"list-starred-unpack", "[LIST_A, *LIST_REST] = [1, 2, 3]", "[LIST_A, *LIST_REST] = [1, 2, '3']"},
+			{"multiline-nested-unpack", ") = (1, (2, 3))", ") = (1, (2, '3'))"},
+			{"mixed-priv-pub-unpack", "_ignored, MIXED_PUB = ('skip', 42)", "_ignored, MIXED_PUB = ('skip', '42')"},
+			{"chained-priv-to-pub", "_CHAIN_PRIV = CHAIN_PUB = 99", "_CHAIN_PRIV = CHAIN_PUB = '99'"},
+			{"referenced-priv-unpack", "_P1, _P2 = (_ROOT, 20)", "_P1, _P2 = (_ROOT, '20')"},
+			{"referenced-priv-unpack-transitive", "_ROOT = 10", "_ROOT = 11"},
+			{"class-level-unpack", "ADDR, TLS = ('0.0.0.0', True)", "ADDR, TLS = ('0.0.0.0', False)"},
+		},
+		[]apiSurfaceCase{
+			{"unreferenced-priv-unpack", "_U1, _U2 = (1, 2)", "_U1, _U2 = (1, 3)"},
+			{"call-with-kwargs", `configure(host="a", port=1)`, `configure(host="b", port=2)`},
+			{"attr-target-unpack", "obj.x, obj.y = (1, 2)", "obj.x, obj.y = (3, 4)"},
+			{"unused-import", "from unused import NOOP", "from unused_v2 import NOOP"},
+		},
+	)
+}

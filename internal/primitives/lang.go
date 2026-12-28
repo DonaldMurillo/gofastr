@@ -3723,7 +3723,24 @@ func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[str
 		}
 		return []string{stmt}, endIdx
 	}
-	if isPyPublicTopLevelVar(line) || rePyDunderAllAug.MatchString(line) {
+	if rePyDunderAllAug.MatchString(line) {
+		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
+		return []string{stmt}, endIdx
+	}
+	if isPyAssignStart(line) {
+		stmt, structStmt, endIdx := collectPyBalancedStmtPair(lines, structLines, i)
+		if pub, priv, ok := parsePyAssignTargets(structStmt); ok {
+			recordPyAssignAliases(stmt, structStmt, aliases)
+			if len(pub) > 0 {
+				return []string{stmt}, endIdx
+			}
+			for _, name := range priv {
+				localDecls[name] = append(localDecls[name], stmt)
+			}
+			return nil, endIdx
+		}
+	}
+	if isPyPublicTopLevelVar(line) {
 		stmt, endIdx := collectPyBalancedStmt(lines, structLines, i)
 		recordPyVarAlias(stmt, aliases)
 		return []string{stmt}, endIdx
@@ -3735,6 +3752,283 @@ func pyTopLevelVarSurface(lines, structLines []string, i int, localDecls map[str
 		return nil, endIdx
 	}
 	return nil, i
+}
+
+func isPyAssignStart(line string) bool {
+	if line == "" {
+		return false
+	}
+	ch := line[0]
+	return ch == '(' || ch == '[' || ch == '*' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+func parsePyAssignTargets(structStmt string) ([]string, []string, bool) {
+	eqPos := findPyTopLevelAssigns(structStmt)
+	if len(eqPos) == 0 {
+		return nil, nil, false
+	}
+	var names []string
+	start := 0
+	for _, pos := range eqPos {
+		if !collectPyTargetNames(structStmt[start:pos], &names) {
+			return nil, nil, false
+		}
+		start = pos + 1
+	}
+	if len(names) == 0 {
+		return nil, nil, false
+	}
+	var pub, priv []string
+	for _, name := range names {
+		if name == "__all__" || !strings.HasPrefix(name, "_") {
+			pub = append(pub, name)
+		} else {
+			priv = append(priv, name)
+		}
+	}
+	return pub, priv, true
+}
+
+func findPyTopLevelAssigns(s string) []int {
+	paren, bracket, brace := 0, 0, 0
+	var out []int
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if paren == 0 && bracket == 0 && brace == 0 && ch == '=' && isPyBareAssignEq(s, i) {
+			out = append(out, i)
+			continue
+		}
+		updateRustDelims(ch, &paren, &bracket, &brace)
+	}
+	return out
+}
+
+func isPyBareAssignEq(s string, i int) bool {
+	if i+1 < len(s) && s[i+1] == '=' {
+		return false
+	}
+	if i == 0 {
+		return false
+	}
+	switch s[i-1] {
+	case '!', '<', '>', ':', '+', '-', '*', '/', '%', '&', '|', '^', '@', '=':
+		return false
+	}
+	return true
+}
+
+func collectPyTargetNames(seg string, out *[]string) bool {
+	s := strings.TrimSpace(seg)
+	if s == "" {
+		return false
+	}
+	for {
+		inner, stripped := stripOuterPyGroup(s)
+		if !stripped {
+			break
+		}
+		s = strings.TrimSpace(inner)
+	}
+	parts := splitTopLevelComma(s)
+	if len(parts) == 1 {
+		return collectSinglePyTarget(parts[0], out)
+	}
+	sawAny := false
+	for idx, raw := range parts {
+		elem := strings.TrimSpace(raw)
+		if elem == "" {
+			if idx == len(parts)-1 && sawAny {
+				return true
+			}
+			return false
+		}
+		sawAny = true
+		if !collectSinglePyTarget(elem, out) {
+			return false
+		}
+	}
+	return sawAny
+}
+
+func collectSinglePyTarget(raw string, out *[]string) bool {
+	elem := strings.TrimSpace(raw)
+	if strings.HasPrefix(elem, "*") {
+		elem = strings.TrimSpace(elem[1:])
+	}
+	if elem == "" {
+		return false
+	}
+	if elem[0] == '(' || elem[0] == '[' {
+		return collectPyTargetNames(elem, out)
+	}
+	if isPyTargetIdent(elem) {
+		*out = append(*out, elem)
+		return true
+	}
+	return isPyAttrOrSubscriptTarget(elem)
+}
+
+func isPyTargetIdent(s string) bool {
+	if !isRustIdent(s) || slices.Contains(pyKWSkip, s) {
+		return false
+	}
+	switch s {
+	case "True", "False", "None", "and", "or", "not", "in", "is", "as", "async", "await", "lambda", "global", "nonlocal":
+		return false
+	}
+	return true
+}
+
+func isPyAttrOrSubscriptTarget(s string) bool {
+	if !strings.ContainsAny(s, ".[") {
+		return false
+	}
+	end := 0
+	for end < len(s) && (isRustIdentChar(s[end])) {
+		end++
+	}
+	if end == 0 || !isPyTargetIdent(s[:end]) {
+		return false
+	}
+	return scanPyTargetSuffix(s[end:])
+}
+
+func scanPyTargetSuffix(rest string) bool {
+	for i := 0; i < len(rest); {
+		switch rest[i] {
+		case ' ', '\t':
+			i++
+		case '.':
+			next, ok := scanPyDotAttr(rest, i)
+			if !ok {
+				return false
+			}
+			i = next
+		case '[':
+			closeIdx, ok := matchBalancedBracket(rest, i)
+			if !ok {
+				return false
+			}
+			i = closeIdx + 1
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func scanPyDotAttr(rest string, dot int) (int, bool) {
+	i := dot + 1
+	for i < len(rest) && isSpaceByte(rest[i]) {
+		i++
+	}
+	start := i
+	for i < len(rest) && isRustIdentChar(rest[i]) {
+		i++
+	}
+	return i, i > start && isPyTargetIdent(rest[start:i])
+}
+
+func matchBalancedBracket(s string, open int) (int, bool) {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return -1, false
+}
+
+func isRustIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func stripOuterPyGroup(s string) (string, bool) {
+	if len(s) < 2 {
+		return s, false
+	}
+	open, closeCh := s[0], byte(0)
+	if open == '(' {
+		closeCh = ')'
+	} else if open == '[' {
+		closeCh = ']'
+	} else {
+		return s, false
+	}
+	if s[len(s)-1] != closeCh {
+		return s, false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == open {
+			depth++
+		} else if s[i] == closeCh {
+			depth--
+			if depth == 0 {
+				return s[1 : len(s)-1], i == len(s)-1
+			}
+		}
+	}
+	return s, false
+}
+
+func recordPyAssignAliases(stmt, structStmt string, aliases map[string]string) {
+	if aliases == nil {
+		return
+	}
+	eqPos := findPyTopLevelAssigns(structStmt)
+	if len(eqPos) == 0 {
+		return
+	}
+	lastEq := eqPos[len(eqPos)-1]
+	rawEqPos := findPyTopLevelAssigns(stmt)
+	if len(rawEqPos) != len(eqPos) {
+		recordPyVarAlias(stmt, aliases)
+		return
+	}
+	rhs := strings.TrimSpace(stmt[rawEqPos[len(rawEqPos)-1]+1:])
+	if isPyDottedName(rhs) {
+		var names []string
+		start := 0
+		for _, pos := range eqPos {
+			collectPyTargetNames(structStmt[start:pos], &names)
+			start = pos + 1
+		}
+		for _, name := range names {
+			aliases[name] = rhs
+		}
+		return
+	}
+	if len(eqPos) == 1 {
+		recordPyUnpackPairAliases(structStmt[:lastEq], rhs, aliases)
+	}
+}
+
+func recordPyUnpackPairAliases(lhs, rhs string, aliases map[string]string) {
+	var names []string
+	if !collectPyTargetNames(lhs, &names) || len(names) == 0 {
+		return
+	}
+	r := strings.TrimSpace(rhs)
+	if inner, ok := stripOuterPyGroup(r); ok {
+		r = inner
+	}
+	vals := splitTopLevelComma(r)
+	if len(vals) != len(names) {
+		return
+	}
+	for idx, name := range names {
+		target := strings.TrimSpace(vals[idx])
+		if isPyDottedName(target) {
+			aliases[name] = target
+		}
+	}
 }
 
 func recordPyVarAlias(stmt string, aliases map[string]string) {
@@ -3784,20 +4078,39 @@ func pyCollectTypeCheckingBlock(lines, structLines []string, i, limit, baseInden
 				j = endIdx
 				continue
 			}
-			if nm := pyBlockBindingName(trimmed); nm != "" {
-				stmt, endIdx := collectPyBalancedStmt(raw, st, j)
-				localDecls[nm] = append(localDecls[nm], stmt)
-				j = endIdx
-			}
+			j = recordPyBlockBindings(raw, st, j, trimmed, localDecls)
 		}
 	}
 	return walkPySuiteBody(lines, structLines, limit, baseIndent, headerEnd, colonCol, walk)
 }
 
-func pyBlockBindingName(trimmed string) string {
-	if name, ok := matchPyTypeAlias(trimmed); ok {
-		return name
+func recordPyBlockBindings(raw, st []string, j int, trimmed string, localDecls map[string][]string) int {
+	names, stmt, endIdx := pyBlockBindingStmt(raw, st, j, trimmed)
+	for _, nm := range names {
+		localDecls[nm] = append(localDecls[nm], stmt)
 	}
+	return endIdx
+}
+
+func pyBlockBindingStmt(raw, st []string, j int, trimmed string) ([]string, string, int) {
+	if name, ok := matchPyTypeAlias(trimmed); ok {
+		stmt, endIdx := collectPyBalancedStmt(raw, st, j)
+		return []string{name}, stmt, endIdx
+	}
+	if isPyAssignStart(trimmed) {
+		stmt, structStmt, endIdx := collectPyBalancedStmtPair(raw, st, j)
+		if pub, priv, ok := parsePyAssignTargets(structStmt); ok {
+			return append(pub, priv...), stmt, endIdx
+		}
+	}
+	if nm := pyBlockBindingName(trimmed); nm != "" {
+		stmt, endIdx := collectPyBalancedStmt(raw, st, j)
+		return []string{nm}, stmt, endIdx
+	}
+	return nil, "", j
+}
+
+func pyBlockBindingName(trimmed string) string {
 	if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil {
 		return m[1]
 	}
@@ -4011,6 +4324,11 @@ func pyClassMemberAt(className string, bodyLines, structBody []string, i, limit,
 }
 
 func collectPyBalancedStmt(lines, structLines []string, startIdx int) (string, int) {
+	stmt, _, endIdx := collectPyBalancedStmtPair(lines, structLines, startIdx)
+	return stmt, endIdx
+}
+
+func collectPyBalancedStmtPair(lines, structLines []string, startIdx int) (string, string, int) {
 	depth := 0
 	var quote byte
 	triple := false
@@ -4022,7 +4340,9 @@ func collectPyBalancedStmt(lines, structLines []string, startIdx int) (string, i
 			break
 		}
 	}
-	return normalizeBlockLinesMode(lines[startIdx:endIdx+1], apiSpacePy), endIdx
+	return normalizeBlockLinesMode(lines[startIdx:endIdx+1], apiSpacePy),
+		normalizeBlockLinesMode(structLines[startIdx:endIdx+1], apiSpacePy),
+		endIdx
 }
 
 func scanPyLineBalance(line string, depth int, quote byte, triple bool) (int, byte, bool) {
@@ -4248,18 +4568,43 @@ func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, t
 		return pyAnnotatedFieldEntry(className, bodyLines, structBody, i, fm, opts)
 	}
 	if opts.includeDefaults {
-		if m := rePyPubVar.FindStringSubmatch(trimmed); m != nil && !slices.Contains(pyKWSkip, m[1]) {
-			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
-			return className + "." + stmt, endIdx
-		}
-		if opts.enumMembers {
-			if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil && !strings.HasSuffix(m[1], "_") {
-				stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
-				return className + "." + stmt, endIdx
-			}
+		if entry, endIdx, ok := pyClassAssignFieldEntry(className, bodyLines, structBody, i, trimmed, opts); ok {
+			return entry, endIdx
 		}
 	}
 	return "", i
+}
+
+func pyClassAssignFieldEntry(className string, bodyLines, structBody []string, i int, trimmed string, opts pyFieldOpts) (string, int, bool) {
+	if isPyAssignStart(trimmed) {
+		stmt, structStmt, endIdx := collectPyBalancedStmtPair(bodyLines, structBody, i)
+		if pub, priv, ok := parsePyAssignTargets(structStmt); ok {
+			if len(pub) > 0 || (opts.enumMembers && hasPyEnumPrivTarget(priv)) {
+				return className + "." + stmt, endIdx, true
+			}
+			return "", endIdx, true
+		}
+	}
+	if m := rePyPubVar.FindStringSubmatch(trimmed); m != nil && !slices.Contains(pyKWSkip, m[1]) {
+		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+		return className + "." + stmt, endIdx, true
+	}
+	if opts.enumMembers {
+		if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil && !strings.HasSuffix(m[1], "_") {
+			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+			return className + "." + stmt, endIdx, true
+		}
+	}
+	return "", i, false
+}
+
+func hasPyEnumPrivTarget(priv []string) bool {
+	for _, name := range priv {
+		if !strings.HasSuffix(name, "_") {
+			return true
+		}
+	}
+	return false
 }
 
 func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i int, fm []string, opts pyFieldOpts) (string, int) {
