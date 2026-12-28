@@ -1,17 +1,7 @@
 package uinodev1
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "fmt"
 
-// truncateErrInput clips s to at most maxErrInputLen bytes for safe
-// inclusion in an error message. It never panics on multi-byte rune
-// boundaries: it may split a rune, but the bytes themselves are valid
-// UTF-8 only because the input was; the truncation marker makes the
-// partial-rune visible. We prefer byte-level truncation here because
-// attacker payloads are often not valid UTF-8 and the cap is a hard
-// byte budget, not a rune budget.
 func truncateErrInput(s string) string {
 	if len(s) <= maxErrInputLen {
 		return s
@@ -19,10 +9,6 @@ func truncateErrInput(s string) string {
 	return s[:maxErrInputLen] + "...(truncated)"
 }
 
-// validationErr is the concrete error type every validator path returns.
-// It always carries a stable Op (the high-level check that failed) plus
-// a short human-facing reason. The reason never echoes more than
-// maxErrInputLen bytes of attacker-controlled input.
 type validationErr struct {
 	op     string
 	reason string
@@ -39,13 +25,9 @@ func errf(op, format string, args ...any) error {
 	return &validationErr{op: op, reason: fmt.Sprintf(format, args...)}
 }
 
-// cap error helpers -------------------------------------------------------
-
 func errCapExceeded(field string, got, max int) error {
 	return errf("cap", "%s exceeded: got %d, max %d", field, got, max)
 }
-
-// per-component validation helpers ---------------------------------------
 
 func errRequired(field string) error {
 	return errf("required", "%s is required", field)
@@ -53,6 +35,10 @@ func errRequired(field string) error {
 
 func errRequiredIndex(field string, idx int) error {
 	return errf("required", "%s[%d] missing required field", field, idx)
+}
+
+func errDupColumnKey(key string) error {
+	return errf("unique", "data-table.columns key %q appears twice", truncateErrInput(key))
 }
 
 func errBadEnum(field, value string) error {
@@ -123,22 +109,9 @@ func errDecode(underlying error) error {
 	if underlying == nil {
 		return nil
 	}
-	// Truncate any attacker-controlled content embedded in the message.
 	msg := underlying.Error()
 	if len(msg) <= maxErrInputLen*2 {
 		return &validationErr{op: "decode", reason: msg}
 	}
 	return &validationErr{op: "decode", reason: truncateErrInput(msg)}
-}
-
-// asJSONError extracts the underlying json error type so callers can
-// branch on it (used internally; not part of the public API).
-func asJSONError(err error) (je *json.UnmarshalTypeError, ok bool) {
-	if err == nil {
-		return nil, false
-	}
-	if ue, uok := err.(*json.UnmarshalTypeError); uok {
-		return ue, true
-	}
-	return nil, false
 }

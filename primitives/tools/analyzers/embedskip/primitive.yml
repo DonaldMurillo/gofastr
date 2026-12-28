@@ -1,0 +1,38 @@
+primitive: tools.analyzers.embedskip
+summary: The vet analyzer that reports a reflect struct-field walk that maps fields to keys by their tags and never descends into an embedded struct, plus three reflect tag-binder arms (a single-pointer struct gate, a text setter with no TextUnmarshaler path, and a pointer recursion with no visited set).
+code:
+  - internal/analyzers/embedskip/
+invariants:
+  - id: fires-on-a-tag-walk-that-skips-embedded
+    rule: A for or range loop over X.NumField() (on either side of a for condition) or the X.Fields() iterator of a reflect.Type or reflect.Value is reported when its body reads a StructField's Tag or passes a StructField to a same-package function.
+    enforced_by:
+      - test: internal/analyzers/embedskip.TestEmbedSkip
+  - id: descending-and-untagged-walks-are-quiet
+    rule: A walk whose body reads .Anonymous on a StructField or names reflect.Struct, and one that reads no tag and passes no StructField on, is not reported.
+    enforced_by:
+      - test: internal/analyzers/embedskip.TestEmbedSkip
+  - id: pointer-gate-arm
+    rule: In a function that reaches a tag-keyed walk, itself or through same-package calls, `E.Kind() != reflect.Struct` (or ==) is reported when E is one Elem() below reflect.ValueOf or TypeOf of an interface parameter and no pointer-kind test of E follows that Elem before the gate; a gate whose branch returns an errors.New or fmt.Errorf refusal is quiet.
+    enforced_by:
+      - test: internal/analyzers/embedskip.TestEmbedSkip
+  - id: text-binder-arm
+    rule: In a package with a tag-keyed walk, a function taking a string that switches on V.Kind() with a SetString case and a SetInt, SetUint, SetFloat or SetBool case is reported unless it, a callee or a direct caller names encoding.TextUnmarshaler, a package variable built from it, or UnmarshalText.
+    enforced_by:
+      - test: internal/analyzers/embedskip.TestEmbedSkip
+  - id: pointer-cycle-arm
+    rule: In a function whose own body holds a field walk, a self-call passing V.Elem() under a pointer-kind test of V is reported unless a parameter or receiver is or holds a map, or an integer parameter the body compares bounds the depth.
+    enforced_by:
+      - test: internal/analyzers/embedskip.TestEmbedSkip
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/embedskip.TestEmbedSkip
+decisions:
+  - id: refusing-gates-are-fine
+    date: 2026-11-29
+    status: accepted
+    decision: A pointer gate that returns a built error is left alone.
+    rejected:
+      - option: Report every single-Elem struct gate.
+        why: core/config Load and core-ui/di Inject refuse a non-struct out loud; the bug is the gate that silently binds nothing.
+    upholds: [pointer-gate-arm]

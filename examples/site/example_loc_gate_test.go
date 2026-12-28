@@ -4,7 +4,7 @@ package main
 // exampleLoC; this test measures the non-test Go lines under
 // examples/<slug> and fails when a badge is more than 20% off, so the
 // badges get re-measured instead of remembered. It also pins that every
-// badge slug has a row and that the app-spec-only list stays linked.
+// badge slug has a row on the page.
 
 import (
 	"bufio"
@@ -60,6 +60,7 @@ func locBadgeDrift(badge, got int) (pct float64, ok bool) {
 }
 
 func TestLoCBadgeDriftBoundary(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		badge, got int
 		ok         bool
@@ -78,8 +79,8 @@ func TestLoCBadgeDriftBoundary(t *testing.T) {
 	}
 }
 
-//gofastr:test-reads examples/*/gofastr.yml
 func TestExampleLoCBadgesMatchTree(t *testing.T) {
+	t.Parallel()
 	page := body(t, "/examples")
 	for slug, badge := range exampleLoC {
 		got := measureExampleLoC(t, slug)
@@ -92,14 +93,6 @@ func TestExampleLoCBadgesMatchTree(t *testing.T) {
 		}
 		if !strings.Contains(page, `id="`+slug+`"`) {
 			t.Errorf("%s: has a LoC badge but no row on /examples", slug)
-		}
-	}
-	for _, slug := range []string{"lms", "portfolio", "project-manager", "real-estate"} {
-		if !strings.Contains(page, "tree/main/examples/"+slug) {
-			t.Errorf("/examples app spec list is missing a source link for %q", slug)
-		}
-		if _, err := os.Stat(filepath.Join("..", slug, "gofastr.yml")); err != nil {
-			t.Errorf("examples/%s/gofastr.yml: %v", slug, err)
 		}
 	}
 }

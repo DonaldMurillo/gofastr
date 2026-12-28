@@ -10,5 +10,5 @@ import (
 )
 
 func TestDoubleWrite(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), allow.Guard(doublewrite.Analyzer), "lib", "a")
+	analysistest.Run(t, analysistest.TestData(), allow.Guard(doublewrite.Analyzer), "lib", "a", "swapped")
 }

@@ -35,6 +35,76 @@ func (d *depot) locate(slug string) (string, error) {
 	return filepath.Join(d.vaultDir, slug), nil
 }
 
+// locateAuditsOther resolves ANOTHER slug's chain: the returned path's
+// own chain was never resolved, and the 2026-11 tie fix stopped a
+// body-level EvalSymlinks from shielding it.
+func (d *depot) locateAuditsOther(slug, other string) (string, error) {
+	if err := rejectBadSlug(slug); err != nil {
+		return "", err
+	}
+	if _, err := filepath.EvalSymlinks(filepath.Join(d.vaultDir, other)); err != nil {
+		return "", err
+	}
+	return filepath.Join(d.vaultDir, slug), nil
+}
+
+// putViaAuditingHelper writes through it: must fire.
+func (d *depot) putViaAuditingHelper(slug, other string, payload []byte) error {
+	dst, err := d.locateAuditsOther(slug, other)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, payload, 0o600) // want `write under a root with lexical containment only`
+}
+
+// refuseLeafSymlink is a verified local guard: Lstat consulted with
+// ModeSymlink.
+func refuseLeafSymlink(p string) error {
+	fi, err := os.Lstat(p)
+	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return errors.New("symlink leaf")
+	}
+	return nil
+}
+
+// locateGuardsOther guards ANOTHER slug's leaf only.
+func (d *depot) locateGuardsOther(slug, other string) (string, error) {
+	if err := refuseLeafSymlink(filepath.Join(d.vaultDir, other)); err != nil {
+		return "", err
+	}
+	return filepath.Join(d.vaultDir, slug), nil
+}
+
+// putViaGuardOther writes through the guarded-on-the-wrong-path
+// helper: must fire.
+func (d *depot) putViaGuardOther(slug, other string, payload []byte) error {
+	dst, err := d.locateGuardsOther(slug, other)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, payload, 0o600) // want `write under a root with lexical containment only`
+}
+
+// locateInlineResolved resolves the join it returns and throws the
+// answer away: nothing compares it with the vault, and the caller gets
+// the unresolved spelling (#665).
+func (d *depot) locateInlineResolved(slug string) (string, error) {
+	if _, err := filepath.EvalSymlinks(filepath.Join(d.vaultDir, slug)); err != nil {
+		return "", err
+	}
+	return filepath.Join(d.vaultDir, slug), nil
+}
+
+// putViaInlineResolved writes through it: vault/link pointing outside
+// overwrote the outside file in the #665 replay.
+func (d *depot) putViaInlineResolved(slug string, payload []byte) error {
+	dst, err := d.locateInlineResolved(slug)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, payload, 0o600) // want `write under a root with lexical containment only`
+}
+
 // put is the Save shape: MkdirAll on the Dir of the helper-returned
 // path, then an atomic rename into place. Both are writes under the
 // root, and neither is a sink the Join used to reach directly.
@@ -47,7 +117,7 @@ func (d *depot) put(slug string, payload []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil { // want `write under a root with lexical containment only`
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".staging-*")
+	tmp, err := os.CreateTemp(dir, ".staging-*") // want `write under a root with lexical containment only`
 	if err != nil {
 		return err
 	}
@@ -89,8 +159,9 @@ func materialize(d *depot, slug, origin string) error {
 	return os.Symlink(origin, alias) // want `write under a root with lexical containment only`
 }
 
-// locateResolved is the fix posture at the helper: its body resolves
-// the directory chain, so every caller of it stays quiet.
+// locateResolved checks the resolved directory against the vault but
+// returns the unresolved path, so its callers write through a spelling
+// the check did not pin (#665).
 func (d *depot) locateResolved(slug string) (string, error) {
 	if err := rejectBadSlug(slug); err != nil {
 		return "", err
@@ -106,18 +177,18 @@ func (d *depot) locateResolved(slug string) (string, error) {
 	return p, nil
 }
 
-// putFixed renames into a resolved destination: the write's own chain
-// was checked, not just the slug format.
+// putFixed creates and renames through locateResolved's unresolved
+// path: every sink fires (#665).
 func (d *depot) putFixed(slug string, payload []byte) error {
 	dst, err := d.locateResolved(slug)
 	if err != nil {
 		return err
 	}
 	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil { // want `write under a root with lexical containment only`
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".staging-*")
+	tmp, err := os.CreateTemp(dir, ".staging-*") // want `write under a root with lexical containment only`
 	if err != nil {
 		return err
 	}
@@ -130,11 +201,12 @@ func (d *depot) putFixed(slug string, payload []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, dst)
+	return os.Rename(tmpPath, dst) // want `write under a root with lexical containment only`
 }
 
 // purgeFixed unlinks a leaf that was Lstat-checked to not be a
-// symlink, under a resolved directory chain.
+// symlink; the Lstat covers the leaf, and the directory chain above it
+// is locateResolved's unpinned spelling (#665).
 func (d *depot) purgeFixed(slug string) error {
 	target, err := d.locateResolved(slug)
 	if err != nil {

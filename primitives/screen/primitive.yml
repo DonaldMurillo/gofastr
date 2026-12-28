@@ -1,0 +1,82 @@
+primitive: screen
+summary: core-ui/app, the URL-to-page pipeline - the App that owns the Router, DI container and theme, and RenderPageResult, which resolves a screen, runs its policies, builds a per-request instance, loads it, fills its outlets and renders the document; routing, the screen lifecycle, layouts, policies, intercepts and llm.md are its parts.
+code:
+  - core-ui/app/
+docs:
+  - framework/docs/content/layouts.md
+  - framework/docs/content/runtime-contract.md
+on_change:
+  - framework/uihost serves what this package renders; a change to RenderResult, the route manifest or the partial answer moves with uihost and the runtime.
+invariants:
+  - id: route-params-drop-unroutable-bytes
+    rule: Dynamic route params, Match.Path(), the route.path seed, and PatternPath truncate at the first CR, LF, NUL, backslash, dot or dot-dot segment, and PatternPath drops empty substituted segments so no param can escape the route root or produce a protocol-relative path.
+    enforced_by:
+      - test: framework/uihost.TestRouteParamsDropUnroutableBytes
+      - test: core-ui/app.TestRouteParamsAndPathsDropUnsafe
+  - id: overlay-origin-is-safe-relative-path
+    rule: OverlayOriginFromContext accepts only a safe local relative path free of control bytes, encoded double slashes, backslashes, and dot segments, refusing anything else with an empty origin and no query.
+    enforced_by:
+      - test: core-ui/app.TestOverlayOriginRefusesUnsafePaths
+  - id: value-component-with-inject-fails
+    rule: A screen component registered by value whose type, embeds included, carries inject tags fails its render naming the pointer remedy, and a pointer component is injected on every render path.
+    enforced_by:
+      - test: core-ui/app.TestRenderValueComponentWithInjectTagsFails
+      - test: core-ui/app.TestValueComponentEmbeddedInjectFails
+      - test: core-ui/app.TestRenderValueComponentStateless
+  - id: routes-are-deterministic
+    rule: Routes lists every screen and redirect in a sorted order, so the route manifest and the static export are the same bytes in every process.
+    enforced_by:
+      - test: core-ui/app.TestRoutesRedirectOrderDeterministic
+      - test: core-ui/app.TestPathsAreSorted
+      - test: core-ui/app.TestEveryPathFindsItsScreenByPattern
+  - id: document-language
+    rule: The document language is LangFunc's non-empty answer, else a screen's ScreenLang read after Load, else the request's negotiated locale, else Lang, else "en", and it is written escaped with its matching dir.
+    enforced_by:
+      - test: core-ui/app.TestLangFor
+      - test: core-ui/app.TestLangFuncEmptyResultFallsBackToLang
+      - test: core-ui/app.TestScreenLangerReadAfterLoad
+      - test: core-ui/app.TestLangIsAttributeEscaped
+      - test: core-ui/app.TestDocumentDirFollowsLang
+  - id: status-first-wins
+    rule: SetStatus records only the first valid status code a render sets.
+    enforced_by:
+      - test: core-ui/app.TestSetStatusFirstWins
+  - id: host-hooks-are-contained
+    rule: A panic in a host render hook, a layout or a boundary fallback is recovered, reported and tagged, never escaped from the pipeline.
+    enforced_by:
+      - test: core-ui/app.TestSSRPipelineContainsHostHookPanics
+      - test: core-ui/app.TestHostRenderHooksAreNetted
+      - test: core-ui/app.TestRenderRawLayoutPanicIsTagged
+      - test: core-ui/app.TestBoundaryFallbackPanicIsContained
+  - id: html-only-renders-answer-one-way
+    rule: RenderPage and RenderPartial return their Result variant's HTML through renderedHTML, which returns HTML for allow and an alternate, an error naming the Result variant for a redirect or a block, and an error naming the kind for any other decision.
+    enforced_by:
+      - test: core-ui/app.TestRenderPageAndPartialAnswerDecisionsAlike
+  - id: request-origin-trusts-configured-proxies
+    rule: WithRequest derives render.RequestOrigin from an explicit request URL scheme or clientip.Scheme using trusted proxies from ctx (falling back to r.Context() when ctx carries no list), and UIHost propagates its effective proxy policy across pages, partials, error pages and inline widgets.
+    enforced_by:
+      - test: core-ui/app.TestWithRequestCarriesOrigin
+      - test: core-ui/app.TestOriginSchemeTrustsOnlyProxies
+      - test: core-ui/app.TestOriginSchemeReadsTrustedProxiesFromCtx
+      - test: framework/uihost.TestTrustedProxiesReachRenderedRequestOrigin
+      - test: framework/uihost.TestTrustedProxiesReachErrorPagesAndInlineWidgets
+  - id: screen-loads-initial-state-for-ssr
+    rule: Every stateful screen reads its initial route params and query state in ScreenLoader.Load(ctx) so the first paint is server-rendered with the right data instead of rendering empty and fetching on mount.
+    judge: Does this change render a stateful screen empty on first paint and fetch its initial data on the client instead of reading route params and query state in ScreenLoader.Load(ctx)?
+decisions:
+  - id: not-found-through-the-pipeline
+    date: 2026-11-20
+    status: accepted
+    decision: A not-found or error page renders a synthetic screen through the same pipeline as a registered one, inside the root layout with its outlets' defaults.
+    rejected:
+      - option: A separate bare error document.
+        why: The 404 and 500 pages would lose the app's shell and every outlet default.
+    upholds: [host-hooks-are-contained]
+  - id: manifest-by-pattern
+    date: 2026-11-20
+    status: accepted
+    decision: The route manifest, export, sitemap and llm.md look screens up by their registered pattern.
+    rejected:
+      - option: Resolve the pattern as a path.
+        why: A constrained pattern's own text fails its constraint, so constrained routes silently vanished from all four.
+    upholds: [routes-are-deterministic]

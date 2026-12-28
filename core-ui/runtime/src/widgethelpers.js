@@ -1,36 +1,23 @@
-// Declarative helpers used by widget chrome and ordinary page forms. Kept
-// separate from widgets.js so a basic modal does not pay for every optional
-// form behavior. The runtime loads this module only when a marker appears.
-(function () {
+// Declarative form/widget helpers (persist, charcount, clear-on-esc, submit-on-enter, validity, fill, tick-elapsed).
+(() => {
   'use strict';
   const G = window.__gofastr;
   const persistWired = new WeakSet();
   const countWired = new WeakSet();
   const clearWired = new WeakSet();
   const enterWired = new WeakSet();
-  let ticking = false;
-
   const validityWired = new WeakSet();
-  // Persist keys are namespaced and component-encoded (the banner-dismiss
-  // cookie's shape): "gofastr.persist." + encodeURIComponent(key). An
-  // attribute-borne data-cui-persist-storage value can therefore only ever
-  // name an entry inside this module's own namespace, never another
-  // feature's localStorage key; a value stored under the pre-namespace raw
-  // spelling is not read.
+  let ticking = false;
+  // Namespaced + component-encoded localStorage keys isolate user drafts from other keys.
   const PERSIST_PREFIX = 'gofastr.persist.';
 
-  document.addEventListener('click', function (e) {
-    const btn = e.target.closest && e.target.closest('[data-cui-fill-input]');
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest?.('[data-cui-fill-input]');
     if (!btn) return;
     const sel = btn.getAttribute('data-cui-fill-input');
     const widget = btn.closest('[data-cui-widget]');
-    // data-cui-fill-input is a selector by design: a malformed value
-    // degrades to a no-op instead of throwing out of the delegated click
-    // handler before its preventDefault.
     let target = null;
-    try {
-      target = sel && ((widget && widget.querySelector(sel)) || document.querySelector(sel));
-    } catch (_) { target = null; }
+    try { target = sel && ((widget && widget.querySelector(sel)) || document.querySelector(sel)); } catch (_) {}
     if (!target) return;
     e.preventDefault();
     const explicit = btn.getAttribute('data-cui-fill-text');
@@ -43,16 +30,10 @@
     if (ticking) return;
     ticking = true;
     let timer = 0;
-    const tick = function () {
+    const tick = () => {
       const nodes = document.querySelectorAll('[data-cui-tick-elapsed]');
-      // A client navigation that removed every ticker stops the interval;
-      // the next scan that finds one starts it again.
-      if (!nodes.length) {
-        clearInterval(timer);
-        ticking = false;
-        return;
-      }
-      nodes.forEach(function (el) {
+      if (!nodes.length) { clearInterval(timer); ticking = false; return; }
+      nodes.forEach((el) => {
         const start = parseInt(el.getAttribute('data-cui-tick-elapsed'), 10);
         if (!start) return;
         const ms = Date.now() - start;
@@ -71,19 +52,16 @@
     const key = el.getAttribute('data-cui-persist-storage');
     if (!key) return;
     try {
-      // Namespaced and component-encoded at every sink; a draft stored
-      // under the pre-namespace raw spelling is not read.
       const saved = localStorage.getItem(PERSIST_PREFIX + encodeURIComponent(key));
       if (saved && !el.value) {
         el.value = saved;
         el.dispatchEvent(new Event('input', { bubbles: true }));
       }
     } catch (_) {}
-    el.addEventListener('input', function () {
-      // Guard spelled at the sink (see PERSIST_PREFIX above).
+    el.addEventListener('input', () => {
       try { localStorage.setItem(PERSIST_PREFIX + encodeURIComponent(key), el.value); } catch (_) {}
     });
-    if (el.form) el.form.addEventListener('reset', function () {
+    if (el.form) el.form.addEventListener('reset', () => {
       try { localStorage.removeItem(PERSIST_PREFIX + encodeURIComponent(key)); } catch (_) {}
     });
   }
@@ -92,21 +70,20 @@
     if (countWired.has(el)) return;
     countWired.add(el);
     const sel = el.getAttribute('data-cui-charcount-source');
-    // Selector by design (see fill-input): malformed degrades to a no-op.
     let src = null;
-    try { src = sel && document.querySelector(sel); } catch (_) { src = null; }
+    try { src = sel && document.querySelector(sel); } catch (_) {}
     if (!src) return;
-    const sync = function () { el.textContent = G.say('runtime.charcount', '{{n}} chars', { n: G.formatNumber(src.value.length) }); };
+    const sync = () => { el.textContent = G.say('runtime.charcount', '{{n}} chars', { n: G.formatNumber(src.value.length) }); };
     src.addEventListener('input', sync);
-    if (src.form) src.form.addEventListener('reset', function () { requestAnimationFrame(sync); });
+    if (src.form) src.form.addEventListener('reset', () => requestAnimationFrame(sync));
     sync();
   }
 
   function wireClear(el) {
     if (clearWired.has(el)) return;
     clearWired.add(el);
-    el.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape' || e.isComposing || !el.value) return;
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || !el.value) return;
       e.preventDefault();
       e.stopPropagation();
       el.value = '';
@@ -117,65 +94,66 @@
   function wireEnter(form) {
     if (enterWired.has(form)) return;
     enterWired.add(form);
-    const isEnter = function (e) { return e.key === 'Enter' || e.code === 'Enter' || e.keyCode === 13; };
-    form.querySelectorAll('textarea').forEach(function (ta) {
-      ta.addEventListener('keydown', function (e) {
-        // Safari's composition-ending Enter has isComposing false and
-        // the IME's keyCode 229: it confirms the conversion, not the form.
-        if (!isEnter(e) || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (form.requestSubmit) form.requestSubmit();
-        else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      });
-      ta.addEventListener('keypress', function (e) {
-        if (!isEnter(e) || e.shiftKey) return;
-        e.preventDefault();
-        e.stopPropagation();
-      });
+    const isEnter = (e) => e.key === 'Enter' || e.code === 'Enter' || e.keyCode === 13;
+    form.addEventListener('keydown', (e) => {
+      // Ignore IME composition-ending Enter (isComposing or Safari keyCode 229).
+      if (!e.target.matches('textarea') || !isEnter(e) || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rs = HTMLFormElement.prototype.requestSubmit;
+      if (rs) rs.call(form);
+      else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    form.addEventListener('keypress', (e) => {
+      if (!e.target.matches('textarea') || !isEnter(e) || e.shiftKey) return;
+      e.preventDefault();
+      e.stopPropagation();
     });
   }
 
   function wireValidity(form) {
-    if (validityWired.has(form)) return;
-    validityWired.add(form);
-    const sync = function () {
-      const disabled = !form.checkValidity();
-      form.querySelectorAll('button[type="submit"],input[type="submit"]').forEach(function (btn) { btn.disabled = disabled; });
+    const sync = () => {
+      const disabled = !HTMLFormElement.prototype.checkValidity.call(form);
+      document.querySelectorAll('button,input').forEach((btn) => {
+        if (btn.form === form && (btn.type === 'submit' || btn.type === 'image') &&
+            (form.hasAttribute('data-cui-disable-when-invalid') || btn.hasAttribute('data-cui-disable-when-invalid'))) btn.disabled = disabled;
+      });
     };
-    form.addEventListener('input', sync);
-    form.addEventListener('change', sync);
-    form.addEventListener('reset', function () { requestAnimationFrame(sync); });
+    if (validityWired.has(form)) { sync(); return; }
+    validityWired.add(form);
+    form.addEventListener('reset', () => requestAnimationFrame(sync));
     Promise.resolve().then(sync);
   }
 
-  // within: the scope itself when it matches, then its descendants. The
-  // kernel hands the scanner each inserted node, and a node that IS the
-  // marked element is wired like one inside a wrapper.
-  // marker is always one of the constant selectors below, never an
-  // attribute value, so the lookup needs no degrade guard.
-  function within(scope, marker) {
-    const out = [...scope.querySelectorAll(marker)];
-    if (scope.matches && scope.matches(marker)) out.push(scope);
-    return out;
+  function syncValidity(e) {
+    if (e.target.form && validityWired.has(e.target.form)) wireValidity(e.target.form);
   }
+  document.addEventListener('input', syncValidity);
+  document.addEventListener('change', syncValidity);
+
+  const each = (root, sel, fn) => {
+    if (G?._each) return G._each(root, sel, fn);
+    const s = root?.querySelectorAll ? root : document;
+    try {
+      if (s.matches?.(sel)) fn(s);
+      s.querySelectorAll(sel).forEach(fn);
+    } catch (_) {}
+  };
 
   function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
-    if (within(scope, '[data-cui-tick-elapsed]').length) startTicker();
-    within(scope, '[data-cui-persist-storage]').forEach(wirePersist);
-    within(scope, '[data-cui-charcount-source]').forEach(wireCount);
-    within(scope, '[data-cui-clear-on-esc]').forEach(wireClear);
-    within(scope, 'form[data-cui-submit-on-enter]').forEach(wireEnter);
-    within(scope, 'form[data-cui-disable-when-invalid]').forEach(wireValidity);
+    each(root, '[data-cui-tick-elapsed]', startTicker);
+    each(root, '[data-cui-persist-storage]', wirePersist);
+    each(root, '[data-cui-charcount-source]', wireCount);
+    each(root, '[data-cui-clear-on-esc]', wireClear);
+    each(root, 'form[data-cui-submit-on-enter]', wireEnter);
+    each(root, 'form[data-cui-disable-when-invalid]', wireValidity);
+    each(root, 'button[data-cui-disable-when-invalid],input[data-cui-disable-when-invalid]', (b) => { if (b.form) wireValidity(b.form); });
+    const forms = new Set();
+    each(root, 'button,input,select,textarea', (el) => { if (el.form && validityWired.has(el.form)) forms.add(el.form); });
+    forms.forEach(wireValidity);
   }
 
   scan(document);
-  // Register BOTH the scanner and the loaded flag: the runtime's
-  // MutationObserver / gofastr:navigate rescan loops only invoke
-  // scanners of modules marked loaded, and a remounted widget (close →
-  // reopen builds fresh DOM) or a poll-swapped tool row arrives through
-  // exactly those loops.
   (G._moduleScanners ||= {}).widgethelpers = scan;
   (G.loadedModules ||= {}).widgethelpers = true;
 })();

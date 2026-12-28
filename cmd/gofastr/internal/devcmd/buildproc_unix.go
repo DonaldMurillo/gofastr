@@ -5,25 +5,20 @@ package devcmd
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/procgroup"
 )
 
-// ownBuildGroup puts the build in a process group of its own, so
-// killBuild reaches every descendant: the compiler, the linker and cgo's
-// C toolchain, which outlive a `go` killed alone and keep the build's
-// output pipe open.
-func ownBuildGroup(c *exec.Cmd) {
-	if c.SysProcAttr == nil {
-		c.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	c.SysProcAttr.Setpgid = true
-}
+var newBuildProcGroup = procgroup.New
 
-// killBuild SIGKILLs the group the build leads. The group id stays
-// reserved while any member lives, even after the leader was reaped, so
-// the signal cannot reach a stranger's group while anything is left to
-// kill. The leader is killed directly as well, in case the group signal
-// was refused.
-func killBuild(c *exec.Cmd) {
-	_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-	_ = c.Process.Kill()
+func ownBuildGroup(c *exec.Cmd) (stop, release func(), err error) {
+	group, err := newBuildProcGroup()
+	if err != nil {
+		return nil, nil, err
+	}
+	group.Join(c)
+	return func() {
+		_ = group.Signal(syscall.SIGKILL)
+		_ = c.Process.Kill()
+	}, func() { group.Release(true) }, nil
 }

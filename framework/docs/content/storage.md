@@ -1,9 +1,8 @@
-# Storage
+# Storage (`battery/storage`)
 
-`battery/storage` backs file uploads with a storage backend. It
-re-exports the `upload.Storage` interface (defined in `core/upload`) and
-ships local-filesystem, in-memory, and S3-compatible backends. You construct one and hand it to
-`framework.WithFileStorage`.
+`battery/storage` backs file uploads (`framework.WithFileStorage`) behind one `Storage` interface (`Save`, `Get`, `Delete`, `Exists`) with local-disk, in-memory, and S3-compatible backends. `storage.Storage` is an alias of `upload.Storage` (`core/upload`), so any backend here passes wherever `upload.Storage` is asked for, `framework.WithFileStorage` included.
+
+## Quickstart
 
 ```go
 import (
@@ -12,14 +11,11 @@ import (
 )
 
 store := storage.NewLocalStorage("./uploads")
-
 app := framework.NewApp(
 	framework.WithDB(db),
 	framework.WithFileStorage(store),
 )
 ```
-
-## The Storage interface
 
 <!-- gofastr:compile
 import "context"
@@ -34,17 +30,13 @@ type Storage interface {
 }
 ```
 
-`Save` writes the contents of `r` under `key`; `Get` returns a reader;
-`Delete` removes the object; `Exists` reports presence. On the local
-backends a key that names a directory (a prefix such as `uploads/posts`)
-is not an object: `Get` returns `ErrNotFound` (404 through
-`upload.ServeHandler`), `Exists` reports false, and `Delete` leaves the
-directory in place and treats it as a missing object. Keys are opaque
-strings the upload layer assigns. A backend rejects a key that escapes
-its namespace (path traversal, empty key) with an error; it does not
-rewrite the key.
+## Backends
 
-## Local backend
+| Backend | Range requests (`206`) | Multi-replica | Notes |
+| --- | --- | --- | --- |
+| `storage.NewLocalStorage(dir, opts...)` | Yes (`RangeGetter`) | Shared volume only | Atomic temp-file rename + `os.Root` symlink containment; call `Close()` on shutdown |
+| `storage.NewMemoryStorage()` | Yes (`RangeGetter`) | No | Tests only; 50 MiB per-object cap; enforces `DefaultKeyValidator` on every operation |
+| `storage.NewS3Storage(bucket, region, opts...)` | No (use presigned URLs) | Yes | Inject any `S3Client` (`WithS3Client`) and optional `Presigner` (`WithPresigner`) |
 
 <!-- gofastr:compile
 stmt: _ = store
@@ -56,113 +48,45 @@ store := storage.NewLocalStorage("./uploads",
 )
 ```
 
-`NewLocalStorage(baseDir, opts...)` roots storage at `baseDir` (created
-if missing). Writes are atomic: data lands in a temp file in the same
-directory, then renames into place. Containment is enforced on the
-symlink-resolved path at every operation, with the syscalls performed
-through an `os.Root` over the resolved root so a symlink planted *after*
-resolution is refused by the kernel too: a key that reaches through a
-symlinked directory or leaf to a file outside `baseDir` is refused with
-a key error instead of read, written, or deleted; errors never carry
-the absolute storage path. `WithPermissions` sets the saved Unix file mode;
-Windows files use protected owner-only ACLs.
-Directory ACL changes stop at the storage root, including when Windows path
-spellings differ only by letter case.
-`WithTempDir` overrides the temp directory used for the atomic write
-(a temp dir outside `baseDir` keeps the older resolve-then-open staging
-there, because the atomic rename cannot be expressed through the root).
+### The local backend
 
-Both `storage.LocalStorage` and `upload.LocalStorage` implement `Close()`.
-Close the backend when its owner shuts down, after storage operations finish
-and readers returned by `Get` or `GetRange` are closed. This releases the
-pinned directory handle, which otherwise prevents Windows from removing the
-storage directory.
+`storage.LocalStorage` is `upload.LocalStorage`: `battery/storage` and `core/upload` share one implementation, so `storage.NewLocalStorage(dir, opts...)` and `upload.NewLocalStorage(dir, opts...)` build the same store.
 
-On a case-insensitive or Unicode-normalization-insensitive filesystem
-(macOS's default APFS, most CIFS mounts), two spellings of a key resolve
-to one file, so `Save` refuses a key that folds onto an existing object
-stored under a byte-different spelling — including through a directory
-component (`tenanta/new.txt` is refused when `TenantA/` exists) — with
-an `ErrInvalidKey` error (HTTP 400 through the upload serve layer)
-naming the stored spelling. The check runs again at the rename that
-commits the save, under a lock every local store in the process shares,
-so of two overlapping saves under folding spellings the second to
-commit is refused rather than overwriting the first. `Delete` refuses a
-folded spelling the same way, so erasing a row that names `A/b.png`
-cannot remove another user's `a/b.png`. On every operation a key must
-also be its own clean form: `a//b`, `a/./b`, `./a`, a trailing `/` and
-`.` are refused with `ErrInvalidKey` rather than resolved to the object
-they alias. S3 keys are byte-exact and unchanged. Saves from another
-process sharing the directory are not serialized. Re-saving the exact
-stored key stays an ordinary overwrite. Objects planted straight onto disk by other tools
-with folded spellings follow the filesystem's folding, not the store's.
-Finding the stored spelling means listing the directory, so the check
-lists only where folding is possible: a name with a non-ASCII byte or a
-`K`, `;` or `` ` `` (the ASCII targets of Unicode normalization), or one
-whose case-swapped spelling opens the same file. On a case-sensitive
-filesystem the cost of serving one object no longer grows with the number
-of objects beside it; on a folding one each operation still lists every
-directory on the key's path.
+| Option or field | Effect |
+| --- | --- |
+| `WithPermissions(mode)` (`storage.` or `upload.`) | Mode of saved files; the default is `0o600`. Directories are created `0o700`. |
+| `WithTempDir(dir)` (`storage.` or `upload.`) | Stage each save in `dir` instead of beside the target. A `dir` outside the base stages through absolute paths, since a rename cannot cross the pinned root. |
+| `BaseDir` | The directory every key resolves under. |
 
-`LocalStorage` implements `RangeGetter`, so HTTP range requests
-(`Range:` bytes) are answered with a `206` from the seekable file
-handle. Local is the right default for single-host deployments; under
-multiple replicas an upload to replica A is invisible to B unless the
-directory is shared storage.
+- `Save` refuses, with `upload.ErrInvalidKey`, a key that is not portable to Windows (a `:`, a reserved device name such as `NUL`, a component ending in a space or `.`), a control byte or a leading `\`. `Get`, `GetRange`, `Exists` and `Delete` still reach an object an earlier release stored under such a key. `upload.CheckKeySegment(s)` applies the same rule to one path segment, and every key `upload.UniqueFilename` mints passes it.
+- `Delete` of a missing key returns nil. A key naming a directory is no object: `Get` and `GetRange` return `upload.ErrNotFound`, `Exists` reports false, and `Delete` returns nil and leaves the directory. `Get` and `GetRange` also return `upload.ErrNotFound` for a key under a stored file, such as `photo.jpg/x`.
+- A base folder that is moved away, deleted or replaced while the app runs is picked up on the next operation: reads and writes use the folder now at that path, and `Save` creates it when there is none. A `Save` in progress when that happens stores its file in the new folder too.
+- No error names the absolute storage root; errors quote the key.
 
-## Memory backend
+Key safety guarantees across local, memory, and S3 backends:
+- Strict key validation (`DefaultKeyValidator`, enforced on every `MemoryStorage` operation; `checkObjectKey` on `S3Storage`): rejects empty keys, leading `/`, `..`, control bytes, and uncleaned aliases (`a//b`, `./a`, trailing `/`) with `upload.ErrInvalidKey` (plus backslashes in `DefaultKeyValidator` and `MemoryStorage`).
+- On case-insensitive/Unicode-folding filesystems (macOS APFS), `LocalStorage` refuses keys that fold onto an existing byte-different spelling so one key cannot overwrite or delete another.
+- `S3Storage.Get` of a missing object wraps `upload.ErrNotFound`, so `upload.ServeHandler` answers 404 whatever error your `S3Client` returns: when `GetObject` fails, `Get` asks `HeadObject` whether the object exists. `GetObject` must return that error itself; some SDKs hand back a reader that only fails on the first read, so check there before you return it.
+- For large S3 uploads/downloads or video streaming, configure `WithPresigner` to mint time-limited `PresignedPutURL` / `PresignedGetURL` links (positive expiry required).
 
-`storage.NewMemoryStorage()` stores objects in process memory and exposes
-seekable reads through `RangeGetter`. `Save` caps each object at 50 MiB.
-All operations return a canceled context error before acting; `Save` also
-checks cancellation after reading, before replacing the stored object.
-Contents disappear when the process exits.
+## Checksums
 
-## S3 backend
+`storage.SaveWithChecksum(ctx, s, key, r)` saves `r` and returns a `storage.SaveResult` with `Size` and `SHA256` (lowercase hex), computed while writing. Store the digest next to the record. `storage.VerifyChecksum(ctx, s, key, want)` reads the object back and returns an error wrapping `storage.ErrChecksumMismatch` when the digests differ:
 
 ```go
-store := storage.NewS3Storage("my-bucket", "us-east-1",
-	storage.WithS3Client(myClient),
-	storage.WithPresigner(myPresigner),
-)
+res, err := storage.SaveWithChecksum(ctx, store, key, file)
+if err != nil {
+	return err
+}
+// later
+if err := storage.VerifyChecksum(ctx, store, key, res.SHA256); errors.Is(err, storage.ErrChecksumMismatch) {
+	// the stored bytes changed
+}
 ```
-
-`NewS3Storage(bucket, region, opts...)` returns an `S3Storage`. It talks
-to S3-compatible stores through a minimal `S3Client` interface: the AWS
-SDK is not imported for you; pass a client via `WithS3Client`, or set a
-custom endpoint with `WithS3Endpoint`. Without a client,
-`Save` / `Get` / `Delete` / `Exists` cannot run; the constructor does
-not dial.
-
-`S3Storage` holds keys to the same form as the local backend, though S3
-itself would store any byte string: an empty key, any `..`, a control
-byte (NUL, CR, LF, DEL), a leading `/`, and a key that is not its own
-clean form (`a//b`, `./a`, `a/./b`, a trailing `/`, `.`) are refused with
-`upload.ErrInvalidKey` on every operation. In a bucket `a//b` is an
-object distinct from `a/b`, so a row naming the alias served or erased
-an object its key never named. `DefaultKeyValidator`, the standalone
-check a caller can apply to keys of its own, refuses the same keys plus
-a backslash.
-
-For direct browser uploads and downloads, pass a `Presigner` via
-`WithPresigner`. `PresignedGetURL` and `PresignedPutURL` then mint
-time-limited URLs that route traffic around the app entirely. The
-expiry must be positive: zero or negative is refused, since a presigner
-either clamps it to its own longer default or signs a dead URL.
-`S3Storage` does not implement `RangeGetter`: a network backend would
-have to buffer the whole object to `Seek`; presigned URLs are the
-intended path for large transfers.
-
-## Choosing
-
-| Backend       | Range requests        | Multi-replica             | Notes                              |
-|---------------|-----------------------|---------------------------|------------------------------------|
-| `LocalStorage` | yes (`206`)          | only with a shared volume | atomic writes; single-host default |
-| `S3Storage`   | no (use presigned URLs) | yes                     | client + optional presigner injected |
 
 ## Common mistakes
 
-- **Pointing multiple replicas at a local directory.** Uploads land on one host and `Get` 404s from the others. Move uploads to S3 (or mount a shared volume) before scaling past one replica.
-- **Constructing `S3Storage` without a client.** `NewS3Storage` does not dial; it stores the config. The first `Save` / `Get` fails unless `WithS3Client` supplied an implementation.
-- **Expecting `S3Storage` to serve range requests.** It declines `RangeGetter`; a `<video>` or large download piped through the app buffers the whole object. Use `WithPresigner` and hand the browser a presigned URL.
-- **Retrying a key the backend rejected.** Backends reject traversal and empty keys with an error; they do not sanitize the key. Generate keys from trusted input (the upload layer does this) and surface the error rather than retrying the same value.
+- **Using `LocalStorage` across multiple replicas without a shared volume:** uploads on replica A 404 from replica B; move to `S3Storage`, or mount one volume on every replica and declare `GOFASTR_DISK=shared`. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) refuses `LocalStorage` given to `WithFileStorage` on replicas that do not share a disk and on an ephemeral disk, and `MemoryStorage` on replicas or a host that scales to zero.
+- **Constructing `NewS3Storage` without `WithS3Client`:** the constructor does not dial; the first operation fails until a client is supplied.
+- **Streaming large S3 objects through Go instead of using `WithPresigner`:** `S3Storage` declines `RangeGetter`; use presigned URLs for big files.
+- **Forgetting `store.Close()` on `LocalStorage`:** releases pinned `os.Root` directory handles cleanly (especially important on Windows).

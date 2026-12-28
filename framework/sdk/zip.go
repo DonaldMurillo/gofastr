@@ -5,23 +5,17 @@ import (
 	"bytes"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
 
-// PackZip builds a deterministic zip archive: entries are written in sorted
-// path order with zeroed timestamps and fixed permissions, so packing the
-// same files twice yields byte-identical archives (regeneration on an
-// unchanged schema must not churn the artifact or its hash).
-//
-// prefix, when non-empty, becomes the top-level directory every entry is
-// placed under (e.g. "myapp-sdk" → "myapp-sdk/go.mod"), so extracting the
-// archive never splats files into the current directory.
+// PackZip builds a deterministic zip of files under prefix; escaping paths error.
 func PackZip(prefix string, files []File) ([]byte, error) {
 	if prefix != "" {
 		clean := path.Clean(prefix)
-		if strings.HasPrefix(prefix, "/") || clean == "." || clean == ".." ||
-			strings.HasPrefix(clean, "../") || strings.Contains(prefix, "..") {
+		if hasUnsafeZipPathCharacters(clean) || strings.HasPrefix(prefix, "/") || clean == "." || clean == ".." ||
+			strings.HasPrefix(clean, "../") || slices.Contains(strings.Split(prefix, "/"), "..") {
 			return nil, fmt.Errorf("sdk: unsafe zip prefix %q", prefix)
 		}
 		prefix = clean
@@ -32,10 +26,21 @@ func PackZip(prefix string, files []File) ([]byte, error) {
 
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
+	filesByPath := make(map[string]bool, len(sorted))
 	for _, f := range sorted {
-		if f.Path == "" || strings.HasPrefix(f.Path, "/") || strings.Contains(f.Path, "..") {
+		if hasUnsafeZipPathCharacters(f.Path) || f.Path == "." || path.Clean(f.Path) != f.Path ||
+			strings.HasPrefix(f.Path, "/") || strings.HasPrefix(f.Path, "../") || f.Path == ".." {
 			return nil, fmt.Errorf("sdk: unsafe zip entry path %q", f.Path)
 		}
+		if filesByPath[f.Path] {
+			return nil, fmt.Errorf("sdk: duplicate zip entry path %q", f.Path)
+		}
+		for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
+			if filesByPath[dir] {
+				return nil, fmt.Errorf("sdk: zip entry %q has file %q as a parent directory", f.Path, dir)
+			}
+		}
+		filesByPath[f.Path] = true
 		name := f.Path
 		if prefix != "" {
 			name = prefix + "/" + name
@@ -43,7 +48,6 @@ func PackZip(prefix string, files []File) ([]byte, error) {
 		hdr := &zip.FileHeader{
 			Name:   name,
 			Method: zip.Deflate,
-			// Modified left zero: determinism beats mtime fidelity here.
 		}
 		hdr.SetMode(0o644)
 		fw, err := w.CreateHeader(hdr)
@@ -58,4 +62,9 @@ func PackZip(prefix string, files []File) ([]byte, error) {
 		return nil, fmt.Errorf("sdk: close zip: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+func hasUnsafeZipPathCharacters(name string) bool {
+	first, _, _ := strings.Cut(name, "/")
+	return strings.ContainsAny(name, "\\\x00") || strings.ContainsRune(first, ':')
 }

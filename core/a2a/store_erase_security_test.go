@@ -3,7 +3,6 @@ package a2a_test
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,18 +10,14 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/a2a"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 // Erasing a user deletes their A2A tasks and push configs, under the
 // configured table names, and a data export carries both tables (S20).
 func TestEraseRemovesA2AState(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	st, err := a2a.NewSQLStore(db, a2a.WithTablePrefix("svc_"))
 	if err != nil {
 		t.Fatalf("NewSQLStore: %v", err)

@@ -1,56 +1,12 @@
-// Package laxcoerce catches a wrong type masquerading as absence: a
-// comma-ok type assertion on a map[string]any entry whose failure path
-// returns zero values with a nil error — or continues — as though the
-// key had never been sent.
-//
-// The bug class: MCP tool args / JSON payloads arrive as
-// map[string]any, and `v, ok := m[k].(T)` collapses two distinct states —
-// key absent, and key present with the wrong JSON type — into one !ok.
-// Probe TestFilterTimestampTypeConfusionErr found it in battery/log
-// mcp.go timeParam (fixed in 4b7a25d2): an agent filtering logs by a
-// numeric `since_ts` got the !ok branch, which read as "no filter
-// supplied", so the response quietly contained the unfiltered window
-// while the agent believed it had narrowed the search.
-//
-// The failure path is collected in every spelling: the then-branch of
-// `if !ok`, the else of a bare `if ok`, the statements after a bare
-// `if ok` with no else (the early-return fall-through), the body of a
-// `case !ok:` clause, and the !ok branch that rebinds the asserted
-// variable to its zero value and falls through. Each function literal
-// is judged by its own pass with its own error-result flag.
-//
-// The 2026-09-07 round added the DISCARD spelling: `x, _ := p.(T)` —
-// the comma-ok assertion whose ok is thrown away — on a caller-
-// supplied PARAMETER of type any/interface{}, where x then flows into
-// a call or return. Probe TestHookPayloadTypeConfusion (typed_hooks
-// OnBeforeDelete/OnAfterDelete, open): a non-string delete payload
-// became id "" and the hook ran for it. Quiet, deliberately: non-any
-// receivers (a typed receiver cannot hold a wrong type), receivers
-// that are fields, map values, or outer-function params captured by a
-// closure (the negdur convention: parameters of the checked function
-// only), interface-typed assertion targets (nil, a different
-// failure), and values that die unused (dead code, not a silent
-// coercion).
-// Silent postures, deliberately:
-//   - a !ok branch that returns or assigns a value of error type: the
-//     wrong type is surfaced, not swallowed (the fix posture);
-//   - the function already separates presence from type with a comma-ok
-//     map index (`v, present := m[k]`) — for a literal key, on the
-//     same (map, key); checking one key's presence says nothing about
-//     another's, so the silence is per key. For a non-literal key the
-//     whole map is taken, the pre-2026-09-02 posture: the function has
-//     demonstrated it knows the distinction on this map;
-//   - maps whose element type is not any/empty interface — a typed map
-//     cannot hold a wrong type, so !ok genuinely means absent;
-//   - zero returns in functions with no error result (including
-//     closures inside one that has): no channel exists to surface the
-//     problem, and the shape here is the nil error that says "fine"
-//     when it is not fine;
-//   - _test.go files.
-//
-// The 2026-11 nil-fold arm (nilfold.go, bug 8b19113f) covers the type
-// switch on a scanned `any` that answers one zero for `case nil` and for
-// a type it does not know; its silences are in that file.
+// Package laxcoerce reports a wrong type read as absence. Its main arm reports a
+// comma-ok type assertion on a map[string]any entry whose failure path, in a
+// function with an error result, returns, continues or breaks with a nil
+// error, or zeroes the asserted value and falls through; it also reports
+// x, _ := p.(T) on an any parameter whose x is then used. Its nil-fold arm
+// reports a type switch on a scanned any that answers one zero for case nil and
+// for an unknown type when the result feeds a revocation, expiry, disable,
+// delete or lock field. Separate presence (v, present := m[k]), or return an
+// error for the wrong type.
 package laxcoerce
 
 import (
@@ -58,11 +14,13 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
-	"strings"
+	"slices"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/cfg"
 
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/dominance"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -73,7 +31,7 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	for _, f := range pass.Files {
-		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -90,10 +48,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// checkFunc examines one function body. Nested function literals are
-// cut here and judged by their own invocation from run, with their own
-// error-result flag: descending with the outer flag misattributes
-// reports (or silences) to a function that has no such channel.
 func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 	if body == nil {
 		return
@@ -107,15 +61,7 @@ func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 			}
 		}
 	}
-	// Locals bound straight to a map index (`v := m[k]`), so an assert on
-	// the local resolves back to the map access.
 	bound := map[types.Object]ast.Expr{}
-	// Maps that already get a comma-ok index (`v, present := m[k]`)
-	// somewhere in this function: presence is separated from type
-	// there. With a literal key the separation is recorded per
-	// (map, key) — checking "fmt" says nothing about "region"; with a
-	// non-literal key the map itself is recorded, the pre-2026-09-02
-	// posture.
 	presentByKey := map[presenceKey]bool{}
 	presentByMap := map[string]bool{}
 
@@ -124,7 +70,7 @@ func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, isLit := n.(*ast.FuncLit); isLit {
-			return false // nested closures get their own checkFunc pass
+			return false
 		}
 		st, ok := n.(*ast.AssignStmt)
 		if !ok {
@@ -188,7 +134,7 @@ func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 			asserted = pass.TypesInfo.ObjectOf(id)
 		}
 		for _, br := range notOKBranches(pass, body, assertOK[i]) {
-			if branchIsLax(pass, br, hasErrorResult, asserted) {
+			if branchIsLax(pass, br, hasErrorResult, asserted, body) {
 				pass.Reportf(st.Pos(),
 					"type assertion on %s treated as absence: a key present with the wrong type falls into the not-found branch and silently drops the caller's input; separate presence (v, present := m[k]) or return an error",
 					m)
@@ -197,19 +143,6 @@ func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 		}
 	}
 
-	// ADDITIVE arm (2026-09-07): the DISCARD spelling — `x, _ :=
-	// p.(T)` — on a host-supplied parameter of type any/interface{},
-	// where x then flows into a call or return. The oracle is
-	// framework/typed_hooks.go OnBeforeDelete/OnAfterDelete: a
-	// non-string delete payload asserted with the ok thrown away
-	// ran the hook for record id "" — the deletion proceeded with a
-	// coerced zero that no caller could distinguish from a real empty
-	// id. Params only (the negdur convention: caller data, not
-	// receiver state), empty-interface receivers only (a typed
-	// receiver cannot hold a wrong type), concrete asserted types only
-	// (asserting to an interface yields nil, a different failure), and
-	// x must be USED — a discarded ok whose value also dies is dead
-	// code, not a silent coercion.
 	params := map[types.Object]bool{}
 	if fnType.Params != nil {
 		for _, field := range fnType.Params.List {
@@ -222,7 +155,7 @@ func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, isLit := n.(*ast.FuncLit); isLit {
-			return false // nested closures get their own checkFunc pass
+			return false
 		}
 		st, ok := n.(*ast.AssignStmt)
 		if !ok || len(st.Lhs) != 2 || len(st.Rhs) != 1 {
@@ -264,14 +197,8 @@ func checkFunc(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt) {
 	})
 }
 
-// usedInCallOrReturn reports whether obj is used, at or after from,
-// inside a call or a return statement — directly, through a composite
-// literal element, or via a local copy bound to it: the coerced value
-// leaves the statement and the swallowed failure travels with it.
 func usedInCallOrReturn(pass *analysis.Pass, body *ast.BlockStmt, from token.Pos, obj types.Object) bool {
 	copies := map[types.Object]bool{obj: true}
-	// One hop of local copies (recordID := originalID), in source
-	// order after the assertion.
 	ast.Inspect(body, func(n ast.Node) bool {
 		st, ok := n.(*ast.AssignStmt)
 		if !ok || len(st.Lhs) != 1 || len(st.Rhs) != 1 {
@@ -318,8 +245,6 @@ func usedInCallOrReturn(pass *analysis.Pass, body *ast.BlockStmt, from token.Pos
 	return found
 }
 
-// literalKey returns the value of a string basic literal, or false for
-// every other key expression.
 func literalKey(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	lit, ok := e.(*ast.BasicLit)
 	if !ok || lit.Kind != token.STRING {
@@ -331,14 +256,8 @@ func literalKey(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	return lit.Value, true
 }
 
-// presenceKey identifies a (map, string-literal key) pair whose
-// presence was separated from type.
 type presenceKey struct{ m, key string }
 
-// mapOperand returns a stable identity for a map[string]any expression —
-// its printed form — or "" when the expression is not such a map. Only
-// maps whose element type is any/empty interface can hold a wrong type;
-// for every other map !ok really does mean the key is absent.
 func mapOperand(pass *analysis.Pass, e ast.Expr) string {
 	t := pass.TypesInfo.TypeOf(e)
 	if t == nil {
@@ -358,8 +277,6 @@ func mapOperand(pass *analysis.Pass, e ast.Expr) string {
 	return types.ExprString(e)
 }
 
-// okVar resolves the comma-ok variable of an assignment, if it is a
-// named local.
 func okVar(pass *analysis.Pass, e ast.Expr) types.Object {
 	id, ok := e.(*ast.Ident)
 	if !ok || id.Name == "_" {
@@ -375,18 +292,13 @@ func okVar(pass *analysis.Pass, e ast.Expr) types.Object {
 	return obj
 }
 
-// notOKBranches returns the branch bodies that execute when the comma-ok
-// variable is false: the then-branch of `if !ok ...` (in any boolean
-// combination), the else-branch of a bare `if ok`, the fall-through
-// statements after a bare `if ok` with no else, and the body of a
-// `case !ok:` / `switch ok { case false: }` clause.
 func notOKBranches(pass *analysis.Pass, body *ast.BlockStmt, okObj types.Object) []*ast.BlockStmt {
 	parents := dominance.Parents(body)
 	var out []*ast.BlockStmt
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch st := n.(type) {
 		case *ast.FuncLit:
-			return false // closures carry their own ok variables, or none
+			return false
 		case *ast.IfStmt:
 			if mentionsNotOK(pass, st.Cond, okObj) {
 				out = append(out, st.Body)
@@ -396,10 +308,7 @@ func notOKBranches(pass *analysis.Pass, body *ast.BlockStmt, okObj types.Object)
 					out = append(out, els)
 				}
 			}
-			// A bare `if ok` (or `ok && …`) with no else: the statements
-			// after it in its enclosing block are the not-ok path — the
-			// early-return layout's other half.
-			if st.Else == nil && mentionsOK(pass, st.Cond, okObj) {
+			if st.Else == nil && requiresOK(pass, st.Cond, okObj) && dominance.Diverges(st.Body) {
 				if ft := fallThroughRegion(parents, st); ft != nil {
 					out = append(out, ft)
 				}
@@ -424,26 +333,19 @@ func notOKBranches(pass *analysis.Pass, body *ast.BlockStmt, okObj types.Object)
 	return out
 }
 
-// mentionsOK reports whether the condition asserts the comma-ok
-// variable positively: the bare `ok` ident, or a conjunction
-// (`ok && …`) whose fall-through includes !ok.
-func mentionsOK(pass *analysis.Pass, cond ast.Expr, okObj types.Object) bool {
-	switch c := cond.(type) {
-	case *ast.Ident:
-		return isIdentObj(pass, c, okObj)
-	case *ast.ParenExpr:
-		return mentionsOK(pass, c.X, okObj)
-	case *ast.BinaryExpr:
-		return c.Op == token.LAND &&
-			(mentionsOK(pass, c.X, okObj) || mentionsOK(pass, c.Y, okObj))
-	default:
-		return false
+func requiresOK(pass *analysis.Pass, cond ast.Expr, okObj types.Object) bool {
+	cond = ast.Unparen(cond)
+	if expr, ok := cond.(*ast.BinaryExpr); ok {
+		switch expr.Op {
+		case token.LAND:
+			return requiresOK(pass, expr.X, okObj) || requiresOK(pass, expr.Y, okObj)
+		case token.LOR:
+			return requiresOK(pass, expr.X, okObj) && requiresOK(pass, expr.Y, okObj)
+		}
 	}
+	return isIdentObj(pass, cond, okObj)
 }
 
-// fallThroughRegion returns the statements after st in its enclosing
-// block, up to and including the first one that diverges: the prefix
-// an !ok execution falls into.
 func fallThroughRegion(parents map[ast.Node]ast.Node, st *ast.IfStmt) *ast.BlockStmt {
 	blk, ok := parents[st].(*ast.BlockStmt)
 	if !ok {
@@ -483,8 +385,6 @@ func diverges(s ast.Stmt) bool {
 	return false
 }
 
-// mentionsNotOK reports whether the condition is, or contains as a
-// conjunct or disjunct, `!ok` or `ok == false`.
 func mentionsNotOK(pass *analysis.Pass, cond ast.Expr, okObj types.Object) bool {
 	switch c := cond.(type) {
 	case *ast.UnaryExpr:
@@ -519,112 +419,148 @@ func isFalse(e ast.Expr) bool {
 	return ok && id.Name == "false"
 }
 
-// branchIsLax reports whether the !ok branch silently swallows the wrong
-// type: it continues, or (in a function with an error result to speak
-// through) returns without any operand carrying an error — counting
-// only statements at the branch's own top level, since a lax statement
-// nested under another condition executes only when that condition
-// holds; or neither diverges nor records an error but rebinds the
-// asserted variable to its zero value and falls through.
-func branchIsLax(pass *analysis.Pass, br *ast.BlockStmt, hasErrorResult bool, asserted types.Object) bool {
-	// An error surfaced or recorded anywhere in the branch — nested or
-	// not — precludes laxness.
-	surfaced := false
+func branchIsLax(pass *analysis.Pass, br *ast.BlockStmt, hasErrorResult bool, asserted types.Object, body *ast.BlockStmt) bool {
+	labels := map[string]bool{}
+	var jumps []*ast.BranchStmt
 	ast.Inspect(br, func(n ast.Node) bool {
-		if surfaced {
-			return false
-		}
 		switch st := n.(type) {
 		case *ast.FuncLit:
-			return false // the closure's returns are not this branch's
-		case *ast.ReturnStmt:
-			for _, res := range st.Results {
-				if carriesError(pass, res) {
-					surfaced = true
-					return false
-				}
-			}
-		case *ast.AssignStmt:
-			for _, rhs := range st.Rhs {
-				if carriesError(pass, rhs) {
-					surfaced = true
-					return false
-				}
+			return false
+		case *ast.LabeledStmt:
+			labels[st.Label.Name] = true
+		case *ast.BranchStmt:
+			if st.Tok == token.GOTO && st.Label != nil {
+				jumps = append(jumps, st)
 			}
 		}
 		return true
 	})
-	if surfaced {
-		return false
+
+	falloff := &ast.ReturnStmt{}
+	region := &ast.BlockStmt{List: append(slices.Clone(br.List), falloff)}
+	external := map[*ast.ReturnStmt]bool{}
+	for _, jump := range jumps {
+		if labels[jump.Label.Name] {
+			continue
+		}
+		labels[jump.Label.Name] = true
+		ret := &ast.ReturnStmt{}
+		external[ret] = gotoSurfacesError(pass, body, jump)
+		region.List = append(region.List, &ast.LabeledStmt{Label: jump.Label, Stmt: ret})
 	}
-	diverges := false
-	for _, st := range br.List {
-		switch x := st.(type) {
-		case *ast.ReturnStmt:
-			diverges = true
-			if !hasErrorResult {
-				continue
-			}
-			if len(x.Results) == 0 {
-				// Bare return: the named error result holds whatever the
-				// branch left it, which is nil unless an error was
-				// assigned before the return.
+	graph := cfg.New(region, func(call *ast.CallExpr) bool {
+		id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+		return !ok || pass.TypesInfo.Uses[id] != types.Universe.Lookup("panic")
+	})
+	type pathState struct {
+		block    *cfg.Block
+		recorded bool
+		zeroed   bool
+	}
+	pending := []pathState{{block: graph.Blocks[0]}}
+	seen := map[pathState]bool{}
+	for len(pending) > 0 {
+		path := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		if jump, ok := path.block.Stmt.(*ast.BranchStmt); ok && path.block.Kind == cfg.KindUnreachable {
+			if !path.recorded && (jump.Tok == token.CONTINUE || hasErrorResult && jump.Tok == token.BREAK) {
 				return true
 			}
-			for _, res := range x.Results {
-				if carriesError(pass, res) {
-					return false // error surfaced: not lax
+		}
+		for _, node := range path.block.Nodes {
+			switch st := node.(type) {
+			case *ast.AssignStmt:
+				for _, rhs := range st.Rhs {
+					path.recorded = path.recorded || carriesError(pass, rhs)
 				}
-			}
-			return true
-		case *ast.BranchStmt:
-			diverges = true
-			if x.Tok == token.CONTINUE {
-				return true
-			}
-		case *ast.ExprStmt:
-			if call, ok := x.X.(*ast.CallExpr); ok {
-				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "panic" {
-					diverges = true
+				path.zeroed = path.zeroed || zeroesAsserted(pass, st, asserted)
+			case *ast.ReturnStmt:
+				if !hasErrorResult {
+					break
+				}
+				if st == falloff {
+					if path.zeroed && !path.recorded {
+						return true
+					}
+				} else if refuses, stub := external[st]; stub {
+					if !refuses && !path.recorded {
+						return true
+					}
+				} else if len(st.Results) == 0 {
+					if !path.recorded {
+						return true
+					}
+				} else if !slices.ContainsFunc(st.Results, func(e ast.Expr) bool { return carriesError(pass, e) }) {
+					return true
 				}
 			}
 		}
+		for _, next := range path.block.Succs {
+			pending = append(pending, pathState{block: next, recorded: path.recorded, zeroed: path.zeroed})
+		}
 	}
-	// A branch that neither diverges nor records an error, but rebinds
-	// the asserted variable to its zero value, falls through with the
-	// wrong type already erased — the zero default reads as "not
-	// supplied" while the nil error says fine.
-	return !diverges && hasErrorResult && zeroesAsserted(pass, br, asserted)
+	return false
 }
 
-// zeroesAsserted reports whether the branch assigns the asserted
-// variable a zero literal (0, "", false).
-func zeroesAsserted(pass *analysis.Pass, br *ast.BlockStmt, asserted types.Object) bool {
-	if asserted == nil {
+func gotoSurfacesError(pass *analysis.Pass, body *ast.BlockStmt, branch *ast.BranchStmt) bool {
+	if branch.Label == nil {
 		return false
 	}
-	found := false
-	ast.Inspect(br, func(n ast.Node) bool {
-		st, ok := n.(*ast.AssignStmt)
-		if !ok {
-			return true
+	graph := cfg.New(body, func(*ast.CallExpr) bool { return true })
+	visiting := map[*cfg.Block]bool{}
+	var refuses func(*cfg.Block) bool
+	refuses = func(block *cfg.Block) bool {
+		if visiting[block] {
+			return false
 		}
-		for i, lhs := range st.Lhs {
-			id, ok := lhs.(*ast.Ident)
-			if !ok || pass.TypesInfo.ObjectOf(id) != asserted {
-				continue
+		visiting[block] = true
+		defer delete(visiting, block)
+		for _, node := range block.Nodes {
+			if statement, ok := node.(*ast.ReturnStmt); ok {
+				for _, result := range statement.Results {
+					if carriesError(pass, result) {
+						return true
+					}
+				}
+				return false
 			}
-			if i < len(st.Rhs) && isZeroLiteral(pass, st.Rhs[i]) {
-				found = true
+		}
+		if len(block.Succs) == 0 {
+			return false
+		}
+		for _, successor := range block.Succs {
+			if !refuses(successor) {
 				return false
 			}
 		}
 		return true
-	})
-	return found
+	}
+	for _, block := range graph.Blocks {
+		label, ok := block.Stmt.(*ast.LabeledStmt)
+		if ok && block.Kind == cfg.KindLabel && pass.TypesInfo.ObjectOf(label.Label) == pass.TypesInfo.ObjectOf(branch.Label) {
+			return refuses(block)
+		}
+	}
+	return false
 }
 
-// isZeroLiteral reports whether e is the constant zero of its type.
+func zeroesAsserted(pass *analysis.Pass, st *ast.AssignStmt, asserted types.Object) bool {
+	if asserted == nil {
+		return false
+	}
+	for i, lhs := range st.Lhs {
+		id, ok := lhs.(*ast.Ident)
+		if ok && pass.TypesInfo.ObjectOf(id) == asserted && i < len(st.Rhs) && isZeroLiteral(pass, st.Rhs[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 func isZeroLiteral(pass *analysis.Pass, e ast.Expr) bool {
 	tv, ok := pass.TypesInfo.Types[e]
 	if !ok || tv.Value == nil {
@@ -641,12 +577,8 @@ func isZeroLiteral(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// carriesError reports whether e is a non-nil value of error type: the
-// wrong type is being surfaced rather than swallowed. A multi-value
-// call return carries an error when any result does (`return
-// t.Render(...)`, where the call's second result is the error).
 func carriesError(pass *analysis.Pass, e ast.Expr) bool {
-	if id, ok := e.(*ast.Ident); ok && id.Name == "nil" {
+	if nilErrorValue(pass, e) || zeroErrorVariable(pass, e) {
 		return false
 	}
 	t := pass.TypesInfo.TypeOf(e)
@@ -663,6 +595,68 @@ func carriesError(pass *analysis.Pass, e ast.Expr) bool {
 		return false
 	}
 	return types.Implements(t, errorIface) || types.Identical(t, errorIface)
+}
+
+func nilErrorValue(pass *analysis.Pass, expression ast.Expr) bool {
+	expression = ast.Unparen(expression)
+	if identifier, ok := expression.(*ast.Ident); ok {
+		_, isNil := pass.TypesInfo.ObjectOf(identifier).(*types.Nil)
+		return isNil
+	}
+	if conversion, ok := expression.(*ast.CallExpr); ok && len(conversion.Args) == 1 && pass.TypesInfo.Types[conversion.Fun].IsType() {
+		if !types.IsInterface(pass.TypesInfo.TypeOf(conversion.Fun)) {
+			return false
+		}
+		return nilErrorValue(pass, conversion.Args[0])
+	}
+	return false
+}
+
+func zeroErrorVariable(pass *analysis.Pass, expression ast.Expr) bool {
+	identifier, ok := ast.Unparen(expression).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	object, ok := pass.TypesInfo.ObjectOf(identifier).(*types.Var)
+	if !ok || object.Parent() == pass.Pkg.Scope() || !types.IsInterface(object.Type()) {
+		return false
+	}
+	declared, assigned := false, false
+	for _, file := range pass.Files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if node == nil || node.Pos() >= expression.Pos() {
+				return false
+			}
+			switch statement := node.(type) {
+			case *ast.ValueSpec:
+				for index, name := range statement.Names {
+					if pass.TypesInfo.ObjectOf(name) == object {
+						declared = true
+						if index < len(statement.Values) && !nilErrorValue(pass, statement.Values[index]) {
+							assigned = true
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				for index, left := range statement.Lhs {
+					if name, ok := ast.Unparen(left).(*ast.Ident); ok && pass.TypesInfo.ObjectOf(name) == object {
+						declared = declared || pass.TypesInfo.Defs[name] == object
+						if len(statement.Rhs) != len(statement.Lhs) || !nilErrorValue(pass, statement.Rhs[index]) {
+							assigned = true
+						}
+					}
+				}
+			case *ast.UnaryExpr:
+				if statement.Op == token.AND {
+					if name, ok := ast.Unparen(statement.X).(*ast.Ident); ok && pass.TypesInfo.ObjectOf(name) == object {
+						assigned = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return declared && !assigned
 }
 
 var errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)

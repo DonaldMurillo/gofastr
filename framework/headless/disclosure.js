@@ -21,7 +21,9 @@
 //   - the optional trap posture: Tab containment over the kernel's
 //     shared focus selector (the widget runtime's own technique — see
 //     widgetfocus.js), armed while the disclosure is open and released
-//     on close and on detach.
+//     on close, on detach, and when the disclosure stops being drawn
+//     (its sheet hides the phone menu past a breakpoint), which also
+//     closes it.
 //
 // A menu disclosure's focus-on-open, lazy inflation and keyboard
 // contract live in headless-menu, which declares this module as a
@@ -46,24 +48,32 @@
   function persistKey(key) {
     return 'gofastr.disclosure.' + encodeURIComponent(key);
   }
-  function restore(d) {
-    const key = d.getAttribute('data-hui-disclosure-persist');
-    if (!key) return;
-    // A sidebar's current route must remain reachable after its markup
-    // arrives or navigation restores saved groups. A saved closed group
-    // belongs to the previous page; the current link owns this arrival.
-    if (d.querySelector('a[data-cui-activelink][aria-current="page"]')) {
-      d.setAttribute('open', '');
-      return;
-    }
-    let saved = null;
-    try { saved = sessionStorage.getItem(persistKey(key)); } catch (_) { return; }
-    if (saved === '1') d.setAttribute('open', '');
-    else if (saved === '0') d.removeAttribute('open');
-  }
+  // A sidebar's current route must remain reachable after its markup
+  // arrives or navigation restores saved groups: a group holding the
+  // current page's link opens, else it takes the state the session
+  // stored. The runtime's boot pass applies the same rule before this
+  // module loads, so the rule is the runtime's one copy
+  // (NS._restoreDisclosure, core-ui/runtime/frag/kernel.js, in every
+  // composition, the embed frame's included) and the two passes never
+  // disagree: a group never paints open and then shuts. Loaded with no
+  // runtime at all, the module restores nothing rather than throw. A
+  // restore is the store's state put back, not a new choice: the flip it
+  // makes carries the transient mark, so a later open in the same batch
+  // (the active-link sweep opening the current page's group) is the
+  // only one the observer weighs.
+  const restore = (d, was = d.open) => {
+    NS._restoreDisclosure?.(d);
+    if (d.open !== was) d._huiTransientOpen = d.open;
+  };
+  // An open state another module set for its own passing reason (a
+  // section menu's filter opening the groups that match) carries the
+  // state it set in _huiTransientOpen and is not the reader's choice,
+  // so it is not stored.
   function record(d) {
     const key = d.getAttribute('data-hui-disclosure-persist');
-    if (!key) return;
+    const passing = d._huiTransientOpen;
+    delete d._huiTransientOpen;
+    if (!key || passing === d.open) return;
     try { sessionStorage.setItem(persistKey(key), d.open ? '1' : '0'); } catch (_) {}
   }
 
@@ -75,14 +85,11 @@
   // declares this one as a requirement, but a trigger menu that was
   // never opened cannot be open, so the fallback is unreachable).
   function controllerOf(d) {
-    const s = d.querySelector(':scope > summary');
-    if (s) return s;
-    return NS._huiMenuTriggerOf ? NS._huiMenuTriggerOf(d) : null;
+    return d.querySelector(':scope > summary') || NS._huiMenuTriggerOf?.(d) || null;
   }
 
   function mirror(d) {
-    const t = controllerOf(d);
-    if (t) t.setAttribute('aria-expanded', d.open ? 'true' : 'false');
+    controllerOf(d)?.setAttribute('aria-expanded', String(d.open));
   }
 
   // ─── the trap posture ────────────────────────────────────────────
@@ -100,6 +107,9 @@
   const activeTraps = new Set();
   const applyTrap = (d, engage) => {
     if (engage) {
+      // Armed once: a second pass would find the siblings already
+      // inert, record none of them, and never release them.
+      if (activeTraps.has(d)) return;
       let bodyChild = d;
       while (bodyChild.parentElement && bodyChild.parentElement !== document.body) {
         bodyChild = bodyChild.parentElement;
@@ -114,8 +124,10 @@
       }
       inertNeighbors.set(d, made);
       activeTraps.add(d);
+      if (trapSizes) trapSizes.observe(d);
     } else {
       activeTraps.delete(d);
+      if (trapSizes) trapSizes.unobserve(d);
       const made = inertNeighbors.get(d);
       if (!made) return;
       for (const sib of made) sib.removeAttribute('inert');
@@ -124,18 +136,41 @@
     syncTrapWatcher();
   };
 
-  // Releasing the trap hangs off the element's own `toggle` event, and
-  // a DETACHED <details> never fires one: a navigation that replaces
+  // Releasing the trap hangs off the element's open attribute, and the
+  // observer below never hears a DETACHED <details>: a navigation that replaces
   // the shell would leave the inert stuck to every other body child,
   // gone from the focus order and the accessibility tree for the life
   // of the tab. Watch for the detach directly, and only while a trap
   // is actually engaged.
+  //
+  // An open trap that is no longer DRAWN is the same hazard with the
+  // element still attached: the site header's phone menu is hidden by
+  // its sheet from a breakpoint up, so a reader who opened it and then
+  // widened the window (or rotated the tablet) was left with a trap
+  // around nothing. Every Tab was swallowed and the rest of the page
+  // stayed inert, with no control on screen to close it. Such a trap is
+  // closed, the way the reader would have closed it. drawn is a box on
+  // screen: display:none (its own or an ancestor's) and
+  // content-visibility:hidden give none. The kernel's _rendered is not
+  // the test: it also reads an inert ancestor, and a layer opened over
+  // the page (an intercept pane) makes the page inert without hiding
+  // the menu.
+  const drawn = (d) => (d.checkVisibility ? d.checkVisibility() : d.getClientRects().length > 0);
   let trapWatcher = null;
   const releaseStaleTraps = () => {
     for (const d of Array.from(activeTraps)) {
       if (!d.isConnected || !d.open) applyTrap(d, false);
+      else if (!drawn(d)) {
+        applyTrap(d, false);
+        d.removeAttribute('open'); // the observer mirrors and records
+      }
     }
   };
+  // The box going away (and coming back) is a size change, whatever
+  // caused it: a viewport or container breakpoint, a class on an
+  // ancestor. Observed per armed trap; a browser without the observer
+  // lets go at the next Tab (the handler below asks first).
+  const trapSizes = window.ResizeObserver ? new ResizeObserver(releaseStaleTraps) : null;
   const syncTrapWatcher = () => {
     if (activeTraps.size > 0 && !trapWatcher) {
       // childList only: releaseStaleTraps mutates attributes, so an
@@ -147,14 +182,6 @@
       trapWatcher = null;
     }
   };
-
-  function openTraps() {
-    const out = [];
-    for (const d of document.querySelectorAll(HOOK + '[data-hui-disclosure-trap][open]')) {
-      if (d.isConnected) out.push(d);
-    }
-    return out;
-  }
 
   // ─── keeping a popup on screen ───────────────────────────────────
   //
@@ -196,19 +223,26 @@
   // viewport has no room below, and moved with the trigger while
   // anything scrolls. The written styles are the panel's own inline
   // ones, cleared on close and before every measure.
-  const FLOAT_PROPS = ['position', 'top', 'left', 'right', 'bottom'];
+  const FLOAT_PROPS = ['position', 'top', 'left', 'right', 'bottom', 'visibility'];
   const floating = new Map(); // details -> {end}
 
-  function clipped(d, r) {
+  // Whether rect r pokes out of a box that clips el, or with gone, lies
+  // wholly outside one (a trigger scrolled out of its box).
+  function clipped(from, r, gone) {
     const root = document.documentElement;
-    for (let el = d.parentElement; el && el !== document.body && el !== root; el = el.parentElement) {
+    for (let el = from.parentElement; el && el !== document.body && el !== root; el = el.parentElement) {
       const cs = getComputedStyle(el);
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
       const b = el.getBoundingClientRect();
       const top = b.top + el.clientTop;
       const left = b.left + el.clientLeft;
-      if (r.top < top - 1 || r.left < left - 1 ||
-          r.bottom > top + el.clientHeight + 1 || r.right > left + el.clientWidth + 1) return true;
+      const bottom = top + el.clientHeight;
+      const right = left + el.clientWidth;
+      // Gone counts only the axes the box clips, and an empty box shows
+      // nothing on that axis.
+      const y = cs.overflowY !== 'visible', x = cs.overflowX !== 'visible';
+      if (gone ? (y && (bottom <= top || r.bottom <= top || r.top >= bottom)) || (x && (right <= left || r.right <= left || r.left >= right))
+        : r.top < top - 1 || r.left < left - 1 || r.bottom > bottom + 1 || r.right > right + 1) return true;
     }
     return false;
   }
@@ -233,7 +267,8 @@
     const h = p.offsetHeight;
     // And the trigger after: a panel laid out inside the box could give
     // the box a scrollbar, which moved the trigger.
-    const t = (controllerOf(d) || d).getBoundingClientRect();
+    const c = controllerOf(d) || d;
+    const t = c.getBoundingClientRect();
     let top = t.bottom + gap;
     if (top + h > vh - GUTTER && t.top - gap - h >= GUTTER) top = t.top - gap - h;
     let left = floating.get(d).end ? t.right - w : t.left;
@@ -241,6 +276,10 @@
     const o = fixedOrigin(p);
     p.style.setProperty('top', (top - o.y) + 'px');
     p.style.setProperty('left', (left - o.x) + 'px');
+    // Hidden while the trigger is scrolled out of view or out of a box
+    // that clips it, as a tooltip is (twinned); a panel holding focus
+    // stays drawn, since hiding it would drop focus to <body>.
+    p.style.visibility = (t.bottom <= 0 || t.top >= vh || t.right <= 0 || t.left >= vw || clipped(c, t, 1)) && !p.contains(document.activeElement) ? 'hidden' : '';
   }
 
   // A transformed, filtered or contained ancestor is a fixed panel's
@@ -281,6 +320,9 @@
       }
     });
   };
+  // A floating panel that held focus while its trigger was out of view
+  // hides once focus has left it.
+  document.addEventListener('focusout', () => setTimeout(follow));
   let watching = false;
   const syncFloatWatch = () => {
     if (floating.size > 0 && !watching) {
@@ -294,16 +336,48 @@
     }
   };
 
+  // ─── the top layer ───────────────────────────────────────────────
+  //
+  // A panel the kit's sheet anchors to its trigger (position-anchor:
+  // --hui-disclosure on the [popover] panel, set only where the browser
+  // has anchor positioning) opens as a manual popover, so no ancestor's
+  // overflow clips it and the browser keeps it beside the trigger and
+  // flips it. The sheet is asked with the attribute set, since it
+  // anchors only the raised panel. Any other panel keeps the measured
+  // shift and float above.
+  function lift(d) {
+    const p = d.querySelector(':scope > :not(summary)');
+    if (!p || !p.showPopover) return;
+    if (d.open) {
+      p.setAttribute('popover', 'manual');
+      if (getComputedStyle(p).positionAnchor === '--hui-disclosure') return NS._raise(p);
+    }
+    p.removeAttribute('popover');
+  }
+
+  // What follows a disclosure's open state: its trap, and its popup
+  // panel raised or kept in view.
+  function settle(d) {
+    if (d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, d.open);
+    if (d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
+  }
+
   // ─── listeners, installed once ───────────────────────────────────
 
-  document.addEventListener('toggle', (e) => {
-    const d = e.target;
-    if (!d || d.tagName !== 'DETAILS' || !d.hasAttribute('data-hui-disclosure')) return;
-    mirror(d);
-    record(d);
-    if (d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, d.open);
-    if (d.hasAttribute('data-hui-disclosure-dismiss')) keepInView(d);
-  }, true);
+  // The open attribute is heard in the microtask after it changes. The
+  // toggle event comes a task later, and a panel placed only then was
+  // drawn in its flow in between, so a click aimed at it there landed
+  // where it no longer was. Each disclosure is weighed once per batch:
+  // two flips in one task (a restore shut, then a sweep's open) are one
+  // net change, and its transient mark covers it.
+  new MutationObserver((records) => {
+    for (const d of new Set(records.map((r) => r.target))) {
+      if (!d.matches(HOOK)) continue;
+      mirror(d);
+      record(d);
+      settle(d);
+    }
+  }).observe(document.documentElement, { attributeFilter: ['open'], subtree: true });
 
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented) return;
@@ -315,14 +389,12 @@
     const t = e.target;
     if (!t || !t.closest) return;
     const interactive = t.closest('button, a, input, select, textarea, [role="button"]');
-    if (!interactive) return;
-    const summary = interactive.closest('summary');
-    if (!summary) return;
-    const d = summary.closest(HOOK);
+    // Cancelling a checkbox's or radio's click would undo its change.
+    if (!interactive || /^(checkbox|radio)$/.test(interactive.type)) return;
+    const d = interactive.closest('summary')?.closest(HOOK);
     if (!d) return;
     e.preventDefault();
     d.toggleAttribute('open');
-    mirror(d);
   });
 
   // Escape closes one level: the deepest open disclosure holding focus,
@@ -334,10 +406,10 @@
   // already answered (a combobox closing its listbox, a pane closing,
   // a modal widget) is not answered twice: one Escape, one level.
   window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     // An open modal widget's own CloseOnEscape handler runs; one
     // Escape must not close both.
-    if (NS._modalStack && NS._modalStack.length > 0) return;
+    if (NS._modalStack?.length > 0) return;
     const open = document.querySelectorAll(HOOK + '[open]');
     let deepest = null;
     for (const d of open) {
@@ -346,8 +418,7 @@
     if (deepest) {
       e.preventDefault();
       deepest.removeAttribute('open');
-      const c = controllerOf(deepest);
-      if (c) c.focus({ preventScroll: true });
+      controllerOf(deepest)?.focus({ preventScroll: true });
       return;
     }
     for (const d of open) {
@@ -360,21 +431,14 @@
     // The Tab-cycle fallback: the topmost open trap disclosure keeps
     // focus inside it while no modal widget is above it. The inert
     // containment above is the primary trap; this catches the rest.
-    if (NS._modalStack && NS._modalStack.length > 0) return;
-    const traps = openTraps();
+    if (NS._modalStack?.length > 0) return;
+    // A trap that stopped being drawn lets go (and closes) before this
+    // Tab moves: held for it, Tab had no stop to go to and every press
+    // was swallowed.
+    releaseStaleTraps();
+    const traps = document.querySelectorAll(HOOK + '[data-hui-disclosure-trap][open]');
     if (traps.length === 0) return;
-    const d = traps[traps.length - 1];
-    const sel = NS._focusSel || 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-    const nodes = Array.from(d.querySelectorAll(sel)).filter(function (el) {
-      return (el.offsetParent !== null || el === document.activeElement) && el.closest(HOOK) === d;
-    });
-    if (nodes.length === 0) return;
-    const first = nodes[0], last = nodes[nodes.length - 1];
-    if (e.shiftKey && (document.activeElement === first || !d.contains(document.activeElement))) {
-      e.preventDefault(); last.focus();
-    } else if (!e.shiftKey && (document.activeElement === last || !d.contains(document.activeElement))) {
-      e.preventDefault(); first.focus();
-    }
+    NS._overlay?.trapTab(e, traps[traps.length - 1]);
   });
 
   // Light dismiss: a click outside an open popup disclosure closes it.
@@ -399,10 +463,7 @@
   const dismissOutside = (e) => {
     const t = e.target;
     for (const d of document.querySelectorAll(HOOK + '[data-hui-disclosure-dismiss][open]')) {
-      if (d.contains(t)) continue;
-      const c = controllerOf(d);
-      if (c && c.contains(t)) continue;
-      d.removeAttribute('open');
+      if (!d.contains(t) && !controllerOf(d)?.contains(t)) d.removeAttribute('open');
     }
   };
   document.addEventListener('click', dismissOutside, true);
@@ -440,25 +501,30 @@
   window.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const t = e.target;
-    closeFor(t && t.closest && t.closest('a[href]'));
+    closeFor(t?.closest?.('a[href]'));
   });
   window.addEventListener('gofastr:beforenavigate', (e) => {
     if (e.defaultPrevented) return; // a leave guard or userland kept the page
     const t = e.target;
-    closeFor(t && t.closest && t.closest('a[href]'));
+    closeFor(t?.closest?.('a[href]'));
   });
 
   // Close the non-persistent disclosures on a client-side navigation —
   // the document they belonged to is going away — and restore the
   // persistent ones from the store. The kernel hands the
   // post-navigation document to scan() below as well; this listener is
-  // the belt to that braces for markup that arrives re-parented.
-  window.addEventListener('gofastr:navigate', () => {
+  // the belt to that braces for markup that arrives re-parented. A
+  // navigation group (a non-popup disclosure inside a <nav>) holding the
+  // new page's current link stays open, as the active-link sweep opened
+  // it. The pass waits for the microtask after every navigate listener,
+  // so the sweep has marked the new page whichever listener registered
+  // first. A popup closes whatever it holds.
+  window.addEventListener('gofastr:navigate', () => queueMicrotask(() => {
     for (const d of document.querySelectorAll(HOOK)) {
       if (d.hasAttribute('data-hui-disclosure-persist')) restore(d);
-      else if (d.open) d.removeAttribute('open');
+      else if (d.open && (d.matches(CLOSES) || !d.matches('nav *') || !d.querySelector('a[data-cui-activelink][aria-current="page"]'))) d.removeAttribute('open');
     }
-  });
+  }));
 
   // ─── the arrival pass ────────────────────────────────────────────
 
@@ -467,12 +533,15 @@
     for (const d of within(scope, HOOK)) {
       restore(d);
       mirror(d);
+      // One open on arrival (rendered open, or tapped before this module
+      // loaded) changed no attribute this module heard.
+      if (d.open) settle(d);
     }
   }
 
   function within(root, sel) {
     const out = [];
-    if (root.matches && root.matches(sel)) out.push(root);
+    if (root.matches?.(sel)) out.push(root);
     if (root.querySelectorAll) out.push(...root.querySelectorAll(sel));
     return out;
   }

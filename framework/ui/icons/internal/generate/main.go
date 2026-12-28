@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
-	"go/ast"
 	"go/format"
 	"go/parser"
 	"go/token"
@@ -18,6 +17,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/astbase"
 )
 
 var (
@@ -175,9 +176,6 @@ func writeGenerated(data []byte) error {
 	return root.Rename(temp, "icons_gen.go")
 }
 
-// Reserve declarations from every handwritten package file, including files
-// selected only on another platform. A generated constant must build with all
-// of them. Do not parse the old generated file or test-only declarations.
 func handwrittenIdentifiers() (map[string]string, error) {
 	result := map[string]string{}
 	files, err := filepath.Glob("*.go")
@@ -192,24 +190,8 @@ func handwrittenIdentifiers() (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, decl := range source.Decls {
-			switch decl := decl.(type) {
-			case *ast.FuncDecl:
-				if decl.Recv == nil {
-					result[decl.Name.Name] = file
-				}
-			case *ast.GenDecl:
-				for _, spec := range decl.Specs {
-					switch spec := spec.(type) {
-					case *ast.TypeSpec:
-						result[spec.Name.Name] = file
-					case *ast.ValueSpec:
-						for _, name := range spec.Names {
-							result[name.Name] = file
-						}
-					}
-				}
-			}
+		for _, name := range astbase.PackageNames(source) {
+			result[name] = file
 		}
 	}
 	return result, nil
@@ -224,8 +206,6 @@ func identifier(name string) string {
 	return out.String()
 }
 
-// validate admits drawing geometry only. Source SVGs cannot contribute scripts,
-// styles, links, accessibility labels, or attributes that alter the shared pen.
 func validate(source []byte) (string, error) {
 	d := xml.NewDecoder(bytes.NewReader(source))
 	var body bytes.Buffer
@@ -254,8 +234,6 @@ func validate(source []byte) (string, error) {
 					}
 					delete(want, attr.Name.Local)
 				}
-				// Standalone upstream SVGs include 24px dimensions; the
-				// shared renderer replaces these with IconConfig.Size.
 				delete(want, "width")
 				delete(want, "height")
 				if len(want) != 0 {

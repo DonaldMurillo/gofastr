@@ -11,36 +11,20 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
-// Journal is an append-only event log. Implementations must be safe for
-// concurrent Append callers but are not required to support concurrent
-// Read with Append (callers serialize replay against writes).
+// Journal is an append-only session event log.
 type Journal interface {
-	// Append writes one entry. Returns the entry's stored offset (1-based)
-	// for callers that want to reference it (e.g. for TruncateAfter).
 	Append(Entry) (offset int, err error)
-
-	// Read returns every entry in order.
 	Read() ([]Entry, error)
-
-	// TruncateAfter drops entries whose 1-based offset is greater than n.
-	// TruncateAfter(0) clears the log. Used to implement undo.
 	TruncateAfter(n int) error
-
-	// Len reports the number of entries currently stored.
 	Len() (int, error)
-
-	// Close releases any underlying resources. Safe to call on an
-	// in-memory journal.
 	Close() error
 }
 
-// --- Memory implementation ---------------------------------------------
-
-// Memory is an in-memory Journal suitable for tests and ephemeral sessions.
-// The zero value is usable. Methods are safe for concurrent use.
+// Memory is a concurrency-safe in-memory Journal.
 type Memory struct {
 	mu      sync.RWMutex
 	entries []Entry
@@ -54,6 +38,7 @@ func NewMemory() *Memory {
 func (m *Memory) Append(e Entry) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	e.Payload = bytes.Clone(e.Payload)
 	m.entries = append(m.entries, e)
 	return len(m.entries), nil
 }
@@ -62,7 +47,10 @@ func (m *Memory) Read() ([]Entry, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]Entry, len(m.entries))
-	copy(out, m.entries)
+	for i, e := range m.entries {
+		e.Payload = bytes.Clone(e.Payload)
+		out[i] = e
+	}
 	return out, nil
 }
 
@@ -75,6 +63,7 @@ func (m *Memory) TruncateAfter(n int) error {
 	if n > len(m.entries) {
 		return fmt.Errorf("journal: truncate offset %d exceeds length %d", n, len(m.entries))
 	}
+	clear(m.entries[n:])
 	m.entries = m.entries[:n]
 	return nil
 }
@@ -87,79 +76,86 @@ func (m *Memory) Len() (int, error) {
 
 func (*Memory) Close() error { return nil }
 
-// --- JSONL implementation ----------------------------------------------
-
-// JSONL is a journal backed by a JSON-lines file on disk. Each Append
-// writes one line and fsyncs so a crash loses at most the in-flight entry.
-// TruncateAfter rewrites the file atomically via rename.
+// JSONL is a Journal backed by an fsynced JSON-lines file on disk.
 type JSONL struct {
 	path string
+	lock *os.File
 
-	mu    sync.Mutex
-	file  *os.File
-	count int // entries in file (read at Open, maintained on Append/Truncate)
-	// broken is set when a failed Append's bytes could not be cut back
-	// off; Append refuses with it from then on.
+	mu     sync.Mutex
+	file   *os.File
+	count  int
 	broken error
 }
 
-// OpenJSONL opens or creates a JSONL journal at path. The parent directory
-// must exist. The file is opened append-only; counts are initialized by
-// scanning the existing file. A symlink at path is refused: the journal
-// path is checkout-controlled input (kiln's default is
-// .kiln.session.jsonl in the CURRENT directory), so an untrusted
-// checkout must not be able to aim the journal's truncating heal and
-// appends at a file outside it.
+// OpenJSONL opens or creates an owner-only JSONL journal at path, locks it until Close and heals any torn tail.
 func OpenJSONL(path string) (*JSONL, error) {
 	if path == "" {
 		return nil, errors.New("journal: empty path")
 	}
-	// 0700 dir / 0600 file: journal lines embed app-config verbatim
-	// (Auth.JWTSecret, Admin.SeedPassword), the same data freeze writes
-	// owner-only. Every create site below keeps the same modes.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("journal: ensure dir: %w", err)
 	}
-	f, err := openJournalFile(path, os.O_RDWR|os.O_CREATE)
+	lock, err := lockJournal(path)
 	if err != nil {
-		return nil, fmt.Errorf("journal: open %s: %w", path, err)
+		return nil, err
 	}
-	count, end, err := countLines(f)
+	f, count, err := openHealed(path)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return &JSONL{path: path, lock: lock, file: f, count: count}, nil
+}
+
+func lockJournal(path string) (*os.File, error) {
+	f, err := fileperm.OpenOwnerOnly(path+".lock", os.O_RDWR|os.O_CREATE)
+	if err != nil {
+		return nil, fmt.Errorf("journal: open lock: %w", err)
+	}
+	held, err := filelock.TryLock(f)
+	if err == nil && !held {
+		err = errors.New("in use by another Kiln; stop that one, or give this one its own file with --journal")
+	}
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("journal: count entries in %s: %w", path, err)
+		return nil, fmt.Errorf("journal: %s: %w", path, err)
 	}
-	// Heal a crash-torn tail: countLines reports the offset just past
-	// the last complete line, and anything after it is a partial line
-	// the interrupted Append never terminated. Dropping it here keeps
-	// the count, the next Append's write offset, and every later Read
-	// in agreement — without the heal, a later Append would splice onto
-	// the fragment and corrupt the line.
+	return f, nil
+}
+
+func openHealed(path string) (*os.File, int, error) {
+	f, err := fileperm.OpenOwnerOnly(path, os.O_RDWR|os.O_CREATE)
+	if err != nil {
+		return nil, 0, fmt.Errorf("journal: open %s: %w", path, err)
+	}
+	count, err := healTail(f)
+	if err != nil {
+		f.Close()
+		return nil, 0, fmt.Errorf("journal: %s: %w", path, err)
+	}
+	return f, count, nil
+}
+
+func healTail(f *os.File) (int, error) {
+	count, end, err := countLines(f)
+	if err != nil {
+		return 0, fmt.Errorf("count entries: %w", err)
+	}
 	if fi, err := f.Stat(); err == nil && fi.Size() > end {
 		if err := f.Truncate(end); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("journal: heal torn tail in %s: %w", path, err)
+			return 0, fmt.Errorf("heal torn tail: %w", err)
 		}
 		if err := f.Sync(); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("journal: fsync healed %s: %w", path, err)
+			return 0, fmt.Errorf("fsync healed: %w", err)
 		}
 	}
 	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("journal: seek end: %w", err)
+		return 0, fmt.Errorf("seek end: %w", err)
 	}
-	return &JSONL{path: path, file: f, count: count}, nil
+	return count, nil
 }
 
-// ReadFile returns the complete entries of the JSONL journal at path
-// without changing the file. It is the reader for a journal another
-// process may be appending to (kiln freeze beside a live kiln serve):
-// the file is opened read-only and bytes after the last '\n' are skipped,
-// since they may be an Append still in flight. OpenJSONL's torn-tail heal
-// would truncate them, and between its scan and its truncate the writer
-// can finish that line, so a reader that heals can cut off a committed
-// entry. A symlinked leaf is refused, as in OpenJSONL.
+// ReadFile reads complete entries from path without modifying the file.
 func ReadFile(path string) ([]Entry, error) {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("journal: %s is a symlink; refusing to read the journal through it", path)
@@ -174,7 +170,6 @@ func ReadFile(path string) ([]Entry, error) {
 	for n := 1; ; n++ {
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {
-			// No '\n': the unfinished tail, not an entry.
 			return entries, nil
 		}
 		if err != nil {
@@ -195,12 +190,6 @@ func ReadFile(path string) ([]Entry, error) {
 	}
 }
 
-// countLines counts the complete ('\n'-terminated) journal lines in f
-// and returns the byte offset just past the last complete line. A
-// trailing fragment with no '\n' is the torn in-flight Append the crash
-// contract already writes off ("a crash loses at most the in-flight
-// entry"): it is not counted, and the offset lets the caller heal the
-// file by truncating the fragment away.
 func countLines(f *os.File) (int, int64, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return 0, 0, err
@@ -211,8 +200,6 @@ func countLines(f *os.File) (int, int64, error) {
 	for {
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {
-			// Bytes after the last '\n' (none when the file is
-			// clean): the torn tail, not an entry.
 			break
 		}
 		if err != nil {
@@ -229,9 +216,6 @@ func countLines(f *os.File) (int, int64, error) {
 	return n, end, nil
 }
 
-// maxLineBytes bounds one journal line. The readers' bufio.Scanner is
-// capped here, so the writer must be too: a line past this is a line
-// nothing can ever read back.
 const maxLineBytes = 16 * 1024 * 1024
 
 func (j *JSONL) Append(e Entry) (int, error) {
@@ -239,16 +223,6 @@ func (j *JSONL) Append(e Entry) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("journal: marshal entry: %w", err)
 	}
-	// Refuse what the readers cannot scan. Every reader here caps its
-	// scanner at maxLineBytes, so a single oversized line bricks the
-	// journal durably: the next OpenJSONL dies in countLines, Replay
-	// fails in Read, and Undo/ResetSession fail inside TruncateAfter --
-	// all with "token too long", and recovery means hand-editing the
-	// file. One journaled payload is enough (a long chat message, a seed
-	// row, a page tree; the tool_call envelope journals the raw args a
-	// second time), and the tool API that produces them is
-	// unauthenticated. Failing the write is recoverable; failing every
-	// future read is not.
 	if len(buf)+1 > maxLineBytes {
 		return 0, fmt.Errorf("journal: entry is %d bytes, over the %d-byte line limit every reader enforces; nothing was written",
 			len(buf)+1, maxLineBytes)
@@ -274,13 +248,6 @@ func (j *JSONL) Append(e Entry) (int, error) {
 	return j.count, nil
 }
 
-// undoAppend cuts a failed Append's bytes back off at off, the size the
-// file had before it. Left in place, a short write's fragment became the
-// head of the next Append's line, one line of invalid JSON every later
-// Read refuses, and a written line whose fsync failed would replay an
-// entry its caller was told did not land (2026-10-27 K1). When the cut
-// fails, the journal refuses every later Append instead of writing past
-// the fragment; the next open heals the unterminated tail.
 func (j *JSONL) undoAppend(off int64, cause error) error {
 	err := truncateJournal(j.file, off)
 	if err == nil {
@@ -293,12 +260,11 @@ func (j *JSONL) undoAppend(off int64, cause error) error {
 	return cause
 }
 
-// The file calls Append makes, as variables so a test can fail one
-// mid-line.
 var (
 	writeJournal    = (*os.File).Write
 	syncJournal     = (*os.File).Sync
 	truncateJournal = (*os.File).Truncate
+	renameJournal   = os.Rename
 )
 
 func (j *JSONL) Read() ([]Entry, error) {
@@ -340,42 +306,29 @@ func (j *JSONL) TruncateAfter(n int) error {
 	if n == j.count {
 		return nil
 	}
-	// Rewrite atomically: copy first n lines to tmp, rename over original.
+	tmpPath := j.path + ".tmp"
+	if err := j.writePrefixToTemp(tmpPath, n); err != nil {
+		return err
+	}
+	if err := j.replaceFromTemp(tmpPath); err != nil {
+		return err
+	}
+	j.count = n
+	return nil
+}
+
+func (j *JSONL) writePrefixToTemp(tmpPath string, n int) error {
 	if _, err := j.file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("journal: seek start: %w", err)
 	}
-	tmpPath := j.path + ".tmp"
-	tmp, err := openJournalFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC)
+	tmp, err := fileperm.OpenOwnerOnly(tmpPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return fmt.Errorf("journal: open tmp: %w", err)
 	}
-	scanner := bufio.NewScanner(j.file)
-	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
-	written := 0
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		if written >= n {
-			break
-		}
-		if _, err := tmp.Write(line); err != nil {
-			tmp.Close()
-			os.Remove(tmpPath)
-			return fmt.Errorf("journal: write tmp: %w", err)
-		}
-		if _, err := tmp.Write([]byte{'\n'}); err != nil {
-			tmp.Close()
-			os.Remove(tmpPath)
-			return fmt.Errorf("journal: write tmp: %w", err)
-		}
-		written++
-	}
-	if err := scanner.Err(); err != nil {
+	if err := copyFirstNLines(j.file, tmp, n); err != nil {
 		tmp.Close()
 		os.Remove(tmpPath)
-		return fmt.Errorf("journal: scan: %w", err)
+		return err
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
@@ -386,19 +339,55 @@ func (j *JSONL) TruncateAfter(n int) error {
 		os.Remove(tmpPath)
 		return fmt.Errorf("journal: tmp close: %w", err)
 	}
-	// Replace original.
+	return nil
+}
+
+func copyFirstNLines(src io.Reader, dst *os.File, n int) error {
+	scanner := bufio.NewScanner(src)
+	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
+	written := 0
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		if written >= n {
+			break
+		}
+		if _, err := dst.Write(line); err != nil {
+			return fmt.Errorf("journal: write tmp: %w", err)
+		}
+		if _, err := dst.Write([]byte{'\n'}); err != nil {
+			return fmt.Errorf("journal: write tmp: %w", err)
+		}
+		written++
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("journal: scan: %w", err)
+	}
+	return nil
+}
+
+func (j *JSONL) replaceFromTemp(tmpPath string) error {
 	if err := j.file.Close(); err != nil {
 		return fmt.Errorf("journal: close original: %w", err)
 	}
-	if err := os.Rename(tmpPath, j.path); err != nil {
-		return fmt.Errorf("journal: rename: %w", err)
+	if err := renameJournal(tmpPath, j.path); err != nil {
+		os.Remove(tmpPath)
+		renameErr := fmt.Errorf("journal: rename: %w", err)
+		f, reopenErr := fileperm.OpenOwnerOnly(j.path, os.O_RDWR|os.O_APPEND)
+		if reopenErr != nil {
+			j.broken = errors.Join(renameErr, fmt.Errorf("journal: reopen original: %w", reopenErr))
+			return j.broken
+		}
+		j.file = f
+		return renameErr
 	}
-	f, err := openJournalFile(j.path, os.O_RDWR|os.O_APPEND)
+	f, err := fileperm.OpenOwnerOnly(j.path, os.O_RDWR|os.O_APPEND)
 	if err != nil {
 		return fmt.Errorf("journal: reopen: %w", err)
 	}
 	j.file = f
-	j.count = n
 	return nil
 }
 
@@ -414,33 +403,7 @@ func (j *JSONL) Close() error {
 	if j.file == nil {
 		return nil
 	}
-	err := j.file.Close()
+	err := errors.Join(j.file.Close(), j.lock.Close())
 	j.file = nil
 	return err
-}
-
-// openJournalFile is os.OpenFile with a symlinked-leaf refusal, in the
-// mode every journal file uses (0600: journal lines embed app-config
-// verbatim, the same data freeze writes owner-only). The journal path
-// names untrusted checkout content, and the leaf is the one component a
-// checkout chooses freely: following a symlink there would let the
-// torn-tail heal at open, every Append, and the TruncateAfter rewrite
-// corrupt whatever user-writable file the checkout points at. Lstat is
-// the refusal spelling (portable, unlike O_NOFOLLOW); every caller path
-// is either inside the checkout or a developer-supplied path whose
-// parent chain is not attacker-written. Pinned by
-// TestOpenJournalRefusesSymlinkLeaf.
-func openJournalFile(path string, flag int) (*os.File, error) {
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("journal: %s is a symlink; refusing to write the journal through it", path)
-	}
-	f, err := os.OpenFile(path, flag, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := fileperm.RestrictOpenFile(f); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
 }

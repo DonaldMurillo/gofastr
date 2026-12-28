@@ -2,29 +2,27 @@ package openapi
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
 // Spec is a builder for an OpenAPI 3.1 specification.
 type Spec struct {
-	info     map[string]any
-	servers  []map[string]any
-	paths    map[string]map[string]any
-	schemas  map[string]map[string]any
-	tags     []map[string]any
-	security []map[string][]string
-	schemes  map[string]map[string]any
+	info       map[string]any
+	servers    []map[string]any
+	paths      map[string]map[string]any
+	schemas    map[string]map[string]any
+	tags       []map[string]any
+	security   []map[string][]string
+	schemes    map[string]map[string]any
+	pathGroups map[string]*pathGroup
 
-	// RequestView optionally produces the spec served to ONE request.
-	// The framework's entity spec sets it so the auth-gated serving path
-	// (Handler, and DocsHandler's gated nested spec route) omits every
-	// entity the caller holds no read grant for — the same per-request
-	// read-scope filter /api/llm.md runs; an authenticated caller who
-	// would only ever see 401/403 on an entity's rows never learns its
-	// name, paths, or columns from the spec (2026-09-05 red-probe
-	// round). PublicHandler — the WithPublicOpenAPI full-disclosure
-	// opt-in — deliberately ignores it.
+	// RequestView, when set, returns the spec the gated handlers serve to
+	// one request; PublicHandler ignores it.
 	RequestView func(*http.Request) *Spec
 }
 
@@ -35,16 +33,14 @@ func NewSpec(title, version string) *Spec {
 			"title":   title,
 			"version": version,
 		},
-		paths:   make(map[string]map[string]any),
-		schemas: make(map[string]map[string]any),
-		schemes: make(map[string]map[string]any),
+		paths:      make(map[string]map[string]any),
+		pathGroups: make(map[string]*pathGroup),
+		schemas:    make(map[string]map[string]any),
+		schemes:    make(map[string]map[string]any),
 	}
 }
 
-// SetDescription sets info.description: what the API is for. OpenAPI
-// 3.1 reads it as CommonMark; DocsHandler's page shows it as plain text,
-// one paragraph per blank-line-separated block. An empty string removes
-// it.
+// SetDescription sets info.description; an empty string removes it.
 func (s *Spec) SetDescription(description string) {
 	if description == "" {
 		delete(s.info, "description")
@@ -53,11 +49,26 @@ func (s *Spec) SetDescription(description string) {
 	s.info["description"] = description
 }
 
-// withInheritedInfo returns s with every info field base set that s did
-// not, so a per-request view (RequestView) keeps the description and
-// anything else the host set on the spec it serves. It returns a shallow
-// copy with its own info map: a RequestView may hand back a spec it
-// shares between requests, and writing into that map would race.
+func (s *Spec) viewFor(r *http.Request) *Spec {
+	if s.RequestView == nil {
+		return s
+	}
+	if v := s.RequestView(r); v != nil {
+		return v.withInheritedInfo(s)
+	}
+	return s.emptyView()
+}
+
+func (s *Spec) emptyView() *Spec {
+	return &Spec{
+		info:       maps.Clone(s.info),
+		paths:      make(map[string]map[string]any),
+		pathGroups: make(map[string]*pathGroup),
+		schemas:    make(map[string]map[string]any),
+		schemes:    make(map[string]map[string]any),
+	}
+}
+
 func (s *Spec) withInheritedInfo(base *Spec) *Spec {
 	if s == base || s.info == nil {
 		return s
@@ -73,11 +84,8 @@ func (s *Spec) withInheritedInfo(base *Spec) *Spec {
 	return &c
 }
 
-// AddServer registers a server URL with an optional description. URLs
-// that don't begin with a relative path ("/", "./") or one of http(s)/
-// ws(s) are dropped: a `javascript:`/`data:`/`file:` entry in a publicly
-// served spec turns the docs page into a phishing platform when a viewer
-// clicks the "Servers" picker.
+// AddServer registers a server URL, dropping one that is neither relative
+// nor http, https, ws or wss.
 func (s *Spec) AddServer(url, description string) {
 	if !isSafeServerURL(url) {
 		return
@@ -93,7 +101,6 @@ func isSafeServerURL(u string) bool {
 	if u == "" {
 		return false
 	}
-	// Relative URLs (path-only) are fine. They inherit the docs origin.
 	if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "./") || strings.HasPrefix(u, "../") {
 		return true
 	}
@@ -109,53 +116,113 @@ func isSafeServerURL(u string) bool {
 			}
 		}
 		if c == '/' || c == '?' || c == '#' {
-			// No scheme delimiter before path-ish char. Treat as relative.
 			return true
 		}
 	}
-	// No colon at all. Treat as a relative path.
 	return true
 }
 
-// AddPath registers a path + method with an Operation.
-// Path parameters in GoFastr format (/users/:id) are automatically converted
-// to OpenAPI format (/users/{id}) and path parameters are added to the
-// operation.
+// AddPath registers op at method and path, writing :id and {id...} as {id}
+// and declaring each path parameter op lacks. When a catch-all would repeat
+// a method or create an equivalent path template, it goes in the path item's
+// x-gofastr-catch-all-operations extension.
+// AddPath panics on duplicate registrations.
 func (s *Spec) AddPath(method, path string, op Operation) {
-	openapiPath := toOpenAPIPath(path)
-	pathParams := extractPathParams(path)
-
-	// Add path params to the operation if not already present. A query
-	// parameter of the same name (?fields= beside a {fields} key segment)
-	// is a different parameter.
-	existing := pathParamNames(op.Parameters)
-	for _, p := range pathParams {
-		if _, found := existing[p]; !found {
-			op.Parameters = append(op.Parameters, map[string]any{
-				"name":     p,
-				"in":       "path",
-				"required": true,
-				"schema":   map[string]any{"type": "string"},
-			})
-		}
-	}
-
-	method = strings.ToLower(method)
-	if s.paths[openapiPath] == nil {
-		s.paths[openapiPath] = make(map[string]any)
-	}
-	if _, exists := s.paths[openapiPath][method]; exists {
-		panic(fmt.Sprintf("openapi: AddPath: %s %s is already registered — two entities or endpoints resolve to the same operation; use distinct paths or versions",
-			strings.ToUpper(method), openapiPath))
-	}
-	s.paths[openapiPath][method] = op.ToMap()
+	template, shape, params := openAPIPath(path)
+	op.Parameters = declarePathParameters(op.Parameters, params)
+	catchAll := slices.ContainsFunc(params, func(p pathParameter) bool { return p.catchAll })
+	s.registerPathOperation(strings.ToLower(method), template, shape, catchAll, op.ToMap())
 }
 
-// AddSchema registers a reusable schema component. Registering the same
-// name twice panics: a collision means two entities (or two versions of
-// one entity) produced the same component key, and silent overwrite would
-// leave $ref pointing at the wrong schema. The caller must disambiguate
-// before building the spec (e.g. via a version slug in the component name).
+const catchAllOperationsKey = "x-gofastr-catch-all-operations"
+
+type pathGroup struct {
+	primary     string
+	singlePaths map[string]string
+	catchAlls   map[string]catchAllOperation
+}
+
+type catchAllOperation struct {
+	template string
+	op       map[string]any
+}
+
+func (s *Spec) registerPathOperation(method, template, shape string, catchAll bool, op map[string]any) {
+	if shape != "" {
+		group := s.pathGroups[shape]
+		if group == nil {
+			group = &pathGroup{primary: template, singlePaths: make(map[string]string), catchAlls: make(map[string]catchAllOperation)}
+			s.pathGroups[shape] = group
+		}
+		if catchAll {
+			if _, exists := group.catchAlls[method]; exists {
+				duplicateOperation(method, template)
+			}
+			group.catchAlls[method] = catchAllOperation{template, op}
+			return
+		}
+		if len(group.singlePaths) == 0 {
+			group.primary = template
+		}
+		if group.singlePaths[method] == "" {
+			group.singlePaths[method] = template
+		}
+	}
+	item := pathItem(s.paths, template)
+	if _, exists := item[method]; exists {
+		duplicateOperation(method, template)
+	}
+	item[method] = op
+}
+
+func (s *Spec) buildPaths() map[string]map[string]any {
+	paths := maps.Clone(s.paths)
+	for _, group := range s.pathGroups {
+		for method, catchAll := range group.catchAlls {
+			target := group.primary
+			single := group.singlePaths[method]
+			if single != "" {
+				target = single
+			} else if s.paths[catchAll.template] != nil {
+				target = catchAll.template
+			}
+			item := maps.Clone(pathItem(paths, target))
+			paths[target] = item
+			if target == catchAll.template && single == "" {
+				item[method] = catchAll.op
+			} else {
+				addCatchAllOperation(item, method, catchAll)
+			}
+		}
+	}
+	return paths
+}
+
+func pathItem(paths map[string]map[string]any, template string) map[string]any {
+	item := paths[template]
+	if item == nil {
+		item = make(map[string]any)
+		paths[template] = item
+	}
+	return item
+}
+
+func addCatchAllOperation(item map[string]any, method string, catchAll catchAllOperation) {
+	fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
+	if fallbacks == nil {
+		fallbacks = make(map[string]map[string]any)
+		item[catchAllOperationsKey] = fallbacks
+	}
+	fallbacks[method] = map[string]any{"path": catchAll.template, "operation": catchAll.op}
+}
+
+func duplicateOperation(method, template string) {
+	panic(fmt.Sprintf("openapi: AddPath: %s %s is already registered — two entities or endpoints resolve to the same operation; use distinct paths or versions",
+		strings.ToUpper(method), template))
+}
+
+// AddSchema registers a reusable schema component and panics on a name
+// already registered.
 func (s *Spec) AddSchema(name string, schema map[string]any) {
 	if _, exists := s.schemas[name]; exists {
 		panic(fmt.Sprintf("openapi: AddSchema: component %q is already registered — schema component names must be unique across entities and versions", name))
@@ -163,8 +230,13 @@ func (s *Spec) AddSchema(name string, schema map[string]any) {
 	s.schemas[name] = schema
 }
 
-// AddTag registers a tag with a description.
+// AddTag registers a tag once, keeping the first declaration for each name.
 func (s *Spec) AddTag(name, description string) {
+	for _, existing := range s.tags {
+		if existing["name"] == name {
+			return
+		}
+	}
 	tag := map[string]any{"name": name}
 	if description != "" {
 		tag["description"] = description
@@ -179,9 +251,7 @@ func (s *Spec) SetSecurityScheme(name string, scheme map[string]any) {
 
 // AddSecurityRequirement adds a global security requirement.
 func (s *Spec) AddSecurityRequirement(name string, scopes []string) {
-	s.security = append(s.security, map[string][]string{
-		name: scopes,
-	})
+	s.security = append(s.security, securityRequirement(name, scopes))
 }
 
 // Build produces the full OpenAPI 3.1 specification as a map.
@@ -195,7 +265,7 @@ func (s *Spec) Build() map[string]any {
 		doc["servers"] = s.servers
 	}
 
-	doc["paths"] = s.paths
+	doc["paths"] = s.buildPaths()
 
 	components := map[string]any{}
 	if len(s.schemas) > 0 {
@@ -219,45 +289,68 @@ func (s *Spec) Build() map[string]any {
 	return doc
 }
 
-// toOpenAPIPath converts path params to OpenAPI style ({name}).
-// Both GoFastr style (:name) and Go 1.22 style ({name}) are accepted;
-// the result is always OpenAPI {name} style.
-func toOpenAPIPath(p string) string {
-	parts := strings.Split(p, "/")
+type pathParameter struct {
+	name     string
+	catchAll bool
+}
+
+func openAPIPath(path string) (template, shape string, params []pathParameter) {
+	parts := strings.Split(path, "/")
 	for i, part := range parts {
-		if strings.HasPrefix(part, ":") {
-			// :name → {name}
-			parts[i] = "{" + part[1:] + "}"
+		name, catchAll, ok := routepattern.Wildcard(part)
+		if !ok {
+			name, ok = strings.CutPrefix(part, ":")
 		}
-		// {name} is already OpenAPI style; no transformation needed.
-	}
-	return strings.Join(parts, "/")
-}
-
-// extractPathParams returns the parameter names from path segments.
-// Both GoFastr style (:id) and Go 1.22 style ({id}) are recognised.
-func extractPathParams(path string) []string {
-	var params []string
-	for part := range strings.SplitSeq(path, "/") {
-		if strings.HasPrefix(part, ":") {
-			params = append(params, part[1:])
-		} else if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
-			params = append(params, part[1:len(part)-1])
+		if ok {
+			parts[i] = "{" + name + "}"
+			params = append(params, pathParameter{name, catchAll})
 		}
 	}
-	return params
+	template = strings.Join(parts, "/")
+	if len(params) > 0 {
+		for i, part := range parts {
+			if name, _, ok := routepattern.Wildcard(part); ok && name != "$" {
+				parts[i] = "{}"
+			}
+		}
+		shape = strings.Join(parts, "/")
+	}
+	return template, shape, params
 }
 
-// pathParamNames returns the set of path parameter names already present.
-func pathParamNames(params []map[string]any) map[string]struct{} {
-	names := make(map[string]struct{}, len(params))
-	for _, p := range params {
-		if p["in"] != "path" {
+const catchAllDescription = "This catch-all path parameter may contain slashes."
+
+func declarePathParameters(parameters []map[string]any, route []pathParameter) []map[string]any {
+	if len(route) == 0 {
+		return parameters
+	}
+	parameters = slices.Clone(parameters)
+	existing := make(map[string]int, len(parameters))
+	for i, param := range parameters {
+		if name, ok := param["name"].(string); ok && param["in"] == "path" {
+			existing[name] = i
+		}
+	}
+	for _, p := range route {
+		i, found := existing[p.name]
+		if !found {
+			i = len(parameters)
+			parameters = append(parameters, map[string]any{
+				"name": p.name, "in": "path", "required": true,
+				"schema": map[string]any{"type": "string"},
+			})
+			existing[p.name] = i
+		} else if p.catchAll {
+			parameters[i] = maps.Clone(parameters[i])
+		}
+		if !p.catchAll {
 			continue
 		}
-		if name, ok := p["name"].(string); ok {
-			names[name] = struct{}{}
+		desc, _ := parameters[i]["description"].(string)
+		if desc != "" {
+			desc += " "
 		}
+		parameters[i]["description"] = desc + catchAllDescription
 	}
-	return names
+	return parameters
 }

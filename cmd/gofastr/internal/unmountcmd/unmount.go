@@ -3,8 +3,6 @@ package unmountcmd
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,8 +23,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appgen"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/projectfs"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/core/settings"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"golang.org/x/mod/module"
 )
 
@@ -71,9 +71,6 @@ added or deleted file) and names the files. --force deletes the copy
 anyway, and the changes with it.`)
 }
 
-// parseUnmountArgs parses the flags unmount and remount share: one
-// optional positional, --dry-run, plus --out for unmount and --force for
-// remount.
 func parseUnmountArgs(cmd string, args []string) (pkg, outDir string, dryRun, force, ok bool) {
 	usage := "Usage: gofastr unmount [<package>] [--out=DIR] [--dry-run]"
 	if cmd == "remount" {
@@ -87,16 +84,20 @@ func parseUnmountArgs(cmd string, args []string) (pkg, outDir string, dryRun, fo
 			dryRun = true
 		case arg == "--force" && cmd == "remount":
 			force = true
-		case strings.HasPrefix(arg, "--out=") && cmd == "unmount":
-			outDir = strings.TrimPrefix(arg, "--out=")
-		case arg == "--out" && cmd == "unmount":
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
-				cli.Fail("--out requires a directory argument")
+		case cmd == "unmount" && (arg == "--out" || strings.HasPrefix(arg, "--out=")):
+			if _, v, ok := strings.Cut(arg, "="); ok {
+				outDir = v
+			} else if i+1 < len(args) && !cli.IsFlagToken(args[i+1]) {
+				i++
+				outDir = args[i]
+			} else {
+				outDir = ""
+			}
+			if outDir == "" {
+				cli.Fail("%v", cli.NeedsValue("--out"))
 				cli.Info("%s", usage)
 				return "", "", false, false, false
 			}
-			i++
-			outDir = args[i]
 		case strings.HasPrefix(arg, "-"):
 			cli.Fail("Unknown flag %q for `gofastr %s`", arg, cmd)
 			cli.Info("%s", usage)
@@ -121,8 +122,6 @@ func parseUnmountArgs(cmd string, args []string) (pkg, outDir string, dryRun, fo
 	return pkg, outDir, dryRun, force, true
 }
 
-// unmountSourcePath turns the argument into the upstream import path:
-// a full path under the gofastr module, or the part after it.
 func unmountSourcePath(arg string) (string, error) {
 	p := strings.TrimSuffix(strings.TrimSpace(arg), "/")
 	if !strings.HasPrefix(p, project.GofastrModule+"/") {
@@ -147,16 +146,11 @@ func unmountSourcePath(arg string) (string, error) {
 
 func isGofastrPackage(p string) bool { return appgen.InTree(p, project.GofastrModule) }
 
-// inModule reports whether go list's package p belongs to the module at
-// modulePath, counting the external test package (p_test) and the test
-// main (p.test) that `go list -test` adds for a package of the module.
 func inModule(p, modulePath string) bool {
 	p = strings.TrimSuffix(strings.TrimSuffix(p, ".test"), "_test")
 	return appgen.InTree(p, modulePath)
 }
 
-// stripTestVariant drops the " [pkg.test]" suffix go list puts on a
-// package recompiled for a test.
 func stripTestVariant(p string) string {
 	if i := strings.Index(p, " ["); i >= 0 {
 		return p[:i]
@@ -164,17 +158,10 @@ func stripTestVariant(p string) string {
 	return p
 }
 
-// goListModule runs `go list -m -json <gofastr>` in dir. A var so tests
-// stand in a module.
 var goListModule = func(ctx context.Context, dir string) ([]byte, error) {
 	return runGoList(ctx, dir, "list", "-m", "-json", project.GofastrModule)
 }
 
-// goListDeps lists every package pattern's build needs, each with its
-// imports. With tests it is the app's own build, tests included, and an
-// error is an error. Without, it is an upstream tree the app may not
-// build yet (-e): a subpackage whose module go.sum lacks still lists what
-// it imports from gofastr. A var so tests stand in a build.
 var goListDeps = func(ctx context.Context, dir, pattern string, tests bool) ([]byte, error) {
 	mode := "-e"
 	if tests {
@@ -191,15 +178,11 @@ func runGoList(ctx context.Context, dir string, args ...string) ([]byte, error) 
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go %s: %v\n%s", strings.Join(args[:2], " "), err, cli.ScrubTerminalOutput(strings.TrimSpace(stderr.String())))
+		return nil, fmt.Errorf("go %s: %v\n%s", strings.Join(args[:2], " "), err, textsafe.ScrubTerminal(strings.TrimSpace(stderr.String())))
 	}
 	return out, nil
 }
 
-// gofastrModuleSource finds the gofastr module the app builds against:
-// its directory and the version a copy records. A replace to a local
-// checkout, or to any other module, records dev: it is no release anyone
-// can compare against.
 func gofastrModuleSource(ctx context.Context, moduleRoot string) (dir, version string, err error) {
 	out, err := goListModule(ctx, moduleRoot)
 	if err != nil {
@@ -227,11 +210,11 @@ func gofastrModuleSource(ctx context.Context, moduleRoot string) (dir, version s
 	return dir, version, nil
 }
 
-// readUnmountTree reads the package at source and every package under
-// it from the module directory, through an os.Root so nothing outside
-// the tree is read. Tests, testdata, vendor, hidden and _-prefixed
-// directories and nested modules are skipped: they are not part of what
-// the app builds. The root must be a Go package.
+func skipUnmountDir(name string) bool {
+	return name == "vendor" || name == "testdata" || name == "node_modules" ||
+		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+}
+
 func readUnmountTree(moduleDir, source, version string) (appgen.UnmountTree, error) {
 	rel := strings.TrimPrefix(source, project.GofastrModule+"/")
 	root, err := os.OpenRoot(filepath.Join(moduleDir, filepath.FromSlash(rel)))
@@ -254,8 +237,7 @@ func readUnmountTree(moduleDir, source, version string) (appgen.UnmountTree, err
 			if p == "." {
 				return nil
 			}
-			if (name == "vendor" || name == "testdata" || name == "node_modules" ||
-				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) && !embeddedDir(root, path.Dir(p), name, embeds) {
+			if skipUnmountDir(name) && !embeddedDir(root, path.Dir(p), name, embeds) {
 				return fs.SkipDir
 			}
 			if _, err := root.Stat(path.Join(p, "go.mod")); err == nil {
@@ -287,10 +269,6 @@ func readUnmountTree(moduleDir, source, version string) (appgen.UnmountTree, err
 	return tree, nil
 }
 
-// embeddedDir reports whether a non-test Go file in dir embeds from its
-// subdirectory name (`//go:embed testdata/axe.min.js`, `all:_assets`).
-// The go tool skips such a directory as a package, but the package needs
-// its files to build. embeds caches each directory's embed patterns.
 func embeddedDir(root *os.Root, dir, name string, embeds map[string][]string) bool {
 	patterns, ok := embeds[dir]
 	if !ok {
@@ -314,16 +292,14 @@ func embeddedDir(root *os.Root, dir, name string, embeds map[string][]string) bo
 	}
 	for _, pat := range patterns {
 		pat = strings.TrimPrefix(strings.Trim(pat, "\"`"), "all:")
-		if first, _, _ := strings.Cut(pat, "/"); first == name {
+		first, _, _ := strings.Cut(pat, "/")
+		if match, _ := path.Match(first, name); match {
 			return true
 		}
 	}
 	return false
 }
 
-// checkUnmountInternal refuses a tree that imports a gofastr internal
-// package from outside itself: Go lets only gofastr import those, so the
-// copy would not build.
 func checkUnmountInternal(tree appgen.UnmountTree) error {
 	var found []string
 	for _, f := range tree.Files {
@@ -350,14 +326,6 @@ func checkUnmountInternal(tree appgen.UnmountTree) error {
 	return fmt.Errorf("%s imports gofastr internal packages, which only gofastr may import, so a copy would not build:\n  %s", tree.Source, strings.Join(found, "\n  "))
 }
 
-// unmountImporters returns the packages outside the app's module and
-// outside the tree that import a package in the tree, each with the tree
-// packages it imports: other gofastr packages, and third-party ones such
-// as plugins. It reads the app's build (tests included) and the tree's
-// own build, since a subpackage the app does not import yet can still
-// depend on a package that imports the tree's root. The rewire reaches
-// only the app's own files, so a copy alongside such an importer would put
-// two versions of the tree's types in one binary.
 func unmountImporters(ctx context.Context, moduleRoot, modulePath, source string) (map[string][]string, error) {
 	app, err := goListDeps(ctx, moduleRoot, "./...", true)
 	if err != nil {
@@ -373,9 +341,6 @@ func unmountImporters(ctx context.Context, moduleRoot, modulePath, source string
 	return importers, nil
 }
 
-// importersIn adds to importers each package of a goListDeps listing that
-// is outside the module and outside the tree at source and imports a
-// package in the tree, with the tree packages it imports, sorted.
 func importersIn(listing []byte, modulePath, source string, importers map[string][]string) {
 	for _, line := range strings.Split(string(listing), "\n") {
 		fields := strings.Split(line, "\t")
@@ -393,7 +358,6 @@ func importersIn(listing []byte, modulePath, source string, importers map[string
 	}
 }
 
-// readUnmountFiles reads the file sums back from a root hook file.
 func readUnmountFiles(hook string) map[string]string {
 	files := map[string]string{}
 	in := false
@@ -420,20 +384,12 @@ func readUnmountFiles(hook string) map[string]string {
 	return files
 }
 
-// importRewire is one Go file whose imports a rewire changes, with its
-// bytes before and after.
 type importRewire struct {
 	name     string
 	mode     fs.FileMode
 	old, new string
 }
 
-// planImportRewire finds every Go file in the module whose imports of from
-// (or a package under it) move to the same package under to. The copy's
-// own directory, vendor, testdata, hidden and _-prefixed directories and
-// nested modules are skipped. A file that was gofmt-clean is formatted
-// again after the rewrite, since import order follows the path; any other
-// file keeps its formatting.
 func planImportRewire(moduleRoot, skip, from, to string) ([]importRewire, error) {
 	root, err := os.OpenRoot(moduleRoot)
 	if err != nil {
@@ -442,53 +398,59 @@ func planImportRewire(moduleRoot, skip, from, to string) ([]importRewire, error)
 	defer func() { _ = root.Close() }()
 	var plan []importRewire
 	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if p == "." {
-				return nil
-			}
-			if p == skip || name == "vendor" || name == "testdata" || name == "node_modules" ||
-				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
-				return fs.SkipDir
-			}
-			if _, err := root.Stat(path.Join(p, "go.mod")); err == nil {
-				return fs.SkipDir
-			}
+		case d.IsDir():
+			return enterRewireDir(root, p, skip)
+		case !d.Type().IsRegular() || !strings.HasSuffix(p, ".go"):
 			return nil
 		}
-		if !d.Type().IsRegular() || !strings.HasSuffix(name, ".go") {
-			return nil
+		rewire, err := planFileRewire(root, p, from, to)
+		if rewire != nil {
+			plan = append(plan, *rewire)
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		body, err := root.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		old := string(body)
-		rewritten, changed, err := appgen.RewriteImportPrefix(old, from, to)
-		if err != nil || !changed {
-			return nil
-		}
-		if formatted, ferr := format.Source(body); ferr == nil && string(formatted) == old {
-			rewritten = appgen.FormatGenerated(name, rewritten)
-		}
-		plan = append(plan, importRewire{name: p, mode: info.Mode().Perm(), old: old, new: rewritten})
-		return nil
+		return err
 	})
 	return plan, err
 }
 
-// applyImportRewire writes a rewire plan (new over old, or old over new
-// to undo it) through an os.Root at the module root. It stops at the
-// first failure and returns how many files it touched, the failed one
-// included: its replacement may have landed before the error came back,
-// and undoing a file left as it was rewrites what is already there.
+func enterRewireDir(root *os.Root, dir, skip string) error {
+	if dir == "." {
+		return nil
+	}
+	if dir == skip || skipUnmountDir(path.Base(dir)) {
+		return fs.SkipDir
+	}
+	if _, err := root.Stat(path.Join(dir, "go.mod")); err == nil {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func planFileRewire(root *os.Root, name, from, to string) (*importRewire, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	body, err := root.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	old := string(body)
+	rewritten, changed, err := appgen.RewriteImportPrefix(old, from, to)
+	if err != nil && strings.Contains(old, from) {
+		return nil, fmt.Errorf("%s names %s and does not parse, so its imports cannot be rewired: fix it first: %w", name, from, err)
+	}
+	if err != nil || !changed {
+		return nil, nil
+	}
+	if formatted, ferr := format.Source(body); ferr == nil && string(formatted) == old {
+		rewritten = appgen.FormatGenerated(path.Base(name), rewritten)
+	}
+	return &importRewire{name: name, mode: info.Mode().Perm(), old: old, new: rewritten}, nil
+}
+
 func applyImportRewire(moduleRoot string, plan []importRewire, undo bool) (int, error) {
 	root, err := os.OpenRoot(moduleRoot)
 	if err != nil {
@@ -500,58 +462,13 @@ func applyImportRewire(moduleRoot string, plan []importRewire, undo bool) (int, 
 		if undo {
 			content = r.old
 		}
-		if err := replaceInRoot(root, r.name, []byte(content), r.mode); err != nil {
+		if err := projectfs.ReplaceFixedMode(root, r.name, []byte(content), r.mode); err != nil {
 			return i + 1, fmt.Errorf("%s: %w", r.name, err)
 		}
 	}
 	return len(plan), nil
 }
 
-// replaceInRoot replaces name under root with data at mode through a
-// temporary file beside it, synced and renamed over it: a crash or a full
-// disk mid-rewire leaves each source file whole, old or new, where a
-// truncate-then-write left it empty with the undo never run. The plan
-// holds regular files only, so the rename never replaces a symlink, and
-// a read-only file is refused, as opening it for writing was.
-func replaceInRoot(root *os.Root, name string, data []byte, mode fs.FileMode) (err error) {
-	if fi, serr := root.Stat(name); serr == nil && fi.Mode().Perm()&0o200 == 0 {
-		return &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
-	}
-	var nonce [8]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return err
-	}
-	tmp := path.Join(path.Dir(name), "."+path.Base(name)+".tmp-"+hex.EncodeToString(nonce[:]))
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = root.Remove(tmp)
-		}
-	}()
-	if err = f.Chmod(mode); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if _, err = f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return root.Rename(tmp, name)
-}
-
-// checkUnmountRegistry refuses a gofastr version that predates
-// core/unmounted: every copy's unmounted.gen.go imports it from the
-// gofastr go.mod requires, so the copy would not build.
 func checkUnmountRegistry(moduleDir, version string) error {
 	rel := strings.TrimPrefix(appgen.UnmountRegistryImport, project.GofastrModule+"/")
 	if _, err := os.Stat(filepath.Join(moduleDir, filepath.FromSlash(rel), "unmounted.go")); err != nil {
@@ -571,7 +488,7 @@ func RunUnmount(args []string) {
 	}
 	arg, outDir, dryRun, _, ok := parseUnmountArgs("unmount", args)
 	if !ok {
-		cli.OsExit(1)
+		cli.OsExit(2)
 		return
 	}
 	wd, err := os.Getwd()
@@ -586,7 +503,7 @@ func RunUnmount(args []string) {
 		cli.OsExit(1)
 		return
 	}
-	settingsPath, entries, err := appgen.UnmountedEntries(moduleRoot)
+	settingsPath, entries, err := project.UnmountedSettings(moduleRoot)
 	if err != nil {
 		cli.Fail("%v", err)
 		cli.OsExit(1)
@@ -720,7 +637,7 @@ func RunRemount(args []string) {
 	}
 	arg, _, dryRun, force, ok := parseUnmountArgs("remount", args)
 	if !ok {
-		cli.OsExit(1)
+		cli.OsExit(2)
 		return
 	}
 	if err := remountPackage(arg, dryRun, force); err != nil {
@@ -738,7 +655,7 @@ func remountPackage(arg string, dryRun, force bool) error {
 	if modulePath == "" {
 		return appgen.ErrPackageNoModule
 	}
-	settingsPath, entries, err := appgen.UnmountedEntries(moduleRoot)
+	settingsPath, entries, err := project.UnmountedSettings(moduleRoot)
 	if err != nil {
 		return err
 	}
@@ -765,8 +682,6 @@ func remountPackage(arg string, dryRun, force bool) error {
 		return err
 	}
 
-	// A copy already deleted holds no changes to lose: remount still
-	// rewires the imports back and drops the entry.
 	var changed []string
 	if _, err := os.Stat(filepath.Join(moduleRoot, filepath.FromSlash(entry.Path))); errors.Is(err, fs.ErrNotExist) {
 		cli.Info("The copy at %s is gone already; rewiring the imports back to %s and dropping its entry", entry.Path, entry.Source)
@@ -811,8 +726,6 @@ func remountPackage(arg string, dryRun, force bool) error {
 	root, err := os.OpenRoot(moduleRoot)
 	if err == nil {
 		err = root.RemoveAll(filepath.FromSlash(entry.Path))
-		// Parents the copy left empty (unmounted/battery/) go too; Remove
-		// refuses one that still holds anything.
 		for d := path.Dir(entry.Path); err == nil && d != "."; d = path.Dir(d) {
 			if root.Remove(filepath.FromSlash(d)) != nil {
 				break
@@ -827,10 +740,6 @@ func remountPackage(arg string, dryRun, force bool) error {
 	return nil
 }
 
-// checkRemountImporters refuses a remount that brings back framework
-// packages importing another package this app has unmounted: those would
-// import the framework's version while the app uses its copy, the same
-// two versions of one type unmount refuses.
 func checkRemountImporters(ctx context.Context, moduleRoot, modulePath string, entry settings.Unmounted, entries []settings.Unmounted) error {
 	if len(entries) < 2 {
 		return nil
@@ -856,10 +765,6 @@ func checkRemountImporters(ctx context.Context, moduleRoot, modulePath string, e
 	return nil
 }
 
-// findUnmounted finds the entry an argument names: its path from the
-// module root or the working directory, or its source (full or after the
-// gofastr module path). A source with several copies is ambiguous, and
-// the error lists their paths.
 func findUnmounted(arg, wd, moduleRoot string, entries []settings.Unmounted) (int, error) {
 	source, _ := unmountSourcePath(arg)
 	local := ""
@@ -888,11 +793,6 @@ func findUnmounted(arg, wd, moduleRoot string, entries []settings.Unmounted) (in
 	return found, nil
 }
 
-// unmountCopyChanges lists what changed in a copy since unmount wrote it,
-// against the sums the root hook recorded: an edited file, one the list
-// does not name (added), and one it names that is gone (deleted). The
-// root hook answers for itself through its marker; with it gone or
-// edited, the list cannot be trusted and every file counts as changed.
 func unmountCopyChanges(moduleRoot string, entry settings.Unmounted) ([]string, error) {
 	root, err := os.OpenRoot(filepath.Join(moduleRoot, filepath.FromSlash(entry.Path)))
 	if err != nil {

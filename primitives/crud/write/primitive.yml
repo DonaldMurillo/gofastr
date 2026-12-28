@@ -1,0 +1,309 @@
+primitive: crud.write
+summary: Create, update, delete, upsert, batch, soft delete, cascade writes, transactions and state transitions.
+code:
+  - framework/crud/crud_ops.go
+  - framework/crud/crud_api.go
+  - framework/crud/crud_upsert.go
+  - framework/crud/crud_batch.go
+  - framework/crud/crud_softdelete.go
+  - framework/crud/cascade_write.go
+  - framework/crud/tx.go
+  - framework/crud/serverwrites.go
+  - framework/crud/audit_ctx.go
+  - framework/crud/states.go
+  - framework/crud/conflict_fields.go
+  - framework/crud/copy.go
+docs:
+  - framework/docs/content/batch-endpoints.md
+  - framework/docs/content/hooks-and-transactions.md
+twins:
+  - job: Map a driver-reported UNIQUE or NOT NULL refusal to the entity's declared wire field.
+    why: Each driver words its refusal its own way, SQLite as table.column lists, Postgres by constraint name or by column and relation, so each needs its own parse of the message text; the shared part, matching a column to its declared field and wire key, is already one path, and TestConstraintFieldCasingParity runs one entity through both drivers.
+    status: apart
+    parity:
+      - framework/crud.TestConstraintFieldCasingParity
+    sites:
+      - path: framework/crud/conflict_fields.go
+        note: SQLite diagnostic branches in conflictColumns and notNullColumn.
+      - path: framework/crud/conflict_fields.go
+        note: Postgres diagnostic branches in conflictColumns and notNullColumn.
+invariants:
+  - id: copy-keeps-the-row-as-given
+    rule: Copy.Put stores a row with the id, timestamps and values it is given, bringing back a soft-deleted one, runs no hook and emits no event, and fills a column the row lacks with the context's tenant or owner, NULL or the type's zero.
+    enforced_by:
+      - test: framework/crud.TestCopyKeepsTheRowAsGiven
+      - test: framework/crud.TestCopyFillsWhatTheRowLacks
+      - test: framework/crud.TestCopyPutBringsBackASoftDeletedRow
+      - test: framework/crud.TestCopyPutTakesTheTenantFromContext
+  - id: create-with-id-is-create-one
+    rule: CreateWithID runs CreateOne with the id given, refuses an id the entity's key cannot have or that is taken, and gives that id to no other row the same create writes.
+    enforced_by:
+      - test: framework/crud.TestCreateWithIDKeepsTheID
+      - test: framework/crud.TestCreateWithIDRefusals
+      - test: framework/crud.TestCreateWithIDGivesTheIDToNoOtherRow
+      - test: framework/crud.TestCreateWithIDSplitsACompositeKey
+      - test: framework/crud.TestCreateWithIDRefusesAKeyTheDatabaseNumbers
+  - id: update-target-is-what-an-update-writes
+    rule: UpdateTarget returns the stored row, unchanged by read hooks, for exactly the ids UpdateOne finds under the write's owner, tenant and soft-delete scopes and the caller's BeforeGet hooks, a row ReadScope hides included.
+    enforced_by:
+      - test: framework/crud.TestUpdateTargetIsTheRowAnUpdateWrites
+      - test: framework/crud.TestHiddenRowInProcessWritesHonourReadHooks
+  - id: refusal-hides-unknown-errors
+    rule: Refusal answers a known write error as the entity's routes do, and any other with a logged, generic 500.
+    enforced_by:
+      - test: framework/crud.TestRefusalHidesWhatItDoesNotKnow
+  - id: in-process-request-matches-httptest
+    rule: syntheticRequest gives an in-process call's placeholder request every field httptest.NewRequest would, plus the in-process mark, in at most six allocations.
+    enforced_by:
+      - test: framework/crud.TestSyntheticRequestMatchesHTTPTest
+  - id: typed-write-nil-body-is-empty
+    rule: CreateOne, UpsertOne, UpdateOne, BatchCreateMany and BatchUpdateMany treat a nil body as an empty map, so a nil body never panics and writes what an empty body writes.
+    enforced_by:
+      - test: framework/crud.TestTypedWritesTreatNilBodyAsEmpty
+  - id: foreign-key-target-readable
+    rule: A create or update whose BelongsTo foreign key names a row the caller cannot read answers 404, never 403, unless the context carries WithServerWrites or a cross-scope grant.
+    enforced_by:
+      - test: framework/crud.TestRelWriteForeignBelongsToRefused
+      - test: framework/crud.TestUpsertChecksBelongsToScope
+      - test: framework/crud.TestBelongsToSoftDeletedTargetIsRefused
+  - id: foreign-key-ignores-relation-reachable
+    rule: A BelongsTo foreign-key write is not subject to relationReachable, so it succeeds onto a target with CRUD off and from a scope-restricted token that lacks the target's table read scope; the target row must still be readable under its owner, tenant and read scopes, and a hidden row answers the same as a missing one.
+    enforced_by:
+      - test: framework/crud.TestBelongsToFKSkipsRelationReachableOnPurpose
+      - test: framework/crud.TestBelongsToFKUnscopedHiddenTargetAnswersAlike
+  - id: batch-envelope-exact-keys
+    rule: A _batch envelope carries exactly its declared keys, each once and spelled exactly.
+    enforced_by:
+      - test: framework/crud.TestBatchEnvelopeRejectsDuplicateKeys
+      - test: framework/crud.TestBatchEnvelopeRejectsCaseFoldedKey
+      - test: framework/crud.TestBatchEnvelopeRejectsUnknownKey
+  - id: purge-only-soft-deleted
+    rule: PurgeOne removes only rows that are already soft-deleted.
+    enforced_by:
+      - test: framework/crud.TestPurgeOneRefusesLiveRow
+  - id: foreign-key-null-or-unregistered-unchecked
+    rule: A BelongsTo foreign key with a null column, or onto an entity the registry does not hold, is written without a target lookup.
+    enforced_by:
+      - test: framework/crud.TestBelongsToNullKeyIsNotLookedUp
+      - test: framework/crud.TestBelongsToUnregisteredTargetIsSkipped
+  - id: update-never-moves-owner-or-tenant
+    rule: An update never writes the owner or tenant column from the body, even under WithServerWrites.
+    enforced_by:
+      - test: framework/crud.TestUpdateKeepsTenantColumn
+      - test: framework/crud.TestBelongsToCascadeOwnerKeyOnUpdate
+  - id: create-without-tenant-refused
+    rule: doCreate refuses a row on a multi-tenant entity when the context names no tenant, whichever path reached it.
+    enforced_by:
+      - test: framework/crud.TestCreateWithoutTenantIsRefused
+  - id: before-hooks-see-coerced-values
+    rule: BeforeCreate and BeforeUpdate hooks see a form's number as a number, not its text.
+    enforced_by:
+      - test: framework/crud.TestBeforeHooksSeeCoercedNumbers
+  - id: provenance-checks-caller-body
+    rule: Storage-key provenance is checked on the caller's body before the Before hooks run, so a key a hook sets is not refused.
+    enforced_by:
+      - test: framework/crud.TestHookSetStorageKeySkipsProvenance
+      - test: framework/crud.TestInProcessCreateRefusesKey
+  - id: write-scope-finds-the-target
+    rule: Restore, purge, a move and a cascade-only update find their row under the owner write scope, so a CrossOwnerRead grant reads another owner's row but cannot write to it.
+    enforced_by:
+      - test: framework/crud.TestCrossOwnerReadCannotRestoreForeign
+      - test: framework/crud.TestCrossOwnerReadCannotCascadeIntoForeignRow
+      - test: framework/crud.TestCrossOwnerReadCannotMoveForeignRow
+  - id: conditional-write-pinned
+    rule: The UPDATE of a restore matches only a still-trashed row, and that of a move only a live row whose value is in From, so a row changed between the read and the write answers a refusal, not a success.
+    enforced_by:
+      - test: framework/crud.TestRestoreUpdatePinnedToTrashedRow
+      - test: framework/crud.TestRunTransitionUpdateSkipsRowDeletedMidMove
+      - test: framework/crud.TestRunTransitionRaceConflict
+  - id: restore-is-an-update
+    rule: RestoreOne runs the update permission, which WithServerWrites skips, and the BeforeUpdate hooks, which can veto it.
+    enforced_by:
+      - test: framework/crud.TestRestoreBeforeUpdateHookVetoes
+      - test: framework/crud.TestServerWritesRestoreAndPurgeSkipPermission
+      - test: framework/crud.TestRestoreDenialWrapsErrForbidden
+  - id: audit-operation-names-one-write
+    rule: An audit operation override (restore, purge, state_override, transition) answers only for its own entity and record, and a write a hook starts from it records its own operation, even on the same record.
+    enforced_by:
+      - test: framework/crud.TestAuditOperationNamesOnlyItsRecord
+      - test: framework/crud.TestHookWriteDuringRestoreRecordsItsOwnOperation
+      - test: framework/crud.TestStateOverrideUpdateAuditsItsOperation
+  - id: constraint-refusal-names-sent-fields
+    rule: A UNIQUE, FOREIGN KEY or NOT NULL refusal names only this entity's declared fields, and only ones the caller sent for UNIQUE and FOREIGN KEY; a Hidden or NoQuery field keeps the refusal bare, and driver text never reaches the response.
+    enforced_by:
+      - test: framework/crud.TestCompositeConflictNamesSentField
+      - test: framework/crud.TestConflictOnSensitiveFieldIsBare
+      - test: framework/crud.TestNotNullNamesField
+      - test: framework/crud.TestNotNullColumnOtherRelationIsNotOurs
+  - id: constraint-diagnostics-fold-ascii
+    rule: SQLite UNIQUE and NOT NULL decode diagnostic identifiers through sqliteConstraintColumn and match with ASCII case folding, so both engines return the declared wire key for the same named field.
+    enforced_by:
+      - test: framework/crud.TestConstraintFieldCasingParity
+  - id: transition-route-hides-unreadable-row
+    rule: The transition route answers the id only when the move leaves the row outside the caller's read scope.
+    enforced_by:
+      - test: framework/crud.TestTransitionRouteHidesRowLeavingReadScope
+  - id: upsert-checks-media-urls
+    rule: UpsertOne refuses a media URL outside the http, https and relative allow-list, as create and update do, even under WithServerWrites.
+    enforced_by:
+      - test: framework/crud.TestUpsertRefusesScriptMediaURL
+  - id: upsert-blank-filled-by-hook-is-a-value
+    rule: A blank form value a BeforeCreate hook fills is written by the upsert's conflict arm, not cleared.
+    enforced_by:
+      - test: framework/crud.TestUpsertHookFilledBlankIsKept
+  - id: blank-optional-text-is-not-judged-by-its-rules
+    rule: A blank value for an optional String or Text field whose Min or Pattern refuses the empty string is not provided, removed on create so the Default applies and nil on update; one that allows the empty string stores it, and a required one is refused.
+    enforced_by:
+      - test: framework/crud.TestBlankOptionalTextIsNotJudgedByItsRules
+  - id: upsert-that-writes-nothing-is-silent
+    rule: An upsert that lands on an existing row and writes no column runs no After hook and emits no event.
+    enforced_by:
+      - test: framework/crud.TestUpsertThatWritesNothingIsSilent
+  - id: upsert-validates-cascade-foreign-keys
+    rule: Upsert validates the full parent schema after belongs-to cascade writes inside inTx, rolling back through its savepoint when a cascade-filled key fails validation.
+    enforced_by:
+      - test: framework/crud.TestUpsertValidatesCascadeForeignKey
+  - id: count-refuses-what-list-refuses
+    rule: ListAll and CountAll refuse a hand-built filter on a Hidden or NoQuery field or with a value its column's type does not take, a Search on an entity without SearchFields and a legacy-layout timestamp comparison, each the same as the other.
+    enforced_by:
+      - test: framework/crud.TestCountAllRefusesWhatListAllRefuses
+  - id: table-empty-counts-hidden-rows
+    rule: TableEmpty answers whether the table holds any row, whoever asks, so a row a read scope, an owner, a tenant or a soft delete hides from the other reads counts.
+    enforced_by:
+      - test: framework/crud.TestTableEmptySeesHiddenRows
+  - id: link-target-reachable
+    rule: A many-to-many link onto a target the request cannot reach through a relation, or with an Int key given as an inexact float, is refused, the former with the not-found an unreadable row answers.
+    enforced_by:
+      - test: framework/crud.TestCascadeLinkOntoUnreachableTargetIsNotFound
+      - test: framework/crud.TestCascadeLinkRefusesInexactIntID
+  - id: whole-float-id-is-its-integer
+    rule: An Int key given as an exact whole-number float, in a cascade child or an HTTP batch update item, names the row its integer names.
+    enforced_by:
+      - test: framework/crud.TestCascadeChildFloatIDNamesTheRow
+  - id: typed-write-float-id-is-its-integer
+    rule: An Int key given in an in-process write body as an exact whole-number float is its integer before any hook, media or masked-value check reads it.
+    enforced_by:
+      - test: framework/crud.TestUpsertFloatIDNamesTheRow
+  - id: near-integer-key-names-no-row
+    rule: An Int key given as a JSON number whose digits are no integer names no row even when its float64 is one (1.0000000000000001), so a cascade child, a many-to-many link, a batch update item or an upsert carrying it is refused and writes nothing.
+    enforced_by:
+      - test: framework/crud.TestNearIntegerKeyNamesNoRow
+  - id: blank-child-id-is-a-new-child
+    rule: A cascade child whose generated key is sent as "" or null is a child sent without a key, whatever the relation type, so it is created (a has_one update still finds the parent's existing child).
+    enforced_by:
+      - test: framework/crud.TestCascadeChildBlankIDIsCreated
+  - id: unusable-child-id-is-not-found
+    rule: A has_one, has_many or many_to_many child id that can equal no value of the target's key (text, a fraction or a bool for an Int key, an object or list for any) answers 404 on both engines, never the driver's error as a 500; a many_to_many number that is no exact integer keeps its 400 (link-target-reachable).
+    enforced_by:
+      - test: framework/crud.TestCascadeChildUnusableIDIsNotFound
+  - id: batch-delete-requires-ids
+    rule: An HTTP batch delete with a null or empty ID marks the failing item, rolls back prior deletes and skips later items.
+    enforced_by:
+      - test: framework/crud.TestBatchDeleteMissingIDRollsBack
+  - id: batch-delete-many-requires-ids
+    rule: BatchDeleteMany refuses a list containing an empty ID without deleting any rows.
+    enforced_by:
+      - test: framework/crud.TestBatchDeleteManyMissingIDRollsBack
+  - id: simple-create-skips-tx
+    rule: A single-row create whose key columns are all UUIDs generated for it, none given by CreateWithID, and with no ambient transaction, create hooks, uploaded files, cascade writes, belongs_to reference lookups, outbox, live change sink, owner or tenant scope, or declared ReadScope filter (even for a caller exempt from it, whose permission can be revoked while the create runs) runs as one statement without BeginTx; any of those requirements keeps the write inside inTx. A framework.App gives every entity a live change sink, so only a handler built outside one takes this path.
+    enforced_by:
+      - test: framework/crud.TestSimpleCreateSkipsTransaction
+      - test: framework/crud.TestComplexCreateUsesTransaction
+      - test: framework.TestAppCreateKeepsTheTransaction
+  - id: simple-create-settles
+    rule: A create that skips the transaction has no rollback, so once started it runs on for createSettleTime after its caller cancels, and one stopped after that is looked up by its key, which no other row can hold; it answers with the row when that was stored and says the row may be stored when the lookup fails. It runs no hook registered after the path was chosen. Neither can report a plain failure for a row that is stored.
+    enforced_by:
+      - test: framework/crud.TestSimpleCreateOutlivesCancel
+      - test: framework/crud.TestCreateCanceledPastTheGraceTellsTheTruth
+      - test: framework/crud.TestSimpleCreateIgnoresAHookRegisteredMidway
+      - test: framework/crud.TestOutliveCancelStopsAfterTheGrace
+decisions:
+  - id: foreign-key-skips-relation-reachable
+    date: 2026-11-14
+    status: accepted
+    decision: A BelongsTo foreign-key write checks the target's read scope but not relationReachable, which stays on many-to-many links only.
+    rejected:
+      - option: Apply relationReachable to foreign-key writes too.
+        why: It refuses ordinary references onto entities with CRUD off, such as posts.author_id onto users, and an items-only token filing an item under its own order; a foreign key is a column of the caller's own row and the write never returns the target's fields.
+    upholds: [foreign-key-target-readable, foreign-key-ignores-relation-reachable]
+  - id: writes-join-outer-tx-under-savepoint
+    date: 2026-11-15
+    status: accepted
+    decision: A write inside a transaction it did not open (one on ctx, or a handler bound to a *sql.Tx) runs under a savepoint and never commits or rolls back the outer transaction.
+    rejected:
+      - option: Run the write straight on the outer transaction.
+        why: A batch whose third item failed left the first two written for a caller that handled the error and committed, and on Postgres the failed statement aborted the outer transaction.
+      - option: Begin a nested transaction.
+        why: database/sql has none; the outer owner must decide commit or rollback.
+  - id: cascade-events-wait-for-the-operation
+    date: 2026-11-15
+    status: accepted
+    decision: A cascade child's event goes on the commit queue when ctx has one, else is held until the operation succeeds and then sent on the pool handler, which confirms the row exists.
+    rejected:
+      - option: Emit each child event when the child is written.
+        why: A cascade that failed on a later item had already announced the first child.
+  - id: sqlite-write-lock-before-move-read
+    date: 2026-11-15
+    status: accepted
+    decision: doTransition runs an UPDATE that matches no row before it reads the target, to take SQLite's write lock.
+    rejected:
+      - option: Read first under SQLite's deferred transaction.
+        why: The later UPDATE failed with SQLITE_BUSY after the BeforeUpdate hooks ran when another connection committed in between.
+    revisit_if: The framework opens SQLite transactions with BEGIN IMMEDIATE, or drops SQLite.
+  - id: upsert-guard-in-statement
+    date: 2026-11-15
+    status: accepted
+    decision: UpsertOne both preflights the existing row (unscoped, after the BeforeCreate hooks) and carries the owner, tenant and soft-delete guard in its DO UPDATE WHERE.
+    rejected:
+      - option: Preflight alone.
+        why: It is a separate read; under READ COMMITTED a row another session commits after it is still the row ON CONFLICT resolves against.
+      - option: Guard alone.
+        why: A refused conflict returns no row, so the caller could not be told whether the row was another owner's, another tenant's or soft-deleted.
+  - id: upsert-refuses-before-update-hooks
+    date: 2026-11-15
+    status: accepted
+    decision: UpsertOne refuses an entity with BeforeUpdate hooks before any hook or SQL.
+    rejected:
+      - option: Run BeforeUpdate when the pre-read finds the key.
+        why: The pre-read cannot tell atomically which arm the statement takes, so the hook could run for an insert or miss an update.
+    revisit_if: Every supported dialect reports the arm an upsert took in its RETURNING.
+  - id: batch-response-hooks-after-commit
+    date: 2026-11-15
+    status: accepted
+    decision: The batch routes run the AfterGet response hooks over each item after the transaction commits and the raw record has gone to the bus.
+    rejected:
+      - option: Run them inside the transaction closure.
+        why: A hook that reads the database deadlocked a single-connection pool, a hook error rolled the batch back, and the bus received the redacted copy instead of the stored row.
+  - id: batch-envelope-strict
+    date: 2026-11-15
+    status: accepted
+    decision: The _batch envelope refuses a duplicated, case-folded or unknown top-level key before anything binds.
+    rejected:
+      - option: Let encoding/json decode it.
+        why: A duplicate key is last-one-wins and matching is case-insensitive, so an upstream check of the first "items" saw a different payload than the handler ran.
+    upholds: [batch-envelope-exact-keys]
+  - id: blank-form-value-is-not-provided
+    date: 2026-11-15
+    status: accepted
+    decision: A blank form value of a non-text field is not provided; removed on create so the Default applies, nil on update so blanking a control clears it, and on a file update left alone.
+    rejected:
+      - option: Validate "" as a value.
+        why: A number left blank failed as "must be an integer" on a field the user never touched.
+      - option: Drop the blank on update too.
+        why: The stored value stayed while the save reported success.
+  - id: state-override-needs-audit
+    date: 2026-11-15
+    status: accepted
+    decision: WithStateOverride releases the state field only with a reason and an audit log on the entity; WithServerWrites never releases it.
+    rejected:
+      - option: Let WithServerWrites write the state field.
+        why: The override's only trail is the audit row, and server writes leave none of their own.
+    upholds: [audit-operation-names-one-write]
+  - id: count-reuses-list-scope
+    date: 2026-11-15
+    status: accepted
+    decision: CountAll counts the scopedSelect ListAll and the aggregates run, wrapped in SELECT COUNT(*).
+    rejected:
+      - option: Build the count on query.CountBuilder with its own copy of the scopes and checks.
+        why: Two copies of the same checks could drift unseen; no test covered CountAll's own refusals.
+    upholds: [count-refuses-what-list-refuses]

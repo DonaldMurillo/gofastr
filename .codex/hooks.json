@@ -1,0 +1,47 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__.*(merge_pull_request|pull_request_merge|enable_(pr_)?auto_merge)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/merge-gate.sh\"",
+            "timeout": 120,
+            "statusMessage": "Checking merge labels..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives hook",
+            "statusMessage": "Checking primitives twins..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives stop",
+            "timeout": 420,
+            "statusMessage": "Checking primitives registry and tests..."
+          },
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/review-nudge.sh\"",
+            "timeout": 60,
+            "statusMessage": "Checking the pull request's review..."
+          }
+        ]
+      }
+    ]
+  }
+}

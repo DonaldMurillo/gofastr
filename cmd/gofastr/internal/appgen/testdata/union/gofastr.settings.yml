@@ -6,4 +6,9 @@ codegen:
         binary: union
     - name: sdk
       config:
-        targets: [js]
+        targets: [go, js]
+    - name: sdk
+      output: apisdk
+      config:
+        from_openapi: api/openapi.json
+        module: example.com/union-api-sdk

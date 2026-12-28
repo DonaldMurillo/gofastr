@@ -1,23 +1,4 @@
-// Package urlprefix puts a path prefix in front of the root-relative
-// URLs a response carries. An app that names the reader's language in
-// the URL (framework.WithLocalePrefixes) serves "/es/pricing" by
-// routing "/pricing" with the es locale on the context. Every screen,
-// island and handler keeps writing "/about"; [Middleware] turns that
-// into "/es/about" on the way out, so a reader who arrived in Spanish
-// keeps following Spanish links.
-//
-// The rewrite reaches the navigation and request URLs of an HTML
-// response (anchor and area href, form action, button formaction, and
-// the URL-valued data-cui-* attributes) and the Location,
-// X-Gofastr-Location, X-Gofastr-Push-State and X-Gofastr-Document
-// headers. It leaves assets alone (src, srcset,
-// <link>), the runtime's /__gofastr/ endpoints, external and
-// protocol-relative URLs, fragments, query-only and relative URLs, an
-// anchor with hreflang (a language switcher, already built with
-// i18n.LocalePath) or download, any URL whose first segment already
-// names a locale, and any path a Rule's Keep claims (a static export's
-// copied files). JSON bodies and SSE pushes are not rewritten: code
-// that writes a URL there reads i18n.PathPrefix itself.
+// Package urlprefix puts a locale prefix in front of the root-relative URLs a response carries.
 package urlprefix
 
 import (
@@ -29,35 +10,23 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/mediatype"
 	"golang.org/x/net/html"
 )
 
 // Rule says how to prefix a URL.
 type Rule struct {
-	// Prefix goes in front of each root-relative URL: "/es". Empty
-	// leaves every URL alone.
+	// Prefix goes in front of each root-relative URL: "/es".
 	Prefix string
-	// Locales lists every locale segment of the app, the default
-	// included. A URL whose first segment names one is already
-	// localized and stays as written.
+	// Locales lists every locale segment, the default included.
 	Locales []string
-	// Origins lists absolute origins ("https://shop.example") whose
-	// URLs are prefixed too.
+	// Origins lists absolute origins whose URLs are prefixed too.
 	Origins []string
-	// Keep, when set, is asked about the path of each root-relative URL
-	// the rule would prefix (query and fragment cut off, as written);
-	// true leaves the URL alone. A static export sets it: its files are
-	// copied once, to the export root, so a link to one keeps its
-	// unprefixed path, while the live router serves them under every
-	// prefix.
+	// Keep, when set and true for a path, leaves its URL alone.
 	Keep func(path string) bool
 }
 
-// URLAttrs lists the data-cui-* attributes whose value is a same-origin
-// URL the runtime navigates to, requests, or compares with the
-// browser's path. core-ui/ARCHITECTURE.md documents each;
-// TestURLAttrsAllCovered fails when the table gains a URL-valued
-// attribute this list lacks.
+// URLAttrs lists the data-cui-* attributes whose value is a same-origin URL.
 var URLAttrs = []string{
 	"data-cui-intercept-panel",
 	"data-cui-match-prefix",
@@ -84,7 +53,6 @@ func Path(u string, rule Rule) string {
 			case '?', '#':
 				return o + rule.Prefix + rest
 			}
-			return u
 		}
 	}
 	if u[0] != '/' || strings.HasPrefix(u, "//") {
@@ -94,11 +62,8 @@ func Path(u string, rule Rule) string {
 	if i := strings.IndexAny(seg, "/?#"); i >= 0 {
 		seg = seg[:i]
 	}
-	// The router splits the locale off the decoded path, so /%65s/ is
-	// /es/ to it: compare the segment as the router reads it, or the
-	// link gets a second prefix (/es/%65s/about).
 	if dec, err := url.PathUnescape(seg); err == nil {
-		seg = dec
+		seg, _, _ = strings.Cut(dec, "/")
 	}
 	if seg == "__gofastr" || slices.Contains(rule.Locales, seg) || "/"+seg == rule.Prefix {
 		return u
@@ -122,10 +87,59 @@ func Path(u string, rule Rule) string {
 	return rule.Prefix + u
 }
 
-// HTML returns page with the rule applied to each navigation and
-// request URL attribute. Markup it does not change keeps its bytes; a
-// tag it changes is written back in normalized form. A page the
-// tokenizer cannot read comes back unchanged.
+// Refresh returns v, a Refresh header or meta refresh content, with the rule applied to its URL.
+func Refresh(v string, rule Rule) string {
+	start, end, ok := refreshURL(v)
+	if !ok || rule.Prefix == "" {
+		return v
+	}
+	return v[:start] + Path(v[start:end], rule) + v[end:]
+}
+
+func refreshURL(v string) (start, end int, ok bool) {
+	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' }
+	i := 0
+	skip := func() {
+		for i < len(v) && space(v[i]) {
+			i++
+		}
+	}
+	skip()
+	t := i
+	for i < len(v) && (v[i] >= '0' && v[i] <= '9' || v[i] == '.') {
+		i++
+	}
+	if i == t || i == len(v) || !(v[i] == ';' || v[i] == ',' || space(v[i])) {
+		return 0, 0, false
+	}
+	skip()
+	if i < len(v) && (v[i] == ';' || v[i] == ',') {
+		i++
+	}
+	skip()
+	if len(v)-i >= 3 && strings.EqualFold(v[i:i+3], "url") {
+		at := i
+		i += 3
+		skip()
+		if i == len(v) || v[i] != '=' {
+			i = at
+		} else {
+			i++
+			skip()
+		}
+	}
+	end = len(v)
+	if i < len(v) && (v[i] == '\'' || v[i] == '"') {
+		q := v[i]
+		i++
+		if j := strings.IndexByte(v[i:], q); j >= 0 {
+			end = i + j
+		}
+	}
+	return i, end, i < end
+}
+
+// HTML returns page with the rule applied to each navigation URL attribute, or page unchanged when it cannot be read.
 func HTML(page []byte, rule Rule) []byte {
 	if rule.Prefix == "" {
 		return page
@@ -136,7 +150,7 @@ func HTML(page []byte, rule Rule) []byte {
 	for {
 		tt := z.Next()
 		if tt == html.ErrorToken {
-			if z.Err() != io.EOF {
+			if z.Err() != io.EOF || len(z.Raw()) != 0 {
 				return page
 			}
 			return out.Bytes()
@@ -155,12 +169,9 @@ func HTML(page []byte, rule Rule) []byte {
 	}
 }
 
-// rewriteTag applies rule to tok's URL attributes and reports whether
-// any changed.
 func rewriteTag(tok *html.Token, rule Rule) bool {
-	switch tok.Data {
-	case "link", "meta", "script", "img", "source", "video", "audio", "iframe":
-		return false
+	if tok.Data == "meta" {
+		return rewriteMetaRefresh(tok, rule)
 	}
 	if tok.Data == "a" || tok.Data == "area" {
 		for _, a := range tok.Attr {
@@ -182,6 +193,27 @@ func rewriteTag(tok *html.Token, rule Rule) bool {
 	return changed
 }
 
+func rewriteMetaRefresh(tok *html.Token, rule Rule) bool {
+	refresh, content := false, -1
+	for i, a := range tok.Attr {
+		switch a.Key {
+		case "http-equiv":
+			refresh = strings.EqualFold(strings.TrimSpace(a.Val), "refresh")
+		case "content":
+			content = i
+		}
+	}
+	if !refresh || content < 0 {
+		return false
+	}
+	v := Refresh(tok.Attr[content].Val, rule)
+	if v == tok.Attr[content].Val {
+		return false
+	}
+	tok.Attr[content].Val = v
+	return true
+}
+
 func urlAttr(tag, key string) bool {
 	switch key {
 	case "href":
@@ -194,14 +226,7 @@ func urlAttr(tag, key string) bool {
 	return strings.HasPrefix(key, "data-cui-") && slices.Contains(URLAttrs, key)
 }
 
-// Middleware rewrites the responses to a request whose URL named a
-// prefixed locale (i18n.PathPrefix is not empty): text/html bodies
-// through [HTML] and the Location, X-Gofastr-Location,
-// X-Gofastr-Push-State and X-Gofastr-Document headers through [Path]. Any other request passes straight through. An HTML
-// body is buffered until the handler returns, so Flush waits for it;
-// other bodies stream. A body that is already encoded (gzip) passes
-// through as written: the framework places this middleware inside
-// Compress, which encodes after it.
+// Middleware rewrites the URLs of every response to a request under a prefixed locale.
 func Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,23 +248,28 @@ func Middleware() func(http.Handler) http.Handler {
 	}
 }
 
-// writer buffers an HTML body and rewrites the URL headers once, on the
-// first write or at the end.
 type writer struct {
 	http.ResponseWriter
 	rule      Rule
 	headed    bool
 	buffering bool
+	pending   bool
 	code      int
 	buf       bytes.Buffer
+	snap      http.Header
 }
+
+const sniffLen = 512
 
 func (w *writer) rewriteHeaders() {
 	h := w.ResponseWriter.Header()
-	for _, k := range []string{"Location", "X-Gofastr-Location", "X-Gofastr-Push-State", "X-Gofastr-Document"} {
+	for _, k := range []string{"Location", "Content-Location", "X-Gofastr-Location", "X-Gofastr-Push-State", "X-Gofastr-Document"} {
 		if v := h.Get(k); v != "" {
 			h.Set(k, Path(v, w.rule))
 		}
+	}
+	for i, v := range h.Values("Refresh") {
+		h["Refresh"][i] = Refresh(v, w.rule)
 	}
 }
 
@@ -255,21 +285,83 @@ func (w *writer) WriteHeader(code int) {
 	w.code = code
 	w.rewriteHeaders()
 	h := w.ResponseWriter.Header()
-	if strings.HasPrefix(h.Get("Content-Type"), "text/html") && h.Get("Content-Encoding") == "" {
-		w.buffering = true
-		h.Del("Content-Length")
-		return
+	if h.Get("Content-Encoding") == "" {
+		if mediatype.IsHTML(h.Get("Content-Type")) {
+			w.buffering = true
+			w.snap = h.Clone()
+			w.snap.Del("Content-Length")
+			return
+		}
+		if _, typed := h["Content-Type"]; !typed && bodyAllowed(code) {
+			w.pending = true
+			w.snap = h.Clone()
+			return
+		}
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
 
+func (w *writer) commit() {
+	h := w.ResponseWriter.Header()
+	declared := map[string]bool{}
+	for _, v := range w.snap.Values("Trailer") {
+		for _, k := range strings.Split(v, ",") {
+			if k = strings.TrimSpace(k); k != "" {
+				declared[http.CanonicalHeaderKey(k)] = true
+			}
+		}
+	}
+	for k, v := range h {
+		if declared[k] || strings.HasPrefix(k, http.TrailerPrefix) {
+			w.snap[k] = v
+		}
+	}
+	for k := range h {
+		delete(h, k)
+	}
+	for k, v := range w.snap {
+		h[k] = v
+	}
+	w.ResponseWriter.WriteHeader(w.code)
+}
+
+func bodyAllowed(code int) bool {
+	return code != http.StatusNoContent && code != http.StatusNotModified
+}
+
+func (w *writer) settle() error {
+	w.pending = false
+	held := w.buf.Bytes()
+	if len(held) == 0 {
+		w.commit()
+		return nil
+	}
+	ct := http.DetectContentType(held)
+	w.snap.Set("Content-Type", ct)
+	if mediatype.IsHTML(ct) {
+		w.buffering = true
+		w.snap.Del("Content-Length")
+		return nil
+	}
+	w.commit()
+	_, err := w.ResponseWriter.Write(held)
+	w.buf = bytes.Buffer{}
+	return err
+}
+
 func (w *writer) Write(b []byte) (int, error) {
 	if !w.headed {
-		h := w.ResponseWriter.Header()
-		if h.Get("Content-Type") == "" && len(b) > 0 {
-			h.Set("Content-Type", http.DetectContentType(b))
-		}
 		w.WriteHeader(http.StatusOK)
+	}
+	if w.pending {
+		w.buf.Write(b)
+		if w.buf.Len() < sniffLen {
+			return len(b), nil
+		}
+		if err := w.settle(); err != nil {
+			return 0, err
+		}
+		return len(b), nil
 	}
 	if w.buffering {
 		return w.buf.Write(b)
@@ -277,19 +369,21 @@ func (w *writer) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// Flush forwards a flush of a streamed body. A buffered HTML body
-// flushes once, rewritten, when the handler returns.
-func (w *writer) Flush() {
-	if w.buffering {
-		return
-	}
+func (w *writer) Flush() { _ = w.FlushError() }
+
+func (w *writer) FlushError() error {
 	if !w.headed {
 		w.WriteHeader(http.StatusOK)
-		if w.buffering {
-			return
+	}
+	if w.pending {
+		if err := w.settle(); err != nil {
+			return err
 		}
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	if w.buffering {
+		return nil
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the underlying writer.
@@ -300,9 +394,14 @@ func (w *writer) finish() {
 		w.rewriteHeaders()
 		return
 	}
+	if w.pending {
+		if w.settle() != nil || !w.buffering {
+			return
+		}
+	}
 	if !w.buffering {
 		return
 	}
-	w.ResponseWriter.WriteHeader(w.code)
+	w.commit()
 	_, _ = w.ResponseWriter.Write(HTML(w.buf.Bytes(), w.rule))
 }

@@ -1,23 +1,4 @@
-// Package seo provides typed Schema.org structs that marshal to the
-// JSON-LD shape Google and other crawlers consume for rich results
-// (FAQ snippets, product cards, breadcrumb trails, article cards).
-//
-// Each type carries the @context + @type envelope automatically; the
-// caller fills in the descriptive fields and hands the value to
-// [Render] (or to a screen's HeadHTML implementation), which produces
-// a `<script type="application/ld+json">` block. The script element
-// is data, not code, strict CSP (`default-src 'self'`) permits it
-// alongside `<script type="application/json">`.
-//
-// Common usage from a screen:
-//
-//	func (s *ProductScreen) HeadHTML() string {
-//	    return string(seo.Render(seo.Product{
-//	        Name:        s.product.Name,
-//	        Description: s.product.Description,
-//	        Image:       s.product.HeroURL,
-//	    }))
-//	}
+// Package seo holds typed Schema.org values and renders them as JSON-LD script blocks.
 package seo
 
 import (
@@ -29,15 +10,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-// Thing is the marker interface that every Schema.org type implements
-// via the embedded base struct.
+// Thing is a Schema.org value defined in this package.
 type Thing interface {
-	thing() // unexported, only the types defined here qualify
+	thing()
 }
 
-// base carries the JSON-LD envelope (@context + @type). All typed
-// structs in this package embed it so encoding/json picks the right
-// schema name automatically.
 type base struct {
 	Context string `json:"@context"`
 	Type    string `json:"@type"`
@@ -47,10 +24,7 @@ func (base) thing() {}
 
 func newBase(t string) base { return base{Context: "https://schema.org", Type: t} }
 
-// ─── Article ───────────────────────────────────────────────────────
-
-// Article describes a blog post, news article, or other journalistic
-// item. Drives Google's article rich result.
+// Article is a blog post or news article.
 type Article struct {
 	base
 	Headline      string        `json:"headline,omitempty"`
@@ -66,17 +40,13 @@ type Article struct {
 // NewArticle returns an Article with the JSON-LD envelope pre-filled.
 func NewArticle() Article { return Article{base: newBase("Article")} }
 
-// ─── BreadcrumbList ────────────────────────────────────────────────
-
-// BreadcrumbList describes the trail of pages leading to the current
-// one. Each item is a ListItem with Position (1-based) + URL + Name.
+// BreadcrumbList is the trail of pages leading to the current one.
 type BreadcrumbList struct {
 	base
 	ItemListElement []ListItem `json:"itemListElement"`
 }
 
-// NewBreadcrumbList builds a BreadcrumbList from (name, url) pairs.
-// Positions are assigned 1..N in order.
+// NewBreadcrumbList builds a BreadcrumbList with positions 1..N in order.
 func NewBreadcrumbList(items ...BreadcrumbItem) BreadcrumbList {
 	out := BreadcrumbList{base: newBase("BreadcrumbList")}
 	for i, it := range items {
@@ -104,10 +74,7 @@ type ListItem struct {
 	Item     string `json:"item,omitempty"`
 }
 
-// ─── FAQ ───────────────────────────────────────────────────────────
-
-// FAQPage is a list of Question/Answer pairs. Drives the FAQ rich
-// result (collapsible Q&A under the search hit).
+// FAQPage is a list of Question/Answer pairs.
 type FAQPage struct {
 	base
 	MainEntity []Question `json:"mainEntity"`
@@ -148,10 +115,7 @@ type Answer struct {
 	Text string `json:"text"`
 }
 
-// ─── Organization / Person ────────────────────────────────────────
-
-// Organization describes the publishing entity. Used as the
-// `publisher` of an Article or the `provider` of a Product.
+// Organization is a publisher or provider.
 type Organization struct {
 	base
 	Name string `json:"name,omitempty"`
@@ -165,17 +129,94 @@ func NewOrganization() Organization { return Organization{base: newBase("Organiz
 // Person describes a human, used as Article author / Review author.
 type Person struct {
 	base
-	Name string `json:"name,omitempty"`
-	URL  string `json:"url,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	JobTitle    string   `json:"jobTitle,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	SameAs      []string `json:"sameAs,omitempty"`
 }
 
 // NewPerson returns a Person with the envelope pre-filled.
 func NewPerson() Person { return Person{base: newBase("Person")} }
 
-// ─── WebSite / WebPage ────────────────────────────────────────────
+// BlogPosting is a blog post, a more specific Schema.org subtype of Article.
+type BlogPosting struct {
+	base
+	Headline         string        `json:"headline,omitempty"`
+	Description      string        `json:"description,omitempty"`
+	URL              string        `json:"url,omitempty"`
+	MainEntityOfPage string        `json:"mainEntityOfPage,omitempty"`
+	Image            string        `json:"image,omitempty"`
+	DatePublished    string        `json:"datePublished,omitempty"`
+	DateModified     string        `json:"dateModified,omitempty"`
+	Author           *Person       `json:"author,omitempty"`
+	Publisher        *Organization `json:"publisher,omitempty"`
+	Keywords         []string      `json:"keywords,omitempty"`
+}
 
-// WebSite describes the whole site. Useful at the homepage. Set
-// PotentialAction to wire Google's sitelinks search box.
+// NewBlogPosting returns a BlogPosting with the JSON-LD envelope pre-filled.
+func NewBlogPosting() BlogPosting { return BlogPosting{base: newBase("BlogPosting")} }
+
+// Service describes a service provided by an organization or person.
+type Service struct {
+	base
+	Name        string        `json:"name,omitempty"`
+	Description string        `json:"description,omitempty"`
+	URL         string        `json:"url,omitempty"`
+	Image       string        `json:"image,omitempty"`
+	ServiceType string        `json:"serviceType,omitempty"`
+	AreaServed  string        `json:"areaServed,omitempty"`
+	Provider    *Organization `json:"provider,omitempty"`
+	Offers      *Offer        `json:"offers,omitempty"`
+}
+
+// NewService returns a Service with the JSON-LD envelope pre-filled.
+func NewService() Service { return Service{base: newBase("Service")} }
+
+// ProfessionalService describes a consulting or professional service provider.
+type ProfessionalService struct {
+	base
+	Name        string   `json:"name,omitempty"`
+	Description string   `json:"description,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Telephone   string   `json:"telephone,omitempty"`
+	AreaServed  string   `json:"areaServed,omitempty"`
+	PriceRange  string   `json:"priceRange,omitempty"`
+	SameAs      []string `json:"sameAs,omitempty"`
+}
+
+// NewProfessionalService returns a ProfessionalService with the envelope pre-filled.
+func NewProfessionalService() ProfessionalService {
+	return ProfessionalService{base: newBase("ProfessionalService")}
+}
+
+// SoftwareApplication describes a software package, library, CLI, or desktop/mobile app.
+type SoftwareApplication struct {
+	base
+	Name                string  `json:"name,omitempty"`
+	Description         string  `json:"description,omitempty"`
+	URL                 string  `json:"url,omitempty"`
+	Image               string  `json:"image,omitempty"`
+	ApplicationCategory string  `json:"applicationCategory,omitempty"`
+	OperatingSystem     string  `json:"operatingSystem,omitempty"`
+	SoftwareVersion     string  `json:"softwareVersion,omitempty"`
+	CodeRepository      string  `json:"codeRepository,omitempty"`
+	ProgrammingLanguage string  `json:"programmingLanguage,omitempty"`
+	License             string  `json:"license,omitempty"`
+	Author              *Person `json:"author,omitempty"`
+	Offers              *Offer  `json:"offers,omitempty"`
+}
+
+// NewSoftwareApplication returns a SoftwareApplication with the envelope pre-filled.
+func NewSoftwareApplication() SoftwareApplication {
+	return SoftwareApplication{base: newBase("SoftwareApplication")}
+}
+
+// WebSite is the whole site; PotentialAction declares its search box.
 type WebSite struct {
 	base
 	Name            string        `json:"name,omitempty"`
@@ -186,16 +227,14 @@ type WebSite struct {
 // NewWebSite returns a WebSite with the envelope pre-filled.
 func NewWebSite() WebSite { return WebSite{base: newBase("WebSite")} }
 
-// SearchAction declares a sitewide search endpoint. Target accepts a
-// URL template with {search_term_string}.
+// SearchAction is a sitewide search endpoint whose Target holds {search_term_string}.
 type SearchAction struct {
 	base
 	Target     string `json:"target,omitempty"`
 	QueryInput string `json:"query-input,omitempty"`
 }
 
-// NewSearchAction returns a SearchAction targeting target with the
-// canonical query-input placeholder.
+// NewSearchAction returns a SearchAction for target with the canonical query-input.
 func NewSearchAction(target string) SearchAction {
 	return SearchAction{
 		base:       newBase("SearchAction"),
@@ -204,8 +243,7 @@ func NewSearchAction(target string) SearchAction {
 	}
 }
 
-// WebPage describes a generic page. Use Article / FAQPage / Product
-// when they fit; WebPage is the fallback.
+// WebPage is a generic page.
 type WebPage struct {
 	base
 	Name        string `json:"name,omitempty"`
@@ -216,37 +254,61 @@ type WebPage struct {
 // NewWebPage returns a WebPage with the envelope pre-filled.
 func NewWebPage() WebPage { return WebPage{base: newBase("WebPage")} }
 
-// ─── WebApplication ────────────────────────────────────────────────
-
-// WebApplication describes an in-browser application or tool (schema.org
-// SoftwareApplication subtype). The right type for SaaS products, online
-// generators, editors, anything a user runs at a URL. Pair with a free
-// Offer (Price "0") for "free online tool" queries.
-type WebApplication struct {
+// CollectionPage is a WebPage listing a collection of items (portfolio, archive, index).
+type CollectionPage struct {
 	base
 	Name        string `json:"name,omitempty"`
 	URL         string `json:"url,omitempty"`
 	Description string `json:"description,omitempty"`
 	Image       string `json:"image,omitempty"`
-	// ApplicationCategory per schema.org's enumeration, e.g.
-	// "UtilitiesApplication", "DesignApplication", "BusinessApplication".
+}
+
+// NewCollectionPage returns a CollectionPage with the envelope pre-filled.
+func NewCollectionPage() CollectionPage { return CollectionPage{base: newBase("CollectionPage")} }
+
+// AboutPage is a WebPage describing a person, team, or organization.
+type AboutPage struct {
+	base
+	Name        string `json:"name,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Image       string `json:"image,omitempty"`
+}
+
+// NewAboutPage returns an AboutPage with the envelope pre-filled.
+func NewAboutPage() AboutPage { return AboutPage{base: newBase("AboutPage")} }
+
+// ContactPage is a WebPage presenting contact information or a contact form.
+type ContactPage struct {
+	base
+	Name        string `json:"name,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Image       string `json:"image,omitempty"`
+}
+
+// NewContactPage returns a ContactPage with the envelope pre-filled.
+func NewContactPage() ContactPage { return ContactPage{base: newBase("ContactPage")} }
+
+// WebApplication is an application a user runs at a URL.
+type WebApplication struct {
+	base
+	Name                string `json:"name,omitempty"`
+	URL                 string `json:"url,omitempty"`
+	Description         string `json:"description,omitempty"`
+	Image               string `json:"image,omitempty"`
 	ApplicationCategory string `json:"applicationCategory,omitempty"`
-	// OperatingSystem for web apps is conventionally "Web" or "Any".
-	OperatingSystem string `json:"operatingSystem,omitempty"`
-	// BrowserRequirements, e.g. "Requires JavaScript".
+	OperatingSystem     string `json:"operatingSystem,omitempty"`
 	BrowserRequirements string `json:"browserRequirements,omitempty"`
 	Offers              *Offer `json:"offers,omitempty"`
 }
 
-// NewWebApplication returns a WebApplication with the envelope pre-filled
-// and OperatingSystem defaulted to "Web".
+// NewWebApplication returns a WebApplication with OperatingSystem "Web".
 func NewWebApplication() WebApplication {
 	return WebApplication{base: newBase("WebApplication"), OperatingSystem: "Web"}
 }
 
-// ─── Product ───────────────────────────────────────────────────────
-
-// Product drives Google's product rich result (price, ratings, etc.).
+// Product is a product with its offer.
 type Product struct {
 	base
 	Name        string `json:"name,omitempty"`
@@ -272,31 +334,19 @@ type Offer struct {
 // NewOffer returns an Offer with the envelope pre-filled.
 func NewOffer() Offer { return Offer{base: newBase("Offer")} }
 
-// ─── Render ────────────────────────────────────────────────────────
-
-// Render emits one <script type="application/ld+json"> tag per item.
-// JSON is marshaled with html.UnescapeString-safe content; the only
-// dangerous sequence inside a `<script>` body is `</`, which we
-// neutralize by escaping the `<`.
-//
-// URL-typed Schema.org fields (see urlFields) pass the same head-URL
-// allow-list the page's canonical/og/twitter arms use; a value that
-// fails is dropped, not rendered.
-//
-// The opening and closing <script> tags are split across two distinct
-// Go string literals on purpose: the build-time `no inline script`
-// linter scans each literal independently and only flags a literal
-// that contains BOTH an open and a close tag. By splitting them we
-// keep the literal validation honest while still emitting a valid
-// element at runtime. (This mirrors what framework/uihost does for
-// the routes/catalog JSON blocks.)
+// Render writes one <script type="application/ld+json"> block per non-nil item,
+// dropping URL fields urlsafe.Resource refuses.
 func Render(items ...Thing) render.HTML {
 	if len(items) == 0 {
 		return render.HTML("")
 	}
 	var b strings.Builder
 	for _, it := range items {
-		scrubbed, _ := scrubUnsafeURLs(reflect.ValueOf(it))
+		v := reflect.ValueOf(it)
+		if !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
+			continue
+		}
+		scrubbed, _ := scrubUnsafeURLs(v)
 		body, err := json.Marshal(scrubbed.Interface())
 		if err != nil {
 			continue
@@ -311,72 +361,59 @@ func Render(items ...Thing) render.HTML {
 	return render.HTML(strings.TrimRight(b.String(), "\n"))
 }
 
-// ─── URL gate ──────────────────────────────────────────────────────
-
-// urlFields are the JSON names of the URL-typed Schema.org fields this
-// package emits. Every string field carrying one of these names passes
-// the same urlsafe.Resource allow-list the page-head gate
-// (framework/uihost.isSafeHeadURL) applies to the canonical/og/twitter
-// arms of the same SEO bundle; a value that fails (javascript:, data:,
-// file:, blob:, protocol-relative, control bytes) is dropped, exactly
-// the way ogTags/twitterTags drop it — the ld+json script is served
-// into the live page head, so an ungated arm is the same phishing
-// primitive the og/twitter pins reject. Keyed on JSON tag names, not
-// field declarations, so a Schema type added later is covered without
-// remembering to re-wire a per-type scrubber.
 var urlFields = map[string]bool{
 	"url": true, "image": true, "logo": true, "item": true, "target": true,
+	"sameAs": true, "mainEntityOfPage": true, "codeRepository": true, "license": true,
 }
 
-// scrubUnsafeURLs returns v with every URL-typed string field that
-// fails the head-URL allow-list cleared. v is never mutated: structs,
-// slices and pointers are copied on first change, so a caller's value
-// (and any nested pointer it shares) keeps its fields.
 func scrubUnsafeURLs(v reflect.Value) (reflect.Value, bool) {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if v.IsNil() {
-			return v, false
-		}
-		scrubbed, changed := scrubStruct(v.Elem())
-		if !changed {
-			return v, false
-		}
-		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(scrubbed)
-		return out, true
+		return scrubPointer(v)
 	case reflect.Slice:
-		if v.Len() == 0 {
-			return v, false
-		}
-		var out reflect.Value
-		changedAny := false
-		for i := range v.Len() {
-			scrubbed, changed := scrubUnsafeURLs(v.Index(i))
-			if !changed {
-				continue
-			}
-			if !out.IsValid() {
-				out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-				reflect.Copy(out, v)
-			}
-			out.Index(i).Set(scrubbed)
-			changedAny = true
-		}
-		if changedAny {
-			return out, true
-		}
+		return scrubSlice(v)
+	case reflect.Struct:
+		return scrubStruct(v)
+	default:
 		return v, false
 	}
-	if v.Kind() != reflect.Struct {
-		return v, false
-	}
-	return scrubStruct(v)
 }
 
-// scrubStruct scrubs one struct value, reporting whether anything
-// changed. URL-typed string fields are cleared in place on a copy;
-// nested pointers, slices and structs descend through scrubUnsafeURLs.
+func scrubPointer(v reflect.Value) (reflect.Value, bool) {
+	if v.IsNil() {
+		return v, false
+	}
+	scrubbed, changed := scrubStruct(v.Elem())
+	if !changed {
+		return v, false
+	}
+	out := reflect.New(v.Type().Elem())
+	out.Elem().Set(scrubbed)
+	return out, true
+}
+
+func scrubSlice(v reflect.Value) (reflect.Value, bool) {
+	if v.Len() == 0 {
+		return v, false
+	}
+	var out reflect.Value
+	for i := range v.Len() {
+		scrubbed, changed := scrubUnsafeURLs(v.Index(i))
+		if !changed {
+			continue
+		}
+		if !out.IsValid() {
+			out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			reflect.Copy(out, v)
+		}
+		out.Index(i).Set(scrubbed)
+	}
+	if !out.IsValid() {
+		return v, false
+	}
+	return out, true
+}
+
 func scrubStruct(v reflect.Value) (reflect.Value, bool) {
 	out := reflect.New(v.Type()).Elem()
 	out.Set(v)
@@ -387,24 +424,81 @@ func scrubStruct(v reflect.Value) (reflect.Value, bool) {
 		if !f.CanSet() {
 			continue
 		}
-		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
-		if name != "" && name != "-" && urlFields[name] && f.Kind() == reflect.String {
-			if s := f.String(); s != "" && !urlsafe.OK(s, urlsafe.Resource) {
-				f.SetString("")
-				changed = true
-				continue
-			}
-		}
-		switch f.Kind() {
-		case reflect.Pointer, reflect.Slice, reflect.Struct:
+		sf := t.Field(i)
+		name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
+		if sf.Anonymous && name == "" {
 			if scrubbed, ch := scrubUnsafeURLs(f); ch {
 				f.Set(scrubbed)
 				changed = true
 			}
+			continue
+		}
+		if scrubField(f, name) {
+			changed = true
 		}
 	}
 	if !changed {
 		return v, false
 	}
 	return out, true
+}
+
+func scrubField(f reflect.Value, jsonName string) bool {
+	if isURLField(jsonName) {
+		if handled, changed := scrubURLFieldValue(f); handled {
+			return changed
+		}
+	}
+	switch f.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Struct:
+		if scrubbed, ch := scrubUnsafeURLs(f); ch {
+			f.Set(scrubbed)
+			return true
+		}
+	}
+	return false
+}
+
+func isURLField(jsonName string) bool {
+	return jsonName != "" && jsonName != "-" && urlFields[jsonName]
+}
+
+func scrubURLFieldValue(f reflect.Value) (handled, changed bool) {
+	if f.Kind() == reflect.String {
+		if s := f.String(); s != "" && !urlsafe.OK(s, urlsafe.Resource) {
+			f.SetString("")
+			return true, true
+		}
+		return true, false
+	}
+	if f.Kind() == reflect.Slice && f.Type().Elem().Kind() == reflect.String {
+		return true, scrubURLStringSlice(f)
+	}
+	return false, false
+}
+
+func scrubURLStringSlice(f reflect.Value) bool {
+	n := f.Len()
+	if n == 0 {
+		return false
+	}
+	kept := reflect.MakeSlice(f.Type(), 0, n)
+	changed := false
+	for i := range n {
+		elem := f.Index(i)
+		if !urlsafe.OK(elem.String(), urlsafe.Resource) {
+			changed = true
+			continue
+		}
+		kept = reflect.Append(kept, elem)
+	}
+	if !changed {
+		return false
+	}
+	if kept.Len() == 0 {
+		f.Set(reflect.Zero(f.Type()))
+		return true
+	}
+	f.Set(kept)
+	return true
 }

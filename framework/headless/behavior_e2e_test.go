@@ -12,12 +12,10 @@ package headless
 // itself serves.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,132 +23,9 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
-
-// behaviorBrowserCtx opens this test's window in the test binary's shared
-// Chrome (chromedptest keeps one per allocator option set and gives every
-// call its own BrowserContext), so the file's browser tests pay for one
-// Chrome launch, not one each.
-func behaviorBrowserCtx(t *testing.T) context.Context {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("browser E2E disabled in short mode")
-	}
-	execPath, ok := browserpath.Find()
-	if !ok {
-		t.Skip("browser E2E requires Chrome, Chromium, or Edge")
-	}
-	return chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)))
-}
-
-// behaviorServer serves the runtime, the headless module (counting
-// every fetch), every other module by name, and one page built from
-// body. The page carries the inline #gofastr-behaviors block in the
-// head, the shape an export or the embed frame ships.
-type behaviorServer struct {
-	srv  *httptest.Server
-	hits atomic.Int32
-}
-
-func startBehaviorServer(t *testing.T, body string, extra ...func(mux *http.ServeMux)) *behaviorServer {
-	t.Helper()
-	js, err := runtime.RuntimeJS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mod, ok := runtime.Module(BehaviorName)
-	if !ok {
-		t.Fatalf("%s is not served by runtime.Module: the registration is not live in this binary", BehaviorName)
-	}
-	block := runtime.BehaviorsJSON()
-	if block == nil {
-		t.Fatal("runtime.BehaviorsJSON returned nil: the headless behaviour is not registered in this binary")
-	}
-	b := &behaviorServer{}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write([]byte(js))
-	})
-	// Mutation endpoints for the action tests: a real 204 commits, a
-	// real 422 rolls back. The action primitive forwards these the
-	// way it forwards any app endpoint, so the announcement is driven
-	// by a genuine response, not a synthetic event.
-	mux.HandleFunc("/__hui/ok", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("/__hui/fail", func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "no", http.StatusUnprocessableEntity)
-	})
-	mux.HandleFunc("/__gofastr/runtime/headless.js", func(w http.ResponseWriter, r *http.Request) {
-		b.hits.Add(1)
-		w.Header().Set("Content-Type", "application/javascript")
-		w.Write([]byte(mod))
-	})
-	// Any other module the kernel decides to load must get JavaScript,
-	// not page HTML: an HTML body in a <script> is an uncaught
-	// SyntaxError with nothing to do with the behaviour under test.
-	mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-		w.Header().Set("Content-Type", "application/javascript")
-		if src, ok := runtime.Module(name); ok {
-			w.Write([]byte(src))
-			return
-		}
-		http.NotFound(w, r)
-	})
-	for _, add := range extra {
-		add(mux)
-	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html><head><title>headless</title>`+
-			`<script type="application/json" id="gofastr-behaviors">%s</script></head><body>`+
-			`<main role="main"><span id="ready">ready</span>%s</main>`+
-			`<script src="/__gofastr/runtime.js"></script></body></html>`, block, body)
-	})
-	b.srv = httptest.NewServer(mux)
-	t.Cleanup(b.srv.Close)
-	return b
-}
-
-// behaviorPage navigates and waits for the parsed page.
-func behaviorPage(t *testing.T, b *behaviorServer) context.Context {
-	t.Helper()
-	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	return ctx
-}
-
-// pollTrue evaluates js (a boolean expression) until it is true or the
-// bounded budget runs out. Polls instead of sleeping a fixed settle.
-func pollTrue(ctx context.Context, js string) bool {
-	for range 40 {
-		var v bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &v)); err == nil && v {
-			return true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return false
-}
-
-const moduleLoadedExpr = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`
-
-// bootSettledExpr is true once the kernel's initial pass has run:
-// readyState left "loading" means DOMContentLoaded fired, and the
-// module scan it triggers is synchronous, so a marker on the page has
-// started its fetch by the time this flips.
-const bootSettledExpr = `(document.readyState === 'interactive' || document.readyState === 'complete') && !!window.__gofastr`
 
 // A page whose DOM carries a marker fetches the module exactly once,
 // and a page without one never does. The second half is the waste the
@@ -193,9 +68,7 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.SendKeys(`[data-hui-affix-input]`, "hunter2", chromedp.ByQuery)); err != nil {
-		t.Fatalf("typing into the password: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "typing into the password", chromedp.SendKeys(chromedp.CSS(`[data-hui-affix-input]`), "hunter2"))
 
 	var state struct {
 		Type    string `json:"type"`
@@ -208,7 +81,7 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		chromedptest.MustDof(t, ctx, "reading the control's state", chromedptest.EvalInto(`(() => {
 			const input = document.querySelector('[data-hui-affix-input]');
 			const btn = document.querySelector('[data-hui-reveal]');
 			return {
@@ -220,34 +93,28 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 				at: input.selectionStart === null ? -1 : input.selectionStart,
 				len: input.value.length,
 			};
-		})()`, &state)); err != nil {
-			t.Fatalf("reading the control's state: %v", err)
-		}
+		})()`, &state))
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Click(`[data-hui-reveal]`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("clicking reveal: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "clicking reveal", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
 	probe()
-	if state.Type != "text" || state.Pressed != "true" {
-		t.Fatalf("after the first click: type=%q aria-pressed=%q, want text and true", state.Type, state.Pressed)
+	if state.Type != "text" || state.Pressed != "" {
+		t.Fatalf("after the first click: type=%q aria-pressed=%q, want text and empty", state.Type, state.Pressed)
 	}
-	if state.Label != "Show password" || state.Text != "Show" {
-		t.Fatalf("after the first click: aria-label=%q text=%q, want the name and word unchanged (aria-pressed is the state)", state.Label, state.Text)
+	if state.Label != "Hide password" || state.Text != "Hide" {
+		t.Fatalf("after the first click: aria-label=%q text=%q, want Hide password and Hide", state.Label, state.Text)
 	}
 	if !state.Focused || state.At != state.Len || state.Len != 7 {
 		t.Fatalf("after the first click: focused=%v caret=%d len=%d, want focus at the end of 7 characters", state.Focused, state.At, state.Len)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Click(`[data-hui-reveal]`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("clicking reveal again: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "clicking reveal again", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
 	probe()
-	if state.Type != "password" || state.Pressed != "false" {
-		t.Fatalf("after the second click: type=%q aria-pressed=%q, want password and false", state.Type, state.Pressed)
+	if state.Type != "password" || state.Pressed != "" {
+		t.Fatalf("after the second click: type=%q aria-pressed=%q, want password and empty", state.Type, state.Pressed)
 	}
 	if state.Label != "Show password" || state.Text != "Show" {
-		t.Fatalf("after the second click: aria-label=%q text=%q, want the name and word unchanged", state.Label, state.Text)
+		t.Fatalf("after the second click: aria-label=%q text=%q, want Show password and Show", state.Label, state.Text)
 	}
 }
 
@@ -268,7 +135,7 @@ func TestE2E_ColorSyncsBothWays(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const shell = document.querySelector('[data-hui-color]');
 			return {
 				swatch: shell.querySelector('[data-hui-affix-swatch]').value,
@@ -281,9 +148,9 @@ func TestE2E_ColorSyncsBothWays(t *testing.T) {
 	}
 
 	// Real typing into the hex field, replacing what was selected.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-color] [data-hui-affix-input]').select()`, nil),
-		chromedp.SendKeys(`[data-hui-color] [data-hui-affix-input]`, "#abc", chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-color] [data-hui-affix-input]').select()`),
+		chromedp.SendKeys(chromedp.CSS(`[data-hui-color] [data-hui-affix-input]`), "#abc"),
 	); err != nil {
 		t.Fatalf("typing a short hex: %v", err)
 	}
@@ -295,9 +162,9 @@ func TestE2E_ColorSyncsBothWays(t *testing.T) {
 		t.Fatal("a parseable hex left data-invalid on the shell")
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-color] [data-hui-affix-input]').select()`, nil),
-		chromedp.SendKeys(`[data-hui-color] [data-hui-affix-input]`, "var(--x)", chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-color] [data-hui-affix-input]').select()`),
+		chromedp.SendKeys(chromedp.CSS(`[data-hui-color] [data-hui-affix-input]`), "var(--x)"),
 	); err != nil {
 		t.Fatalf("typing a token reference: %v", err)
 	}
@@ -311,11 +178,11 @@ func TestE2E_ColorSyncsBothWays(t *testing.T) {
 
 	// From the swatch: there is no way to type into a colour picker, so
 	// its input event is dispatched the way the picker itself fires it.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const swatch = document.querySelector('[data-hui-affix-swatch]');
 		swatch.value = '#00ff00';
 		swatch.dispatchEvent(new Event('input', {bubbles: true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("picking a colour: %v", err)
 	}
 	probe()
@@ -350,7 +217,7 @@ func TestE2E_WhenHidesDisablesAndRestores(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const region = document.querySelector('[data-hui-when]');
 			const input = document.getElementById('detail');
 			const page = document.getElementById('pageoff');
@@ -379,11 +246,11 @@ func TestE2E_WhenHidesDisablesAndRestores(t *testing.T) {
 		t.Fatalf("the page's own disabled button was touched: disabled=%v marked=%v, want disabled and unmarked", state.PageOff, state.PageMark)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const sel = document.querySelector('[name=mode]');
 		sel.value = 'custom';
 		sel.dispatchEvent(new Event('change', {bubbles: true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("changing the watched select: %v", err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('[data-hui-when]').hidden`) {
@@ -422,7 +289,7 @@ func TestE2E_FormErrorsFocusTheSummaryOnce(t *testing.T) {
 		t.Fatal("the summary never received focus after load")
 	}
 	var later string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		document.activeElement.blur();
 		window.__gofastr._moduleScanners.headless(document);
 		return document.activeElement.tagName;
@@ -435,10 +302,10 @@ func TestE2E_FormErrorsFocusTheSummaryOnce(t *testing.T) {
 
 	// Replace the form: same errors, new element. Focus must move to
 	// the new summary exactly once.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const host = document.getElementById('host');
 		host.innerHTML = host.innerHTML;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("swapping the form: %v", err)
 	}
 	if !pollTrue(ctx, focused) {
@@ -448,7 +315,7 @@ func TestE2E_FormErrorsFocusTheSummaryOnce(t *testing.T) {
 	// Blur, then hand the same document to the scanner the way the
 	// kernel does after a navigation: the once-guard must hold.
 	var active string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		document.activeElement.blur();
 		window.__gofastr._moduleScanners.headless(document);
 		return document.activeElement.tagName;
@@ -466,7 +333,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 	b := startBehaviorServer(t, string(FileUpload(FileUploadProps{
 		Name: "backup", ID: "backup", Multiple: true,
 		Label: "Drag archives here, or ", CTA: "choose files",
-		Hint: ".tar.gz up to 2 GB", Accept: ".tar.gz",
+		Hint: "Text files", Accept: ".txt, text/csv, text/markdown",
 	}, nil))+string(FileUpload(FileUploadProps{
 		Name: "single", ID: "single",
 		Label: "Drag one archive here, or ", CTA: "choose a file",
@@ -483,28 +350,24 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		chromedptest.MustDof(t, ctx, "reading the drop zone", chromedptest.EvalInto(`(() => {
 			const root = document.querySelector('[data-hui-drop]');
 			return {
 				items: [...root.querySelectorAll('[data-hui-drop-list] li')].map((li) => li.textContent),
 				status: root.querySelector('[data-hui-drop-status]').textContent,
 				count: document.getElementById('backup').files.length,
 			};
-		})()`, &state)); err != nil {
-			t.Fatalf("reading the drop zone: %v", err)
-		}
+		})()`, &state))
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedptest.MustDof(t, ctx, "choosing two files", chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['a'], 'one.txt', {type: 'text/plain'}));
 		dt.items.add(new File(['b'], 'two.txt', {type: 'text/plain'}));
 		const input = document.getElementById('backup');
 		input.files = dt.files;
 		input.dispatchEvent(new Event('change', {bubbles: true}));
-	})()`, nil)); err != nil {
-		t.Fatalf("choosing two files: %v", err)
-	}
+	})()`))
 	probe()
 	if len(state.Items) != 2 || state.Items[0] != "one.txt" || state.Items[1] != "two.txt" {
 		t.Fatalf("two files listed %v, want one.txt and two.txt", state.Items)
@@ -513,15 +376,13 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 		t.Fatalf("the many sentence was %q, want %q", state.Status, want)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedptest.MustDof(t, ctx, "choosing one file", chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['a'], 'solo.csv', {type: 'text/csv'}));
 		const input = document.getElementById('backup');
 		input.files = dt.files;
 		input.dispatchEvent(new Event('change', {bubbles: true}));
-	})()`, nil)); err != nil {
-		t.Fatalf("choosing one file: %v", err)
-	}
+	})()`))
 	probe()
 	if len(state.Items) != 1 || state.Items[0] != "solo.csv" {
 		t.Fatalf("one file listed %v, want solo.csv", state.Items)
@@ -532,15 +393,13 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 
 	// A drop on the zone assigns the files and repaints the list, the
 	// path a reader who never opens the picker takes.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedptest.MustDof(t, ctx, "dropping on the zone", chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['x'], 'dropped.md', {type: 'text/markdown'}));
 		dt.items.add(new File(['y'], 'second.md', {type: 'text/markdown'}));
 		document.querySelector('[data-hui-drop]')
 			.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: dt}));
-	})()`, nil)); err != nil {
-		t.Fatalf("dropping on the zone: %v", err)
-	}
+	})()`))
 	probe()
 	if state.Count != 2 {
 		t.Fatalf("the drop left %d files on the input, want 2", state.Count)
@@ -557,7 +416,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 		Count  int    `json:"count"`
 		Status string `json:"status"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedptest.MustDof(t, ctx, "dropping two files on a single-file zone", chromedptest.EvalInto(`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['x'], 'first.md', {type: 'text/markdown'}));
 		dt.items.add(new File(['y'], 'extra.md', {type: 'text/markdown'}));
@@ -567,11 +426,161 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 			count: document.getElementById('single').files.length,
 			status: root.querySelector('[data-hui-drop-status]').textContent,
 		};
-	})()`, &single)); err != nil {
-		t.Fatalf("dropping two files on a single-file zone: %v", err)
-	}
+	})()`, &single))
 	if single.Count != 1 || single.Status != "first.md selected." {
 		t.Fatalf("a single-file zone took %d files and said %q, want one file and its sentence", single.Count, single.Status)
+	}
+}
+
+// A file over the limit is refused beside the picker and leaves the
+// input; the next pick takes the refusal away, and Remove empties it.
+// Until one of them happens the form does not go out without the file.
+func TestE2E_DropRefusesALargeFileAndTakesOneBack(t *testing.T) {
+	b := startBehaviorServer(t, `<form id="f" onsubmit="event.preventDefault(); window.__sent = (window.__sent || 0) + 1"><div data-hui-field>`+string(FileUpload(FileUploadProps{
+		Name: "backup", ID: "backup", Label: "Drag an archive here, or ", CTA: "choose a file", MaxMB: 1, Clearable: true,
+	}, nil))+`</div><button>Send</button></form>`)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr) {
+		t.Fatal("the module never loaded")
+	}
+	pick := func(name string, size int) string {
+		t.Helper()
+		var got string
+		chromedptest.MustDof(t, ctx, "choosing "+name, chromedptest.EvalInto(fmt.Sprintf(`(() => {
+			const dt = new DataTransfer(), input = document.getElementById('backup');
+			if (%[2]d) { dt.items.add(new File([new Uint8Array(%[2]d)], %[1]q)); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }
+			else document.querySelector('[data-hui-drop-clear]').click();
+			const err = document.querySelector('[data-hui-field] > [data-hui-field-error]');
+			window.__sent = 0;
+			document.getElementById('f').requestSubmit();
+			return [input.files.length, document.querySelector('[data-hui-drop-clear]').hidden, err ? err.textContent : '', window.__sent].join('|');
+		})()`, name, size), &got))
+		return got
+	}
+	for _, step := range []struct {
+		name string
+		size int
+		want string
+	}{
+		{"big.zip", 3<<20 - 5, "0|false|big.zip is 3 MB, which is too large. Choose a smaller file.|0"},
+		{"small.zip", 100, "1|false||1"},
+		{"", 0, "0|true||1"},
+		{"big.zip", 3<<20 - 5, "0|false|big.zip is 3 MB, which is too large. Choose a smaller file.|0"},
+		{"", 0, "0|true||1"},
+	} {
+		if got := pick(step.name, step.size); got != step.want {
+			t.Errorf("after %q: %q, want %q", step.name, got, step.want)
+		}
+	}
+}
+
+// A file chosen before the module loads is checked as it arrives, and a
+// refusal tells the page's other change listeners the field is empty.
+func TestE2E_LateUploadCheckAnnouncesTheEmptyField(t *testing.T) {
+	b := startBehaviorServer(t, `<div data-hui-field>`+string(FileUpload(FileUploadProps{
+		Name: "backup", ID: "backup", Label: "Drag an archive here", Accept: ".zip", Clearable: true,
+	}, nil))+`</div><script>{
+		const dt = new DataTransfer(), input = document.getElementById('backup');
+		dt.items.add(new File(['a'], 'notes.txt', {type: 'text/plain'}));
+		input.files = dt.files;
+		document.addEventListener('change', e => { window.__heard = e.target.files.length; });
+	}</script>`)
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+		t.Fatal("the modules never loaded")
+	}
+	got := evalString(t, ctx, `[document.getElementById('backup').files.length, window.__heard,
+		document.querySelectorAll('[data-hui-drop-error]').length, document.querySelector('[data-hui-drop-list]').children.length].join('|')`)
+	if got != "0|0|1|0" {
+		t.Errorf("files|files other listeners saw|errors|names = %s, want 0|0|1|0", got)
+	}
+}
+
+// Every refused file holds its form back, not only the first one's: a
+// field with no Remove button cannot, and the next one still does.
+func TestE2E_EveryRefusedFileHoldsTheForm(t *testing.T) {
+	field := func(id string, clearable bool) string {
+		return `<div data-hui-field>` + string(FileUpload(FileUploadProps{
+			Name: id, ID: id, Label: "Drag " + id, Accept: ".zip", Clearable: clearable,
+		}, nil)) + `</div>`
+	}
+	// The third field belongs to the form from outside it.
+	outside := strings.Replace(field("three", true), `<input `, `<input form="f" `, 1)
+	b := startBehaviorServer(t, `<form id="f" onsubmit="event.preventDefault(); window.__sent = 1">`+field("one", false)+field("two", true)+`<button>Send</button></form>`+outside)
+	ctx := behaviorPage(t, b)
+	// formerrors clears a field's error as the reader changes it, and must
+	// leave the one this pick just caused.
+	if !pollTrue(ctx, `(window.__gofastr.loadModule('formerrors'), true)`) ||
+		!pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload'] && !!window.__gofastr.loadedModules.formerrors`) {
+		t.Fatal("the modules never loaded")
+	}
+	got := evalString(t, ctx, `(() => {
+		window.__sent = 0;
+		const pick = (id) => {
+			const dt = new DataTransfer(), input = document.getElementById(id);
+			dt.items.add(new File(['a'], 'notes.txt', {type: 'text/plain'}));
+			input.files = dt.files;
+			input.dispatchEvent(new Event('change', {bubbles: true}));
+			return input;
+		};
+		pick('one');
+		pick('two');
+		const f = document.getElementById('f');
+		f.requestSubmit();
+		const errors = document.querySelectorAll('[data-hui-drop-error]').length;
+		document.querySelector('#f [data-hui-drop-clear]:not([hidden])')?.click();
+		pick('three');
+		f.requestSubmit();
+		const held = errors + '|' + window.__sent;
+		// A release behind this module never sent the type sentence.
+		document.getElementById('one').closest('[data-hui-drop]').removeAttribute('data-hui-drop-type');
+		let threw = '';
+		window.addEventListener('error', e => { threw = e.message; });
+		return [held, pick('one').files.length, threw].join('|');
+	})()`)
+	if got != "2|0|1|" {
+		t.Errorf("errors|sent|files kept by a field with no type sentence|its error = %s, want 2|0|1|", got)
+	}
+}
+
+// A form's reset empties its file field, so what was said about its files goes too: the refusal that held the
+// form back, Remove and the list of names. Another form's field keeps its own.
+func TestE2E_DropFollowsAFormReset(t *testing.T) {
+	form := func(id string) string {
+		return `<form id="` + id + `" onsubmit="event.preventDefault(); window.__sent = this.id"><div data-hui-field>` + string(FileUpload(FileUploadProps{
+			Name: "file", ID: "file-" + id, Label: "Drag a file here", MaxMB: 1, Clearable: true,
+		}, nil)) + `</div><button>Send</button></form>`
+	}
+	b := startBehaviorServer(t, form("f")+form("g"))
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, moduleLoadedExpr+` && !!window.__gofastr.loadedModules['headless-upload']`) {
+		t.Fatal("the modules never loaded")
+	}
+	pick := func(id string, size int) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{ const dt = new DataTransfer(), input = document.getElementById(%q); dt.items.add(new File([new Uint8Array(%d)], 'plan.zip')); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`, "file-"+id, size))
+	}
+	state := func(id string) string {
+		return `(() => { const f = document.getElementById('` + id + `'); return [f.querySelector('input').files.length, f.querySelector('[data-hui-drop-clear]').hidden, f.querySelectorAll('[data-hui-field-error]').length, f.querySelector('[data-hui-drop-list]').children.length].join('|'); })()`
+	}
+	for _, size := range []int{3 << 20, 100} {
+		chromedptest.MustDo(t, ctx, pick("f", size), pick("g", 100), chromedp.Evaluate[chromedp.Void](`document.getElementById('f').reset()`))
+		if !pollTrue(ctx, state("f")+` === '0|true|0|0'`) {
+			var got string
+			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(state("f"), &got))
+			t.Errorf("a file of %d bytes, then a reset: files|Remove hidden|errors|names = %s", size, got)
+		}
+		var other, sent string
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(state("g"), &other), chromedptest.EvalInto(`(window.__sent = '', document.getElementById('f').requestSubmit(), window.__sent)`, &sent))
+		if other != "1|false|0|1" || sent != "f" {
+			t.Errorf("the other form reads %s; the reset form sent %q", other, sent)
+		}
+	}
+	// A reset somebody cancels empties nothing.
+	var kept string
+	chromedptest.MustDo(t, ctx, pick("f", 100), chromedp.Evaluate[chromedp.Void](`{ const f = document.getElementById('f'); f.addEventListener('reset', (e) => e.preventDefault()); f.reset(); }`),
+		chromedptest.EvalInto(`new Promise((r) => setTimeout(() => r(`+state("f")+`), 50))`, &kept, chromedp.EvalAwaitPromise))
+	if kept != "1|false|0|1" {
+		t.Errorf("after a cancelled reset: %s", kept)
 	}
 }
 
@@ -588,8 +597,8 @@ func TestE2E_ActionFailureIsAnnounced(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-hui-action]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-hui-action]`)),
 	); err != nil {
 		t.Fatalf("clicking the action: %v", err)
 	}
@@ -598,9 +607,9 @@ func TestE2E_ActionFailureIsAnnounced(t *testing.T) {
 		t.Fatal("the status span never said the failure sentence from the root")
 	}
 	var sentence, state string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-action-status]').textContent`, &sentence),
-		chromedp.Evaluate(`document.querySelector('[data-hui-action]').getAttribute('data-state')`, &state),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-hui-action-status]').textContent`, &sentence),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-action]').getAttribute('data-state')`, &state),
 	); err != nil {
 		t.Fatalf("reading the outcome: %v", err)
 	}
@@ -625,8 +634,8 @@ func TestE2E_ToggleFailureIsAnnounced(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-hui-action]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-hui-action]`)),
 	); err != nil {
 		t.Fatalf("clicking the toggle: %v", err)
 	}
@@ -651,15 +660,15 @@ func TestE2E_ActionRebindsAfterSwap(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('region').innerHTML = `+"`"+string(OptimisticAction(OptimisticActionProps{
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('region').innerHTML = `+"`"+string(OptimisticAction(OptimisticActionProps{
 			Endpoint: "/__hui/ok", IdleLabel: "Join", SuccessLabel: "Joined",
-		}, nil))+"`", nil),
+		}, nil))+"`"),
 	); err != nil {
 		t.Fatalf("swapping the region: %v", err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-hui-action]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-hui-action]`)),
 	); err != nil {
 		t.Fatalf("clicking the new button: %v", err)
 	}
@@ -667,8 +676,8 @@ func TestE2E_ActionRebindsAfterSwap(t *testing.T) {
 		t.Fatal("the swapped-in action button never committed")
 	}
 	var label string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-action-done]').textContent`, &label),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[data-hui-action-done]').textContent`, &label),
 	); err != nil {
 		t.Fatalf("reading the committed label: %v", err)
 	}
@@ -691,14 +700,14 @@ func TestE2E_SystemDismissIsRemembered(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Click(`[data-hui-system-dismiss]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`[data-hui-system-dismiss]`))); err != nil {
 		t.Fatalf("clicking dismiss: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-system]').hidden`) {
 		t.Fatal("the banner was never hidden by its dismiss")
 	}
 	var stored string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`sessionStorage.getItem('hui.system.dismissed')`, &stored)); err != nil {
 		t.Fatalf("reading the session store: %v", err)
 	}
@@ -708,10 +717,10 @@ func TestE2E_SystemDismissIsRemembered(t *testing.T) {
 
 	// The same banner, shown again by a swap of the same markup: it
 	// must arrive hidden.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const host = document.getElementById('host');
 		host.innerHTML = host.innerHTML;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("swapping the banner back in: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-system]').hidden`) {
@@ -733,7 +742,7 @@ func TestE2E_OfflineBannerFollowsTheConnection(t *testing.T) {
 	}
 
 	var hidden []bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const banner = document.querySelector('[data-hui-system-offline]');
 		const hidden = [];
 		const fire = (connected, retryCount) => {
@@ -778,11 +787,11 @@ func TestE2E_WhenOutsideTheFormsFollowsTheFirstControl(t *testing.T) {
 
 	set := func(id, val string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 			const sel = document.getElementById('`+id+`');
 			sel.value = '`+val+`';
 			sel.dispatchEvent(new Event('change', {bubbles: true}));
-		})()`, nil)); err != nil {
+		})()`)); err != nil {
 			t.Fatalf("changing %s: %v", id, err)
 		}
 	}
@@ -795,7 +804,7 @@ func TestE2E_WhenOutsideTheFormsFollowsTheFirstControl(t *testing.T) {
 		t.Fatal("changing the first control in document order never showed the region — it is frozen out of every form's sync")
 	}
 	var disabled bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('outside-detail').disabled`, &disabled)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('outside-detail').disabled`, &disabled)); err != nil {
 		t.Fatalf("reading the control: %v", err)
 	}
 	if disabled {
@@ -819,11 +828,11 @@ func TestE2E_WhenWatchesAControlOutsideItsForm(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('[data-hui-when]').hidden`) {
 		t.Fatal("the region was never hidden for the unwatched value")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const sel = document.getElementById('free-mode');
 		sel.value = 'custom';
 		sel.dispatchEvent(new Event('change', {bubbles: true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("changing the form-less switch: %v", err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('[data-hui-when]').hidden`) {
@@ -858,7 +867,7 @@ func TestE2E_NestedWhenRegionsBuryTheInnerOne(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const regions = document.querySelectorAll('[data-hui-when]');
 			return {
 				outer: regions[0].hidden,
@@ -879,11 +888,11 @@ func TestE2E_NestedWhenRegionsBuryTheInnerOne(t *testing.T) {
 
 	set := func(id, val string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 			const sel = document.getElementById('`+id+`');
 			sel.value = '`+val+`';
 			sel.dispatchEvent(new Event('change', {bubbles: true}));
-		})()`, nil)); err != nil {
+		})()`)); err != nil {
 			t.Fatalf("changing %s: %v", id, err)
 		}
 	}
@@ -923,8 +932,8 @@ func TestE2E_AControlInsertedIntoAHiddenRegionIsDisabled(t *testing.T) {
 	if !pollTrue(ctx, `document.getElementById('hideout').hidden`) {
 		t.Fatal("the region was never hidden for the unwatched value")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('hideout')
-		.insertAdjacentHTML('beforeend', '<input name="late" id="late-in-hidden">')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('hideout')
+		.insertAdjacentHTML('beforeend', '<input name="late" id="late-in-hidden">')`)); err != nil {
 		t.Fatalf("inserting into the hidden region: %v", err)
 	}
 	const disabled = `document.getElementById('late-in-hidden').disabled`
@@ -962,7 +971,7 @@ func TestE2E_OfflineBannerIgnoresTheDismissedSet(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		sessionStorage.setItem('hui.system.dismissed', '["sys-off2"]');
 		window.__gofastr.sseStatus = {connected: false, lastEventAt: 1, retryCount: 2};
 		// A sentinel the reload wipes. Polling for the module alone
@@ -972,7 +981,7 @@ func TestE2E_OfflineBannerIgnoresTheDismissedSet(t *testing.T) {
 		// booted — window.__gofastr undefined, under CI load only.
 		window.__preReload = true;
 		location.reload();
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("seeding the dismissed set and reloading: %v", err)
 	}
 	if !pollTrue(ctx, `!window.__preReload && `+moduleLoadedExpr) {
@@ -984,20 +993,20 @@ func TestE2E_OfflineBannerIgnoresTheDismissedSet(t *testing.T) {
 	// banner, and an island swap that renders it again — even shown,
 	// which a hostile render could ship — must not let the stale
 	// dismissal hide it.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__gofastr.sseStatus = {connected: false, lastEventAt: 1, retryCount: 2};
 		document.dispatchEvent(new CustomEvent('gofastr:sse-status',
 			{detail: window.__gofastr.sseStatus}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("driving the connection: %v", err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('[data-hui-system-offline]').hidden`) {
 		t.Fatal("the offline banner never showed for a lost connection")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const host = document.getElementById('host');
 		host.innerHTML = host.innerHTML.replace(' hidden=""', '');
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("re-rendering the banner shown: %v", err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('[data-hui-system-offline]').hidden`) {
@@ -1019,11 +1028,11 @@ func TestE2E_OfflineBannerReadsTheConnectionItMissed(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__gofastr.sseStatus = {connected: false, lastEventAt: 1, retryCount: 1};
 		const host = document.getElementById('host');
 		host.innerHTML = host.innerHTML;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("losing the link and re-rendering the banner: %v", err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('[data-hui-system-offline]').hidden`) {
@@ -1031,11 +1040,11 @@ func TestE2E_OfflineBannerReadsTheConnectionItMissed(t *testing.T) {
 	}
 	// The mirrored state is re-read on every arrival: a swap while
 	// reconnected keeps it hidden.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__gofastr.sseStatus.connected = true;
 		const host = document.getElementById('host');
 		host.innerHTML = host.innerHTML;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("reconnecting and re-rendering: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-system-offline]').hidden`) {
@@ -1058,7 +1067,7 @@ func TestE2E_FormErrorsFocusWhenTheSummaryArrivesLater(t *testing.T) {
 	}
 	const focused = `document.activeElement === document.querySelector('#host [role="alert"][tabindex="-1"]')`
 	var moved bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(focused, &moved)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(focused, &moved)); err != nil {
 		t.Fatalf("reading focus: %v", err)
 	}
 	if moved {
@@ -1067,13 +1076,13 @@ func TestE2E_FormErrorsFocusWhenTheSummaryArrivesLater(t *testing.T) {
 	summary := ValidationSummary(ValidationSummaryProps{
 		ID: "later-errors", Errors: []FieldError{{For: "later-name", Message: "Name is required."}},
 	}, nil)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('plain')
-		.outerHTML = `+"`"+string(summary)+"`", nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('plain')
+		.outerHTML = `+"`"+string(summary)+"`")); err != nil {
 		t.Fatalf("swapping the plain message for a summary: %v", err)
 	}
 	// The kernel's post-navigation pass hands the whole document to
 	// the scanner; the swap itself may carry no form element at all.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr._moduleScanners.headless(document)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.headless(document)`)); err != nil {
 		t.Fatalf("rescanning: %v", err)
 	}
 	if !pollTrue(ctx, focused) {
@@ -1094,26 +1103,26 @@ func TestE2E_DropFollowsAReplacedInput(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const old = document.getElementById('backup2');
 		const fresh = old.cloneNode(false);
 		old.replaceWith(fresh);
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("replacing the input: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['x'], 'after-swap.md', {type: 'text/markdown'}));
 		document.querySelector('[data-hui-drop]')
 			.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: dt}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("dropping after the swap: %v", err)
 	}
 	var state struct {
 		Count int    `json:"count"`
 		First string `json:"first"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const root = document.querySelector('[data-hui-drop]');
 		return {
 			count: document.getElementById('backup2').files.length,
@@ -1152,15 +1161,15 @@ func TestE2E_HostileFilenameLandsAsText(t *testing.T) {
 		Els    int      `json:"els"`
 		Canary string   `json:"canary"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const dt = new DataTransfer();
 			dt.items.add(new File(['x'], `+string(mustJSON(payload))+`, {type: 'text/plain'}));
 			const input = document.getElementById('evil');
 			input.files = dt.files;
 			input.dispatchEvent(new Event('change', {bubbles: true}));
-		})()`, nil),
-		chromedp.Evaluate(`(() => {
+		})()`),
+		chromedptest.EvalInto(`(() => {
 			const root = document.querySelector('[data-hui-drop]');
 			return {
 				items: [...root.querySelectorAll('[data-hui-drop-list] li')].map((li) => li.textContent),
@@ -1204,26 +1213,26 @@ func TestE2E_AZoneInsertedAfterLoadIsArmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('main')
-		.insertAdjacentHTML('beforeend', '<div id="latezone">'+`+string(late)+`+'</div>')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('main')
+		.insertAdjacentHTML('beforeend', '<div id="latezone">'+`+string(late)+`+'</div>')`)); err != nil {
 		t.Fatalf("inserting a zone late: %v", err)
 	}
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the late marker never loaded the module through the insertion scan")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['x'], 'injected.txt', {type: 'text/plain'}));
 		const root = document.getElementById('latezone').querySelector('[data-hui-drop]');
 		root.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: dt}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("dropping on the late zone: %v", err)
 	}
 	var state struct {
 		Count int    `json:"count"`
 		First string `json:"first"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const root = document.getElementById('latezone').querySelector('[data-hui-drop]');
 		return {
 			count: document.getElementById('late-files').files.length,
@@ -1272,8 +1281,8 @@ func TestE2E_IslandFormFailureFocusesTheSummary(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#isle button[type="submit"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#isle button[type="submit"]`)),
 	); err != nil {
 		t.Fatalf("clicking submit: %v", err)
 	}
@@ -1300,8 +1309,8 @@ func TestE2E_LateMarkupIsBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('main')
-		.insertAdjacentHTML('beforeend', '<div id="late">'+`+string(late)+`+'</div>')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('main')
+		.insertAdjacentHTML('beforeend', '<div id="late">'+`+string(late)+`+'</div>')`)); err != nil {
 		t.Fatalf("inserting a password late: %v", err)
 	}
 	if !pollTrue(ctx, moduleLoadedExpr) {
@@ -1310,7 +1319,7 @@ func TestE2E_LateMarkupIsBound(t *testing.T) {
 	if n := b.hits.Load(); n != 1 {
 		t.Fatalf("headless.js fetched %d times for the late marker, want 1", n)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#late [data-hui-reveal]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#late [data-hui-reveal]`))); err != nil {
 		t.Fatalf("clicking the late reveal: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#late [data-hui-affix-input]').type === 'text'`) {
@@ -1345,7 +1354,7 @@ func TestE2E_ASwapThatRestoresTheGatingValueUnburiesTheInnerRegion(t *testing.T)
 	// region with them. No input or change event fires, as none does
 	// for an island swap; only the arrival pass sees it.
 	js := `document.getElementById('swap').outerHTML = ` + "`" + radios("custom") + "`"
-	if err := chromedp.Run(ctx, chromedp.Evaluate(js, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](js)); err != nil {
 		t.Fatalf("swapping the radios: %v", err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('outer').hidden`) {
@@ -1379,7 +1388,7 @@ func TestE2E_WhenOutsideTheFormsPrefersTheLooseControl(t *testing.T) {
 	if !pollTrue(ctx, `document.getElementById('pro-only').hidden`) {
 		t.Fatal("the region followed the form's select instead of the loose radios")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#loose-pro`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`loose-pro`))); err != nil {
 		t.Fatalf("clicking the loose radio: %v", err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('pro-only').hidden`) {
@@ -1406,7 +1415,7 @@ func TestE2E_WhenFollowsAFormAssociatedControlOutsideTheFormElement(t *testing.T
 	if !pollTrue(ctx, `document.getElementById('owned').hidden`) {
 		t.Fatal("the region followed the loose decoy instead of the control the form owns through form=")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const s = document.getElementById('assoc'); s.value = 'custom'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => { const s = document.getElementById('assoc'); s.value = 'custom'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`)); err != nil {
 		t.Fatalf("changing the associated select: %v", err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('owned').hidden`) {
@@ -1449,7 +1458,7 @@ func TestE2E_TheKernelArmsTheModuleOnASwappedSignalRegion(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#sorter`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`sorter`))); err != nil {
 		t.Fatalf("clicking the island anchor: %v", err)
 	}
 	const focused = `document.activeElement === document.querySelector('#isle [role="alert"][tabindex="-1"]')`
@@ -1460,7 +1469,7 @@ func TestE2E_TheKernelArmsTheModuleOnASwappedSignalRegion(t *testing.T) {
 		Gone   bool   `json:"gone"`
 		Search string `json:"search"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => ({
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => ({
 		gone: !document.getElementById('before'),
 		search: location.search,
 	}))()`, &swapped)); err != nil {
@@ -1522,8 +1531,8 @@ func TestE2E_IslandSortRestoresFocusAndAnnounces(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#isle [data-hui-table-sort="name"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#isle [data-hui-table-sort="name"]`)),
 	); err != nil {
 		t.Fatalf("clicking the sort anchor: %v", err)
 	}
@@ -1549,11 +1558,11 @@ func TestE2E_IslandSortRestoresFocusAndAnnounces(t *testing.T) {
 	}
 	if !pollTrue(ctx, `document.querySelector('#isle [data-hui-table-status]').textContent === 'Sorted by Name, descending SENTINEL window'`) {
 		var status string
-		chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#isle [data-hui-table-status]').textContent`, &status))
+		chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#isle [data-hui-table-status]').textContent`, &status))
 		t.Fatalf("the status does not carry the endpoint's sentence, got %q", status)
 	}
 	var search string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.search`, &search)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.search`, &search)); err != nil {
 		t.Fatal(err)
 	}
 	if search != "?dir=desc&sort=name" {
@@ -1580,8 +1589,8 @@ func TestE2E_IslandSortFallsBackToTheScrollRegion(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#isle [data-hui-table-sort="name"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#isle [data-hui-table-sort="name"]`)),
 	); err != nil {
 		t.Fatalf("clicking the sort anchor: %v", err)
 	}
@@ -1639,8 +1648,8 @@ func TestE2E_IslandPageTurnRestoresFocusOnThePageAnchor(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#isle [data-hui-page="2"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#isle [data-hui-page="2"]`)),
 	); err != nil {
 		t.Fatalf("clicking the page-2 anchor: %v", err)
 	}
@@ -1662,11 +1671,11 @@ func TestE2E_IslandPageTurnRestoresFocusOnThePageAnchor(t *testing.T) {
 	}
 	if !pollTrue(ctx, `document.querySelector('#isle [data-hui-table-status]').textContent.includes('PAGE TWO SENTINEL')`) {
 		var status string
-		chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#isle [data-hui-table-status]').textContent`, &status))
+		chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#isle [data-hui-table-status]').textContent`, &status))
 		t.Fatalf("the status does not carry the endpoint's sentence, got %q", status)
 	}
 	var search string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.search`, &search)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.search`, &search)); err != nil {
 		t.Fatal(err)
 	}
 	if search != "?p=2" {
@@ -1692,8 +1701,8 @@ func TestE2E_IslandPageTurnFallsBackToTheCurrentPage(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#isle [data-hui-page="3"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#isle [data-hui-page="3"]`)),
 	); err != nil {
 		t.Fatalf("clicking the page-3 anchor: %v", err)
 	}
@@ -1737,8 +1746,8 @@ func TestE2E_PlainTableSortIsTheRouters(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded — a plain table's data-hui-table marker must load it")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-hui-table] th a`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-hui-table] th a`)),
 	); err != nil {
 		t.Fatalf("clicking the plain sort anchor: %v", err)
 	}
@@ -1750,7 +1759,7 @@ func TestE2E_PlainTableSortIsTheRouters(t *testing.T) {
 	}
 	if !pollTrue(ctx, `location.search === '?dir=desc&sort=name'`) {
 		var search string
-		chromedp.Run(ctx, chromedp.Evaluate(`location.search`, &search))
+		chromedp.Do(ctx, chromedptest.EvalInto(`location.search`, &search))
 		t.Fatalf("the navigation never happened, got %q", search)
 	}
 	if !pollTrue(ctx, `!window.__gofastr || !window.__gofastr._huiTableSwap`) {
@@ -1777,8 +1786,8 @@ func TestE2E_IslandSortSameSignalRestoresClickedRegion(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#second [data-hui-table-sort="name"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#second [data-hui-table-sort="name"]`)),
 	); err != nil {
 		t.Fatalf("clicking the second table's sort anchor: %v", err)
 	}
@@ -1811,30 +1820,30 @@ func TestE2E_FailedSortThenRefreshDoesNotRestoreFocus(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#isle [data-hui-table-sort="name"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#isle [data-hui-table-sort="name"]`)),
 	); err != nil {
 		t.Fatalf("clicking the sort anchor: %v", err)
 	}
 	if !pollTrue(ctx, `!!window.__gofastr._huiTableSwap`) {
 		t.Fatal("the failed sort did not leave the pending record for the next-act test")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#refresh`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`refresh`)),
 	); err != nil {
 		t.Fatalf("clicking the refresh RPC: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#isle [data-hui-table-announcement]').getAttribute('data-hui-table-announcement').includes('REFRESH ANSWER')`) {
 		t.Fatal("the refresh RPC did not replace the signal region")
 	}
-	if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 		t.Fatalf("waiting for the refresh answer to settle: %v", err)
 	}
 	var state struct {
 		Status      string `json:"status"`
 		NameFocused bool   `json:"nameFocused"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const root = document.querySelector('#isle');
 		const name = root.querySelector('[data-hui-table-sort="name"]');
 		return {
@@ -1865,7 +1874,7 @@ func TestE2E_ExpiredTableSortDoesNotRestoreFocus(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const table = document.querySelector('#isle [data-hui-table]');
 		window.__gofastr._huiTableSwap = [
 			'data-hui-table-sort',
@@ -1874,20 +1883,20 @@ func TestE2E_ExpiredTableSortDoesNotRestoreFocus(t *testing.T) {
 			performance.now() - 30001,
 		];
 		void fetch('/__hui/age').then(r => r.text()).then(html => window.__gofastr.setSignal('apps', html));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("starting the aged signal swap: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#isle [data-hui-table-announcement]').getAttribute('data-hui-table-announcement').includes('EXPIRED ANSWER')`) {
 		t.Fatal("the aged signal swap did not arrive")
 	}
-	if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 		t.Fatalf("waiting for the aged answer to settle: %v", err)
 	}
 	var state struct {
 		Status      string `json:"status"`
 		NameFocused bool   `json:"nameFocused"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const root = document.querySelector('#isle');
 		const name = root.querySelector('[data-hui-table-sort="name"]');
 		return {
@@ -1926,7 +1935,7 @@ func TestE2E_SwappedToastKeepsStackTimers(t *testing.T) {
 	if !pollTrue(ctx, armed) {
 		t.Fatal("the stack's toast never armed its timer")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#swapper`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`swapper`))); err != nil {
 		t.Fatalf("clicking the swap anchor: %v", err)
 	}
 	const swappedWhileAlive = `!!document.querySelector('#isle #toast-b[data-hui-toast-id]') &&
@@ -1972,14 +1981,14 @@ func TestE2E_ReswappedToastArmsAfresh(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr && window.__gofastr._toastTimers && window.__gofastr._toastTimers.size === 1)`) {
 		t.Fatal("the stack's toast never armed its timer")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#swapper`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`swapper`))); err != nil {
 		t.Fatalf("first swap: %v", err)
 	}
 	const armedB = `window.__gofastr._toastTimers.has('s-kept')`
 	if !pollTrue(ctx, armedB) {
 		t.Fatal("the first swapped toast never armed")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#swapper`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`swapper`))); err != nil {
 		t.Fatalf("second swap: %v", err)
 	}
 	const second = `!!document.getElementById('toast-b') && document.getElementById('toast-b').textContent.includes('Second')`

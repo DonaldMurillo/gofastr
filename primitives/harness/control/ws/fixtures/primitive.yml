@@ -1,0 +1,13 @@
+primitive: harness.control.ws.fixtures
+summary: A builder for raw client WebSocket frames, used by the WebSocket control transport's tests and the harness end-to-end suite.
+code:
+  - framework/internal/wstest/
+invariants:
+  - id: frames-are-valid-client-text-frames
+    rule: MaskedTextFrame returns a final text frame with the mask bit set, the payload length in the shortest RFC 6455 form (7-bit, 16-bit or 64-bit), and a body that unmasks to the payload.
+    enforced_by:
+      - test: framework/internal/wstest.TestMaskedTextFrameIsAValidClientFrame
+  - id: test-only
+    rule: Only _test.go files import wstest, so it never links into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests

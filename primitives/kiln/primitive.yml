@@ -1,0 +1,69 @@
+primitive: kiln
+summary: Kiln authoring and graduation to owned Go.
+code:
+  - kiln/effect/
+  - kiln/freeze/
+  - kiln/internal/responsestatus/
+  - kiln/live/
+  - kiln/render/
+docs:
+  - framework/docs/content/kiln.md
+invariants:
+  - id: html-fallback-does-not-buffer-matched-streams
+    rule: For requests eligible for the HTML fallback, Live passes through non-404 writes, copies and flushes but replaces a final 404 with the host page and only the outer response headers and fallback headers.
+    enforced_by:
+      - test: kiln/live.TestHTMLFallbackStreamsAppRoute
+      - test: kiln/live.TestHTMLFallbackReplacesMatched404
+      - test: kiln/live.TestHTMLFallbackReplaces404AfterEarlyHints
+      - test: kiln/live.TestHTMLFallbackResponseController
+  - id: preview-docs-debug-retain-framework-gates
+    rule: Live mounts enabled aggregate Markdown and debug routes through the framework's shared mounting helper on startup, rebuild and reload; anonymous callers get 401, signed-in callers can read Markdown, and debug requires admin. Disabled routes stay unmounted and aggregate Markdown requires entities.
+    enforced_by:
+      - test: kiln/live.TestLiveDocsDebugRoutes
+  - id: graduation-preserves-json-case
+    rule: Freeze refuses JSON casing the generated app spec cannot express rather than silently changing the preview wire contract.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeJSONCaseContract
+  - id: graduation-refuses-invalid-utf8-values
+    rule: Freeze refuses a string value with invalid UTF-8 and names its app-spec path rather than writing YAML that changes the string.
+    enforced_by:
+      - test: kiln/freeze.TestAppSpecRejectsInvalidUTF8SeedValue
+  - id: graduation-refuses-unrepresentable-keys
+    rule: Freeze names a map key containing control or invisible characters or invalid UTF-8 and returns no app spec.
+    enforced_by:
+      - test: kiln/freeze.TestAppSpecRejectsUnrepresentablePropKeys
+  - id: graduation-preserves-entity-docs
+    rule: Freeze explicitly carries the preview entity-doc setting into generated configuration without changing omitted hand-written app-spec defaults or the UI-doc switch.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeEntityLLMMD
+      - test: cmd/gofastr/internal/appspec.TestDecodeEntityLLMMD
+      - test: cmd/gofastr/internal/appgen.TestGeneratedEntityLLMMDConfig
+      - test: cmd/gofastr/internal/packcmd.TestEntityLLMMDRoundTrip
+      - test: cmd/gofastr/internal/packcmd.TestKilnFreezeEntityLLMMDReachesGeneratedGo
+      - test: cmd/gofastr/internal/appspec.TestEntityLLMMDFreesIndexScreenRoute
+  - id: graduation-warns-on-dropped-debug-endpoints
+    rule: Freeze drops dev-only debug_endpoints with a printed warning, producing the same app spec as debug off; a refused freeze creates no output directory.
+    enforced_by:
+      - test: kiln/freeze.TestFreezeDebugEndpoints
+      - test: kiln/freeze.TestRefusedFreezeCreatesNoDirectory
+  - id: respond-json-rejects-informational-status
+    rule: Kiln respond_json (effect.Resolve and effect.Response.WriteTo) accepts only final HTTP statuses in 200-999 (or 0 defaulting to 200 in WriteTo) and rejects informational 1xx statuses (100-199) so a route never emits an implicit empty 200.
+    enforced_by:
+      - test: kiln/effect.TestInformationalStatusRejected
+      - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
+  - id: routes-refuse-out-of-range-literal-response-status
+    rule: add_route and effect.Resolve share conversion and range checks. Both reject a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and reject other non-null literals. A number rounded to an integer during JSON decoding counts as that integer. Saved routes still replay, and string expressions are checked at request time.
+    enforced_by:
+      - test: kiln/world.TestValidateRouteActionLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteLiteralResponseStatusMatchesResolve
+      - test: kiln/journal.TestReplayLoadsReleasedRouteStatus
+  - id: apply-routes-logs-and-500s-preheader-write-errors
+    rule: Kiln render.Apply route handlers log any Response.WriteTo error and answer 500 when the error happens before response headers are written, rather than letting net/http emit an implicit empty 200; post-header write errors are logged without writing a second header or error body.
+    enforced_by:
+      - test: kiln/render.TestApplyRouteWriteToErrors
+  - id: one-api-prefix-spelling
+    rule: Kiln spells api_prefix through world.CleanAPIPrefix, mountpath.NormalizePrefix without its leading slash, in NormalizeAPIPrefix, the route collision checks, set_app_config, the preview's AppConfig, the PWA deny list and freeze, so each names the path framework.App mounts entity CRUD at.
+    enforced_by:
+      - test: kiln/world.TestAPIPrefixIsTheFrameworkMount
+      - test: kiln/render.TestPWADenyListNamesTheMountedAPIPrefix

@@ -3,26 +3,27 @@
 package update
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/objc"
 )
 
-// darwinPlatform implements Platform on macOS: the running bundle is
-// read through NSBundle (on the main thread, the same hop every other
-// AppKit-adjacent call uses), the signature check is codesign, and the
-// relaunch is `open -n`.
 type darwinPlatform struct {
-	onMain func(func()) error
-	runner CommandRunner
+	onMain  func(func()) error
+	runner  CommandRunner
+	policy  SignaturePolicy
+	warn    func(msg string)
+	running string
 }
 
-// DefaultPlatform returns the darwin platform. onMain hops to the
-// main thread (nil uses objc.Main, the same hop the shell's onMain
-// wraps: the run loop services the dispatch main queue between
-// events, so it works while [NSApp run] owns the thread); runner runs
-// external commands (ExecRunner in production, a fake in tests).
+func (p *darwinPlatform) SetSignaturePolicy(policy SignaturePolicy) { p.policy = policy }
+
+func (p *darwinPlatform) SetWarn(fn func(string)) { p.warn = fn }
+
+// DefaultPlatform returns the darwin platform.
 func DefaultPlatform(onMain func(func()) error, runner CommandRunner) Platform {
 	if runner == nil {
 		runner = ExecRunner{}
@@ -30,13 +31,20 @@ func DefaultPlatform(onMain func(func()) error, runner CommandRunner) Platform {
 	return &darwinPlatform{onMain: onMain, runner: runner}
 }
 
-// hop runs fn on the main thread.
 func (p *darwinPlatform) hop(fn func()) error {
 	if p.onMain != nil {
 		return p.onMain(fn)
 	}
+	if objc.PthreadSelf() == objc.MainThreadID() {
+		// The launch cleanup asks before the shell loads the frameworks and
+		// starts the run loop that objc.Main waits for.
+		objc.OpenFrameworks()
+		fn()
+		return nil
+	}
 	return objc.Main(fn)
 }
+
 func (p *darwinPlatform) Version() string {
 	var v string
 	_ = p.hop(func() {
@@ -58,9 +66,6 @@ func (p *darwinPlatform) Version() string {
 	return v
 }
 
-// Identifier implements Platform: mainBundle's bundleIdentifier (the
-// CFBundleIdentifier the running Info.plist declares), "" when
-// unbundled.
 func (p *darwinPlatform) Identifier() string {
 	var id string
 	_ = p.hop(func() {
@@ -77,8 +82,6 @@ func (p *darwinPlatform) Identifier() string {
 	return id
 }
 
-// Bundle implements Platform: mainBundle's bundlePath when it is a
-// .app directory, ok=false for an unbundled binary.
 func (p *darwinPlatform) Bundle() (string, string, bool) {
 	var path string
 	_ = p.hop(func() {
@@ -102,17 +105,72 @@ func (p *darwinPlatform) Bundle() (string, string, bool) {
 	return name, filepath.Dir(path), true
 }
 
-// VerifySignature implements Platform: codesign --verify --deep
-// --strict refuses a tampered or unsigned bundle.
 func (p *darwinPlatform) VerifySignature(appDir string) error {
-	if err := p.runner.Run("codesign", "--verify", "--deep", "--strict", appDir); err != nil {
+	requirement, err := p.requirement()
+	if err != nil {
 		return err
 	}
-	return nil
+	args := []string{"--verify", "--deep", "--strict"}
+	if requirement != "" {
+		args = append(args, "-R="+requirement)
+	}
+	return p.runner.Run("codesign", append(args, appDir)...)
 }
 
-// Relaunch implements Platform: open -n starts the new bundle in a
-// fresh process before the current one quits.
+func (p *darwinPlatform) requirement() (string, error) {
+	if p.policy.TeamID != "" {
+		return teamRequirement(p.policy.TeamID), nil
+	}
+	running := p.running
+	if running == "" {
+		name, dir, ok := p.Bundle()
+		if !ok {
+			return "", ErrUnsupportedApply
+		}
+		running = filepath.Join(dir, name)
+	}
+	out, err := p.runner.Output("codesign", "-d", "-r-", running)
+	var exit *ExitError
+	switch {
+	case err == nil:
+		if pin := designatedRequirement(string(out)); pin != "" {
+			return pin, nil
+		}
+	case errors.As(err, &exit) && exit.Code == 1 && strings.Contains(exit.Stderr, notSignedMessage):
+	default:
+		return "", fmt.Errorf("%w: the running app's signing identity could not be read: %v", ErrSignature, err)
+	}
+	if !p.policy.AllowAdHoc {
+		return "", fmt.Errorf("%w: the running app has no signing identity to hold the update to (it is ad-hoc signed or unsigned); sign releases with a Developer ID, or set UpdateConfig.MacOSTeamID or MacOSAllowAdHoc", ErrSignature)
+	}
+	if p.warn != nil {
+		p.warn("the running app has no signing identity; this update rests on the feed signature alone")
+	}
+	return "", nil
+}
+
+const notSignedMessage = "code object is not signed at all"
+
+func teamRequirement(teamID string) string {
+	return `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists` +
+		` and certificate leaf[field.1.2.840.113635.100.6.1.13] exists` +
+		` and certificate leaf[subject.OU] = "` + teamID + `"`
+}
+
+func designatedRequirement(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		text, ok := strings.CutPrefix(strings.TrimSpace(line), "designated => ")
+		if !ok {
+			continue
+		}
+		if !strings.Contains(text, "anchor ") {
+			return ""
+		}
+		return text
+	}
+	return ""
+}
+
 func (p *darwinPlatform) Relaunch(appDir string) error {
 	return p.runner.Run("open", "-n", appDir)
 }

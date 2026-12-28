@@ -1,12 +1,11 @@
 package appgen
 
 import (
-	"strings"
-	"testing"
-
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"strings"
+	"testing"
 )
 
 // A spec whose fields collide through an operator suffix (`status` and
@@ -16,6 +15,7 @@ import (
 // the emitter uses, so the spec is refused at generate time naming both
 // fields.
 func TestRenderCLI_SuffixFieldFlagCollision(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{{
 		Name:  "invoices",
 		Table: "invoices",
@@ -28,11 +28,7 @@ func TestRenderCLI_SuffixFieldFlagCollision(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected suffix-collision error for status/status_ne, got nil")
 	}
-	for _, want := range []string{"status", "status_ne", "--status-ne"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error should name %q: %v", want, err)
-		}
-	}
+	assertContains(t, err.Error(), "status", "status_ne", "--status-ne")
 }
 
 // declTypeForType names the declaration spelling of every schema field
@@ -57,11 +53,23 @@ var declTypeForType = map[schema.FieldType]string{
 // matrix over every field type × every suffix, both directions: a flag
 // the server answers 400 must not ship, and one it accepts must not be
 // hidden (the old hardcoded Comparable/Likeable lists did both).
+func checkFilterOpMatrix(t *testing.T, tpe schema.FieldType, declType, table string) {
+	t.Helper()
+	for _, s := range filter.FilterSuffixes {
+		if s.Op == filter.OpIn {
+			continue
+		}
+		flagRow := `{flag: "f-` + strings.TrimPrefix(s.Suffix, "_") + `", param: "f` + s.Suffix + `"`
+		if has := strings.Contains(table, flagRow); has != filter.OpSuitsType(s.Op, tpe) {
+			t.Errorf("type %s: row %q present=%v, want %v", declType, flagRow, has, !has)
+		}
+	}
+}
+
 func TestRenderCLI_FilterFlagsMatchOpMatrix(t *testing.T) {
 	for tpe, declType := range declTypeForType {
 		decls := []framework.EntityDeclaration{{
-			Name:   "things",
-			Table:  "things",
+			Name: "things", Table: "things",
 			Fields: []framework.FieldDeclaration{{Name: "f", Type: declType}},
 		}}
 		spec, err := buildCLISpec(decls, CliOptions{OutDir: "cli", Binary: "myapp", verbs: "list"}, "example.com/app/entities/client")
@@ -70,22 +78,7 @@ func TestRenderCLI_FilterFlagsMatchOpMatrix(t *testing.T) {
 		}
 		var sb strings.Builder
 		renderCLIListTables(&sb, spec.Entities[0])
-		table := sb.String()
-		for _, s := range filter.FilterSuffixes {
-			if s.Op == filter.OpIn {
-				// IN is the bare equality flag's comma-list mode, not a
-				// flag of its own; it suits every type.
-				continue
-			}
-			flagRow := `{flag: "f-` + strings.TrimPrefix(s.Suffix, "_") + `", param: "f` + s.Suffix + `"`
-			if filter.OpSuitsType(s.Op, tpe) {
-				if !strings.Contains(table, flagRow) {
-					t.Errorf("type %s: table lacks the accepted operator's row %q", declType, flagRow)
-				}
-			} else if strings.Contains(table, flagRow) {
-				t.Errorf("type %s: table offers the refused operator's row %q", declType, flagRow)
-			}
-		}
+		checkFilterOpMatrix(t, tpe, declType, sb.String())
 	}
 }
 
@@ -94,6 +87,7 @@ func TestRenderCLI_FilterFlagsMatchOpMatrix(t *testing.T) {
 // "a,b". A list now has its own -in flag bound to the _in param, and the
 // bare flag is equality only.
 func TestRenderCLI_InFlagBindsInParam(t *testing.T) {
+	t.Parallel()
 	posts := renderedCLI(t, defaultCLIOptions())["posts.gen.go"]
 	if !strings.Contains(posts, `{flag: "title-in", param: "title_in"`) {
 		t.Errorf("posts.go has no --title-in flag bound to title_in")
@@ -101,7 +95,5 @@ func TestRenderCLI_InFlagBindsInParam(t *testing.T) {
 	if !strings.Contains(posts, `{flag: "title", param: "title", help: "filter: title equals"}`) {
 		t.Errorf("the bare --title flag is not equality only")
 	}
-	if strings.Contains(posts, "= IN") {
-		t.Errorf("a bare flag still claims a comma list is IN")
-	}
+	assertNotContains(t, posts, "= IN")
 }

@@ -1,0 +1,150 @@
+primitive: uihost
+summary: Serves pages, partials, islands, actions and assets to the runtime, server-rendered first.
+code:
+  - framework/uihost/
+  - framework/internal/layouttest/
+docs:
+  - framework/docs/content/runtime-contract.md
+imports:
+  - deny: framework/gallery
+    from: [framework/uihost]
+    why: The component gallery is a showcase catalog (which pulls image/demo code); uihost is linked into every app and must not pull the gallery in.
+    instead: Mount gallery routes from the host app or cmd/gofastr theme editor instead of importing framework/gallery inside framework/uihost.
+  - deny: framework/sdkdocs
+    from: [framework/uihost]
+    why: The SDK reference documentation site is opt-in host content; uihost must stay free of documentation pages and their assets.
+    instead: Mount framework/sdkdocs from the host app rather than importing it from framework/uihost.
+invariants:
+  - id: layouttest-only-in-tests
+    rule: Only _test.go files import framework/internal/layouttest, so its fixture layouts never link into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
+  - id: in-page-state-stays-on-its-route
+    rule: A screen's own sort, page and filter live in its query string, and a region embedded in a page is an island; neither gets a route of its own.
+    enforced_by:
+      - contract: GOFASTR1004
+    judge: Does this change register a new route for state that belongs to an existing page, such as a page number, sort, tab or expanded region?
+    applies:
+      - framework/gallery/
+      - framework/i18nui/
+      - framework/sdkdocs/
+      - framework/ui/
+      - battery/
+      - examples/
+      - internal/testapps/
+      - cmd/gofastr/
+  - id: color-scheme-meta-is-static
+    rule: Every page the host renders opens its head with one <meta name="color-scheme" content="light dark"> ahead of the color-scheme bootstrap, which updates that meta instead of adding one.
+    enforced_by:
+      - test: framework/uihost.TestColorSchemeMetaIsStatic
+  - id: new-wires-app-not-found-body
+    rule: New gives an app with no NotFound body the host's path-less not-found body, so a 404 outlet renders the screen WithNotFoundScreen configured.
+    enforced_by:
+      - test: framework/uihost.TestOutlet404BeatsComponentStatus
+  - id: app-icon-reconciled-after-options
+    rule: New reconciles WithAppIcons with WithPWA after every option has run, so the configured icons reach a PWA manifest that names none of its own.
+    enforced_by:
+      - test: framework/uihost.TestWithAppIconsFeedsPWAManifest
+      - test: framework/uihost.TestWithAppIconsDoesNotOverrideExplicitPWAIcons
+  - id: dev-scripts-follow-dev-env
+    rule: New adds the livereload script to every page exactly when dev.LiveReloadEnabled reports true.
+    enforced_by:
+      - test: framework/uihost.TestUIHostAutoInjectsLiveReloadScriptWhenDev
+      - test: framework/uihost.TestUIHostOmitsLiveReloadScriptByDefault
+  - id: livereload-runs-before-app-scripts
+    rule: New puts the livereload script ahead of every WithExtraScripts script, so it reads the page's text before an app script can change it.
+    enforced_by:
+      - test: framework/uihost.TestLiveReloadScriptRunsBeforeTheAppsOwn
+      - test: framework/dev.TestHotSwapKeepsANumberTheAppsScriptSet
+  - id: partial-dark-palette-warns
+    rule: New logs one warning naming every color token the active theme's dark palette lacks.
+    enforced_by:
+      - test: framework/uihost.TestBootWarnsOnPartialDarkPalette
+      - test: framework/uihost.TestBootNoWarnOnCompleteDarkPalette
+  - id: low-contrast-theme-warns
+    rule: New logs one warning listing every pair style.ContrastWarnings reports for the active theme, and none for the default theme.
+    enforced_by:
+      - test: framework/uihost.TestBootWarnsOnLowContrastPairs
+  - id: font-preload-follows-the-face
+    rule: WithFontPreload adds one font preload link per web font FontFaceCSS declares a rule for, first per family as FontFaceCSS keeps, at the URL FontFaceCSS names, and drops a URL that fails the head-URL allow-list.
+    enforced_by:
+      - test: framework/uihost.TestWithFontPreload
+  - id: host-shell-lang-precedence
+    rule: A host-built shell takes its language from WithLangFunc, then the app's LangFunc, then the request's negotiated locale, then WithLang, then the app's Lang, then "en".
+    enforced_by:
+      - test: framework/uihost.TestEffectiveLangResolvesConfig
+      - test: framework/uihost.TestLangForPrecedence
+  - id: extra-scripts-same-origin
+    rule: WithExtraScripts drops, with a warning, every src that fails RegisterExternalScript's same-origin grammar.
+    enforced_by:
+      - test: framework/uihost.TestWithExtraScriptsHoldsTheRailGrammar
+  - id: head-urls-allow-listed
+    rule: WithFavicon, WithOpenGraph, WithTwitterCard, WithCanonicalURL and WithPreconnect drop each URL that fails isSafeHeadURL and keep the option's other tags.
+    enforced_by:
+      - test: framework/uihost.TestHeadURLOnFaviconAndPreconnect
+      - test: framework/uihost.TestSweepCoreSocialHeadURLsAllowListed
+  - id: host-screens-refuse-retired-methods
+    rule: WithNotFoundScreen and WithErrorScreen panic on a component that still implements a retired screen method.
+    enforced_by:
+      - test: framework/uihost.TestHostScreensRefuseRetiredScreenMethods
+  - id: trusted-proxies-reach-stream-cap
+    rule: New hands the WithTrustedProxies list to the island manager, so the stream cap counts an anonymous visitor under the X-Forwarded-For address a listed proxy sent.
+    enforced_by:
+      - test: framework/uihost.TestTrustedProxiesReachTheStreamCap
+  - id: no-live-channel-omits-sse-meta
+    rule: A page carries the gofastr-sse meta unless the host was built WithNoLiveChannel.
+    enforced_by:
+      - test: framework/uihost.TestSweepCoreNoLiveChannelOmitsTheSSEMeta
+  - id: page-carries-csrf-meta
+    rule: A page served behind middleware.CSRF carries one <meta name="csrf-token"> whose content is the request's token under MaskCSRFToken, never the raw cookie value, so runtime writers such as live.js send X-CSRF-Token without app code; a page with no token on its context carries none.
+    enforced_by:
+      - test: framework/uihost.TestPageCarriesTheMaskedCSRFToken
+  - id: page-loading-renders-into-every-page
+    rule: WithPageLoading renders its component into every full page inside the data-fui-page-loading container.
+    enforced_by:
+      - test: framework/uihost.TestSweepCorePageLoadingRendersIntoThePage
+  - id: page-llm-md-off-by-default
+    rule: Without WithPublicLLMMD the host serves neither /llm-pages.md nor any screen's llm.md, exact or dynamic.
+    enforced_by:
+      - test: framework/uihost.TestUIHost_PageLLMIndexDisabledByDefault
+      - test: framework/uihost.TestUIHost_PageLLMScreenDocDisabledByDefault
+      - test: framework/uihost.TestDynamicLLMMDGatedByDefault
+  - id: builder-pool-bounded
+    rule: GetBuilder returns an empty builder and PutBuilder keeps no builder whose capacity exceeds 64 KiB.
+    enforced_by:
+      - test: framework/uihost.TestSweepCoreGetBuilderIsEmpty
+      - test: framework/uihost.TestSweepCorePutBuilderDropsLargeBuilders
+  - id: phrase-around-cuts-before-filling
+    rule: phraseAround splits a template at the node's placeholder before it fills params, so a param value holding that placeholder never moves the node.
+    enforced_by:
+      - test: framework/uihost.TestSweepCorePhraseAroundValueCannotPoseAsPlaceholder
+  - id: pages-carry-text-scale-meta
+    rule: Every full page the app renders and the host fallback document shell carry one meta name=text-scale content=scale.
+    enforced_by:
+      - test: core-ui/app.TestAppRenderPage
+      - test: framework/uihost.TestPagesCarryTheTextScaleMeta
+decisions:
+  - id: page-llm-md-opt-in
+    date: 2026-11-16
+    status: accepted
+    decision: Page-level llm.md routes are mounted only with WithPublicLLMMD.
+    rejected:
+      - option: Serve them by default.
+        why: The documents list every screen and the data shape behind it, which is schema disclosure outside a trusted environment.
+    upholds: [page-llm-md-off-by-default]
+  - id: page-loading-is-pure-css
+    date: 2026-11-16
+    status: accepted
+    decision: WithPageLoading shows its component from html[aria-busy] in pure CSS and drops the default progress strip's rules from app.css.
+    rejected:
+      - option: An After and Min anti-flash pair on the page-wide loader.
+        why: Pure CSS cannot express it, and holding the flag would hold aria-busy past the real navigation; the per-outlet Loading declaration owns anti-flash.
+    upholds: [page-loading-renders-into-every-page]
+  - id: no-live-channel-is-opt-out
+    date: 2026-11-16
+    status: accepted
+    decision: Every session-bearing page emits the gofastr-sse meta tag so pages with a live island or offline banner can demand-load sse.js and open the EventSource, unless the host opts out with WithNoLiveChannel.
+    rejected:
+      - option: No way to drop the EventSource.
+        why: A long-lived EventSource is an in-flight request forever, so a host with no live islands could never reach a networkidle wait in end-to-end tests.
+    upholds: [no-live-channel-omits-sse-meta]

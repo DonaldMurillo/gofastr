@@ -8,49 +8,49 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// memoryEntry holds a cached item with its expiration time.
 type memoryEntry struct {
-	data      []byte // JSON-encoded value
+	data      []byte
 	expiresAt time.Time
-	hasExpiry bool
-	// lru points at this entry's node in the LRU recency list. It is only
-	// populated (non-nil) when the cache is bounded (maxEntries > 0).
-	lru *list.Element
+	lru       *list.Element
+	heapIndex int
 }
 
 func (e *memoryEntry) isExpired() bool {
-	return e.hasExpiry && time.Now().After(e.expiresAt)
+	return e.expiredAt(time.Now())
 }
 
+func (e *memoryEntry) expiredAt(now time.Time) bool {
+	return !e.expiresAt.IsZero() && !now.Before(e.expiresAt)
+}
+
+func (e *memoryEntry) Deadline() time.Time { return e.expiresAt }
+func (e *memoryEntry) Slot() *int          { return &e.heapIndex }
+
 // MemoryCache is an in-memory Cache implementation backed by a map with
-// read-write mutex for thread safety. It supports TTL-based expiration
-// with lazy eviction on access and an optional background cleanup goroutine.
+// read-write mutex for thread safety.
 type MemoryCache struct {
 	mu       sync.RWMutex
 	items    map[string]*memoryEntry
 	cfg      config
 	stopCh   chan struct{}
 	stopOnce sync.Once
-	// lruList orders keys from most- (front) to least-recently-used (back).
-	// It is only maintained when the cache is bounded (cfg.maxEntries > 0).
-	// Each element's Value is the string key.
-	lruList *list.List
+	lruList  *list.List
+	expiries expiryheap.Heap[*memoryEntry]
+
+	expiryChecks *int
 }
 
 // NewMemoryCache creates a new in-memory cache.
-// The background cleanup goroutine starts automatically when a cleanup
-// interval is configured (default: 1 minute). Call Close to stop it.
 func NewMemoryCache(opts ...Option) *MemoryCache {
 	cfg := applyOptions(opts...)
-	// Unbounded AND never-expiring is the OOM shape: every distinct key
-	// (especially request-derived ones) is retained forever. Warn loudly,
-	// give it a default TTL (WithDefaultTTL) or a size cap (WithMaxEntries).
-	if cfg.maxEntries <= 0 && cfg.defaultTTL <= 0 {
-		slog.Default().Warn("cache: MemoryCache is both unbounded (no WithMaxEntries) and never-expiring (no WithDefaultTTL): entries are retained forever, so request-derived keys will grow memory without limit",
-			"fix", "set WithDefaultTTL for a finite lifetime, WithMaxEntries for an LRU bound, or both")
+	if cfg.maxEntries <= 0 && cfg.defaultTTL == 0 {
+		slog.Default().Warn("cache: MemoryCache has no entry cap or default expiration. Request-derived keys can grow memory without limit.",
+			"fix", "set WithTTL for a finite lifetime, WithMaxEntries for an LRU bound, or both")
 	}
 	mc := &MemoryCache{
 		items:  make(map[string]*memoryEntry),
@@ -89,34 +89,72 @@ func (mc *MemoryCache) cleanupLoop() {
 func (mc *MemoryCache) evictExpired() {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
+	mc.evictExpiredLocked()
+}
+
+func (mc *MemoryCache) evictExpiredLocked() {
+	if mc.lruList != nil {
+		if mc.expiries.Len() == 0 {
+			return
+		}
+		now := time.Now()
+		mc.expiries.Drain(
+			func(entry *memoryEntry) bool { return mc.checkExpiry(entry, now) },
+			func(entry *memoryEntry) { mc.removeLocked(entry.lru.Value.(string), entry) },
+		)
+		return
+	}
+
 	now := time.Now()
 	for k, v := range mc.items {
-		if v.hasExpiry && now.After(v.expiresAt) {
+		if mc.checkExpiry(v, now) {
 			mc.removeLocked(k, v)
 		}
 	}
 }
 
-// Len reports the number of live entries currently held. Primarily useful for
-// tests and for observing eviction on a bounded cache.
+func (mc *MemoryCache) checkExpiry(entry *memoryEntry, now time.Time) bool {
+	if mc.expiryChecks != nil {
+		(*mc.expiryChecks)++
+	}
+	return entry.expiredAt(now)
+}
+
+// Len reports the number of live entries currently held.
 func (mc *MemoryCache) Len() int {
 	mc.mu.RLock()
 	defer mc.mu.RUnlock()
-	return len(mc.items)
+	now := time.Now()
+	live := 0
+	for _, entry := range mc.items {
+		if !entry.expiredAt(now) {
+			live++
+		}
+	}
+	return live
 }
 
-// removeLocked deletes a key from the map and, if the cache is bounded, from
-// the LRU list. Callers must hold mc.mu for writing.
 func (mc *MemoryCache) removeLocked(key string, entry *memoryEntry) {
 	delete(mc.items, key)
 	if mc.lruList != nil && entry != nil && entry.lru != nil {
+		mc.removeExpiryLocked(entry)
 		mc.lruList.Remove(entry.lru)
 		entry.lru = nil
 	}
 }
 
-// touchLocked marks an entry as most-recently-used. Callers must hold mc.mu
-// for writing. No-op on an unbounded cache.
+func (mc *MemoryCache) removeExpiryLocked(entry *memoryEntry) {
+	mc.expiries.Remove(entry)
+}
+
+func (mc *MemoryCache) replaceExpiryLocked(old, entry *memoryEntry) {
+	if old.heapIndex >= 0 && !entry.expiresAt.IsZero() {
+		mc.expiries.Replace(old, entry)
+	} else {
+		mc.removeExpiryLocked(old)
+	}
+}
+
 func (mc *MemoryCache) touchLocked(entry *memoryEntry) {
 	if mc.lruList != nil && entry.lru != nil {
 		mc.lruList.MoveToFront(entry.lru)
@@ -127,8 +165,6 @@ func (mc *MemoryCache) touchLocked(entry *memoryEntry) {
 func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 	k := mc.prefixedKey(key)
 
-	// Bounded caches must record recency on read, which mutates the LRU
-	// list and therefore requires the write lock.
 	if mc.lruList != nil {
 		mc.mu.Lock()
 		entry, ok := mc.items[k]
@@ -151,9 +187,7 @@ func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 
 	if !ok || entry.isExpired() {
 		if ok && entry.isExpired() {
-			// Lazily remove the expired entry.
 			mc.mu.Lock()
-			// Re-check under write lock.
 			if e, still := mc.items[k]; still && e.isExpired() {
 				delete(mc.items, k)
 			}
@@ -164,31 +198,11 @@ func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 	return jsonexact.Unmarshal(entry.data, dest)
 }
 
-// Set stores a value in the cache with the given TTL. A ttl of 0 falls
-// back to the configured default (WithTTL; no expiry when unset). A
-// NEGATIVE ttl is honoured as "already expired": nothing is stored and
-// any existing entry under the key is dropped, so a caller that computed
-// a lifetime in the past can never mint a never-expiring entry.
+// Set stores a value in the cache with the given TTL.
 func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
 	k := mc.prefixedKey(key)
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
+	effectiveTTL := mc.cfg.ttlFor(ttl)
 
-	effectiveTTL := ttl
-	if effectiveTTL == 0 {
-		effectiveTTL = mc.cfg.defaultTTL
-	}
-
-	// A negative TTL is the caller asserting the entry is ALREADY GONE
-	// (deadline passed, clock skew across replicas, a unit mix-up).
-	// Fail closed on it: drop whatever is stored under the key and
-	// store nothing. The old hasExpiry = ttl > 0 mapping filed it as
-	// never-expiring — the maximal inversion of the caller's intent.
-	// RedisCache.Set does the same: it deletes the key rather than
-	// hand a negative expiry to a client. Only ttl == 0 is the
-	// documented "use the default" sentinel.
 	if effectiveTTL < 0 {
 		mc.mu.Lock()
 		if existing, ok := mc.items[k]; ok {
@@ -198,18 +212,22 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 		return nil
 	}
 
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+
 	entry := &memoryEntry{
 		data:      data,
-		hasExpiry: effectiveTTL > 0,
+		heapIndex: -1,
 	}
-	if entry.hasExpiry {
+	if effectiveTTL > 0 {
 		entry.expiresAt = time.Now().Add(effectiveTTL)
 	}
 
 	mc.mu.Lock()
 	if mc.lruList != nil {
 		if existing, ok := mc.items[k]; ok {
-			// Overwrite in place: reuse the recency node and promote it.
 			entry.lru = existing.lru
 			existing.lru = nil
 			if entry.lru != nil {
@@ -217,23 +235,24 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 			} else {
 				entry.lru = mc.lruList.PushFront(k)
 			}
-			mc.items[k] = entry
+			mc.replaceExpiryLocked(existing, entry)
 		} else {
-			entry.lru = mc.lruList.PushFront(k)
-			mc.items[k] = entry
-			// Enforce the cap by evicting least-recently-used entries.
-			for len(mc.items) > mc.cfg.maxEntries {
-				oldest := mc.lruList.Back()
-				if oldest == nil {
-					break
+			if len(mc.items) >= mc.cfg.maxEntries {
+				mc.evictExpiredLocked()
+				if len(mc.items) >= mc.cfg.maxEntries {
+					if oldest := mc.lruList.Back(); oldest != nil {
+						key := oldest.Value.(string)
+						mc.removeLocked(key, mc.items[key])
+					}
 				}
-				ok := oldest.Value.(string)
-				mc.removeLocked(ok, mc.items[ok])
 			}
+			entry.lru = mc.lruList.PushFront(k)
 		}
-	} else {
-		mc.items[k] = entry
+		if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
+			mc.expiries.Push(entry)
+		}
 	}
+	mc.items[k] = entry
 	mc.mu.Unlock()
 	return nil
 }
@@ -258,7 +277,6 @@ func (mc *MemoryCache) Exists(_ context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	if entry.isExpired() {
-		// Lazily remove.
 		mc.mu.Lock()
 		if e, still := mc.items[k]; still && e.isExpired() {
 			mc.removeLocked(k, e)
@@ -275,6 +293,7 @@ func (mc *MemoryCache) Clear(_ context.Context) error {
 	mc.items = make(map[string]*memoryEntry)
 	if mc.lruList != nil {
 		mc.lruList.Init()
+		mc.expiries.Reset()
 	}
 	mc.mu.Unlock()
 	return nil
@@ -285,4 +304,16 @@ func (mc *MemoryCache) prefixedKey(key string) string {
 		return key
 	}
 	return mc.cfg.prefix + ":" + key
+}
+
+// CheckDeployShape warns on replicas: each holds its own entries, and a
+// Delete clears the key on one replica only.
+func (mc *MemoryCache) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if !shape.Replicated() {
+		return nil
+	}
+	return []deploy.Finding{{
+		Problem: "MemoryCache keeps entries per replica, so a Delete or a new Set reaches one replica and the others serve the old value until it expires.",
+		Fix:     "Use cache.NewRedisCache, or keep TTLs short enough that a stale value is acceptable.",
+	}}
 }

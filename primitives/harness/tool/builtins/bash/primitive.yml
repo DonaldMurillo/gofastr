@@ -1,0 +1,55 @@
+primitive: harness.tool.builtins.bash
+summary: The Bash tool - runs a command through /bin/sh -c with a clamped timeout that kills the whole process group, a 1 MiB output cap and a credential-store command blocklist.
+code:
+  - framework/experimental/harness/tool/builtins/bash*.go
+  - framework/experimental/harness/tool/builtins/procgroup_*.go
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: blocklist-every-segment
+    rule: Bash refuses a command when any segment split on ; | & newline ( ) or a backtick starts with a blocklisted name, after dropping command, env, exec, nohup, sudo and VAR=value prefixes, quotes, backslashes and the directory part.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashBlocklistBypass
+      - test: framework/experimental/harness/tool/builtins.TestBashBlocklistShellForms
+      - test: framework/experimental/harness/tool/builtins.TestBashExtraBlocklistAndPrefixes
+      - test: framework/experimental/harness/tool/builtins.TestBashBlocklist
+  - id: timeout-clamped
+    rule: A timeout_ms over ten minutes runs with the ten-minute ceiling, never a wrapped or shorter duration.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashHugeTimeoutTakesTheCeiling
+  - id: timeout-kills-process-group
+    rule: On timeout or cancel Bash kills the command's whole process group, so a backgrounded child neither survives nor holds Run waiting on the output pipe.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashTimeoutKillsBackgroundedChild
+      - test: framework/experimental/harness/tool/builtins.TestBashTimeoutEndsPipeHolder
+  - id: output-wait-covers-the-sandboxed-command
+    rule: The bound on waiting for output held by a left-running program is set on the command that runs, after SandboxFn, so a sandbox wrapper that builds a new command keeps it.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashOutputWaitCoversASandboxedCommand
+  - id: output-capped
+    rule: Bash returns at most 1 MiB of combined stdout and stderr, followed by exactly one output truncated line whenever it dropped output, a write that ends on the cap included.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashOutputIsCapped
+      - test: framework/experimental/harness/tool/builtins.TestCappedWriterNotesTruncationAtAnExactBoundary
+  - id: left-running-program-keeps-the-exit
+    rule: A command that exits by itself and leaves a program holding its output is answered by its own exit status with the output so far, even when the timeout passes while Bash waits for that output, and the program is not killed.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestBashReportsItsOwnExitWithAProgramLeftRunning
+decisions:
+  - id: blocklist-is-defense-in-depth
+    date: 2026-11-18
+    status: accepted
+    decision: The blocklist is a syntactic heuristic behind the permission middleware, which stays the gate that decides whether a command runs.
+    rejected:
+      - option: A full shell parser in front of Bash.
+        why: Shell grammar, expansions and aliases make a complete parse a project of its own, and a missed form would read as safe; the human prompt already sees the command.
+    revisit_if: Bash runs with no permission middleware in front of it.
+    upholds: [blocklist-every-segment]
+  - id: kill-group-not-shell
+    date: 2026-11-18
+    status: accepted
+    decision: Bash starts the command in its own process group and the cancel kills the group, with WaitDelay bounding the wait on the pipe.
+    rejected:
+      - option: Kill only /bin/sh, the default of exec.CommandContext.
+        why: A child the shell backgrounded kept the output pipe open and Run waited for its whole life.
+    upholds: [timeout-kills-process-group]

@@ -1,0 +1,268 @@
+primitive: tools.primitives.registry
+summary: The public primitives package and the CLI share one registry parser, linter, ownership index and import test generator.
+code:
+  - internal/primitives/
+  - primitives/*.go
+docs:
+  - primitives/README.md
+  - framework/docs/content/building-with-agents.md
+on_change:
+  - A new key, or a new rule lint enforces, changes the format section or the list under What lint refuses in primitives/README.md in the same commit, and gets a case in TestLintRefuses.
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets:
+      - primitives/README.md
+      - framework/docs/content/building-with-agents.md
+    why: New exported registry types, keys, or lint rules update primitives/README.md and framework/docs/content/building-with-agents.md in the same commit.
+invariants:
+  - id: import-test-package-name
+    rule: A tagged main helper beside a library cannot determine the package of its generated test. Conflicting ordinary package declarations fail generation.
+    enforced_by:
+      - test: internal/primitives.TestImportPackageDeclarations
+      - test: cmd/gofastr/internal/initcmd.TestProjectImportGuards
+  - id: native-tool-environment
+    rule: Host checks discard target compiler and CPU settings when cross-compiling and use the project's Go workspace only when its module path is included.
+    enforced_by:
+      - test: internal/primitives.TestHostEnvironmentDuringCrossCompilation
+      - test: internal/primitives.TestWorkspaceLookupSkipsDirectories
+      - test: cmd/gofastr/internal/initcmd.TestProjectProveAndStopInWorkspace
+      - test: cmd/gofastr/internal/initcmd.TestProjectToolsRunOnHost
+  - id: discoverable-import-tests
+    rule: Import rules exclude directories skipped by the orphan scan. Helper files requiring the ignore build tag cannot supply a package name for generated tests.
+    enforced_by:
+      - test: internal/primitives.TestImportBansSkipIgnoredPackages
+      - test: internal/primitives.TestGenerateAndStale
+  - id: module-local-import-tests
+    rule: Import rules name packages in the registry's own Go module. Generation and orphan detection leave nested Go modules and vendored packages untouched.
+    enforced_by:
+      - test: internal/primitives.TestGenerateAndStale
+      - test: internal/primitives.TestImportBansRespectModuleBoundaries
+  - id: production-comment-limits
+    rule: Optional Go comment line limits distinguish documentation on packages and exported declarations from internal comments. They count inline and multiline comments, skipping directives, tests, generated files and comment markers in strings.
+    enforced_by:
+      - test: internal/primitives.TestProductionCommentLimits
+      - test: internal/primitives.TestExportedAnonymousTypeDocs
+      - test: primitives.TestProductionCommentEnforcers
+      - test: cmd/primitives.TestStopChecksProjectProse
+  - id: portable-registry
+    rule: External Go tests can load the same registry as the CLI, resolve ownership and north stars, and generate import checks without copying internal packages or declaring the CLI tool in library-only modules.
+    enforced_by:
+      - test: primitives.TestConsumerRegistry
+      - test: primitives.TestFindRootCheckoutBoundary
+      - test: cmd/gofastr/internal/initcmd.TestPrimitivesInPlainModule
+  - id: strict-checks-are-reusable
+    rule: Strict checks apply by default to every project, including existing registries without settings. They require a nonempty registry, north-star coverage including ancestors, no waiting twins, and a guide citing real primitive or north-star rules. Only an explicit false value for primitives.strict in gofastr.settings.yml opts out.
+    enforced_by:
+      - test: internal/primitives.TestStrictByDefault
+      - test: internal/primitives.TestProjectSettingsErrors
+      - test: internal/primitives.TestProjectSettingsStayAtRegistryRoot
+      - test: cmd/primitives.TestStopChecksProjectSettings
+      - test: internal/primitives.TestStrictPolicies
+      - test: internal/primitives.TestStrictInheritedCoverageAndGuide
+      - test: internal/primitives.TestAgentsLineLimit
+  - id: project-check-sources
+    rule: Project settings name local analyzer packages, a Go suite that imports them, a catalog declaring contract IDs and optional source trees where all production Go files need owners. Unresolved sources and invalid settings fail lint.
+    enforced_by:
+      - test: internal/primitives.TestProjectEnforcerSources
+      - test: internal/primitives.TestProjectConfigRefusals
+      - test: internal/primitives.TestProjectGoOwnership
+  - id: source-ownership-covers-every-language
+    rule: owned_source requires an owner for every non-test file a language adapter reads below its roots, in directories that start with an underscore too, and reports a Go file that owned_go also covers once. Dropping one of its roots is a reviewable registry edit.
+    enforced_by:
+      - test: internal/primitives.TestProjectSourceOwnership
+      - test: internal/primitives.TestProjectConfigRefusals
+      - test: internal/primitives.TestSourceOwnershipEdits
+  - id: project-policy-review
+    rule: Disabling strict mode, dropping an ownership requirement or changing configured analyzer or contract sources is a reviewable registry edit.
+    enforced_by:
+      - test: internal/primitives.TestProjectConfigEdits
+      - test: internal/primitives.TestStrictSettingEdits
+  - id: project-prose-limits
+    rule: A registry can cap visible Markdown files and the percentage of nonblank Go lines spent on ordinary line comments. Lint and staged checks read the same limits from the tree they validate.
+    enforced_by:
+      - test: internal/primitives.TestProseLimits
+      - test: internal/primitives.TestLintRefuses
+      - test: cmd/gofastr/internal/initcmd.TestProjectCommitHookChecksIndex
+  - id: lint-refuses-what-the-readme-lists
+    rule: Every refusal primitives/README.md lists under What lint refuses is a lint finding, and the README's example primitive.yml lints clean.
+    enforced_by:
+      - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestNorthStarLintRefuses
+      - test: internal/primitives.TestValidNorthStarIsClean
+      - test: internal/primitives.TestREADMEExampleLints
+      - test: internal/primitives.TestValidRegistryIsClean
+  - id: north-stars-cover-and-answer-about
+    rule: Every primitive in the repo is covered by at least one north star under primitives/northstars/, AppliedTo includes north-star applied rules, and About returns matching north stars and primitives for a work query.
+    enforced_by:
+      - test: internal/primitives.TestEveryPrimitiveHasANorthStar
+      - test: internal/primitives.TestNorthStarOwnershipAndAbout
+  - id: an-unparsed-parent-is-not-missing
+    rule: A child whose parent's primitive.yml exists but does not parse draws no missing-parent finding, and the parse finding carries the line the YAML parser named.
+    enforced_by:
+      - test: internal/primitives.TestUnparsedParentIsNotCalledMissing
+  - id: directories-are-kebab-case
+    rule: A directory under primitives/ whose name is not kebab-case is a finding, because the id joins directory names with dots and a dot inside one would name another place in the tree.
+    enforced_by:
+      - test: internal/primitives.TestLoaderRefusals
+  - id: only-a-test-go-runs-enforces
+    rule: An enforced_by test counts only when a _test.go file in its directory declares it as a top-level function, outside any comment, with a name go test runs - Test alone or Test followed by anything but a lower-case letter.
+    enforced_by:
+      - test: internal/primitives.TestACommentedOutTestEnforcesNothing
+      - test: internal/primitives.TestAHelperNamedLikeATestEnforcesNothing
+      - test: internal/primitives.TestLintTestFilenamePolicy
+  - id: a-test-file-names-a-test-its-runner-runs
+    rule: An enforced_by test_file counts only when it names a test file of a language other than Go, and a test named after its file is one the file declares outside comments and strings that is not skipped, not a todo and not inside a skipped group.
+    enforced_by:
+      - test: internal/primitives.TestATestFileEnforcerNamesATestThatRuns
+  - id: a-trailing-slash-is-a-tree
+    rule: A code or applies entry ending in a slash covers the files of the directory tree below it and never a file of that name; any other entry is a path.Match pattern.
+    enforced_by:
+      - test: internal/primitives.TestLintRefuses
+  - id: an-unread-tree-is-a-finding
+    rule: A code or applies tree that exists but cannot be walked in full is a finding, so a file under it is never taken as checked; a tree that does not exist draws only the matches-no-file finding.
+    enforced_by:
+      - test: internal/primitives.TestATreeThatCannotBeReadIsAFinding
+      - test: internal/primitives.TestLintRefuses
+  - id: a-twin-kept-apart-names-its-parity-test
+    rule: A twins entry whose status is apart names at least one test under parity, every parity entry on any twins entry is a <package dir>.<TestName> test that exists in a plain package directory and is listed once, and status takes no value but apart, so a status key written with an empty value is refused rather than read as waiting.
+    enforced_by:
+      - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestValidRegistryIsClean
+  - id: no-twin-waits-to-be-merged
+    rule: Every twins entry in this repository's registry is status apart, with a why naming what keeps its code from being shared and parity tests; a job done in two places is merged into one implementation that every site calls before it lands.
+    enforced_by:
+      - test: internal/primitives.TestNoTwinWaitsToBeMerged
+  - id: superseded-decisions-are-retired
+    rule: A superseded decision in this repository holds neither upholds nor revisit_if; its replacement carries the live invariant links.
+    enforced_by:
+      - test: internal/primitives.TestSupersededDecisionsHoldNoUpholdsOrRevisitIf
+  - id: accepted-decisions-record-date-and-rejected
+    rule: Every accepted decision in this repository records a date and at least one rejected alternative, so decisions holds only enduring trade-offs where something lost.
+    enforced_by:
+      - test: internal/primitives.TestAcceptedDecisionsHaveDateAndRejected
+  - id: stale-looks-where-go-looks
+    rule: Stale never reads a directory below the root whose name starts with a dot or an underscore or is node_modules, dist or testdata, because go builds no package there and other tools rewrite files there as they run.
+    enforced_by:
+      - test: internal/primitives.TestStaleDoesNotReadWhereGoWouldNotLook
+  - id: diff-rules-detects-rule-edits
+    rule: DiffRules reports edited or removed invariants and edited, removed, or superseded accepted decisions in primitive and north star YAML files while ignoring newly added files, newly added entries, and already-superseded decisions.
+    enforced_by:
+      - test: internal/primitives.TestDiffRules
+      - test: internal/primitives.TestDiffRulesPreservesDecisionReasons
+  - id: weakened-import-bans-are-rule-edits
+    rule: DiffRules reports an import ban as removed when no entry denies that package any more, and as edited when a source package it named is gone; a new ban, an added source, a reworded reason and one ban split over two entries are not reported. check and stop show it as a rule edit to escalate.
+    enforced_by:
+      - test: internal/primitives.TestDiffRulesReportsWeakenedImportBans
+      - test: cmd/primitives.TestCheckAndStopReportDroppedImportBans
+  - id: comment-ratio-stays-under-ceiling
+    rule: Non-generated Go comment ratios across the repository and each top-level tree stay at or below their locked code and test ceilings, directing rules and rationale into primitives/ instead of code comments.
+    enforced_by:
+      - test: internal/primitives.TestCommentRatioStaysUnderCeiling
+  - id: test-to-prod-ratio-stays-under-ceiling
+    rule: Non-generated Go test-to-production line ratios across the repository and each top-level tree, plus the total non-generated *_test.go file count, stay at or below their locked ceilings, steering authors toward table-driven tests and shared fixtures instead of test bloat.
+    enforced_by:
+      - test: internal/primitives.TestTestToProdRatioStaysUnderCeiling
+  - id: no-new-non-website-docs
+    rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/.
+    enforced_by:
+      - test: internal/primitives.TestNonWebsiteDocsStayUnderCeiling
+  - id: formal-enforcers-lint-and-rank
+    rule: Lint accepts property (Test* or Fuzz*), exhaustive (Test*) and model (Test*) enforcers alongside test, analyzer and contract, rejects missing, malformed or Fuzz-on-non-property refs, DiffRules flags tier rises for review, and Assurance ranks each invariant by its strongest enforcer tier (formal for analyzer/contract/exhaustive, property for property/model).
+    enforced_by:
+      - test: internal/primitives.TestAssuranceTiersAndFuzzProperty
+      - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestDiffRulesFlagsTierRise
+  - id: formal-assurance-floors-do-not-regress
+    rule: Pinned invariant claims across crud.scope, stream.hub, and readscopebuilder stay at or above their required formal or property verification tier.
+    enforced_by:
+      - test: internal/primitives.TestFormalAssuranceFloor
+  - id: check-dsl-evaluates-and-catches-bypasses
+    rule: Declarative check enforcers parse and evaluate all nine bounded operations through fs.FS, rank in the formal assurance tier, follow same-package helpers and import aliases, and catch func-value indirection, defer/go call-order bypasses, escaped/branch lock orders, and wrapped type assertions.
+    enforced_by:
+      - test: internal/primitives.TestParseCheckSpec
+      - test: internal/primitives.TestCheckForbidCallAndAdversarialBypasses
+      - test: internal/primitives.TestCheckRequireCall
+      - test: internal/primitives.TestCheckForbidTypeAssertAndAdversarialBypasses
+      - test: internal/primitives.TestCheckCallOrderAndAdversarialBypasses
+      - test: internal/primitives.TestCheckLockOrderAndNoCallUnderLock
+      - test: internal/primitives.TestCheckSymbolPinForbidPatternAndFileParity
+  - id: check-scopes-reach-the-violation
+    rule: The checks for lock order, write routes, module toggles, MCP stdout, the scratch root and fixture writes still report known violations made outside the function or call they first named.
+    enforced_by:
+      - test: internal/primitives.TestChecksReachTheViolation
+  - id: a-check-reads-every-go-file-and-names-a-real-lock
+    rule: A check evaluates a file whose functions have no Go body, as an assembly declaration has none, and reports a lock it names that nothing in its scope takes.
+    enforced_by:
+      - test: internal/primitives.TestCheckDSLFunctionsWithoutABody
+      - test: internal/primitives.TestCheckDSLReportsALockNobodyTakes
+      - test: internal/primitives.TestLintRefuses
+  - id: typed-obligations-and-where-selectors
+    rule: Typed obligations validate in lint, resolve extra_tests and run_gen packages, evaluate AST-diff co_change triggers, surface manual_gate notices, track removals in DiffRules, and where site selectors narrow judged invariants while skipping Go comments.
+    enforced_by:
+      - test: internal/primitives.TestExtraTestPackagesAndManualGates
+      - test: internal/primitives.TestEvaluateCoChangeTriggers
+      - test: internal/primitives.TestDiffRulesDetectsObligationAndWhereEdits
+      - test: internal/primitives.TestWhereSiteSelectorFiltersAndSkipsComments
+      - test: internal/primitives.TestLintRefuses
+  - id: where-selectors-reach-the-violation
+    rule: A where selector matches the code that would break its rule, not only the helper that keeps it, and a changed file that cannot be read, a deleted one included, keeps its question.
+    enforced_by:
+      - test: internal/primitives.TestWhereSelectorsReachTheViolation
+      - test: internal/primitives.TestWhereSelectorKeepsTheQuestionForADeletedFile
+  - id: intent-graph-plan-and-compile-rule
+    rule: PlanWork builds a deterministic Pass-1 IntentGraph that blocks import bans and forbidden patterns while respecting negations and read-only prompts, discovers cross-package sibling symbols, and CompileRule lowers English rules into live-verified canonical check or obligation YAML.
+    enforced_by:
+      - test: internal/primitives.TestPlanWorkImportBanAndStyling
+      - test: internal/primitives.TestPlanWorkSiblingsSplitAndNeedsInfo
+      - test: internal/primitives.TestCompileRuleChecks
+      - test: internal/primitives.TestCompileRuleObligationsAndJudge
+decisions:
+  - id: a-twin-is-marked-apart-by-status
+    date: 2026-11-29
+    status: accepted
+    decision: A twins entry whose sites cannot share code is marked status apart and names its parity tests under parity, why keeps its one meaning of what holds the sites apart, and an entry with no status waits to be merged, so none of the entries written before needs editing.
+    rejected:
+      - option: An apart key holding the reason the code cannot be shared.
+        why: It would sit beside why with the same meaning, so an entry kept apart would carry two reasons that can drift.
+      - option: Read any entry that names a parity test as kept apart.
+        why: A twin waiting to be merged may be pinned by a parity test too, so the test alone cannot tell the two kinds apart.
+      - option: Name the parity test only in an invariant's enforced_by.
+        why: Lint cannot tell which invariant pins which twin, so it could not refuse an entry kept apart with no test.
+      - option: Accept status merge for the waiting kind as well.
+        why: It would give one state two spellings, when leaving status out already says it.
+    revisit_if: A twin turns up that is neither waiting to be merged nor kept apart for good.
+    upholds: [a-twin-kept-apart-names-its-parity-test]
+  - id: one-implementation-per-job
+    date: 2026-12-01
+    status: accepted
+    decision: From the end of PLAN.md step 3, no twin waits to be merged in this repository. A repo test refuses an entry with no status, while lint still reads one, because the replay eval's overlays and every tree older than this date hold entries waiting by design.
+    rejected:
+      - option: Make lint refuse an entry with no status.
+        why: Eval cells run this head's primitives command on overlays whose twins wait to be merged, and the stop check turns lint findings into a block, so every cell would stop on a finding the task did not cause.
+      - option: Keep waiting entries and count them, as step 3 did.
+        why: The count went from 0 back to 1 within a day of step 3 closing (#949), and nothing failed.
+    revisit_if: The replay eval stops carrying overlays with waiting twins, so lint can hold the rule itself.
+    upholds: [no-twin-waits-to-be-merged]
+  - id: decision-hygiene-enforced-by-repo-test
+    date: 2026-12-09
+    status: accepted
+    decision: For primitive.yml entries, superseded-decision retirement and accepted-decision date/rejected requirements are enforced on this repository by internal/primitives repo tests rather than in Lint(), preserving historical primitive overlays. North-star files have no such historical format exemption, so Lint also enforces their decision hygiene as primitives/README.md documents; the repository tests cover both kinds.
+    rejected:
+      - option: Fail Lint() on undated primitive.yml decisions, empty rejected lists, or stale upholds on superseded primitive entries.
+        why: Historical overlays in evals/primitives carry older entries from before this rule, so putting it in Lint() would break replay eval cells unrelated to the task.
+    revisit_if: Historical replay overlays in evals/primitives are updated or retired so Lint() can enforce primitive decision hygiene directly as well as north-star decision hygiene.
+    upholds: [superseded-decisions-are-retired, accepted-decisions-record-date-and-rejected]
+  - id: call-checks-stop-at-simple-callbacks
+    date: 2026-12-28
+    status: accepted
+    decision: The call checks (call_order, require_call, no_call_under_lock) follow direct calls, same-package helpers and most callbacks set on the path they check. primitives/README.md gives examples of what they miss, and one more missed callback pattern is a known limit, not a defect that blocks a change.
+    rejected:
+      - option: Add each callback pattern a review finds.
+        why: Every review round found another pattern, while one registry rule uses no_call_under_lock.
+      - option: Report every call the check cannot resolve.
+        why: Calls through interfaces, channels and other packages are ordinary code, so most reports would name nothing wrong and the checks would be switched off.
+      - option: Use a type-checked pointer analysis.
+        why: It needs a tree that compiles, and these checks also run on staged files and on repositories without Go modules.
+    revisit_if: A registry rule misses a real violation because of a callback the checks do not follow.
+    upholds: [check-dsl-evaluates-and-catches-bypasses]

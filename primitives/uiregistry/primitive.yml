@@ -1,0 +1,157 @@
+primitive: uiregistry
+summary: The process-global component catalog of core-ui/registry - RegisterStyle and its handle, which stamps data-cui-comp on a component root, the per-theme CSS and version caches, the SSR marker scan and the freeze - and IsolateForTest, which swaps every registry the package holds.
+code:
+  - core-ui/registry/registry.go
+  - core-ui/registry/lazy.go
+  - core-ui/registry/render.go
+docs:
+  - framework/docs/content/runtime-contract.md
+  - framework/docs/content/ui-new-components.md
+  - framework/docs/content/testkit.md
+invariants:
+  - id: style-names-are-url-segments
+    rule: RegisterStyle panics on a name outside ^[a-z][a-z0-9-]{0,63}$, on a nil builder and on a second registration of a name with another builder or load mode, and an identical one returns the first entry.
+    enforced_by:
+      - test: core-ui/registry.TestRegisterStyleRefusesBadName
+      - test: core-ui/registry.TestConflictingRegistrationPanics
+      - test: core-ui/registry.TestIdempotentRegistration
+  - id: catalog-freezes
+    rule: After Freeze, RegisterStyle and RegisterBehavior panic on a new name, an identical re-registration stays a no-op, and RegisterRuntimeStyle still registers.
+    enforced_by:
+      - test: core-ui/registry.TestRegisterAfterFreezePanics
+      - test: core-ui/registry.TestRegisterBehaviorAfterFreezePanics
+      - test: core-ui/registry.TestRuntimeStyleRegistersAfterFreeze
+  - id: preparers-finish-before-a-read
+    rule: Every function OnPrepare registered runs to its end before any read of the catalog or Freeze returns, for the reader that starts them and for every reader that arrives meanwhile, so no caller sees a half-registered catalog.
+    enforced_by:
+      - test: core-ui/registry.TestReadersWaitForPreparers
+    judge: Does this change read the catalog (Lookup, All, Behaviors, Template, IsMarkerAttr) inside an OnPrepare function, or inside a sync.Once body one of them runs?
+  - id: kit-is-listed-before-any-render
+    rule: framework/ui, framework/headless and core-ui/interactive queue their registration with OnPrepare from init, so a manifest built before the first page render, as when manifest.js is the first request after a deploy, lists every kit style and behaviour, and each behaviour they declare resolves by name.
+    enforced_by:
+      - test: benchmarks/apps.TestManifestBeforeAnyPageListsTheKit
+      - test: framework/ui.TestCatalogHoldsTheWholeKitBeforeAnyRender
+  - id: freeze-outlives-builtin-registration
+    rule: Freeze waits for a RegisterBuiltins already running, so the catalog is frozen once both return.
+    enforced_by:
+      - test: core-ui/registry.TestFreezeOutlivesBuiltinRegistration
+  - id: lazy-style-registers-on-first-use
+    rule: A LazyStyle enters the catalog the first time Register, Entry or WrapHTML is called on it, with its declared name, CSS and load mode, once however many callers race for it, and after Freeze too, as does anything run by RegisterBuiltinsOnce.
+    enforced_by:
+      - test: core-ui/registry.TestLazyStyleRegistersOnFirstUse
+      - test: core-ui/registry.TestLazyStyleRegistersOnceForEveryCaller
+      - test: core-ui/registry.TestRegisterBuiltinsOnceRunsOncePastTheFreeze
+    judge: Does this change pair a sync.Once with RegisterBuiltins or RegisterStyle by hand where a LazyStyle or RegisterBuiltinsOnce would do?
+  - id: version-addresses-served-bytes
+    rule: An entry's CSS, served CSS and version are cached per theme hash, the version is the hash of the theme hash and the served (minified when Enabled) bytes, and EvictTheme drops all three for that hash from every entry.
+    enforced_by:
+      - test: core-ui/registry.TestCSSAndVersionCacheStable
+      - test: core-ui/registry.TestHashVariantsMatchThemeVariants
+      - test: core-ui/registry.TestVersionCoversServedBytes
+      - test: core-ui/registry.TestEvictThemeDropsTheServedSheet
+      - test: framework/uihost.TestReleaseThemeVariantEvictsComponentCSSCaches
+  - id: render-stamps-one-root
+    rule: Style.Render and WrapHTML add data-cui-comp to the component's outermost tag and panic, with a fix in the message, on nil, bare text or output that does not open with an element.
+    enforced_by:
+      - test: core-ui/registry.TestRenderInjectsMarker
+      - test: core-ui/registry.TestRenderRejectsBareText
+      - test: core-ui/registry.TestRenderRejectsMultiSibling
+      - test: core-ui/registry.TestStyleRenderNilPanicHelpful
+  - id: template-shortcut-misses-none
+    rule: ScanSplit walks a page's tags for inert templates only when mayHoldTemplate finds `<template` in it in any letter case, so a page that opens no template is scanned once for markers and never copied.
+    enforced_by:
+      - test: core-ui/registry.TestTemplateShortcutMissesNoTemplate
+      - property: core-ui/registry.FuzzTemplateShortcut
+  - id: scan-reads-rendered-markers
+    rule: Scan returns the sorted, deduplicated names of data-cui-comp and data-cui-scope attributes at attribute positions, refusing a name outside [a-zA-Z0-9_:.-], and leaves out markers inside an inert <template>, which ScanSplit returns as held unless the page renders them too; a declarative shadow root renders, and a template tag inside a comment, attribute value or raw-text element is not one.
+    enforced_by:
+      - test: core-ui/registry.TestScanFindsAllMarkers
+      - test: core-ui/registry.TestScanReadsScopeMarkers
+      - test: core-ui/registry.TestScanRefusesUnsafeScopeNames
+      - test: core-ui/registry.TestScanIgnoresOtherAttrs
+      - test: core-ui/registry.TestScanRequiresAttributeBoundary
+      - test: core-ui/registry.TestScanSkipsInertTemplates
+  - id: template-scan-is-linear
+    rule: The template scan reads each comment of a page once, looking for "-->" and "--!>" in one pass, so its time grows with the page's size and not with the square of its comments.
+    enforced_by:
+      - test: core-ui/registry.TestTemplateScanIsLinearInComments
+  - id: eager-is-load-always
+    rule: EagerNames lists exactly the LoadAlways entries, sorted.
+    enforced_by:
+      - test: core-ui/registry.TestEagerNamesOnlyLoadAlways
+  - id: isolation-swaps-every-registry
+    rule: IsolateForTest gives the test empty, unfrozen styles, behaviours, marker attributes, reserved names, templates and data blocks, and restores each when the test ends, so nothing registered inside survives and nested isolations compose.
+    enforced_by:
+      - test: core-ui/registry.TestIsolateForTest_HidesExistingEntriesAndRestores
+      - test: core-ui/registry.TestIsolateForTest_PremiseUnderPollution
+      - test: core-ui/registry.TestIsolateForTest_RegistrationsDoNotLeak
+      - test: core-ui/registry.TestIsolateForTestStartsUnfrozen
+      - test: core-ui/registry.TestBehaviorsListingAndIsolation
+      - test: core-ui/registry.TestIsolationScopesMarkerAttrs
+      - test: core-ui/registry.TestIsolateForTestHidesAndRestoresTemplates
+      - test: core-ui/registry.TestIsolateForTestHidesAndRestoresDataBlocks
+      - test: core-ui/runtime.TestBehaviorShadowingAnEmbeddedModuleIsRefused
+    judge: Does this change add a package-level registry to core-ui/registry without saving and restoring it in IsolateForTest?
+  - id: one-theme-hash
+    rule: Component CSS in core-ui/registry is keyed on style.ThemeHash, and the registry calls it rather than hashing a theme itself (served app.css theme variants are fingerprinted separately over the composed sheet in uihost.assets/variant-key-is-the-sheet).
+    enforced_by:
+      - check: "require_call(style.ThemeHash) in core-ui/registry/registry.go func=themeHash"
+    judge: Does this change hash a theme in core-ui/registry some other way than style.ThemeHash?
+  - id: package-lock-before-entry-lock
+    rule: Where both are held, the package mutex is taken before an entry's mutex, and no entry method takes the package mutex.
+    enforced_by:
+      - check: "lock_order(mu < e.mu) in core-ui/registry/"
+    judge: Does this change take core-ui/registry's package mutex while holding an Entry's mutex, or call a package-level registry function from an Entry method?
+decisions:
+  - id: handle-based-registration
+    date: 2026-11-20
+    status: accepted
+    decision: RegisterStyle returns a *Style the package keeps in a var and renders through, so a component's name is written in one place.
+    rejected:
+      - option: Pass the name as a string at every render site.
+        why: A misspelt site would mark the component with a sheet that does not exist, and a rename would have to find every site.
+    upholds: [style-names-are-url-segments]
+  - id: freeze-after-catalog
+    date: 2026-11-20
+    status: accepted
+    decision: A style or behaviour registered after the host built its catalog panics, except a runtime style registered on purpose.
+    rejected:
+      - option: Accept late registrations silently.
+        why: The runtime loads sheets and modules from the catalog it was handed, so a soft navigation to the late component's first page shows it unstyled and its marker stays dead.
+    upholds: [catalog-freezes]
+  - id: one-lazy-style-type
+    date: 2026-12-28
+    status: accepted
+    decision: The kit packages declare their deferred stylesheets with registry.LazyStyle, a plain struct with exported fields, and need nothing registered before one, because every read of the catalog runs the whole kit's registration first.
+    rejected:
+      - option: A lazy style type in each kit package.
+        why: core-ui/interactive and framework/ui each had one, and a change to how a deferred style registers would have to be made twice.
+      - option: A constructor that returns the handle.
+        why: It would run once per style at package init, the start-up work and memory the deferral removes.
+      - option: A wrapper in framework/ui that registers its ambient resources before each style.
+        why: Preparers finish before any read, so the wrapper changed nothing a reader could see, and every new style had to remember to use it.
+    upholds: [lazy-style-registers-on-first-use, preparers-finish-before-a-read]
+  - id: version-over-served-bytes
+    date: 2026-11-20
+    status: accepted
+    decision: The ?v= version is hashed over the served bytes, not the readable source.
+    rejected:
+      - option: Hash the source.
+        why: A minifier change would ship new bytes under an old URL the browser caches as immutable.
+    upholds: [version-addresses-served-bytes]
+  - id: templates-are-not-scanned
+    date: 2026-11-20
+    status: accepted
+    decision: Markers inside an inert <template> do not make their sheet render-blocking; the host prefetches them as held.
+    rejected:
+      - option: Count them like any marker.
+        why: A confirm dialog or toast kept in a template would make its sheet render-blocking on every page that carries it, though the runtime's boot scan never reaches it either.
+    upholds: [scan-reads-rendered-markers]
+  - id: isolation-is-sequential
+    date: 2026-11-20
+    status: accepted
+    decision: IsolateForTest swaps package globals and supports sequential tests only.
+    rejected:
+      - option: Detect a concurrent registration during isolation.
+        why: It needs the testing package in production code; a sibling registering while another test isolates writes into the throwaway map and silently loses its entries, so registry tests stay non-parallel.
+    upholds: [isolation-swaps-every-registry]

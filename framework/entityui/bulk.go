@@ -15,81 +15,44 @@ import (
 	"strings"
 	"time"
 
+	appui "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core/settle"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// Bulk actions
-//
-// A list with bulk on (ListBuilder.Bulk; on in the admin) draws a select
-// column and a bulk bar. The bar is a form RPC to POST <api>/_bulk, the
-// route App.EntityUI mounts beside each entity's CRUD routes (BulkHandler);
-// entityui itself still mounts nothing. The browser names an action and a
-// scope: the checked rows, the page's rows, or every match of the list's
-// query. The server resolves the selection itself:
-//
-//   - ids are re-read through the scoped CRUD handler under the caller's
-//     own context, so an id from another owner or tenant, or one the read
-//     scope hides, drops out before anything runs;
-//   - every match rebuilds the list's narrowing (view, search, filter,
-//     facets) from the query and reads the matching ids, at most
-//     EveryMatchCap. The run goes ahead only when those ids are the ones
-//     the screen offered (the bar carries a digest of them), so a row
-//     that entered the list after it drew is never touched. A page's
-//     .Where pins are not in the query: they shape what a page shows, and
-//     a caller who drops them still acts only on rows the API lets them
-//     write.
-//
-// Each record is then asked its write gate (CanUpdateRecordScoped or
-// CanDeleteRecordScoped, the routes' per-record Decider question) before
-// its write, and a refused record counts as skipped. Up to InRequestCap
-// records run in the request. A larger selection is written to the
-// snapshot store and queued on Extensions.Jobs (RunBulkJob runs it), or
-// refused naming the cap when there is none.
-//
-// Undo. A bar under ListBuilder.Undo posts undo and its list's path. A
-// delete run in the request on a soft-deleting entity then answers a
-// toast whose Undo button posts the deleted scope: the ids the run
-// deleted that the caller could update before it, restored through the
-// CRUD handler under the caller's own context and read back from the
-// trash under the same scope, at most InRequestCap. Every restore is
-// gated again, so a posted id the caller may not restore is skipped.
-// The ids ride the toast header, so a run whose button would pass
-// undoActionBudget offers no Undo; the Deleted view restores it.
-
-// bulkBodyLimit caps a bulk request body: an action, a scope, a list query
-// and at most a page of ids.
-const bulkBodyLimit = 256 << 10
-
-// Bulk scopes, the bar's "Apply to" values, and the record scope a
-// record header's action button posts.
 const (
+	bulkBodyLimit     = 256 << 10
+	undoActionBudget  = 2 << 10
 	bulkScopeSelected = "selected"
 	bulkScopePage     = "page"
 	bulkScopeEvery    = "every"
 	bulkScopeRecord   = "record"
-	// bulkScopeDeleted is Undo's scope: soft-deleted ids, for the
-	// restore action only.
-	bulkScopeDeleted = "deleted"
+	bulkScopeDeleted  = "deleted"
+	bulkRestoreKey    = "restore"
+
+	// BulkJobLease is how long one RunBulkJob call holds a job between chunks;
+	// each chunk renews it.
+	BulkJobLease = 5 * time.Minute
+	bulkLease    = BulkJobLease
+	// BulkResumeGrace is how old an unenqueued bulk job must be before
+	// ResumeBulkJobs hands it over again, so a job a confirm still owns is
+	// left alone.
+	BulkResumeGrace = time.Minute
+	// BulkRetention is how long a finished bulk job's row is kept.
+	BulkRetention = 30 * 24 * time.Hour
 )
-
-// bulkRestoreKey is the restore action's key, offered on the deleted
-// scope only.
-const bulkRestoreKey = "restore"
-
-// undoActionBudget caps the encoded Undo button a delete's toast header
-// carries: reverse proxies refuse a response whose headers outgrow a
-// few KiB (nginx's default proxy buffer is one 4 KiB page), and the
-// delete has already been written by then.
-const undoActionBudget = 2 << 10
 
 type bulkKind int
 
@@ -101,24 +64,33 @@ const (
 	bulkRestore
 )
 
-// bulkAction is one action the bar offers. key is the option value the
-// browser posts back; the server finds it again among the actions it
-// offers this caller, so a posted key never reaches a write unchecked.
 type bulkAction struct {
-	key   string
-	kind  bulkKind
-	label string
-	field string
-	value any
-	move  string
-	perm  string // a move's or an app action's own Permission
-	app   Action
+	key, label, field, move, perm string
+	kind                          bulkKind
+	value                         any
+	app                           Action
 }
 
-// bulkActions are the actions the bar offers ctx's caller on m, in bar
-// order: delete, set a field, the moves, then the app's bulk actions. The
-// collection-level write gates decide what is offered; each record is
-// asked again when the action runs.
+func bulkSetActions(ctx context.Context, m *meta) []bulkAction {
+	var out []bulkAction
+	for _, f := range m.fields {
+		if !bulkSettable(m, f) {
+			continue
+		}
+		for _, v := range bulkValues(f) {
+			var value any = v
+			if f.Type == schema.Bool {
+				value = v == "true"
+			}
+			out = append(out, bulkAction{
+				key: "set:" + f.Name + ":" + v, kind: bulkSet, field: f.Name, value: value,
+				label: i18nui.EntityBulkSet.Text(ctx, map[string]any{"field": m.label(ctx, f.Name), "value": bulkValueLabel(ctx, m, f, v)}),
+			})
+		}
+	}
+	return out
+}
+
 func (u *UI) bulkActions(ctx context.Context, m *meta) []bulkAction {
 	var out []bulkAction
 	if m.ch.CanDeleteRecordScoped(ctx, "") {
@@ -127,56 +99,32 @@ func (u *UI) bulkActions(ctx context.Context, m *meta) []bulkAction {
 	if !m.ch.CanUpdateRecordScoped(ctx, "") {
 		return out
 	}
-	for _, f := range m.fields {
-		if !bulkSettable(m, f) {
-			continue
-		}
-		for _, v := range bulkValues(f) {
-			label := i18nui.EntityBulkSet.Text(ctx, map[string]any{
-				"field": m.label(ctx, f.Name),
-				"value": bulkValueLabel(ctx, m, f, v),
-			})
-			var value any = v
-			if f.Type == schema.Bool {
-				value = v == "true"
-			}
-			out = append(out, bulkAction{key: "set:" + f.Name + ":" + v, kind: bulkSet, label: label, field: f.Name, value: value})
-		}
-	}
+	out = append(out, bulkSetActions(ctx, m)...)
 	for _, t := range crud.RoutableTransitions(m.states) {
-		if !holdsExact(ctx, m, t.Permission) {
-			continue
+		if holdsExact(ctx, m, t.Permission) {
+			name := i18nui.TransitionLabel(ctx, m.tr, m.name, t.Key, t.Label)
+			out = append(out, bulkAction{
+				key: "move:" + t.Key, kind: bulkMove, move: t.Key, perm: t.Permission,
+				label: i18nui.EntityBulkMove.Text(ctx, map[string]any{"move": name}),
+			})
 		}
-		name := i18nui.TransitionLabel(ctx, m.tr, m.name, t.Key, t.Label)
-		out = append(out, bulkAction{
-			key: "move:" + t.Key, kind: bulkMove, move: t.Key, perm: t.Permission,
-			label: i18nui.EntityBulkMove.Text(ctx, map[string]any{"move": name}),
-		})
 	}
 	for _, a := range m.ext.Actions {
-		if !a.Bulk || !holdsExact(ctx, m, a.Permission) {
-			continue
+		if a.Bulk && holdsExact(ctx, m, a.Permission) {
+			out = append(out, bulkAction{key: "run:" + a.Key, kind: bulkRun, label: actionLabel(ctx, a), perm: a.Permission, app: a})
 		}
-		out = append(out, bulkAction{key: "run:" + a.Key, kind: bulkRun, label: actionLabel(ctx, a), perm: a.Permission, app: a})
 	}
 	return out
 }
 
-// recordActions are m's app actions, Bulk or not, in declaration order:
-// what the record scope may run. The built-in bar actions never run on it
-// (the record has its own delete and moves). Who may run each is asked
-// about the record itself, by mayRun, so a grant on that one record
-// counts where the collection-level holdsExact would refuse it.
 func recordActions(ctx context.Context, m *meta) []bulkAction {
-	var out []bulkAction
-	for _, a := range m.ext.Actions {
-		out = append(out, bulkAction{key: "run:" + a.Key, kind: bulkRun, label: actionLabel(ctx, a), perm: a.Permission, app: a})
+	out := make([]bulkAction, len(m.ext.Actions))
+	for i, a := range m.ext.Actions {
+		out[i] = bulkAction{key: "run:" + a.Key, kind: bulkRun, label: actionLabel(ctx, a), perm: a.Permission, app: a}
 	}
 	return out
 }
 
-// restoreActions is the deleted scope's one action, on a soft-deleting
-// entity.
 func restoreActions(ctx context.Context, m *meta) []bulkAction {
 	if !m.e.Config.Scope.SoftDelete {
 		return nil
@@ -184,8 +132,6 @@ func restoreActions(ctx context.Context, m *meta) []bulkAction {
 	return []bulkAction{{key: bulkRestoreKey, kind: bulkRestore, label: i18nui.EntityRestore.Text(ctx)}}
 }
 
-// actionLabel is a's button text in ctx's language, or its Key when it
-// declares none.
 func actionLabel(ctx context.Context, a Action) string {
 	if a.Label.IsZero() {
 		return a.Key
@@ -193,29 +139,15 @@ func actionLabel(ctx context.Context, a Action) string {
 	return a.Label.Text(ctx)
 }
 
-// holdsExact reports whether ctx holds perm by name on the entity ("" is
-// held by everyone): the collection-level form of the per-record check
-// mayRun repeats, so the bar offers no action every record would skip.
 func holdsExact(ctx context.Context, m *meta, perm string) bool {
 	return perm == "" || access.CanResourceExact(ctx, access.Permission(perm), access.Ref{Type: m.name})
 }
 
-// bulkSettable reports a field "set a field" may write: an enum or bool
-// the forms may edit. Locked fields, the state field and every stamp
-// (guarded), system and omitted fields never are.
 func bulkSettable(m *meta, f schema.Field) bool {
 	if m.locked(f) || m.omitted(f.Name) {
 		return false
 	}
-	switch f.Type {
-	case schema.Enum:
-		return len(f.Values) > 0
-	case schema.Bool:
-		return true
-	default:
-		// Free-form values have no closed set a bulk bar could offer.
-		return false
-	}
+	return f.Type == schema.Bool || (f.Type == schema.Enum && len(f.Values) > 0)
 }
 
 func bulkValues(f schema.Field) []string {
@@ -236,20 +168,14 @@ func bulkValueLabel(ctx context.Context, m *meta, f schema.Field, v string) stri
 }
 
 func findBulkAction(actions []bulkAction, key string) (bulkAction, bool) {
-	for _, a := range actions {
-		if a.key == key {
-			return a, true
-		}
+	if i := slices.IndexFunc(actions, func(a bulkAction) bool { return a.key == key }); i >= 0 {
+		return actions[i], true
 	}
 	return bulkAction{}, false
 }
 
-// bulkOn reports whether m offers bulk actions at all: write routes, and
-// not turned off by Display.NoBulk.
 func bulkOn(m *meta) bool { return m.hasAPI && !m.d.NoBulk }
 
-// stringList decodes a form field the runtime sends as one string when a
-// single control carries it and as an array when several do.
 type stringList []string
 
 func (l *stringList) UnmarshalJSON(b []byte) error {
@@ -266,7 +192,6 @@ func (l *stringList) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// bulkBody is the bar's form as the runtime posts it.
 type bulkBody struct {
 	CSRF   string     `json:"_csrf"`
 	Action string     `json:"action"`
@@ -276,14 +201,11 @@ type bulkBody struct {
 	Key    string     `json:"key"`
 	Query  string     `json:"query"`
 	Match  string     `json:"match"`
-	// Undo and Back are the bar's ask for Undo on a delete's toast and
-	// the list it returns to.
+	// Undo and Back ask for Undo on a delete's toast and name the list it returns to.
 	Undo string `json:"undo"`
 	Back string `json:"back"`
 }
 
-// bulkRefusal is a refusal the caller can act on, drawn from the catalog.
-// Its params never quote input.
 type bulkRefusal struct {
 	status int
 	reason i18n.Phrase
@@ -300,8 +222,6 @@ func refuse(status int, reason i18n.Phrase, params ...map[string]any) error {
 	return ref
 }
 
-// resolveSelection turns the posted scope into the ids the caller may
-// read, in a stable order. See the package notes on Bulk actions.
 func (u *UI) resolveSelection(ctx context.Context, m *meta, body bulkBody) ([]string, error) {
 	var ids []string
 	switch body.Scope {
@@ -335,30 +255,25 @@ func (u *UI) resolveSelection(ctx context.Context, m *meta, body bulkBody) ([]st
 	return u.visibleIDs(ctx, m, ids)
 }
 
-// visibleIDs re-reads ids through the scoped CRUD handler under ctx and
-// returns the ones that come back, in the order given.
 func (u *UI) visibleIDs(ctx context.Context, m *meta, ids []string) ([]string, error) {
 	return u.readIDs(ctx, m, ids, false)
 }
 
-// readIDs is visibleIDs over the live rows, or over the trash when
-// deleted is set.
 func (u *UI) readIDs(ctx context.Context, m *meta, ids []string, deleted bool) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := m.listByIDs(ctx, ids, crud.ListOptions{
-		Fields:  m.keys,
-		Deleted: deleted,
-	})
+	rows, err := m.listByIDs(ctx, ids, crud.ListOptions{Fields: m.keys, Deleted: deleted})
 	if err != nil {
 		return nil, err
 	}
 	found := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		found[m.rowID(row)] = true
+		if id := m.rowID(row); bulkRowReadable(ctx, m, id, row, deleted) {
+			found[id] = true
+		}
 	}
-	out := make([]string, 0, len(rows))
+	out := make([]string, 0, len(found))
 	for _, id := range ids {
 		if found[id] {
 			out = append(out, id)
@@ -367,12 +282,76 @@ func (u *UI) readIDs(ctx context.Context, m *meta, ids []string, deleted bool) (
 	return out, nil
 }
 
-// everyMatch reads the ids of every row the list's query matches, the
-// narrowing the screen applied, at most EveryMatchCap. The body carries
-// the digest of the ids the screen offered (matchDigest); any other set
-// is refused (409), so a list that changed underneath, even to the same
-// size, or a query that is not the screen's, never runs over rows the
-// caller did not confirm.
+func bulkRowReadable(ctx context.Context, m *meta, id string, row map[string]any, deleted bool) bool {
+	if deleted {
+		return id != "" && canReadRecord(ctx, m.ch, id) && trashedBeforeGetVisible(ctx, m, id)
+	}
+	return m.lookupRecord(ctx, id, row) != nil
+}
+
+func hookRequest(srcCtx, hookCtx context.Context) *http.Request {
+	if req := appui.RequestFromContext(srcCtx); req != nil {
+		return req.WithContext(hookCtx)
+	}
+	req, _ := http.NewRequestWithContext(hookCtx, http.MethodGet, "/", nil)
+	return req
+}
+
+func trashedBeforeGetVisible(ctx context.Context, m *meta, id string) bool {
+	if m.ch.Hooks == nil || len(m.ch.Hooks.HooksFor(hook.BeforeGet)) == 0 {
+		return true
+	}
+	payload := &hook.GetPayload{Request: hookRequest(ctx, ctx), ID: id}
+	if err := m.ch.Hooks.ExecuteHooks(ctx, hook.BeforeGet, payload); err != nil {
+		return false
+	}
+	return len(payload.Where) == 0 || trashedMatchesClauses(ctx, m, id, payload.Where)
+}
+
+func trashedMatchesClauses(ctx context.Context, m *meta, id string, clauses []hook.WhereClause) bool {
+	vals, err := entity.KeyValues(id, m.keys, entity.ValueFields(m.ch.Registry, m.e))
+	if err != nil || len(vals) != len(m.keys) {
+		return false
+	}
+	qb := query.Select(m.keys[0]).From(m.e.GetTable()).Where("deleted_at IS NOT NULL")
+	for i, k := range m.keys {
+		qb.Where(query.QuoteKeyword(k)+" = $1", vals[i])
+	}
+	for _, c := range clauses {
+		qb.Where(c.SQL, c.Args...)
+	}
+	sqlStr, args := qb.Build()
+	conn := trashedDBConn(ctx, m)
+	if conn == nil {
+		return false
+	}
+	var hit any
+	return conn.QueryRowContext(ctx, sqlStr, args...).Scan(&hit) == nil
+}
+
+func trashedDBConn(ctx context.Context, m *meta) crud.DBExecutor {
+	if tx, ok := db.TxFromContext(ctx); ok {
+		return tx
+	}
+	if m.ch.DB != nil {
+		return m.ch.DB
+	}
+	if m.e != nil && m.e.DB != nil {
+		return m.e.DB
+	}
+	return nil
+}
+
+func filterReadableRows(ctx context.Context, m *meta, rows []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		if rec := m.lookupRecord(ctx, m.rowID(row), row); rec != nil {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
 func (u *UI) everyMatch(ctx context.Context, m *meta, body bulkBody) ([]string, error) {
 	q, err := url.ParseQuery(body.Query)
 	if err != nil || body.Match == "" {
@@ -388,21 +367,20 @@ func (u *UI) everyMatch(ctx context.Context, m *meta, body bulkBody) ([]string, 
 	return ids, nil
 }
 
-// matchIDs is matchRows reduced to the primary keys.
 func (u *UI) matchIDs(ctx context.Context, m *meta, key string, q url.Values) ([]string, error) {
-	rows, err := u.matchRows(ctx, m, key, q, m.keys)
+	rows, err := u.matchRows(ctx, m, key, q, m.keys, false)
 	if err != nil {
 		return nil, err
 	}
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
-		ids = append(ids, m.rowID(row))
+		if id := m.rowID(row); m.lookupRecord(ctx, id, row) != nil {
+			ids = append(ids, id)
+		}
 	}
 	return ids, nil
 }
 
-// matchDigest binds an every-match selection to its rows: the hex SHA-256
-// of the sorted ids, each length-prefixed so no two id sets share one.
 func matchDigest(ids []string) string {
 	h := sha256.New()
 	for _, id := range slices.Sorted(slices.Values(ids)) {
@@ -411,11 +389,9 @@ func matchDigest(ids []string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// matchRows reads every row the list keyed key matches under the query
-// q (the view, search, filter and facets it would apply), with fields
-// (every field when nil), at most EveryMatchCap. A filter the list would
-// refuse is refused here rather than widening the selection.
-func (u *UI) matchRows(ctx context.Context, m *meta, key string, q url.Values, fields []string) ([]map[string]any, error) {
+// matchRows reads every row the list query q names, in key order, or in the list's order when
+// listOrder is set.
+func (u *UI) matchRows(ctx context.Context, m *meta, key string, q url.Values, fields []string, listOrder bool) ([]map[string]any, error) {
 	if key != "" && !entity.ValidKey(key) {
 		return nil, refuse(http.StatusUnprocessableEntity, reasonBulkBadScope)
 	}
@@ -431,13 +407,13 @@ func (u *UI) matchRows(ctx context.Context, m *meta, key string, q url.Values, f
 	if err != nil {
 		return nil, err
 	}
+	sorts := m.keySorts()
+	if listOrder {
+		s.resolveSort(b)
+		sorts = append(slices.Clone(s.sorts), sorts...)
+	}
 	rows, err := m.listRows(ctx, crud.ListOptions{
-		Where:   where,
-		Filters: s.facetFilters(),
-		Search:  s.search,
-		Fields:  fields,
-		Sorts:   m.keySorts(),
-		Limit:   EveryMatchCap + 1,
+		Where: where, Filters: s.facetFilters(), Search: s.search, Fields: fields, Sorts: sorts, Limit: EveryMatchCap + 1,
 	})
 	if err != nil {
 		return nil, err
@@ -448,22 +424,17 @@ func (u *UI) matchRows(ctx context.Context, m *meta, key string, q url.Values, f
 	return rows, nil
 }
 
-// dedupeIDs drops repeats and the empty id. Ids are keys, kept exactly:
-// trimming " x " would act on its twin row "x".
 func dedupeIDs(ids []string) []string {
-	seen := make(map[string]bool, len(ids))
-	out := make([]string, 0, len(ids))
+	seen, out := make(map[string]bool, len(ids)), make([]string, 0, len(ids))
 	for _, id := range ids {
-		if id == "" || seen[id] {
-			continue
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
 		}
-		seen[id] = true
-		out = append(out, id)
 	}
 	return out
 }
 
-// bulkTally counts a run's outcomes.
 type bulkTally struct{ done, skipped, failed int }
 
 func (t *bulkTally) add(outcomes map[string]string) {
@@ -479,10 +450,8 @@ func (t *bulkTally) add(outcomes map[string]string) {
 	}
 }
 
-// runBulk runs act over ids (already re-read under ctx) and returns each
-// id's outcome. Every record is asked its own write gate first; a refusal
-// is skipped, not failed.
 func (u *UI) runBulk(ctx context.Context, m *meta, act bulkAction, ids []string, run string) map[string]string {
+	ctx = crud.WithReadHooks(ctx)
 	out := make(map[string]string, len(ids))
 	if act.kind == bulkRun {
 		u.runAppAction(ctx, m, act, ids, run, out)
@@ -494,20 +463,21 @@ func (u *UI) runBulk(ctx context.Context, m *meta, act bulkAction, ids []string,
 	return out
 }
 
-// mayRun reports whether ctx may run act on the record id: the record's
-// update gate, plus the action's own Permission held by name.
 func mayRun(ctx context.Context, m *meta, act bulkAction, id string) bool {
-	if !m.ch.CanUpdateRecordScoped(ctx, id) {
-		return false
-	}
-	return act.perm == "" || access.CanResourceExact(ctx, access.Permission(act.perm), access.Ref{Type: m.name, ID: id})
+	return mayRunAction(ctx, m, act, id) && inWriteOwnerScope(ctx, m, id)
+}
+
+func mayRunAction(ctx context.Context, m *meta, act bulkAction, id string) bool {
+	return m.ch.CanUpdateRecordScoped(ctx, id) &&
+		(act.perm == "" || access.CanResourceExact(ctx, access.Permission(act.perm), access.Ref{Type: m.name, ID: id}))
 }
 
 func (u *UI) runOne(ctx context.Context, m *meta, act bulkAction, id string) string {
+	ctx = crud.WithReadHooks(ctx)
 	var err error
 	switch act.kind {
 	case bulkDelete:
-		if !m.ch.CanDeleteRecordScoped(ctx, id) {
+		if !m.ch.CanDeleteRecordScoped(ctx, id) || !inWriteOwnerScope(ctx, m, id) {
 			return BulkRowSkipped
 		}
 		err = m.ch.DeleteOne(ctx, id)
@@ -525,7 +495,6 @@ func (u *UI) runOne(ctx context.Context, m *meta, act bulkAction, id string) str
 			return BulkRowSkipped
 		}
 	case bulkRestore:
-		// RestoreOne asks the caller's own update gate and scope.
 		err = m.ch.RestoreOne(ctx, id)
 		if errors.Is(err, crud.ErrForbidden) || crud.IsNotFound(err) || errors.Is(err, crud.ErrNotSoftDeleted) {
 			return BulkRowSkipped
@@ -538,16 +507,15 @@ func (u *UI) runOne(ctx context.Context, m *meta, act bulkAction, id string) str
 	return BulkRowDone
 }
 
-// runAppAction hands an app action the ids its caller may run it on, in
-// one call.
 func (u *UI) runAppAction(ctx context.Context, m *meta, act bulkAction, ids []string, run string, out map[string]string) {
+	owned := writeOwnedIDs(ctx, m, ids)
 	allowed := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if !mayRun(ctx, m, act, id) {
+		if (owned != nil && !owned[id]) || !mayRunAction(ctx, m, act, id) {
 			out[id] = BulkRowSkipped
-			continue
+		} else {
+			allowed = append(allowed, id)
 		}
-		allowed = append(allowed, id)
 	}
 	if len(allowed) == 0 {
 		return
@@ -561,9 +529,6 @@ func (u *UI) runAppAction(ctx context.Context, m *meta, act bulkAction, ids []st
 	}
 }
 
-// runAction runs an app action and reports whether it succeeded. A panic
-// is recovered and logged by type only, as contain does for slots: its
-// text may carry record contents.
 func runAction(ctx context.Context, entityName string, a Action, actx ActionContext) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -579,27 +544,24 @@ func runAction(ctx context.Context, entityName string, a Action, actx ActionCont
 	return true
 }
 
-// bulkHost returns the host's bulk backing, nil when it has none.
 func (u *UI) bulkHost() BulkHost {
 	bh, _ := u.host.(BulkHost)
 	return bh
 }
 
-// auditBulk writes the run's one summary row: the action, the count, the
-// tallies and the run's id (the snapshot id of a queued run); creator
-// names a queued run's confirming user, whose context may be gone by the
-// time it finishes. A host with no audit log writes nothing.
-//
-// The row records writes already made, so it is written on ctx's values
-// minus its cancellation, bounded by bulkSettleTimeout: on the request's
-// own context a client that hung up mid-run cancelled it and the run left
-// no summary row.
+func (u *UI) bulkStore() BulkStore {
+	if bh := u.bulkHost(); bh != nil {
+		return bh.BulkStore()
+	}
+	return nil
+}
+
 func (u *UI) auditBulk(ctx context.Context, m *meta, runID, action, creator string, count int, t bulkTally, status string) error {
 	bh := u.bulkHost()
 	if bh == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bulkSettleTimeout)
+	ctx, cancel := settle.Context(ctx)
 	defer cancel()
 	detail := map[string]any{
 		"action": action, "count": count, "status": status,
@@ -613,119 +575,116 @@ func (u *UI) auditBulk(ctx context.Context, m *meta, runID, action, creator stri
 
 func newRunID() string { return strings.ToLower(rand.Text()) }
 
-// BulkHandler serves POST <api>/_bulk for the entity: the bulk bar's form
-// RPC, and the record header's action buttons (scope "record"). App.EntityUI
-// mounts it for every entity with write routes. It answers 404 for an
-// entity with no write routes, or a list scope on one with
-// Display.NoBulk; 403 when the caller may not read the entity or run the
-// action; 422 naming what to fix; and on success a toast header with the
-// counts (200) or the queued count (202). A record action answers 200
-// when it ran, 403 when the record's gates skipped it and 500 when Run
-// failed.
+// BulkHandler serves POST <api>/_bulk: the bulk bar's form RPC and the
+// record header's actions (scope "record"). It answers 404 for an entity
+// with no write routes or a list scope under Display.NoBulk; 415, 413 or
+// 400 for a body that is not JSON, too large or malformed; the list
+// route's refusal for a caller who may not read; 403 for an action not
+// offered; 422 naming what to fix; else 200 with the counts or 202 queued.
 func (u *UI) BulkHandler(entityName string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		ctx := r.Context()
-		m, err := u.meta(entityName)
-		if err != nil || !m.hasAPI {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
-		// JSON only: a cross-site form can send text/plain with no
-		// preflight, and the strict decoder would read it all the same.
-		if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
-			writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.StatusPhrase(http.StatusUnsupportedMediaType))
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, bulkBodyLimit)
-		var body bulkBody
-		if err := handler.DecodeStrict(r.Body, &body); err != nil {
-			if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
-				writeBulkError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-				return
-			}
-			writeBulkError(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
-			return
-		}
-		record := body.Scope == bulkScopeRecord
-		if !record && !bulkOn(m) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		if !canRead(ctx, m.ch) {
-			writeBulkError(w, r, http.StatusForbidden, reasonAccessDenied)
-			return
-		}
-		offered := u.bulkActions
-		switch body.Scope {
-		case bulkScopeRecord:
-			offered = recordActions
-		case bulkScopeDeleted:
-			offered = restoreActions
-		}
-		act, ok := findBulkAction(offered(ctx, m), body.Action)
-		if !ok {
-			writeBulkError(w, r, http.StatusForbidden, reasonBulkUnknown)
-			return
-		}
-		ids, err := u.resolveSelection(ctx, m, body)
-		if err == nil && len(ids) == 0 {
-			err = refuse(http.StatusUnprocessableEntity, reasonBulkNone)
-		}
-		if err != nil {
-			if ref, ok := errors.AsType[*bulkRefusal](err); ok {
-				writeBulkError(w, r, ref.status, ref.reason, ref.params)
-				return
-			}
-			slog.ErrorContext(ctx, "entityui: bulk selection", "entity", m.name, "error", err)
-			writeBulkError(w, r, http.StatusInternalServerError, reasonBulkFailed)
-			return
-		}
-		if len(ids) > InRequestCap {
-			u.queueBulk(ctx, w, r, m, act, body, ids)
-			return
-		}
-		runID := newRunID()
-		// Undo offers back the ids the caller could update before the
-		// delete, asked while the rows are still live.
-		var restorable map[string]bool
-		if act.kind == bulkDelete && body.Undo == "1" && m.e.Config.Scope.SoftDelete {
-			restorable = make(map[string]bool, len(ids))
-			for _, id := range ids {
-				if canUpdate(ctx, m, id) {
-					restorable[id] = true
-				}
-			}
-		}
-		outcomes := u.runBulk(ctx, m, act, ids, runID)
-		var t bulkTally
-		t.add(outcomes)
-		// The writes are committed, and each wrote its own audit row
-		// through the CRUD hooks; a summary row that fails is logged,
-		// not answered as a failed run.
-		if err := u.auditBulk(ctx, m, runID, act.key, "", len(ids), t, BulkDone); err != nil {
-			slog.ErrorContext(ctx, "entityui: bulk audit row", "entity", m.name, "run", runID, "error", err)
-		}
-		if record {
-			answerRecordAction(w, r, runID, t)
-			return
-		}
-		variant := ui.StatusSuccess
-		if t.failed > 0 {
-			variant = ui.StatusWarning
-		}
-		ui.AddToast(w, ui.ToastTrigger{Variant: variant, TTL: 6000, Title: bulkToast(ctx, m, act, t),
-			Action: bulkUndo(ctx, m, ids, outcomes, restorable, body.Back)})
-		writeBulkJSON(w, http.StatusOK, map[string]any{"run": runID, "done": t.done, "skipped": t.skipped, "failed": t.failed})
-	})
+	return u.fetchPostHandler(func(w http.ResponseWriter, r *http.Request) { u.serveBulk(w, r, entityName) })
 }
 
-// bulkToast is a run's toast title. A run where every record went
-// through says what happened to how many ("2 payments deleted"); one
-// that skipped or failed any, or ran an app action, counts each outcome.
+func (u *UI) serveBulk(w http.ResponseWriter, r *http.Request, entityName string) {
+	ctx, m, body, ok := u.decodeBulkRequest(w, r, entityName)
+	if !ok {
+		return
+	}
+	if body.Scope == bulkScopeDeleted && !canReadTrashed(ctx) {
+		writeBulkError(w, r, http.StatusUnauthorized, handler.ReasonAuthenticationRequired)
+		return
+	}
+	act, ok := u.bulkActionForScope(ctx, m, body)
+	if !ok {
+		writeBulkError(w, r, http.StatusForbidden, reasonBulkUnknown)
+		return
+	}
+	ids, err := u.resolveSelection(ctx, m, body)
+	if err == nil && len(ids) == 0 {
+		err = refuse(http.StatusUnprocessableEntity, reasonBulkNone)
+	}
+	if err != nil {
+		writeBulkRefusal(ctx, w, r, m, "entityui: bulk selection", err)
+		return
+	}
+	if len(ids) > InRequestCap {
+		u.queueBulk(ctx, w, r, m, act, body, ids)
+		return
+	}
+	u.executeBulkSync(ctx, w, r, m, act, body, ids)
+}
+
+func (u *UI) decodeBulkRequest(w http.ResponseWriter, r *http.Request, entityName string) (context.Context, *meta, bulkBody, bool) {
+	m, err := u.meta(entityName)
+	if err != nil || !m.hasAPI {
+		writeStatusError(w, r, http.StatusNotFound)
+		return nil, nil, bulkBody{}, false
+	}
+	ctx := m.withTranslator(r.Context())
+	if !requireRead(w, r, ctx, m) {
+		return nil, nil, bulkBody{}, false
+	}
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
+		return nil, nil, bulkBody{}, false
+	}
+	var body bulkBody
+	if !decodeBody(w, r, bulkBodyLimit, &body) {
+		return nil, nil, bulkBody{}, false
+	}
+	if body.Scope != bulkScopeRecord && !bulkOn(m) {
+		writeStatusError(w, r, http.StatusNotFound)
+		return nil, nil, bulkBody{}, false
+	}
+	return ctx, m, body, true
+}
+
+func (u *UI) bulkActionForScope(ctx context.Context, m *meta, body bulkBody) (bulkAction, bool) {
+	offered := u.bulkActions
+	switch body.Scope {
+	case bulkScopeRecord:
+		offered = recordActions
+	case bulkScopeDeleted:
+		offered = restoreActions
+	}
+	return findBulkAction(offered(ctx, m), body.Action)
+}
+
+func (u *UI) executeBulkSync(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, act bulkAction, body bulkBody, ids []string) {
+	runID := newRunID()
+	restorable := restorableIDs(ctx, m, act, body, ids)
+	outcomes := u.runBulk(ctx, m, act, ids, runID)
+	var t bulkTally
+	t.add(outcomes)
+	if err := u.auditBulk(ctx, m, runID, act.key, "", len(ids), t, BulkDone); err != nil {
+		slog.ErrorContext(ctx, "entityui: bulk audit row", "entity", m.name, "run", runID, "error", err)
+	}
+	if body.Scope == bulkScopeRecord {
+		answerRecordAction(w, r, runID, t)
+		return
+	}
+	variant := ui.StatusSuccess
+	if t.failed > 0 {
+		variant = ui.StatusWarning
+	}
+	ui.AddToast(w, ui.ToastTrigger{Variant: variant, TTL: 6000, Title: bulkToast(ctx, m, act, t),
+		Action: bulkUndo(ctx, m, ids, outcomes, restorable, body.Back)})
+	writeBulkJSON(w, http.StatusOK, map[string]any{"run": runID, "done": t.done, "skipped": t.skipped, "failed": t.failed})
+}
+
+func restorableIDs(ctx context.Context, m *meta, act bulkAction, body bulkBody, ids []string) map[string]bool {
+	if act.kind != bulkDelete || body.Undo != "1" || !m.e.Config.Scope.SoftDelete {
+		return nil
+	}
+	restorable := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if canUpdate(ctx, m, id) {
+			restorable[id] = true
+		}
+	}
+	return restorable
+}
+
 func bulkToast(ctx context.Context, m *meta, act bulkAction, t bulkTally) string {
 	key := i18nui.EntityBulkUpdated
 	switch act.kind {
@@ -737,17 +696,11 @@ func bulkToast(ctx context.Context, m *meta, act bulkAction, t bulkTally) string
 		key = i18n.Phrase{}
 	}
 	if key.IsZero() || t.skipped > 0 || t.failed > 0 {
-		return i18nui.EntityBulkDone.Text(ctx, map[string]any{
-			"done": t.done, "skipped": t.skipped, "failed": t.failed,
-		})
+		return i18nui.EntityBulkDone.Text(ctx, map[string]any{"done": t.done, "skipped": t.skipped, "failed": t.failed})
 	}
 	return key.Text(ctx, map[string]any{"count": t.done, "entity": m.noun(ctx, t.done != 1)})
 }
 
-// bulkUndo is a delete's Undo button: a restore of the ids the run
-// deleted among restorable, returning to back. It is nil when nothing
-// is restorable, back is not a path on this origin, or the button would
-// pass undoActionBudget.
 func bulkUndo(ctx context.Context, m *meta, ids []string, outcomes map[string]string, restorable map[string]bool, back string) *interactive.ToastAction {
 	back, ok := scrubBackPath(back)
 	if !ok || len(restorable) == 0 {
@@ -776,9 +729,6 @@ func bulkUndo(ctx context.Context, m *meta, ids []string, outcomes map[string]st
 	return a
 }
 
-// answerRecordAction answers a record action's one outcome: ran (200),
-// skipped by the record's gates (403) or failed (500). The button's own
-// toasts name the action, so the answer carries no toast header.
 func answerRecordAction(w http.ResponseWriter, r *http.Request, runID string, t bulkTally) {
 	switch {
 	case t.done == 1:
@@ -790,27 +740,25 @@ func answerRecordAction(w http.ResponseWriter, r *http.Request, runID string, t 
 	}
 }
 
-// queueBulk writes a selection over InRequestCap to the snapshot store and
-// hands it to the JobRunner, or refuses naming the cap. A second confirm
-// of a run that is still queued answers the queued job rather than
-// queuing it twice.
 func (u *UI) queueBulk(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, act bulkAction, body bulkBody, ids []string) {
-	bh := u.bulkHost()
-	if u.ext.Jobs == nil || bh == nil || bh.BulkStore() == nil {
+	store := u.bulkStore()
+	if u.ext.Jobs == nil || store == nil {
 		writeBulkError(w, r, http.StatusUnprocessableEntity, reasonBulkOverCap, map[string]any{"cap": InRequestCap})
 		return
 	}
-	creator := userID(ctx)
+	if _, scoped := access.HeldScopes(ctx); scoped {
+		writeBulkError(w, r, http.StatusForbidden, reasonBulkNeedsSession)
+		return
+	}
+	creator := access.UserID(ctx)
 	if creator == "" {
 		writeBulkError(w, r, http.StatusUnprocessableEntity, reasonBulkNeedsUser, map[string]any{"cap": InRequestCap})
 		return
 	}
-	store := bh.BulkStore()
 	sum := sha256.Sum256([]byte(body.Scope + "\x00" + body.Key + "\x00" + body.Query))
 	job := BulkJob{
 		ID: newRunID(), Entity: m.name, Action: act.key, Count: len(ids),
-		Creator: creator, Tenant: tenant.GetTenantID(ctx),
-		FilterHash: hex.EncodeToString(sum[:]), Status: BulkQueued,
+		Creator: creator, Tenant: tenant.GetTenantID(ctx), FilterHash: hex.EncodeToString(sum[:]), Status: BulkQueued,
 	}
 	job.Key = runKey(job, ids)
 	held, err := store.Create(ctx, job, ids)
@@ -826,8 +774,6 @@ func (u *UI) queueBulk(ctx context.Context, w http.ResponseWriter, r *http.Reque
 			writeBulkError(w, r, http.StatusInternalServerError, reasonBulkFailed)
 			return
 		}
-		// A lost mark leaves the job for ResumeBulkJobs to hand over
-		// again, which is safe: the run is leased.
 		if err := store.Enqueued(ctx, job.ID); err != nil {
 			slog.WarnContext(ctx, "entityui: bulk enqueued mark", "entity", m.name, "job", job.ID, "error", err)
 		}
@@ -838,10 +784,10 @@ func (u *UI) queueBulk(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	writeBulkJSON(w, http.StatusAccepted, map[string]any{"job": held.ID, "count": held.Count})
 }
 
-// abandonJob stops a job the JobRunner refused, so nothing resumes it.
 func (u *UI) abandonJob(ctx context.Context, store BulkStore, m *meta, job BulkJob) {
-	runner := newRunID()
-	now := u.now()
+	ctx, cancel := settle.Context(ctx)
+	defer cancel()
+	runner, now := newRunID(), u.now()
 	ok, err := store.Claim(ctx, job.ID, runner, now, now.Add(bulkLease))
 	if err == nil && ok {
 		err = store.Finish(ctx, job.ID, runner, BulkStopped, now)
@@ -851,8 +797,6 @@ func (u *UI) abandonJob(ctx context.Context, store BulkStore, m *meta, job BulkJ
 	}
 }
 
-// runKey is BulkJob.Key: the creator, tenant, entity, action and ids,
-// each length-prefixed.
 func runKey(job BulkJob, ids []string) string {
 	h := sha256.New()
 	for _, part := range []string{job.Creator, job.Tenant, job.Entity, job.Action, matchDigest(ids)} {
@@ -861,206 +805,167 @@ func runKey(job BulkJob, ids []string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// bulkLease is how long one RunBulkJob call holds a job between chunks.
-// Each chunk renews it, so it only runs out when the runner has died or
-// one chunk outlasts it; then another runner takes the job over.
-const bulkLease = 5 * time.Minute
-
-// RunBulkJob runs the queued bulk job id, the JobRunner worker's call. It
-// takes the job's lease, then walks the snapshot's unsettled ids in
-// chunks of InRequestCap, renewing the lease before each. Before each
-// chunk it rebuilds the creator's context (JobRunner.Principal) and finds
-// the action again under it: a creator who is gone, or who lost the role
-// the action needs, stops the run. Each chunk is re-read under that
-// context, so a row the creator can no longer see is skipped, and each
-// record is asked its write gate before its write.
-//
-// A retried call skips the rows already settled, and a finished or
-// stopped job answers nil. While another runner holds a live lease it
-// answers ErrBulkJobBusy, and after losing the lease mid-run
-// ErrBulkLeaseLost; the JobRunner retries both. A runner that dies after
-// a chunk ran but before its outcomes were saved leaves those records to
-// run again (ActionContext.Run names the run for an app action that must
-// not repeat an effect). The run's one audit row is written before the
-// job is finished, so a failed write leaves the job queued for the retry
-// to write again rather than finished without one.
-func (u *UI) RunBulkJob(ctx context.Context, id string) (err error) {
-	bh := u.bulkHost()
-	if u.ext.Jobs == nil || bh == nil || bh.BulkStore() == nil {
-		return fmt.Errorf("entityui: RunBulkJob needs Extensions.Jobs and a host that keeps snapshots")
-	}
-	store := bh.BulkStore()
-	job, err := store.Job(ctx, id)
+func (u *UI) finishBulkJob(ctx, actor context.Context, store BulkStore, m *meta, job BulkJob, runner, status string) error {
+	counts, err := store.Tally(ctx, job.ID)
 	if err != nil {
 		return err
 	}
-	if job.Status != BulkQueued {
-		return nil
+	t := bulkTally{done: counts[BulkRowDone], skipped: counts[BulkRowSkipped], failed: counts[BulkRowFailed]}
+	if err := u.auditBulk(actor, m, job.ID, job.Action, job.Creator, job.Count, t, status); err != nil {
+		return fmt.Errorf("entityui: bulk audit row: %w", err)
+	}
+	return store.Finish(ctx, job.ID, runner, status, u.now())
+}
+
+func (u *UI) stopBulkJob(ctx, actor context.Context, store BulkStore, m *meta, job BulkJob, runner string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return u.finishBulkJob(ctx, actor, store, m, job, runner, BulkStopped)
+}
+
+func (u *UI) runBulkChunk(ctx context.Context, store BulkStore, m *meta, job BulkJob, runner string, ids []string) (done bool, err error) {
+	cctx, perr := u.jobPrincipal(ctx, job)
+	if len(ids) == 0 {
+		if perr != nil {
+			cctx = ctx
+		}
+		return true, u.finishBulkJob(ctx, cctx, store, m, job, runner, BulkDone)
+	}
+	if perr != nil {
+		slog.WarnContext(ctx, "entityui: bulk job stopped: creator context", "entity", m.name, "job", job.ID, "error", perr)
+		return true, u.stopBulkJob(ctx, ctx, store, m, job, runner)
+	}
+	if !bulkOn(m) || !canRead(cctx, m.ch) {
+		return true, u.stopBulkJob(ctx, cctx, store, m, job, runner)
+	}
+	act, ok := findBulkAction(u.bulkActions(cctx, m), job.Action)
+	if !ok {
+		slog.WarnContext(ctx, "entityui: bulk job stopped: action no longer offered", "entity", m.name, "job", job.ID)
+		return true, u.stopBulkJob(ctx, cctx, store, m, job, runner)
+	}
+	visible, err := u.visibleIDs(cctx, m, ids)
+	if err != nil {
+		return false, err
+	}
+	outcomes := u.runBulk(cctx, m, act, visible, job.ID)
+	for _, rid := range ids {
+		if _, ran := outcomes[rid]; !ran {
+			outcomes[rid] = BulkRowSkipped
+		}
+	}
+	settleCtx, cancel := settle.Context(ctx)
+	err = store.Settle(settleCtx, job.ID, runner, outcomes)
+	cancel()
+	return false, err
+}
+
+func (u *UI) claimBulkLease(ctx context.Context, store BulkStore, id, runner string) (bool, error) {
+	now := u.now()
+	held, err := store.Claim(ctx, id, runner, now, now.Add(bulkLease))
+	if err != nil || held {
+		return held, err
+	}
+	cur, err := store.Job(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if cur.Status != BulkQueued {
+		return false, nil
+	}
+	return false, ErrBulkJobBusy
+}
+
+func (u *UI) releaseBulkLease(ctx context.Context, store BulkStore, m *meta, id, runner string) {
+	now := u.now()
+	rctx, cancel := settle.Context(ctx)
+	defer cancel()
+	if _, rerr := store.Claim(rctx, id, runner, now, now); rerr != nil {
+		slog.WarnContext(ctx, "entityui: bulk lease release", "entity", m.name, "job", id, "error", rerr)
+	}
+}
+
+func (u *UI) runBulkLoop(ctx context.Context, store BulkStore, m *meta, job BulkJob, runner string) (held bool, err error) {
+	for {
+		if held, err = u.claimBulkLease(ctx, store, job.ID, runner); err != nil || !held {
+			return held, err
+		}
+		ids, err := store.Pending(ctx, job.ID, InRequestCap)
+		if err != nil {
+			return held, err
+		}
+		if done, err := u.runBulkChunk(ctx, store, m, job, runner, ids); done || err != nil {
+			return held, err
+		}
+	}
+}
+
+// RunBulkJob runs the queued bulk job id under its lease, in chunks of
+// InRequestCap, each re-read and re-gated under the creator's rebuilt
+// context. A finished or stopped job answers nil; a held lease
+// ErrBulkJobBusy, a lost one ErrBulkLeaseLost.
+func (u *UI) RunBulkJob(ctx context.Context, id string) (err error) {
+	store := u.bulkStore()
+	if u.ext.Jobs == nil || store == nil {
+		return fmt.Errorf("entityui: RunBulkJob needs Extensions.Jobs and a host that keeps snapshots")
+	}
+	job, err := store.Job(ctx, id)
+	if err != nil || job.Status != BulkQueued {
+		return err
 	}
 	m, err := u.meta(job.Entity)
 	if err != nil {
 		return err
 	}
 	runner := newRunID()
-	held := false
-	// A call that fails while holding the lease hands it back (renewed to
-	// end now), so the JobRunner's retry need not wait it out. A runner
-	// that dies keeps it until it runs out. The hand-back is detached
-	// (a cancelled worker still releases) and bounded (a store that
-	// blocks cannot hold the worker past bulkSettleTimeout).
-	defer func() {
-		if err != nil && held && !errors.Is(err, ErrBulkLeaseLost) {
-			now := u.now()
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bulkSettleTimeout)
-			defer cancel()
-			if _, rerr := store.Claim(rctx, id, runner, now, now); rerr != nil {
-				slog.WarnContext(ctx, "entityui: bulk lease release", "entity", m.name, "job", id, "error", rerr)
-			}
-		}
-	}()
-	// finish writes the summary row under actor (the creator's rebuilt
-	// context when there is one), then closes the job.
-	finish := func(actor context.Context, status string) error {
-		counts, err := store.Tally(ctx, id)
-		if err != nil {
-			return err
-		}
-		t := bulkTally{done: counts[BulkRowDone], skipped: counts[BulkRowSkipped], failed: counts[BulkRowFailed]}
-		if err := u.auditBulk(actor, m, id, job.Action, job.Creator, job.Count, t, status); err != nil {
-			return fmt.Errorf("entityui: bulk audit row: %w", err)
-		}
-		return store.Finish(ctx, id, runner, status, u.now())
+	held, err := u.runBulkLoop(ctx, store, m, job, runner)
+	if err != nil && held && !errors.Is(err, ErrBulkLeaseLost) {
+		u.releaseBulkLease(ctx, store, m, id, runner)
 	}
-	for {
-		now := u.now()
-		held, err = store.Claim(ctx, id, runner, now, now.Add(bulkLease))
-		if err != nil {
-			return err
-		}
-		if !held {
-			cur, err := store.Job(ctx, id)
-			if err != nil {
-				return err
-			}
-			if cur.Status != BulkQueued {
-				return nil
-			}
-			return ErrBulkJobBusy
-		}
-		ids, err := store.Pending(ctx, id, InRequestCap)
-		if err != nil {
-			return err
-		}
-		cctx, perr := u.jobPrincipal(ctx, job)
-		if len(ids) == 0 {
-			if perr != nil {
-				cctx = ctx
-			}
-			return finish(cctx, BulkDone)
-		}
-		if perr != nil {
-			slog.WarnContext(ctx, "entityui: bulk job stopped: creator context", "entity", m.name, "job", id, "error", perr)
-			return finish(ctx, BulkStopped)
-		}
-		if !bulkOn(m) || !canRead(cctx, m.ch) {
-			return finish(cctx, BulkStopped)
-		}
-		act, ok := findBulkAction(u.bulkActions(cctx, m), job.Action)
-		if !ok {
-			slog.WarnContext(ctx, "entityui: bulk job stopped: action no longer offered", "entity", m.name, "job", id)
-			return finish(cctx, BulkStopped)
-		}
-		visible, err := u.visibleIDs(cctx, m, ids)
-		if err != nil {
-			return err
-		}
-		outcomes := u.runBulk(cctx, m, act, visible, id)
-		for _, rid := range ids {
-			if _, ran := outcomes[rid]; !ran {
-				outcomes[rid] = BulkRowSkipped
-			}
-		}
-		// The chunk ran: save its outcomes on a detached, bounded context,
-		// so a shutdown that lands now does not run these records again.
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bulkSettleTimeout)
-		err = store.Settle(settleCtx, id, runner, outcomes)
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
+	return err
 }
 
-// bulkSettleTimeout bounds the write that saves a chunk's outcomes.
-const bulkSettleTimeout = 10 * time.Second
-
-// ResumeBulkJobs hands the JobRunner every queued job whose Enqueue is not
-// known to have happened (the process died between writing the snapshot
-// and enqueuing it), created before grace ago, and reports how many.
-// App.EntityUI runs it at start; a host that runs for long calls it on a
-// schedule. Enqueuing a job twice is safe.
+// ResumeBulkJobs hands the JobRunner every queued job older than grace
+// that was never marked enqueued or whose lease expired, and reports how many.
 func (u *UI) ResumeBulkJobs(ctx context.Context, grace time.Duration) (int, error) {
-	bh := u.bulkHost()
-	if u.ext.Jobs == nil || bh == nil || bh.BulkStore() == nil {
+	store := u.bulkStore()
+	if u.ext.Jobs == nil || store == nil {
 		return 0, fmt.Errorf("entityui: ResumeBulkJobs needs Extensions.Jobs and a host that keeps snapshots")
 	}
 	if grace < 0 {
 		return 0, fmt.Errorf("entityui: ResumeBulkJobs: grace %v is negative", grace)
 	}
-	store := bh.BulkStore()
 	jobs, err := store.Unenqueued(ctx, u.now().Add(-grace))
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for _, job := range jobs {
+	for i, job := range jobs {
 		if err := u.enqueueJob(ctx, job); err != nil {
-			return n, fmt.Errorf("entityui: resume bulk job %s: %w", job.ID, err)
+			return i, fmt.Errorf("entityui: resume bulk job %s: %w", job.ID, err)
 		}
 		if err := store.Enqueued(ctx, job.ID); err != nil {
-			return n, err
+			return i, err
 		}
-		n++
 	}
-	return n, nil
+	return len(jobs), nil
 }
 
 // PruneBulkJobs deletes the jobs that finished more than keep ago, and
-// reports how many. A finished job's ids are already gone (Finish deletes
-// them); this drops the job row with its tally. App.EntityUI runs it at
-// start with BulkRetention; a host that runs for long calls it on a
-// schedule.
+// reports how many.
 func (u *UI) PruneBulkJobs(ctx context.Context, keep time.Duration) (int, error) {
-	bh := u.bulkHost()
-	if bh == nil || bh.BulkStore() == nil {
+	store := u.bulkStore()
+	if store == nil {
 		return 0, fmt.Errorf("entityui: PruneBulkJobs needs a host that keeps snapshots")
 	}
 	if keep < 0 {
 		return 0, fmt.Errorf("entityui: PruneBulkJobs: keep %v is negative", keep)
 	}
-	return bh.BulkStore().Prune(ctx, u.now().Add(-keep))
-}
-
-// BulkRetention is how long a finished bulk job's row (its creator,
-// action, filter hash and tally) is kept before PruneBulkJobs deletes it.
-// The audit log keeps the run's summary row on its own terms.
-const BulkRetention = 30 * 24 * time.Hour
-
-// userID is the caller's user id, "" when the request carries none that
-// can be named again later.
-func userID(ctx context.Context) string {
-	u, ok := handler.GetUser(ctx)
-	if !ok || u == nil {
-		return ""
-	}
-	if id, ok := u.(interface{ GetID() string }); ok {
-		return id.GetID()
-	}
-	return ""
+	return store.Prune(ctx, u.now().Add(-keep))
 }
 
 func writeBulkJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		slog.Debug("entityui: bulk response write", "error", err)
@@ -1068,12 +973,79 @@ func writeBulkJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeBulkError(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, params ...map[string]any) {
-	writeBulkJSON(w, status, map[string]string{"error": reason.Text(r.Context(), params...), "reason": reason.Code()})
+	status = handler.ErrorStatus(status)
+	writeBulkJSON(w, status, handler.ErrorBody(status, reason.Text(r.Context(), params...), reason.Code()))
 }
 
-// enqueueJob is Jobs.Enqueue with a panic turned into an error, so a
-// runner that panics takes the refused path: the job is abandoned, and
-// no resume runs it behind a confirm that answered failure.
+func writeStatusError(w http.ResponseWriter, r *http.Request, status int) {
+	writeBulkError(w, r, status, i18n.StatusPhrase(status))
+}
+
+// writeBulkRefusal answers err on the bulk envelope: a *bulkRefusal
+// with its own status, anything else logged under label and answered
+// with the generic 500 bulk failure.
+func writeBulkRefusal(ctx context.Context, w http.ResponseWriter, r *http.Request, m *meta, label string, err error) {
+	if ref, ok := errors.AsType[*bulkRefusal](err); ok {
+		writeBulkError(w, r, ref.status, ref.reason, ref.params)
+		return
+	}
+	slog.ErrorContext(ctx, label, "entity", m.name, "error", err)
+	writeBulkError(w, r, http.StatusInternalServerError, reasonBulkFailed)
+}
+
+// refuseCrossSitePost answers a cross-site request with the 403 reason its
+// handler names, and reports whether it did.
+func refuseCrossSitePost(w http.ResponseWriter, r *http.Request, reason i18n.Phrase) bool {
+	if !handler.IsCrossSiteRequest(r) {
+		return false
+	}
+	writeBulkError(w, r, http.StatusForbidden, reason)
+	return true
+}
+
+// refuseCrossSiteFetch is refuseCrossSitePost for fetch-only JSON endpoints,
+// refusing a bare Origin: null with no Fetch Metadata too.
+func refuseCrossSiteFetch(w http.ResponseWriter, r *http.Request, reason i18n.Phrase) bool {
+	if !handler.IsCrossSiteRequestStrict(r) {
+		return false
+	}
+	writeBulkError(w, r, http.StatusForbidden, reason)
+	return true
+}
+
+func postOnlyHandler(serve func(http.ResponseWriter, *http.Request)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			writeStatusError(w, r, http.StatusMethodNotAllowed)
+			return
+		}
+		serve(w, r)
+	})
+}
+
+func postFormHandler(reason i18n.Phrase, serve func(http.ResponseWriter, *http.Request)) http.Handler {
+	return postOnlyHandler(func(w http.ResponseWriter, r *http.Request) {
+		if refuseCrossSitePost(w, r, reason) {
+			return
+		}
+		serve(w, r)
+	})
+}
+
+// fetchPostHandler wraps a fetch-only JSON endpoint: it answers 405 with
+// Allow: POST to another method and 403 to a cross-site request before
+// serve reads anything, and sends Cache-Control: no-store.
+func (u *UI) fetchPostHandler(serve func(http.ResponseWriter, *http.Request)) http.Handler {
+	return postOnlyHandler(func(w http.ResponseWriter, r *http.Request) {
+		if refuseCrossSiteFetch(w, r, reasonAccessDenied) {
+			return
+		}
+		serve(w, r)
+	})
+}
+
 func (u *UI) enqueueJob(ctx context.Context, job BulkJob) (err error) {
 	defer func() {
 		if recover() != nil {
@@ -1083,9 +1055,6 @@ func (u *UI) enqueueJob(ctx context.Context, job BulkJob) (err error) {
 	return u.ext.Jobs.Enqueue(ctx, job)
 }
 
-// jobPrincipal is Jobs.Principal with a panic turned into an error, so
-// the run stops and hands its lease back instead of holding it until it
-// runs out.
 func (u *UI) jobPrincipal(ctx context.Context, job BulkJob) (c context.Context, err error) {
 	defer func() {
 		if recover() != nil {

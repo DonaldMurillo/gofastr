@@ -22,7 +22,7 @@ func (q *Queue) Ack(ctx context.Context, job Job) error                { return 
 
 func gateAllows(gate func(string) bool, t string) bool { return gate(t) }
 
-func settleContext(ctx context.Context) (context.Context, context.CancelFunc) { // want settleContext:`detaches\(bounded=true\)`
+func settleContext(ctx context.Context) (context.Context, context.CancelFunc) { // want settleContext:`detaches\[\{0 true\}\]`
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
@@ -121,4 +121,15 @@ func retry(ctx context.Context, q *Queue, job Job, h func(context.Context, Job) 
 	if err := h(ctx, job); err != nil {
 		_ = q.requeue(ctx, job) // want `requeue records an outcome on the context the callback on line 121 ran under`
 	}
+}
+
+// litWorkerLoop is workerLoop spelled as a package-level function
+// literal: the claim still happens, the hand-back still rides the
+// claim's own context.
+var litWorkerLoop = func(ctx context.Context, q *Queue) {
+	job, err := q.dequeue(ctx, "")
+	if err != nil {
+		return
+	}
+	_ = q.release(ctx, job) // want `release hands back the claim taken on line 130 on the context the claim ran under`
 }

@@ -4,22 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// EntityDeclaration is the grouped JSON/YAML shape used after app spec
-// decoding. The decoder also accepts flat shorthand keys and moves them into
-// Scope, Pagination, or Exposure before returning the declaration.
+// EntityDeclaration is the grouped JSON/YAML shape of an entity.
 type EntityDeclaration struct {
 	Name   string             `json:"name"`
 	Table  string             `json:"table,omitempty"`
 	Fields []FieldDeclaration `json:"fields"`
-	// PrimaryKey is the declaration mirror of EntityConfig.PrimaryKey,
-	// spelled `primary_key`: the key columns in order, each a declared
-	// field. Absent means the generated "id".
+	// PrimaryKey mirrors EntityConfig.PrimaryKey as primary_key.
 	PrimaryKey   []string               `json:"primary_key,omitempty"`
 	Relations    []Relation             `json:"relations,omitempty"`
 	Endpoints    []Endpoint             `json:"endpoints,omitempty"`
@@ -27,29 +24,22 @@ type EntityDeclaration struct {
 	Pagination   *PaginationDeclaration `json:"pagination,omitempty"`
 	Exposure     *ExposureDeclaration   `json:"exposure,omitempty"`
 	SearchFields []string               `json:"search_fields,omitempty"`
+	StrictInput  bool                   `json:"strict_input,omitempty"`
 	Timestamps   *bool                  `json:"timestamps,omitempty"`
 	Indices      []Index                `json:"indices,omitempty"`
 	Properties   map[string]any         `json:"properties,omitempty"`
 	Renames      map[string]string      `json:"renames,omitempty"`
-	// Display is the declaration mirror of EntityConfig.Display, spelled
-	// `display` under an entity with the snake_case keys documented on
-	// DisplayConfig. Unlike the other groups it has no flat shorthand:
-	// every key lives under display. Unknown keys inside it are refused.
+	// Display mirrors EntityConfig.Display; it has no flat shorthand.
 	Display *DisplayConfig `json:"display,omitempty"`
-	// States is the declaration mirror of EntityConfig.States, spelled
-	// `states` with the keys documented on StatesConfig. Unknown keys
-	// inside it are refused.
+	// States mirrors EntityConfig.States.
 	States *StatesConfig `json:"states,omitempty"`
 }
 
-// UnmarshalJSON accepts grouped declarations and the documented flat
-// shorthand. A flat key and its grouped key may both be present only when
-// their values match.
+// UnmarshalJSON accepts grouped declarations and the flat shorthand; a flat key
+// and its grouped key must agree. Numbers keep their exact digits.
 func (d *EntityDeclaration) UnmarshalJSON(data []byte) error {
 	type grouped EntityDeclaration
 	var decoded grouped
-	// Exact numbers: a field default or a property past 2^53 keeps its
-	// digits on the way to DDL, inserts and codegen.
 	if err := jsonexact.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
@@ -71,79 +61,73 @@ func (d *EntityDeclaration) UnmarshalJSON(data []byte) error {
 	}
 
 	*d = EntityDeclaration(decoded)
-	if d.Scope != nil || declarationHasAny(root, "soft_delete", "multi_tenant", "tenant_field", "owner_field", "cross_owner_read") {
-		if d.Scope == nil {
-			d.Scope = &ScopeDeclaration{}
-		}
-		for _, merge := range []func() error{
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, scopeJSON, "soft_delete", &d.Scope.SoftDelete)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, scopeJSON, "multi_tenant", &d.Scope.MultiTenant)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, scopeJSON, "tenant_field", &d.Scope.TenantField)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, scopeJSON, "owner_field", &d.Scope.OwnerField)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, scopeJSON, "cross_owner_read", &d.Scope.CrossOwnerRead)
-			},
-		} {
-			if err := merge(); err != nil {
-				return err
-			}
-		}
+	if err := mergeDeclarationGroup(d.Name, root, "scope", scopeJSON, &d.Scope); err != nil {
+		return err
 	}
-	if d.Pagination != nil || declarationHasAny(root, "cursor_field", "cursor_fields", "max_list_limit") {
-		if d.Pagination == nil {
-			d.Pagination = &PaginationDeclaration{}
-		}
-		for _, merge := range []func() error{
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, paginationJSON, "cursor_field", &d.Pagination.CursorField)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, paginationJSON, "cursor_fields", &d.Pagination.CursorFields)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, paginationJSON, "max_list_limit", &d.Pagination.MaxListLimit)
-			},
-		} {
-			if err := merge(); err != nil {
-				return err
-			}
-		}
+	if err := mergeDeclarationGroup(d.Name, root, "pagination", paginationJSON, &d.Pagination); err != nil {
+		return err
 	}
-	// read_scope is an exposure concern with its own flat spelling, exactly
-	// like access: a row filter deciding WHICH rows a caller may read, beside
-	// the permission deciding whether they may read the entity at all.
-	if d.Exposure != nil || declarationHasAny(root, "crud", "mcp", "public", "access", "read_scope") {
-		if d.Exposure == nil {
-			d.Exposure = &ExposureDeclaration{}
+	return mergeDeclarationGroup(d.Name, root, "exposure", exposureJSON, &d.Exposure)
+}
+
+// declField merges one flat key into its field of a declaration group.
+type declField struct {
+	key   string
+	merge func(entity, group string, root, groupJSON map[string]json.RawMessage) error
+}
+
+// declFieldOf binds key to dst, keeping dst's concrete type so the merge
+// decodes into it directly.
+func declFieldOf[T any](key string, dst *T) declField {
+	return declField{key, func(entity, group string, root, groupJSON map[string]json.RawMessage) error {
+		return mergeDeclarationJSONField(entity, group, root, groupJSON, key, dst)
+	}}
+}
+
+func (s *ScopeDeclaration) declFields() []declField {
+	return []declField{
+		declFieldOf("soft_delete", &s.SoftDelete),
+		declFieldOf("multi_tenant", &s.MultiTenant),
+		declFieldOf("tenant_field", &s.TenantField),
+		declFieldOf("owner_field", &s.OwnerField),
+		declFieldOf("cross_owner_read", &s.CrossOwnerRead),
+	}
+}
+
+func (p *PaginationDeclaration) declFields() []declField {
+	return []declField{
+		declFieldOf("cursor_field", &p.CursorField),
+		declFieldOf("cursor_fields", &p.CursorFields),
+		declFieldOf("max_list_limit", &p.MaxListLimit),
+	}
+}
+
+func (e *ExposureDeclaration) declFields() []declField {
+	return []declField{
+		declFieldOf("crud", &e.CRUD),
+		declFieldOf("mcp", &e.MCP),
+		declFieldOf("public", &e.Public),
+		declFieldOf("reader", &e.Reader),
+		declFieldOf("access", &e.Access),
+		declFieldOf("read_scope", &e.ReadScope),
+	}
+}
+
+// mergeDeclarationGroup merges the group's flat shorthand keys into *dst,
+// creating it when only flat keys are set, stopping at the first error.
+func mergeDeclarationGroup[G any, PG interface {
+	*G
+	declFields() []declField
+}](entity string, root map[string]json.RawMessage, group string, groupJSON map[string]json.RawMessage, dst *PG) error {
+	if *dst == nil {
+		if !slices.ContainsFunc(PG(new(G)).declFields(), func(f declField) bool { _, ok := root[f.key]; return ok }) {
+			return nil
 		}
-		for _, merge := range []func() error{
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, exposureJSON, "crud", &d.Exposure.CRUD)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, exposureJSON, "mcp", &d.Exposure.MCP)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, exposureJSON, "public", &d.Exposure.Public)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, exposureJSON, "access", &d.Exposure.Access)
-			},
-			func() error {
-				return mergeDeclarationJSONField(d.Name, root, exposureJSON, "read_scope", &d.Exposure.ReadScope)
-			},
-		} {
-			if err := merge(); err != nil {
-				return err
-			}
+		*dst = new(G)
+	}
+	for _, f := range (*dst).declFields() {
+		if err := f.merge(entity, group, root, groupJSON); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -161,17 +145,8 @@ func declarationGroupJSON(root map[string]json.RawMessage, key string) (map[stri
 	return group, nil
 }
 
-func declarationHasAny(root map[string]json.RawMessage, keys ...string) bool {
-	for _, key := range keys {
-		if _, ok := root[key]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 func mergeDeclarationJSONField[T any](
-	entityName string,
+	entityName, groupName string,
 	root, group map[string]json.RawMessage,
 	key string,
 	target *T,
@@ -189,12 +164,12 @@ func mergeDeclarationJSONField[T any](
 		var grouped T
 		//gofastr:allow(floatnum) same T as the flat decode above: no interface value to round
 		if err := json.Unmarshal(groupedRaw, &grouped); err != nil {
-			return fmt.Errorf("%s.%s: %w", declarationGroupForKey(key), key, err)
+			return fmt.Errorf("%s.%s: %w", groupName, key, err)
 		}
 		if !reflect.DeepEqual(flat, grouped) {
 			return fmt.Errorf(
 				"entity %q: conflicting declaration values for %s and %s.%s (%v != %v)",
-				entityName, key, declarationGroupForKey(key), key, flat, grouped,
+				entityName, key, groupName, key, flat, grouped,
 			)
 		}
 	}
@@ -202,18 +177,7 @@ func mergeDeclarationJSONField[T any](
 	return nil
 }
 
-func declarationGroupForKey(key string) string {
-	switch key {
-	case "soft_delete", "multi_tenant", "tenant_field", "owner_field", "cross_owner_read":
-		return "scope"
-	case "cursor_field", "cursor_fields", "max_list_limit":
-		return "pagination"
-	default:
-		return "exposure"
-	}
-}
-
-// ScopeDeclaration is the JSON/YAML-friendly shape of ScopeConfig.
+// ScopeDeclaration is the JSON/YAML shape of ScopeConfig.
 type ScopeDeclaration struct {
 	SoftDelete     bool   `json:"soft_delete,omitempty"`
 	MultiTenant    bool   `json:"multi_tenant,omitempty"`
@@ -222,27 +186,24 @@ type ScopeDeclaration struct {
 	CrossOwnerRead string `json:"cross_owner_read,omitempty"`
 }
 
-// PaginationDeclaration is the JSON/YAML-friendly shape of PaginationConfig.
+// PaginationDeclaration is the JSON/YAML shape of PaginationConfig.
 type PaginationDeclaration struct {
 	CursorField  string   `json:"cursor_field,omitempty"`
 	CursorFields []string `json:"cursor_fields,omitempty"`
 	MaxListLimit int      `json:"max_list_limit,omitempty"`
 }
 
-// ExposureDeclaration is the JSON/YAML-friendly shape of ExposureConfig.
+// ExposureDeclaration is the JSON/YAML shape of ExposureConfig.
 type ExposureDeclaration struct {
 	CRUD      *bool                 `json:"crud,omitempty"`
 	MCP       bool                  `json:"mcp,omitempty"`
 	Public    bool                  `json:"public,omitempty"`
+	Reader    bool                  `json:"reader,omitempty"`
 	Access    *AccessDeclaration    `json:"access,omitempty"`
 	ReadScope *ReadScopeDeclaration `json:"read_scope,omitempty"`
 }
 
-// AccessDeclaration is the JSON/YAML-friendly mirror of AccessControl,
-// the per-operation RBAC permissions for a declared entity.
-// "read" covers both List and Get. The CRUD layer enforces these via
-// access.Can against the policy + roles in the request context (403 on
-// missing permission), exactly like a Go-declared EntityConfig.Access.
+// AccessDeclaration is the JSON/YAML shape of AccessControl.
 type AccessDeclaration struct {
 	Read   string `json:"read,omitempty"`
 	Create string `json:"create,omitempty"`
@@ -250,19 +211,13 @@ type AccessDeclaration struct {
 	Delete string `json:"delete,omitempty"`
 }
 
-// ReadScopeDeclaration is the JSON/YAML-friendly mirror of ReadScopeConfig —
-// the row filter narrowing WHICH rows a caller may read, as opposed to
-// Access, which decides whether they may read the entity at all. Unrestricted
-// names a permission that lifts the filter; empty means any caller with a
-// session reads every row while an anonymous caller gets the filter.
+// ReadScopeDeclaration is the JSON/YAML shape of ReadScopeConfig.
 type ReadScopeDeclaration struct {
 	Filter       []RowPredicateDeclaration `json:"filter,omitempty"`
 	Unrestricted string                    `json:"unrestricted,omitempty"`
 }
 
-// RowPredicateDeclaration is the JSON/YAML-friendly mirror of RowPredicate.
-// Op is one of "eq" (the default; empty means eq), "neq", "in", "not_in".
-// Single-value ops carry Value; "in"/"not_in" carry Values.
+// RowPredicateDeclaration is the JSON/YAML shape of RowPredicate.
 type RowPredicateDeclaration struct {
 	Field  string   `json:"field"`
 	Op     string   `json:"op,omitempty"`
@@ -289,7 +244,7 @@ type FieldDeclaration struct {
 	Many         bool     `json:"many,omitempty"`
 }
 
-// Config converts a declaration into an EntityConfig.
+// Config converts d into an EntityConfig sharing no slices, checking a declared primary key.
 func (d EntityDeclaration) Config() (EntityConfig, error) {
 	if d.Name == "" {
 		return EntityConfig{}, fmt.Errorf("name is required")
@@ -324,62 +279,75 @@ func (d EntityDeclaration) Config() (EntityConfig, error) {
 		exposure.CRUD = d.Exposure.CRUD
 		exposure.MCP = d.Exposure.MCP
 		exposure.Public = d.Exposure.Public
+		exposure.Reader = d.Exposure.Reader
 		if d.Exposure.Access != nil {
 			exposure.Access = AccessControl{
 				Read: d.Exposure.Access.Read, Create: d.Exposure.Access.Create,
 				Update: d.Exposure.Access.Update, Delete: d.Exposure.Access.Delete,
 			}
 		}
-		// Deep-copy like Pagination.CursorFields: sharing the declaration's
-		// slice would let a later mutation of one silently move the other.
 		if d.Exposure.ReadScope != nil {
 			rs := &ReadScopeConfig{Unrestricted: d.Exposure.ReadScope.Unrestricted}
 			rs.Filter = append([]RowPredicate(nil), readScopePredicates(d.Exposure.ReadScope.Filter)...)
 			exposure.ReadScope = rs
 		}
 	}
-	var primaryKey []string
-	if d.PrimaryKey != nil {
-		primaryKey = append([]string{}, d.PrimaryKey...)
-	}
 	cfg := EntityConfig{
 		Name:         d.Name,
 		Table:        d.Table,
 		Fields:       fields,
-		PrimaryKey:   primaryKey,
-		Relations:    d.Relations,
-		Endpoints:    d.Endpoints,
+		PrimaryKey:   slices.Clone(d.PrimaryKey),
+		Relations:    copyRelations(d.Relations),
+		Endpoints:    copyEndpoints(d.Endpoints),
 		Scope:        scope,
 		Pagination:   pagination,
 		Exposure:     exposure,
-		SearchFields: d.SearchFields,
+		SearchFields: slices.Clone(d.SearchFields),
+		StrictInput:  d.StrictInput,
 		Timestamps:   d.Timestamps,
-		Indices:      d.Indices,
+		Indices:      copyIndices(d.Indices),
 		Properties:   d.Properties,
 		Renames:      d.Renames,
-		// Passed as a pointer; Define deep-copies it the way it copies the
-		// groups above, so the declaration and the config never share
-		// backing arrays.
-		Display: d.Display,
-		States:  d.States,
+		Display:      copyDisplayConfig(d.Display),
+		States:       copyStatesConfig(d.States),
 	}
-	// A declared key is checked here, the way Define checks it, so a spec
-	// names its mistake at generate time instead of panicking at boot. A
-	// nil key is the "id" Define injects, which Fields does not declare.
-	if primaryKey != nil {
-		if err := cfg.keyColumnsErr(); err != nil {
-			return EntityConfig{}, err
-		}
-		if err := cfg.keyServedErr(); err != nil {
-			return EntityConfig{}, err
-		}
+	if cfg.PrimaryKey == nil {
+		return cfg, nil
+	}
+	if err := cfg.keyColumnsErr(); err != nil {
+		return EntityConfig{}, err
+	}
+	if err := cfg.keyServedErr(); err != nil {
+		return EntityConfig{}, err
 	}
 	return cfg, nil
 }
 
-// readScopePredicates converts the declaration shape into the config shape,
-// copying each Values slice so the declaration and the config never share
-// backing arrays.
+func copyEndpoints(endpoints []Endpoint) []Endpoint {
+	out := slices.Clone(endpoints)
+	for i := range out {
+		out[i].InputSchema = copyEndpointFields(out[i].InputSchema)
+		out[i].OutputSchema = copyEndpointFields(out[i].OutputSchema)
+	}
+	return out
+}
+
+func copyEndpointFields(fields []schema.Field) []schema.Field {
+	out := slices.Clone(fields)
+	for i := range out {
+		out[i].Values = slices.Clone(out[i].Values)
+	}
+	return out
+}
+
+func copyIndices(indices []Index) []Index {
+	out := slices.Clone(indices)
+	for i := range out {
+		out[i].Columns = slices.Clone(out[i].Columns)
+	}
+	return out
+}
+
 func readScopePredicates(preds []RowPredicateDeclaration) []RowPredicate {
 	if len(preds) == 0 {
 		return nil
@@ -420,45 +388,52 @@ func (fd FieldDeclaration) Field() (schema.Field, error) {
 		Max:          fd.Max,
 		Min:          fd.Min,
 		Pattern:      fd.Pattern,
-		Values:       fd.Values,
+		Values:       slices.Clone(fd.Values),
 		To:           fd.To,
 		Many:         fd.Many,
 	}, nil
 }
 
-func parseFieldType(value string) (schema.FieldType, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "", "string":
-		return schema.String, nil
-	case "text":
-		return schema.Text, nil
-	case "int", "integer":
-		return schema.Int, nil
-	case "float", "number":
-		return schema.Float, nil
-	case "decimal":
-		return schema.Decimal, nil
-	case "bool", "boolean":
-		return schema.Bool, nil
-	case "enum":
-		return schema.Enum, nil
-	case "uuid":
-		return schema.UUID, nil
-	case "timestamp", "datetime":
-		return schema.Timestamp, nil
-	case "date":
-		return schema.Date, nil
-	case "json":
-		return schema.JSON, nil
-	case "relation":
-		return schema.Relation, nil
-	case "image":
-		return schema.Image, nil
-	case "file":
-		return schema.File, nil
-	default:
-		return schema.String, fmt.Errorf("unknown type %q", value)
+var fieldTypes = []struct {
+	name, alias string
+	fieldType   schema.FieldType
+}{
+	{"string", "", schema.String},
+	{"text", "", schema.Text},
+	{"int", "integer", schema.Int},
+	{"float", "number", schema.Float},
+	{"decimal", "", schema.Decimal},
+	{"bool", "boolean", schema.Bool},
+	{"enum", "", schema.Enum},
+	{"uuid", "", schema.UUID},
+	{"timestamp", "datetime", schema.Timestamp},
+	{"date", "", schema.Date},
+	{"json", "", schema.JSON},
+	{"relation", "", schema.Relation},
+	{"image", "", schema.Image},
+	{"file", "", schema.File},
+}
+
+// FieldTypeNames returns the names FieldDeclaration.Type takes.
+func FieldTypeNames() []string {
+	names := make([]string, len(fieldTypes))
+	for i, t := range fieldTypes {
+		names[i] = t.name
 	}
+	return names
+}
+
+func parseFieldType(value string) (schema.FieldType, error) {
+	name := strings.ToLower(strings.TrimSpace(value))
+	if name == "" {
+		return schema.String, nil
+	}
+	for _, t := range fieldTypes {
+		if name == t.name || name == t.alias {
+			return t.fieldType, nil
+		}
+	}
+	return schema.String, fmt.Errorf("unknown type %q", value)
 }
 
 func parseAutoGenerate(value string) (schema.AutoGenerate, error) {

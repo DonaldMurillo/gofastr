@@ -3,15 +3,12 @@ package desktopcmd
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 )
 
-// buildLinuxDesktop defaults to a plain ELF executable. The opt-in tar.gz
-// format packages release artifacts, never runtime libraries or an installer.
 func buildLinuxDesktop(f desktopBuildFlags, name string) error {
 	arch := os.Getenv("GOARCH")
 	if arch == "" {
@@ -26,20 +23,19 @@ func buildLinuxDesktop(f desktopBuildFlags, name string) error {
 	if f.sign != "" || f.noSign || f.notarize || f.entitlements != "" {
 		return fmt.Errorf("signing and notarization flags are macOS-only")
 	}
-	ldflags, err := linuxDesktopLinkerFlags(f.scheme)
-	if err != nil {
-		return err
-	}
-	extra, err := extraLinkerFlags(f)
-	if err != nil {
-		return err
-	}
-	ldflags += extra
-	if f.format == "tar.gz" {
+	switch f.format {
+	case "tar.gz":
 		return buildLinuxDesktopArchive(f, name, arch)
+	case "deb":
+		return buildLinuxDeb(f, name, arch)
 	}
-	if f.format != "" && f.format != "executable" {
-		return fmt.Errorf("--format supports executable or tar.gz on Linux only")
+	return buildLinuxPlainExecutable(f, name, arch)
+}
+
+func buildLinuxPlainExecutable(f desktopBuildFlags, name, arch string) error {
+	ldflags, err := linuxLinkerFlags(f)
+	if err != nil {
+		return err
 	}
 	if f.icon != "" {
 		return fmt.Errorf("Linux desktop icon packaging is not implemented; the output is a plain executable")
@@ -49,13 +45,8 @@ func buildLinuxDesktop(f desktopBuildFlags, name string) error {
 		return err
 	}
 	exe := filepath.Join(f.out, name)
-	cli.Info("Building %s (linux/%s, CGO_ENABLED=0)...", f.pkg, arch)
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", exe, f.pkg)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("build: %w", err)
+	if err := buildLinuxExecutable(f, arch, ldflags, exe); err != nil {
+		return err
 	}
 	cli.Success("Wrote %s", exe)
 	cli.Info("Runtime requires GTK 3 and WebKitGTK 4.1 in a graphical Linux session")
@@ -65,9 +56,6 @@ func buildLinuxDesktop(f desktopBuildFlags, name string) error {
 	return nil
 }
 
-// Embed the same opt-in launch gate used by the native battery, without
-// installing a protocol handler. Validate here too: both build helpers are
-// callable independently of the CLI's earlier flag validation.
 func linuxDesktopLinkerFlags(scheme string) (string, error) {
 	if scheme != "" && !desktopSchemeRe.MatchString(scheme) {
 		return "", fmt.Errorf("--scheme %q must match %s", scheme, desktopSchemeRe.String())

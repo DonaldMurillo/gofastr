@@ -1,0 +1,299 @@
+primitive: auth
+summary: The auth battery, covering sessions and their middleware, policies, login flows and tokens.
+code:
+  - battery/auth/
+docs:
+  - framework/docs/content/auth.md
+imports:
+  - deny: battery/auth/authui
+    from: [battery/auth]
+    why: authui imports battery/auth to draw the battery's pages through a UIHost, so the battery reaches those pages only through the Pages interface a host sets.
+    instead: Let the host pass authui.Pages(host) as AuthConfig.Pages.
+invariants:
+  - id: memory-sessions-refused-on-replicas
+    rule: With a deploy shape of more than one replica, the auth battery refuses every in-memory store at boot (sessions, and the 2FA, passkey, magic-link, email-code, verification and reset stores) even when AllowInMemoryStores is set, since that flag acknowledges a single-node deployment; on a host that scales to zero it warns. A GOFASTR_ROLE=worker process, which resolves no sessions, gets no finding. Init(app) adds the manager with AddDeployShapeChecker, so the check runs whether or not auth is registered as a battery.
+    enforced_by:
+      - test: battery/auth.TestCheckDeployShapeRefusesMemorySessionsOnReplicas
+      - test: battery/auth.TestCheckDeployShapeNamesEveryMemoryStore
+      - test: battery/auth.TestInitAppChecksTheDeployShape
+      - test: battery/auth.TestDeployShapeSeesASessionStoreSwappedInInit
+      - test: battery/auth.TestDeployShapeAcceptsASessionStoreMadeDurableInInit
+      - test: battery/auth.TestCheckDeployShapeSkipsWorkers
+  - id: memory-rate-limits-warned
+    rule: The auth battery logs one warning for more than one replica and one for a host that scales to zero, each naming the scope of every rate limiter of the manager and its plugins that counts in memory, and none whose Config has a Store; every *RateLimiter field of a plugin is listed. The email-code per-challenge guess limit counts in VerifyRateLimit's Store, so a shared store covers it too. The manager's per-address mail limit is left out on purpose, because auth.md advises keeping it in memory.
+    enforced_by:
+      - test: battery/auth.TestCheckDeployShapeNamesInMemoryRateLimiters
+      - test: battery/auth.TestLimiterFindingsFollowTheShape
+      - test: battery/auth.TestRateLimitersListsEveryPluginLimiter
+      - test: battery/auth.TestEmailCodeChallengeLimitSharesTheVerifyStore
+  - id: oauth2-random-state-key-refused-on-replicas
+    rule: An OAuth2Plugin without a StateSecret, which signs its state with a random key of its own, is refused on more than one replica and warned on a host that scales to zero, through the manager, which asks every plugin that implements CheckDeployShape.
+    enforced_by:
+      - test: battery/auth.TestOAuth2NeedsAStateSecretOnReplicas
+  - id: oauth-replay-shape
+    rule: Before Init, the manager recognizes automatic SQL replay storage without creating a table. The initialized replay store is checked independently of the app database and signing key. Memory and SQLite refuse replicas; SQLite files refuse ephemeral disk, and volatile storage warns on scale to zero.
+    enforced_by:
+      - test: battery/auth.TestOAuthReplayShapeBeforeInit
+      - test: battery/auth.TestOAuthSeparateSQLiteReplayShape
+      - test: battery/auth.TestOAuthEntityUserStoreSuppliesDurableState
+      - test: battery/auth.TestOAuthMemoryReplayIsReportedOnReplicas
+      - test: battery/auth.TestOAuthStateSchemaUsesPostgresLock
+  - id: an-unset-password-keeps-the-last-oauth-link
+    rule: The entity user store treats a NULL password flag as unset on SQLite and Postgres and refuses to remove the last link from that account.
+    enforced_by:
+      - test: battery/auth.TestUnlinkNullPasswordParity
+  - id: cross-site-arrival-reloads-same-site
+    rule: SessionMiddleware answers a cookieless document navigation (GET or HEAD) that handler.IsCrossSiteRequest calls cross-site and that is about to be refused with the same-site hop page for the request's own path and query, in place of the refusal; a public page, a request that sent a session cookie, a request that is no such navigation and the hop's own reload get the app's answer.
+    enforced_by:
+      - test: battery/auth.TestCrossSiteArrivalAtGuardedPageHops
+      - test: battery/auth.TestCrossSiteArrivalHopDoesNotLoop
+      - test: battery/auth.TestCrossSiteArrivalAtPublicPageIsServedDirectly
+      - test: battery/auth.TestOnlyCookielessCrossSiteNavigationsHop
+      - test: battery/auth.TestCrossSiteArrivalHopIsNoOpenRedirect
+      - test: battery/auth.TestCrossSiteArrivalHopReplacesTheRefusal
+  - id: visit-sent-on-by-a-service-worker-hops
+    rule: A navigation a service worker passes to the server, as a browser build's does, arrives with Sec-Fetch-Mode navigate and Sec-Fetch-Dest empty, and counts as a document navigation for the hop.
+    enforced_by:
+      - test: battery/auth.TestVisitSentOnByAServiceWorkerHops
+  - id: hop-only-on-a-401-or-a-marked-redirect
+    rule: The hop replaces a 401, or a redirect whose gate called handler.NoteSessionRefusal; RequireSession, SessionPolicy, RolePolicy and the admin gate mark their login redirects, the UI host marks none, and an unmarked redirect reaches a cross-site visitor as it is.
+    enforced_by:
+      - test: battery/auth.TestCrossSiteArrivalHopsOnlyOnSessionPolicyRedirects
+      - test: battery/admin.TestCrossSiteArrivalIsNotSentToLogin
+      - test: battery/admin.TestCrossSiteArrivalReloadSignedOutGetsLogin
+    judge: Does this change add a gate that redirects to a login page for want of a session without calling handler.NoteSessionRefusal, or call it before a redirect that is no session refusal?
+    applies:
+      - core/handler/fetchmeta.go
+      - battery/admin/admin.go
+      - battery/admin/shell.go
+  - id: hop-keeps-the-locale-prefix
+    rule: Under a locale prefix (framework.WithLocalePrefixes) every URL a hop page carries, in the Refresh header, a meta refresh and its link, names the path the browser asked for with the prefix on once. The hop writes its target as the router sees it and core-ui/urlprefix adds the prefix to the Refresh header and a meta refresh as it does to Location, for any handler's Refresh; an external, protocol-relative or already prefixed URL stays as written. The setup wizard answers ahead of the router and reloads the path as it came.
+    enforced_by:
+      - test: battery/auth.TestHopKeepsLocalePrefix
+      - test: battery/auth.TestPrefixedHopIsNoOpenRedirect
+      - test: core-ui/urlprefix.TestRefreshRule
+      - test: core-ui/urlprefix.TestRefreshRuleIdempotent
+      - test: core-ui/urlprefix.TestRefreshHeaderGainsPrefix
+      - test: core-ui/urlprefix.TestMetaRefreshGainsPrefix
+      - test: battery/setup.TestHopUnderLocalePrefixReloadsSamePath
+    judge: Does this change write a same-origin URL into a response header or attribute that core-ui/urlprefix does not rewrite, or prepend the locale prefix to a hop target by hand?
+    applies:
+      - core-ui/urlprefix/
+      - battery/setup/render.go
+  - id: mailbox-proof-signs-in-one-way
+    rule: Magic links and emailed codes sign in through AuthManager.signInMailboxOwner, which creates an unknown address's account as verified and without a password (taking the existing account when a concurrent sign-in created it first), refuses to create one on a lookup error, claims an unverified account, refuses a store without EmailVerifiedChecker, mints through MintSession so a 2FA account stays pending, and drops the session when the credential moved meanwhile.
+    enforced_by:
+      - test: battery/auth.TestMagicLink_Verify_CreatesUserIfNotExists
+      - test: battery/auth.TestNewMagicLinkUserIsVerified
+      - test: battery/auth.TestMagicLinkClaimKillsSquatter
+      - test: battery/auth.TestMagicLinkVerify_DBErrorDoesNotAutoCreate
+      - test: battery/auth.TestMagicLinkLosesRaceToReset
+      - test: battery/auth.TestMagicLinkCreateRaceSignsIn
+      - test: battery/auth.TestMagicLinkPendingSignInGoesToTwoFactorURL
+      - test: battery/auth.TestEntityUserStore_HasPasswordDistinguishesNoPasswordCreate
+      - test: battery/auth.TestMailboxSignInRefusesStoreWithoutVerifiedChecker
+      - test: battery/auth.TestEmailCode_SendThenVerify_SignsInNewVerifiedAccount
+  - id: credential-change-drops-mailed-sign-ins
+    rule: A password reset or change purges the account's outstanding magic links and emailed-code challenges by canonical address.
+    enforced_by:
+      - test: battery/auth.TestResetDropsMagicLinks
+      - test: battery/auth.TestEmailCode_PasswordResetDropsOutstandingCodes
+  - id: erasure-reaches-email-keyed-tokens
+    rule: Erasure removes the erased user's magic-link and emailed-code tokens from the SQL and in-memory token stores, by the canonical form of a user row stored in any case, and leaves other addresses' tokens.
+    enforced_by:
+      - test: battery/auth.TestEraseReachesEmailKeyedTokensFromLegacyRow
+      - test: battery/auth.TestMemoryTokenStoreErasedByResolvedEmail
+      - test: battery/auth.TestMemoryEmailCodeStoreErased
+      - test: battery/auth.TestMemoryStoresReachedByErasure
+  - id: memory-eraser-email-once-and-loud
+    rule: The in-memory eraser uses the resolved email as given, reads it from the user store only when none resolved and the store is not the battery's SQL one, canonicalizes only that value, and fails on a lookup error other than ErrUserNotFound.
+    enforced_by:
+      - test: battery/auth.TestMemoryEraserCanonicalizesOnce
+      - test: battery/auth.TestMemoryEraserReportsUserLookupFailure
+  - id: init-keeps-host-email-resolver
+    rule: Init registers its own IdentityEmail resolver only for an EntityUserStore, and otherwise keeps the registered resolver, adding the manager's canonicalizer only to the battery's auth_users default or a resolver with none.
+    enforced_by:
+      - test: battery/auth.TestInitKeepsHostEmailResolver
+  - id: logout-clears-site-data
+    rule: A successful POST /logout sends Clear-Site-Data, "cache", "storage" unless CorePlugin.WithLogoutClearSiteData sets other types or none; a logout whose revoke failed sends none.
+    enforced_by:
+      - test: battery/auth.TestLogoutSendsClearSiteData
+      - test: battery/auth.TestLogoutClearSiteDataConfigurable
+      - test: battery/auth.TestSignedInLogoutSendsClearSiteData
+      - test: battery/auth.TestLogoutFailsClosedOnRevokeFailure
+  - id: csrf-exempts-only-self-guarded-auth-routes
+    rule: WithBFFPosture and WithCSRFAuthRoutes exempt from auth.CSRF exactly POST {BasePath}/logout and POST {BasePath}/oauth/{provider}/callback, both of which carry their own cross-site check; a sibling path under BasePath still needs the token.
+    enforced_by:
+      - test: battery/auth.TestCSRFAuthRoutesLetsFormPostCallbackThrough
+      - test: battery/auth.TestBFFPostureLetsFormPostCallbackThrough
+      - test: battery/auth.TestBFFPostureSignOutFormPassesLogoutOriginGuard
+      - test: battery/auth.TestBFFPostureLogoutExemptionStaysSameOriginAndExact
+  - id: backup-code-regeneration-requires-post
+    rule: Backup-code regeneration runs on POST because it invalidates the previous set and CSRF middleware exempts safe methods such as GET.
+    enforced_by:
+      - test: battery/auth.TestBackupCodesRejectsGetRequests
+      - test: battery/auth.TestTwoFA_BackupCodesRefresh
+  - id: init-refuses-non-idempotent-canonicalizer
+    rule: Init refuses an AuthConfig.CanonicalizeEmail override that, over a fixed set of probe addresses, maps an address it accepted to a different address or refuses it on a second pass, and every ingestion refuses an address the override moves on a second pass.
+    enforced_by:
+      - test: battery/auth.TestInitRefusesNonIdempotentCanonicalizer
+      - test: battery/auth.TestNonIdempotentCanonicalizerRefusedAtRuntime
+  - id: oidc-tenant-issuer-is-the-tokens-own
+    rule: An OIDCProvider accepts a discovery issuer with a {tenantid} slot only when OIDCConfig.Tenants is set and the template is the configured issuer with one whole path segment open, fails discovery when Tenants is set and the issuer is anything else, keeps its own copy of Tenants, and then accepts an id_token only when its iss is that template filled with its own non-empty tid claim, the tid is listed in Tenants or Tenants holds "*", and its signing key, when the key names an issuer, names that iss or the template.
+    enforced_by:
+      - test: battery/auth.TestOIDCMultiTenantIssuer
+      - test: battery/auth.TestOIDCTenantTemplateMustFitTheIssuer
+      - test: battery/auth.TestOIDCTenantsRefuseAnExactIssuer
+      - test: battery/auth.TestOIDCTenantsAreCopied
+      - test: battery/auth.TestOIDCTenantKeyIssuerScope
+  - id: oidc-tenant-identity-is-tenant-and-subject
+    rule: Under a multi-tenant issuer the OAuth2UserInfo ID is the token's tid, a slash and the claim OIDCClaims.IDClaim names (sub by default), FetchUserInfo refuses a sign-in it can answer only from the userinfo endpoint, and the OAuth callback never joins such an identity with no link to an existing account by email (409 collision); its link signs in.
+    enforced_by:
+      - test: battery/auth.TestOIDCMultiTenantIdentityCarriesTheTenant
+      - test: battery/auth.TestOIDCTenantIdentityNeverEmailLinks
+  - id: oidc-tenant-email-needs-domain-proof
+    rule: Under a multi-tenant issuer an OAuth2UserInfo email is verified only when the signed id_token carries both xms_edov true and email_verified true and the kept address is its own email claim; the userinfo endpoint never makes it verified.
+    enforced_by:
+      - test: battery/auth.TestOIDCMultiTenantEmailNeedsDomainProof
+  - id: sqlite-column-add-is-checked
+    rule: On SQLite the auth stores add a missing column only after PRAGMA table_info, matched with ASCII-only case folding as SQLite compares identifiers, treat a failed ALTER as success only when the column is there afterwards (a lost race), and report any other failure.
+    enforced_by:
+      - test: battery/auth.TestSQLiteColumnCheckFoldsASCIIOnly
+      - test: battery/auth.TestAddColumnIfMissingToleratesALostRace
+      - test: battery/auth.TestAddColumnAfterCheckReportsARealFailure
+  - id: manager-canonical-email-follows-the-override
+    rule: AuthManager.CanonicalEmail answers the address under AuthConfig.CanonicalizeEmail when set; every audit event the manager emits carries its email folded the same way, or as given when the override refuses it, and the SQL sink hashes that exact folded value, folding by the default only an address it did not get from the manager's fold (one sent directly, or rewritten by a wrapping sink); the event marks the fold with a sha256 of the folded address, never a second plaintext copy.
+    enforced_by:
+      - test: battery/auth.TestManagerCanonicalEmailFollowsOverride
+      - test: battery/auth.TestAuditEmailHashIsCanonical
+      - test: battery/auth.TestAuditDigestFollowsTheManagersFold
+      - test: battery/auth.TestAuditEventKeepsNoSecondAddress
+  - id: production-needs-a-jwt-secret
+    rule: Init refuses an empty JWTSecret outside DevMode, and New in DevMode mints a random per-process secret when none is set.
+    enforced_by:
+      - test: battery/auth.TestInit_ProdEmptySecretFailsClosed
+      - test: battery/auth.TestAuthManager_DevModeMintsJWT
+  - id: jwt-helper-built-in-new
+    rule: New builds the manager's JWTAuth when JWTSecret is set, so RequireAuth(mgr.JWT()) wired before Init holds the same value Init finishes; after plugin Init the helper resolves owners against the user store the app runs with.
+    enforced_by:
+      - test: battery/auth.TestRequireAuthWiredBeforeInit
+      - test: battery/auth.TestJWTResolvesAgainstStoreAPluginInstalled
+  - id: lifetimes-default-and-refuse-negative
+    rule: A zero SessionTTL means seven days and a zero JWTExpiry one hour, BasePath defaults to /auth, and Init refuses a negative SessionTTL or JWTExpiry.
+    enforced_by:
+      - test: battery/auth.TestZeroSessionTTLDefaultsToSevenDays
+      - test: battery/auth.TestNegativeSessionTTLRefused
+      - test: battery/auth.TestNegativeJWTExpiryRefused
+  - id: default-throttles-in-every-mode
+    rule: A nil LoginRateLimit, LoginRateLimitPerAccount, RegisterRateLimit or MailAddressRateLimit gets its default (30/min with a 5-minute block; 10/min, 15 minutes; 10/min, 15 minutes; one mail per address per two minutes) in DevMode and production alike.
+    enforced_by:
+      - test: battery/auth.TestDefaultThrottlesInstalledInDevModeToo
+      - test: battery/auth.TestAuthBypass_DefaultBruteForceLimiter
+      - test: battery/auth.TestRegisterRateLimitedByDefault
+  - id: owner-extractor-is-current-user
+    rule: Importing battery/auth installs framework/owner's extractor, which answers the ID of the context user and no owner for no user or an empty ID.
+    enforced_by:
+      - test: battery/auth.TestOwnerExtractorReadsCurrentUser
+  - id: cookie-defaults-by-mode
+    rule: Outside DevMode the session cookie defaults to __Host-session and Secure; in DevMode to session_id and not Secure.
+    enforced_by:
+      - test: battery/auth.TestAuthConfig_DefaultsAreSecure
+      - test: battery/auth.TestAuthConfig_DevMode_RelaxedDefaults
+  - id: base-path-reserved-from-embeds
+    rule: ReservedEmbedPrefixes on the manager and on TokensPlugin report the configured BasePath, so no embed grant sits over or reaches an auth route.
+    enforced_by:
+      - test: battery/auth.TestAuthReservesItsBasePathFromEmbeds
+  - id: auth-noted-only-when-resolving
+    rule: The app is told an authenticator is wired only once Init has run with it and a resolving middleware (SessionMiddleware, Middleware, or RequireAuth over the manager's JWT) exists, in either order.
+    enforced_by:
+      - test: battery/auth.TestAuthNotedOnlyWithMiddleware
+  - id: default-roles-are-server-config
+    rule: DefaultRoles returns a fresh copy of AuthConfig.DefaultRoles, or ["user"] when it is empty, and every account-creating flow reads it, never the request.
+    enforced_by:
+      - test: battery/auth.TestDefaultRolesReturnsACopy
+      - test: battery/auth.TestRegisterUsesConfiguredRoles
+  - id: set-user-roles-audited
+    rule: SetUserRoles refuses a user id that is not storable text with ErrUserNotFound and emits roles.updated only after the store changed the roles.
+    enforced_by:
+      - test: battery/auth.TestSetUserRolesAuditsMutation
+      - test: battery/auth.TestSetUserRolesRefusesUnstorableID
+  - id: production-refuses-memory-sessions
+    rule: Outside DevMode and AllowInMemoryStores, Init refuses the default in-memory session store, including one a plugin installed during its own Init.
+    enforced_by:
+      - test: battery/auth.TestProdRefusesMemorySessionStoreInstalledByPlugin
+      - test: battery/auth.TestNoMemoryStoreWarnWhenOptedIn
+  - id: battery-draws-no-design-system
+    rule: No non-test file in battery/auth imports framework/ui or a package under it; the battery's own screens are drawn through AuthConfig.Pages by battery/auth/authui.
+    enforced_by:
+      - test: battery/auth.TestBatteryDoesNotImportTheDesignSystem
+  - id: plugin-order
+    rule: Use panics on a duplicate plugin name; Middleware makes the first registered plugin outermost; OnStop stops plugins in reverse order, returns the first failure, and unregisters the manager's in-memory store eraser.
+    enforced_by:
+      - test: battery/auth.TestAuthManager_UseDuplicatePanics
+      - test: battery/auth.TestPluginMiddlewareFirstRegisteredOutermostAndStopReversed
+      - test: battery/auth.TestMemoryStoresReachedByErasure
+  - id: dev-session-keeps-the-second-factor
+    rule: A dev tool's session is minted by MintSession for an existing user, and for a user with a second factor it is deleted and refused.
+    enforced_by:
+      - test: battery/auth.TestDevSessionDoesNotSkipASecondFactor
+      - test: battery/auth.TestDevSessionSignsInByEmailOrID
+  - id: dev-account-with-no-roles
+    rule: DevCreateUser gives an account the default roles when its roles are nil and stores none when they are an empty list.
+    enforced_by:
+      - test: battery/auth.TestDevSessionSignsInByEmailOrID
+      - test: battery/auth.TestDevAccountWithNoRoles
+      - test: framework.TestDevPeopleTools
+  - id: own-dev-people-kept
+    rule: Attaching the manager hands its accounts to the dev tools only when the app has set none.
+    enforced_by:
+      - test: battery/auth.TestAttachLeavesTheAppsOwnDevPeople
+decisions:
+  - id: logout-clear-site-data-skips-cookies
+    date: 2026-11-17
+    status: accepted
+    decision: Logout's default Clear-Site-Data is "cache", "storage", asking the browser to drop the signed-out account's cached pages and stored state; browsers honour it only over HTTPS, and not every browser honours every type.
+    rejected:
+      - option: Include "cookies".
+        why: Browsers clear it for the whole registrable domain, signing the visitor out of sibling subdomains, and the session cookie is already expired by the same response.
+      - option: Send no Clear-Site-Data by default.
+        why: The back/forward cache and runtime storage keep the signed-in pages after logout (issue 707).
+    upholds: [logout-clears-site-data]
+  - id: erasure-canonicalizes-the-stored-address
+    date: 2026-11-16
+    status: accepted
+    decision: Erasure canonicalizes the stored address before matching email-keyed tokens, and AuthConfig.CanonicalizeEmail must be idempotent.
+    rejected:
+      - option: Bind the stored address as it is.
+        why: A row stored before canonicalization kept its raw spelling and missed tokens written under the canonical one.
+      - option: Bind both the stored and the canonicalized address.
+        why: An eraser binds one value, and password reset's purge already canonicalizes the stored address, so an idempotent canonicalizer is a contract the battery holds anyway.
+    upholds: [erasure-reaches-email-keyed-tokens]
+  - id: hop-on-refusal-not-on-arrival
+    date: 2026-11-16
+    status: accepted
+    decision: A cross-site arrival is hopped only when the app is about to refuse it, on a 401 or on a redirect the gate itself marked as a session refusal, and uihost does not mark policy redirects (issue 696).
+    rejected:
+      - option: Hop every cookieless cross-site navigation before the app runs.
+        why: A public page would cost every visitor from another site a second page load.
+      - option: Hop on any redirect.
+        why: A redirect can follow work a reload must not repeat, such as a logout link or a callback.
+      - option: Have uihost mark every screen policy redirect.
+        why: A policy that sends / to /en is no refusal, and its cross-site visitors got the hop page in place of the plain 303.
+    revisit_if: A gate outside the framework needs the hop and cannot reach handler.NoteSessionRefusal, or browsers stop sending Fetch Metadata on navigations.
+    upholds: [cross-site-arrival-reloads-same-site, hop-only-on-a-401-or-a-marked-redirect]
+  - id: mail-address-limit-is-a-cooldown
+    date: 2026-11-20
+    status: accepted
+    decision: The default per-address mail budget is one mail every two minutes with a two-minute block, shared by magic-link send and forgot-password.
+    rejected:
+      - option: Five mails an hour, then an hour's block.
+        why: Anyone can spend an address's budget, so six requests from a stranger stopped every link to the victim for an hour, which locks a passwordless user out.
+    upholds: [default-throttles-in-every-mode]
+  - id: throttles-on-in-dev
+    date: 2026-11-20
+    status: accepted
+    decision: The default login and register throttles are installed in DevMode too; only the per-IP login limiter is relaxed there.
+    rejected:
+      - option: No throttles in DevMode.
+        why: Credential stuffing is a network attack, not a config-mode one, and the per-account limiter is the one that stops it.
+    upholds: [default-throttles-in-every-mode]

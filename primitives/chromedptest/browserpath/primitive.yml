@@ -1,0 +1,25 @@
+primitive: chromedptest.browserpath
+summary: The Chrome, Chromium or Edge executable the test Chrome launches, resolved the same way on every OS, in internal/browserpath.
+code:
+  - internal/browserpath/
+invariants:
+  - id: override-then-path-then-installs
+    rule: Find returns GOFASTR_BROWSER_PATH when it names an executable regular file, else the first browser on $PATH, else the first standard install location for the OS that holds one, every one an absolute path; a directory or a file without an execute bit (any regular file on Windows) is skipped, so a bad override does not mask an installed browser.
+    enforced_by:
+      - test: internal/browserpath.TestEnvOverrideWins
+      - test: internal/browserpath.TestEnvOverrideIgnoredWhenMissing
+      - test: internal/browserpath.TestPathBeforeInstallLocations
+      - test: internal/browserpath.TestCandidatesAreAbsolute
+      - test: internal/browserpath.TestFindsInstalledBrowser
+      - test: internal/browserpath.TestInvalidOverrideDoesNotMaskInstalledBrowser
+decisions:
+  - id: resolve-explicitly-everywhere
+    date: 2026-11-29
+    status: accepted
+    decision: Detection and launch share this one lookup on every OS, and its path is passed to chromedp.ExecPath.
+    rejected:
+      - option: Let chromedp discover the browser.
+        why: On Windows it never finds Edge, the only browser on a stock Windows box.
+      - option: Resolve explicitly on one OS and let chromedp guess on the others.
+        why: That is how the macOS gap appeared; Chrome installs under /Applications there, off $PATH, and a PATH-only lookup skipped every browser suite on a stock Mac.
+    upholds: [override-then-path-then-installs]

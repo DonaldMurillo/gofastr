@@ -661,7 +661,109 @@ const (
 	// the actionloader module fires inserted markup's mounts without
 	// repeating a navigation's, adds 8 (the firing itself is the
 	// module's).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8
+	// TestNavigationRefreshesCSRFToken: live-token cleanup and replay guards
+	// measure 15951 bytes. They run in core navigation, so cannot demand-load;
+	// the level-6 line is that measured size plus two bytes.
+	// TestPrefetchReplayKeepsRotatedCSRFToken measures 15979 bytes: the
+	// core navigator threads a separate CSRF replay guard without changing
+	// the navigate event's cached flag. This is core's own swap path and
+	// cannot demand-load. Retain two bytes of clearance.
+	// TestFullNavSessionClearsCache measures 16021 (+42): full-document
+	// session rollover must invalidate before copying the live stream meta.
+	// TestNavigateRespectsDocumentBase: identity is core navigation (+22 +1).
+	// TestSignalComboboxLinkNavigates: router ownership is core (+6).
+	// Both together compress 8 bytes worse than apart: 16058 measured + 2.
+	// TestFallbackToastUsesRoleOnly and TestSignalRolesAvoidDuplicateLive (+3):
+	// kernel live-region semantics cannot demand-load.
+	// TestCancelledComboboxLinkStaysPut (+2): signal prevention ownership is core.
+	// TestTrapSkipsUnfocusable (+84): the four demand traps share kernel eligibility.
+	// TestTrapWorksWithoutCheckVisibility (+22): the eligibility fallback is kernel state.
+	// TestInitialFocusSkipsHidden (+139): the fallback's visibility checks, native
+	// summaries and the shared first stop are kernel state.
+	// Layer 6 and layer 7 together compress 8 bytes better than apart: 16300 measured + 2.
+	// TestSignalRolesAvoidDuplicateLive: alert and status read as role tokens (+15); 16315 measured + 2.
+	// TestStaticActionsSkipRequests: kernel dispatch and boot mount guards (+51),
+	// with the role-only live regions (+3). TestBarePrimaryLoading: loading templates
+	// opt into the demand-loaded envelope scheduler (+11). Merged with layers 6
+	// and 7: 16378 measured + 2.
+	// The navigation guards' seams add 62: a taken link and navigate()
+	// perform their move through the kernel's _navAsk, which runs it at
+	// once until src/navguard.js answers for registered guards, and
+	// popstate asks the module's _navPop first. The move must wait inside
+	// core's own handlers, so only the seams stay; the guard engine is the
+	// navguard module's. The history entry tags add 94: every entry core
+	// writes carries {__fup: [numbering, position]} beside its {__fui} id,
+	// a replace keeps its entry's id, place and state, and boot and
+	// popstate adopt an untagged entry, so the navguard module can undo a
+	// Back or Forward by its exact distance where the browser has no
+	// Navigation API. A position must be written with the entry, before any
+	// module could load, so the tags stay in core. __gofastr.replaceURL
+	// adds 50: a synchronous public call through the same choke point, with
+	// the origin, base and document checks, and the choke point telling it
+	// when the browser refused the write. Those three were measured on the
+	// pre-layer-6 core; merged onto layers 6-8 they compress 16 bytes
+	// better than apart: 16568 measured + 2. The 2026-11-07 runtime fixes
+	// add three, each in the code that must run before any module could:
+	// the fallback toast reads a string as its title (+16,
+	// TestStringActionMessageFallsBack), say() fills a placeholder by
+	// i18n.Fill's name grammar (+27, TestRuntimeSayFillsLikeGo), and a
+	// swap renders a kept global into its fresh bindings (+160,
+	// TestSwappedGlobalBindingShowsStore), which the swap itself runs:
+	// 16771 measured + 2. The 2026-11-10 navigation fix adds 19: navigate()
+	// resolves its destination once and hands the router path+search, and
+	// loadPage reads the path of whatever it is handed (a redirect target
+	// with a fragment), in the navigator every entry goes through before
+	// either module's could take it (TestNavigateRelativeQueryKeysByPage,
+	// TestFragmentArrivalThenAnchorJumpKeepsPage): 16790 measured + 2.
+	// The same day's second fix adds 57: a whole document fetched for a
+	// navigation loses its head's inline sheets before it is parsed, so the
+	// parse raises no style-src report against the live page's policy
+	// (framework/uihost TestCrossShellNavigationRaisesNoPolicyViolation).
+	// Core's navigator parses such a document on a plain site, where no
+	// module is loaded to do it: 16847 measured + 2.
+	// A bare data-cui-signal-set name sets the empty string, as its contract
+	// row says (+7, TestSignalSetBareNameSetsEmptyString), in the click
+	// delegate that owns every signal mutation: 16854 measured + 2.
+	// The 2026-11-21 Trusted Types policy adds 101: the kernel creates the
+	// one 'gofastr' policy the default CSP's trusted-types names, and every
+	// HTML write and script URL in core (the router's swaps and parses, the
+	// signal html mode, the module loader, data-behavior, the embed mount)
+	// passes through _html or _scriptURL. Under require-trusted-types-for
+	// 'script' a raw string throws, so the policy must exist before any
+	// module could load and every core sink must use it
+	// (TestRuntimeSwapsUnderTrustedTypes, check.TestLintTrustedTypesSinks_RepoIsClean):
+	// 16943 measured → 17043, plus 2.
+	// The 2026-11-30 top-layer merge adds 50: _raise, the one step that
+	// shows a manual popover and drops the attribute on a refusal, moves
+	// into the kernel from the popover module and the headless toast stack
+	// and disclosure, the one place every module can count on
+	// (TestPopoverTheBrowserWillNotRaiseStillDraws,
+	// framework/ui TestToastStackTheBrowserWillNotRaiseStillDraws and
+	// TestPopupPanelTheBrowserWillNotRaiseStillDraws): 17043 → 17093, plus 2.
+	// The same day the signal paint takes 30 back: attr mode paints an object
+	// as the JSON the text mode and the SSR stamp show, and the text mode's
+	// four branches become that one expression
+	// (core-ui/store TestSignalPaintMatchesSSRStamp): 17093 → 17063, plus 2.
+	// Kernel fetchPage and _serverActionFor refuse redirects (redirect:'error')
+	// instead of following 3xx with cookies/action payloads
+	// (TestCredentialedFetchRefusesRedirects): 17063 → 17087, plus 2.
+	// Reload state restore at runtime boot (usually before first paint)
+	// (2026-12-15) adds 605: synchronous boot restoration of
+	// details[data-hui-disclosure-persist], keyed scroll containers
+	// ([data-cui-scroll-persist]) and the active TOC/rail anchor
+	// ([data-hui-toc]/[data-hui-rail]), stored with the history entry in
+	// sessionStorage['gofastr:scroll'] on scrollend/visibilitychange/pagehide,
+	// and immediate window.scrollTo with a guarded rAF settle. Cannot
+	// demand-load: restoring after first paint causes visible sidebar
+	// collapse/scroll flicker and TOC flash on every reload
+	// (TestReloadRestoresDisclosuresAndElementScrollBeforePaint):
+	// 17087 → 17692, plus 2.
+	// A slice a live feed fills is text on every seed path: the kernel
+	// reads the page's feed templates at boot and before each navigation's
+	// seed merge, and the html paint and the computed module ask that set
+	// (TestFedSignalIsUntrustedOnEverySeedPath): +111 when it landed; the
+	// merged tree measures 18620 under a line of 18623 (2026-12-18).
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1146,7 +1248,100 @@ const (
 	// module (+59 in core before the carve), leaving only the mark the
 	// navigation pass must set. Two bytes of clearance, cliff fixture
 	// re-run.
-	coreCongestionWindowGZ = 18490
+	// After the page-direction merge, cached-navigation CSRF protection
+	// measured 18479 at level 1, not the earlier 18484. Re-measured at the
+	// final prefetch-replay tip (2026-11-05): 18522 at level 1.
+	// TestPrefetchReplayKeepsRotatedCSRFToken's separate replay guard
+	// cannot carve out of core navigation.
+	// Retain two bytes of clearance and re-prove the padded cliff fixture.
+	// TestFullNavSessionClearsCache (session invalidation), and
+	// TestNavigateRespectsDocumentBase plus TestSignalComboboxLinkNavigates
+	// (base-resolved identity, router click ownership), measured together:
+	// 18610 at level 1. The role-only live regions
+	// (TestFallbackToastUsesRoleOnly) bring it to 18603, plus 2.
+	// TestCancelledComboboxLinkStaysPut, TestTrapSkipsUnfocusable and
+	// TestTrapWorksWithoutCheckVisibility (trap eligibility and its fallback) and
+	// TestInitialFocusSkipsHidden with layer 7: 18876 measured + 2.
+	// The role-token check measures 18890 at level 1, plus 2.
+	// The static-action guards and the bare-primary loading handoff, merged with
+	// layers 6 and 7: 18945 measured + 2.
+	// The navigation guards' seams (a taken link and navigate() moving
+	// through the kernel's _navAsk, popstate asking _navPop first), the
+	// history entry tags (_entryTag, _adopt) and replaceURL, merged onto
+	// layers 6-8: 19160 measured at level 1 (+215). The move has to wait
+	// inside core's own handlers, a position is known only when the entry
+	// is written, before any module could load, and replaceURL answers
+	// synchronously, so none carves; the guard engine is the navguard
+	// module. Two bytes of clearance, cliff fixture re-run.
+	// The 2026-11-07 runtime fixes (the fallback toast's string title, say()'s
+	// placeholder grammar, and a swap rendering kept globals into its fresh
+	// bindings; see coreGoalGZ) measure 19418 at level 1 (+258). Each runs
+	// in the kernel or the swap before a module could load. Two bytes of
+	// clearance, cliff fixture re-run.
+	// The 2026-11-10 navigation fix (navigate() and loadPage key the router
+	// on path+search; see coreGoalGZ) measures 19425 at level 1 (+7). Both
+	// run in core's navigator before a module could take the navigation.
+	// Two bytes of clearance, cliff fixture re-run.
+	// The same day's inert document parse (a fetched page loses its head's
+	// inline sheets before DOMParser reads it; see coreGoalGZ) measures
+	// 19479 at level 1 (+54). It cannot carve: on a plain site core's own
+	// navigator is the one parsing the document, with no module loaded.
+	// Two bytes of clearance, cliff fixture re-run.
+	// The bare data-cui-signal-set name (see coreGoalGZ) measures 19465 at
+	// level 1 (-14: level 1 found a longer match around it). Two bytes of
+	// clearance, cliff fixture re-run.
+	// The fetched-document parse stepping over head script, comment and
+	// title text (a "<style>" in a head script ate the metas up to the
+	// next real </style>; see coreGoalGZ) measures 19586 at level 1
+	// (+121). It cannot carve, for the reason the strip itself could not:
+	// core's navigator parses the page with no module loaded. The
+	// attribute-value arm was measured (+30 more) and left out: the
+	// framework's renderers escape "<" in attribute values. Two bytes of
+	// clearance, cliff fixture re-run.
+	// The Trusted Types policy (see coreGoalGZ) measures 19702 at level 1
+	// (+121 on 19581). It cannot carve: the default CSP makes every raw
+	// HTML string or script URL throw, and core's own router, signals and
+	// module loader write them before any module could load. Its spelling
+	// was measured smallest of four (a same-origin check on script URLs,
+	// +29, and a shared parse helper, +6, were left out). Two bytes of
+	// clearance, cliff fixture re-run.
+	// The kernel's _raise (see coreGoalGZ) measures 19762 at level 1 (+60).
+	// It cannot carve: it is the one step the popover module and the
+	// headless toast and disclosure modules share, and only the kernel is
+	// loaded before each of them. Two bytes of clearance, cliff fixture re-run.
+	// The signal paint's one value-to-string expression (see coreGoalGZ)
+	// measures 19735 at level 1 (-27). Two bytes of clearance, cliff fixture re-run.
+	// Pre-paint reload state restore (see coreGoalGZ) measures 20436 at level 1
+	// (+701). Cannot carve: restoring disclosures, scroll containers, active TOC
+	// anchor, and window scroll must execute synchronously at runtime boot
+	// (usually before first paint).
+	// Cold-submit snapshot, prototype-safe form helpers, and dirty-form fallback
+	// guard in boot.js (see coreGoalGZ) measure 21012 at level 1 (+576). Cannot
+	// carve: the snapshot must run synchronously at submit time before rpc.js
+	// loads, and the fallback guard runs when rpc.js fails to load.
+	// Prototype-safe closest/target handling and FormData payload fallback guard
+	// in boot.js measure 21179 at level 1 (+167).
+	// _ok WeakSet, non-Element _E null guard, and prototype-safe closestAttr /
+	// collectParams measure 21248 at level 1 (+69).
+	// data-action-submit defaultPrevented + data-cui-confirm defer measures 21313
+	// at level 1 (+65).
+	// [data-action] click delegator non-click guard measures 21363 at level 1 (+50).
+	// Two bytes of clearance, cliff fixture re-run.
+	// The fed-slot scan (_fedScan, see coreGoalGZ) measures 21511 at level 1
+	// (+146 on 21365 after main's boot.js guards; +93 before). It cannot carve: the boot seed must be marked before
+	// the computed module's first compute, and core's navigator merges a
+	// navigation's seed with no module loaded. Reading the attribute through
+	// the kernel's _json was measured smallest (a try/catch, +11; leaving
+	// out the init of _fed was larger at level 1, +28). Two bytes of
+	// clearance, cliff fixture re-run.
+	// Partial inline CSS adoption, strict Option A single-bundle CSS fallback +
+	// bundle-membership/replacement-link waits, parallel loadModule preload,
+	// post-init global widgets skip, and hover prewarm of envelope.js (#1118).
+	// Client-side entry.redirect chain rewrite with nonconflicting query merge
+	// in nav.js, prefetch transition pick pass-through, fallback error toast
+	// role="alert", and _toastOrFallback fast-path in kernel.js: measured
+	// 23135 at level 1 (+2 clearance = 23137; cliff fixture re-run).
+	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1259,6 +1454,114 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// Firing inserted markup's mounts in boot measured +59; the firing
 		// moved to the actionloader module and only this mark stayed.
 		"boot's mount pass marks the elements it fired (_cuiM)": 8, // (l1: 9)
+		// TestNavigationRefreshesCSRFToken measures 15951; line 15953.
+		"CSRF security state survives metadata cleanup and cached replay": 35,
+		// Measured 15958 with the page direction carried beside the CSRF
+		// token in the page-head template (TestStaticEnvelopeLoadsDirection,
+		// TestNavigationRefreshesCSRFToken); line 15960.
+		"page direction travels with the page head": 7,
+		// TestPrefetchReplayKeepsRotatedCSRFToken measures 15979; line 15981.
+		"prefetch replay preserves live CSRF without changing cached events": 21,
+		"full-document session changes invalidate cached identities":         42,
+		"fallback toast and signal hydration use implicit live roles":        3,
+		// TestNavigateComparesFullDestination and TestComboboxPickWritesHistoryOnce
+		// measure 16001; line 16003. Destination identity belongs in the
+		// core navigator shared by links and programmatic picks.
+		"navigation deduplicates the resolved URL including query and fragment": 22,
+		// TestNavigateRespectsDocumentBase: 16001 -> 16002; line 16004.
+		"navigation identity resolves against the document base": 1,
+		// TestSignalComboboxLinkNavigates: 16002 -> 16008; line 16010.
+		"router marks its click ownership independently of signal prevention": 6,
+		// Session invalidation and click ownership together: 16058; line 16060.
+		"session invalidation and click ownership compress together":                        8,
+		"signal prevention preserves an earlier page click cancellation":                    2,
+		"all four demand traps share rendered and inert focus eligibility":                  84,
+		"trap eligibility falls back to client rects without checkVisibility":               22,
+		"focus eligibility without checkVisibility, native summaries, shared initial focus": 139,
+		// Merged with layer 7: 16300 measured; line 16302.
+		"trap eligibility and layer-7 navigation compress together": -8,
+		"signal role tokens (TestSignalRolesAvoidDuplicateLive)":    15,
+		"static-action guards (TestStaticActionsSkipRequests)":      51,
+		"static-action guards and role-only live regions together":  3,
+		"bare-primary loading handoff (TestBarePrimaryLoading)":     11,
+		// Merged with layers 6 and 7: 16378 measured.
+		"layer 8 and layers 6-7 compress together": -2,
+		// Measured 15916 → 15978 before layers 6-8:
+		// TestNavGuardCheckpointBeforeLeaving,
+		// TestNavGuardNoGuardCompatibility. The departure waits inside
+		// core's click handler and navigate(); the engine is a module.
+		"navigation guard seams (_navAsk, _navPop)": 62,
+		// Measured 15978 → 16072 before layers 6-8:
+		// TestNavGuardHistoryDeniedBackKeepsForward,
+		// TestNavGuardHistoryReload, TestNavGuardHistoryReplaceAndBranch,
+		// TestNavGuardHistoryRepeatedURLs, and the "tags without a
+		// position" case of TestNavGuardHistoryMutationsAreCaught.
+		"history entry tags (_entryTag, _adopt)": 94,
+		// Measured 16072 → 16122 before layers 6-8:
+		// TestNavGuardHistoryReplaceURL,
+		// TestNavGuardHistoryReplaceURLInLayer.
+		"__gofastr.replaceURL": 50,
+		// Merged onto layers 6-8: 16378 → 16568 measured (+190).
+		"navigation guards and layers 6-8 compress together": -16,
+		// Measured 16568 → 16584 → 16611 → 16771 (2026-11-07), in this order.
+		"fallback toast reads a string message as its title":   16,  // (l1: 29)
+		"say() fills placeholders by i18n.Fill's name grammar": 27,  // (l1: 21)
+		"a swap renders kept globals into its fresh bindings":  160, // (l1: 208)
+		// Measured 16771 → 16790 (2026-11-10): TestNavigateRelativeQueryKeysByPage,
+		// TestNavigateFragmentKeepsPageScopedWidgets,
+		// TestNavigateRelativePathResolvesOnce,
+		// TestNavigateRelativeQueryStaysSoftUnderLocalePrefix and
+		// TestFragmentArrivalThenAnchorJumpKeepsPage's core arms.
+		"navigate() and loadPage key the router on path+search": 19, // (l1: 7)
+		// Measured 16790 → 16847 (2026-11-10): framework/uihost
+		// TestCrossShellNavigationRaisesNoPolicyViolation.
+		"a fetched document is parsed without its head sheets": 57, // (l1: 54)
+		// Measured 16847 → 16854 (2026-11-10): TestSignalSetBareNameSetsEmptyString.
+		"a bare signal-set name sets the empty string": 7, // (l1: -14)
+		// Measured 16854 → 16942 (2026-11-10): TestParseDocSkipsHeadScriptText.
+		"a head script's text is not read as tags": 88, // (l1: 121)
+		// Measured 16943 → 17043 (2026-11-21), plus 2: TestRuntimeSwapsUnderTrustedTypes.
+		"every core HTML write and script URL goes through the Trusted Types policy": 101,
+		// Measured 17043 → 17093 (2026-11-30): TestPopoverTheBrowserWillNotRaiseStillDraws.
+		"the kernel's _raise is the one manual-popover step": 50,
+		// Measured 17093 → 17063 (2026-11-30): core-ui/store TestSignalPaintMatchesSSRStamp.
+		"text and attr paint share one value-to-string expression": -30,
+		// Measured 17063 → 17087: TestCredentialedFetchRefusesRedirects.
+		"kernel fetchPage and _serverActionFor pass redirect:'error'": 24,
+		// Measured 17087 → 17692 (2026-12-15): TestReloadRestoresDisclosuresAndElementScrollBeforePaint.
+		"boot reload restore for disclosures, scroll containers, active TOC and window scroll": 605,
+		// Measured 17694 → 18238 (+2 clearance, 2026-12-16): cold-submit control/attribute
+		// snapshot, prototype-safe form helpers, and dirty-form fallback guard in boot.js
+		// (TestColdQueuedSavesKeepLaterEdits, TestFailedColdLoadSkipsReplayWhenEdited,
+		// TestColdUnnamedEditStaysDirty).
+		"cold-submit snapshot, prototype-safe form helpers and dirty-form fallback guard": 546,
+		// Measured 18240 → 18364 (+2 clearance, 2026-12-16): prototype-safe closest/target
+		// handling and FormData payload comparison in boot.js fallback guard.
+		"prototype-safe closest and FormData payload fallback guard": 126,
+		// Measured 18366 → 18443 (+2 clearance, 2026-12-16): _ok WeakSet, non-Element _E
+		// null guard, and prototype-safe closestAttr/collectParams in kernel.js.
+		"prototype-safe confirm WeakSet, _E non-Element guard and closestAttr": 79,
+		// Measured 18445 → 18485 (+2 clearance, 2026-12-17): data-action-submit honors
+		// defaultPrevented and defers to data-cui-confirm before triggering.
+		"data-action-submit honors defaultPrevented and data-cui-confirm": 42,
+		// Measured 18487 → 18510 (+2 clearance, 2026-12-17): [data-action] click
+		// delegator ignores non-click data-action-type (html.OnSubmit/OnInput/OnChange).
+		"data-action click delegator skips non-click data-action-type": 25,
+		// +111 when it landed (TestFedSignalIsUntrustedOnEverySeedPath).
+		"a slot a live feed fills is text on every seed path (_fedScan)": 111,
+		// Measured 19638 (+2 clearance = 19640) after merging _fedScan (2026-12-19, #1118):
+		// header-framed inline partial CSS adoption, strict Option A single-bundle
+		// fallback + waits (_sheetsFor/nav.js), parallel loadModule preload,
+		// post-init global-widget nav skip, and hover prewarm of envelope.js.
+		"partial inline CSS adoption, single-bundle CSS fallback, parallel module preload, global widgets skip and envelope prewarm": 1017,
+		// Measured 19966 (+2 clearance = 19968): client-side entry.redirect
+		// chain rewrite with nonconflicting query merge across click
+		// interception, navigate() and loadPage() (cannot demand-load: runs
+		// synchronously on click/navigate before any fetch), prefetch
+		// transition pick pass-through, fallback error toast role="alert",
+		// and _toastOrFallback short-circuit when NS.toast is already set
+		// or document.createElement is absent.
+		"client-side entry.redirect rewrite, prefetch transition pick and fallback alert role": 328,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -1308,21 +1611,19 @@ func TestCoreBudgetRejectsCliffOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RuntimeJS: %v", err)
 	}
-	filler, ok := Module("rtc")
+	filler, ok := Module("envelope")
 	if !ok {
-		t.Fatal("rtc module not embedded")
+		t.Fatal("envelope module not embedded")
+	}
+	if extra, ok := Module("form"); ok {
+		filler += "\n" + extra
 	}
 
-	grown := core
-	// Fill the level-6 headroom as finely as it takes. A fixed 64-byte
-	// step loses the last chunk once the real core sits close enough
-	// to the goal (the sidebar scanner widening in #298 consumed
-	// exactly that margin): the fixture then stops short of the window
-	// and this self-test fails for no budget reason. Halving the step
-	// keeps the fixture sitting ON the goal; if even 4-byte chunks
-	// cannot push it past the window, the core has genuinely outgrown
-	// the line and the bracket comment on coreCongestionWindowGZ is
-	// the thing to revisit.
+	const replacedTailBytes = 12288
+	grown := core[:len(core)-replacedTailBytes]
+	// Replacing a tail gives the fixture enough level-6 headroom to
+	// build a level-1 cliff even when the real core sits two bytes
+	// below its goal. Both size assertions below remain mandatory.
 	const step = 64
 	chunk := step
 	for i := 0; i+chunk <= len(filler); {
@@ -1387,6 +1688,30 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 	// bytes the core shed to return to its pre-layout size. A page
 	// that never loads it never downloads it.
 	moduleOverrides := map[string]int{
+		// 1126 measured plus 2 clearance: TestSSERetriesBackOffWithJitter
+		// pins capped jittered retries, scan ownership and bfcache restoration.
+		// 1138 measured + 2 (2026-11-21): the pushed fragment is written through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
+		// 1324 measured + 2 (2026-12-17): a stream joins the channel addresses core-ui/live
+		// names, every frame reaches that module with its stream (TestLiveGetsFramesWithTheirStream),
+		// a set change opens the new stream before closing the old (TestLiveSetChangeIsMakeBeforeBreak),
+		// and channel followers are push targets once the module can name them
+		// (TestLiveChannelsArePushTargetsOnceLiveCanJoin).
+		// 1357 measured + 2 (2026-12-17): a rejoin whose old stream fails
+		// before it answers takes over without a second stream or a throw,
+		// and a failed rejoin's retry shares the one retry timer
+		// (TestLiveRejoinTakesOverWhenTheOldStreamFails).
+		// 1379 measured + 2 (2026-12-22): nothing opens a stream between
+		// pagehide and pageshow, so a late DOM scan cannot reopen the one a
+		// hidden page closed (TestSSERetriesBackOffWithJitter).
+		// 1540 measured + 2 (2026-12-22): a page that may share its stream
+		// with the viewer's other tabs loads sse-tabs and takes a stand-in
+		// from it (TestLiveTabsShareOneStream).
+		// 1566 measured + 2 (2026-12-23): an answer that names another
+		// viewer moves the page to that viewer's stream
+		// (TestLiveE2E_ASignInInsideTheAppLeavesTheSharedStream).
+		"sse": 1568,
+		// 2150 measured + 2 (2026-12-23): the one stream a viewer's tabs share.
+		"sse-tabs": 2152,
 		// envelope 7696 measured (7694 + 2 clearance; that measure
 		// already carries the seen-path tracking, the stable pane
 		// keys and the hash-carrying pending slot);
@@ -1466,7 +1791,36 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// route.* keys, and a deferred part's seed adds to it (#614,
 		// TestInvalidatedPageKeepsSeed, TestPartSeedKeepsPageSeed). The
 		// dead routeFold seam went.
-		"envelope": 8129,
+		// 8145 measured (8143 + 2) after a leave capture scrubs a live outlet's RPC
+		// snapshot (TestLeaveCaptureScrubsOutletRPC), a cache replay keeps
+		// its transition pick (transition_vocab_e2e_test.go), a failed list
+		// navigation cancels its pending panel (TestFailedPanelDoesNotReopen),
+		// an apply failure reaches the navigation catch
+		// (TestTransitionFailureRestoresURL), and decoded captured parameters
+		// match server layout and part addresses
+		// (TestDeferredParamUsesServerAddress).
+		// 8161 measured plus 2 clearance after prefetch replay threads a
+		// separate CSRF guard (TestPrefetchReplayKeepsRotatedCSRFToken).
+		// TestFullNavSessionClearsCache measures 8199 (+38), plus 2 clearance.
+		// 8228 measured (+37 from 8191) after its swaps and fills render
+		// kept globals into fresh bindings (TestSwappedGlobalBindingShowsStore),
+		// plus 2 clearance.
+		// 8256 measured (+28) after its redirect leg reads the path of
+		// the server's target and leaves the fragment to the URL, as
+		// core's does (TestFragmentArrivalThenAnchorJumpKeepsPage's
+		// envelope/redirect-location arm,
+		// TestRedirectLocationOffOriginLoadsNothing), plus 2 clearance.
+		// 8263 measured (+7) after nav() checks NS._originOK at entry
+		// (TestNavLocationRefusesCrossOrigin), plus 2 clearance.
+		// 8285 measured (+22) after its seed merges asked core's _fedScan
+		// first, so a fed slice is text on an envelope navigation too
+		// (TestFedSignalIsUntrustedOnEverySeedPath), plus 2 clearance. 8279
+		// measured (2026-12-18) once its fills ask it before any seed lands.
+		// +40 (2026-12-19, #1118) after forwarding NS._styleHdr and
+		// NS._adoptPartialCSS on partial navigation fetches, plus 2 clearance.
+		// +16 (2026-12-21) after honoring per-route noCache in cacheScreen
+		// (8343 measured + 2 clearance).
+		"envelope": 8345,
 		// widgets 3077 measured (2026-10-07): a widget-scoped form's
 		// data-cui-confirm gate cancels the submit and hands it to the
 		// confirm demand module, the same synchronous gate core runs for
@@ -1528,8 +1882,52 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// module's own-property _widgets reads share one helper (own).
 		// 3467 measured (2026-11-03) after its fetch goes through NS.fetch,
 		// the host transport slot (TestHostTransportCarriesRequests).
+		// Re-measured 3466 at the final prefetch-replay tip (2026-11-05).
 		// Pinned at the measured size plus 2 clearance.
-		"widgets": 3469,
+		// 3603 measured: TestPaneCloseDismissesOwnedModals pins layer
+		// ownership, nested modals and delayed chrome cancellation.
+		// 3656 measured: TestPaneCloseDismissesOwnedModals pins pending
+		// chrome and deep-link cancellation across a layer content refresh.
+		// TestTrapSkipsNegativeControls: 3670 measured + 2 for tabbable initial focus.
+		// 3760 measured + 2 (2026-11-08): _catalogPass, the merge, mount
+		// and deep-link sync core's boot and navigate passes each spelled
+		// out, moved here so core could take gofastr:widgets-synced
+		// (TestOpenDuringNavigationSurvivesCommit) and stay under its
+		// lines; 46 of it is the pass answering when its mounts and
+		// deep-link opens settle, so the event means the widgets are in.
+		// 3867 measured + 2 (2026-11-16): an Escape pressed while a layer
+		// is open and widgetfocus is still loading is handed to that
+		// module once it registers, if the same layers are still open
+		// (TestEscapeBeforeFocusModuleLoadsClosesModal,
+		// TestHeldEscapeSkipsALaterLayer).
+		// 4061 measured + 2 (2026-11-17, #701): a default-chrome modal is
+		// a <dialog> opened with showModal(); its cancel, close and
+		// scrim-click listeners dismiss it through the one path, and a
+		// panel opened over it mounts inside it and returns to <body>
+		// when it closes (TestModalWidgetOpensAsNativeDialog,
+		// TestDialogBackdropClickCloses, TestPanelOverDialogMountsInside).
+		// Not carvable: showModal() must run in the mount, or the modal
+		// shows outside the top layer until a module loads.
+		// 4065 measured + 2 (2026-11-21): a fetched widget body is written through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
+		// 4090 measured + 2 (2026-11-30, #947): after every navigation a
+		// data-cui-open trigger's aria-expanded is set from the registry,
+		// since a page that Back replays from the screen cache was saved
+		// before the navigation closed its modal
+		// (TestModalTriggerIsNotExpandedAfterBack). Not carvable: the
+		// stale trigger comes back on any cached Back, whatever modules
+		// loaded, and a reset at capture time would be wrong for a panel
+		// that stays open across the navigation.
+		// 4122 measured + 2 (2026-12-16): widget-scoped click/submit listeners use
+		// prototype-safe NS._isF and NS._E so controls named tagName/closest cannot
+		// bypass form identity or submission interception.
+		// 4289 measured + 2 (2026-12-20): modal dismiss blurs WebKit's tabindex="-1"
+		// landmark focus restore on pointer/drag close while preserving shortcut
+		// focus, static-export triggers, underlying stacked dialogs (including custom
+		// non-dialog modals), and SPA swap targets
+		// (TestDialogBackdropClickDoesNotFocusLandmark, TestStackedDialogsCloseOneAtATime).
+		// 4298 measured + 2: Object.hasOwn guards on widget state hydration
+		// (state keys and NS._signals lookup) to prevent prototype lookup.
+		"widgets": 4300,
 		// intercept 3104 measured (2026-10-07, the drawer's open-as-page
 		// link): a data-cui-intercept-page link in the top pane closes
 		// the stack and hands its target to the router over the top
@@ -1582,8 +1980,64 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// pushed (R7-095, TestInterceptPageLinkDropsPaneEntries).
 		// 3569 measured (2026-11-03) after its fetch goes through NS.fetch,
 		// the host transport slot (TestHostTransportCarriesRequests).
+		// 3579 measured (2026-11-04) after URL writes inside a pane span
+		// count toward the walk back to the base entry
+		// (TestPaneURLWritesCloseToBase), a failed panel fetch opens the
+		// record page (TestPanelFetchFailureOpensPage), a failed list
+		// navigation cancels its pending panel
+		// (TestFailedPanelDoesNotReopen), and an apply failure reaches the
+		// navigation catch (TestTransitionFailureRestoresURL).
 		// Pinned at the measured size plus 2 clearance.
-		"intercept": 3571,
+		// 3646 measured (2026-11-04) after pane keyboard handling survives a
+		// browser that rejects the :modal selector and native modal
+		// dialogs own Tab and Escape (TestInterceptGuardsUnsupportedModal),
+		// and ordinary links declined by an open pane keep the captured
+		// history and transition wrapper
+		// (TestPaneDeclinedLinkKeepsForwardTransition).
+		// 3669 measured after declined closes and returns invalidate pending
+		// replies and close retries retain their captured layer
+		// (TestPaneDeclineDropsPendingReply, TestPaneRetryKeepsNewLayer).
+		// 3677 measured: TestPaneCloseDismissesOwnedModals pins teardown
+		// on direct close, Back, return and replacement.
+		// 3737 measured: TestReturnRefocusesFreshPane and
+		// TestHistoryRefocusesFreshPane pin post-refresh focus handoff.
+		// 3759 measured with both sets combined. Pinned at the measured
+		// size plus 2 clearance.
+		// 3777 measured: TestPaneCloseDismissesOwnedModals pins the
+		// content generation advanced by every pane swap.
+		// 3778 measured: TestComboboxIMEKeepsSurfaces pins the IME
+		// Escape guard on an intercepted drawer, including keyCode 229.
+		// 3796 measured with both. Pinned at the measured size plus 2.
+		// 3896 with session rollover and error-response rollover; 3897 with the
+		// DOM-order trap recovery. Both together measure 3998 + 2.
+		// TestOverlayRollsSessionAndCache pins the name-only SSE meta; measured 4006 + 2.
+		// 4095 measured (+89) after the stack's departures ask the
+		// navigation guards and its raw entries carry core's entry tags.
+		// Each guard hook names its move to _navGate, a declined overlay's
+		// hand-back to the router asks as a departure of its own, core
+		// passes the clicked link (an asynchronous allow outlives the
+		// click), and a Back or Forward off the stack to a page further
+		// afield hands the guards its re-push and lets them undo it by key
+		// (TestNavGuardOverlayDepartures and its afield case). With the
+		// tags (_entryTag) a move off the stack has a known distance without
+		// the Navigation API, a replace keeps the entry's id and the state
+		// other code put on it, and a write the browser refuses is reported
+		// to replaceURL as core's is (TestNavGuardHistoryStack,
+		// TestNavGuardHistoryReplaceURLInLayer and its mutation case). The
+		// writes are the stack's own. Pinned at the measured size plus 2.
+		// 4230 measured (+133): a save that keeps a layer marks the
+		// layers under it and the page under the stack stale, and each
+		// re-renders when uncovered, asking the guards first
+		// (TestSaveInPaneRefreshesTheListOnClose,
+		// TestSaveInUpperPaneRefreshesTheLayersUnder,
+		// TestUncoveredStale*). Measured plus 2.
+		// 4273 measured (+43): each intercepted layer prepends a
+		// data-cui-drag-handle, stamps data-cui-drag-dismiss="true" so
+		// dragdismiss demand-loads for bottom-docked sheets, skips the
+		// handle on fallback focus, and exposes _closeInterceptTop
+		// (TestInterceptSheetHandleResizeAndDismiss). Measured plus 2.
+		"intercept": 4275,
+
 		// loading 1367 measured after the area-address lookup
 		// (2026-09-26, "Areas take loading content"): the scheduler
 		// reads a marked region's data-cui-area beside its outlet and
@@ -1595,7 +2049,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// on a region the winning apply did not replace (2026-10-27 bug
 		// bash R2, TestSupersededNavKeepsPark,
 		// TestSweepRestoresUnfilledRegion).
-		"loading": 1384,
+		// 1386 measured: TestLoadingExitSurvivesSupersede keeps exit caps
+		// independent of the entry's pending-show timer, plus 2 clearance.
+		// 1398 measured + 2 (2026-11-21): the loading template is filled through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
+		"loading": 1400,
 		// parts 1997 measured after the session-reset retry
 		// (2026-09-27, spike/layout-showcase): a `session` 409 waits
 		// for the page commit (whose Set-Cookie stores the re-minted
@@ -1618,7 +2075,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// 2388 measured (2026-11-03) after its fetch goes through NS.fetch,
 		// the host transport slot (TestHostTransportCarriesRequests).
 		// Pinned at the measured size plus 2 clearance.
-		"parts": 2390,
+		// 2414 measured: TestDeferredParamUsesServerAddress pins the live
+		// markup generation on each deferred part request.
+		// 2420 measured + 2 (2026-11-21): a part is written through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
+		"parts": 2422,
 		// The transition module owns the whole view-transition
 		// machinery (the startViewTransition wrapper, the direction
 		// types, the gofastr:transition event, the reduced-motion
@@ -1643,7 +2103,15 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// promise a skipped transition rejects, which surfaced as an
 		// unhandled rejection on every rage click (2026-11-02 bug bash,
 		// TestSkippedTransitionRaisesNoUnhandledRejection).
-		"transition": 1448,
+		// 1456 measured (1454 + 2) after the click-shaped pick is bound
+		// to the entry the last _pushURL write left: a URL-only write
+		// (replaceURL) followed by Back animated the Back as an
+		// undecided forward (TestNavGuardHistoryReplaceURL).
+		// 1491 measured (1489 + 2) after held clicks keep their order: a
+		// click held behind a running transition was delivered after a
+		// later click and overrode it
+		// (TestHeldClickNeverLandsAfterALaterClick).
+		"transition": 1491,
 		// rpc 3195 measured (3193 + 2 clearance) after the 2xx success
 		// toast (admin rebuild W2, 2026-10-06): data-cui-rpc-success-
 		// toast dispatches through _toastOrFallback BEFORE the trigger's
@@ -1744,7 +2212,92 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// dropped B, and a hung POST locked the form until reload. The
 		// payload compare and the queue are dispatch state only this
 		// module holds.
-		"rpc": 4126,
+		// 4134 measured (4132 + 2) after every successful non-GET RPC
+		// evicts the page it ran on from the screen cache, read before
+		// the request (2026-11-10,
+		// TestBackAfterIslandMutationShowsServerState): an island write
+		// left the page's cached copy as fetched, and Back replayed it
+		// without the row just added. The eviction was the
+		// data-cui-rpc-navigate path's alone; it is one rule now.
+		// 4155 measured (4153 + 2) after a plain enctype="application/json"
+		// form builds its body as a data-cui-rpc form does (2026-11-10,
+		// TestPlainJSONForm_MultiValueFormKeys): the bridge kept only the
+		// last value of a checkbox group or a multi-select. The two paths
+		// share one encoder, which only this module's dispatch can hold.
+		// 4246 measured (4244 + 2) after the plain bridge holds a POST
+		// form the way the data-cui-rpc path does (2026-11-10,
+		// TestPlainFormPOSTResubmitInFlightSendsOnce): three quick
+		// submits of an enctype="application/json" or data-cui-spa form
+		// sent three POSTs. The hold, its queue and its 30s release are
+		// this module's dispatch state; the bridge now enters them.
+		// 4276 measured (4274 + 2) after a carrier that is not a form
+		// leaves its button, submit, reset and image inputs out of the
+		// body, as a form does (2026-11-10,
+		// TestNonFormCarrierLeavesButtonInputsOut). The carrier's walk
+		// is this module's own.
+		// 4314 measured (4276 + 38) after the hidden-checkbox pair and
+		// the multipart check read the form's controls and enctype
+		// through the prototype and the attribute, so a control named
+		// elements or enctype cannot shadow them (2026-11-26, the
+		// formclobber lint in core-ui/check).
+		// 4349 measured (+35) after _kilnPost refuses redirects, safe
+		// GET/HEAD RPCs omit X-CSRF-Token, and _plainForm refuses
+		// cross-origin location.assign (TestCredentialedFetchRefusesRedirects,
+		// TestSafeRPCOmitsCSRFHeader, TestPlainFormRefusesCrossOriginAssign),
+		// plus 2 clearance.
+		// 4361 measured (+10) after RPC form retries keep prior field errors
+		// in place until the response settles instead of clearing before fetch
+		// and clear synchronously on 2xx with a stale guard (2026-12-16,
+		// TestDispatchRPC_RetryKeepsErrorsUntilResponse).
+		// 4372 measured (+11) after a plain form follows its own redirect
+		// when a live region redrew without it before the answer
+		// (2026-12-22, TestPlainFormRefusesCrossOriginAssign).
+		// 4382 measured (+10) after a plain form's redirect hands the leave
+		// guard its target, so a save that redraws its own page keeps what
+		// another form holds (2026-12-22, TestLeaveGuardCarriesTheOtherForm).
+		// 4495 measured (+115) after the second press of a double click no
+		// longer sends the form its first press emptied, and a plain form
+		// with no answer says to check whether it went through (2026-12-22,
+		// TestSecondPressAfterAResetSendsNothing,
+		// TestPlainTransportAbortSurfacesFailure). Both read this module's
+		// own dispatch state; plus 2 clearance.
+		// 4374 measured (+13, 2 clearance) after a radio another one
+		// replaced while this module loaded is not sent (2026-12-22,
+		// TestChoiceRPCKeepsItsSelection).
+		// 4509 measured with both of these together; plus 2 clearance.
+		// 4566 measured (+57) after a send with no connection says that
+		// nothing was sent, and an RPC form's lost answer stays on screen as
+		// a plain form's does (2026-12-22, TestFormsAnswerOffline). The
+		// sentence depends on this module's own failure; plus 2 clearance.
+		// 4571 measured (+5) after the carry reads the answer before the
+		// page is left, so words are put aside only for a page that can take
+		// them (2026-12-22,
+		// TestLeaveGuardAsksWhenTheAnswerCannotTakeTheWords); plus 2 clearance.
+		// 5399 (5397 measured, +1023, 2 clearance): a clicked checkbox or
+		// radio whose request is refused or unanswered, or whose question
+		// is declined, goes back to the choice the server has. The record
+		// of which choices each request out carries is what overlapping
+		// requests, a save sent since, swapped islands and a double click
+		// on a question need. A put-back also moves the edit snapshots of
+		// the forms out, or their saves would skip what follows a save, as
+		// after an edit of the reader's (2026-12-22, TestRefusedCheckableRPCGoesBack,
+		// TestConfirmedCheckableRPC). Core keeps only the put-back for a
+		// missing rpc.js, paid for by dropping guards it repeated.
+		// 5596 measured with the entries above it together; plus 2 clearance.
+		// 5649 measured (+53) after a plain form whose redirect names its
+		// own page reloads it at the reader's place (2026-12-25,
+		// TestSPAFormBackToItsPageKeepsTheReadersPlace). The redirect is
+		// read only here; plus 2 clearance.
+		"rpc": 5651,
+		// 3296 measured + 2 (2026-12-23), over the goal by the owner's
+		// decision (over-the-size-goal in primitives/runtime/rtc). It
+		// bought an answer that says which offer it is for
+		// (TestRTCAnswerToAnotherOfferIsDropped) and goes to the newest
+		// one only (TestRTCOnlyTheNewestOfferIsAnswered), and a limit on
+		// replacements over time in place of three in all, so a call
+		// outlives more of them (TestRTCCallSurvivesAFarSideThatStartsOver,
+		// TestRTCFourthReplacementWaits).
+		"rtc": 3298,
 	}
 	const coreOverride = 0
 
@@ -1865,7 +2418,27 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// keyed-transition pick and param-key substitution, un-carvable for
 	// the reasons the core line names; widgets unchanged.
 	// +85 on 2026-09-26: the core's part reset rule; measured 22079.
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85
+	// +246 on 2026-12-16: boot.js cold-submit snapshot, prototype-safe form helpers,
+	// and dirty-form fallback guard; measured 22325 (+8 clearance).
+	// +161 on 2026-12-16: prototype-safe closest/FormData fallback guard in boot.js
+	// and widget click/submit listeners; measured 22486 (+8 clearance).
+	// +80 on 2026-12-16: _ok WeakSet, non-Element _E guard, and prototype-safe
+	// closestAttr/collectParams in kernel.js; measured 22566 (+8 clearance).
+	// +42 on 2026-12-17: data-action-submit honors defaultPrevented and data-cui-confirm;
+	// measured 22608 (+8 clearance).
+	// +25 on 2026-12-17: [data-action] click delegator skips non-click data-action-type;
+	// measured 22633 (+8 clearance).
+	// +110: the kernel's fed-slot scan (_fedScan, TestFedSignalIsUntrustedOnEverySeedPath);
+	// measured 22743 (+8 clearance).
+	// +1018 on 2026-12-19 (#1118, merged with _fedScan): measured 23761 (+8 clearance).
+	// +168 on 2026-12-20: modal dismiss focus-restore guard in widgets.js
+	// (stacked custom modals, static-export origin, negative-tabindex landmark filter)
+	// plus empty-signal scanner trigger in boot.js for lazy tree tab-stop repair;
+	// measured 23929 (+8 clearance).
+	// +335: client-side entry.redirect rewrite with query merge in nav.js +
+	// fallback error role="alert" & _toastOrFallback fast-path in kernel.js +
+	// Object.hasOwn signal guard in widgets.js; measured 24264 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -1901,7 +2474,27 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 func TestEmbedSizeBudgets(t *testing.T) {
 	const (
 		loaderBudgetGZ = 1536
-		frameBudgetGZ  = 12 * 1024
+		// 12365 measured + 2 (2026-11-21): the frame document runs under the
+		// default CSP's Trusted Types enforcement, so the kernel's policy and
+		// the mount's _html call ship here too (TestRuntimeSwapsUnderTrustedTypes).
+		// 12418 measured + 2 (2026-11-30): the kernel's _raise ships here too.
+		// 12387 measured + 2 the same day: the signal paint's one expression.
+		// 12413 measured + 2: kernel fetchPage/_serverActionFor and boot-embed refresh pass redirect:'error'.
+		// 12977 measured + 2 (2026-12-16): boot.js cold-submit snapshot, prototype-safe form helpers,
+		// and dirty-form fallback guard.
+		// 13120 measured + 2 (2026-12-16): prototype-safe closest and FormData payload fallback guard.
+		// 13171 measured + 2 (2026-12-16): _ok WeakSet, non-Element _E guard, and closestAttr/collectParams.
+		// 13211 measured + 2 (2026-12-17): data-action-submit honors defaultPrevented and data-cui-confirm.
+		// 13288 measured + 2 (2026-12-17): boot-embed allows handled data-action submit forms.
+		// 13398 measured (2026-12-18), the line +118: the kernel's _fedScan
+		// (TestFedSignalIsUntrustedOnEverySeedPath) ships here too.
+		// 13691 measured (+2 clearance, 2026-12-19, #1118): _sheetLinks/_sheetsFor
+		// bundle waits in kernel.js and parallel loadModule preload in boot.js.
+		// 13723 measured (+2 clearance = 13725): _toastOrFallback fast-path
+		// (uses already-loaded/mocked NS.toast without loadModule, skips
+		// headless-feedback load when document.createElement is absent) and
+		// fallback error toast role="alert" in kernel.js.
+		frameBudgetGZ = 12*1024 + 1002 + 118 + 285 + 32
 	)
 
 	loader, err := EmbedLoaderJS()

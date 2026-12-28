@@ -1,0 +1,93 @@
+primitive: middleware
+summary: The HTTP middleware of core/middleware, composed with Chain or a Pipeline, and the request ID; each family (CORS, CSRF, security headers, idempotency, rate limit, compression, timeout, recovery, logging, metrics, tracing) is a child.
+code:
+  - core/middleware/doc.go
+  - core/middleware/middleware.go
+  - core/middleware/phrases.go
+  - core/middleware/requestid.go
+  - core/middleware/shed.go
+  - core/middleware/statuswriter.go
+  - core/middleware/observe.go
+docs:
+  - framework/docs/content/security.md
+invariants:
+  - id: one-status-latch
+    rule: Logging, metrics, tracing, idempotency and Recovery record the status through the one statusRecorder, which forwards a 1xx other than 101 unrecorded, latches the first final status and drops later ones, and latchImplicit records the implicit 200 of a write, flush or copy; Recovery adds only whether a hijack started the response.
+    enforced_by:
+      - test: core/middleware.TestStatusWrappersLatchAlike
+  - id: one-https-test
+    rule: SecurityHeaders and CSRF decide that a request is secure with requestIsHTTPS, which delegates to clientip.IsHTTPS (direct TLS, or X-Forwarded-Proto of exactly https under ASCII case folding from a peer in cfg.TrustedProxies or clientip.TrustedFrom(r.Context())), or their override flag.
+    enforced_by:
+      - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
+  - id: one-low-water-shed
+    rule: The rate-limit buckets and the memory idempotency entries shed through shedToLowWater, which removes the cheapest entries first until at most 90 percent of the cap remain; each store supplies only its own ranking.
+    enforced_by:
+      - test: core/middleware.TestBoundedMapsShedToLowWater
+  - id: chain-order
+    rule: Chain(A, B, C)(h) is A(B(C(h))), and Pipeline.Build applies its middleware in the order they were added.
+    enforced_by:
+      - test: core/middleware.TestChainOrder
+      - test: core/middleware.TestPipelineBuild
+  - id: request-id-is-bounded
+    rule: RequestID reuses an inbound X-Request-ID only when it is at most MaxRequestIDLen bytes of letters, digits, dot, dash and underscore, and otherwise generates a UUID.
+    enforced_by:
+      - test: core/middleware.TestRequestIDRejectsOversized
+      - test: core/middleware.TestRequestIDRejectsBadCharset
+  - id: wrappers-keep-optional-interfaces
+    rule: Every ResponseWriter wrapper in the package forwards Flush and Hijack and keeps ReadFrom and Unwrap, so streams, upgrades, sendfile and deadlines work behind it.
+    enforced_by:
+      - test: core/middleware.TestCORS_PreservesFlusherAndHijacker
+      - test: core/middleware.TestMetricsPreservesHijacker
+      - test: core/middleware.TestTracingPreservesHijacker
+      - test: core/middleware.TestRecoveryKeepsReaderFrom
+      - test: core/middleware.TestLoggingReadFromLazyCommit
+      - test: core/middleware.TestLoggingWriterUnwrapsForResponseController
+  - id: wrappers-record-the-status-sent
+    rule: A status-recording wrapper forwards a 1xx other than 101 without recording it and records the first final status, latched by a write or flush.
+    enforced_by:
+      - test: core/middleware.TestWrappersKeepStatusAfterHints
+      - test: core/middleware.TestLoggingRecordsStatusSent
+      - test: core/middleware.TestWrappersLatchStatusOnFlush
+      - test: core/middleware.TestIdempotencyRecordsPastEarlyHints
+  - id: log-sinks-scrub-request-values
+    rule: Every log line and span attribute built from a request's method or path has its control and invisible characters escaped before it is truncated to its cap.
+    enforced_by:
+      - test: core/middleware.TestLogSinksScrubAndBound
+      - test: core/middleware.TestLogging_LogInjection
+      - test: core/middleware.TestSampledLogging_SanitizesMethod
+      - test: core/middleware.TestLogTraceScrubInvisibleChars
+      - test: core/middleware.TestRecovery_EncodeBeforeTruncate
+  - id: flush-errors-reach-callers
+    rule: ResponseController.Flush reports a downstream failure through the middleware chain and reports a failed buffered response write during flush.
+    enforced_by:
+      - test: core/middleware.TestFlushReportsBufferedBodyWriteFailure
+      - test: core/middleware.TestStreamFlushFailureThroughMiddleware
+  - id: observe-sees-every-request-once
+    rule: Observe reports each finished request once with its final status, a panicked one with the value and the frames that raised it, and lets the panic go on.
+    enforced_by:
+      - test: core/middleware.TestObserveSeesEveryRequestOnce
+decisions:
+  - id: recovery-writer-embeds-status-recorder
+    date: 2026-11-30
+    status: accepted
+    decision: recoveryWriter embeds statusRecorder and keeps only a hijacked flag, and panickedStatus reads its wroteHeader and status.
+    rejected:
+      - option: Keep recoveryWriter's own WriteHeader and markStarted.
+        why: They recorded the same status as statusRecorder by a second rule; both were removed, and a superfluous WriteHeader after the final status is now dropped instead of forwarded to net/http, which ignored it.
+    upholds: [one-status-latch]
+  - id: one-https-helper
+    date: 2026-12-09
+    status: accepted
+    decision: SecurityHeaders and CSRF call requestIsHTTPS, which delegates to internal/clientip.IsHTTPS using cfg.TrustedProxies or clientip.TrustedFrom(r.Context()) so untrusted X-Forwarded-Proto headers never spoof HTTPS.
+    rejected:
+      - option: Inline the TLS, X-Forwarded-Proto and override test in each middleware.
+        why: It was one rule written twice; both inline tests were removed.
+    upholds: [one-https-test]
+  - id: forward-flush-errors
+    date: 2026-12-12
+    status: accepted
+    decision: A wrapper exposing Flush also forwards FlushError so callers can stop a failed stream.
+    rejected:
+      - option: Rely on Unwrap to expose the underlying flush result.
+        why: ResponseController checks Flush before Unwrap and returns success when only the errorless method is available.
+    upholds: [flush-errors-reach-callers]

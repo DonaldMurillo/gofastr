@@ -1,16 +1,8 @@
 # GoFastr roadmap
 
-Forward-looking work that isn't built yet (or isn't finished yet). Shipped
-features live in `framework/docs/content/<feature>.md` (also embedded into
-the binary: run `gofastr docs` to browse) and the two architecture
-documents (`framework/ARCHITECTURE.md`, `core-ui/ARCHITECTURE.md`).
-Smaller tracked work, such as desktop platform gaps, lives in GitHub
-issues.
+This page lists work that is not built or finished yet. Each section ends with a status note. Smaller tracked work, such as desktop platform gaps, is in GitHub issues.
 
-Each section ends with a status note. When something ships, delete it from
-here and document it in `framework/docs/content/<feature>.md`. Full design
-sketches for deleted sections live in git history (this file was trimmed
-of ~10 shipped sections on 2026-07-15).
+Read shipped feature docs in `framework/docs/content/<feature>.md`, or run `gofastr docs` to browse the copy embedded in the binary. Find architectural invariants and decisions in `primitives/` or with `go run ./cmd/primitives`. When something ships, delete it here and document it in `framework/docs/content/<feature>.md`. Full design sketches for deleted sections stay in git history.
 
 ---
 
@@ -26,39 +18,23 @@ the shape.
 
 ---
 
-## 2. Deferred UI components
-
-- **Calendar component**
-  ([issue 610](https://github.com/DonaldMurillo/gofastr/issues/610)). Dates use the native picker through
-  `ui.DateField` and `ui.DateTimeField`, and that stays the recommended
-  path (`framework/docs/content/form-module.md`, "Dates and times").
-  `ui.DatePicker` covers what the native input cannot do: a range in one
-  control, an always-visible calendar, disabled specific days, and data
-  on the days. It enhances the native input (built on
-  `headless.DatePicker`, bound by the `headless-datepicker` module, month
-  changes an island answered by `ui.DatePickerMonth`), and its e2e tests
-  post a picked day and a picked range through a real form.
-
-**Status:** shipped. Not built, on purpose: a popup calendar for an
-ordinary single date.
-
----
-
-## 3. Validation & adoption: proving the thesis
+## 2. Validation & adoption: proving the thesis
 
 **Status:** in progress. The declaration→surfaces proof shipped;
 external adoption is open.
 
-GoFastr makes a falsifiable bet: *an AI agent (or a human) can describe
-a real CRUD-heavy app once, in a `gofastr.yml` app spec, and get a
-correct, inspectable, runnable app, SQL + REST + OpenAPI + MCP + UI,
-without hand-writing the glue.*
+GoFastr makes a falsifiable bet: *one developer working with coding agents
+can build, verify, operate, and maintain a full-stack web application in one
+plain-Go binary—with server-rendered UI, progressive hydration, SQLite or
+Postgres, auth, and MCP—without needing a separate frontend build or losing
+control of the code.* (An optional `gofastr.yml` app spec also scaffolds a
+complete CRUD app into the same plain Go.)
 
 1. **Framework stability → the `v1.0.0` gate.** The API may change until
    v1.0. Drop `v0.x` only when the gate below is green. Every package
    already carries a support tier (`docs/public-api.md`), and none is
    Stable yet.
-2. **Declaration-first proof.** ✓ Shipped: `examples/ecommerce`, a
+2. **Declaration-first proof.** ✓ Shipped: `internal/testapps/ecommerce`, a
    five-entity app spec generated, built, and surface-tested end-to-end
    (`flagship_test.go`, zero hand-written app code).
 3. **Dogfooding.** ✓ Kiln, `examples/site`, and the `examples/meridian`

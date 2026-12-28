@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
-
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/kiln/chat"
 	"github.com/DonaldMurillo/gofastr/kiln/db"
@@ -18,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func setup(t *testing.T) (*live.Live, *protocol.Tools) {
@@ -247,14 +246,18 @@ func TestToolDispatchHappyPath(t *testing.T) {
 	}
 }
 
-func TestToolDispatchUnknownTool(t *testing.T) {
-	l, _ := setup(t)
-	body := bytes.NewBufferString(`{}`)
-	req := httptest.NewRequest(http.MethodPost, "/kiln/tool/not_real", body)
+func postToolRaw(t *testing.T, l http.Handler, path, raw string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(raw))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	l.ServeHTTP(rec, req)
-	if rec.Code == http.StatusOK {
+	return rec
+}
+
+func TestToolDispatchUnknownTool(t *testing.T) {
+	l, _ := setup(t)
+	if rec := postToolRaw(t, l, "/kiln/tool/not_real", `{}`); rec.Code == http.StatusOK {
 		t.Errorf("expected non-200 for unknown tool, got %d", rec.Code)
 	}
 }
@@ -273,12 +276,8 @@ func TestEveryDescriptorReachableViaHTTP(t *testing.T) {
 			// only care that the dispatcher recognized the tool name
 			// and got far enough to invoke it. Status 400 with body
 			// "unknown tool" is the failure mode this guards against.
-			req := httptest.NewRequest(http.MethodPost, "/kiln/tool/"+d.Name, bytes.NewBufferString(`{}`))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			l.ServeHTTP(rec, req)
-			body := rec.Body.String()
-			if strings.Contains(body, "unknown tool") {
+			rec := postToolRaw(t, l, "/kiln/tool/"+d.Name, `{}`)
+			if strings.Contains(rec.Body.String(), "unknown tool") {
 				t.Fatalf("HTTP dispatcher reports %q as unknown — wire it in kiln/chat/server.go's tool switch (it's in the descriptor table but not the HTTP path)", d.Name)
 			}
 		})
@@ -287,12 +286,7 @@ func TestEveryDescriptorReachableViaHTTP(t *testing.T) {
 
 func TestToolDispatchInvalidJSON(t *testing.T) {
 	l, _ := setup(t)
-	body := bytes.NewBufferString(`not json`)
-	req := httptest.NewRequest(http.MethodPost, "/kiln/tool/add_entity", body)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	l.ServeHTTP(rec, req)
-	if rec.Code == http.StatusOK {
+	if rec := postToolRaw(t, l, "/kiln/tool/add_entity", `not json`); rec.Code == http.StatusOK {
 		t.Errorf("invalid JSON should fail, got %d", rec.Code)
 	}
 }
@@ -476,4 +470,117 @@ func TestToolJournalKeepsBigIntegers(t *testing.T) {
 	if body := rec.Body.String(); strings.Contains(body, rounded) || !strings.Contains(body, exact) {
 		t.Errorf("/kiln/world shows %s, want %s: %.600s", rounded, exact, body)
 	}
+}
+
+// Over HTTP an empty body is world_get's zero args, while every other
+// args-taking tool refuses it; undo and reset_session never read the body.
+func TestDispatchEmptyBody(t *testing.T) {
+	l, _ := setup(t)
+	if res := toolPost(t, l, "world_get", ""); !res.OK {
+		t.Errorf("world_get with an empty body: %+v", res)
+	}
+	if res := toolPost(t, l, "undo", "not json"); res.Error != "nothing to undo" {
+		t.Errorf("undo read its body: %+v", res)
+	}
+}
+
+// toolPost drives POST /kiln/tool/<name> the way the agent's $KILN_URL
+// client does, and decodes the Result.
+func toolPost(t *testing.T, l *live.Live, name, body string) protocol.Result {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/kiln/tool/"+name, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	l.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /kiln/tool/%s: status %d body %s", name, rec.Code, rec.Body.String())
+	}
+	var res protocol.Result
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("POST /kiln/tool/%s: decode %v: %s", name, err, rec.Body.String())
+	}
+	return res
+}
+
+// The HTTP tool API wraps every journaled tool in a tool_call and a
+// tool_result envelope, so one add_entity writes three journal entries.
+// Undo used to truncate exactly one: it removed the tool_result, left
+// the entity in the world, and re-derived the DB anyway, so the edit
+// stayed and the rows went. Undo reverts the most recent world edit.
+func TestHTTPUndoRevertsEnvelopedEdit(t *testing.T) {
+	l, _ := setup(t)
+	if res := toolPost(t, l, "add_entity", `{"entity":{"name":"posts","fields":[{"name":"title","type":"string"}]}}`); !res.OK {
+		t.Fatalf("add_entity: %+v", res)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/posts", strings.NewReader(`{"title":"hello"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	l.ServeHTTP(rec, req)
+	if rec.Code/100 != 2 {
+		t.Fatalf("POST /api/posts: status %d body %s", rec.Code, rec.Body.String())
+	}
+
+	if res := toolPost(t, l, "undo", `{}`); !res.OK {
+		t.Fatalf("undo: %+v", res)
+	}
+	l.ReadSession(func(sess *journal.Session) {
+		if _, ok := sess.World.Entities["posts"]; ok {
+			t.Errorf("undo left entity posts in the world: it truncated an envelope, not the edit")
+		}
+	})
+	entries, err := l.Journal().Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("undo left journal entry kind=%s op=%s (want an empty journal)", e.Kind, e.Op)
+	}
+}
+
+// world_get hands the world to the caller over the HTTP tool API, MCP,
+// and ACP. GET /kiln/world and /kiln/status redact the credentials it
+// carries; world_get returned them verbatim, so the same jwt_secret,
+// seed_password and credentialed db_url were one tool call away. The
+// in-process world keeps the real values: freeze reads those.
+func assertWorldGetRedacted(t *testing.T, l *live.Live, path string, canaries []string) {
+	t.Helper()
+	res := toolPost(t, l, "world_get", path)
+	if !res.OK {
+		t.Fatalf("world_get %s: %+v", path, res)
+	}
+	body, err := json.Marshal(res.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, canary := range canaries {
+		if strings.Contains(string(body), canary) {
+			t.Errorf("SECURITY: world_get %s returned %q verbatim: %.400s", path, canary, body)
+		}
+	}
+	if !strings.Contains(string(body), "root@example.test") {
+		t.Errorf("redaction removed non-secret config too: %.400s", body)
+	}
+}
+
+func TestWorldGetRedactsSecrets(t *testing.T) {
+	l, _ := setup(t)
+	const (
+		jwt  = "jwt-canary-0123456789"             // nosecret: test fixture
+		seed = "seed-canary-0123456789"            // nosecret: test fixture
+		dsn  = "postgres://app:dsn-canary-0123@db" // nosecret: test fixture
+	)
+	if res := toolPost(t, l, "set_app_config", `{"config":{"name":"sec","db_url":"`+dsn+`",`+
+		`"auth":{"enabled":true,"dev_mode":true,"jwt_secret":"`+jwt+`"},`+
+		`"admin":{"enabled":true,"seed_email":"root@example.test","seed_password":"`+seed+`"}}}`); !res.OK {
+		t.Fatalf("set_app_config: %+v", res)
+	}
+	for _, path := range []string{`{}`, `{"path":""}`} {
+		assertWorldGetRedacted(t, l, path, []string{jwt, seed, "dsn-canary-0123"})
+	}
+	l.ReadSession(func(sess *journal.Session) {
+		app := sess.World.App
+		if app.Auth.JWTSecret != jwt || app.Admin.SeedPassword != seed || app.DBURL != dsn {
+			t.Errorf("redaction reached the in-process world: %+v", app)
+		}
+	})
 }

@@ -27,7 +27,6 @@ package framework_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -39,6 +38,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	// Registers the "sqlite3" driver this file opens. Explicit rather
 	// than relying on a transitive import from a sibling test file.
@@ -78,12 +78,7 @@ func newBearerPostureEnv(t *testing.T, role framework.Role, mountCSRF bool) *bea
 
 	// Fatal, never Skip: a skipped posture guard is indistinguishable
 	// from a passing one in CI.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite3: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	alice := identityUser{id: "u-alice", email: "alice@example.com"}
 	users := &identityUserStore{
@@ -297,59 +292,44 @@ func TestBearerPosture_RoleAgent_CookielessBearerSucceeds(t *testing.T) {
 	}
 }
 
-// A request with NEITHER credential is refused under the browser posture:
-// CSRF has nothing to skip on (no Authorization) and no cookie to double-
-// submit, so the unsafe POST is refused by the CSRF layer before the MCP
-// transport ever sees it.
+// A request with NEITHER credential is refused on both roles: CSRF has
+// nothing to skip on (no Authorization) and no cookie to double-submit,
+// so the unsafe POST is refused by the CSRF layer before the MCP
+// transport ever sees it. The agent role is checked too: if agent routing
+// stopped running CSRF but kept token auth, a RoleServe-only check stays
+// green.
 //
 // The assertion deliberately pins the LAYER, not the branch. A credential-free
 // POST can be refused by the missing-cookie branch or the token-mismatch one
 // and either satisfies the posture contract, so asserting a branch would
 // freeze an incidental detail; only removing CSRF enforcement entirely turns
 // this red.
-func TestBearerPosture_RoleServe_NoCredentialRefusedByCSRF(t *testing.T) {
-	e := newBearerPostureEnv(t, framework.RoleServe, true)
+func TestBearerPosture_NoCredentialRefusedByCSRF(t *testing.T) {
+	for name, role := range map[string]framework.Role{"serve": framework.RoleServe, "agent": framework.RoleAgent} {
+		t.Run(name, func(t *testing.T) {
+			e := newBearerPostureEnv(t, role, true)
 
-	code, body := e.postMCP(t, "", postureInitialize)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free initialize: got %d body %s, want 403 from CSRF", code, body)
-	}
-	if !strings.Contains(body, "csrf") {
-		t.Fatalf("refusal must come from the CSRF layer, got: %s", body)
-	}
+			code, body := e.postMCP(t, "", postureInitialize)
+			if code != http.StatusForbidden {
+				t.Fatalf("credential-free initialize: got %d body %s, want 403 from CSRF", code, body)
+			}
+			if !strings.Contains(body, "csrf") {
+				t.Fatalf("refusal must come from the CSRF layer, got: %s", body)
+			}
 
-	code, body = e.postMCP(t, "", postureWhoami)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free tools/call: got %d body %s, want 403 from CSRF", code, body)
-	}
-}
-
-// The same refusal on the agent role. Without this the credential-free
-// path was pinned only on RoleServe, while the sole unauthenticated
-// RoleAgent case ran with CSRF unmounted - so if agent routing stopped
-// running CSRF but kept token auth, every guard here stayed green and the
-// "both roles" claim was unverifiable.
-func TestBearerPosture_RoleAgent_NoCredentialRefusedByCSRF(t *testing.T) {
-	e := newBearerPostureEnv(t, framework.RoleAgent, true)
-
-	code, body := e.postMCP(t, "", postureInitialize)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free initialize on the agent role: got %d body %s, want 403 from CSRF", code, body)
-	}
-	if !strings.Contains(body, "csrf") {
-		t.Fatalf("refusal on the agent role must come from the CSRF layer, got: %s", body)
-	}
-
-	code, body = e.postMCP(t, "", postureWhoami)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free tools/call on the agent role: got %d body %s, want 403 from CSRF", code, body)
+			code, body = e.postMCP(t, "", postureWhoami)
+			if code != http.StatusForbidden {
+				t.Fatalf("credential-free tools/call: got %d body %s, want 403 from CSRF", code, body)
+			}
+		})
 	}
 }
 
 // Without CSRF (the generated-app posture for JSON/MCP-first apps), a
 // credential-free request passes the middleware and is refused by the
-// tool gate instead: the handler never runs, the JSON-RPC error names the
-// missing credential, and the bearer counterpart still works.
+// tool gate instead: the handler never runs, the JSON-RPC error answers
+// exactly as an unknown tool (a gated item must not be confirmed to
+// exist), and the bearer counterpart still works.
 func TestBearerPosture_RoleAgent_NoCredentialRefusedByToolGate(t *testing.T) {
 	e := newBearerPostureEnv(t, framework.RoleAgent, false)
 
@@ -357,8 +337,8 @@ func TestBearerPosture_RoleAgent_NoCredentialRefusedByToolGate(t *testing.T) {
 	if code >= 500 {
 		t.Fatalf("credential-free tools/call must be a clean refusal, got %d body %s", code, body)
 	}
-	if msg := rpcErrorMessage(t, body); !strings.Contains(msg, "authenticated caller") {
-		t.Fatalf("credential-free tools/call must be refused by the gate, got: %s", body)
+	if msg := rpcErrorMessage(t, body); !strings.Contains(msg, "not found") {
+		t.Fatalf("credential-free tools/call must be refused as an unknown tool, got: %s", body)
 	}
 
 	code, body = e.postMCP(t, e.bearer, postureWhoami)

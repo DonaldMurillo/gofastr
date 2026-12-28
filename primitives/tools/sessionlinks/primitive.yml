@@ -1,0 +1,48 @@
+primitive: tools.sessionlinks
+summary: The check that keeps links to Claude Code sessions out of commits and pull request descriptions, scripts/session-links.sh, run by the commit-msg and pre-push hooks, a Claude Code hook, CI and the Claude review.
+code:
+  - internal/sessionlinks/
+  - scripts/session-links.sh
+docs:
+  - CONTRIBUTING.md
+invariants:
+  - id: no-session-link-is-published
+    rule: A commit message with a Claude session link is refused at commit, at push and in CI, and a pull request description with one fails CI and stops the Claude review before it starts; a link in a commit the remote already has does not block a push.
+    enforced_by:
+      - test: internal/sessionlinks.TestWhatCountsAsALink
+      - test: internal/sessionlinks.TestCommitHookRefusesALink
+      - test: internal/sessionlinks.TestPushHookRefusesALink
+      - test: internal/sessionlinks.TestCIChecksCommitsAndDescription
+      - test: internal/claudereview.TestPrepareRefusesASessionLink
+    applies:
+      - .githooks/commit-msg
+      - .githooks/pre-push
+      - .github/workflows/ci.yml
+      - scripts/claude-review.sh
+  - id: claude-cannot-publish-its-link
+    rule: In a Claude Code session here, a git commit, a GitHub write through gh or curl, or a GitHub MCP call is refused before it runs when a session link is in it, or in a file the command names.
+    enforced_by:
+      - test: internal/sessionlinks.TestClaudeHookRefusesToPublishALink
+      - test: internal/sessionlinks.TestClaudeHookChecksFilesWithoutTheSessionsFolder
+      - test: internal/sessionlinks.TestClaudeSettings
+    applies:
+      - .claude/settings.json
+  - id: unchecked-is-refused
+    rule: The script exits non-zero when it cannot read what it was asked to check.
+    enforced_by:
+      - test: internal/sessionlinks.TestAnUncheckedMessageIsNotPassed
+  - id: sessions-here-add-no-link
+    rule: The repository's own Claude Code settings turn the session link off, because a cloud session does not read the settings in a contributor's home directory.
+    enforced_by:
+      - test: internal/sessionlinks.TestClaudeSettings
+    applies:
+      - .claude/settings.json
+decisions:
+  - id: published-links-stay-in-history
+    date: 2026-12-23
+    status: accepted
+    decision: Links in commits already on GitHub stay, and the script leaves out the branch of PR 1220, which was pushed before the check.
+    rejected:
+      - option: Rewrite main and that branch without them.
+        why: It breaks every clone and release tag, needs a force-push, and leaves copies in forks and caches; a session set to Private does not open from its link.
+    upholds: [no-session-link-is-published]

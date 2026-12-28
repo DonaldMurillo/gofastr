@@ -23,108 +23,52 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/uinoderender"
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
-// proxyRetryAfter is the Retry-After header value (seconds) returned with
-// every 503 the proxy emits. Bounded, a client retrying once per second
-// self-corrects the moment the supervisor publishes Ready.
 const proxyRetryAfter = "1"
 
-// moduleProxyAllowedHeaders is the inbound-header allowlist the proxy
-// forwards in moduleproto.HTTPRequestParams.Headers (design §4.4: "headers
-// allowlisted"). Header names are canonicalized by net/http on read.
-// Custom headers can be added by extending this set in a later wave.
-var moduleProxyAllowedHeaders = map[string]struct{}{
-	"Content-Type":     {},
-	"Accept":           {},
-	"Accept-Language":  {},
-	"Accept-Encoding":  {},
-	"User-Agent":       {},
-	"X-Request-ID":     {},
-	"X-Correlation-ID": {},
-}
+var (
+	moduleProxyAllowedHeaders = map[string]bool{
+		"Content-Type": false, "Accept": true, "Accept-Language": true, "Accept-Encoding": true,
+		"User-Agent": false, "X-Request-ID": false, "X-Correlation-ID": false,
+	}
+	moduleResponseHeaders = map[string]struct{}{
+		"Cache-Control": {}, "Content-Language": {}, "Etag": {}, "Expires": {},
+		"Last-Modified": {}, "Retry-After": {}, "Vary": {},
+	}
+	proxyCallID           atomic.Uint64
+	errModuleBodyTooLarge = errors.New("processmodule: request body over the proxy cap")
+)
 
-// moduleResponseHeaders are the child response headers the proxy copies,
-// by canonical name. A module answers on the host origin, so every other
-// header (Set-Cookie, the security headers the host set before dispatch,
-// CORS, Location, Refresh, Content-Type and the hop-by-hop set) stays the
-// host's. Vary adds to the host's value rather than replacing it.
-var moduleResponseHeaders = map[string]struct{}{
-	"Cache-Control":    {},
-	"Content-Language": {},
-	"Etag":             {},
-	"Expires":          {},
-	"Last-Modified":    {},
-	"Retry-After":      {},
-	"Vary":             {},
-}
-
-// proxyCallID is a host-side correlation id counter for [moduleproto.HTTPRequestParams.RequestID].
-// It is unique per supervisor process; encoded as a string for the wire.
-var proxyCallID atomic.Uint64
-
-// ProxyHandler returns the http.Handler the host router mounts for one
-// declared route. The route gate (Enabled) has ALREADY run by the time this
-// handler is invoked, if the module is disabled, the route 404'd upstream
-// and this handler was never reached.
-//
-// This handler implements the SECOND layer of the §8 two-layer gate: the
-// Ready check. Enabled-but-not-Ready → 503 + Retry-After (design decision
-// D). On Ready it proxies the request via module.http, FULLY BUFFERING the
-// response before committing any headers (the buffered-503 guarantee: a
-// child that dies mid-call yields a buffered 503, never a truncated 200).
-//
-// name is the module name; routeID is the descriptor's stable route id.
+// ProxyHandler returns the handler the host mounts for one declared route
+// of module name. It answers 503 with Retry-After while the module is not
+// Ready, and otherwise proxies the request through module.http.
 func (s *ProcessModuleSupervisor) ProxyHandler(name, routeID string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.serveProxy(name, routeID, w, r)
 	})
 }
 
-// serveProxy is the request body of [ProxyHandler].
 func (s *ProcessModuleSupervisor) serveProxy(name, routeID string, w http.ResponseWriter, r *http.Request) {
 	sl := s.Slot(name)
 	if sl == nil {
-		// Module not registered. The route gate should have caught this,
-		// but be defensive: 404, not 500.
 		http.NotFound(w, r)
 		return
 	}
 	snap := sl.snapshot()
-
-	// Second-layer gate (design D): the route gate already 404'd if the
-	// module is desired-disabled. Here we check LIVENESS.
-	if !servingState(snap.state, snap.leaseFailing) {
+	if !servingState(snap.state, snap.leaseFailing) || snap.peer == nil {
 		writeProxy503(w, proxyRetryAfter)
 		return
 	}
 	peer := snap.peer
-	if peer == nil {
-		// Defensive: state == Ready but peer nil (race during teardown).
-		writeProxy503(w, proxyRetryAfter)
-		return
-	}
-
-	// Mint a delegation handle for this call. The broker stashes the
-	// originating request under this handle so a reverse host.* call can
-	// re-attach the caller's context to the CRUD re-dispatch (design §5).
-	// release() drops the handle when the proxied call returns so the
-	// in-memory table cannot leak across a long-lived connection.
 	callID := proxyCallID.Add(1)
-	requestID := fmt.Sprintf("%s-%d", name, callID)
-	// F6: bind the delegation handle to THIS module (name) so it cannot be
-	// replayed under another module's reverse handler, the handle table is
-	// app-global.
 	r = r.WithContext(withDelegationModule(r.Context(), name))
 	handle, release := s.broker.MintDelegation(r, callID)
 	defer release()
 
-	// Build the module.http params.
-	params, err := buildHTTPRequestParams(r, name, routeID, requestID, handle, sl.callDeadline())
+	params, err := buildHTTPRequestParams(r, name, routeID, fmt.Sprintf("%s-%d", name, callID), handle, sl.callDeadline())
 	if err == nil && !moduleHTTPFrameFits(params, sl.frameBytes()) {
-		// Under the read cap but over the module's frame once base64 and
-		// the envelope grow it: the codec would refuse the frame, and a
-		// 503 + Retry-After would invite a retry that can never succeed.
 		err = errModuleBodyTooLarge
 	}
 	if errors.Is(err, errModuleBodyTooLarge) {
@@ -132,44 +76,22 @@ func (s *ProcessModuleSupervisor) serveProxy(name, routeID string, w http.Respon
 		return
 	}
 	if err != nil {
-		// Body read / base64 failure: 503 (we cannot blame the child).
 		writeProxy503(w, proxyRetryAfter)
 		return
 	}
-
-	// Per-call deadline context. The cancel watcher notifies the child via
-	// module.cancel when this ctx expires so it aborts in-flight work
-	// (design §4.4 module.cancel). The notification MUST name the frame id
-	// Call assigns — the child's cancel registry is keyed by inbound frame
-	// id and cannot resolve params.RequestID ("name-counter"). Sending the
-	// latter made module.cancel a silent no-op on this path (issue #356).
-	deadline := time.UnixMilli(params.DeadlineUnixMs)
-	callCtx, cancel := context.WithDeadline(r.Context(), deadline)
+	callCtx, cancel := context.WithDeadline(r.Context(), time.UnixMilli(params.DeadlineUnixMs))
 	defer cancel()
-	// Issue the call. The result is FULLY BUFFERED in the response before
-	// any header commit, a child that dies mid-call returns an error
-	// here, which we surface as a buffered 503. Never a truncated 200.
 	raw, err := peer.CallWithID(callCtx, moduleproto.MethodHTTP, params, func(frameID uint64) {
 		go s.watchCancel(peer, frameID, callCtx)
 	})
-	if err != nil {
-		writeProxy503(w, proxyRetryAfter)
-		return
-	}
 	var res moduleproto.HTTPResponseResult
-	if jErr := json.Unmarshal(raw, &res); jErr != nil {
+	if err != nil || json.Unmarshal(raw, &res) != nil {
 		writeProxy503(w, proxyRetryAfter)
 		return
 	}
 	commitBufferedResponse(w, &res, sl.uiRenderer(r.Context()))
 }
 
-// uiRenderer builds the ui.node.v1 → design-system renderer for this module.
-// The ActionResolver maps a tree's ActionRef (a descriptor-local route id) to
-// that route's mounted path, so a module can wire a button to one of its OWN
-// declared routes and nothing else, an ActionRef that names no declared
-// route fails the render closed (design §9). Rebuilt per call from the
-// descriptor's routes (a handful of entries; no hot-path cost).
 func (sl *moduleSlot) uiRenderer(ctx context.Context) *uinoderender.Renderer {
 	sl.mu.RLock()
 	routes := sl.desc.Routes
@@ -178,23 +100,13 @@ func (sl *moduleSlot) uiRenderer(ctx context.Context) *uinoderender.Renderer {
 	for _, rt := range routes {
 		byID[rt.ID] = rt.Path
 	}
-	return uinoderender.New(ctx, func(actionRef string) (string, bool) {
-		p, ok := byID[actionRef]
-		return p, ok
-	})
+	return uinoderender.New(ctx, func(actionRef string) (string, bool) { p, ok := byID[actionRef]; return p, ok })
 }
 
-// servingState reports whether the proxy should attempt a module.http call.
-// StateReady + lease healthy → true; everything else → false (503).
 func servingState(state ProcessState, leaseFailing bool) bool {
-	if leaseFailing {
-		return false
-	}
-	return state == StateReady
+	return !leaseFailing && state == StateReady
 }
 
-// writeProxy503 writes the buffered 503 + Retry-After header. Used for
-// every not-Ready / mid-call-crash / decode-failure path.
 func writeProxy503(w http.ResponseWriter, retryAfter string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Retry-After", retryAfter)
@@ -203,17 +115,7 @@ func writeProxy503(w http.ResponseWriter, retryAfter string) {
 	_, _ = io.WriteString(w, "module temporarily unavailable\n")
 }
 
-// buildHTTPRequestParams assembles the module.http params from an inbound
-// HTTP request. Headers are allowlisted; body is base64-encoded; the caller
-// block carries the resolved end-user context the broker re-attaches on
-// reverse host.* calls (design §5). Subject/Tenant are diagnostic on the
-// wire, the child echoes them, but the broker re-attaches the real request
-// context via the delegation handle (the load-bearing seam); it never trusts
-// a child-supplied value for the authorization decision.
 func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, delegationHandle string, deadline time.Duration) (moduleproto.HTTPRequestParams, error) {
-	// One byte past the cap tells an oversize body from one exactly at
-	// it; forwarding the first 1 MiB would hand the module a truncated
-	// request it cannot tell apart from a whole one.
 	body, err := io.ReadAll(io.LimitReader(r.Body, int64(maxModuleHTTPBodyBytes)+1))
 	if err != nil {
 		return moduleproto.HTTPRequestParams{}, fmt.Errorf("read body: %w", err)
@@ -222,8 +124,12 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 		return moduleproto.HTTPRequestParams{}, errModuleBodyTooLarge
 	}
 	headers := make(map[string]string, len(moduleProxyAllowedHeaders))
-	for k := range moduleProxyAllowedHeaders {
-		if v := r.Header.Get(k); v != "" {
+	for k, listValued := range moduleProxyAllowedHeaders {
+		v := r.Header.Get(k)
+		if listValued {
+			v = headerlist.Combined(r.Header, k)
+		}
+		if v != "" {
 			headers[k] = v
 		}
 	}
@@ -233,31 +139,17 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 			query[k] = vs[0]
 		}
 	}
-	params := moduleproto.HTTPRequestParams{
-		RequestID:  requestID,
-		RouteID:    routeID,
-		Method:     moduleproto.HTTPMethod(r.Method),
-		PathParams: pathParamsFor(r, moduleName),
-		Query:      query,
-		Headers:    headers,
-		BodyB64:    base64.StdEncoding.EncodeToString(body),
+	return moduleproto.HTTPRequestParams{
+		RequestID: requestID, RouteID: routeID, Method: moduleproto.HTTPMethod(r.Method),
+		PathParams: pathParamsFor(r, moduleName), Query: query, Headers: headers,
+		BodyB64: base64.StdEncoding.EncodeToString(body),
 		Caller: moduleproto.Caller{
-			// Resolved end-user context (design §5). These are diagnostic;
-			// the broker re-derives authority from the stashed originating
-			// request keyed by Delegation, never from these echoed fields.
-			Subject:    subjectFromRequest(r),
-			Tenant:     tenant.GetTenantID(r.Context()),
-			Delegation: delegationHandle,
+			Subject: subjectFromRequest(r), Tenant: tenant.GetTenantID(r.Context()), Delegation: delegationHandle,
 		},
 		DeadlineUnixMs: time.Now().Add(deadline).UnixMilli(),
-	}
-	return params, nil
+	}, nil
 }
 
-// subjectFromRequest extracts a best-effort caller subject string from the
-// inbound request context (core/handler.GetUser). It is diagnostic-only on
-// the module.http caller block; the broker never authorizes off it. Empty
-// when no user is resolved (anonymous proxied request).
 func subjectFromRequest(r *http.Request) string {
 	if u, ok := handler.GetUser(r.Context()); ok && u != nil {
 		return fmt.Sprint(u)
@@ -265,58 +157,20 @@ func subjectFromRequest(r *http.Request) string {
 	return ""
 }
 
-// maxModuleHTTPBodyBytes bounds how much of an inbound proxied body the
-// proxy reads. The module's frame cap (default 1 MiB) is the hard
-// protocol limit, and base64 grows the body by a third, so serveProxy
-// also refuses a body whose encoded frame would not fit
-// ([moduleHTTPFrameFits]). Either refusal is a 413; a body that fails to
-// read yields the usual 503.
 const maxModuleHTTPBodyBytes = 1024 * 1024
 
-// moduleHTTPFrameFits reports whether the module.http request frame for
-// params fits the module's negotiated frame cap. It measures the frame
-// the codec would write, with the widest possible id, so a request it
-// admits is never refused by the codec's own cap check.
 func moduleHTTPFrameFits(params moduleproto.HTTPRequestParams, frameBytes int) bool {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return false
 	}
 	id := uint64(math.MaxUint64)
-	body, err := json.Marshal(&moduleproto.Frame{
-		JSONRPC: "2.0",
-		ID:      &id,
-		Method:  moduleproto.MethodHTTP,
-		Params:  raw,
-	})
-	if err != nil {
-		return false
-	}
-	return len(body) <= frameBytes
+	_, err = moduleproto.EncodeFrame(&moduleproto.Frame{JSONRPC: "2.0", ID: &id, Method: moduleproto.MethodHTTP, Params: raw}, frameBytes)
+	return err == nil
 }
 
-// errModuleBodyTooLarge is buildHTTPRequestParams' refusal of a body over
-// maxModuleHTTPBodyBytes; serveProxy answers it with 413.
-var errModuleBodyTooLarge = errors.New("processmodule: request body over the proxy cap")
+func pathParamsFor(r *http.Request, _ string) map[string]string { return router.Params(r) }
 
-// pathParamsFor extracts route path parameters via the framework router's
-// [router.Params] helper (which scans r.Pattern and r.PathValue). Returns
-// nil for non-parameterized routes. Every value is already CR/LF/NUL
-// sanitized by the router, so the proxy does not re-sanitize.
-func pathParamsFor(r *http.Request, _ string) map[string]string {
-	return router.Params(r)
-}
-
-// watchCancel notifies the child of a per-call cancellation (design §4.4
-// module.cancel). frameID is the moduleproto frame id [moduleproto.Peer.CallWithID]
-// assigned to the aborted call; the notification carries its canonical decimal
-// string, because the child's cancel registry is keyed by inbound frame id and
-// a strict decimal parse rejects everything else. (The pre-fix code sent the
-// proxy's params.RequestID "name-counter" instead, which the child could never
-// resolve: module.cancel was a silent no-op here, issue #356.)
-//
-// It returns once callCtx is done or the supervisor closes. The notification
-// is best-effort: a child that has already returned is not affected.
 func (s *ProcessModuleSupervisor) watchCancel(peer *moduleproto.Peer, frameID uint64, callCtx context.Context) {
 	select {
 	case <-callCtx.Done():
@@ -326,18 +180,10 @@ func (s *ProcessModuleSupervisor) watchCancel(peer *moduleproto.Peer, frameID ui
 	if errors.Is(callCtx.Err(), context.Canceled) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		notifyCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
-		_ = peer.Notify(notifyCtx, moduleproto.MethodCancel, moduleproto.CancelParams{
-			RequestID: strconv.FormatUint(frameID, 10),
-		})
+		_ = peer.Notify(notifyCtx, moduleproto.MethodCancel, moduleproto.CancelParams{RequestID: strconv.FormatUint(frameID, 10)})
 	}
 }
 
-// commitBufferedResponse writes the buffered response. Because the body is
-// already fully in memory (we did not stream), this never produces a partial
-// commit. Only moduleResponseHeaders cross from the child; Content-Type is
-// always the body kind's, with nosniff, so a json or text body never runs as
-// markup on the host origin. A status a handler cannot write (outside
-// 200-599) is a broken child and answers the buffered 503.
 func commitBufferedResponse(w http.ResponseWriter, res *moduleproto.HTTPResponseResult, renderer *uinoderender.Renderer) {
 	if res.Status < 200 || res.Status > 599 {
 		writeProxy503(w, proxyRetryAfter)
@@ -355,9 +201,9 @@ func commitBufferedResponse(w http.ResponseWriter, res *moduleproto.HTTPResponse
 		}
 		if name == "Vary" {
 			w.Header().Add(name, res.Headers[k])
-			continue
+		} else {
+			w.Header().Set(name, res.Headers[k])
 		}
-		w.Header().Set(name, res.Headers[k])
 	}
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
@@ -369,9 +215,6 @@ func commitBufferedResponse(w http.ResponseWriter, res *moduleproto.HTTPResponse
 	_, _ = w.Write(body)
 }
 
-// decodeBody materializes the response body and returns (bytes, contentType, err).
-// For ui.node.v1 (a later-wave surface), returns an error so the proxy
-// emits a buffered 503, the validator is not built yet (design §9).
 func decodeBody(b *moduleproto.HTTPResponseBody, renderer *uinoderender.Renderer) ([]byte, string, error) {
 	if b == nil {
 		return nil, "", nil
@@ -382,12 +225,6 @@ func decodeBody(b *moduleproto.HTTPResponseBody, renderer *uinoderender.Renderer
 	case moduleproto.BodyKindText:
 		return b.Value, "text/plain; charset=utf-8", nil
 	case moduleproto.BodyKindUINodeV1:
-		// The module returned a ui.node.v1 tree, never markup. Validate it
-		// through the closed validator (unknown component / forged data-cui-*
-		// / bad URL / size bomb → whole-tree reject) and render it host-side,
-		// with the host assigning every id/class/ARIA/data-cui-rpc. Any
-		// failure is fail-safe: an error here surfaces as a buffered 503, the
-		// forged content never reaching the wire.
 		if renderer == nil {
 			return nil, "", errors.New("module.http: ui.node.v1 body with no renderer configured")
 		}
@@ -405,16 +242,15 @@ func decodeBody(b *moduleproto.HTTPResponseBody, renderer *uinoderender.Renderer
 	}
 }
 
-// ----- introspection -----
-
-// ProcessModuleInfo is the introspection view of one supervised module
-// (design §8). Operator-only; surfaced via the existing [ModuleInfo]
-// extension. Nil/zero for in-process modules.
+// ProcessModuleInfo is the operator introspection view of one supervised
+// module.
 type ProcessModuleInfo struct {
-	Name               string
-	Version            string
-	State              ProcessState
-	DesiredGeneration  uint64
+	Name    string
+	Version string
+	State   ProcessState
+	// DesiredGeneration is the store row's generation at read time; 0 means unavailable.
+	DesiredGeneration uint64
+	// ObservedGeneration is the generation this replica last reconciled.
 	ObservedGeneration uint64
 	InstanceID         string
 	RestartCount       int
@@ -427,67 +263,69 @@ type ProcessModuleInfo struct {
 }
 
 // Info returns the introspection snapshot for name, or [ErrNoDesiredRow]
-// (wrapped) if the module is not registered.
+// (wrapped) if the module is not registered. It reports the local snapshot
+// even when the store cannot supply the desired generation.
 func (s *ProcessModuleSupervisor) Info(name string) (ProcessModuleInfo, error) {
 	sl := s.Slot(name)
 	if sl == nil {
 		return ProcessModuleInfo{}, fmt.Errorf("processmodule: %w: %q", ErrNoDesiredRow, name)
 	}
+	info := sl.info()
+	ctx, cancel := context.WithTimeout(context.Background(), desiredStateReadTimeout)
+	defer cancel()
+	if row, err := sl.getDesiredSafely(ctx); err == nil {
+		info.DesiredGeneration = row.DesiredGeneration
+	}
+	return info, nil
+}
+
+func (sl *moduleSlot) info() ProcessModuleInfo {
 	snap := sl.snapshot()
-	sl.mu.RLock()
-	leaseFailing := sl.leaseFailing
-	observedGen := sl.desiredGen
-	sl.mu.RUnlock()
 	return ProcessModuleInfo{
-		Name:               name,
-		Version:            sl.desc.Version,
-		State:              snap.state,
-		DesiredGeneration:  observedGen,
-		ObservedGeneration: observedGen,
-		InstanceID:         snap.instanceID,
-		RestartCount:       snap.restartCnt,
-		CircuitOpen:        snap.circuitOpen,
-		LastExit:           snap.lastExit,
-		TrustTier:          sl.desc.TrustTier,
-		RouteCount:         len(sl.desc.Routes),
-		ToolCount:          len(sl.desc.Tools),
-		LeaseFailing:       leaseFailing,
-	}, nil
+		Name: sl.name, Version: sl.desc.Version, State: snap.state, ObservedGeneration: snap.desiredGen,
+		InstanceID: snap.instanceID, RestartCount: snap.restartCnt, CircuitOpen: snap.circuitOpen,
+		LastExit: snap.lastExit, TrustTier: sl.desc.TrustTier, RouteCount: len(sl.desc.Routes),
+		ToolCount: len(sl.desc.Tools), LeaseFailing: snap.leaseFailing,
+	}
 }
 
 // List returns introspection for every registered process module, ordered
-// by name.
+// by name. It reads desired generations together and keeps local snapshots
+// available when that read fails.
 func (s *ProcessModuleSupervisor) List() []ProcessModuleInfo {
 	s.mu.Lock()
-	names := make([]string, 0, len(s.slots))
-	for n := range s.slots {
-		names = append(names, n)
-	}
+	names := slices.Sorted(maps.Keys(s.slots))
 	s.mu.Unlock()
-	// Sort for deterministic output.
-	for i := 1; i < len(names); i++ {
-		for j := i; j > 0 && names[j-1] > names[j]; j-- {
-			names[j-1], names[j] = names[j], names[j-1]
+	out := make([]ProcessModuleInfo, 0, len(names))
+	for _, name := range names {
+		if sl := s.Slot(name); sl != nil {
+			out = append(out, sl.info())
 		}
 	}
-	out := make([]ProcessModuleInfo, 0, len(names))
-	for _, n := range names {
-		info, err := s.Info(n)
-		if err == nil {
-			out = append(out, info)
-		}
+	if len(out) == 0 {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), desiredStateReadTimeout)
+	defer cancel()
+	rows, err := s.listDesiredSafely(ctx)
+	if err != nil {
+		return out
+	}
+	generations := make(map[string]uint64, len(rows))
+	for _, row := range rows {
+		generations[row.Module] = row.DesiredGeneration
+	}
+	for i := range out {
+		out[i].DesiredGeneration = generations[out[i].Name]
 	}
 	return out
 }
 
-// ----- route registration helper -----
-
-// DeclaredRoutes returns the descriptor's declared routes for the host
-// wiring to iterate when registering proxy routes with the router.
+// DeclaredRoutes returns a copy of the descriptor's declared routes.
 func (s *ProcessModuleSupervisor) DeclaredRoutes(name string) []RouteDeclaration {
 	sl := s.Slot(name)
 	if sl == nil {
 		return nil
 	}
-	return append([]RouteDeclaration(nil), sl.desc.Routes...)
+	return slices.Clone(sl.desc.Routes)
 }

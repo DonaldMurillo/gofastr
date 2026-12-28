@@ -2,63 +2,124 @@ package dsl
 
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
-// The refusals a DSL query, ?filter= or ?sort= parse returns.
 var (
-	reasonInputTooLong           = i18n.Define("dsl.input_too_long", "dsl: input exceeds {{max}} bytes")
-	reasonEmptyQuery             = i18n.Define("dsl.empty_query", "dsl: query is empty")
-	reasonEntityRequired         = i18n.Define("dsl.entity_required", "dsl: entity is required")
-	reasonInvalidEntity          = i18n.Define("dsl.invalid_entity", "dsl: invalid entity name {{name}}")
-	reasonInvalidFilterField     = i18n.Define("dsl.invalid_filter_field", "dsl: invalid filter field name {{name}}")
-	reasonInvalidInclude         = i18n.Define("dsl.invalid_include", "dsl: invalid include name {{name}}")
-	reasonInvalidOrderField      = i18n.Define("dsl.invalid_order_field", "dsl: invalid order field name {{name}}")
-	reasonLimitNotPositive       = i18n.Define("dsl.limit_not_positive", "dsl: limit must be a positive integer")
-	reasonLimitOverMax           = i18n.Define("dsl.limit_over_max", "dsl: limit {{limit}} exceeds max {{max}}")
-	reasonUnknownCall            = i18n.Define("dsl.unknown_call", "dsl: unknown call {{name}}")
-	reasonRelationNotFound       = i18n.Define("dsl.relation_not_found", "dsl: relation {{name}} not found on {{entity}}")
-	reasonFieldNotFound          = i18n.Define("dsl.field_not_found", "dsl: field {{field}} not found on {{entity}}")
-	reasonFieldNotFilterable     = i18n.Define("dsl.field_not_filterable", "dsl: field {{field}} on {{entity}} cannot be filtered")
-	reasonFieldNotSortable       = i18n.Define("dsl.field_not_sortable", "dsl: field {{field}} on {{entity}} cannot be sorted on")
-	reasonAfterComposite         = i18n.Define("dsl.after_composite", "dsl: after() is unsupported on {{entity}} (composite cursor); use the HTTP cursor API")
-	reasonAfterFieldNotFound     = i18n.Define("dsl.after_field_not_found", "dsl: after() cursor field {{field}} not found on {{entity}}")
-	reasonAfterFieldNotQueryable = i18n.Define("dsl.after_field_not_queryable", "dsl: after() cursor field {{field}} on {{entity}} cannot be queried")
-	reasonAfterNotUnique         = i18n.Define("dsl.after_not_unique", "dsl: after() cursor field {{field}} on {{entity}} is not unique, so rows tied on it would be skipped; mark the field Unique, cursor on the key, or use the HTTP cursor API")
-	reasonExpectedCall           = i18n.Define("dsl.expected_call", "dsl: expected call in {{input}}")
-	reasonUnclosedCall           = i18n.Define("dsl.unclosed_call", "dsl: unclosed call {{name}}")
-	reasonInvalidFilter          = i18n.Define("dsl.invalid_filter", "dsl: invalid filter {{input}}")
-	reasonInvalidOrder           = i18n.Define("dsl.invalid_order", "dsl: invalid order {{input}}")
-	reasonInvalidDirection       = i18n.Define("dsl.invalid_direction", "dsl: invalid order direction {{dir}}")
-	reasonInNeedsValue           = i18n.Define("dsl.in_needs_value", "dsl: in operator requires at least one value")
-	reasonUnsupportedOperator    = i18n.Define("dsl.unsupported_operator", "dsl: unsupported operator {{op}}")
-	reasonAfterOrderMismatch     = i18n.Define("dsl.after_order_mismatch", "dsl: after() pages on {{field}} ascending; order({{order}}) sorts the rows another way")
-	reasonOrderTooMany           = i18n.Define("dsl.order_too_many", "dsl: too many order() clauses: {{count}} (max {{max}})")
-	reasonInListOverCap          = i18n.Define("dsl.in_list_over_cap", "dsl: in-list on {{field}} has {{count}} entries (max {{max}})")
-	reasonUnbalancedBrackets     = i18n.Define("dsl.unbalanced_brackets", "dsl: unbalanced brackets in {{input}}; quote a value that holds a bracket")
+	reasonInputTooLong           i18n.Phrase
+	reasonEmptyQuery             i18n.Phrase
+	reasonEntityRequired         i18n.Phrase
+	reasonInvalidEntity          i18n.Phrase
+	reasonInvalidFilterField     i18n.Phrase
+	reasonInvalidInclude         i18n.Phrase
+	reasonInvalidOrderField      i18n.Phrase
+	reasonLimitNotPositive       i18n.Phrase
+	reasonLimitOverMax           i18n.Phrase
+	reasonUnknownCall            i18n.Phrase
+	reasonRelationNotFound       i18n.Phrase
+	reasonFieldNotFound          i18n.Phrase
+	reasonFieldNotFilterable     i18n.Phrase
+	reasonFieldNotSortable       i18n.Phrase
+	reasonAfterComposite         i18n.Phrase
+	reasonAfterFieldNotFound     i18n.Phrase
+	reasonAfterFieldNotQueryable i18n.Phrase
+	reasonAfterNotUnique         i18n.Phrase
+	reasonExpectedCall           i18n.Phrase
+	reasonUnclosedCall           i18n.Phrase
+	reasonInvalidFilter          i18n.Phrase
+	reasonInvalidOrder           i18n.Phrase
+	reasonInvalidDirection       i18n.Phrase
+	reasonInNeedsValue           i18n.Phrase
+	reasonUnsupportedOperator    i18n.Phrase
+	reasonAfterOrderMismatch     i18n.Phrase
+	reasonOrderTooMany           i18n.Phrase
+	reasonInListOverCap          i18n.Phrase
+	reasonUnbalancedBrackets     i18n.Phrase
 
-	reasonFilterTooLong    = i18n.Define("dsl.filter_too_long", "filter: input exceeds {{max}} bytes")
-	reasonSortTooLong      = i18n.Define("dsl.sort_too_long", "sort: input exceeds {{max}} bytes")
-	reasonSortTooMany      = i18n.Define("dsl.sort_too_many", "sort: too many sort keys: {{count}} (max {{max}})")
-	reasonSortEmptyKey     = i18n.Define("dsl.sort_empty_key", "sort: empty sort key")
-	reasonSortBadTerm      = i18n.Define("dsl.sort_bad_term", "sort: {{term}} is not `field [ASC|DESC]`")
-	reasonSortBadFieldName = i18n.Define("dsl.sort_bad_field_name", "sort: invalid field name at {{name}}")
-	reasonSortBadDirection = i18n.Define("dsl.sort_bad_direction", "sort: invalid direction {{dir}} (want ASC or DESC)")
-	reasonNotSortable      = i18n.Define("dsl.not_sortable", "field {{field}} cannot be sorted on")
-	reasonInvalidSortField = i18n.Define("dsl.invalid_sort_field", "invalid sort field {{field}}")
+	reasonFilterTooLong    i18n.Phrase
+	reasonSortTooLong      i18n.Phrase
+	reasonSortTooMany      i18n.Phrase
+	reasonSortEmptyKey     i18n.Phrase
+	reasonSortBadTerm      i18n.Phrase
+	reasonSortBadFieldName i18n.Phrase
+	reasonSortBadDirection i18n.Phrase
+	reasonNotSortable      i18n.Phrase
+	reasonInvalidSortField i18n.Phrase
 
-	// The ?filter= expression parser names where it stopped.
-	reasonUnexpectedInput    = i18n.Define("dsl.unexpected_input", "filter: offset {{offset}}: unexpected input after expression (near {{near}})")
-	reasonExpectedParen      = i18n.Define("dsl.expected_paren", "filter: offset {{offset}}: expected ) (near {{near}})")
-	reasonExpectedFieldName  = i18n.Define("dsl.expected_field_name", "filter: offset {{offset}}: expected field name (near {{near}})")
-	reasonExpectedValueWord  = i18n.Define("dsl.expected_value_word", "filter: offset {{offset}}: expected value (near {{near}})")
-	reasonExpectedOperator   = i18n.Define("dsl.expected_operator", "filter: offset {{offset}}: expected an operator (=, !=, <, >, <=, >=, contains, in) (near {{near}})")
-	reasonExpectedValue      = i18n.Define("dsl.expected_value", "filter: offset {{offset}}: expected a value (near {{near}})")
-	reasonBareWord           = i18n.Define("dsl.bare_word", "filter: offset {{offset}}: bare words must be quoted; only numbers, true and false may go unquoted (near {{near}})")
-	reasonUnterminatedEscape = i18n.Define("dsl.unterminated_escape", "filter: offset {{offset}}: unterminated escape in string (near {{near}})")
-	reasonBadEscape          = i18n.Define("dsl.bad_escape", `filter: offset {{offset}}: only \" and \\ may be escaped (near {{near}})`)
-	reasonUnterminatedString = i18n.Define("dsl.unterminated_string", "filter: offset {{offset}}: unterminated string (near {{near}})")
-	reasonExpectedNumber     = i18n.Define("dsl.expected_number", "filter: offset {{offset}}: expected a number (near {{near}})")
-	reasonExpectedFraction   = i18n.Define("dsl.expected_fraction", "filter: offset {{offset}}: expected digits after the decimal point (near {{near}})")
-	reasonExpectedExponent   = i18n.Define("dsl.expected_exponent", "filter: offset {{offset}}: expected digits in the exponent (near {{near}})")
-	reasonInNeedsList        = i18n.Define("dsl.in_needs_list", "filter: offset {{offset}}: in requires a bracketed list like [\"a\", \"b\"] (near {{near}})")
-	reasonUnterminatedList   = i18n.Define("dsl.unterminated_list", "filter: offset {{offset}}: unterminated list, expected , or ] (near {{near}})")
-	reasonExpectedListSep    = i18n.Define("dsl.expected_list_sep", "filter: offset {{offset}}: expected , or ] in list (near {{near}})")
+	reasonUnexpectedInput    i18n.Phrase
+	reasonExpectedParen      i18n.Phrase
+	reasonExpectedFieldName  i18n.Phrase
+	reasonExpectedValueWord  i18n.Phrase
+	reasonExpectedOperator   i18n.Phrase
+	reasonExpectedValue      i18n.Phrase
+	reasonBareWord           i18n.Phrase
+	reasonUnterminatedEscape i18n.Phrase
+	reasonBadEscape          i18n.Phrase
+	reasonUnterminatedString i18n.Phrase
+	reasonExpectedNumber     i18n.Phrase
+	reasonExpectedFraction   i18n.Phrase
+	reasonExpectedExponent   i18n.Phrase
+	reasonInNeedsList        i18n.Phrase
+	reasonUnterminatedList   i18n.Phrase
+	reasonExpectedListSep    i18n.Phrase
 )
+
+func init() {
+	i18n.DefineTable(phraseDsts_phrases[:], packedPhrases_phrases)
+}
+
+var phraseDsts_phrases = [...]*i18n.Phrase{
+	&reasonInputTooLong,
+	&reasonEmptyQuery,
+	&reasonEntityRequired,
+	&reasonInvalidEntity,
+	&reasonInvalidFilterField,
+	&reasonInvalidInclude,
+	&reasonInvalidOrderField,
+	&reasonLimitNotPositive,
+	&reasonLimitOverMax,
+	&reasonUnknownCall,
+	&reasonRelationNotFound,
+	&reasonFieldNotFound,
+	&reasonFieldNotFilterable,
+	&reasonFieldNotSortable,
+	&reasonAfterComposite,
+	&reasonAfterFieldNotFound,
+	&reasonAfterFieldNotQueryable,
+	&reasonAfterNotUnique,
+	&reasonExpectedCall,
+	&reasonUnclosedCall,
+	&reasonInvalidFilter,
+	&reasonInvalidOrder,
+	&reasonInvalidDirection,
+	&reasonInNeedsValue,
+	&reasonUnsupportedOperator,
+	&reasonAfterOrderMismatch,
+	&reasonOrderTooMany,
+	&reasonInListOverCap,
+	&reasonUnbalancedBrackets,
+	&reasonFilterTooLong,
+	&reasonSortTooLong,
+	&reasonSortTooMany,
+	&reasonSortEmptyKey,
+	&reasonSortBadTerm,
+	&reasonSortBadFieldName,
+	&reasonSortBadDirection,
+	&reasonNotSortable,
+	&reasonInvalidSortField,
+	&reasonUnexpectedInput,
+	&reasonExpectedParen,
+	&reasonExpectedFieldName,
+	&reasonExpectedValueWord,
+	&reasonExpectedOperator,
+	&reasonExpectedValue,
+	&reasonBareWord,
+	&reasonUnterminatedEscape,
+	&reasonBadEscape,
+	&reasonUnterminatedString,
+	&reasonExpectedNumber,
+	&reasonExpectedFraction,
+	&reasonExpectedExponent,
+	&reasonInNeedsList,
+	&reasonUnterminatedList,
+	&reasonExpectedListSep,
+}
+
+const packedPhrases_phrases = "\x1fdsl.input_too_long\x00dsl: input exceeds {{max}} bytes\x1fdsl.empty_query\x00dsl: query is empty\x1fdsl.entity_required\x00dsl: entity is required\x1fdsl.invalid_entity\x00dsl: invalid entity name {{name}}\x1fdsl.invalid_filter_field\x00dsl: invalid filter field name {{name}}\x1fdsl.invalid_include\x00dsl: invalid include name {{name}}\x1fdsl.invalid_order_field\x00dsl: invalid order field name {{name}}\x1fdsl.limit_not_positive\x00dsl: limit must be a positive integer\x1fdsl.limit_over_max\x00dsl: limit {{limit}} exceeds max {{max}}\x1fdsl.unknown_call\x00dsl: unknown call {{name}}\x1fdsl.relation_not_found\x00dsl: relation {{name}} not found on {{entity}}\x1fdsl.field_not_found\x00dsl: field {{field}} not found on {{entity}}\x1fdsl.field_not_filterable\x00dsl: field {{field}} on {{entity}} cannot be filtered\x1fdsl.field_not_sortable\x00dsl: field {{field}} on {{entity}} cannot be sorted on\x1fdsl.after_composite\x00dsl: after() is unsupported on {{entity}} (composite cursor); use the HTTP cursor API\x1fdsl.after_field_not_found\x00dsl: after() cursor field {{field}} not found on {{entity}}\x1fdsl.after_field_not_queryable\x00dsl: after() cursor field {{field}} on {{entity}} cannot be queried\x1fdsl.after_not_unique\x00dsl: after() cursor field {{field}} on {{entity}} is not unique, so rows tied on it would be skipped; mark the field Unique, cursor on the key, or use the HTTP cursor API\x1fdsl.expected_call\x00dsl: expected call in {{input}}\x1fdsl.unclosed_call\x00dsl: unclosed call {{name}}\x1fdsl.invalid_filter\x00dsl: invalid filter {{input}}\x1fdsl.invalid_order\x00dsl: invalid order {{input}}\x1fdsl.invalid_direction\x00dsl: invalid order direction {{dir}}\x1fdsl.in_needs_value\x00dsl: in operator requires at least one value\x1fdsl.unsupported_operator\x00dsl: unsupported operator {{op}}\x1fdsl.after_order_mismatch\x00dsl: after() pages on {{field}} ascending; order({{order}}) sorts the rows another way\x1fdsl.order_too_many\x00dsl: too many order() clauses: {{count}} (max {{max}})\x1fdsl.in_list_over_cap\x00dsl: in-list on {{field}} has {{count}} entries (max {{max}})\x1fdsl.unbalanced_brackets\x00dsl: unbalanced brackets in {{input}}; quote a value that holds a bracket\x1fdsl.filter_too_long\x00filter: input exceeds {{max}} bytes\x1fdsl.sort_too_long\x00sort: input exceeds {{max}} bytes\x1fdsl.sort_too_many\x00sort: too many sort keys: {{count}} (max {{max}})\x1fdsl.sort_empty_key\x00sort: empty sort key\x1fdsl.sort_bad_term\x00sort: {{term}} is not `field [ASC|DESC]`\x1fdsl.sort_bad_field_name\x00sort: invalid field name at {{name}}\x1fdsl.sort_bad_direction\x00sort: invalid direction {{dir}} (want ASC or DESC)\x1fdsl.not_sortable\x00field {{field}} cannot be sorted on\x1fdsl.invalid_sort_field\x00invalid sort field {{field}}\x1fdsl.unexpected_input\x00filter: offset {{offset}}: unexpected input after expression (near {{near}})\x1fdsl.expected_paren\x00filter: offset {{offset}}: expected ) (near {{near}})\x1fdsl.expected_field_name\x00filter: offset {{offset}}: expected field name (near {{near}})\x1fdsl.expected_value_word\x00filter: offset {{offset}}: expected value (near {{near}})\x1fdsl.expected_operator\x00filter: offset {{offset}}: expected an operator (=, !=, <, >, <=, >=, contains, in) (near {{near}})\x1fdsl.expected_value\x00filter: offset {{offset}}: expected a value (near {{near}})\x1fdsl.bare_word\x00filter: offset {{offset}}: bare words must be quoted; only numbers, true and false may go unquoted (near {{near}})\x1fdsl.unterminated_escape\x00filter: offset {{offset}}: unterminated escape in string (near {{near}})\x1fdsl.bad_escape\x00filter: offset {{offset}}: only \\\" and \\\\ may be escaped (near {{near}})\x1fdsl.unterminated_string\x00filter: offset {{offset}}: unterminated string (near {{near}})\x1fdsl.expected_number\x00filter: offset {{offset}}: expected a number (near {{near}})\x1fdsl.expected_fraction\x00filter: offset {{offset}}: expected digits after the decimal point (near {{near}})\x1fdsl.expected_exponent\x00filter: offset {{offset}}: expected digits in the exponent (near {{near}})\x1fdsl.in_needs_list\x00filter: offset {{offset}}: in requires a bracketed list like [\"a\", \"b\"] (near {{near}})\x1fdsl.unterminated_list\x00filter: offset {{offset}}: unterminated list, expected , or ] (near {{near}})\x1fdsl.expected_list_sep\x00filter: offset {{offset}}: expected , or ] in list (near {{near}})\x1f"

@@ -3,7 +3,7 @@ package main
 // =============================================================================
 // axe-core accessibility gate for the Meridian flagship app.
 //
-// Meridian is the design-system completeness canary (CLAUDE.md hard rule 9):
+// Meridian is the design-system completeness canary (AGENTS.md hard rule 9):
 // every surface, marketing, auth, app, admin, is scanned under BOTH color
 // schemes, plus the first OPEN-WIDGET scan in the repo (the Quick-add modal
 // scanned in its open state). The reusable harness lives in internal/axetest;
@@ -23,6 +23,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // axeAllowlist names axe-core rule IDs deliberately skipped, with a
@@ -49,11 +51,11 @@ func axeFirstDetailID(t *testing.T, browser context.Context, base, listPath, bas
 	// Login once set the session cookie for the whole browser, so this fresh
 	// tab is already authenticated.
 	var href string
-	if err := chromedp.Run(ctx,
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("discover detail id on %s", listPath),
 		chromedp.Navigate(base+listPath),
-		chromedp.WaitVisible(`.fui-data-table`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
 		axetest.WaitReady(),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const sel = '.fui-data-table a[href^="`+basePath+`/"]';
 			const links = [...document.querySelectorAll(sel)];
 			// Skip /create (and the retired /new, /edit) paths — the link
@@ -65,9 +67,7 @@ func axeFirstDetailID(t *testing.T, browser context.Context, base, listPath, bas
 			});
 			return view ? view.getAttribute('href') : '';
 		})()`, &href),
-	); err != nil {
-		t.Fatalf("discover detail id on %s: %v", listPath, err)
-	}
+	)
 	if href == "" {
 		t.Fatalf("no detail link on %s under %s: is the entity seeded?", listPath, basePath)
 	}
@@ -85,12 +85,12 @@ func axeAdminEntityTables(t *testing.T, browser context.Context, base string) []
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var raw string
-	if err := chromedp.Run(ctx,
+	chromedptest.MustDof(t, ctx, "discover admin entities",
 		chromedp.Navigate(base+"/admin/entities/customers"),
 		axetest.WaitReady(),
 		// Collect entity-base hrefs (exactly /admin/entities/<table>, no /create
 		// or /<id> suffix) from the page, dedupe, sort.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const re = /^\/admin\/entities\/[^/?]+$/;
 			const seen = new Set();
 			for (const a of document.querySelectorAll('a[href^="/admin/entities/"]')) {
@@ -99,9 +99,7 @@ func axeAdminEntityTables(t *testing.T, browser context.Context, base string) []
 			}
 			return JSON.stringify([...seen].sort());
 		})()`, &raw),
-	); err != nil {
-		t.Fatalf("discover admin entities: %v", err)
-	}
+	)
 	var tables []string
 	if err := json.Unmarshal([]byte(raw), &tables); err != nil {
 		t.Fatalf("parse admin entities %q: %v", raw, err)
@@ -121,13 +119,11 @@ func axeAdminRowID(t *testing.T, browser context.Context, base, table string) st
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var id string
-	if err := chromedp.Run(ctx,
+	chromedptest.MustDof(t, ctx, fmt.Sprintf("discover admin row id on %s", listPath),
 		chromedp.Navigate(base+listPath),
-		chromedp.WaitVisible(`tbody tr[id]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('tbody tr[id]')?.id || ''`, &id),
-	); err != nil {
-		t.Fatalf("discover admin row id on %s: %v", listPath, err)
-	}
+		chromedp.WaitVisible(chromedp.CSS(`tbody tr[id]`)),
+		chromedptest.EvalInto(`document.querySelector('tbody tr[id]')?.id || ''`, &id),
+	)
 	if id == "" {
 		t.Fatalf("no admin row on %s: is %s seeded?", listPath, table)
 	}
@@ -172,6 +168,7 @@ func meridianAppPages(customerID, invoiceID string) []string {
 	return []string{
 		"/app", "/app/customers", "/app/customers/" + customerID,
 		"/app/invoices", "/app/invoices/" + invoiceID, "/app/subscriptions",
+		"/app/webhooks", "/app/webhooks/new",
 	}
 }
 
@@ -198,7 +195,7 @@ func axeScanPage(t *testing.T, browser context.Context, base, path string) []axe
 	t.Helper()
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+path),
 		axetest.WaitReady(),
 	); err != nil {
@@ -216,14 +213,10 @@ func axeScanPage(t *testing.T, browser context.Context, base, path string) []axe
 // pages under both color schemes, plus the open Quick-add modal, the first
 // open-widget axe coverage in the repo. Prints every violation before failing.
 func TestAxeMeridianClean(t *testing.T) {
-	if testing.Short() {
-		t.Skip("axe e2e: builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
-	if err := chromedp.Run(browser, chromedp.Navigate("about:blank")); err != nil {
-		t.Fatalf("chrome warm-up failed: %v", err)
-	}
+	chromedptest.MustDof(t, browser, "chrome warm-up failed", chromedp.Navigate("about:blank"))
 
 	var failed bool
 
@@ -275,12 +268,12 @@ func TestAxeMeridianClean(t *testing.T) {
 	// final state; ScanSchemes then flips the scheme with the modal open.
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/app/customers"),
 		axetest.WaitReady(),
 		axetest.Prepare(axetest.Schemes[0]),
-		chromedp.Click(`button[data-cui-open="customer-quick-add"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#qa-name`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
 		axetest.WaitReady(),
 	); err != nil {
 		t.Errorf("open-widget setup: %v", err)

@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/stream"
 )
 
 // events is the package's fan-out source: a channel the parked loops
@@ -29,6 +31,43 @@ func openSSE(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "data: %s\n\n", ev)
 		}
 	}
+}
+
+const sseCT = "text/event-stream"
+
+// openConstHeader names the content-type through a constant: the same
+// admission.
+func openConstHeader(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", sseCT) // want `long-lived stream opened here`
+	w.WriteHeader(http.StatusOK)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-events():
+			fmt.Fprintf(w, "data: %s\n\n", ev)
+		}
+	}
+}
+
+// openHeaderMap writes the header map directly: not a Set call at all.
+func openHeaderMap(w http.ResponseWriter, r *http.Request) {
+	w.Header()["Content-Type"] = []string{"text/event-stream"} // want `long-lived stream opened here`
+	w.WriteHeader(http.StatusOK)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-events():
+			fmt.Fprintf(w, "data: %s\n\n", ev)
+		}
+	}
+}
+
+// A plain page through the header map: no stream, no park, quiet.
+func plainHeaderMap(w http.ResponseWriter) {
+	w.Header()["Content-Type"] = []string{"text/html"}
+	fmt.Fprintln(w, "hi")
 }
 
 // openPolled checks for the caller leaving through a select with a
@@ -233,4 +272,76 @@ func refuseUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = conn.c.Close()
+}
+
+// openThroughWrapper hijacks through the forwarding wrapper and parks:
+// the report lands here, never on the wrapper's own Hijack call.
+func openThroughWrapper(w http.ResponseWriter, r *http.Request) {
+	hw := &hijackWrapper{rw: w}
+	conn, _, err := hw.Hijack() // want `long-lived stream opened here`
+	if err != nil {
+		return
+	}
+	pump(conn)
+}
+
+// Upgrade is a local websocket upgrade: its hijack is the mechanism, and
+// its caller is where the rule reports.
+func Upgrade(w http.ResponseWriter, r *http.Request) (net.Conn, error) {
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		return nil, http.ErrNotSupported
+	}
+	conn, _, err := hj.Hijack()
+	return conn, err
+}
+
+func openLocalUpgrade(w http.ResponseWriter, r *http.Request) {
+	conn, err := Upgrade(w, r) // want `long-lived stream opened here`
+	if err != nil {
+		return
+	}
+	pump(conn)
+}
+
+var pool = &stream.SeatPool{Max: 16}
+
+var active int
+
+// seatedByPoolCall admits through a call on a core/stream seat-typed
+// value: quiet.
+func seatedByPoolCall(w http.ResponseWriter, r *http.Request) {
+	release, ok := pool.Admit(r.RemoteAddr)
+	if !ok {
+		http.Error(w, "too many streams", http.StatusTooManyRequests)
+		return
+	}
+	defer release()
+	w.Header().Set("Content-Type", "text/event-stream")
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-events():
+			fmt.Fprintf(w, "data: %s\n\n", ev)
+		}
+	}
+}
+
+// seatedByPoolField bounds on a field of a core/stream seat-typed value:
+// quiet.
+func seatedByPoolField(w http.ResponseWriter, r *http.Request) {
+	if active >= pool.Max {
+		http.Error(w, "too many streams", http.StatusTooManyRequests)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-events():
+			fmt.Fprintf(w, "data: %s\n\n", ev)
+		}
+	}
 }

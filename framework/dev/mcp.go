@@ -1,20 +1,12 @@
 package dev
 
-// DevMCPEnabled reports whether the dev-only MCP agent surface should
-// auto-activate: the /mcp mount, the read-only introspection tools, the
-// mutating control tools, and battery debug tools (battery/log) all key
-// off this. Mirrors LiveReloadEnabled's gate:
-//
-//   - GOFASTR_ENV naming a production-like environment → off.
-//   - GOFASTR_DEV must be ParseBool-truthy (set by `gofastr dev`).
-//   - GOFASTR_DEV_MCP set to a falsy ParseBool value → opt-out even
-//     when GOFASTR_DEV is set.
-//   - Otherwise on.
-//
-// Rationale: `gofastr dev` means "a local, trusted loop where the
-// primary consumer is the developer's own agent". The same reasoning
-// that auto-wires livereload. Production processes never see
-// GOFASTR_DEV, so none of this activates there.
+import "github.com/DonaldMurillo/gofastr/internal/devmode"
+
+// MCPOptOutEnv turns the dev MCP surface off when it holds a false value.
+const MCPOptOutEnv = devmode.MCPEnv
+
+// DevMCPEnabled reports whether the dev MCP surface should auto-activate:
+// the livereload gate with GOFASTR_DEV_MCP as its opt-out.
 func DevMCPEnabled() bool {
-	return devFeatureEnabled("GOFASTR_DEV_MCP")
+	return Enabled() && !devmode.MCPOptedOut()
 }

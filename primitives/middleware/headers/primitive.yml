@@ -1,0 +1,107 @@
+primitive: middleware.headers
+summary: SecurityHeaders, the strict default set of browser security headers with HTTPS-only HSTS, and the CSP violation report sink.
+code:
+  - core/middleware/security.go
+  - core/middleware/cspreport.go
+  - core/handler/cspreport.go
+docs:
+  - framework/docs/content/security.md
+on_change:
+  - The default CSP here is the base of the static export's policy; a change to it is made in primitives/static/csp too.
+invariants:
+  - id: default-csp-bounds-form-and-object
+    rule: The default Content-Security-Policy names form-action 'self' and object-src 'none', which default-src does not cover.
+    enforced_by:
+      - test: core/middleware.TestDefaultCSPBoundsFormAndObject
+  - id: hsts-only-over-https
+    rule: Strict-Transport-Security is sent only over direct TLS, an X-Forwarded-Proto of exactly https (ASCII case-insensitive) from a trusted proxy (SecurityHeadersConfig.TrustedProxies or AppConfig.TrustedProxies via request context), or Secure true, with a one-year max-age by default and none at HSTSMaxAge -1.
+    enforced_by:
+      - test: core/middleware.TestHSTSDefaultOnTLS
+      - test: core/middleware.TestHSTSHonorsForwardedProto
+      - test: core/middleware.TestHSTSAbsentOnPlainHTTP
+      - test: core/middleware.TestHSTSForwardedProtoExactValueOnly
+      - test: framework.TestAppProxiesReachUIHost
+  - id: cross-origin-isolation-by-default
+    rule: Cross-Origin-Resource-Policy and Cross-Origin-Opener-Policy default to same-origin.
+    enforced_by:
+      - test: core/middleware.TestSecurityHeaders_CORPPresent
+      - test: core/middleware.TestSecurityHeaders_COOPPresent
+  - id: default-csp-enforces-trusted-types
+    rule: Unless NoTrustedTypes is set, the default policy contains require-trusted-types-for 'script' and trusted-types naming TrustedTypesPolicy then each TrustedTypesPolicies name once, a name outside the trusted-types grammar panics, and the Trusted Types settings never rewrite a ContentSecurityPolicy the host sets (only CSPReportURI appends reporting directives to it).
+    enforced_by:
+      - test: core/middleware.TestDefaultCSPEnforcesTrustedTypes
+      - test: core/middleware.TestTrustedTypesPolicyNameIsChecked
+  - id: preview-fetcher-gets-any-policy-name
+    rule: When the default policy enforces Trusted Types and the User-Agent names facebookexternalhit/ or Twitterbot/ (Apple's link preview sends both), the policy keeps require-trusted-types-for 'script' but its trusted-types allows any name and duplicates, and that response alone adds Vary User-Agent; a browser's policy is unchanged and a ContentSecurityPolicy the host sets is never swapped.
+    enforced_by:
+      - test: core/middleware.TestPreviewFetcherGetsAnyPolicyName
+  - id: csp-reporting-opt-in
+    rule: With CSPReportURI set, SecurityHeaders defines CSPReportEndpoint in Reporting-Endpoints beside any endpoints an outer handler set, preserving multiple nonblank header lines, dropping blank lines and keeping an existing CSPReportEndpoint on any line. It adds report-to and report-uri to each comma-separated policy that names neither and leaves one that names either as written, adds 'report-sample' to the default policy's default-src, and panics on a URI holding a space, quote, comma, semicolon, backslash or control byte; with it unset no reporting header or directive is sent.
+    enforced_by:
+      - test: core/middleware.TestCSPReportingHeaders
+      - test: core/middleware.TestCSPReportingKeepsHostDirectives
+      - test: core/middleware.TestReportingEndpointsKeepsOuterEndpoints
+      - test: core/middleware.TestReportingEndpointsKeepsLines
+      - test: core/middleware.TestCSPReportingSeesTabSeparatedDirectives
+      - test: core/middleware.TestCSPReportURIRefusesHeaderBreakers
+  - id: default-csp-media-sources
+    rule: With MediaSources set, the default policy carries media-src 'self' then each source once, built by MediaSrcDirective; with it unset the default policy names no media-src. A source that is blank or holds a space, quote, comma, semicolon, backslash or control byte panics, and MediaSources beside ContentSecurityPolicy panics naming both fields, since the host's policy replaces the default.
+    enforced_by:
+      - test: core/middleware.TestDefaultCSPAllowsMediaSources
+      - test: core/middleware.TestMediaSourcesRefusesHeaderBreakers
+      - test: core/middleware.TestMediaSourcesRefusedBesideHostPolicy
+  - id: default-csp-connect-sources
+    rule: With ConnectSources set, the default policy carries connect-src 'self' then each source once, built by ConnectSrcDirective; with it unset the default policy names no connect-src. A source that is blank or holds a space, quote, comma, semicolon, backslash or control byte panics, and ConnectSources beside ContentSecurityPolicy panics naming both fields, since the host's policy replaces the default.
+    enforced_by:
+      - test: core/middleware.TestDefaultCSPAllowsConnectSources
+      - test: core/middleware.TestConnectSourcesRejectsMalformedAndHostPolicyConflict
+  - id: report-sink-is-bounded
+    rule: handler.CSPReportHandler takes only a POST of application/reports+json or application/csp-report up to 64 KiB, decodes it with UnmarshalStrict so a duplicate or case-folded key is a 400, passes at most 16 csp-violation entries per request, cuts URLs at their query, and escapes control bytes in every field before capping it at 256 bytes.
+    enforced_by:
+      - test: core/handler.TestCSPReportHandler
+      - test: core/handler.TestCSPReportHandlerRefusesSmuggledKeys
+  - id: xss-auditor-disabled
+    rule: "SecurityHeaders sends X-XSS-Protection: 0."
+    enforced_by:
+      - test: core/middleware.TestSweepSecurityHeadersDisableXSSAuditor
+decisions:
+  - id: trusted-types-on-by-default
+    date: 2026-11-21
+    status: accepted
+    decision: The default policy enforces Trusted Types, with NoTrustedTypes as the off switch and TrustedTypesPolicies for an app's own policy names.
+    rejected:
+      - option: Report-only first.
+        why: The runtime's own sinks all go through the policy, and a browser without Trusted Types ignores the directives; an app script that writes raw HTML finds out on the first page it loads, with the off switch one field away.
+      - option: Add the directives to a host's own ContentSecurityPolicy.
+        why: A policy the host sets is otherwise left alone by this middleware, which only appends reporting directives when CSPReportURI asks for them; TrustedTypesDirectives gives the host the two directives to add.
+    upholds: [default-csp-enforces-trusted-types]
+  - id: preview-fetchers-get-a-looser-name-list
+    date: 2026-12-21
+    status: accepted
+    decision: A link-preview fetcher that runs page scripts gets the default policy with trusted-types * 'allow-duplicates'; browsers keep the named allow-list. Fetchers that only read the HTML (Discord, Slack) need nothing, since a CSP only constrains scripts. A faked User-Agent loosens only the faker's own copy of the page, and Vary User-Agent keeps a cache from serving that copy to a browser.
+    rejected:
+      - option: Drop the named allow-list for everyone.
+        why: Every browser visitor would lose the check on which policy names page scripts may create, to fix a fetcher that only builds a card.
+      - option: Leave it.
+        why: Apple's preview creates its own policy, so every GoFastr page showed no card in iMessage.
+      - option: Send Vary User-Agent on browser responses too.
+        why: The middleware wraps assets as well as pages, so every cached asset would split by User-Agent. The miss it prevents is a cache handing a fetcher the browser copy, which costs a card, and GoFastr pages are sent no-store.
+    upholds: [preview-fetcher-gets-any-policy-name]
+  - id: report-both-ways
+    date: 2026-11-21
+    status: accepted
+    decision: Reporting sends both report-to with a Reporting-Endpoints header and report-uri, to one sink that reads both formats.
+    rejected:
+      - option: report-to alone.
+        why: Not every browser reads Reporting-Endpoints, and Chrome sends Reporting API reports only to a secure endpoint, so plain-HTTP development would get none.
+      - option: Keep the document query in the report.
+        why: Page URLs carry tokens (password reset, email verify, signed links), and a log line is the wrong place for them.
+    upholds: [csp-reporting-opt-in, report-sink-is-bounded]
+  - id: xss-auditor-off
+    date: 2026-11-18
+    status: accepted
+    decision: X-XSS-Protection is sent as 0, leaving script injection to the CSP.
+    rejected:
+      - option: "X-XSS-Protection: 1; mode=block."
+        why: The legacy auditor is gone from current browsers and, where it ran, could be steered to blank or alter a page; the CSP is the defence.
+    upholds: [xss-auditor-disabled]

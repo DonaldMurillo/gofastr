@@ -67,6 +67,39 @@ func Responses(w http.ResponseWriter, resp *http.Response) bool {
 	return false
 }
 
+// WrapperLocal: the Get through a string wrapper into a local, then
+// token-read.
+func WrapperLocal(h http.Header) bool {
+	cc := strings.TrimSpace(h.Get("Cache-Control")) // want `listheader: Header\.Get\("Cache-Control"\) reads only the first field line`
+	return strings.Contains(cc, "no-store")
+}
+
+// VarLocal: a var declaration binds the Get like an assignment does.
+func VarLocal(h http.Header) bool {
+	var cc = strings.TrimSpace(h.Get("Vary")) // want `listheader: Header\.Get\("Vary"\) reads only the first field line`
+	return strings.Contains(cc, "origin")
+}
+
+// SwitchTag: a switch on the value against constant cases is a token
+// compare.
+func SwitchTag(r *http.Request) string {
+	switch r.Header.Get("Connection") { // want `listheader: Header\.Get\("Connection"\) reads only the first field line`
+	case "Upgrade":
+		return "websocket"
+	}
+	return ""
+}
+
+// SwitchLocal: the switch reads the wrapper-bound local.
+func SwitchLocal(h http.Header) string {
+	cc := strings.TrimSpace(h.Get("TE")) // want `listheader: Header\.Get\("TE"\) reads only the first field line`
+	switch cc {
+	case "trailers":
+		return "trailers"
+	}
+	return ""
+}
+
 // ---- quiet ------------------------------------------------------------
 
 // The fix spellings.
@@ -98,4 +131,28 @@ func Quiet(r *http.Request, resp *http.Response) string {
 // "connection" is not a header.
 func Query(q url.Values) bool {
 	return headerHasToken(q.Get("Connection"), "upgrade")
+}
+
+// EqualFold is symmetric: the Get is token-compared from either side.
+func ConstantFirst(r *http.Request) bool {
+	return strings.EqualFold("websocket", r.Header.Get("Upgrade")) // want `listheader: Header.Get\("Upgrade"\) reads only the first field line`
+}
+
+// labelled splits only its second parameter: a Get passed as the label
+// is not split.
+func labelled(label, value string) []string {
+	if label == "" {
+		return nil
+	}
+	return strings.Split(value, ",")
+}
+
+func LabelOnly(r *http.Request) []string {
+	return labelled(r.Header.Get("Vary"), "a,b")
+}
+
+// The header as the separator, not the value split: nothing reads its
+// tokens.
+func AsSeparator(r *http.Request, body string) []string {
+	return strings.Split(body, r.Header.Get("Te"))
 }

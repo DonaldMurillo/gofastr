@@ -2,136 +2,128 @@ package migrate
 
 import (
 	"context"
+	"fmt"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/bom"
+	"github.com/DonaldMurillo/gofastr/internal/sqllex"
 )
 
-// splitStatements splits a Postgres SQL body at its statement boundaries:
-// each semicolon outside a quoted string ('…', E'…' with backslash
-// escapes, "…"), a dollar-quoted body ($$…$$, $tag$…$tag$), a comment
-// (-- to the end of the line, /* … */ nested), a parenthesized group
-// (the multi-action body of CREATE RULE … DO INSTEAD (a; b)) and a
-// BEGIN ATOMIC … END function body. Each statement comes back trimmed and without its
-// semicolon; a piece that holds only comments and space is dropped.
-//
-// A NoTransaction migration runs its statements one at a time through it.
-// Sent in one Exec with no arguments, a multi-statement body reached
-// Postgres as one simple-query message, which it runs as one implicit
-// transaction, so a second CREATE INDEX CONCURRENTLY failed with "cannot
-// run inside a transaction block".
 func splitStatements(body string) []string {
+	return splitStatementsWithCommentNesting(body, true)
+}
+
+func splitStatementsWithCommentNesting(body string, nest bool) []string {
 	var out []string
 	start := 0
-	hasCode := false // the current piece holds something besides comments
-	atomic, cases, parens := 0, 0, 0
-	prevWord := ""
+	var state statementState
 	flush := func(end int) {
-		if hasCode {
+		if state.hasCode {
 			out = append(out, strings.TrimSpace(body[start:end]))
 		}
-		start, hasCode = end+1, false
+		start, state = end+1, statementState{}
 	}
-	n := len(body)
-	for i := 0; i < n; {
-		c := body[i]
-		switch {
-		case c == '-' && i+1 < n && body[i+1] == '-':
-			for i < n && body[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < n && body[i+1] == '*':
-			depth := 0
-			for i < n {
-				if body[i] == '/' && i+1 < n && body[i+1] == '*' {
-					depth++
-					i += 2
-					continue
-				}
-				if body[i] == '*' && i+1 < n && body[i+1] == '/' {
-					depth--
-					i += 2
-					if depth == 0 {
-						break
-					}
-					continue
-				}
-				i++
-			}
-		case c == '\'':
-			escapes := i > 0 && (body[i-1] == 'E' || body[i-1] == 'e') && (i < 2 || !identByte(body[i-2]))
-			hasCode = true
-			i = skipQuoted(body, i, '\'', escapes)
-		case c == '"':
-			hasCode = true
-			i = skipQuoted(body, i, '"', false)
-		case c == '$' && (i == 0 || !identByte(body[i-1])):
-			hasCode = true
-			if tag, ok := dollarTag(body, i); ok {
-				end := strings.Index(body[i+len(tag):], tag)
-				if end < 0 {
-					i = n
-				} else {
-					i += len(tag) + end + len(tag)
-				}
-				continue
-			}
-			i++
-		case c == '(':
-			hasCode = true
-			parens++
-			i++
-		case c == ')':
-			// A stray closer is Postgres's syntax error to report; it
-			// must not drive the depth negative and hide later boundaries.
-			hasCode = true
-			if parens > 0 {
-				parens--
-			}
-			i++
-		case c == ';':
-			if atomic == 0 && parens == 0 {
+	for i := 0; i < len(body); {
+		if next := skipTrivia(body, i, nest); next != i {
+			i = next
+			continue
+		}
+		if body[i] == ';' {
+			state.afterBegin = false
+			if state.atomic == 0 && state.parens == 0 {
 				flush(i)
 			}
 			i++
-		case identByte(c) && (i == 0 || !identByte(body[i-1])):
-			hasCode = true
-			j := i
-			for j < n && identByte(body[j]) {
-				j++
-			}
-			word := strings.ToUpper(body[i:j])
-			switch {
-			case word == "ATOMIC" && prevWord == "BEGIN":
-				atomic++
-			case atomic > 0 && word == "CASE":
-				cases++
-			case atomic > 0 && word == "END" && cases > 0:
-				cases--
-			case atomic > 0 && word == "END":
-				atomic--
-			}
-			prevWord = word
-			i = j
-		default:
-			if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
-				hasCode = true
-			}
-			i++
+			continue
 		}
+		i = state.consume(body, i)
 	}
-	flush(n)
+	flush(len(body))
 	return out
 }
 
-// execNoTx runs a NoTransaction migration body outside any transaction.
-// On Postgres each statement goes in its own Exec (see splitStatements).
-// SQLite runs a multi-statement Exec without wrapping it in a transaction,
-// and a CREATE TRIGGER body there holds semicolons, so its body goes as
-// one Exec. A failed statement stops the run; the ones before it stay
-// applied, which is what the dirty row records.
+// SQLite treats a UTF-8 BOM as whitespace and ends a line comment only
+// at LF. Postgres also accepts CR and nests block comments.
+func skipTrivia(body string, i int, nest bool) int {
+	switch {
+	case strings.HasPrefix(body[i:], "--"):
+		for i < len(body) && body[i] != '\n' && (!nest || body[i] != '\r') {
+			i++
+		}
+	case strings.HasPrefix(body[i:], "/*"):
+		return sqllex.SkipBlockComment(body, i, nest)
+	case !nest && strings.HasPrefix(body[i:], bom.UTF8):
+		return i + len(bom.UTF8)
+	case strings.IndexByte(" \t\n\r\f\v", body[i]) >= 0:
+		i++
+	}
+	return i
+}
+
+type statementState struct {
+	hasCode, afterBegin   bool
+	atomic, cases, parens int
+}
+
+func (s *statementState) consume(body string, i int) int {
+	s.hasCode = true
+	c := body[i]
+	if identByte(c) && (i == 0 || !identByte(body[i-1])) {
+		if c == '$' {
+			if tag := sqllex.DollarTag(body[i:]); tag != "" {
+				s.afterBegin = false
+				return skipDollarBody(body, i, tag)
+			}
+		}
+		j := i + 1
+		for j < len(body) && identByte(body[j]) {
+			j++
+		}
+		s.word(strings.ToUpper(body[i:j]))
+		return j
+	}
+	s.afterBegin = false
+	switch c {
+	case '\'', '"':
+		return sqllex.SkipQuoted(body, i, c == '\'' && escapePrefix(body, i))
+	case '(':
+		s.parens++
+	case ')':
+		// A stray closer must not hide later boundaries.
+		s.parens = max(0, s.parens-1)
+	}
+	return i + 1
+}
+
+func escapePrefix(body string, i int) bool {
+	return i > 0 && (body[i-1] == 'E' || body[i-1] == 'e') && (i < 2 || !identByte(body[i-2]))
+}
+
+func skipDollarBody(body string, i int, tag string) int {
+	end := strings.Index(body[i+len(tag):], tag)
+	if end < 0 {
+		return len(body)
+	}
+	return i + 2*len(tag) + end
+}
+
+func (s *statementState) word(word string) {
+	switch {
+	case word == "ATOMIC" && s.afterBegin:
+		s.atomic++
+	case s.atomic > 0 && word == "CASE":
+		s.cases++
+	case s.atomic > 0 && word == "END" && s.cases > 0:
+		s.cases--
+	case s.atomic > 0 && word == "END":
+		s.atomic--
+	}
+	s.afterBegin = word == "BEGIN"
+}
+
 func (m *Migrator) execNoTx(ctx context.Context, x connish, body string) error {
 	if m.dialect == DialectSQLite {
-		_, err := x.ExecContext(ctx, body)
-		return err
+		return execSQLiteNoTx(ctx, x, body)
 	}
 	for _, stmt := range splitStatements(body) {
 		if _, err := x.ExecContext(ctx, stmt); err != nil {
@@ -141,46 +133,24 @@ func (m *Migrator) execNoTx(ctx context.Context, x connish, body string) error {
 	return nil
 }
 
-// identByte reports whether c can be part of an unquoted identifier or
-// keyword.
+func execSQLiteNoTx(ctx context.Context, x connish, body string) error {
+	undo := []string{"ROLLBACK"}
+	for _, setting := range []string{"foreign_keys", "legacy_alter_table"} {
+		var on bool
+		if err := x.QueryRowContext(ctx, "PRAGMA "+setting).Scan(&on); err != nil {
+			return fmt.Errorf("read %s: %w", setting, err)
+		}
+		undo = append(undo, fmt.Sprintf("PRAGMA %s=%t", setting, on))
+	}
+	_, err := x.ExecContext(ctx, body)
+	if err != nil {
+		for _, stmt := range undo {
+			_, _ = x.ExecContext(context.WithoutCancel(ctx), stmt) // best-effort: ROLLBACK fails when the body left nothing open, and the body's own error is returned
+		}
+	}
+	return err
+}
+
 func identByte(c byte) bool {
 	return c == '_' || c == '$' || ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c >= 0x80
-}
-
-// skipQuoted returns the index just past the quoted run opening at i. A
-// doubled quote is an escaped one; with escapes, so is a backslashed one.
-// An unterminated run ends the body.
-func skipQuoted(body string, i int, q byte, escapes bool) int {
-	for i++; i < len(body); i++ {
-		switch body[i] {
-		case '\\':
-			if escapes {
-				i++
-			}
-		case q:
-			if i+1 < len(body) && body[i+1] == q {
-				i++
-				continue
-			}
-			return i + 1
-		}
-	}
-	return len(body)
-}
-
-// dollarTag reads the dollar-quote opener at i: "$$" or "$tag$" with tag
-// an identifier that does not start with a digit ($1 is a parameter).
-func dollarTag(body string, i int) (string, bool) {
-	j := i + 1
-	for j < len(body) && body[j] != '$' {
-		c := body[j]
-		if !(c == '_' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c >= 0x80 || (j > i+1 && '0' <= c && c <= '9')) {
-			return "", false
-		}
-		j++
-	}
-	if j >= len(body) {
-		return "", false
-	}
-	return body[i : j+1], true
 }

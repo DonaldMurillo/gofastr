@@ -26,27 +26,8 @@ func (ds *UIHost) handleAuditPages(w http.ResponseWriter, r *http.Request) {
 		if route.RedirectTo != "" {
 			continue
 		}
-		locales := []string{""}
-		if ds.pathLocales != nil {
-			locales = ds.pathLocales.All()
-		}
-		expanded := false
-		for _, tag := range locales {
-			ctx := context.Background()
-			if ds.pathLocales != nil {
-				ctx = sitemapLocaleContext(*ds.pathLocales, tag)
-			}
-			for _, path := range expandRouteForSitemap(ctx, ds.App, route.Path) {
-				expanded = true
-				if !ds.sitemapPublic(ctx, path) {
-					continue
-				}
-				if ds.pathLocales != nil {
-					path = ds.pathLocales.Path(tag, path)
-				}
-				pages = append(pages, app.EscapeRoutePath(path))
-			}
-		}
+		concrete, expanded := ds.auditPaths(route.Path)
+		pages = append(pages, concrete...)
 		if !expanded {
 			unexpanded++
 		}
@@ -66,4 +47,30 @@ func (ds *UIHost) handleAuditPages(w http.ResponseWriter, r *http.Request) {
 		Unexpanded int      `json:"unexpanded"`
 		BasePath   string   `json:"basePath,omitempty"`
 	}{pages, unexpanded, basePath})
+}
+
+func (ds *UIHost) auditPaths(pattern string) ([]string, bool) {
+	var pages []string
+	locales := []string{""}
+	if ds.pathLocales != nil {
+		locales = ds.pathLocales.All()
+	}
+	expanded := false
+	for _, tag := range locales {
+		ctx := context.Background()
+		if ds.pathLocales != nil {
+			ctx = sitemapLocaleContext(*ds.pathLocales, tag)
+		}
+		for _, path := range expandRouteForSitemap(ctx, ds.App, pattern) {
+			expanded = true
+			if !ds.sitemapPublic(ctx, path) {
+				continue
+			}
+			if ds.pathLocales != nil {
+				path = ds.pathLocales.Path(tag, path)
+			}
+			pages = append(pages, app.EscapeRoutePath(path))
+		}
+	}
+	return pages, expanded
 }

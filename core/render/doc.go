@@ -1,3 +1,3 @@
-// Package render is part of the GoFastr framework.
-// See https://github.com/DonaldMurillo/gofastr for documentation.
+// Package render builds auto-escaped HTML fragments in Go. [Raw] is the named
+// constructor for trusted markup. A direct [HTML] conversion also requires trusted markup.
 package render

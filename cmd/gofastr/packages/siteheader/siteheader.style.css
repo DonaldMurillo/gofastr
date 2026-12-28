@@ -18,7 +18,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: color-mix(in srgb, var(--color-background) 82%, transparent);
+  background: color-mix(in oklab, var(--color-background) 82%, transparent);
   backdrop-filter: saturate(1.6) blur(12px);
 }
 
@@ -50,12 +50,20 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-xl);
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: calc(var(--stroke-focus) + var(--stroke-focus-offset));
+  margin: calc(-1 * (var(--stroke-focus) + var(--stroke-focus-offset)));
+  scroll-padding-inline: calc(var(--stroke-focus) + var(--stroke-focus-offset));
 }
 .links a {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-weight: var(--font-weight-medium);
   text-decoration: none;
+  white-space: nowrap;
   transition: color var(--duration-fast) var(--easing-ease-out);
 }
 .links a:hover,
@@ -65,7 +73,19 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-md);
+  flex-shrink: 0;
+  min-inline-size: 0;
+  max-inline-size: 50%;
   margin-inline-start: auto;
+}
+.bar-cta {
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  padding: calc(var(--stroke-focus) + var(--stroke-focus-offset));
+  margin: calc(-1 * (var(--stroke-focus) + var(--stroke-focus-offset)));
+  scroll-padding-inline: calc(var(--stroke-focus) + var(--stroke-focus-offset));
 }
 
 /* The phone menu: hidden on wide screens. */
@@ -82,7 +102,6 @@
 }
 .toggle::-webkit-details-marker { display: none; }
 .toggle:hover { background: var(--color-surface-soft); }
-.toggle:focus-visible { outline: var(--stroke-focus) solid var(--color-text-subtle); outline-offset: var(--stroke-focus-offset); }
 /* The three bars turn into the cross: both icons share one cell and
    swap with a quarter turn. */
 .icon-open,
@@ -125,6 +144,10 @@
   text-decoration: none;
 }
 .panel-links a[aria-current="page"] { color: var(--color-text); }
+.brand:focus-visible,
+.links a:focus-visible,
+.panel-links a:focus-visible,
+.toggle:focus-visible { outline: var(--stroke-focus) solid var(--color-text-subtle); outline-offset: var(--stroke-focus-offset); }
 .panel-cta { display: flex; flex-direction: column; }
 
 /* Opening: the panel unrolls down from the bar while it fades in, then
@@ -134,7 +157,8 @@
    The open-state values are the resting ones; @starting-style gives
    the values each opening starts from. */
 .menu::details-content {
-  transition: content-visibility var(--duration-overlay-exit) allow-discrete;
+  transition: content-visibility var(--duration-overlay-exit);
+  transition-behavior: allow-discrete;
 }
 .panel {
   /* The resting clip is spelled out: none and inset() do not
@@ -179,7 +203,7 @@
   .panel-cta { transition: none; }
 }
 
-@media (--below-md) {
+@media (--below-lg) {
   .bar { gap: var(--spacing-md); }
   .links,
   .bar-cta { display: none; }

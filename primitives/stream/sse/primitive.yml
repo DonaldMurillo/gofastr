@@ -1,0 +1,101 @@
+primitive: stream.sse
+summary: Server-Sent Event framing - SSEWriter, Encode, ChunkedWriter and the one frame encoder in internal/sseframe that core/handler's SSE response type and mcp.StreamSSE share.
+code:
+  - core/stream/sse.go
+  - core/stream/event.go
+  - core/stream/chunked.go
+  - internal/sseframe/
+docs:
+  - framework/docs/content/events.md
+invariants:
+  - id: one-sse-encoder
+    rule: stream.Encode, SSEWriter.WriteEvent, SSEWriter.WriteData and handler.SSE write a frame through sseframe.Append and emit the same bytes for the same id, name and data, with one exception kept for the existing wire bytes - a name that is empty once cut gives WriteEvent an empty event line that Encode and handler.SSE omit (a browser dispatches both as "message"), so for such a name WriteData is the match.
+    enforced_by:
+      - test: core/stream.TestSweepSSEEncodersAgree
+      - test: core/stream.TestWriteEventEmptyNameKeepsEventLine
+    judge: Does this change build an SSE id, event or data line anywhere but internal/sseframe?
+    applies:
+      - core/handler/respond.go
+      - core/mcp/transport.go
+  - id: one-encoder-two-data-modes
+    rule: mcp.StreamSSE frames through sseframe.AppendBytes, which shares Append's id, event and frame writing and differs only in data, where CRLF, CR and LF each end a line and NUL stays, so StreamSSE and stream.Encode give the same bytes for any data without CR or NUL.
+    enforced_by:
+      - test: core/mcp.TestStreamSSEFramesLikeStreamEncode
+    applies:
+      - core/mcp/transport.go
+  - id: field-values-cut-at-control-bytes
+    rule: An id, an event name, a comment and LastEventID's value are cut at their first CR, LF or NUL, so no caller-supplied value can start a new SSE field.
+    enforced_by:
+      - test: core/stream.TestEventEncode_StripsNewlinesFromID
+      - test: core/stream.TestSSE_EventNameInjection
+      - test: core/stream.TestSSE_CommentInjection
+      - test: core/stream.TestSSE_LastEventIDHeaderStripsNewlines
+  - id: data-lines-reprefixed
+    rule: Data loses every CR and NUL and each LF-separated line is written as its own data field, so an embedded blank line cannot end the frame.
+    enforced_by:
+      - test: core/stream.TestSSE_DataStripsCRandNUL
+      - test: core/stream.TestSSE_DataInjection
+  - id: control-only-id-writes-no-id
+    rule: An id that is empty once cut writes no "id:" line, because an empty id field resets the client's Last-Event-ID.
+    enforced_by:
+      - test: core/stream.TestSSE_ControlOnlyIDEmitsNoIDField
+  - id: initial-flush-commits-sse-headers
+    rule: SSEWriter.Flush before the first event commits the response with the SSE headers without writing an event.
+    enforced_by:
+      - test: core/stream.TestSSEWriterInitialFlushCommitsHeaders
+  - id: sse-headers-preserve-valid-presets
+    rule: SSEWriter defaults Cache-Control and Connection only when absent and sets Content-Type to text/event-stream unless the caller set a valid Content-Type with that media type.
+    enforced_by:
+      - test: core/stream.TestSSEWriterPreservesPresetHeaders
+  - id: each-write-has-its-own-deadline
+    rule: SSEWriter arms a write deadline (sseWriteTimeout) before every write and flush and clears it after, and writes without one when the writer chain answers http.ErrNotSupported.
+    enforced_by:
+      - test: core/stream.TestSSEWriterArmsWriteDeadline
+      - test: core/stream.TestSSEWriterSurvivesIdleOnHTTP2
+      - test: core/stream.TestSSEWriterWritesWithoutDeadlineSupport
+  - id: retry-is-positive-milliseconds
+    rule: SetRetry writes nothing for a non-positive value and otherwise writes seconds times 1000, capped at MaxInt64.
+    enforced_by:
+      - test: core/stream.TestSSE_SetRetryDropsNonPositive
+      - test: core/stream.TestSetRetryCapsAtMaxInt64
+  - id: failed-flush-is-a-failed-send
+    rule: SSEWriter reports a flush failure to the caller even when writing the event succeeded.
+    enforced_by:
+      - test: core/stream.TestSSEWriterReportsFlushFailure
+decisions:
+  - id: sse-frames-in-one-package
+    date: 2026-11-19
+    status: accepted
+    decision: The frame encoder lives once in internal/sseframe; core/handler.SSE, stream.Encode and SSEWriter call it.
+    rejected:
+      - option: Keep the encoder in core/handler (writeSSEFrame) and in core/stream (Encode, WriteEvent, WriteData) as separate copies.
+        why: Four copies of one injection rule had to change together and only a reviewer noticed when they did not.
+      - option: Export the encoder from core/handler for core/stream to call.
+        why: It adds public API to core/handler for an internal concern.
+    upholds: [one-sse-encoder]
+  - id: cut-not-delete-control-bytes
+    date: 2026-11-19
+    status: accepted
+    decision: A single-line field is cut at its first CR, LF or NUL rather than having those bytes deleted.
+    rejected:
+      - option: Delete the control bytes and keep the rest.
+        why: The bytes around them rejoin into the payload being neutralised, so "X\r\nSet-Cookie:" still carries "Set-Cookie:".
+    upholds: [field-values-cut-at-control-bytes]
+  - id: byte-keeping-data-mode
+    date: 2026-11-30
+    status: accepted
+    decision: sseframe gained AppendBytes, a data mode that keeps NUL and treats CR as a line break, and mcp.StreamSSE calls it; StreamSSE's own event cut and data loop are removed.
+    rejected:
+      - option: Make StreamSSE call Append.
+        why: Append deletes CR and NUL from data, and MCP replays a payload byte for byte, so a NUL in a tool result would be lost.
+      - option: Keep StreamSSE's own framing.
+        why: Its event cut and data loop were a second copy of the injection rule Append holds.
+    upholds: [one-encoder-two-data-modes]
+  - id: check-sse-flush-result
+    date: 2026-12-12
+    status: accepted
+    decision: Report the result of flushing each completed frame through http.ResponseController.
+    rejected:
+      - option: Assume a successful write delivered the event.
+        why: A buffering writer can accept an event and report the connection failure only on flush.
+    upholds: [failed-flush-is-a-failed-send]

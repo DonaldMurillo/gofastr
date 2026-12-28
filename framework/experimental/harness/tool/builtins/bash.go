@@ -3,48 +3,30 @@ package builtins
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
+	"github.com/DonaldMurillo/gofastr/internal/childexit"
 )
 
-// bashImpl runs a shell command via /bin/sh -c. Defaults:
-//
-//   - 2-minute timeout (configurable per-call up to 10 minutes)
-//   - 1 MiB combined stdout+stderr cap
-//   - Default-blocked credential-exfil commands (security, secret-tool,
-//     keyctl, kwalletcli), defense in depth alongside the permission
-//     middleware. The blocklist runs before any sandbox.
-//
-// Sandbox integration: pluggable via SandboxFn. When non-nil, it
-// wraps the *exec.Cmd before Run. Defaults to identity on platforms
-// without sandbox support.
 type bashImpl struct {
-	// SandboxFn wraps the command for OS-level sandboxing. Engine
-	// wires `sandbox-exec` on macOS / `bwrap` on Linux when
-	// available; nil = no sandbox.
-	SandboxFn func(*exec.Cmd) *exec.Cmd
-
-	// ExtraBlocklist adds command names to the default blocklist.
+	SandboxFn      func(*exec.Cmd) *exec.Cmd
 	ExtraBlocklist []string
 }
 
-// DefaultBashBlocklist names the commands the Bash tool refuses to
-// run by default. The threat model rationale is in
-// docs/harness-architecture.md § Threat model → Standing rules.
-var DefaultBashBlocklist = []string{
-	"security",    // macOS keychain CLI
-	"secret-tool", // Linux libsecret CLI
-	"keyctl",      // Linux kernel keyring
-	"kwalletcli",  // KDE wallet CLI
-	"systemd-ask-password",
-}
+// DefaultBashBlocklist names the credential-store commands Bash refuses to run.
+var (
+	DefaultBashBlocklist = strings.Fields("security secret-tool keyctl kwalletcli systemd-ask-password")
+	bashWaitDelay        = 2 * time.Second
+	commandWrappers      = strings.Fields("command env exec nohup sudo")
+)
 
 func (bashImpl) Name() string { return "Bash" }
 func (bashImpl) Description() string {
@@ -52,232 +34,117 @@ func (bashImpl) Description() string {
 }
 func (bashImpl) Mutating() bool { return true }
 func (bashImpl) InputSchema() []byte {
-	return []byte(`{
-  "type": "object",
-  "properties": {
-    "cmd":         {"type": "string", "description": "Shell command to run via /bin/sh -c"},
-    "cwd":         {"type": "string", "description": "Working directory (default: harness CWD)"},
-    "timeout_ms":  {"type": "integer", "description": "Timeout in milliseconds (default 120000; max 600000)"},
-    "env":         {"type": "object", "description": "Additional environment variables", "additionalProperties": {"type": "string"}}
-  },
-  "required": ["cmd"],
-  "additionalProperties": false
-}`)
+	return []byte(`{"type":"object","properties":{"cmd":{"type":"string","description":"Shell command to run via /bin/sh -c"},"cwd":{"type":"string","description":"Working directory (default: harness CWD)"},"timeout_ms":{"type":"integer","description":"Timeout in milliseconds (default 120000; max 600000)"},"env":{"type":"object","description":"Additional environment variables","additionalProperties":{"type":"string"}}},"required":["cmd"],"additionalProperties":false}`)
 }
-
-type bashArgs struct {
-	Cmd       string            `json:"cmd"`
-	Cwd       string            `json:"cwd,omitempty"`
-	TimeoutMs int               `json:"timeout_ms,omitempty"`
-	Env       map[string]string `json:"env,omitempty"`
-}
-
-func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, sink tool.EventSink) (*tool.ToolResult, error) {
-	var args bashArgs
-	if err := json.Unmarshal(call.Input, &args); err != nil {
-		return nil, fmt.Errorf("Bash: invalid arguments: %w", err)
+func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink) (*tool.ToolResult, error) {
+	args, err := decodeArgs[struct {
+		Cmd, Cwd  string
+		TimeoutMs int `json:"timeout_ms"`
+		Env       map[string]string
+	}]("Bash", call.Input)
+	if err != nil {
+		return nil, err
 	}
 	if args.Cmd == "" {
 		return nil, errors.New("Bash: cmd is required")
 	}
-
-	// Blocklist check. Scan the leading binary name of every
-	// pipeline/separator-split segment, normalized via filepath.Base so
-	// an absolute path (`/usr/bin/security`) matches its bare name. The
-	// user is welcome to pass arguments to non-blocked commands. This is
-	// defense in depth behind the authoritative permission middleware.
-	blocklist := append(DefaultBashBlocklist, b.ExtraBlocklist...)
-	for _, leading := range segmentCommands(args.Cmd) {
-		base := filepath.Base(leading)
-		for _, banned := range blocklist {
-			if leading == banned || base == banned {
-				return errorResult(fmt.Sprintf(
-					"Bash: command %q is blocked by default. Override at the permission preset if intentional.",
-					banned,
-				)), nil
-			}
-		}
+	if banned := b.blockedCommand(args.Cmd); banned != "" {
+		return errf("Bash: command %q is blocked by default. Override at the permission preset if intentional.", banned)
 	}
-
-	// Bound the milliseconds before they become a Duration: a huge
-	// timeout_ms wrapped in the multiply, and the clamp then saw a few
-	// microseconds and killed the command before it started.
-	const maxBashTimeout = 10 * time.Minute
+	const maxTimeout = 10 * time.Minute
 	timeout := 2 * time.Minute
-	switch {
-	case args.TimeoutMs > int(maxBashTimeout/time.Millisecond):
-		timeout = maxBashTimeout
-	case args.TimeoutMs > 0:
+	if args.TimeoutMs > int(maxTimeout/time.Millisecond) {
+		timeout = maxTimeout
+	} else if args.TimeoutMs > 0 {
 		timeout = time.Duration(args.TimeoutMs) * time.Millisecond
 	}
-
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
 	cmd := exec.CommandContext(cmdCtx, "/bin/sh", "-c", args.Cmd)
-	if args.Cwd != "" {
-		cmd.Dir = args.Cwd
-	}
-	// Merge supplemental env onto inherited.
+	cmd.Dir = args.Cwd
 	if len(args.Env) > 0 {
-		cmd.Env = append(cmd.Environ(), envSlice(args.Env)...)
+		cmd.Env = cmd.Environ()
+		for k, v := range args.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 	if b.SandboxFn != nil {
 		cmd = b.SandboxFn(cmd)
 	}
-	// The timeout must end the command, not just sh: a backgrounded
-	// child holding the output pipe kept Run waiting for its whole
-	// life. Kill the process group, and bound Run's wait on the pipe.
 	killGroupOnCancel(cmd)
-	cmd.WaitDelay = 2 * time.Second
-
+	cmd.WaitDelay = bashWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout = &cappedWriter{w: &out, max: 1 << 20}
 	cmd.Stderr = cmd.Stdout
-
+	exited := childexit.Watch(cmd)
 	start := time.Now()
-	err := cmd.Run()
-	dur := time.Since(start)
-
-	if cmdCtx.Err() == context.DeadlineExceeded {
-		return errorResult(fmt.Sprintf(
-			"Bash: command exceeded timeout %s.\nPartial output:\n%s",
-			timeout, out.String(),
-		)), nil
-	}
-	if ctx.Err() != nil {
-		// Caller-cancelled (e.g. CancelTurn mid-command). Per the
-		// doc's BashCancelledMidCommand error, surface a structured
-		// message about possible side effects.
-		return errorResult(fmt.Sprintf(
-			"Bash: cancelled mid-command after %s. The command may have already modified files.\nPartial output:\n%s",
-			dur, out.String(),
-		)), nil
-	}
-	if err != nil {
-		exitMsg := err.Error()
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			exitMsg = fmt.Sprintf("exit code %d", exitErr.ExitCode())
-		}
-		return errorResult(fmt.Sprintf(
-			"Bash: %s\nOutput:\n%s", exitMsg, out.String(),
-		)), nil
-	}
-	return textResult(out.String()), nil
+	err = childexit.Err(cmd.Run())
+	return bashResult(ctx, cmdCtx, exited(), err, timeout, time.Since(start), out.String())
 }
-
+func bashResult(ctx, cmdCtx context.Context, exited bool, err error, timeout, dur time.Duration, out string) (*tool.ToolResult, error) {
+	switch {
+	case !exited && cmdCtx.Err() == context.DeadlineExceeded:
+		return errf("Bash: command exceeded timeout %s.\nPartial output:\n%s", timeout, out)
+	case !exited && ctx.Err() != nil:
+		return errf("Bash: cancelled mid-command after %s. The command may have already modified files.\nPartial output:\n%s", dur, out)
+	case err == nil:
+		return textResult(out), nil
+	}
+	msg := err.Error()
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		msg = fmt.Sprintf("exit code %d", exitErr.ExitCode())
+	}
+	return errf("Bash: %s\nOutput:\n%s", msg, out)
+}
+func (b bashImpl) blockedCommand(cmd string) string {
+	blocklist := slices.Concat(DefaultBashBlocklist, b.ExtraBlocklist)
+	for _, leading := range segmentCommands(cmd) {
+		if slices.Contains(blocklist, leading) {
+			return leading
+		}
+		if base := filepath.Base(leading); slices.Contains(blocklist, base) {
+			return base
+		}
+	}
+	return ""
+}
 func leadingCommand(cmd string) string {
-	// Strip leading shell pipelines / subshells loosely; just take
-	// the first whitespace-delimited token of the trimmed string.
-	trimmed := strings.TrimLeft(cmd, " \t\n;|&(")
-	for i, r := range trimmed {
-		if r == ' ' || r == '\t' || r == '\n' {
-			return trimmed[:i]
-		}
+	s, _, _ := strings.Cut(strings.TrimLeft(cmd, " \t\n;|&("), " ")
+	if i := strings.IndexAny(s, "\t\n"); i >= 0 {
+		return s[:i]
 	}
-	return trimmed
+	return s
 }
-
-// segmentCommands splits a command line on shell separators
-// (`;`, `|`, `&`, newline, subshell `(` `)`, and command-substitution
-// boundaries backtick / `$(` `)`) and returns the leading command
-// token of each segment. It peels off env-assignment and pass-through
-// prefixes (`command`, `env`, `VAR=val`), strips surrounding quotes
-// and leading backslashes, and collapses intra-token quote-splitting
-// (`sec”urity`) so a banned tool hidden behind quoting or substitution
-// is still detected. This is a blocklist heuristic, not a shell parser,
-// the permission middleware remains the authoritative gate.
 func segmentCommands(cmd string) []string {
-	// Treat command-substitution markers as plain separators: replace
-	// backticks with a separator and the `$(` opener with `(` so the
-	// existing FieldsFunc split on `(`/`)` peels the inner command into
-	// its own segment. This is intentionally syntactic, not a parser.
-	cmd = strings.ReplaceAll(cmd, "`", "\n")
-	cmd = strings.ReplaceAll(cmd, "$(", "(")
-
-	segs := strings.FieldsFunc(cmd, func(r rune) bool {
-		switch r {
-		case ';', '|', '&', '\n', '(', ')':
-			return true
-		}
-		return false
-	})
-	out := make([]string, 0, len(segs))
-	for _, seg := range segs {
-		fields := strings.Fields(seg)
-		// Skip env-assignment and pass-through prefixes to reach the
-		// real command name.
-		for len(fields) > 0 {
-			f := normalizeToken(fields[0])
-			if f == "command" || f == "env" || f == "exec" || f == "nohup" || f == "sudo" {
-				fields = fields[1:]
+	cmd = strings.NewReplacer("`", "\n", "$(", "(").Replace(cmd)
+	var out []string
+	for _, seg := range strings.FieldsFunc(cmd, func(r rune) bool { return strings.ContainsRune(";|&()\n", r) }) {
+		for _, raw := range strings.Fields(seg) {
+			f := shellword.Strip(raw)
+			if i := strings.IndexByte(f, '='); slices.Contains(commandWrappers, f) || (i > 0 && !strings.ContainsRune(f[:i], '/')) {
 				continue
 			}
-			// VAR=value assignment prefix (no slash, contains '=').
-			if i := strings.IndexByte(f, '='); i > 0 && !strings.ContainsRune(f[:i], '/') {
-				fields = fields[1:]
-				continue
-			}
+			out = append(out, f)
 			break
 		}
-		if len(fields) > 0 {
-			out = append(out, normalizeToken(fields[0]))
-		}
 	}
 	return out
 }
 
-// normalizeToken strips shell quoting noise from a candidate command
-// token so the blocklist sees the bare name: it removes single/double
-// quotes anywhere in the token (collapsing `sec”urity` → `security`),
-// drops a leading backslash (`\security` → `security`), and unescapes
-// backslash-escaped characters. Best-effort defense in depth.
-func normalizeToken(tok string) string {
-	var b strings.Builder
-	b.Grow(len(tok))
-	escaped := false
-	for _, r := range tok {
-		if escaped {
-			b.WriteRune(r)
-			escaped = false
-			continue
-		}
-		switch r {
-		case '\\':
-			escaped = true // drop the backslash, keep the next rune literally
-		case '\'', '"':
-			// drop quote characters (collapses quote-splitting)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func envSlice(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k, v := range m {
-		out = append(out, k+"="+v)
-	}
-	return out
-}
-
-// cappedWriter discards writes after max bytes.
 type cappedWriter struct {
-	w   interface{ Write([]byte) (int, error) }
-	max int
-	n   int
+	w         interface{ Write([]byte) (int, error) }
+	max, n    int
+	truncated bool
 }
 
 func (c *cappedWriter) Write(p []byte) (int, error) {
-	if c.n >= c.max {
-		return len(p), nil // pretend we wrote (don't error the process)
-	}
-	remaining := c.max - c.n
-	if len(p) > remaining {
-		_, _ = c.w.Write(p[:remaining])
-		_, _ = c.w.Write([]byte("\n[output truncated]\n"))
+	if rem := c.max - c.n; len(p) > rem {
+		_, _ = c.w.Write(p[:rem])
 		c.n = c.max
+		if !c.truncated {
+			_, _ = c.w.Write([]byte("\n[output truncated]\n"))
+			c.truncated = true
+		}
 		return len(p), nil
 	}
 	n, err := c.w.Write(p)

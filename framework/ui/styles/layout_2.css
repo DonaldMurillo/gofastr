@@ -1,0 +1,66 @@
+
+
+:where([data-cui-comp="ui-layout"]).fui-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+:where([data-cui-comp="ui-layout"]).fui-center--viewport { min-block-size: 100vh; min-block-size: 100dvh; }
+:where([data-cui-comp="ui-layout"]).fui-center--screen   { min-block-size: 100dvh; }
+
+:where([data-cui-comp="ui-layout"]).fui-spacer {
+  flex: 1 1 auto;
+  align-self: stretch;
+}
+
+[data-cui-comp="ui-layout"].fui-box { background: transparent; }
+[data-cui-comp="ui-layout"].fui-box--surface {
+  background: var(--color-surface, #FFFFFF);
+  border-radius: var(--radii-md, 8px);
+}
+[data-cui-comp="ui-layout"].fui-box--outlined {
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-radius: var(--radii-md, 8px);
+}
+/* Bounded: a scrolling window at a fixed cap. Knob: --ui-box-bounded-size.
+   It scrolls on its own, so a sticky part inside pins to its top, not
+   under the page header. */
+:where([data-cui-comp="ui-layout"]).fui-box--bounded {
+  max-block-size: var(--ui-box-bounded-size, 20rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  --ui-sticky-top: 0px;
+}
+:where([data-cui-comp="ui-layout"]).fui-box--bounded:focus-visible {
+  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
+  outline-offset: var(--stroke-focus-offset, 2px);
+}
+[data-cui-comp="ui-layout"].fui-box--pad-sm { padding: var(--spacing-sm, 4px); }
+[data-cui-comp="ui-layout"].fui-box--pad-md { padding: var(--spacing-md, 8px); }
+[data-cui-comp="ui-layout"].fui-box--pad-lg { padding: var(--spacing-lg, 16px); }
+[data-cui-comp="ui-layout"].fui-box--pad-xl { padding: var(--spacing-xl, 24px); }
+
+/* gap modifiers — apply to ui-stack/ui-cluster/ui-grid. Knobs:
+   --ui-layout-gap-xs/-sm/-md/-lg/-xl/-2xl, each defaulting to its
+   spacing token. A gap is the room between things, not the padding
+   inside them, so a theme whose cards cast a hard offset shadow widens
+   the gaps without inflating every padding on the spacing scale. */
+[data-cui-comp="ui-layout"].fui-layout--gap-none { gap: 0; }
+[data-cui-comp="ui-layout"].fui-layout--gap-xs   { gap: var(--ui-layout-gap-xs, var(--spacing-xs, 2px)); }
+[data-cui-comp="ui-layout"].fui-layout--gap-sm   { gap: var(--ui-layout-gap-sm, var(--spacing-sm, 4px)); }
+[data-cui-comp="ui-layout"].fui-layout--gap-lg   { gap: var(--ui-layout-gap-lg, var(--spacing-lg, 16px)); }
+[data-cui-comp="ui-layout"].fui-layout--gap-xl   { gap: var(--ui-layout-gap-xl, var(--spacing-xl, 24px)); }
+[data-cui-comp="ui-layout"].fui-layout--gap-2xl  { gap: var(--ui-layout-gap-2xl, var(--spacing-2xl, 32px)); }
+
+/* alignment modifiers. */
+[data-cui-comp="ui-layout"].fui-layout--align-start    { align-items: flex-start; }
+[data-cui-comp="ui-layout"].fui-layout--align-center   { align-items: center; }
+[data-cui-comp="ui-layout"].fui-layout--align-end      { align-items: flex-end; }
+[data-cui-comp="ui-layout"].fui-layout--align-baseline { align-items: baseline; }
+[data-cui-comp="ui-layout"].fui-layout--align-stretch  { align-items: stretch; }
+
+[data-cui-comp="ui-layout"].fui-layout--justify-start   { justify-content: flex-start; }
+[data-cui-comp="ui-layout"].fui-layout--justify-center  { justify-content: center; }
+[data-cui-comp="ui-layout"].fui-layout--justify-end     { justify-content: flex-end; }
+[data-cui-comp="ui-layout"].fui-layout--justify-between { justify-content: space-between; }
+[data-cui-comp="ui-layout"].fui-layout--justify-around  { justify-content: space-around; }

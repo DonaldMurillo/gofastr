@@ -38,26 +38,24 @@ func (ib *InsertBuilder) Returning(cols ...string) *InsertBuilder {
 }
 
 // Build produces the final parameterized SQL and argument slice.
+// It panics if the number of columns and values differ.
 func (ib *InsertBuilder) Build() (string, []any) {
+	if len(ib.columns) != len(ib.values) {
+		panic(fmt.Sprintf("query: INSERT %s has mismatched Columns and Values counts (%d columns, %d values)", ib.table, len(ib.columns), len(ib.values)))
+	}
+
 	var sb strings.Builder
 
 	sb.WriteString("INSERT INTO ")
-	sb.WriteString(identSlot(sanitizeFragment(ib.table)))
+	sb.WriteString(sanitizeOrderIdent(ib.table))
 	if len(ib.columns) == 0 && len(ib.values) == 0 {
 		sb.WriteString(" DEFAULT VALUES")
 	} else {
 
-		// Columns: each column is sanitized so SQL meta-sequences in
-		// a hostile column name cannot escape the parenthesised list.
 		sb.WriteString(" (")
-		sanitized := make([]string, len(ib.columns))
-		for i, c := range ib.columns {
-			sanitized[i] = identSlot(sanitizeColumn(c))
-		}
-		sb.WriteString(strings.Join(sanitized, ", "))
+		sb.WriteString(singleColumnList(ib.columns))
 		sb.WriteString(")")
 
-		// Values
 		sb.WriteString(" VALUES (")
 		placeholders := make([]string, len(ib.values))
 		for i := range ib.values {
@@ -67,14 +65,9 @@ func (ib *InsertBuilder) Build() (string, []any) {
 		sb.WriteString(")")
 	}
 
-	// Returning: each column sanitized for the same reason as Columns.
 	if len(ib.returning) > 0 {
 		sb.WriteString(" RETURNING ")
-		sanitizedRet := make([]string, len(ib.returning))
-		for i, c := range ib.returning {
-			sanitizedRet[i] = identSlot(sanitizeColumn(c))
-		}
-		sb.WriteString(strings.Join(sanitizedRet, ", "))
+		sb.WriteString(columnList(ib.returning))
 	}
 
 	return sb.String(), slices.Clone(ib.values)

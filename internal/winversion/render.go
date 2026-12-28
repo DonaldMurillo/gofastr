@@ -5,12 +5,12 @@ import (
 	"unicode/utf16"
 )
 
-// String keys the desktop build writes into the resource's string
-// table. KeyAppID is GoFastr's own: a build without it predates the
-// Windows updater, and the updater treats it as unbundled.
+// The string table keys the updater reads; a build without KeyAppID
+// predates the Windows updater.
 const (
 	KeyProductVersion = "ProductVersion"
 	KeyAppID          = "GoFastrAppID"
+	KeyResources      = "GoFastrResources"
 )
 
 // Info is the identity one build embeds.
@@ -18,14 +18,15 @@ type Info struct {
 	Name    string // product name; the executable is Name + ".exe"
 	ID      string // reverse-DNS application ID
 	Version string // the --version string, verbatim
-	// Parts is Version's numeric form for the fixed file version
-	// fields: up to four components, each 0-65535.
+	// Resources is the appresources digest, "" for none.
+	Resources string
+	// Parts fills the fixed file version: four components, each 0-65535.
 	Parts [4]uint16
 }
 
 // Render returns the RT_VERSION resource bytes for info.
 func Render(info Info) []byte {
-	stringsTable := block("040904B0", nil, 0, 1,
+	entries := [][]byte{
 		stringEntry("CompanyName", "GoFastr"),
 		stringEntry("FileDescription", info.Name),
 		stringEntry("FileVersion", info.Version),
@@ -35,7 +36,11 @@ func Render(info Info) []byte {
 		stringEntry(KeyProductVersion, info.Version),
 		stringEntry("Comments", "Application ID: "+info.ID),
 		stringEntry(KeyAppID, info.ID),
-	)
+	}
+	if info.Resources != "" {
+		entries = append(entries, stringEntry(KeyResources, info.Resources))
+	}
+	stringsTable := block("040904B0", nil, 0, 1, entries...)
 	stringFileInfo := block("StringFileInfo", nil, 0, 1, stringsTable)
 	translation := []byte{0x09, 0x04, 0xB0, 0x04} // LANG_ENGLISH/US, Unicode
 	translationEntry := block("Translation", translation, uint16(len(translation)), 0)
@@ -64,8 +69,6 @@ func Render(info Info) []byte {
 	return block("VS_VERSION_INFO", fixed, uint16(len(fixed)), 0, stringFileInfo, varFileInfo)
 }
 
-// stringEntry is one String block: a UTF-16 key and a NUL-terminated
-// UTF-16 value, its length counted in WORDs.
 func stringEntry(key, value string) []byte {
 	encoded := utf16.Encode([]rune(value))
 	encoded = append(encoded, 0)
@@ -76,8 +79,6 @@ func stringEntry(key, value string) []byte {
 	return block(key, data, uint16(len(encoded)), 1)
 }
 
-// block renders one VERSIONINFO node: wLength, wValueLength, wType,
-// the NUL-terminated key, padding, the value, padding, the children.
 func block(key string, value []byte, valueLength, valueType uint16, children ...[]byte) []byte {
 	b := make([]byte, 6, 6+len(key)*2+len(value))
 	for _, unit := range utf16.Encode([]rune(key + "\x00")) {

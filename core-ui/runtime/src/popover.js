@@ -1,20 +1,5 @@
 // GoFastr runtime module, Popover anchoring
-//
-// Positions a freshly-opened popover-style widget next to its trigger
-// element. Auto-flips when the preferred side would overflow the
-// viewport, draws a directional arrow back to the trigger via
-// --ui-popover-arrow-x / --ui-popover-arrow-y CSS variables, and
-// tracks the trigger on `window.resize` + `window.scroll` (capture,
-// rAF-throttled) so the popover stays glued to the trigger as the
-// page reflows.
-//
-// Loads on demand:
-//   - core.js's marker scanner picks up [data-cui-popover-anchor] on
-//     a page and idle-loads this module.
-//   - hover/focus prefetch via data-cui-prefetch="popover" warms it.
-//   - the data-cui-open click handler awaits loadModule('popover')
-//     before invoking __gofastr._anchorPopover so the very first
-//     click has no positioning flicker.
+// Attributes: data-cui-popover-anchor, data-cui-prefetch, data-cui-open.
 (() => {
   'use strict';
   window.__gofastr = window.__gofastr || {};
@@ -37,12 +22,6 @@
 
     // Measure only after the widget's own stylesheet has applied.
     // mountWidget appends <link data-cui-style> and does NOT await
-    // its load; a place() against unstyled chrome measures a
-    // full-width root (no max-inline-size yet) and the viewport
-    // clamp then pins the popover to the left margin with its arrow
-    // stretched back to the trigger. The link load/error events (or
-    // a sheet poll for the rare browser that fires neither) settle
-    // it; a missing link needs no wait.
     const link = document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]');
     if (link && !link.sheet) {
       await new Promise((resolve) => {
@@ -56,17 +35,23 @@
       });
       // Closed while we waited (Escape, closeWidget, a navigation):
       // the widget is gone from the registry, so there is nothing to
-      // anchor. Marking the trigger and attaching window listeners
-      // now would leave the trigger in its open state for good and
-      // the listeners running on every scroll.
       if (!Object.prototype.hasOwnProperty.call(NS._widgets, name)
         || NS._widgets[name] !== widget || !root.isConnected) return;
     }
 
 
+    // A trigger in an auto popover that closed while this one loaded
+    // takes it along: in the closing transition it still has a size, so
+    const auto = ':is([popover=""],[popover=auto])';
+    const held = root.showPopover && trigger.closest(auto);
+    const hs = held && !held.matches(':popover-open') && getComputedStyle(held);
+    if (hs && hs.position === 'fixed' && hs.display !== 'contents') {
+      NS.closeWidget(name);
+      return;
+    }
+
     // If we were already anchored to a different trigger (popover
     // re-opened from a sibling), clear the previous trigger's
-    // active state + listeners before rebinding.
     const prevTrigger = widget.anchorTrigger;
     if (prevTrigger && prevTrigger !== trigger) {
       prevTrigger.classList.remove('is-popover-trigger-active');
@@ -80,18 +65,36 @@
       window.removeEventListener('scroll', widget.anchorScroll, { capture: true });
       widget.anchorScroll = null;
     }
+    widget.anchorSeen?.disconnect();
+    widget.anchorSize?.disconnect();
     // Mark trigger as the currently-active source.
     trigger.classList.add('is-popover-trigger-active');
     trigger.setAttribute('data-cui-popover-trigger', name);
+    widget.anchorTrigger = trigger;
+    // A trigger inside an open auto popover (the phone sheet) holds the
+    // popover inside it, so a click in the popover is a click in the
+    if (!root.hasAttribute('tabindex')) root.tabIndex = -1;
+    if (root.showPopover) {
+      const near = trigger.closest('dialog:modal,' + auto + ':popover-open');
+      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); root.__cuiMoved = true; }
+      else if (!near && root.parentElement?.closest(auto)) { NS.doc.appendBody(root); root.__cuiMoved = false; }
+    }
 
     const place = () => {
+      if (!Object.prototype.hasOwnProperty.call(NS._widgets, name)
+        || NS._widgets[name] !== widget || widget.anchorTrigger !== trigger) return false;
       const gap = 10; // gap >= arrow size so the pointer fits cleanly
       const margin = 8;
       const tr = trigger.getBoundingClientRect();
+      if (!trigger.isConnected || (!tr.width && !tr.height && !tr.x && !tr.y)) {
+        NS.closeWidget(name);
+        return false;
+      }
+      // The popover renders in the top layer, above dialogs, menus and
+      // toasts already open; a root a move took out of it (a swap's
+      if (root.showPopover && !root.matches(':popover-open')) NS._raise(root);
       // Set the anchored marker BEFORE measuring so the chrome's
       // border + shadow + max-inline-size are reflected in the
-      // bounding rect, without this the measurement is from the
-      // un-styled chrome and the placement misses by a few pixels.
       if (!root.hasAttribute('data-cui-popover-side')) {
         root.setAttribute('data-cui-popover-side', 'bottom');
       }
@@ -143,7 +146,6 @@
       root.setAttribute('data-cui-popover-side', chosen);
       // Arrow offset, distance from popover's anchored edge to the
       // center of the trigger, so the arrow always sits below the
-      // originating button regardless of clamping.
       if (chosen === 'top' || chosen === 'bottom') {
         const arrowX = (tr.left + tr.width / 2) - x;
         root.style.setProperty('--ui-popover-arrow-x', Math.max(12, Math.min(arrowX, wr.width - 12)) + 'px');
@@ -152,17 +154,11 @@
         root.style.setProperty('--ui-popover-arrow-y', Math.max(12, Math.min(arrowY, wr.height - 12)) + 'px');
       }
     };
-    place();
+    if (place() === false) return;
     // Reposition on viewport resize AND on scroll, the popover is
     // position:fixed, so without these the trigger moves under the
-    // page scroll while the popover stays glued to the viewport.
-    // Listeners run via requestAnimationFrame so we get one place()
-    // per frame even on a furious wheel-spin. capture:true picks up
-    // scroll events from ANY ancestor (overflow:auto containers)
-    // without listing them explicitly. passive:true preserves
-    // smooth scrolling.
     let rafPending = false;
-    const schedulePlace = () => {
+    const schedulePlace = widget.anchorPlace = () => {
       if (rafPending) return;
       rafPending = true;
       requestAnimationFrame(() => {
@@ -176,27 +172,99 @@
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     widget.anchorResize = onResize;
     widget.anchorScroll = onScroll;
-    widget.anchorTrigger = trigger;
+    // The popover goes with where its trigger is on screen: hidden while
+    // the trigger is scrolled out of view or clipped by a box that
+    let seen = true;
+    const show = widget.anchorShow = (keep) => { root.style.visibility = seen || keep ? '' : 'hidden'; };
+    // In view means some of the trigger shows: the browser also counts a
+    // trigger touching the view, or straddling a box with no height, with
+    widget.anchorSeen = new IntersectionObserver((es) => {
+      seen = es[es.length - 1].intersectionRatio > 0;
+      show(root.contains(document.activeElement));
+      schedulePlace();
+    }, { threshold: [0, 1e-6] });
+    widget.anchorSeen.observe(trigger);
+    // A trigger removed while already out of view changes nothing the
+    // observer above reports; its size drops to nothing, and place()
+    (widget.anchorSize = new ResizeObserver(schedulePlace)).observe(trigger, { box: 'border-box' });
   };
 
   // Dismissal (Escape or an outside click) returns focus to the
   // anchored trigger when focus sat inside the closing widget, fell
-  // to the body, or rests on a tabindex=-1 swap marker the navigation
-  // machinery stamped — never a user tab stop. A control the user
-  // actually focused keeps it. fui:widget-close is every close path's
-  // single announce point and fires before teardown, so this covers
-  // each dismissal without growing the widgets module.
   document.addEventListener('fui:widget-close', (e) => {
-    const st = NS._widgets && NS._widgets[(e.detail || {}).name];
+    const closedName = (e.detail || {}).name;
+    // Own-property read: fui:widget-close is a DOM CustomEvent, so
+    // e.detail is page-script data and a name like "constructor" would
+    const st = NS._widgets
+      && Object.prototype.hasOwnProperty.call(NS._widgets, closedName)
+        ? NS._widgets[closedName]
+        : undefined;
     const at = st && st.anchorTrigger;
     if (!at) return;
     const w = st.root;
     const ae = document.activeElement;
-    if (ae === document.body || (w && w.contains && w.contains(ae)) ||
-        (ae && ae !== at && ae.getAttribute('tabindex') === '-1')) {
+    const back = ae === document.body || (w && w.contains && w.contains(ae)) ||
+        (ae && ae !== at && ae.getAttribute('tabindex') === '-1');
+    // Out of the top layer before teardown, so a hydrated root that is
+    // only re-hidden opens as a fresh popover next time.
+    if (w && w.removeAttribute) w.removeAttribute('popover');
+    st.anchorSeen?.disconnect();
+    st.anchorSize?.disconnect();
+    if (w && w.style) w.style.visibility = '';
+    if (w && w.__cuiMoved) { w.__cuiMoved = false; NS.doc.appendBody(w); }
+    if (back) {
       try { at.focus({ preventScroll: true }); } catch (_) {}
     }
   });
+
+  // A move takes an open popover out of the top layer, and a popover
+  // left out of it is not drawn: a swap's re-attach (fui:widget-open,
+  const raiseMoved = () => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      const r = st && st.root;
+      if (st?.anchorPlace && r && r.isConnected && r.hasAttribute('popover') && !r.matches(':popover-open')) st.anchorPlace();
+    }
+  };
+  document.addEventListener('fui:widget-open', (e) => { if ((e.detail || {}).reinserted) raiseMoved(); });
+  document.addEventListener('fui:widget-close', () => queueMicrotask(raiseMoved));
+
+  // An anchored popover goes with what anchored it: it closes with the
+  // auto popover that holds it, and after a navigation that took its
+  const closeIf = (gone) => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      if (st?.anchorTrigger && gone(st)) NS.closeWidget(n);
+    }
+  };
+  document.addEventListener('toggle', (e) => {
+    if (e.newState === 'closed') closeIf((st) => st.root !== e.target && e.target.contains?.(st.root));
+  }, true);
+  // A trigger the page brought back from the screen cache, marked while
+  // its popover was open, is not that popover's anchor now: its marks go.
+  window.addEventListener('gofastr:navigate', () => {
+    closeIf((st) => !st.anchorTrigger.isConnected);
+    const at = Object.values(NS._widgets || {}).map((st) => st?.anchorTrigger);
+    for (const t of document.querySelectorAll('[data-cui-popover-trigger]')) {
+      if (!at.includes(t)) { t.classList.remove('is-popover-trigger-active'); t.removeAttribute('data-cui-popover-trigger'); }
+    }
+  });
+
+  // Focus leaving a popover whose trigger is out of view hides it, read
+  // once focus has settled: a window switch keeps focus where it was.
+  document.addEventListener('focusout', () => setTimeout(() => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      st?.anchorShow?.(st.root.contains(document.activeElement));
+    }
+  }));
+
+  // A root the sheet borrowed belongs on <body>, not the page: the
+  // screen cache (envelope.js captureHTML) drops its copy, or a Back
+  NS._uncache = (el, c) => {
+    const w = '[data-cui-widget]', live = el.querySelectorAll(w);
+    c.querySelectorAll(w).forEach((n, i) => live[i].__cuiMoved && n.remove());
+  };
 
   (NS.loadedModules ||= {}).popover = true;
 })();

@@ -3,52 +3,148 @@ package crud
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
+	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
-// conn is what a statement runs on: the transaction ctx carries
-// (App.InTx, a hook's), else ch.DB. Writes join it through inTx; a read
-// on the pool inside App.InTx missed the transaction's own uncommitted
-// rows, and on a one-connection pool waited on the transaction forever.
-func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {
-	if tx, ok := db.TxFromContext(ctx); ok {
-		return tx
+// runWrite runs the write of body in inTx, or through runCreate when mayStandAlone.
+func (ch *CrudHandler) runWrite(ctx context.Context, mayStandAlone bool, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if mayStandAlone {
+		return ch.runCreate(ctx, body, fn)
 	}
-	return ch.DB
+	return ch.inTx(ctx, fn)
 }
 
-// inTx executes fn within a database transaction. On error, the transaction
-// is rolled back; otherwise it commits. A transaction in ctx, or a handler
-// whose DB is already a *sql.Tx, gets a savepoint instead, and the caller
-// owns the transaction lifecycle. An executor with neither (a mock without
-// tx support) runs fn as is.
-//
-// fn receives a derived context carrying the *sql.Tx (accessible via
-// db.TxFromContext) and a tx-bound copy of the handler, its DB field points
-// at the transaction so all queries within fn participate.
-//
-// Every write enters here, so this is where an audit operation override
-// stops: a hook that writes during a restore or purge calls back in
-// through inTx, and its write records its own operation even when it
-// names the same record.
+// runCreate runs fn inside inTx unless canSkipCreateTx allows a standalone
+// single-statement create directly on the pool.
+func (ch *CrudHandler) runCreate(ctx context.Context, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if !ch.canSkipCreateTx(ctx, body) {
+		return ch.inTx(ctx, fn)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	alone := *ch
+	alone.noRollback = true
+	if ch.Hooks != nil {
+		alone.Hooks = &hook.HookRegistry{}
+	}
+	settled, stop := outliveCancel(withoutAuditOperation(ctx), createSettleTime)
+	defer stop()
+	return fn(settled, &alone)
+}
+
+// createSettleTime is how long a create without a transaction may run on
+// after its caller cancels, and how long confirmCreate may look for its row.
+const createSettleTime = 5 * time.Second
+
+// outliveCancel is ctx, canceled grace after ctx is or by the returned stop.
+func outliveCancel(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	unwatch := context.AfterFunc(ctx, func() {
+		select {
+		case <-out.Done():
+		case <-time.After(grace):
+			cancel()
+		}
+	})
+	return out, func() {
+		unwatch()
+		cancel()
+	}
+}
+
+// confirmCreate settles what a create without a transaction answers when err
+// came of a cancel: its row when that was stored all the same, else err.
+func (ch *CrudHandler) confirmCreate(ctx context.Context, body map[string]any, cols []string, err error) (map[string]any, error) {
+	if !ch.noRollback || ctx.Err() == nil {
+		return nil, err
+	}
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), createSettleTime)
+	defer stop()
+	where, key := ch.keyCond(ch.colKeyVals(body))
+	sqlStr, args := query.Select(cols...).From(ch.Entity.GetTable()).Where(where, key...).Build()
+	row, lookupErr := ch.scanOne(ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...), cols)
+	if errors.Is(lookupErr, sql.ErrNoRows) {
+		return nil, err
+	}
+	if lookupErr != nil {
+		return nil, fmt.Errorf("%w (the row may be stored; looking for it failed: %w)", err, lookupErr)
+	}
+	return row, nil
+}
+
+// canSkipCreateTx reports whether a single-row create needs no enclosing
+// transaction: no ambient tx, no BeforeCreate/AfterCreate hooks (audit logs
+// register AfterCreate), no cascade writes, no belongs_to reference lookups,
+// no uploaded files (whose cleanup relies on rollback if scanning the insert
+// fails), no transactional outbox or live change sink, no owner/tenant
+// row-stamping or read-scope re-query after INSERT, and every key column is a
+// UUID made here, so refuseNullKey cannot roll back after INSERT and
+// confirmCreate finds no row but this one.
+func (ch *CrudHandler) canSkipCreateTx(ctx context.Context, body map[string]any) bool {
+	if ch.inTransaction(ctx) || ch.hasTxCreateExtras() || ch.hasCreateHooks() {
+		return false
+	}
+	if len(uploadedKeys(ctx)) > 0 || ch.hasCascadeWrites(body) || !ch.snapshot().autoKeys {
+		return false
+	}
+	return !ch.needsCreateScopeReads(ctx)
+}
+
+func (ch *CrudHandler) hasTxCreateExtras() bool {
+	if ch.Outbox != nil || ch.changes != nil || ch.Entity == nil {
+		return true
+	}
+	sc := ch.Entity.Config.Scope
+	return sc != nil && (sc.OwnerField != "" || sc.MultiTenant)
+}
+
+func (ch *CrudHandler) hasCreateHooks() bool {
+	if ch.Hooks == nil {
+		return false
+	}
+	return len(ch.Hooks.HooksFor(hook.BeforeCreate)) > 0 || len(ch.Hooks.HooksFor(hook.AfterCreate)) > 0
+}
+
+func (ch *CrudHandler) needsCreateScopeReads(ctx context.Context) bool {
+	if serverWrites(ctx) {
+		return false
+	}
+	if ch.Registry != nil && len(ch.referenceRelations()) > 0 {
+		return true
+	}
+	nobody := context.Background() // exempt from no scope
+	return len(readScopeFilters(nobody, ch.Entity, ch.Registry)) > 0
+}
+
+// conn is the transaction ctx carries, else ch.DB, through the cache.
+func (ch *CrudHandler) conn(ctx context.Context) DBExecutor {
+	ex := ch.DB
+	if tx, ok := db.TxFromContext(ctx); ok {
+		ex = tx
+	}
+	return ch.stmts.On(ex)
+}
+
+// pool is ch.DB through the handler's statement cache.
+func (ch *CrudHandler) pool() DBExecutor { return ch.stmts.On(ch.DB) }
+
+// inTx runs fn in a transaction, or in a savepoint of the one ctx or
+// ch.DB already holds, with a handler bound to it.
 func (ch *CrudHandler) inTx(ctx context.Context, fn func(ctx context.Context, ch *CrudHandler) error) error {
 	ctx = withoutAuditOperation(ctx)
-	// Reuse an ambient transaction already in the context (e.g. one opened by
-	// App.InTx). This is what lets several CRUD operations, and any
-	// hand-written query-builder SQL run on the same tx, compose into one
-	// atomic unit: the operation joins the outer transaction and the outer
-	// owner commits or rolls back. We must NOT begin a nested tx or commit here.
-	// The operation runs under a savepoint, so one that fails undoes its own
-	// writes: a caller that handles the error and commits keeps only what
-	// succeeded, and on Postgres the failed statement does not abort the
-	// outer transaction.
 	if tx, ok := db.TxFromContext(ctx); ok {
 		opCtx, held := holdCascadeEmits(ctx)
 		if err := db.InSavepoint(opCtx, tx, func(ctx context.Context, tx *sql.Tx) error {
 			txCh := *ch
+			txCh.root = ch.dialectHandle()
 			txCh.DB = tx
 			return fn(ctx, &txCh)
 		}); err != nil {
@@ -57,13 +153,6 @@ func (ch *CrudHandler) inTx(ctx context.Context, fn func(ctx context.Context, ch
 		held.release(ctx, ch.DB)
 		return nil
 	}
-	// A handler bound to a caller's transaction (ch.DB is the *sql.Tx)
-	// runs the operation under a savepoint too: run straight on the
-	// transaction, a batch whose third item failed left the first two
-	// written for a caller that handled the error and committed. Its
-	// live-bus events still go out once the operation succeeds: nothing
-	// tells this handler when, or whether, the caller commits, which is
-	// what a context-carried transaction (App.InTx) is for.
 	if tx, ok := ch.DB.(*sql.Tx); ok {
 		opCtx, held := holdCascadeEmits(ctx)
 		if err := db.InSavepoint(opCtx, tx, func(ctx context.Context, _ *sql.Tx) error {
@@ -88,12 +177,9 @@ func (ch *CrudHandler) inTx(ctx context.Context, fn func(ctx context.Context, ch
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	txCh := *ch
+	txCh.root = ch.dialectHandle()
 	txCh.DB = tx
 	txCtx, queue := db.WithTxQueue(ctx, tx)
-	// The deferred rollback guarantees the tx is closed on EVERY exit path,
-	// including a panicking hook inside fn: without it the panic unwinds
-	// past both Rollback and Commit and the pooled connection (plus any row
-	// locks) leaks until the finalizer. Mirrors App.InTx.
 	committed := false
 	defer func() {
 		if !committed {
@@ -107,22 +193,11 @@ func (ch *CrudHandler) inTx(ctx context.Context, fn func(ctx context.Context, ch
 		return err
 	}
 	committed = true
-	// Emissions staged inside the tx (e.g. a hook calling another entity's
-	// CreateOne with the tx context) fire only now, on confirmed commit;
-	// every other exit path drops the queue with the rollback.
 	queue.RunAfterCommit()
 	return nil
 }
 
-// cascadeEmits holds what a cascade's child writes announce until the
-// operation they belong to has succeeded. A child write runs on the
-// operation's transaction, so its handler is bound to the *sql.Tx and
-// EmitEvent has no pool to confirm the write against: it published at
-// once, and a cascade that failed on a later item had already announced
-// the first child. An operation inTx owns parks those emissions on its
-// commit queue, which drops them with the rollback; an operation that
-// joins a caller's transaction with no queue, or runs on a handler bound
-// to one, holds them here and releases them only when it succeeds.
+// cascadeEmits holds a cascade's child events until the operation succeeds.
 type cascadeEmits struct {
 	mu      sync.Mutex
 	pending []cascadeEmit
@@ -137,18 +212,11 @@ type cascadeEmit struct {
 
 type cascadeEmitsKey struct{}
 
-// holdCascadeEmits gives the operation about to run a collector.
 func holdCascadeEmits(ctx context.Context) (context.Context, *cascadeEmits) {
 	held := &cascadeEmits{}
 	return context.WithValue(ctx, cascadeEmitsKey{}, held), held
 }
 
-// emitCascade announces a cascade child's write. A commit queue in ctx
-// comes first: it holds the emission until commit and drops it when the
-// savepoint or transaction rolls back, and the transaction it belongs to
-// can commit on its own even if an enclosing held operation fails. Under a
-// collector the emission waits for the operation to succeed; otherwise it
-// goes out as EmitEvent sends it.
 func (ch *CrudHandler) emitCascade(ctx context.Context, eventType string, record any) {
 	if _, queued := db.CommitQueueFromContext(ctx); !queued {
 		if held, ok := ctx.Value(cascadeEmitsKey{}).(*cascadeEmits); ok {
@@ -162,12 +230,6 @@ func (ch *CrudHandler) emitCascade(ctx context.Context, eventType string, record
 	ch.EmitEvent(ctx, eventType, record)
 }
 
-// release sends what the succeeded operation held. Inside an enclosing
-// operation that also holds (a hook's write within a cascade), the
-// emissions join that operation's and wait for it. Otherwise each goes
-// out on a handler bound to base, the operation's own connection: on a
-// pool, EmitEvent confirms the write once the caller's transaction ends,
-// the check the operation's own record gets.
 func (held *cascadeEmits) release(ctx context.Context, base DBExecutor) {
 	if held == nil {
 		return

@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -54,40 +54,36 @@ const observeVitalsJS = `(() => {
   }});
 })()`
 
-func observeVitals() chromedp.Action {
-	return chromedp.Tasks{
-		page.BringToFront(),
-		network.SetCacheDisabled(true),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(observeVitalsJS).Do(ctx)
-			return err
-		}),
+func observeVitals(ctx context.Context) error {
+	if _, err := chromedp.Call(ctx, page.BringToFront, cdp.Empty{}); err != nil {
+		return err
 	}
-}
-
-func awaitPromise(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-	return p.WithAwaitPromise(true)
+	if _, err := chromedp.Call(ctx, network.SetCacheDisabled, network.SetCacheDisabledParams{CacheDisabled: true}); err != nil {
+		return err
+	}
+	_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: observeVitalsJS})
+	return err
 }
 
 // Input ends LCP observation. Give late content a chance to cross
 // the 2.5 s budget before reading the document and moving focus.
-func waitForPaint() chromedp.Action {
-	return chromedp.Evaluate(`new Promise(resolve => setTimeout(() => resolve(true),
-			Math.max(500, 3000 - performance.now())))`, nil, awaitPromise)
+func waitForPaint() chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](`new Promise(resolve => setTimeout(() => resolve(true),
+			Math.max(500, 3000 - performance.now())))`, chromedp.EvalAwaitPromise)
 }
 
 func measureVitals(ctx context.Context) (*contracts.CoreWebVitals, error) {
-	var values contracts.CoreWebVitals
-	err := chromedp.Run(ctx,
-		chromedp.KeyEvent(kb.Tab),
-		chromedp.Evaluate(`(async () => {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+		return nil, err
+	}
+	values, err := chromedp.Run(ctx, chromedp.Evaluate[contracts.CoreWebVitals](`(async () => {
 			const read = window.__gofastrAuditVitals;
 			const until = performance.now() + 1500;
 			do {
 				await new Promise(resolve => setTimeout(resolve, 100));
 			} while (read().inpMs === null && performance.now() < until);
 			return read();
-		})()`, &values, awaitPromise),
+		})()`, chromedp.EvalAwaitPromise),
 	)
 	return &values, err
 }

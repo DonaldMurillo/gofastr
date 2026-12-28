@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 	"unsafe"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/ffi"
@@ -89,7 +88,7 @@ func validActivationScheme(s string) bool {
 }
 
 func validActivationURL(raw, scheme string) bool {
-	if len(raw) == 0 || len(raw) > activationURLLimit || !utf8.ValidString(raw) || strings.IndexByte(raw, 0) >= 0 {
+	if len(raw) == 0 || len(raw) > activationURLLimit || !textsafe.Storable(raw) {
 		return false
 	}
 	u, err := url.Parse(raw)
@@ -192,6 +191,20 @@ func (d *activationDelivery) drain() {
 	}
 }
 
+// deliverOnGoroutine runs a host callback on its own goroutine behind a
+// recover, so a panicking menu or settings handler drops that one event
+// instead of the desktop process (the darwin shell's spelling).
+func deliverOnGoroutine(fn func()) {
+	go func() {
+		defer func() {
+			if v := recover(); v != nil {
+				slog.Default().Error("desktop/linux: callback panicked", "panic", textsafe.Recovered(v))
+			}
+		}()
+		fn()
+	}()
+}
+
 // A host callback can panic; it must not tear down the broker or process.
 func deliverActivation(raw string, onURL func(string), focus func()) {
 	defer func() {
@@ -286,7 +299,7 @@ func (b *activationBroker) run(urls []string) {
 // Requiring an existing local bus avoids GIO's autolaunch fallback and remote
 // transports. No session bus is created and no desktop preferences are changed.
 func validActivationAddress(address string) bool {
-	if address == "" || len(address) > 4096 || !utf8.ValidString(address) || strings.IndexByte(address, 0) >= 0 {
+	if address == "" || len(address) > 4096 || !textsafe.Storable(address) {
 		return false
 	}
 	for _, entry := range strings.Split(address, ";") {
@@ -664,27 +677,29 @@ var activationGIO struct {
 func loadActivationGIO() error {
 	activationGIO.Do(func() {
 		activationGIO.symbols = make(map[string]uintptr)
-		for library, names := range map[string][]string{
+		activationGIO.err = loadSymbols(activationGIO.symbols, map[string][]string{
 			"libglib-2.0.so.0":    {"g_main_context_new", "g_main_context_unref", "g_main_context_get_thread_default", "g_main_context_pending", "g_main_context_iteration", "g_main_context_push_thread_default", "g_main_context_pop_thread_default", "g_main_loop_new", "g_main_loop_run", "g_main_loop_quit", "g_main_loop_unref", "g_idle_source_new", "g_source_set_priority", "g_source_set_callback", "g_source_attach", "g_source_unref", "g_error_free", "g_free", "g_variant_type_new", "g_variant_type_free", "g_variant_new_string", "g_variant_new_uint32", "g_variant_new_tuple", "g_variant_ref_sink", "g_variant_unref", "g_variant_get_string", "g_variant_get_uint32", "g_variant_get_child_value"},
 			"libgobject-2.0.so.0": {"g_object_unref", "g_signal_connect_data", "g_signal_handler_disconnect", "g_cclosure_new", "g_closure_ref", "g_closure_sink", "g_closure_unref", "g_closure_set_meta_marshal", "g_closure_add_finalize_notifier", "g_value_get_variant", "g_value_get_object"},
 			"libgio-2.0.so.0":     {"g_cancellable_new", "g_cancellable_cancel", "g_dbus_is_supported_address", "g_dbus_error_get_remote_error", "g_dbus_connection_new_for_address_sync", "g_dbus_connection_set_exit_on_close", "g_dbus_connection_is_closed", "g_dbus_connection_register_object_with_closures", "g_dbus_connection_unregister_object", "g_dbus_connection_call_sync", "g_dbus_connection_close_sync", "g_dbus_connection_close", "g_dbus_node_info_new_for_xml", "g_dbus_node_info_lookup_interface", "g_dbus_node_info_unref", "g_dbus_method_invocation_return_value", "g_dbus_method_invocation_return_dbus_error"},
-		} {
-			handle, err := gtk.DlopenGlobal(library)
-			if err != nil {
-				activationGIO.err = err
-				return
-			}
-			for _, name := range names {
-				p, e := gtk.Dlsym(handle, name)
-				if e != nil {
-					activationGIO.err = e
-					return
-				}
-				activationGIO.symbols[name] = p
-			}
-		}
+		})
 	})
 	return activationGIO.err
+}
+
+// loadSymbols opens each library and adds the address of every name listed for it.
+func loadSymbols(symbols map[string]uintptr, libraries map[string][]string) error {
+	for library, names := range libraries {
+		handle, err := gtk.DlopenGlobal(library)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if symbols[name], err = gtk.Dlsym(handle, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Returning the buffer from a non-inlined allocator forces heap storage. These

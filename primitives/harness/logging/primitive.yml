@@ -1,0 +1,39 @@
+primitive: harness.logging
+summary: The harness's own operational log, separate from the per-session event log - a Logger writing one JSON object per line with a default level and per-component overrides, and a DailyFileWriter appending to harness-YYYYMMDD.log.
+code:
+  - framework/experimental/harness/logging/
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: component-level-overrides-default
+    rule: A record is written only when its level is at or above the logger component's override, or the default level when the component has none.
+    enforced_by:
+      - test: framework/experimental/harness/logging.TestPerComponentLevel
+      - test: framework/experimental/harness/logging.TestLevelFiltering
+  - id: daily-file-refuses-symlink
+    rule: DailyFileWriter.Write returns an error and writes nothing when the day's file is a symlink.
+    enforced_by:
+      - test: framework/experimental/harness/logging.TestDailyWriterRedSymlinkRefused
+  - id: daily-file-owner-only
+    rule: DailyFileWriter leaves the day's file at mode 0600 after opening it, tightening a file that already existed with a wider mode.
+    enforced_by:
+      - test: framework/experimental/harness/logging.TestDailyWriterRedSymlinkRefused
+decisions:
+  - id: chmod-the-handle
+    date: 2026-11-18
+    status: accepted
+    decision: The day's file is opened through fileperm.OpenOwnerOnly, which tightens the opened handle to owner-only (0600, or an owner-only DACL on Windows) every time it opens the file.
+    rejected:
+      - option: Rely on the 0600 mode passed to OpenFile.
+        why: The mode applies only when the file is created, so a file left at 0644 by an operator, a restored backup or umask keeps receiving log lines world-readable.
+    upholds: [daily-file-owner-only]
+  - id: lstat-refusal
+    date: 2026-11-18
+    status: accepted
+    decision: The symlink check is fileperm.OpenNoFollow's, shared with kiln's journal and battery/log's file sink - an Lstat refusal on every platform, and O_NOFOLLOW where the platform has it to close the race between the Lstat and the open.
+    rejected:
+      - option: O_NOFOLLOW alone, as battery/log had it.
+        why: It is not portable to every platform the harness builds for, so Windows refused nothing.
+      - option: The Lstat alone, as this package and kiln had it.
+        why: A symlink swapped in between the Lstat and the open is followed.
+    upholds: [daily-file-refuses-symlink]

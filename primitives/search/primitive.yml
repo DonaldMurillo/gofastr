@@ -1,0 +1,41 @@
+primitive: search
+summary: Keyword search documents and exact field filters across memory, SQLite and Postgres, with the Backend interface, its lifecycle adapter, owner erasure and the query sanitizing every backend shares.
+code:
+  - battery/search/
+docs:
+  - framework/docs/content/search.md
+on_change:
+  - A matching rule changed in one backend changes in the other two, or search.md says where they differ.
+invariants:
+  - id: reject-nul-in-fields-and-filters
+    rule: The built-in search backends refuse NUL bytes in encoded document field keys and string values and in exact field filter keys and values before indexing or searching.
+    enforced_by:
+      - test: battery/search.TestSearchFieldNULParity
+  - id: sql-erasers-key-on-owner
+    rule: The SQL backends register a datexport eraser per table, the SQLite prefix companion included, that deletes rows by the owner column.
+    enforced_by:
+      - test: battery/search.TestEraseRemovesSQLiteDocuments
+      - test: battery/search.TestEraseRemovesPostgresDocuments
+  - id: query-terms-are-capped
+    rule: queryTerms keeps at most maxQueryTerms (64) distinct sanitized terms, and every backend queries with it.
+    enforced_by:
+      - test: battery/search.TestBuildTsQueryBounded
+      - test: battery/search.TestBuildFts5QueryBounded
+      - test: battery/search.TestSearchQueryTermsBounded
+  - id: final-query-term-is-the-prefix-term
+    rule: Within the maxQueryTerms budget, queryTerms drops repeated terms but ends with the query's final term, the one every backend prefix-matches, even when that term repeats an earlier one; the earlier copy stays an exact term.
+    enforced_by:
+      - test: battery/search.TestSearchMatchParity
+twins:
+  - job: Match a sanitized query against indexed documents with Type and FieldEquals filters, the empty query matching all and a punctuation-only one none.
+    why: Each backend matches in its own engine (a Go word scan, a Postgres tsvector query and an SQLite FTS5 MATCH), so the matching cannot be one function; only queryTerms is shared, and Postgres's language config still drops stop words the other two keep.
+    status: apart
+    parity:
+      - battery/search.TestSearchMatchParity
+    sites:
+      - path: battery/search/memory.go
+        note: Memory.Search, scoreTerms and matchesFields.
+      - path: battery/search/postgres.go
+        note: PostgresSearch.Search and searchAll.
+      - path: battery/search/sqlite.go
+        note: SQLiteFTS.Search, searchAll and appendFilters.

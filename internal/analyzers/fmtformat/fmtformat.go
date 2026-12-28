@@ -1,54 +1,21 @@
-// Package fmtformat catches URL-encoder output (url.Values.Encode,
-// url.QueryEscape, url.PathEscape) becoming part of a fmt format
-// string. Encoders EMIT %XX escape sequences; fmt reads every '%' as a
-// directive start, so an encoded query concatenated with verb literals
-// ("sort=%s&dir=%s") produces a pattern whose verbs are shifted or
-// consumed by the escapes — %!s(MISSING), misaligned arguments,
-// corrupted hrefs. Real instance: framework/ui patternWith built
-// "?q=a%26b&sort=%s&dir=%s" and every DataTable sort href rendered
-// garbage (pinned by TestSortHrefCarryPatternFmtSafe on the redtest
-// branch).
-//
-// Lane: vettool (type-aware), NOT the contracts pattern lane. Encoder
-// and sink identification require types.Info package/type identity —
-// import aliases (u "net/url", f "fmt") defeat string-pattern rules,
-// which is the bypass class that puts type-dependent invariants in
-// this lane (cf. mapwriter). A pattern-shaped port would both
-// over-match and duplicate.
-//
-// Sanctioned postures that stay silent:
-//   - %%-double the encoded segment before concatenation
-//     (strings.ReplaceAll(enc, "%", "%%")) — taint never flows through
-//     unrelated calls, so a helper that doubles returns clean values.
-//   - consume the verb with strings.Replace instead of fmt — only fmt
-//     format positions are sinks.
-//
-// Two diagnostics, both intra-package:
-//
-//  1. SINK: a tainted expression (encoder call, concatenation of one,
-//     an assignment of one, or a call to a same-package helper whose
-//     RETURN expressions are tainted) in the FORMAT argument of a fmt
-//     call.
-//
-//  2. CALLSITE: a call to a tainted-return helper passing a string
-//     literal that contains a fmt verb — the builder shape; this fires
-//     where encoder output is joined with verb literals, even when the
-//     eventual Sprintf sink lives in another package behind a struct
-//     field. Direct concatenation is deliberately NOT flagged: a local
-//     pattern built and consumed by strings.Replace is a sanctioned
-//     posture, indistinguishable at the concat site from a bug.
+// Package fmtformat reports URL-encoder output (url.Values.Encode,
+// url.QueryEscape, url.PathEscape) that reaches a fmt format string,
+// where its %XX escapes are read as verbs. Pass the encoded value as a
+// value argument, or double its percent signs before formatting with it.
 package fmtformat
 
 import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"strings"
+	"maps"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-const Doc = "report URL-encoded values concatenated with fmt verbs or used as fmt formats"
+const Doc = "report URL-encoded values used as fmt format strings"
 
 var Analyzer = &analysis.Analyzer{
 	Name: "fmtformat",
@@ -64,110 +31,320 @@ var fmtFormatArg = map[string]int{
 }
 
 func run(pass *analysis.Pass) (any, error) {
-	// Pass A: which functions RETURN tainted strings? Computed from
-	// return expressions with only local taint (encoders + local
-	// assignment flow); helper-call taint is excluded here so taint
-	// provenance stays one level deep and doubling helpers stay clean.
-	returnsTainted := map[string]bool{}
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				if fnReturnsTainted(pass, fd.Body) {
-					returnsTainted[fd.Name.Name] = true
-				}
-			}
-		}
-	}
-	// Pass B: diagnostics.
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				diagnose(pass, fd.Body, returnsTainted)
-			}
-		}
+	funcs := pathflow.FuncsWithBodies(pass)
+	returnsTainted := collectTaintedReturns(pass, funcs)
+	for _, fd := range funcs {
+		walkTaint(pass, fd, returnsTainted, func(call *ast.CallExpr, tainted *taintState) {
+			checkFmtCall(pass, call, returnsTainted, tainted)
+		})
 	}
 	return nil, nil
 }
 
-// fnReturnsTainted reports whether any return expression is tainted
-// under local flow only.
-func fnReturnsTainted(pass *analysis.Pass, body *ast.BlockStmt) bool {
-	tainted := map[string]bool{}
-	ret := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch st := n.(type) {
-		case *ast.AssignStmt:
-			for i, rhs := range st.Rhs {
-				if taint(pass, rhs, nil, tainted) != nil && i < len(st.Lhs) {
-					if id, ok := st.Lhs[i].(*ast.Ident); ok {
-						tainted[id.Name] = true
-					}
-				}
+func collectTaintedReturns(pass *analysis.Pass, funcs []*ast.FuncDecl) map[*types.Func]uint64 {
+	out := map[*types.Func]uint64{}
+	for collectTaintedPass(pass, funcs, out) {
+	}
+	return out
+}
+
+func collectTaintedPass(pass *analysis.Pass, funcs []*ast.FuncDecl, out map[*types.Func]uint64) bool {
+	changed := false
+	for _, fd := range funcs {
+		fn, ok := pass.TypesInfo.Defs[fd.Name].(*types.Func)
+		if !ok {
+			continue
+		}
+		mask := walkTaint(pass, fd, out, func(*ast.CallExpr, *taintState) {})
+		if mask&^out[fn] != 0 {
+			out[fn] |= mask
+			changed = true
+		}
+	}
+	return changed
+}
+
+type taintState struct {
+	objs      map[types.Object]bool
+	litMasks  map[*ast.FuncLit]uint64
+	discarded map[*ast.FuncLit]bool
+	frames    []*funcFrame
+}
+
+type funcFrame struct {
+	lit     *ast.FuncLit
+	results *ast.FieldList
+	branch  int
+	mask    uint64
+	after   map[types.Object]bool
+}
+
+func (s *taintState) frame() *funcFrame { return s.frames[len(s.frames)-1] }
+
+func (s *taintState) enter(n ast.Node) {
+	if lit, ok := n.(*ast.FuncLit); ok {
+		s.frames = append(s.frames, &funcFrame{lit: lit, results: lit.Type.Results, after: maps.Clone(s.objs)})
+		return
+	}
+	s.frame().branch += branchDelta(n)
+}
+
+func (s *taintState) leave(n ast.Node) {
+	if _, ok := n.(*ast.FuncLit); !ok {
+		s.frame().branch -= branchDelta(n)
+		return
+	}
+	s.keepTaintAfterLiteral()
+	f := s.frame()
+	s.frames = s.frames[:len(s.frames)-1]
+	s.litMasks[f.lit] = f.mask
+	s.objs = f.after
+}
+
+func (s *taintState) keepTaintAfterLiteral() {
+	if f := s.frame(); f.lit != nil && !s.discarded[f.lit] {
+		maps.Copy(f.after, s.objs)
+	}
+}
+
+func branchDelta(n ast.Node) int {
+	switch n.(type) {
+	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return 1
+	}
+	return 0
+}
+
+func discardedLits(pass *analysis.Pass, body *ast.BlockStmt) map[*ast.FuncLit]bool {
+	out := map[*ast.FuncLit]bool{}
+	held := map[types.Object]*ast.FuncLit{}
+	discards := map[*ast.Ident]bool{}
+	bind := func(name *ast.Ident, value ast.Expr) {
+		value = ast.Unparen(value)
+		lit, isLit := value.(*ast.FuncLit)
+		id, isIdent := value.(*ast.Ident)
+		switch {
+		case name.Name == "_" && isLit:
+			out[lit] = true
+		case name.Name == "_" && isIdent:
+			discards[id] = true
+		case isLit:
+			if obj := pass.TypesInfo.Defs[name]; obj != nil {
+				held[obj] = lit
 			}
-		case *ast.ReturnStmt:
-			for _, r := range st.Results {
-				if taint(pass, r, nil, tainted) != nil {
-					ret = true
-				}
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		bindFuncLits(n, bind)
+		return true
+	})
+	for _, lit := range held {
+		out[lit] = true
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && !discards[id] {
+			if lit := held[pass.TypesInfo.Uses[id]]; lit != nil {
+				delete(out, lit)
 			}
 		}
 		return true
 	})
-	return ret
+	return out
 }
 
-func diagnose(pass *analysis.Pass, body *ast.BlockStmt, returnsTainted map[string]bool) {
-	tainted := map[string]bool{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch st := n.(type) {
-		case *ast.AssignStmt:
-			for i, rhs := range st.Rhs {
-				markWriterReceiver(pass, rhs, returnsTainted, tainted)
-				if taint(pass, rhs, returnsTainted, tainted) != nil && i < len(st.Lhs) {
-					if id, ok := st.Lhs[i].(*ast.Ident); ok {
-						tainted[id.Name] = true
-					}
-					if _, ok := st.Lhs[i].(*ast.SelectorExpr); ok && taintedVerbConcat(pass, rhs, returnsTainted, tainted) {
-						pass.Reportf(rhs.Pos(), "fmtformat: URL-encoded value concatenated with fmt verbs into a handed-onward pattern; %%XX escapes act as verbs wherever this is formatted — %%-double the encoded segment or consume the verb without fmt")
-					}
-				}
-			}
-		case *ast.ExprStmt:
-			markWriterReceiver(pass, st.X, returnsTainted, tainted)
-		case *ast.KeyValueExpr:
-			if taintedVerbConcat(pass, st.Value, returnsTainted, tainted) {
-				pass.Reportf(st.Value.Pos(), "fmtformat: URL-encoded value concatenated with fmt verbs into a handed-onward pattern; %%XX escapes act as verbs wherever this is formatted — %%-double the encoded segment or consume the verb without fmt")
-			}
-		case *ast.ReturnStmt:
-			for _, r := range st.Results {
-				if taintedVerbConcat(pass, r, returnsTainted, tainted) {
-					pass.Reportf(r.Pos(), "fmtformat: URL-encoded value concatenated with fmt verbs into a handed-onward pattern; %%XX escapes act as verbs wherever this is formatted — %%-double the encoded segment or consume the verb without fmt")
-				}
-			}
-		case *ast.CallExpr:
-			if key, argIdx := fmtCall(pass, st); key != "" && argIdx < len(st.Args) {
-				if taint(pass, st.Args[argIdx], returnsTainted, tainted) != nil {
-					pass.Reportf(st.Pos(), "fmtformat: URL-encoded value in the %s format string; %%XX escapes act as verbs — pass it as a value argument or %%-double it", key)
-				}
-			}
-			if id, ok := st.Fun.(*ast.Ident); ok && returnsTainted[id.Name] {
-				for _, a := range st.Args {
-					if lit, ok := ast.Unparen(a).(*ast.BasicLit); ok && literalHasVerb(lit) {
-						pass.Reportf(st.Pos(), "fmtformat: %s returns URL-encoded output and this call joins it with fmt verbs; %%XX escapes will act as verbs if the result becomes a format — %%-double inside the helper or at the join", id.Name)
-						break
-					}
-				}
+func bindFuncLits(n ast.Node, bind func(name *ast.Ident, value ast.Expr)) {
+	switch st := n.(type) {
+	case *ast.AssignStmt:
+		if len(st.Lhs) != len(st.Rhs) {
+			return
+		}
+		for i, lhs := range st.Lhs {
+			if name, ok := lhs.(*ast.Ident); ok {
+				bind(name, st.Rhs[i])
 			}
 		}
-		return true
-	})
+	case *ast.ValueSpec:
+		for i, value := range st.Values {
+			if len(st.Names) == len(st.Values) {
+				bind(st.Names[i], value)
+			}
+		}
+	}
 }
 
-// markWriterReceiver marks x tainted when e is a call of the shape
-// receiver.WriteString(arg) with a tainted argument: the builder object
-// (strings.Builder and like-shaped writers) accumulates encoded bytes;
-// its later zero-arg String() renders them.
-func markWriterReceiver(pass *analysis.Pass, e ast.Expr, rt, tainted map[string]bool) {
+func walkTaint(pass *analysis.Pass, fd *ast.FuncDecl, returnsTainted map[*types.Func]uint64, onCall func(*ast.CallExpr, *taintState)) uint64 {
+	outer := &funcFrame{results: fd.Type.Results}
+	tainted := &taintState{
+		objs:      map[types.Object]bool{},
+		litMasks:  map[*ast.FuncLit]uint64{},
+		discarded: discardedLits(pass, fd.Body),
+		frames:    []*funcFrame{outer},
+	}
+	var stack []ast.Node
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if n != nil {
+			stack = append(stack, n)
+			tainted.enter(n)
+			return true
+		}
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		tainted.leave(top)
+		if call, ok := top.(*ast.CallExpr); ok {
+			onCall(call, tainted)
+		}
+		recordTaint(pass, top, returnsTainted, tainted)
+		return false
+	})
+	return outer.mask
+}
+
+func recordTaint(pass *analysis.Pass, n ast.Node, returnsTainted map[*types.Func]uint64, tainted *taintState) {
+	switch st := n.(type) {
+	case *ast.AssignStmt:
+		recordTaintedAssigns(pass, st, returnsTainted, tainted, tainted.frame().branch == 0 && st.Tok == token.ASSIGN)
+	case *ast.ValueSpec:
+		recordTaintedValueSpec(pass, st, returnsTainted, tainted)
+	case *ast.ExprStmt:
+		markWriterReceiver(pass, st.X, returnsTainted, tainted)
+	case *ast.ReturnStmt:
+		f := tainted.frame()
+		f.mask |= returnTaintMask(pass, st, f.results, returnsTainted, tainted)
+		tainted.keepTaintAfterLiteral()
+	}
+}
+
+func returnTaintMask(pass *analysis.Pass, st *ast.ReturnStmt, results *ast.FieldList, returnsTainted map[*types.Func]uint64, tainted *taintState) uint64 {
+	if len(st.Results) == 0 {
+		return namedReturnMask(pass, results, tainted)
+	}
+	if len(st.Results) == 1 {
+		return exprTaintMask(pass, st.Results[0], returnsTainted, tainted)
+	}
+	var mask uint64
+	for i, r := range st.Results {
+		if i < 64 && taint(pass, r, returnsTainted, tainted) != nil {
+			mask |= 1 << i
+		}
+	}
+	return mask
+}
+
+func namedReturnMask(pass *analysis.Pass, results *ast.FieldList, tainted *taintState) uint64 {
+	if results == nil {
+		return 0
+	}
+	var mask uint64
+	idx := 0
+	for _, f := range results.List {
+		for _, name := range f.Names {
+			if idx < 64 {
+				if obj := pass.TypesInfo.ObjectOf(name); obj != nil && tainted.objs[obj] {
+					mask |= 1 << idx
+				}
+			}
+			idx++
+		}
+	}
+	return mask
+}
+
+func exprTaintMask(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]uint64, tainted *taintState) uint64 {
+	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok {
+		if m := calleeReturnMask(pass, call, returnsTainted, tainted); m != 0 {
+			return m
+		}
+	}
+	if taint(pass, e, returnsTainted, tainted) != nil {
+		return 1
+	}
+	return 0
+}
+
+func calleeReturnMask(pass *analysis.Pass, call *ast.CallExpr, returnsTainted map[*types.Func]uint64, tainted *taintState) uint64 {
+	if lit, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
+		return tainted.litMasks[lit]
+	}
+	if fn := calledFunc(pass, call); fn != nil {
+		return returnsTainted[fn]
+	}
+	return 0
+}
+
+func recordTaintedAssigns(pass *analysis.Pass, st *ast.AssignStmt, returnsTainted map[*types.Func]uint64, tainted *taintState, canClear bool) {
+	for _, rhs := range st.Rhs {
+		markWriterReceiver(pass, rhs, returnsTainted, tainted)
+	}
+	slots := rhsTaintSlots(pass, len(st.Lhs), st.Rhs, returnsTainted, tainted)
+	for i, lhs := range st.Lhs {
+		id, ok := lhs.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		updateTaintObj(pass.TypesInfo.ObjectOf(id), i < len(slots) && slots[i], canClear, tainted)
+	}
+}
+
+func recordTaintedValueSpec(pass *analysis.Pass, spec *ast.ValueSpec, returnsTainted map[*types.Func]uint64, tainted *taintState) {
+	for _, rhs := range spec.Values {
+		markWriterReceiver(pass, rhs, returnsTainted, tainted)
+	}
+	slots := rhsTaintSlots(pass, len(spec.Names), spec.Values, returnsTainted, tainted)
+	for i, name := range spec.Names {
+		updateTaintObj(pass.TypesInfo.ObjectOf(name), i < len(slots) && slots[i], false, tainted)
+	}
+}
+
+func rhsTaintSlots(pass *analysis.Pass, lhsCount int, rhs []ast.Expr, returnsTainted map[*types.Func]uint64, tainted *taintState) []bool {
+	slots := make([]bool, lhsCount)
+	if len(rhs) == 1 && lhsCount > 1 {
+		mask := exprTaintMask(pass, rhs[0], returnsTainted, tainted)
+		for i := 0; i < lhsCount && i < 64; i++ {
+			slots[i] = (mask & (1 << i)) != 0
+		}
+		return slots
+	}
+	for i, e := range rhs {
+		if i < lhsCount {
+			slots[i] = taint(pass, e, returnsTainted, tainted) != nil
+		}
+	}
+	return slots
+}
+
+func updateTaintObj(obj types.Object, isTainted, canClear bool, tainted *taintState) {
+	if obj == nil {
+		return
+	}
+	if isTainted {
+		tainted.objs[obj] = true
+		return
+	}
+	if canClear {
+		delete(tainted.objs, obj)
+	}
+}
+
+func anyTainted(pass *analysis.Pass, exprs []ast.Expr, returnsTainted map[*types.Func]uint64, tainted *taintState) bool {
+	for _, e := range exprs {
+		if taint(pass, e, returnsTainted, tainted) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func checkFmtCall(pass *analysis.Pass, call *ast.CallExpr, returnsTainted map[*types.Func]uint64, tainted *taintState) {
+	key, argIdx := fmtCall(pass, call)
+	if key == "" || argIdx >= len(call.Args) {
+		return
+	}
+	if taint(pass, call.Args[argIdx], returnsTainted, tainted) != nil {
+		pass.Reportf(call.Pos(), "fmtformat: URL-encoded value in the %s format string; %%XX escapes act as verbs — pass it as a value argument or %%-double it", key)
+	}
+}
+
+func markWriterReceiver(pass *analysis.Pass, e ast.Expr, rt map[*types.Func]uint64, tainted *taintState) {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
 		return
@@ -176,98 +353,92 @@ func markWriterReceiver(pass *analysis.Pass, e ast.Expr, rt, tainted map[string]
 	if !ok || sel.Sel.Name != "WriteString" {
 		return
 	}
-	if id, ok := sel.X.(*ast.Ident); ok {
-		if taint(pass, call.Args[0], rt, tainted) != nil {
-			tainted[id.Name] = true
+	if id, ok := sel.X.(*ast.Ident); ok && taint(pass, call.Args[0], rt, tainted) != nil {
+		if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
+			tainted.objs[obj] = true
 		}
 	}
 }
 
-// taintedVerbConcat reports whether e is a concatenation whose operands
-// include both taint and a string literal bearing a fmt verb: the
-// pattern-in-the-making shape. Only meaningful where the result is
-// handed onward (field assignment, composite-literal key, return);
-// local consumption via strings.Replace stays silent.
-func taintedVerbConcat(pass *analysis.Pass, e ast.Expr, rt, tainted map[string]bool) bool {
-	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
-	if !ok || b.Op != token.ADD {
-		return false
-	}
-	if taint(pass, b, rt, tainted) == nil {
-		return false
-	}
-	found := false
-	var walkLit func(x ast.Expr)
-	walkLit = func(x ast.Expr) {
-		if found {
-			return
-		}
-		switch v := ast.Unparen(x).(type) {
-		case *ast.BasicLit:
-			if literalHasVerb(v) {
-				found = true
-			}
-		case *ast.BinaryExpr:
-			if v.Op == token.ADD {
-				walkLit(v.X)
-				walkLit(v.Y)
-			}
-		}
-	}
-	walkLit(b)
-	return found
-}
-
-// taint returns the tainting sub-expression of e, or nil.
-func taint(pass *analysis.Pass, e ast.Expr, returnsTainted, tainted map[string]bool) ast.Expr {
+func taint(pass *analysis.Pass, e ast.Expr, returnsTainted map[*types.Func]uint64, tainted *taintState) ast.Expr {
 	switch v := e.(type) {
 	case *ast.ParenExpr:
 		return taint(pass, v.X, returnsTainted, tainted)
 	case *ast.CallExpr:
-		if isEncoder(pass, v) {
-			return v
-		}
-		// strings.Builder (and any like-shaped writer) state: a receiver
-		// marked tainted by WriteString(tainted) renders tainted output
-		// through its zero-arg String() method.
-		if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "String" && len(v.Args) == 0 {
-			if id, ok := sel.X.(*ast.Ident); ok && tainted[id.Name] {
-				return v
-			}
-		}
-		if id, ok := v.Fun.(*ast.Ident); ok && returnsTainted != nil && returnsTainted[id.Name] {
-			return v
-		}
-		if key, argIdx := fmtCall(pass, v); key != "" {
-			for _, a := range v.Args[min(1, argIdx):] {
-				if taint(pass, a, returnsTainted, tainted) != nil {
-					return v
-				}
-			}
-		}
+		return callTaint(pass, v, returnsTainted, tainted)
 	case *ast.Ident:
-		if tainted[v.Name] {
+		if obj := pass.TypesInfo.ObjectOf(v); obj != nil && tainted.objs[obj] {
 			return v
 		}
 	case *ast.BinaryExpr:
-		if v.Op == token.ADD {
-			if s := taint(pass, v.X, returnsTainted, tainted); s != nil {
-				return s
-			}
-			return taint(pass, v.Y, returnsTainted, tainted)
+		if v.Op != token.ADD {
+			return nil
 		}
+		if s := taint(pass, v.X, returnsTainted, tainted); s != nil {
+			return s
+		}
+		return taint(pass, v.Y, returnsTainted, tainted)
 	}
 	return nil
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
+func callTaint(pass *analysis.Pass, v *ast.CallExpr, returnsTainted map[*types.Func]uint64, tainted *taintState) ast.Expr {
+	if isEncoder(pass, v) {
+		return v
 	}
-	return b
+	if isTaintedBuilderString(pass, v, tainted) {
+		return v
+	}
+	if calleeReturnMask(pass, v, returnsTainted, tainted)&1 != 0 {
+		return v
+	}
+	if key, argIdx := fmtCall(pass, v); key != "" && anyTainted(pass, v.Args[min(1, argIdx):], returnsTainted, tainted) {
+		return v
+	}
+	return nil
 }
 
-// fmtCall identifies a fmt package printing call and its format-arg index.
+func calledFunc(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
+	fun := ast.Unparen(call.Fun)
+	switch idx := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ast.Unparen(idx.X)
+	case *ast.IndexListExpr:
+		fun = ast.Unparen(idx.X)
+	}
+	var fn *types.Func
+	switch fun := fun.(type) {
+	case *ast.Ident:
+		fn, _ = pass.TypesInfo.Uses[fun].(*types.Func)
+	case *ast.SelectorExpr:
+		if sel := pass.TypesInfo.Selections[fun]; sel != nil {
+			fn, _ = sel.Obj().(*types.Func)
+		} else {
+			fn, _ = pass.TypesInfo.Uses[fun.Sel].(*types.Func)
+		}
+	}
+	if fn == nil {
+		return nil
+	}
+	return fn.Origin()
+}
+
+func isTaintedBuilderString(pass *analysis.Pass, v *ast.CallExpr, tainted *taintState) bool {
+	if len(v.Args) != 0 {
+		return false
+	}
+	sel, ok := v.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "String" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := pass.TypesInfo.ObjectOf(id)
+	return obj != nil && tainted.objs[obj]
+}
+
 func fmtCall(pass *analysis.Pass, call *ast.CallExpr) (string, int) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -294,41 +465,31 @@ func isEncoder(pass *analysis.Pass, call *ast.CallExpr) bool {
 	}
 	switch sel.Sel.Name {
 	case "QueryEscape", "PathEscape":
-		if id, ok := sel.X.(*ast.Ident); ok {
-			if pn, ok := pass.TypesInfo.Uses[id].(*types.PkgName); ok && pn.Imported().Path() == "net/url" {
-				return true
-			}
-		}
+		return isNetURLPkg(pass, sel.X)
 	case "Encode":
-		if tv, ok := pass.TypesInfo.Types[sel.X]; ok {
-			if named, ok := tv.Type.(*types.Named); ok {
-				if pkg := named.Obj().Pkg(); pkg != nil && pkg.Path() == "net/url" && named.Obj().Name() == "Values" {
-					return true
-				}
-			}
-		}
+		return isURLValues(pass, sel.X)
 	}
 	return false
 }
 
-// literalHasVerb reports whether a string literal contains a fmt verb
-// like %s or %d. %% (the doubling fix) does not count.
-func literalHasVerb(lit *ast.BasicLit) bool {
-	if lit.Kind != token.STRING {
+func isNetURLPkg(pass *analysis.Pass, x ast.Expr) bool {
+	id, ok := x.(*ast.Ident)
+	if !ok {
 		return false
 	}
-	v := strings.Trim(lit.Value, "\"`")
-	for i := 0; i+1 < len(v); i++ {
-		if v[i] != '%' {
-			continue
-		}
-		if v[i+1] == '%' {
-			i++
-			continue
-		}
-		if strings.IndexByte("vTbcdoqxXUeEfgGsp+", v[i+1]) >= 0 {
-			return true
-		}
+	pn, ok := pass.TypesInfo.Uses[id].(*types.PkgName)
+	return ok && pn.Imported().Path() == "net/url"
+}
+
+func isURLValues(pass *analysis.Pass, x ast.Expr) bool {
+	tv, ok := pass.TypesInfo.Types[x]
+	if !ok {
+		return false
 	}
-	return false
+	named, ok := tv.Type.(*types.Named)
+	if !ok {
+		return false
+	}
+	pkg := named.Obj().Pkg()
+	return pkg != nil && pkg.Path() == "net/url" && named.Obj().Name() == "Values"
 }

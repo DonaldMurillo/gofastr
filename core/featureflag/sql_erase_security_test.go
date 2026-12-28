@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/featureflag"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -18,24 +19,8 @@ import (
 // keeps the flags and the other members (S27). A data export carries
 // the flag table under its configured name.
 func TestEraseRemovesFlagCohortMember(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("rollouts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []featureflag.Flag{
-		{Key: "beta", Enabled: true, Users: []string{"victim", "bystander"}},
-		{Key: "solo", Enabled: true, Users: []string{"victim"}},
-	} {
-		if err := s.Set(f); err != nil {
-			t.Fatal(err)
-		}
-	}
+	db := sqltest.OpenMemory(t)
+	s := seedCohortFlags(t, db)
 	ctx := context.Background()
 	app := framework.NewApp(framework.WithDB(db))
 	dir := t.TempDir()
@@ -69,17 +54,31 @@ func TestEraseRemovesFlagCohortMember(t *testing.T) {
 	}
 }
 
+// seedCohortFlags stores, in table rollouts, flag beta for victim and
+// bystander and flag solo for victim alone.
+func seedCohortFlags(t *testing.T, db *sql.DB) *featureflag.SQLStore {
+	t.Helper()
+	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("rollouts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []featureflag.Flag{
+		{Key: "beta", Enabled: true, Users: []string{"victim", "bystander"}},
+		{Key: "solo", Enabled: true, Users: []string{"victim"}},
+	} {
+		if err := s.Set(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
 // A user listed in a tenant's spelling ("acme:victim", ":victim") is
 // erased too: the entry names the user whatever its tenant part. The
 // other members stay, including tenant "victim"'s user "other", whose
 // tenant part only looks like the erased id.
 func TestEraseRemovesTenantQualifiedMember(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("tenant_rollouts"))
 	if err != nil {
 		t.Fatal(err)

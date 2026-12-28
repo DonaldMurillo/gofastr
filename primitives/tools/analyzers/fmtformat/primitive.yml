@@ -1,0 +1,45 @@
+primitive: tools.analyzers.fmtformat
+summary: The vet analyzer that reports URL-encoder output (url.Values.Encode, url.QueryEscape, url.PathEscape) reaching a fmt format string, where its %XX escapes are read as verbs.
+code:
+  - internal/analyzers/fmtformat/
+invariants:
+  - id: fires-on-encoder-output-in-a-format
+    rule: A fmt call in a non-test file is reported when its format argument is encoder output, a concatenation holding it, a local or strings.Builder it was assigned or written into, a fmt result formatting it, or a call to a same-package helper, or of a function literal on the spot, whose returns are tainted.
+    enforced_by:
+      - test: internal/analyzers/fmtformat.TestFmtFormat
+  - id: local-patterns-and-doubling-are-quiet
+    rule: A tainted concatenation or builder call that does not reach a fmt format argument (including handed-onward fields and returns), a value that went through any other call (a strings.ReplaceAll doubling % included), and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/fmtformat.TestFmtFormat
+  - id: literal-effects-need-a-possible-call
+    rule: An assignment inside a function literal taints the enclosing function's variables unless the literal is only ever discarded (assigned to _, or to a local that is only assigned to _), and a literal never clears a taint its enclosing function already had.
+    enforced_by:
+      - test: internal/analyzers/fmtformat.TestFmtFormat
+  - id: a-body-is-walked-once
+    rule: One pass walks each function body once and keeps a literal's return summary for the call around it, so nesting literals never repeats the work.
+    enforced_by:
+      - test: internal/analyzers/fmtformat.TestDeeplyNestedLiteralsAreWalkedOnce
+decisions:
+  - id: local-concat-stays-quiet
+    date: 2026-11-29
+    status: accepted
+    decision: A concatenation of encoder output and verbs without a fmt sink is not reported.
+    rejected:
+      - option: Report every such concatenation.
+        why: A pattern built and consumed by strings.Replace is a sanctioned spelling, indistinguishable at the concatenation from a bug.
+    upholds: [local-patterns-and-doubling-are-quiet]
+  - id: narrow-to-fmt-sinks
+    date: 2026-12-25
+    status: accepted
+    decision: Report only direct fmt format-argument sinks (and skip _test.go files via pathflow.IsTestFile), dropping the speculative handed-onward field/return and builder-call verb heuristics.
+    rejected:
+      - option: Keep the speculative handed-onward and builder-call arms.
+        why: All four findings across ./... were false positives where the consumer replaced placeholders without fmt, keeping fmtformat held back from the registered suite.
+    upholds: [fires-on-encoder-output-in-a-format, local-patterns-and-doubling-are-quiet]
+  - id: typed-not-pattern
+    date: 2026-11-29
+    status: accepted
+    decision: The rule is a type-aware vet analyzer.
+    rejected:
+      - option: A pattern lint.
+        why: Import aliases such as u "net/url" defeat string patterns, and a pattern port would both over-match and duplicate.

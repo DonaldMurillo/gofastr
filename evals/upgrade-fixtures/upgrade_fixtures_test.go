@@ -8,14 +8,22 @@
 //
 // For every fixture the driver:
 //  1. copies it to a temp dir;
-//  2. points gofastr at the CURRENT repo tree via a `replace` directive (this
-//     is how an unreleased bump lands without a published tag);
-//  3. applies the fixture's migration.patch, the manual Go-source edits
+//  2. scans it as generated, still pinned to its own release — it must
+//     type-check there, and every migration.patch hunk must be matched by
+//     some in-range note;
+//  3. points gofastr at the CURRENT repo tree via a `replace` directive
+//     (this is how an unreleased bump lands without a published tag);
+//  4. scans again, still unpatched — every compile error the upgrade
+//     causes must be explained by an in-range note, and one `gofastr
+//     upgrade` CLI smoke run keeps the shipped binary path covered;
+//  5. applies the fixture's migration.patch, the manual Go-source edits
 //     `gofastr upgrade --apply` cannot do mechanically, one hunk per
 //     registry note (internal/upgrade/releases);
-//  4. runs go mod tidy + go build (the mechanical steps `--apply` runs);
-//  5. boots the upgraded binary against a copy of seed.db;
-//  6. asserts the full runtime contract over the existing data.
+//  6. scans a third time, patched — no retired spelling survives and the
+//     app type-checks again;
+//  7. runs go mod tidy + go build (the mechanical steps `--apply` runs);
+//  8. boots the upgraded binary against a copy of seed.db and asserts
+//     the full runtime contract over the existing data.
 //
 // The driver is gated behind GOFASTR_UPGRADE_FIXTURES=1: it shells out to the
 // Go toolchain, fetches modules, and boots real servers, so it never runs in
@@ -30,10 +38,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -47,6 +55,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/evals/internal/proctree"
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
 )
 
@@ -310,7 +319,10 @@ func (a *runningApp) kill() {
 // bootApp starts the upgraded binary against dbPath and waits for readiness.
 func bootApp(t *testing.T, bin, dbPath string) *runningApp {
 	t.Helper()
-	port := freePort(t)
+	port, err := proctree.FreePort()
+	if err != nil {
+		t.Fatalf("free port: %v", err)
+	}
 	addr := "127.0.0.1:" + strconv.Itoa(port)
 	logf, err := os.CreateTemp("", "upgrade-fixture-*.log")
 	if err != nil {
@@ -374,16 +386,6 @@ func bootApp(t *testing.T, bin, dbPath string) *runningApp {
 	ra.kill()
 	t.Fatalf("upgraded app did not become ready on %s within 60s (last GET /: %s). Boot log:\n%s", addr, last, firstLines(string(bootLog), 40))
 	return nil
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("free port: %v", err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
 }
 
 func doRequest(t *testing.T, method, url, body string, client *http.Client) int {
@@ -691,10 +693,13 @@ func repoGoDirective(t *testing.T, repoRoot string) string {
 }
 
 // cliUpgradeSmokeRun keeps the shipped binary path covered: `gofastr
-// upgrade` with the registry embedded in the CLI must run cleanly (exit 0)
-// against appDir. What the run FINDS is asserted by the scan gates over
-// scan.Run; this only proves the binary still loads its registry, scans and
-// renders without failing.
+// upgrade` with the registry embedded in the CLI must run to the end of its
+// report against appDir. What the run FINDS is asserted by the scan gates
+// over scan.Run; this only proves the binary still loads its registry, scans
+// and renders without failing. A finished report that still holds breaking
+// edit hits exits 1 by design (#669), and an old fixture app has them, so
+// that one exit counts as a clean run when the report says so on its last
+// line; every other failure is still fatal.
 func cliUpgradeSmokeRun(t *testing.T, root, appDir string) {
 	t.Helper()
 	cli := filepath.Join(t.TempDir(), "gofastr-cli")
@@ -704,10 +709,22 @@ func cliUpgradeSmokeRun(t *testing.T, root, appDir string) {
 	cmd := exec.CommandContext(ctxWithTimeout(t, 2*time.Minute), cli, "upgrade", appDir, "--to", target)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if err != nil && !finishedWithEditHits(err, out) {
 		t.Fatalf("gofastr upgrade %s --to %s (smoke run) failed: %v\n%s", appDir, target, err, firstLines(string(out), 30))
 	}
 	t.Logf("CLI smoke run ok:\n%s", firstLines(strings.TrimSpace(string(out)), 10))
+}
+
+// finishedWithEditHits reports whether a failed upgrade run is the
+// designed exit 1 after a complete report: exit status exactly 1 and the
+// breaking-hits line as the last thing the run printed.
+func finishedWithEditHits(err error, out []byte) bool {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
+		return false
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.HasSuffix(lines[len(lines)-1], "breaking-change edit hits remain: edit the lines above before shipping.")
 }
 
 // latestRegistryVersion returns the newest release in the registry

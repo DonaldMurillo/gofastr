@@ -1,13 +1,15 @@
 package engine
 
-import "encoding/json"
+import (
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
+)
 
-// jsonTryUnmarshal is a forgiving JSON decode used by best-effort
-// argv-summary extraction. Failures are silent, the caller falls
-// back to a coarser summary.
-func jsonTryUnmarshal(data []byte, dst any) bool {
-	if len(data) == 0 {
-		return false
-	}
-	return json.Unmarshal(data, dst) == nil
+func publishErr(bus *Bus, origin ids.ClientID, reason, msg string) {
+	_, _ = bus.Publish(control.Error{Reason: reason, Message: msg}, origin)
+}
+
+func errResult(msg string) *tool.ToolResult {
+	return &tool.ToolResult{IsError: true, Content: SimpleInput(msg)}
 }

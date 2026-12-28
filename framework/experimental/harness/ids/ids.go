@@ -1,15 +1,3 @@
-// Package ids defines the typed identifier strings used across the
-// harness wire protocol and persistence layer. All IDs are
-// ULID-derived with a typed prefix so a string can be inspected
-// without context.
-//
-// Formats (normative. See docs/harness-architecture.md § Glossary):
-//
-//	SessionID    sess_<ULID>   one per EngineRun
-//	LogID        log_<ULID>    persistence-layer ID
-//	CallID       call_<ULID>   one per tool call
-//	JTI          tok_<ULID>    token ID (revocation key)
-//	ClientID     cli_<ULID>    stable for the lifetime of a client attach
 package ids
 
 import (
@@ -19,7 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/ulid"
 )
 
-// Prefix constants, keep in lockstep with the doc.
+// Prefixes of the ID types, joined to a ULID with "_".
 const (
 	PrefixSession = "sess"
 	PrefixLog     = "log"
@@ -28,10 +16,7 @@ const (
 	PrefixClient  = "cli"
 )
 
-// Typed ID strings. These are stringly-typed so they serialize naturally
-// over JSON without custom marshalers, but separate Go types so the
-// compiler catches misuse (e.g. passing a SessionID where a LogID is
-// expected).
+// Typed ID strings, one Go type per prefix.
 type (
 	SessionID string
 	LogID     string
@@ -40,93 +25,44 @@ type (
 	ClientID  string
 )
 
-// NewSessionID returns a fresh SessionID.
+// Principal is who drives a control client: a verified token's JTI, or a ClientID when no token is in play.
+type Principal string
+
+// NewSessionID, NewLogID, NewCallID, NewJTI and NewClientID return fresh prefixed ULIDs.
 func NewSessionID() SessionID { return SessionID(ulid.MustNewPrefixed(PrefixSession)) }
+func NewLogID() LogID         { return LogID(ulid.MustNewPrefixed(PrefixLog)) }
+func NewCallID() CallID       { return CallID(ulid.MustNewPrefixed(PrefixCall)) }
+func NewJTI() JTI             { return JTI(ulid.MustNewPrefixed(PrefixToken)) }
+func NewClientID() ClientID   { return ClientID(ulid.MustNewPrefixed(PrefixClient)) }
 
-// NewLogID returns a fresh LogID.
-func NewLogID() LogID { return LogID(ulid.MustNewPrefixed(PrefixLog)) }
-
-// NewCallID returns a fresh CallID.
-func NewCallID() CallID { return CallID(ulid.MustNewPrefixed(PrefixCall)) }
-
-// NewJTI returns a fresh token ID.
-func NewJTI() JTI { return JTI(ulid.MustNewPrefixed(PrefixToken)) }
-
-// NewClientID returns a fresh ClientID.
-func NewClientID() ClientID { return ClientID(ulid.MustNewPrefixed(PrefixClient)) }
-
-// ValidSession reports whether s is a syntactically valid SessionID.
+// ValidSession, ValidLog, ValidCall, ValidJTI and ValidClient report whether an ID is syntactically valid.
 func ValidSession(s SessionID) bool { return validPrefixed(string(s), PrefixSession) }
+func ValidLog(s LogID) bool         { return validPrefixed(string(s), PrefixLog) }
+func ValidCall(s CallID) bool       { return validPrefixed(string(s), PrefixCall) }
+func ValidJTI(s JTI) bool           { return validPrefixed(string(s), PrefixToken) }
+func ValidClient(s ClientID) bool   { return validPrefixed(string(s), PrefixClient) }
 
-// ValidLog reports whether s is a syntactically valid LogID.
-func ValidLog(s LogID) bool { return validPrefixed(string(s), PrefixLog) }
-
-// ValidCall reports whether s is a syntactically valid CallID.
-func ValidCall(s CallID) bool { return validPrefixed(string(s), PrefixCall) }
-
-// ValidJTI reports whether s is a syntactically valid JTI.
-func ValidJTI(s JTI) bool { return validPrefixed(string(s), PrefixToken) }
-
-// ValidClient reports whether s is a syntactically valid ClientID.
-func ValidClient(s ClientID) bool { return validPrefixed(string(s), PrefixClient) }
+// ParseSession, ParseLog, ParseCall, ParseJTI and ParseClient parse and validate an ID's prefix.
+func ParseSession(s string) (SessionID, error) { return parseID[SessionID](s, PrefixSession) }
+func ParseLog(s string) (LogID, error)         { return parseID[LogID](s, PrefixLog) }
+func ParseCall(s string) (CallID, error)       { return parseID[CallID](s, PrefixCall) }
+func ParseJTI(s string) (JTI, error)           { return parseID[JTI](s, PrefixToken) }
+func ParseClient(s string) (ClientID, error)   { return parseID[ClientID](s, PrefixClient) }
 
 func validPrefixed(s, want string) bool {
+	_, err := parseID[string](s, want)
+	return err == nil
+}
+
+func parseID[T ~string](s, want string) (T, error) {
 	prefix, _, err := ulid.SplitPrefixed(s)
 	if err != nil {
-		return false
-	}
-	return prefix == want
-}
-
-// ParseSession parses a SessionID string and validates the prefix.
-func ParseSession(s string) (SessionID, error) {
-	if err := parseExpect(s, PrefixSession); err != nil {
-		return "", err
-	}
-	return SessionID(s), nil
-}
-
-// ParseLog parses a LogID string and validates the prefix.
-func ParseLog(s string) (LogID, error) {
-	if err := parseExpect(s, PrefixLog); err != nil {
-		return "", err
-	}
-	return LogID(s), nil
-}
-
-// ParseCall parses a CallID string and validates the prefix.
-func ParseCall(s string) (CallID, error) {
-	if err := parseExpect(s, PrefixCall); err != nil {
-		return "", err
-	}
-	return CallID(s), nil
-}
-
-// ParseJTI parses a JTI string and validates the prefix.
-func ParseJTI(s string) (JTI, error) {
-	if err := parseExpect(s, PrefixToken); err != nil {
-		return "", err
-	}
-	return JTI(s), nil
-}
-
-// ParseClient parses a ClientID string and validates the prefix.
-func ParseClient(s string) (ClientID, error) {
-	if err := parseExpect(s, PrefixClient); err != nil {
-		return "", err
-	}
-	return ClientID(s), nil
-}
-
-func parseExpect(s, want string) error {
-	prefix, _, err := ulid.SplitPrefixed(s)
-	if err != nil {
-		return fmt.Errorf("ids: %w", err)
+		return "", fmt.Errorf("ids: %w", err)
 	}
 	if prefix != want {
-		return fmt.Errorf("ids: prefix %q, want %q", prefix, want)
+		return "", fmt.Errorf("ids: prefix %q, want %q", prefix, want)
 	}
-	return nil
+	return T(s), nil
 }
 
 // ErrInvalidPrefix is returned when a parsed ID has the wrong prefix.

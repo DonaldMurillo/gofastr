@@ -12,8 +12,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 
 	// framework/ui registers the component sheets the scan reads.
-	_ "github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
+
+func init() { ui.EnsureRegistered() }
 
 // The retired alias tokens (--color-muted, --color-warn, …) are gone:
 // no theme emits them and no reader may reference one. A reintroduced
@@ -53,7 +55,7 @@ func TestNoRemovedAliasTokenReferences(t *testing.T) {
 
 	// Sources: the design-system trees and every consumer the repo ships.
 	root := filepath.Join("..", "..", "..", "..")
-	for _, dir := range []string{"framework", "core-ui", "battery", "kiln", "cmd/gofastr", "examples"} {
+	for _, dir := range []string{"framework", "core-ui", "battery", "kiln", "cmd/gofastr", "examples", "internal/testapps"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err

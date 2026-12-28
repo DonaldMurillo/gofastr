@@ -2,73 +2,89 @@ package builtins
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
 
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// Source is the ToolSource that exposes the built-in tool set.
+// Source is the ToolSource of the built-in tools.
 type Source struct {
-	// EnabledPacks lets a profile constrain which packs of tools are
-	// exposed (e.g., a CI profile that doesn't want Bash). Empty
-	// means "all v0.1 built-ins."
+	// EnabledPacks limits the tools to these packs (see PackTools); empty exposes every built-in.
 	EnabledPacks []string
 }
 
-func (s Source) Name() string { return "builtin" }
+func (Source) Name() string { return "builtin" }
 
-// Tools returns the built-in tools enabled for this source.
-func (s Source) Tools(ctx context.Context) ([]tool.Tool, error) {
-	all := []tool.Tool{
-		Read{},
-		Write{},
-		Edit{},
-		Bash{},
-		Grep{},
-		Glob{},
-		Ls{},
-		WebFetch{},
-		TaskList{},
-		Agent{},
-		ToolSearch{},
-	}
+// Tools returns the built-in tools in the enabled packs, ToolSearch always among them.
+func (s Source) Tools(context.Context) ([]tool.Tool, error) {
+	all := []tool.Tool{Read{}, Write{}, Edit{}, Bash{}, Grep{}, Glob{}, Ls{}, WebFetch{}, TaskList{}, Agent{}, ToolSearch{}}
 	if len(s.EnabledPacks) == 0 {
 		return all, nil
 	}
-	// Build allowed set from the requested packs.
-	allowed := map[string]bool{}
+	allowed := map[string]bool{"ToolSearch": true}
 	for _, p := range s.EnabledPacks {
-		for _, name := range PackTools(p) {
+		for _, name := range packTools[p] {
 			allowed[name] = true
 		}
 	}
-	out := make([]tool.Tool, 0, len(all))
-	for _, t := range all {
-		// ToolSearch is ALWAYS available, it's the model's escape
-		// hatch when the pack filter omits something it needs.
-		if allowed[t.Name()] || t.Name() == "ToolSearch" {
-			out = append(out, t)
-		}
-	}
-	return out, nil
+	return slices.DeleteFunc(all, func(t tool.Tool) bool { return !allowed[t.Name()] }), nil
 }
 
-// PackTools returns the tool names belonging to a built-in pack name.
-// See § Profiles → tool_packs.
-func PackTools(pack string) []string {
-	switch pack {
-	case "fs":
-		return []string{"Read", "Write", "Edit", "Glob", "Ls"}
-	case "search":
-		return []string{"Grep", "Glob"}
-	case "web":
-		return []string{"WebFetch"}
-	case "git", "shell":
-		return []string{"Bash"}
-	case "tasks", "plan":
-		return []string{"TaskList"}
-	case "agents", "agent", "subagent":
-		return []string{"Agent"}
-	default:
-		return nil
+var (
+	errNotRegular = errors.New("not a regular file")
+	packTools     = map[string][]string{
+		"fs": {"Read", "Write", "Edit", "Glob", "Ls"}, "search": {"Grep", "Glob"},
+		"web": {"WebFetch"}, "git": {"Bash"}, "shell": {"Bash"}, "tasks": {"TaskList"},
+		"plan": {"TaskList"}, "agents": {"Agent"}, "agent": {"Agent"}, "subagent": {"Agent"},
 	}
+)
+
+// PackTools returns the tool names in a built-in pack, or nil for an unknown pack.
+func PackTools(pack string) []string { return slices.Clone(packTools[pack]) }
+
+func decodeArgs[T any](name string, raw []byte) (T, error) {
+	var v T
+	if err := jsonexact.Unmarshal(raw, &v); err != nil {
+		return v, fmt.Errorf("%s: invalid arguments: %w", name, err)
+	}
+	return v, nil
+}
+func textResult(s string) *tool.ToolResult {
+	return &tool.ToolResult{Content: []control.ContentBlock{{Type: "text", Text: s}}}
+}
+func errorResult(s string) *tool.ToolResult {
+	return &tool.ToolResult{Content: []control.ContentBlock{{Type: "text", Text: s}}, IsError: true}
+}
+func textf(format string, a ...any) (*tool.ToolResult, error) {
+	return textResult(fmt.Sprintf(format, a...)), nil
+}
+func errf(format string, a ...any) (*tool.ToolResult, error) {
+	return errorResult(fmt.Sprintf(format, a...)), nil
+}
+func openRegularPath(path string) (*os.File, error) {
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errNotRegular
+	}
+	return f, nil
+}
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

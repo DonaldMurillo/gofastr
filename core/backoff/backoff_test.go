@@ -103,3 +103,63 @@ func TestAt(t *testing.T) {
 		}
 	}
 }
+
+func TestJitterBounds(t *testing.T) {
+	const aboveFloatPrecision = time.Duration(1<<53 + 1)
+	for _, tc := range []struct {
+		d        time.Duration
+		fraction float64
+		r        float64
+		want     time.Duration
+	}{
+		{100 * time.Second, 0.2, 0, 80 * time.Second},
+		{100 * time.Second, 0.2, 0.5, 100 * time.Second},
+		{aboveFloatPrecision, 0.2, 0.5, aboveFloatPrecision},
+		{100 * time.Second, 0.2, 0.75, 110 * time.Second},
+		{100 * time.Second, 0, 0.9, 100 * time.Second},
+		{100 * time.Second, 1, 0, 0},
+		{0, 0.5, 0.9, 0},
+		// r out of [0,1) is clamped into it.
+		{100 * time.Second, 0.2, -3, 80 * time.Second},
+		// The top of the range never overflows past the largest duration.
+		{time.Duration(1<<63 - 1), 0.5, 0.999999, time.Duration(1<<63 - 1)},
+	} {
+		if got := Jitter(tc.d, tc.fraction, tc.r); got != tc.want {
+			t.Errorf("Jitter(%v, %v, %v) = %v, want %v", tc.d, tc.fraction, tc.r, got, tc.want)
+		}
+	}
+}
+
+func TestMinimumAttemptDoesNotWrap(t *testing.T) {
+	minInt := -int(^uint(0)>>1) - 1
+	if got := Exponential(time.Second, time.Hour, minInt); got != time.Second {
+		t.Fatalf("nonpositive attempts produced %v, want base", got)
+	}
+}
+
+func TestSafeDoublingDoesNotClampEarly(t *testing.T) {
+	base := time.Duration(1<<61) + 1
+	if got := Exponential(base, time.Duration(1<<63-1), 2); got != 2*base {
+		t.Fatalf("safe doubling produced %d, want %d", got, 2*base)
+	}
+}
+
+func TestZeroBaseReturnsImmediately(t *testing.T) {
+	done := make(chan time.Duration, 1)
+	go func() { done <- Exponential(0, time.Hour, int(^uint(0)>>1)) }()
+	select {
+	case got := <-done:
+		if got != 0 {
+			t.Fatal(got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("zero base iterates the attempt count instead of returning zero")
+	}
+}
+
+func TestExponentialStopsBeforeNegativeOverflow(t *testing.T) {
+	const base = time.Duration(-1 << 62)
+	if got := Exponential(base, time.Hour, 3); got != -1<<63 {
+		t.Fatalf("got %v, want the last representable delay", got)
+	}
+}

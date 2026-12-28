@@ -1,0 +1,165 @@
+primitive: desktop.linuxbundle
+summary: The Linux desktop bundle, the payload the tar.gz release carries - five fixed files and the optional resources folder - its manifest, and its installed form with an install receipt, read and written the same way by desktop install, desktop uninstall and the Linux updater.
+code:
+  - internal/linuxbundle/
+  - cmd/gofastr/internal/desktopcmd/desktop_install_linux.go
+  - cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go
+docs:
+  - framework/docs/content/desktop.md
+on_change:
+  - A change to what Open accepts or Populate writes changes both what desktop install installs and what the Linux updater swaps in; run TestLinuxDesktopUpdateEndToEnd, which proves desktop uninstall still accepts an updated installation.
+  - desktop install checks the bundle's checksums, which prove it is intact, not who published it; nothing here may call an installed bundle authenticated.
+  - OpenDirectory and DirectoryPolicy guard against other users, not against a process running as this user, which can replace anything this user owns; nothing here may claim that defence.
+invariants:
+  - id: linuxbundletest-only-in-tests
+    rule: Only _test.go files import internal/linuxbundle/linuxbundletest, so its fixtures never link into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
+  - id: open-verifies-the-fixed-payload
+    rule: Open refuses a bundle whose manifest is not strict JSON of this format, that lacks one of the five expected files, that lists any other outside resources/ or one there at a mode other than 0644 or 0755, whose files are not at their listed sizes and sha256, that holds an unlisted file, link or directory, whose executable is not an ELF for the manifest's architecture with its entry in an executable segment, or whose icon is not a PNG of 1 to 4096 pixels a side.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallManifestRefusals
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPayloadRefusals
+      - test: internal/linuxbundle.TestOpenRefusesABadPayload
+      - test: internal/linuxbundle.TestOpenNeedsEveryFixedFile
+      - test: internal/linuxbundle.TestOpenAcceptsOnlyResourcesBesideThePayload
+      - test: battery/desktop/internal/update.TestLinuxExtractRefusesABadBundle
+  - id: installed-form-is-what-uninstall-accepts
+    rule: OpenInstalled accepts a directory only when Open does with installed set, the directory, every directory in it, the manifest and the receipt are owned by this user at 0700, 0700, 0600 and 0600, and the receipt names the id and the manifest's sha256; Populate and WriteReceipt write exactly that form.
+    enforced_by:
+      - test: internal/linuxbundle.TestOpenInstalledRefusesAChangedInstallation
+      - test: internal/linuxbundle.TestPopulateWritesResourcesOwnerOnly
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallKeepsAndRemovesResources
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRefusesChangedResources
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallRoundTrip
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRetainsChanges
+      - test: battery/desktop/internal/update.TestLinuxExtractStagesAnInstallationUninstallAccepts
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxDesktopUpdateEndToEnd
+  - id: uninstall-checks-what-it-wrote-outside
+    rule: Uninstall refuses, keeping every file, when the launcher or desktop entry is not this user's at 0700 and 0600 or its bytes differ from the receipt's digests.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRefusesAChangedLauncherOrEntryMode
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRetainsChanges
+  - id: uninstall-holds-the-update-lock
+    rule: Uninstall takes the <apps>/<id>~lock an update of the app holds, refuses before removing anything while an update holds it, and removes the lock file once the installation is gone.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallWaitsForAnUpdate
+  - id: uninstall-after-an-interrupted-update
+    rule: When the <apps>/<id> directory itself is missing, uninstall removes <id>~old instead, only when it opens as an unchanged installation of id whose receipt matches the launcher and desktop entry; a present but changed <apps>/<id> is refused with every file kept, whatever <id>~old holds.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallAfterAnInterruptedUpdate
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallRefusesADamagedInstallationBesideAnOldCopy
+  - id: uninstall-clears-update-leftovers
+    rule: Uninstall also removes <id>~old and <id>~new when each opens as an installation of the same id, by their fixed inventory, and warns and keeps either otherwise.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUninstallClearsUpdateLeftovers
+  - id: fixture-writes-through-the-build
+    rule: linuxbundletest writes bundles through WithManifest and WriteArchive, the manifest builder and archive writer gofastr desktop build uses, and differs from a release only in its payload's bytes.
+    enforced_by:
+      - check: "require_call(linuxbundle.WithManifest, linuxbundle.WriteArchive) in internal/linuxbundle/linuxbundletest/linuxbundletest.go"
+    judge: Does this change make linuxbundletest build a manifest or write an archive by any path but linuxbundle.WithManifest and linuxbundle.WriteArchive?
+  - id: build-identity-is-the-bundle-check
+    rule: gofastr desktop build checks a Linux bundle's id, name, version and scheme through CheckIdentity, the check Open applies to a manifest, and DesktopEntry refuses a scheme off SchemeGrammar.
+    enforced_by:
+      - check: "require_call(linuxbundle.CheckIdentity) in cmd/gofastr/internal/desktopcmd/desktop_linux_archive.go"
+    judge: Does this change let gofastr desktop build or DesktopEntry accept an id, name, version or scheme that CheckIdentity refuses?
+  - id: install-rolls-back-its-own
+    rule: desktop install reserves each destination with Mkdir or an exclusive create, rechecks the payload while copying, and on failure removes only what this attempt created.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallCopyRollback
+  - id: relative-xdg-ignored
+    rule: A relative XDG_DATA_HOME is ignored in favour of $HOME/.local/share, as the XDG specification says, and HOME and the data directory must be absolute storable paths without =, tab or line breaks.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallRelativeXDG
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPathRefusals
+  - id: archive-checks-before-output
+    rule: gofastr desktop build --format tar.gz checks the id, name, version, scheme, linker flags and icon before it creates the output directory or runs the compiler.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveInvalidInputBeforeOutput
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveMetadataValidation
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInvalidSchemeBeforeOutput
+  - id: archive-manifest-fits
+    rule: WithManifest refuses to build a manifest over MaxManifest, so no release carries one Open refuses.
+    enforced_by:
+      - test: internal/linuxbundle.TestManifestSizeIsCheckedWhenBuilding
+  - id: archive-icon-is-a-regular-png
+    rule: The archive's --icon must be a regular file, checked before it is opened so a FIFO cannot block the build, of at most 16 MiB, decoding as a PNG of 1 to 4096 pixels a side.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveRejectsSpecialIcon
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveIconValidation
+  - id: archive-replaces-atomically
+    rule: The archive is written to a temporary file in the output directory and renamed over the destination, a non-regular destination is refused, and a failed build leaves an earlier archive in place.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveDestinationSymlink
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveBuildFailurePreservesRelease
+  - id: archive-is-deterministic
+    rule: Two archives of the same build are byte-identical, and the launcher script names the executable by the app id alone, never the display name.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveDeterministic
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveLauncherQuotes
+  - id: archive-warns-of-an-unfeedable-version
+    rule: A Linux archive whose version installs but is not major.minor.patch is built with a warning that no update feed can carry it.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxUpdateVersionWarning
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveBuildWarnsOfAnUpdateVersion
+  - id: side-names-are-never-an-app
+    rule: An update's <id>~old and <id>~new copies and the <id>~lock file join the id with SideSep, "~", which the app id grammar refuses, so none of them names another installed app.
+    enforced_by:
+      - test: internal/linuxbundle.TestSideNamesAreNeverAnAppID
+  - id: entry-execs-the-launcher-through-sh
+    rule: DesktopEntry's Exec runs /bin/sh with the quoted launcher path as its argument, never -c, and passes a scheme URL as %u.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallerRealDesktopExec
+  - id: install-path-refuses-unsafe-directories
+    rule: OpenDirectory walks an absolute path from / and refuses a symlink or non-directory anywhere in it, an ancestor that is neither this user's nor root's or that is writable by group or others without the sticky bit, and a final directory that is not this user's or is writable by group or others, sticky or not.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallDirectoryOwnership
+      - test: internal/linuxbundle.TestOpenDirectoryRefusesAnUnsafeChain
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPathRefusals
+  - id: install-path-keeps-existing-modes
+    rule: OpenDirectory creates a missing part at 0700 only when create is set and never changes the mode of a directory that exists, even one it refuses.
+    enforced_by:
+      - test: internal/linuxbundle.TestOpenDirectoryRefusesAnUnsafeChain
+  - id: open-regular-never-blocks
+    rule: OpenRegular opens without following a final symlink and without blocking on a FIFO, and refuses anything but a regular file.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPayloadRefusals
+decisions:
+  - id: fixed-shell-in-exec
+    date: 2026-11-29
+    status: accepted
+    decision: The desktop entry's Exec names /bin/sh and passes the generated launcher as its argument.
+    rejected:
+      - option: Name the launcher itself as Exec's executable.
+        why: GIO checks Exec's executable before it expands %% into a literal %, so an installation path holding % or a quote fails that check; as an argument the path can hold anything the escapes cover.
+    upholds: [entry-execs-the-launcher-through-sh]
+  - id: one-package-for-the-format
+    date: 2026-11-25
+    status: accepted
+    decision: The bundle format, its verification and its installed form live in internal/linuxbundle, which the CLI and the desktop battery both import.
+    rejected:
+      - option: Keep verification in cmd/gofastr and give the updater its own copy.
+        why: The updater must write an installation uninstall accepts, and two copies of the receipt and mode rules would drift until an update leaves an app uninstall refuses to remove.
+      - option: Export the format from battery/desktop.
+        why: It is not an app-facing API, and an exported package would have to be documented and kept stable for callers that do not exist.
+    revisit_if: A third tool, such as a system-wide installer, needs a different installed form.
+    upholds: [installed-form-is-what-uninstall-accepts]
+  - id: rollback-is-not-a-crash-transaction
+    date: 2026-11-28
+    status: accepted
+    decision: desktop install's rollback is the failing process removing what it created; a crash or kill part way leaves those files in the apps, bin and applications directories with no receipt, and the next install refuses them as existing.
+    rejected:
+      - option: A transaction across the three directories that a crash also undoes, by staging and renaming or by a journal a later run replays.
+        why: The three are separate directories, possibly on separate filesystems, so no one rename commits them, and the refusal already keeps a half install from being overwritten.
+    revisit_if: Users report half-installed apps that uninstall refuses and they must remove by hand.
+    upholds: [install-rolls-back-its-own]
+  - id: icon-checked-before-and-after-open
+    date: 2026-11-28
+    status: accepted
+    decision: The archive's --icon is refused unless it is a regular file both before it is opened and once it is open.
+    rejected:
+      - option: Check only the opened file.
+        why: Opening a FIFO for reading blocks until something writes to it, so the build would hang before the check ran.
+      - option: Check only before opening.
+        why: The check does not stop a process of the same user swapping the path between the check and the open, so the opened file is checked again.
+    upholds: [archive-icon-is-a-regular-png]

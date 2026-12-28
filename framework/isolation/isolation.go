@@ -1,10 +1,16 @@
-// Package isolation resolves worktree-specific local runtime resources.
+// Package isolation gives a linked Git worktree its own listen port, database
+// and environment: Resolve, ListenAddr, Runtime.Addr, Runtime.Env and
+// Runtime.Database.
 package isolation
 
 import (
+	"cmp"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"maps"
 	"net"
 	"net/url"
@@ -14,48 +20,38 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
+	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 const (
-	envIsolation       = "GOFASTR_ISOLATION"
+	EnvIsolation       = "GOFASTR_ISOLATION"
 	envApplied         = "GOFASTR_ISOLATION_APPLIED"
 	envID              = "GOFASTR_ISOLATION_ID"
 	envPortPrefix      = "GOFASTR_ISOLATION_PORT_"
 	envRewriteExplicit = "GOFASTR_ISOLATION_REWRITE"
 
-	// portScanMax bounds the linear scan that follows a hashed candidate.
-	// Each iteration costs a net.Listen, so user-set ceilings need a sane cap.
 	portScanMax = 64
 )
 
 // Runtime is the resolved isolation context for a project.
 type Runtime struct {
-	projectDir string
-	gitRoot    string
-	configPath string
-	cfg        Config
-	active     bool
-	id         string
-	// rewriteExplicit governs whether an explicitly-assigned listen
-	// address is remapped. GOFASTR_ISOLATION_REWRITE=0 turns it off so
-	// isolation keeps its DB/worktree separation but honors the port
-	// the operator set (#268); default true.
+	projectDir      string
+	gitRoot         string
+	configPath      string
+	cfg             Config
+	active          bool
+	id              string
 	rewriteExplicit bool
 
-	ports *portTable // base port → mapped port, shared in-process
+	ports *portTable
 }
 
-// portTables holds the recorded port mappings per isolation context, one
-// table shared by every Runtime resolved for the same project, ID and port
-// config in this process. ListenAddr maps the port and App.Start resolves
-// isolation again; with a table per Runtime the second resolve took the
-// mapped port for a base port and moved it again. Runtimes for different
-// contexts still get separate tables.
-var portTables sync.Map // portTableKey → *portTable
+var portTables sync.Map
 
 type portTableKey struct {
 	projectDir string
@@ -64,8 +60,9 @@ type portTableKey struct {
 }
 
 type portTable struct {
-	mu sync.Mutex
-	m  map[int]int
+	assign sync.Mutex
+	mu     sync.Mutex
+	m      map[int]int
 }
 
 func portTableFor(key portTableKey) *portTable {
@@ -103,9 +100,6 @@ func Resolve(projectDir string) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The isolation section of gofastr.settings.yml, looked up to the
-	// project root and never past it: a parent workspace's settings must
-	// not silently apply to a nested project.
 	settingsFile, found, err := settings.Find(start, "isolation")
 	if err != nil {
 		return nil, err
@@ -124,7 +118,7 @@ func Resolve(projectDir string) (*Runtime, error) {
 		id = makeID(start)
 	}
 	active := cfg.Enabled
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(envIsolation))) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvIsolation))) {
 	case "off", "false", "0", "disabled":
 		active = false
 	case "on", "true", "1", "always":
@@ -142,14 +136,8 @@ func Resolve(projectDir string) (*Runtime, error) {
 			return nil, fmt.Errorf("isolation.mode %q is not supported", cfg.Mode)
 		}
 	}
-	// Read the rewrite knob from the process env for Addr (the app's own
-	// listen port). Env() reads it from the child env map it is handed
-	// instead, so a child launched with REWRITE=0 is consistent — the
-	// child's own Resolve sees the same value in its os.Environ.
 	rewriteExplicit := os.Getenv(envRewriteExplicit) != "0" &&
 		!strings.EqualFold(os.Getenv(envRewriteExplicit), "false")
-	// Only an active runtime maps ports, so only it joins the shared
-	// table; an inactive Resolve leaves nothing behind in the process.
 	ports := &portTable{m: map[int]int{}}
 	if active {
 		ports = portTableFor(portTableKey{projectDir: start, id: id, port: cfg.Port})
@@ -166,9 +154,6 @@ func Resolve(projectDir string) (*Runtime, error) {
 	}, nil
 }
 
-// normalizeBarePort turns a bare numeric port ("8088") into ":8088", the form
-// http.Server.Addr expects. Anything already carrying a colon (":8080",
-// "localhost:8080", "[::1]:80") or empty is returned unchanged.
 func normalizeBarePort(addr string) string {
 	if addr == "" || strings.Contains(addr, ":") {
 		return addr
@@ -190,17 +175,13 @@ func (r *Runtime) ID() string {
 	return r.id
 }
 
-// Addr returns addr with its port remapped when isolation is active. It first
-// normalizes a bare numeric port to ":<port>" so a PaaS-injected $PORT (e.g.
-// "8088" from Heroku/Render/Railway/Cloud Run) is a valid http.Server address.
+// Addr returns addr, a bare port normalised to ":port", with its port
+// remapped when isolation is active.
 func (r *Runtime) Addr(addr string) (string, error) {
 	addr = normalizeBarePort(addr)
 	if !r.Active() || addr == "" {
 		return addr, nil
 	}
-	// GOFASTR_ISOLATION_REWRITE=0: honor the assigned listen port
-	// (isolation still separates DB/worktree resources). The operator
-	// then owns port collisions between worktrees (#268).
 	if !r.rewriteExplicit {
 		return addr, nil
 	}
@@ -208,23 +189,19 @@ func (r *Runtime) Addr(addr string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mapped, ok := r.lookupPort(port); ok {
-		return joinAddr(host, mapped, shape), nil
-	}
-	if r.isResolvedPort(port) {
-		return addr, nil
-	}
-	next := r.recordPort(port, r.portFor(port, host))
-	return joinAddr(host, next, shape), nil
+	return joinAddr(host, r.appPort(port, host), shape), nil
 }
 
-// ListenAddr is the one call a hand-written main needs to bind where
-// `gofastr dev`, a PaaS, or worktree isolation says: it resolves isolation
-// for projectDir, reads $PORT (a bare port "8088" or a host:port
-// "localhost:8088", both of which `gofastr dev` and PaaS runtimes inject),
-// falls back to fallback when $PORT is empty, and returns the address
-// with isolation's port remap applied. Pass the result to App.Start or
-// http.ListenAndServe.
+// appPort is portFor, except that it leaves a mapped port alone.
+func (r *Runtime) appPort(port int, host string) int {
+	if _, ok := r.lookupPort(port); !ok && r.isResolvedPort(port) {
+		return port
+	}
+	return r.portFor(port, host)
+}
+
+// ListenAddr resolves isolation for projectDir and returns $PORT (or
+// fallback when it is empty) with isolation's port remap applied.
 func ListenAddr(projectDir, fallback string) (string, error) {
 	rt, err := Resolve(projectDir)
 	if err != nil {
@@ -237,13 +214,9 @@ func ListenAddr(projectDir, fallback string) (string, error) {
 	return rt.Addr(addr)
 }
 
-// Env returns env with configured local resources isolated. Entries from
-// the project's isolation.env are limited to template values (ports, id,
-// project dir) for variables the operator has NOT set: an operator
-// export always wins, and process-shaping names never come from the
-// file (loadConfig already dropped both, this is the second half of the
-// same rule). GOFASTR_ISOLATION_REWRITE governs only the PORT and
-// DATABASE_URL remaps.
+// Env returns env with PORT, DATABASE_URL, the port markers and the
+// settings env templates isolated. A variable already in env is never
+// replaced by a settings value.
 func (r *Runtime) Env(env []string) []string {
 	if !r.Active() {
 		return env
@@ -251,14 +224,13 @@ func (r *Runtime) Env(env []string) []string {
 	values := envMap(env)
 	rewriteExplicit := values[envRewriteExplicit] != "0" && !strings.EqualFold(values[envRewriteExplicit], "false")
 	basePort := 8080
-	if v := values["PORT"]; v != "" {
-		if _, p, _, err := splitAddr(v); err == nil {
-			basePort = p
-		} else if p, err := strconv.Atoi(v); err == nil {
-			basePort = p
-		}
+	if _, p, _, err := splitAddr(values["PORT"]); err == nil {
+		basePort = p
 	}
-	appPort := r.portFor(basePort, "localhost")
+	appPort := r.appPort(basePort, "localhost")
+	for _, name := range slices.Sorted(maps.Keys(r.cfg.Services)) {
+		values[envPortPrefix+name] = strconv.Itoa(r.portFor(r.cfg.Services[name], "localhost"))
+	}
 	if rewriteExplicit || values["PORT"] == "" {
 		values["PORT"] = renderPortValue(values["PORT"], appPort)
 	}
@@ -268,39 +240,19 @@ func (r *Runtime) Env(env []string) []string {
 			values["DATABASE_URL"] = rewritten
 		}
 	}
-	// isolation.env entries may only INTRODUCE isolated-resource
-	// variables the operator did not set themselves. Never override an
-	// operator export: the env block comes from the project directory,
-	// which for a cloned checkout is attacker-authored, and with the old
-	// rewriteExplicit=true default a file value REPLACED the operator's
-	// own HTTPS_PROXY/PATH in the dev-server child. GOFASTR_
-	// ISOLATION_REWRITE still governs the listen PORT and DATABASE_URL
-	// remaps; it no longer licenses env-block overrides.
-	operatorSet := make(map[string]bool, len(env))
-	for _, pair := range env {
-		if key, _, ok := strings.Cut(pair, "="); ok {
-			operatorSet[key] = true
-		}
-	}
+	operatorSet := envMap(env)
 	for key, tmpl := range r.cfg.Env {
-		if operatorSet[key] {
+		if _, set := operatorSet[key]; set {
 			continue
 		}
 		values[key] = r.expandTemplate(tmpl, basePort)
 	}
 	values[envApplied] = "1"
 	values[envID] = r.id
-	// Every mapping Addr recorded goes to the child too, not only PORT's.
-	// gofastr dev resolves --addr and hands the child that address as
-	// PORT; without its marker the child's own Addr took the mapped port
-	// for a base port and remapped it.
 	for base, mapped := range r.recordedPorts() {
 		values[envPortPrefix+strconv.Itoa(base)] = strconv.Itoa(mapped)
 	}
 	values[envPortPrefix+strconv.Itoa(basePort)] = strconv.Itoa(appPort)
-	for name, port := range r.cfg.Services {
-		values[envPortPrefix+name] = strconv.Itoa(r.portFor(port, "localhost"))
-	}
 	return flattenEnv(env, values)
 }
 
@@ -349,13 +301,13 @@ func loadConfig(f settings.File, base Config) (Config, error) {
 	if section == nil {
 		return base, nil
 	}
-	m, err := expectMap(section, "isolation")
+	m, err := coreyaml.ExpectMap(section, "isolation")
 	if err != nil {
 		return Config{}, err
 	}
 	cfg := base
 	if v := m["enabled"]; v != nil {
-		enabled, err := boolValue(v, "isolation.enabled")
+		enabled, err := coreyaml.BoolValue(v, "isolation.enabled")
 		if err != nil {
 			return Config{}, err
 		}
@@ -365,7 +317,7 @@ func loadConfig(f settings.File, base Config) (Config, error) {
 		cfg.Mode = scalarString(v)
 	}
 	if v := m["port"]; v != nil {
-		port, err := expectMap(v, "isolation.port")
+		port, err := coreyaml.ExpectMap(v, "isolation.port")
 		if err != nil {
 			return Config{}, err
 		}
@@ -395,7 +347,7 @@ func loadConfig(f settings.File, base Config) (Config, error) {
 		}
 	}
 	if v := m["database"]; v != nil {
-		db, err := expectMap(v, "isolation.database")
+		db, err := coreyaml.ExpectMap(v, "isolation.database")
 		if err != nil {
 			return Config{}, err
 		}
@@ -404,7 +356,7 @@ func loadConfig(f settings.File, base Config) (Config, error) {
 		}
 	}
 	if v := m["services"]; v != nil {
-		services, err := expectMap(v, "isolation.services")
+		services, err := coreyaml.ExpectMap(v, "isolation.services")
 		if err != nil {
 			return Config{}, err
 		}
@@ -418,27 +370,14 @@ func loadConfig(f settings.File, base Config) (Config, error) {
 		}
 	}
 	if v := m["env"]; v != nil {
-		env, err := expectMap(v, "isolation.env")
+		env, err := coreyaml.ExpectMap(v, "isolation.env")
 		if err != nil {
 			return Config{}, err
 		}
 		cfg.Env = map[string]string{}
-		// Sorted so the "ignoring env" warnings print in a stable order
-		// regardless of map iteration (mapwriter).
 		for _, key := range slices.Sorted(maps.Keys(env)) {
 			n := env[key]
 			val := scalarString(n)
-			// The config file is discovered from the project directory,
-			// which for a cloned checkout is attacker-authored. Its env
-			// block exists to template ISOLATED RESOURCE LOCATORS (ports,
-			// ids, dirs) into service URLs; it is not a channel for
-			// anything else. Process-shaping names are refused outright
-			// (proxy selection, PATH, loader, HOME decide where the dev
-			// server's requests and execs go), and a value without a
-			// template marker is refused too — a static value is never
-			// an isolated resource. The operator's own exports stay the
-			// only source of those (Env never overrides a variable the
-			// operator set, whatever GOFASTR_ISOLATION_REWRITE says).
 			if isEnvShapingName(key) || !isTemplateValue(val) {
 				fmt.Fprintf(os.Stderr,
 					"isolation: ignoring env %q from %s: only port/id/dir template values may come from the project settings file\n",
@@ -451,41 +390,24 @@ func loadConfig(f settings.File, base Config) (Config, error) {
 	return cfg, nil
 }
 
-// envShapingNames are the environment names that shape where a process's
-// traffic, binaries, libraries, and writes go. A project-dir isolation
-// file must never set them (case-insensitively: Go's proxy handling
-// honors both HTTPS_PROXY and https_proxy). The operator's shell is the
-// only source for these.
 var envShapingNames = map[string]bool{
-	// proxy selection (upper + lower forms via ToUpper in the predicate)
 	"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
 	"NO_PROXY": true, "FTP_PROXY": true, "WS_PROXY": true, "WSS_PROXY": true,
-	// executable + loader resolution
 	"PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true,
 	"LD_AUDIT": true, "DYLD_INSERT_LIBRARIES": true,
 	"DYLD_LIBRARY_PATH": true, "DYLD_FORCE_FLAT_NAMESPACE": true,
-	// identity + writable scratch, relocate config/credential stores
 	"HOME": true, "SHELL": true, "USER": true, "LOGNAME": true,
 	"TMPDIR": true, "TMP": true, "TEMP": true, "XDG_CONFIG_HOME": true,
 	"XDG_STATE_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true,
-	// shell execution shaping
 	"IFS": true, "ENV": true, "BASH_ENV": true, "ZDOTDIR": true,
 	"SHELLOPTS": true, "PROMPT_COMMAND": true,
 }
 
-// isEnvShapingName reports whether key (in any case) selects where the
-// process's traffic or exec resolution goes.
 func isEnvShapingName(key string) bool {
-	// The isolation markers themselves are also refused: a project file
-	// planting GOFASTR_ISOLATION_REWRITE=0 or GOFASTR_ISOLATION=off would
-	// shape the child's own isolation posture.
 	return envShapingNames[strings.ToUpper(key)] ||
-		strings.HasPrefix(strings.ToUpper(key), "GOFASTR_ISOLATION")
+		strings.HasPrefix(strings.ToUpper(key), EnvIsolation)
 }
 
-// isTemplateValue reports whether val carries at least one isolation
-// template marker ({port}, {port:name}, {id}, {project_dir}). Static
-// values are not isolated resources and never come from the file.
 func isTemplateValue(val string) bool {
 	for _, marker := range []string{"{port}", "{port:", "{id}", "{project_dir}"} {
 		if strings.Contains(val, marker) {
@@ -495,21 +417,14 @@ func isTemplateValue(val string) bool {
 	return false
 }
 
-// gitKind is what a directory's .git entry says about it.
 type gitKind int
 
 const (
 	gitNone gitKind = iota
-	gitDir          // .git is a repository directory
-	gitFile         // .git is a file pointing elsewhere: a linked worktree or submodule
+	gitDir
+	gitFile
 )
 
-// gitMarker reports dir's .git entry, returning the file's path for
-// gitFile. A repository directory is recognised by its HEAD, as git
-// itself does, rather than by statting .git: the directory's mtime moves
-// on every index write (any git status), and Go's test cache hashes the
-// mtime of each path a test stats, so every test that booted an App
-// re-ran after a git command.
 func gitMarker(dir string) (gitKind, string) {
 	git := filepath.Join(dir, ".git")
 	if _, err := os.Stat(filepath.Join(git, "HEAD")); err == nil {
@@ -549,12 +464,19 @@ func makeID(projectDir string) string {
 	return "wt_" + hex.EncodeToString(sum[:])[:10]
 }
 
+// portFor returns base's mapped port, choosing and recording one on first use.
 func (r *Runtime) portFor(base int, host string) int {
-	if base <= 0 {
-		return base
-	}
+	r.ports.assign.Lock()
+	defer r.ports.assign.Unlock()
 	if v, ok := r.lookupPort(base); ok {
 		return v
+	}
+	return r.recordPort(base, r.choosePort(base, host))
+}
+
+func (r *Runtime) choosePort(base int, host string) int {
+	if base <= 0 {
+		return base
 	}
 	pc := r.cfg.Port
 	switch strings.ToLower(strings.TrimSpace(pc.Strategy)) {
@@ -575,13 +497,19 @@ func (r *Runtime) portFor(base int, host string) int {
 	if pc.Scan > portScanMax {
 		pc.Scan = portScanMax
 	}
-	for i := 0; i <= pc.Scan; i++ {
+	first := 0
+	for i, probes := 0, 0; probes <= pc.Scan; i++ {
 		p := normalizePort(candidate + i)
+		if r.isResolvedPort(p) {
+			continue
+		}
 		if portAvailable(host, p) {
 			return p
 		}
+		first = cmp.Or(first, p)
+		probes++
 	}
-	return candidate
+	return first
 }
 
 func hashInt(s string, mod int) int {
@@ -655,12 +583,14 @@ func joinAddr(host string, port int, shape addrShape) string {
 	}
 }
 
-// lookupPort returns a previously recorded mapping for base, checking
-// env first (so child processes inherit parent's mapping) and then the
-// in-process table this Runtime shares with others for the same context.
 func (r *Runtime) lookupPort(base int) (int, bool) {
 	if p, ok := envAppliedPort(strconv.Itoa(base)); ok {
 		return p, true
+	}
+	for name, port := range r.cfg.Services {
+		if p, ok := envAppliedPort(name); ok && port == base {
+			return p, true
+		}
 	}
 	r.ports.mu.Lock()
 	defer r.ports.mu.Unlock()
@@ -668,12 +598,6 @@ func (r *Runtime) lookupPort(base int) (int, bool) {
 	return p, ok
 }
 
-// recordPort stores base → mapped in the shared in-process table and
-// returns the mapping that stands. A mapping already there wins: two
-// first calls for the same base can both miss the table, and the later
-// one, probing after the earlier bound its port, would pick another.
-// Child-process inheritance happens through Env(), which writes the env
-// markers separately.
 func (r *Runtime) recordPort(base, mapped int) int {
 	r.ports.mu.Lock()
 	defer r.ports.mu.Unlock()
@@ -684,16 +608,12 @@ func (r *Runtime) recordPort(base, mapped int) int {
 	return mapped
 }
 
-// recordedPorts copies the mappings Addr recorded for this context.
 func (r *Runtime) recordedPorts() map[int]int {
 	r.ports.mu.Lock()
 	defer r.ports.mu.Unlock()
 	return maps.Clone(r.ports.m)
 }
 
-// isResolvedPort reports whether port is already the mapped form for some
-// base, used by Addr to short-circuit when a child process is handed an
-// already-offset port and re-resolving would double-offset.
 func (r *Runtime) isResolvedPort(port int) bool {
 	if os.Getenv(envApplied) == "1" {
 		for _, pair := range os.Environ() {
@@ -717,8 +637,6 @@ func (r *Runtime) isResolvedPort(port int) bool {
 	return false
 }
 
-// envAppliedPort reads the parent-process port mapping from env (set by
-// Env() in the parent). Always process-wide, that's the inheritance hook.
 func envAppliedPort(base string) (int, bool) {
 	if os.Getenv(envApplied) != "1" {
 		return 0, false
@@ -780,9 +698,13 @@ func renderPortValue(current string, port int) string {
 func (r *Runtime) expandTemplate(tmpl string, basePort int) string {
 	out := strings.ReplaceAll(tmpl, "{id}", r.id)
 	out = strings.ReplaceAll(out, "{project_dir}", r.projectDir)
-	out = strings.ReplaceAll(out, "{port}", strconv.Itoa(r.portFor(basePort, "localhost")))
-	for name, port := range r.cfg.Services {
-		out = strings.ReplaceAll(out, "{port:"+name+"}", strconv.Itoa(r.portFor(port, "localhost")))
+	if strings.Contains(out, "{port}") {
+		out = strings.ReplaceAll(out, "{port}", strconv.Itoa(r.appPort(basePort, "localhost")))
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.cfg.Services)) {
+		if marker := "{port:" + name + "}"; strings.Contains(out, marker) {
+			out = strings.ReplaceAll(out, marker, strconv.Itoa(r.portFor(r.cfg.Services[name], "localhost")))
+		}
 	}
 	return out
 }
@@ -799,32 +721,26 @@ func inferDriver(dsn string) string {
 	}
 }
 
+var chmodStateDir = os.Chmod
+
 func (r *Runtime) sqliteDSN(dsn string) (string, error) {
-	if dsn == "" || dsn == ":memory:" {
+	prefix, path, query := splitSQLiteDSN(dsn)
+	if dsn == "" || sqliteInMemory(prefix, path, query) {
 		return dsn, nil
-	}
-	prefix := ""
-	path := dsn
-	query := ""
-	if strings.HasPrefix(path, "file:") {
-		prefix = "file:"
-		path = strings.TrimPrefix(path, "file:")
-		if i := strings.IndexAny(path, "?#"); i >= 0 {
-			query = path[i:]
-			path = path[:i]
-		}
 	}
 	name := filepath.Base(path)
 	if name == "." || name == string(filepath.Separator) || name == "" {
 		name = "app.db"
 	}
 	dir := filepath.Join(r.projectDir, ".gofastr", "isolation", r.id)
-	// 0700: the isolated app's sqlite (user rows, sessions, password
-	// hashes once the auth battery migrates) lands here at the driver
-	// default; the parent dir is the part this package owns, and it
-	// gets the repo's owner-only discipline (MkdirTemp's 0700 shape).
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
+	}
+	if err := chmodStateDir(dir, 0o700); err != nil {
+		if !errors.Is(err, fs.ErrPermission) {
+			return "", err
+		}
+		slog.Warn("isolation: permission denied tightening the SQLite state directory to owner-only; using it as is, so local co-users may read it", "dir", dir, "err", err)
 	}
 	if err := fileperm.Restrict(dir, true); err != nil {
 		return "", err
@@ -832,38 +748,99 @@ func (r *Runtime) sqliteDSN(dsn string) (string, error) {
 	return prefix + filepath.Join(dir, name) + query, nil
 }
 
+// splitSQLiteDSN cuts dsn into "file:" or nothing, the path, and the options from "?" on.
+func splitSQLiteDSN(dsn string) (prefix, path, query string) {
+	path, end := dsn, "?"
+	if rest, ok := strings.CutPrefix(dsn, "file:"); ok {
+		prefix, path, end = "file:", rest, "?#"
+	}
+	if i := strings.IndexAny(path, end); i >= 0 {
+		path, query = path[:i], path[i:]
+	}
+	return prefix, path, query
+}
+
+func sqliteInMemory(prefix, path, query string) bool {
+	if prefix == "" {
+		return path == ":memory:"
+	}
+	if name, err := url.PathUnescape(path); err == nil && name == ":memory:" {
+		return true
+	}
+	options, _, _ := strings.Cut(strings.TrimPrefix(query, "?"), "#")
+	values, _ := url.ParseQuery(options)
+	modes := values["mode"]
+	return len(modes) > 0 && modes[len(modes)-1] == "memory"
+}
+
 func (r *Runtime) postgresDSN(dsn string) (string, error) {
-	if dsn == "" {
+	if !dsnredact.IsPostgresURL(dsn) {
 		return dsn, nil
 	}
 	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return dsn, err
+	if err != nil {
+		return "", fmt.Errorf("isolation: %w", dsnredact.Error(err))
 	}
-	db := strings.TrimPrefix(u.Path, "/")
+	params := u.Query()
+	db := postgresURLDatabase(strings.TrimPrefix(u.Path, "/"), params)
+	hasQueryDB := params.Get("dbname") != "" || params.Get("database") != ""
+	if hasQueryDB {
+		params.Del("dbname")
+		params.Del("database")
+		u.RawQuery = params.Encode()
+	}
 	if db == "" {
 		return dsn, nil
 	}
-	suffix := "_" + strings.ReplaceAll(r.id, "-", "_")
-	if strings.HasSuffix(db, suffix) {
-		return u.String(), nil
+	name := r.postgresName(db)
+	if name != db || hasQueryDB {
+		u.Path, u.RawPath = "/"+name, ""
 	}
-	// Postgres silently truncates identifiers at NAMEDATALEN-1 (63 bytes by
-	// default). Trim the base name so the suffix survives, two worktrees
-	// must not collide on a truncated form.
-	const pgMaxIdentifier = 63
-	if len(db)+len(suffix) > pgMaxIdentifier {
-		db = db[:pgMaxIdentifier-len(suffix)]
-	}
-	u.Path = "/" + db + suffix
 	return u.String(), nil
 }
 
-func expectMap(node *coreyaml.Node, label string) (map[string]*coreyaml.Node, error) {
-	if node == nil || node.Kind != coreyaml.Map {
-		return nil, fmt.Errorf("%s must be a map", label)
+var pqURLEscaper = strings.NewReplacer(`'`, `\'`, `\`, `\\`)
+
+// postgresURLDatabase returns the database lib/pq connects to for a URL DSN.
+// When both a path database and a dbname query parameter are present, lib/pq's
+// convertURL accrues both as "dbname='<escaped>'" entries, sorts them, and lets
+// the lexicographically later entry win.
+func postgresURLDatabase(inPath string, params url.Values) string {
+	if alias := params.Get("database"); alias != "" {
+		return alias
 	}
-	return node.Map, nil
+	inQuery := params.Get("dbname")
+	if inQuery == "" || inQuery == inPath {
+		return inPath
+	}
+	if inPath == "" {
+		return inQuery
+	}
+	if "dbname='"+pqURLEscaper.Replace(inQuery)+"'" > "dbname='"+pqURLEscaper.Replace(inPath)+"'" {
+		return inQuery
+	}
+	return inPath
+}
+
+// postgresName is db with the runtime's suffix, unless it has it already.
+func (r *Runtime) postgresName(db string) string {
+	const pgMaxIdentifier = 63
+	suffix := "_" + strings.ReplaceAll(r.id, "-", "_")
+	if len(suffix) > pgMaxIdentifier {
+		sum := sha1.Sum([]byte(r.id))
+		suffix = "_wt_" + hex.EncodeToString(sum[:])[:16]
+	}
+	if strings.HasSuffix(db, suffix) {
+		return db
+	}
+	if len(db)+len(suffix) > pgMaxIdentifier {
+		cut := pgMaxIdentifier - len(suffix)
+		for cut > 0 && !utf8.RuneStart(db[cut]) {
+			cut--
+		}
+		db = db[:cut]
+	}
+	return db + suffix
 }
 
 func scalarString(node *coreyaml.Node) string {
@@ -871,17 +848,6 @@ func scalarString(node *coreyaml.Node) string {
 		return ""
 	}
 	return fmt.Sprint(node.Value)
-}
-
-func boolValue(node *coreyaml.Node, label string) (bool, error) {
-	if node == nil || node.Kind != coreyaml.Scalar {
-		return false, fmt.Errorf("%s must be a boolean", label)
-	}
-	v, ok := node.Value.(bool)
-	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", label)
-	}
-	return v, nil
 }
 
 func intValue(node *coreyaml.Node, label string) (int, error) {

@@ -1,23 +1,5 @@
 package webbotauth
 
-// sfv.go: the Structured Fields (RFC 9651) subset HTTP Message Signatures
-// needs, standard library only.
-//
-// RFC 9421's Signature-Input and Signature fields and the Web Bot Auth
-// Signature-Agent field are all Structured Fields:
-//
-//   - Signature-Input: a Dictionary whose member values are parameterized
-//     Inner Lists (the covered components plus signature parameters).
-//   - Signature: a Dictionary whose member values are Byte Sequences.
-//   - Signature-Agent: a Dictionary whose member values are String Items
-//     (the legacy form is a bare String Item).
-//
-// Parsing follows RFC 9651 section 4.2 (parse then validate, error on
-// malformed input), serialization follows section 4.1 (canonical form,
-// byte-exact). Parameter order is preserved on both paths: RFC 9421
-// section 2.3 requires the serialized signature parameters to keep the
-// sender's chosen order, so a map would corrupt every signature base.
-
 import (
 	"encoding/base64"
 	"errors"
@@ -37,8 +19,6 @@ const (
 	sfBool
 )
 
-// sfParams is an ordered parameter list: bare parameters have val ==
-// sfBool true.
 type sfParams struct{ list []sfParam }
 
 type sfParam struct {
@@ -48,7 +28,6 @@ type sfParam struct {
 
 func (p sfParams) empty() bool { return len(p.list) == 0 }
 
-// get returns the parameter value and whether it was present.
 func (p sfParams) get(key string) (sfItem, bool) {
 	for _, pr := range p.list {
 		if pr.key == key {
@@ -58,13 +37,21 @@ func (p sfParams) get(key string) (sfItem, bool) {
 	return sfItem{}, false
 }
 
-// has reports presence regardless of value.
 func (p sfParams) has(key string) bool {
 	_, ok := p.get(key)
 	return ok
 }
 
-// sfItem is one Structured Field Item.
+func (p *sfParams) set(pr sfParam) {
+	for i := range p.list {
+		if p.list[i].key == pr.key {
+			p.list[i] = pr
+			return
+		}
+	}
+	p.list = append(p.list, pr)
+}
+
 type sfItem struct {
 	typ sfType
 	str string // token / string content
@@ -74,22 +61,17 @@ type sfItem struct {
 	p   sfParams
 }
 
-// sfInnerList is a parameterized Inner List.
 type sfInnerList struct {
 	items  []sfItem
 	params sfParams
 }
 
-// sfMember is one Dictionary member.
 type sfMember struct {
 	key  string
 	item *sfItem      // set when the value is an Item
 	list *sfInnerList // set when the value is an Inner List
-	// bare is true for a member with no "= value" (implicit ?1 bool).
-	bare bool
 }
 
-// sfDictionary is a Dictionary preserving member order.
 type sfDictionary struct{ members []sfMember }
 
 func (d *sfDictionary) get(key string) *sfMember {
@@ -109,6 +91,16 @@ func (d *sfDictionary) keys() []string {
 	return out
 }
 
+func (d *sfDictionary) set(m sfMember) {
+	for i := range d.members {
+		if d.members[i].key == m.key {
+			d.members[i] = m
+			return
+		}
+	}
+	d.members = append(d.members, m)
+}
+
 var errSF = errors.New("malformed structured field")
 
 type sfParser struct {
@@ -125,33 +117,59 @@ func (p *sfParser) skipOWS() {
 	}
 }
 
-// parseSFDictionary parses a full Dictionary field value.
-func parseSFDictionary(s string) (*sfDictionary, error) {
-	p := &sfParser{s: s}
-	d := &sfDictionary{}
+func (p *sfParser) parseMembers(one func() error) error {
 	p.skipOWS()
 	if p.eof() {
-		return d, nil
+		return nil
 	}
 	for {
-		m, err := p.parseMember()
-		if err != nil {
-			return nil, err
+		if err := one(); err != nil {
+			return err
 		}
-		d.members = append(d.members, *m)
 		p.skipOWS()
 		if p.eof() {
-			return d, nil
+			return nil
 		}
 		if p.peek() != ',' {
-			return nil, errSF
+			return errSF
 		}
 		p.pos++
 		p.skipOWS()
 		if p.eof() { // trailing comma
-			return nil, errSF
+			return errSF
 		}
 	}
+}
+
+func parseSFDictionary(s string) (*sfDictionary, error) {
+	p := &sfParser{s: s}
+	d := &sfDictionary{}
+	err := p.parseMembers(func() error {
+		m, err := p.parseMember()
+		if err != nil {
+			return err
+		}
+		d.set(*m)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func parseSFList(s string) ([]sfMember, error) {
+	p := &sfParser{s: s}
+	var list []sfMember
+	err := p.parseMembers(func() error {
+		var m sfMember
+		if err := p.parseValue(&m); err != nil {
+			return err
+		}
+		list = append(list, m)
+		return nil
+	})
+	return list, err
 }
 
 func (p *sfParser) parseMember() (*sfMember, error) {
@@ -159,37 +177,29 @@ func (p *sfParser) parseMember() (*sfMember, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.skipOWS() // RFC 9651 allows SP after the key before '='
 	m := &sfMember{key: key}
-	if p.eof() || p.peek() != '=' {
-		m.bare = true
+	params, err := p.parseParams()
+	if err != nil {
+		return nil, err
+	}
+	p.skipOWS() // RFC 9651 allows SP after the key before '='
+	if p.eof() || p.peek() != '=' || !params.empty() {
+		m.item = &sfItem{typ: sfBool, b: true, p: params}
 		return m, nil
 	}
 	p.pos++
-	// "x=" ends the input right here. The line above already guards eof
-	// before reading '='; this peek needs the same guard, or a truncated
-	// member indexes one past the end and panics the request.
-	if p.eof() {
-		return nil, errSF
-	}
-	if p.peek() == '(' {
-		il, err := p.parseInnerList()
-		if err != nil {
-			return nil, err
-		}
-		m.list = il
-	} else {
-		it, err := p.parseItem()
-		if err != nil {
-			return nil, err
-		}
-		m.item = it
-	}
-	return m, nil
+	return m, p.parseValue(m)
 }
 
-// parseSFItem parses a bare Item field value (the legacy
-// Signature-Agent form).
+func (p *sfParser) parseValue(m *sfMember) (err error) {
+	if !p.eof() && p.peek() == '(' {
+		m.list, err = p.parseInnerList()
+	} else {
+		m.item, err = p.parseItem()
+	}
+	return err
+}
+
 func parseSFItem(s string) (*sfItem, error) {
 	p := &sfParser{s: s}
 	p.skipOWS()
@@ -229,10 +239,6 @@ func (p *sfParser) parseInnerList() (*sfInnerList, error) {
 			return nil, err
 		}
 		il.items = append(il.items, *it)
-		// After an item (with its parameters) only the item separator
-		// (1*SP, consumed by the loop head) or the closing paren may
-		// follow. Checking before skipping is the point: a separator
-		// skipped here would let the next peek fall on the item.
 		if p.eof() || (p.peek() != ' ' && p.peek() != ')') {
 			return nil, errSF
 		}
@@ -252,10 +258,6 @@ func (p *sfParser) parseItem() (*sfItem, error) {
 	return it, nil
 }
 
-// parseBareItem parses an item without parameters: numbers, strings,
-// byte sequences, booleans, tokens. Parameter values are bare items
-// (RFC 9651 ABNF: parameter-value = bare-item), so parsing a parameter
-// value must not swallow the following parameters as its own.
 func (p *sfParser) parseBareItem() (*sfItem, error) {
 	it := &sfItem{}
 	if p.eof() {
@@ -278,18 +280,14 @@ func (p *sfParser) parseBareItem() (*sfItem, error) {
 		}
 		it.bs = b
 	case c == '?':
-		it.typ = sfBool
-		p.pos++
-		if p.eof() || (p.peek() != '0' && p.peek() != '1') {
-			return nil, errSF
+		if err := p.parseBool(it); err != nil {
+			return nil, err
 		}
-		it.b = p.peek() == '1'
-		p.pos++
 	case c == '-' || (c >= '0' && c <= '9'):
 		if err := p.parseNumber(it); err != nil {
 			return nil, err
 		}
-	case isAlpha(c):
+	case isAlpha(c) || c == '*':
 		it.typ = sfToken
 		s, err := p.parseToken()
 		if err != nil {
@@ -300,6 +298,16 @@ func (p *sfParser) parseBareItem() (*sfItem, error) {
 		return nil, errSF
 	}
 	return it, nil
+}
+
+func (p *sfParser) parseBool(it *sfItem) error {
+	p.pos++
+	if p.eof() || (p.peek() != '0' && p.peek() != '1') {
+		return errSF
+	}
+	it.typ, it.b = sfBool, p.peek() == '1'
+	p.pos++
+	return nil
 }
 
 func (p *sfParser) parseNumber(it *sfItem) error {
@@ -331,11 +339,19 @@ func (p *sfParser) parseNumber(it *sfItem) error {
 			return errSF
 		}
 		it.typ = sfDecimal
-		v, err := strconv.ParseFloat(text, 64)
+		neg := strings.HasPrefix(intPart, "-")
+		whole, err := strconv.ParseInt(strings.TrimPrefix(intPart, "-"), 10, 64)
 		if err != nil {
 			return errSF
 		}
-		it.i = int64(v * 1000)
+		thousandths, err := strconv.ParseInt((frac + "00")[:3], 10, 64)
+		if err != nil {
+			return errSF
+		}
+		it.i = whole*1000 + thousandths
+		if neg {
+			it.i = -it.i
+		}
 		return nil
 	}
 	if len(text) > 16 {
@@ -395,7 +411,7 @@ func (p *sfParser) parseByteSeq() ([]byte, error) {
 
 func (p *sfParser) parseToken() (string, error) {
 	start := p.pos
-	for !p.eof() && isTChar(p.peek()) {
+	for !p.eof() && (isTChar(p.peek()) || p.peek() == ':' || p.peek() == '/') {
 		p.pos++
 	}
 	if p.pos == start {
@@ -420,9 +436,6 @@ func (p *sfParser) parseKey() (string, error) {
 func (p *sfParser) parseParams() (sfParams, error) {
 	var out sfParams
 	for {
-		// No whitespace before the ';': parameters attach directly to
-		// the item (RFC 9651: parameters = *( ";" *SP parameter )).
-		// Skipping here would swallow the inner-list item separator.
 		if p.eof() || p.peek() != ';' {
 			return out, nil
 		}
@@ -441,7 +454,7 @@ func (p *sfParser) parseParams() (sfParams, error) {
 			}
 			pr.val = *it
 		}
-		out.list = append(out.list, pr)
+		out.set(pr)
 	}
 }
 
@@ -459,8 +472,6 @@ func isTChar(c byte) bool {
 	}
 	return false
 }
-
-// ── Canonical serialization (RFC 9651 section 4.1) ──────────────────
 
 func serializeItem(it sfItem) string {
 	var b strings.Builder
@@ -495,7 +506,11 @@ func writeItem(b *strings.Builder, it sfItem) {
 			v = -v
 			b.WriteByte('-')
 		}
-		fmt.Fprintf(b, "%d.%03d", v/1000, v%1000)
+		frac := strings.TrimRight(fmt.Sprintf("%03d", v%1000), "0")
+		if frac == "" {
+			frac = "0"
+		}
+		fmt.Fprintf(b, "%d.%s", v/1000, frac)
 	case sfBool:
 		if it.b {
 			b.WriteString("?1")
@@ -517,10 +532,6 @@ func writeParams(b *strings.Builder, p sfParams) {
 	}
 }
 
-// serializeList serializes a top-level Structured Fields List: items
-// joined with ", ". Distinct from serializeInnerList, which parenthesises
-// and space-separates. Emitting one where the other belongs changes the
-// signature base and fails verification against every conformant signer.
 func serializeList(items []sfItem) string {
 	var b strings.Builder
 	for i, it := range items {
@@ -530,6 +541,18 @@ func serializeList(items []sfItem) string {
 		writeItem(&b, it)
 	}
 	return b.String()
+}
+
+func serializeSFList(list []sfMember) (string, error) {
+	out := make([]string, len(list))
+	for i := range list {
+		s, err := serializeMemberValue(&list[i])
+		if err != nil {
+			return "", err
+		}
+		out[i] = s
+	}
+	return strings.Join(out, ", "), nil
 }
 
 func serializeInnerList(il sfInnerList) string {
@@ -546,12 +569,7 @@ func serializeInnerList(il sfInnerList) string {
 	return b.String()
 }
 
-// serializeMemberValue serializes a Dictionary member's value (Item or
-// Inner List) without its key: the RFC 9421 ";key=" component rule.
 func serializeMemberValue(m *sfMember) (string, error) {
-	if m.bare {
-		return "?1", nil
-	}
 	if m.item != nil {
 		return serializeItem(*m.item), nil
 	}

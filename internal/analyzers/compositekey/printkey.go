@@ -2,47 +2,16 @@ package compositekey
 
 import (
 	"go/ast"
-	"go/constant"
 	"go/token"
 	"go/types"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-// The print-key arm (2026-11, bug 5ade7a35 in battery/auth). A cache
-// keyed by fmt.Sprintf("%T|%+v", h, h) of an interface value names a
-// configuration by how fmt prints it, and fmt prints what the dynamic
-// value holds: a pointer field prints its address, so two equal configs
-// print differently and one hasher holding a pointer or a mutable field
-// minted a new key per call — a full KDF run each time and a dummy-hash
-// cache that grew without bound.
-//
-// It fires where a map index or a sync.Map key argument
-// (Load/Store/LoadOrStore/LoadAndDelete/Delete/Swap/CompareAndSwap/
-// CompareAndDelete) is a fmt.Sprintf/Sprint built from a %v, %+v or %#v
-// of:
-//   - a value of a non-empty interface type that declares neither
-//     String() nor Error() (fmt then prints the dynamic value's fields);
-//   - a pointer whose pointee is not a struct of plain values (a pointer
-//     to a struct holding a pointer, map, slice, chan, func or interface
-//     field prints an address somewhere in the key).
-//
-// The key is followed through a local bound from the Sprintf and through
-// a package helper with a return of that shape (the hasherKey spelling).
-//
-// Silent:
-//   - `any`/interface{} operands: an `any` key is usually a scalar id
-//     read from a decoded row, and nothing about its static type says
-//     otherwise;
-//   - interfaces declaring String() or Error(): fmt calls the method;
-//   - the Sprintf inside a type-switch clause on the same value that
-//     lists concrete types: the fix spelling keys the built-in hashers,
-//     whose fields are plain values, by %+v and everything else by %T;
-//   - %T, %s, %d and the other verbs: only the v family prints fields.
-//
-// Fix spelling: key by reflect.Type (or %T) or by a comparable struct of
-// the fields that name the configuration.
 const msgPrintKey = "map key built from %%%s of %s (%s): fmt prints a pointer's address and a dynamic value's fields, so equal configurations print differently and the map grows per call; key by reflect.Type or a comparable struct"
 
 var syncMapKeyMethods = map[string]bool{
@@ -59,7 +28,7 @@ type printKey struct {
 func runPrintKey(pass *analysis.Pass) {
 	helpers := printKeyHelpers(pass)
 	for _, f := range pass.Files {
-		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
 		bound := boundExprs(pass, f)
@@ -103,9 +72,6 @@ func isSyncMap(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "sync" && n.Obj().Name() == "Map"
 }
 
-// printKeyOrigin follows key to a flagged Sprintf: directly, through a
-// local bound from one, or through a helper. The returned position
-// dedups reports per origin.
 func printKeyOrigin(pass *analysis.Pass, key ast.Expr, bound map[types.Object]ast.Expr, helpers map[*types.Func]*printKey, depth int) (*printKey, token.Pos) {
 	if depth > maxDepth {
 		return nil, 0
@@ -142,9 +108,6 @@ func printKeyOrigin(pass *analysis.Pass, key ast.Expr, bound map[types.Object]as
 	return nil, 0
 }
 
-// printKeyHelpers collects package functions with one string result and a
-// return whose value is a flagged Sprintf outside a type-switch clause
-// that pins the operand's type.
 func printKeyHelpers(pass *analysis.Pass) map[*types.Func]*printKey {
 	out := map[*types.Func]*printKey{}
 	for _, f := range pass.Files {
@@ -177,8 +140,6 @@ func printKeyHelpers(pass *analysis.Pass) map[*types.Func]*printKey {
 	return out
 }
 
-// pinnedByTypeSwitch reports whether node sits in a case clause, listing
-// concrete types, of a type switch on operand's variable.
 func pinnedByTypeSwitch(pass *analysis.Pass, body *ast.BlockStmt, node ast.Node, operand ast.Expr) bool {
 	id, ok := ast.Unparen(operand).(*ast.Ident)
 	if !ok {
@@ -211,7 +172,6 @@ func pinnedByTypeSwitch(pass *analysis.Pass, body *ast.BlockStmt, node ast.Node,
 			if cc.List == nil || node.Pos() < cc.Pos() || node.End() > cc.End() {
 				continue
 			}
-			// The switch subject, or the clause's own binding of it.
 			if pass.TypesInfo.Uses[sw] == obj || pass.TypesInfo.Implicits[cc] == obj {
 				concrete := true
 				for _, t := range cc.List {
@@ -227,8 +187,6 @@ func pinnedByTypeSwitch(pass *analysis.Pass, body *ast.BlockStmt, node ast.Node,
 	return pinned
 }
 
-// flaggedSprintf returns the first %v-family verb of a fmt.Sprintf (or
-// any argument of fmt.Sprint) whose operand prints unstably.
 func flaggedSprintf(pass *analysis.Pass, call *ast.CallExpr) *printKey {
 	name := qualifiedCallee(pass, call.Fun)
 	switch name {
@@ -242,68 +200,35 @@ func flaggedSprintf(pass *analysis.Pass, call *ast.CallExpr) *printKey {
 		if len(call.Args) == 0 {
 			return nil
 		}
-		tv, ok := pass.TypesInfo.Types[call.Args[0]]
-		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
-			return nil
-		}
-		verbs, ok := formatVerbs(constant.StringVal(tv.Value))
+		format, ok := astx.StringConstant(pass, call.Args[0])
 		if !ok {
 			return nil
 		}
-		for i, v := range verbs {
-			if i+1 >= len(call.Args) || v.verb != 'v' {
+		args := call.Args[1:]
+		var key *printKey
+		for d := range astx.FormatDirectives(format, len(args)) {
+			if d.Invalid || d.Indexed || d.Star {
+				return nil
+			}
+			if key != nil || d.Verb != 'v' || d.Arg >= len(args) {
 				continue
 			}
-			a := call.Args[i+1]
+			a := args[d.Arg]
 			if why := unstablePrint(pass.TypesInfo.TypeOf(a)); why != "" {
-				return &printKey{verb: v.flags + "v", operand: a, why: why}
+				flags := strings.Map(func(flag rune) rune {
+					if flag == '+' || flag == '#' {
+						return flag
+					}
+					return -1
+				}, d.Flags)
+				key = &printKey{verb: flags + "v", operand: a, why: why}
 			}
 		}
+		return key
 	}
 	return nil
 }
 
-type fmtVerb struct {
-	flags string
-	verb  rune
-}
-
-// formatVerbs lists the verbs of a format string in argument order. It
-// gives up (ok=false) on explicit argument indexes and * widths, which
-// break the one-verb-one-argument mapping.
-func formatVerbs(format string) ([]fmtVerb, bool) {
-	var out []fmtVerb
-	for i := 0; i < len(format); i++ {
-		if format[i] != '%' {
-			continue
-		}
-		i++
-		if i < len(format) && format[i] == '%' {
-			continue
-		}
-		flags := ""
-		for i < len(format) && strings.ContainsRune("+-# 0", rune(format[i])) {
-			if format[i] == '+' || format[i] == '#' {
-				flags += string(format[i])
-			}
-			i++
-		}
-		for i < len(format) && (format[i] >= '0' && format[i] <= '9' || format[i] == '.') {
-			i++
-		}
-		if i >= len(format) {
-			return nil, false
-		}
-		if format[i] == '[' || format[i] == '*' {
-			return nil, false
-		}
-		out = append(out, fmtVerb{flags: flags, verb: rune(format[i])})
-	}
-	return out, true
-}
-
-// unstablePrint explains why %v of a value of static type t is not a
-// stable name for it, or returns "".
 func unstablePrint(t types.Type) string {
 	if t == nil || printsByMethod(t) {
 		return ""
@@ -323,8 +248,6 @@ func unstablePrint(t types.Type) string {
 	return ""
 }
 
-// printsByMethod reports whether fmt would call String() or Error() on a
-// value of type t.
 func printsByMethod(t types.Type) bool {
 	ms := types.NewMethodSet(t)
 	for i := range ms.Len() {
@@ -336,8 +259,6 @@ func printsByMethod(t types.Type) bool {
 	return false
 }
 
-// plainStruct reports whether every field of st prints as a value: no
-// pointer, map, slice, chan, func or interface anywhere inside.
 func plainStruct(st *types.Struct, depth int) bool {
 	if depth > 4 {
 		return false

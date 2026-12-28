@@ -1,0 +1,24 @@
+primitive: upgrade.scan.gomod
+summary: The gomod matcher - compares the go directive of the app's go.mod, and of every nested module's, against a note's go_below.
+code:
+  - internal/upgrade/scan/gomod.go
+  - internal/upgrade/scan/gomod_test.go
+  - internal/upgrade/scan/gomod_missing_test.go
+invariants:
+  - id: go-command-order
+    rule: Go versions compare in the go command's order - a bare language version below every release and prerelease of its minor, alpha below beta below rc, rc2 below rc10 - and a version that does not parse is never below.
+    enforced_by:
+      - test: internal/upgrade/scan.TestGoVersionPrereleaseBelowRelease
+      - test: internal/upgrade/scan.TestGoModPrereleaseBelow
+  - id: missing-directive-is-go-1-16
+    rule: A go.mod with no go directive reads as go 1.16 on line 1.
+    enforced_by:
+      - test: internal/upgrade/scan.TestMissingGoDirectiveUsesDefault
+      - test: internal/upgrade/scan.TestNestedGoDirectiveUsesDefault
+  - id: every-module-file
+    rule: The root module's go.mod and every go.mod under the root outside vendor, testdata, node_modules and dot or underscore directories are compared, and one that does not parse is listed in Unscanned.
+    enforced_by:
+      - test: internal/upgrade/scan.TestNestedGoModInSkippedDirsIsNotCompared
+      - test: internal/upgrade/scan.TestNestedGoDirectiveUsesDefault
+      - test: internal/upgrade/scan.TestScanNestedGoModDirective
+      - test: internal/upgrade/scan.TestInvalidGoModIsUnscanned

@@ -1,6 +1,6 @@
 // headless-controls: the behaviour module for the stateful form
 // controls this package renders — the animated counter, the number
-// stepper, the slider's output mirror and the range pair's cross-clamp
+// stepper, the slider's output and aria-valuetext mirror and the range pair's cross-clamp
 // and output sentence. Loaded by the kernel when one of its markers is
 // on the page, at boot, on insertion, or after a client navigation.
 //
@@ -47,9 +47,10 @@
   // (formatNumber), so the SSR text is never parsed: "4,820" reads as 4.
   // Reduced motion, or a non-numeric either end, leaves the SSR text
   // untouched. The animation never owns the number: a live write to
-  // the signal (setSignal, a poll, a swap) that lands mid-walk changes
-  // the text from the frame last written, and the walk stops there
-  // instead of painting over it. A root animates once: a rescan of the
+  // the signal (setSignal, a poll, a swap) before the first frame or
+  // mid-walk stops it instead of painting over it. Read the signal
+  // too: a live value can match the number the last frame painted.
+  // A root animates once: a rescan of the
   // same markup (an insertion elsewhere, a navigation that kept it) is
   // not an arrival.
   const animated = new WeakSet();
@@ -60,15 +61,18 @@
     const to = parseFloat(root.getAttribute('data-hui-counter-to'));
     const value = root.querySelector('[data-cui-signal]');
     if (!value || !Number.isFinite(from)) return;
+    const signal = value.getAttribute('data-cui-signal');
     if (!Number.isFinite(to) || to === from) return;
     if (REDUCED && REDUCED.matches) return;
     let ms = parseFloat(root.getAttribute('data-hui-counter-ms'));
     if (!Number.isFinite(ms) || ms <= 0) ms = 800;
     const t0 = performance.now();
-    let written = null;
+    let written = value.textContent;
     function frame(now) {
       if (!value.isConnected) return;
-      if (written !== null && value.textContent !== written) return;
+      if (value.textContent !== written) return;
+      const current = NS.getSignal(signal);
+      if (current !== undefined && current !== to) return;
       const k = Math.min(1, (now - t0) / ms);
       const eased = 1 - Math.pow(1 - k, 3);
       written = formatNumber(k < 1 ? Math.round(from + (to - from) * eased) : to);
@@ -132,10 +136,14 @@
 
   // ─── slider output mirror ────────────────────────────────────────
 
+  // The thumb's spoken value follows the visible one: aria-valuetext
+  // is the same formatted number the output shows.
   function syncSlider(input) {
     const root = input.closest('[data-hui-slider]');
     const out = root && root.querySelector('[data-hui-slider-output]');
-    if (out) out.textContent = valueText(input);
+    if (!out) return;
+    out.textContent = valueText(input);
+    input.setAttribute('aria-valuetext', out.textContent);
   }
 
   // ─── range pair ──────────────────────────────────────────────────
@@ -149,10 +157,19 @@
     const high = root.querySelector('[data-hui-range-slider-high]');
     const out = root.querySelector('[data-hui-range-slider-output]');
     if (!low || !high) return;
-    if (parseFloat(low.value) > parseFloat(high.value)) {
-      if (moved === low) low.value = high.value;
-      else high.value = low.value;
+    let lo = parseFloat(low.value);
+    let hi = parseFloat(high.value);
+    if (lo > hi) {
+      if (moved === low) { low.value = high.value; lo = hi; }
+      else { high.value = low.value; hi = lo; }
     }
+    const min = parseFloat(low.min || '0');
+    const max = parseFloat(low.max || '100');
+    // When both thumbs stack in the upper half (especially at Max), mark
+    // low as top so the stylesheet raises it above high and pointer/touch
+    // dragging can always pull low left.
+    if (lo >= hi && lo > (min + max) / 2) low.setAttribute('data-hui-range-slider-top', '');
+    else low.removeAttribute('data-hui-range-slider-top');
     if (out) {
       const fmt = out.getAttribute('data-hui-range-slider-output') || '';
       out.textContent = fmt.replaceAll('{{low}}', () => valueText(low)).replaceAll('{{high}}', () => valueText(high));
@@ -208,7 +225,7 @@
     for (const el of within(scope, '[data-hui-slider-output]')) {
       const input = el.closest('[data-hui-slider]');
       const range = input && input.querySelector('input[type="range"]');
-      if (range) el.textContent = valueText(range);
+      if (range) syncSlider(range);
     }
     for (const el of within(scope, '[data-hui-json]')) if (el.value.trim()) checkJSON(el);
     const seen = new Set();

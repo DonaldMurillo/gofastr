@@ -3,13 +3,16 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,61 +20,59 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/bodylimit"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
-// PasskeyConfig configures the PasskeyPlugin: sign-in with WebAuthn
-// passkeys (platform authenticators, phones, security keys).
+// PasskeyConfig configures the PasskeyPlugin.
 type PasskeyConfig struct {
-	// RPID is the relying party ID passkeys are scoped to: the site's
-	// registrable domain or a parent of the serving host
-	// ("example.com"). Required. Changing it later orphans every passkey
-	// registered under the old one.
+	// RPID is the relying-party ID passkeys are scoped to; required, and changing it orphans every passkey.
 	RPID string
 
 	// RPName is the name the browser shows in its passkey prompt.
-	// Default: RPID.
 	RPName string
 
-	// Origins are the exact origins ceremonies may come from
-	// ("https://app.example.com"). Required. Each must be https (http is
-	// accepted for localhost only) and its host the RPID or a subdomain.
+	// Origins are the exact origins ceremonies may come from; required, https (http for localhost), host the RPID or a subdomain.
 	Origins []string
 
-	// Store keeps registered passkeys. Required outside DevMode unless
-	// AuthConfig.AllowInMemoryStores: NewSQLPasskeyStore(db).
+	// Store keeps passkeys; the in-memory default is refused in production.
 	Store PasskeyStore
 
 	// ChallengeStore keeps issued challenges until they are spent once.
-	// It is the token store the password-reset and magic-link flows use
-	// (challenges are tagged with their own purpose), so one
-	// NewSQLMagicLinkTokenStore(db) can serve all of them. Required
-	// outside DevMode unless AuthConfig.AllowInMemoryStores.
 	ChallengeStore MagicLinkTokenStore
 
 	// ChallengeTTL bounds how long a ceremony may take. Default: 5 min.
 	ChallengeTTL time.Duration
 
 	// OnSuccessURL is where the browser goes after a passkey sign-in.
-	// Same-origin paths only. Default: "/".
 	OnSuccessURL string
 
-	// TwoFactorURL is where a sign-in goes when the account still owes
-	// its second factor: the app's page that posts the code to
-	// /2fa/challenge. Same-origin paths only. Required when a 2FA plugin
-	// is registered.
+	// TwoFactorURL is the same-origin page a sign-in of a 2FA account goes to; required next to a 2FA plugin.
 	TwoFactorURL string
 
 	// MaxPerUser caps how many passkeys one account may register.
-	// Default: 20.
 	MaxPerUser int
 
 	// RateLimit applies a per-IP limit to every passkey endpoint.
-	// Default: 30 attempts/min with a 5-minute block.
 	RateLimit *RateLimiterConfig
+
+	// ReauthTTL is how long a step-up proof stays good (default 5 minutes).
+	ReauthTTL time.Duration
+
+	// NoticeSender mails the account's verified address when a passkey is added.
+	NoticeSender EmailSender
+
+	// NoAddedNotice turns the added-passkey email off.
+	NoAddedNotice bool
+
+	// ReauthMinAge is how old a passkey must be to confirm a step-up (default 1 hour; negative drops the age rule).
+	ReauthMinAge time.Duration
+
+	// RequiredFor names the accounts that sign in only with a passkey: a password, mailed link or code leaves them pending at TwoFactorURL.
+	RequiredFor func(ctx context.Context, userID string) (bool, error)
 }
 
 // PasskeyCredential is one registered passkey.
@@ -84,8 +85,20 @@ type PasskeyCredential struct {
 	Name           string
 	BackupEligible bool
 	BackedUp       bool
-	CreatedAt      time.Time
-	LastUsedAt     time.Time
+	// Transports are the ways the authenticator said it can be reached.
+	Transports []string
+	// AAGUID names the authenticator's make and model; all zero when withheld.
+	AAGUID     []byte
+	CreatedAt  time.Time
+	LastUsedAt time.Time
+}
+
+// DeviceType is "multiDevice" for a backup-eligible passkey and "singleDevice" otherwise.
+func (c PasskeyCredential) DeviceType() string {
+	if c.BackupEligible {
+		return "multiDevice"
+	}
+	return "singleDevice"
 }
 
 var (
@@ -93,34 +106,35 @@ var (
 	ErrPasskeyNotFound = errors.New("auth: passkey not found")
 	// ErrPasskeyExists is returned when a passkey id is already registered.
 	ErrPasskeyExists = errors.New("auth: passkey already registered")
-	// ErrPasskeyLimit is returned when the user already holds the most
-	// passkeys AddPasskey was told to allow.
+	// ErrPasskeyLimit means the user already holds the most passkeys allowed.
 	ErrPasskeyLimit = errors.New("auth: passkey limit reached")
+	// ErrPasskeyLast means the passkey is the user's only one and has to stay.
+	ErrPasskeyLast = errors.New("auth: the last passkey has to stay")
 )
 
-// PasskeyStore persists passkeys. Implementations must make AddPasskey
-// refuse a duplicate id and RecordPasskeyUse a compare-and-swap.
+// PasskeyStore stores passkeys; AddPasskey refuses duplicates and RecordPasskeyUse is a compare-and-swap.
 type PasskeyStore interface {
-	// AddPasskey stores c, refusing a duplicate id with ErrPasskeyExists
-	// and, when the user already holds maxPerUser passkeys or more,
-	// ErrPasskeyLimit. The count and the insert are one atomic step: two
-	// registrations racing for the last slot store one passkey, not two.
+	// AddPasskey stores c, or returns ErrPasskeyExists or ErrPasskeyLimit, counting and inserting atomically.
 	AddPasskey(ctx context.Context, c PasskeyCredential, maxPerUser int) error
 	GetPasskey(ctx context.Context, id []byte) (PasskeyCredential, error)
 	ListPasskeys(ctx context.Context, userID string) ([]PasskeyCredential, error)
-	// RecordPasskeyUse moves the sign count from old to next and stamps
-	// the use, only while the stored count is still old. It reports
-	// whether it wrote: false means another sign-in got there first.
+	// RecordPasskeyUse moves the sign count from old to next only while it is still old, reporting whether it wrote.
 	RecordPasskeyUse(ctx context.Context, id []byte, old, next uint32, backedUp bool, at time.Time) (bool, error)
-	// DeletePasskey removes the user's passkey; false when the user has
-	// no passkey with that id.
+	// RenamePasskey names the user's passkey; false when the user has none with that id.
+	RenamePasskey(ctx context.Context, userID string, id []byte, name string) (bool, error)
+	// DeletePasskey removes the user's passkey, false when there is none.
 	DeletePasskey(ctx context.Context, userID string, id []byte) (bool, error)
 	// DeletePasskeysForUser removes every passkey the user has.
 	DeletePasskeysForUser(ctx context.Context, userID string) (int, error)
 }
 
-// MemoryPasskeyStore is a goroutine-safe in-memory PasskeyStore for
-// development and tests. A restart forgets every passkey.
+// PasskeyLastKeeper is a PasskeyStore that PasskeyConfig.RequiredFor can run on.
+type PasskeyLastKeeper interface {
+	// DeletePasskeyButLast is DeletePasskey, except that it returns ErrPasskeyLast for the user's only passkey, counting and deleting atomically.
+	DeletePasskeyButLast(ctx context.Context, userID string, id []byte) (bool, error)
+}
+
+// MemoryPasskeyStore is an in-memory PasskeyStore for development and tests.
 type MemoryPasskeyStore struct {
 	mu    sync.Mutex
 	creds map[string]PasskeyCredential
@@ -134,6 +148,8 @@ func NewMemoryPasskeyStore() *MemoryPasskeyStore {
 func clonePasskey(c PasskeyCredential) PasskeyCredential {
 	c.ID = slices.Clone(c.ID)
 	c.PublicKey = slices.Clone(c.PublicKey)
+	c.Transports = slices.Clone(c.Transports)
+	c.AAGUID = slices.Clone(c.AAGUID)
 	return c
 }
 
@@ -178,7 +194,9 @@ func (m *MemoryPasskeyStore) ListPasskeys(_ context.Context, userID string) ([]P
 			out = append(out, clonePasskey(c))
 		}
 	}
-	slices.SortStableFunc(out, func(a, b PasskeyCredential) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	sort.SliceStable(out, func(i, j int) bool {
+		return (func(a, b PasskeyCredential) int { return a.CreatedAt.Compare(b.CreatedAt) })(out[i], out[j]) < 0
+	})
 	return out, nil
 }
 
@@ -195,6 +213,19 @@ func (m *MemoryPasskeyStore) RecordPasskeyUse(_ context.Context, id []byte, old,
 	return true, nil
 }
 
+// RenamePasskey implements PasskeyStore.
+func (m *MemoryPasskeyStore) RenamePasskey(_ context.Context, userID string, id []byte, name string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.creds[string(id)]
+	if !ok || c.UserID != userID {
+		return false, nil
+	}
+	c.Name = name
+	m.creds[string(id)] = c
+	return true, nil
+}
+
 // DeletePasskey implements PasskeyStore.
 func (m *MemoryPasskeyStore) DeletePasskey(_ context.Context, userID string, id []byte) (bool, error) {
 	m.mu.Lock()
@@ -207,40 +238,41 @@ func (m *MemoryPasskeyStore) DeletePasskey(_ context.Context, userID string, id 
 	return true, nil
 }
 
+// DeletePasskeyButLast implements PasskeyLastKeeper.
+func (m *MemoryPasskeyStore) DeletePasskeyButLast(_ context.Context, userID string, id []byte) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.creds[string(id)]
+	if !ok || c.UserID != userID {
+		return false, nil
+	}
+	for _, have := range m.creds {
+		if have.UserID == userID && string(have.ID) != string(id) {
+			delete(m.creds, string(id))
+			return true, nil
+		}
+	}
+	return false, ErrPasskeyLast
+}
+
 // DeletePasskeysForUser implements PasskeyStore.
 func (m *MemoryPasskeyStore) DeletePasskeysForUser(_ context.Context, userID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
-	for _, k := range slices.Sorted(maps.Keys(m.creds)) {
-		if m.creds[k].UserID == userID {
-			delete(m.creds, k)
-			n++
-		}
-	}
-	return n, nil
+	return purgeMatching(m.creds, func(c PasskeyCredential) bool { return c.UserID == userID }), nil
 }
 
 // PasskeyPlugin adds passkey sign-in and per-account passkey management:
-//
-//	POST {base}/passkey/login/options     anonymous; returns request options
-//	POST {base}/passkey/login             anonymous; verifies, mints a session
-//	POST {base}/passkey/register/options  signed in; returns creation options
-//	POST {base}/passkey/register          signed in; stores the passkey
-//	GET  {base}/passkey/list              signed in; the account's passkeys
-//	POST {base}/passkey/delete            signed in; removes one
-//
-// Every endpoint speaks JSON (a cross-site page cannot send that without a
-// CORS preflight the battery never answers). The browser half is the
-// "passkey" runtime behaviour (passkey.js), bound to data-passkey-*
-// buttons that stay hidden on a browser without WebAuthn.
 type PasskeyPlugin struct {
-	config     PasskeyConfig
-	rp         webauthnRP
-	mgr        *AuthManager
-	store      PasskeyStore
-	challenges MagicLinkTokenStore
-	limit      *RateLimiter
+	config        PasskeyConfig
+	rp            webauthnRP
+	mgr           *AuthManager
+	store         PasskeyStore
+	challenges    MagicLinkTokenStore
+	notices       *mailQueue
+	limit         *RateLimiter
+	listLimit     *RateLimiter
+	autofillLimit *RateLimiter
 }
 
 // NewPasskeyPlugin builds the plugin. RPID and Origins are checked at Init.
@@ -257,111 +289,123 @@ func NewPasskeyPlugin(cfg PasskeyConfig) *PasskeyPlugin {
 	if cfg.MaxPerUser <= 0 {
 		cfg.MaxPerUser = 20
 	}
-	if cfg.RateLimit == nil {
-		cfg.RateLimit = &RateLimiterConfig{MaxAttempts: 30, Window: time.Minute, BlockDuration: 5 * time.Minute}
+	if cfg.ReauthTTL <= 0 {
+		cfg.ReauthTTL = 5 * time.Minute
 	}
+	switch {
+	case cfg.ReauthMinAge == 0:
+		cfg.ReauthMinAge = time.Hour
+	case cfg.ReauthMinAge < 0:
+		cfg.ReauthMinAge = 0
+	}
+	defaultRateLimit(&cfg.RateLimit, 30, time.Minute, 5*time.Minute)
 	return &PasskeyPlugin{
-		config: cfg,
-		rp:     webauthnRP{ID: cfg.RPID, Origins: slices.Clone(cfg.Origins)},
-		limit:  newScopedRateLimiter(*cfg.RateLimit, "passkey"),
+		config:        cfg,
+		rp:            webauthnRP{ID: cfg.RPID, Origins: slices.Clone(cfg.Origins)},
+		notices:       newMailQueue("passkey"),
+		limit:         newScopedRateLimiter(*cfg.RateLimit, "passkey"),
+		listLimit:     newScopedRateLimiter(subScope(*cfg.RateLimit, "-list"), "passkey-list"),
+		autofillLimit: newScopedRateLimiter(subScope(*cfg.RateLimit, "-autofill"), "passkey-autofill"),
 	}
+}
+
+func subScope(cfg RateLimiterConfig, suffix string) RateLimiterConfig {
+	if cfg.Scope != "" {
+		cfg.Scope += suffix
+	}
+	return cfg
 }
 
 // Name returns the plugin identifier.
 func (p *PasskeyPlugin) Name() string { return "passkey" }
 
-// Init checks the RP configuration and picks the stores. Like the 2FA
-// plugin it refuses in-memory stores in production: a restart would
-// forget every passkey, and a second replica would not know the
-// challenges the first one issued.
+// Init checks the relying party and the stores, refusing in-memory ones in production.
 func (p *PasskeyPlugin) Init(mgr *AuthManager) error {
 	if err := p.rp.validate(); err != nil {
 		return fmt.Errorf("auth: passkey plugin: %w", err)
 	}
 	p.mgr = mgr
-	cfg := mgr.Config()
-	memoryOK := cfg.DevMode || cfg.AllowInMemoryStores
-	p.store, p.challenges = p.config.Store, p.config.ChallengeStore
-	if p.store == nil || p.challenges == nil {
-		if !memoryOK {
-			return errors.New("auth: passkey plugin: production mode refuses in-memory stores: a restart forgets every passkey and replicas cannot share challenges; set PasskeyConfig.Store (auth.NewSQLPasskeyStore(db, \"auth_passkeys\")) and PasskeyConfig.ChallengeStore (auth.NewSQLMagicLinkTokenStore(db)), or AuthConfig.AllowInMemoryStores: true for a deliberate single-node deployment")
-		}
-		if p.store == nil {
-			p.store = NewMemoryPasskeyStore()
-		}
-		if p.challenges == nil {
-			p.challenges = NewMemoryMagicLinkTokenStore()
-		}
+	if err := p.initStores(mgr.Config()); err != nil {
+		return err
 	}
-	// Every plugin is registered before any Init runs, so a 2FA plugin
-	// later in the list is already visible here.
-	if p.config.TwoFactorURL == "" {
-		for _, name := range mgr.order {
-			if _, ok := mgr.plugins[name].(TwoFactorChecker); ok {
-				return fmt.Errorf("auth: passkey plugin: %q handles two-factor sign-in, so set PasskeyConfig.TwoFactorURL to the page that finishes it: a passkey sign-in of a 2FA account is pending until /2fa/challenge, and OnSuccessURL would refuse it", name)
-			}
-		}
+	if err := p.initNotices(mgr); err != nil {
+		return err
 	}
-	if se, ok := p.store.(interface{ EnsureSchema(context.Context) error }); ok {
+	if err := p.checkSecondStep(mgr); err != nil {
+		return err
+	}
+	return ensureStoreSchema(p.store, "passkey")
+}
+
+func ensureStoreSchema(store any, kind string) error {
+	if se, ok := store.(interface{ EnsureSchema(context.Context) error }); ok {
 		if err := se.EnsureSchema(context.Background()); err != nil {
-			return fmt.Errorf("auth: passkey store EnsureSchema: %w", err)
+			return fmt.Errorf("auth: %s store EnsureSchema: %w", kind, err)
 		}
 	}
 	return nil
 }
 
-// RegisterRoutes mounts the passkey endpoints.
+func (p *PasskeyPlugin) initStores(cfg AuthConfig) error {
+	p.store, p.challenges = p.config.Store, p.config.ChallengeStore
+	if p.store != nil && p.challenges != nil {
+		return nil
+	}
+	if !cfg.DevMode && !cfg.AllowInMemoryStores {
+		return errors.New("auth: passkey plugin: production mode refuses in-memory stores: a restart forgets every passkey and replicas cannot share challenges; set PasskeyConfig.Store (auth.NewSQLPasskeyStore(db, \"auth_passkeys\")) and PasskeyConfig.ChallengeStore (auth.NewSQLMagicLinkTokenStore(db)), or AuthConfig.AllowInMemoryStores: true for a deliberate single-node deployment")
+	}
+	if p.store == nil {
+		p.store = NewMemoryPasskeyStore()
+	}
+	if p.challenges == nil {
+		p.challenges = NewMemoryMagicLinkTokenStore()
+	}
+	return nil
+}
+
+func (p *PasskeyPlugin) initNotices(mgr *AuthManager) error {
+	if p.config.NoAddedNotice {
+		return nil
+	}
+	if p.config.NoticeSender == nil && !mgr.Config().DevMode {
+		return errors.New("auth: passkey plugin: set PasskeyConfig.NoticeSender so the account owner is emailed when a passkey is added, or PasskeyConfig.NoAddedNotice: true if the app tells them another way")
+	}
+	if p.config.NoticeSender != nil {
+		if _, ok := mgr.UserStore().(EmailVerifiedChecker); !ok {
+			return errors.New("auth: passkey plugin: the added-passkey notice goes only to a verified address, and the user store cannot say which are (it does not implement auth.EmailVerifiedChecker); implement it, or set PasskeyConfig.NoAddedNotice: true and tell the owner another way")
+		}
+	}
+	return nil
+}
+
+// RegisterRoutes mounts the passkey endpoints. Each refuses a request that
+// has no session or no JSON body before its limiter counts, so a forged
+// cross-site post spends none of the visitor's budget.
 func (p *PasskeyPlugin) RegisterRoutes(r *router.Router, basePath string) {
+	r = r.Group("", browserAccountOnly)
 	r.Post(basePath+"/passkey/login/options", http.HandlerFunc(p.loginOptionsHandler))
 	r.Post(basePath+"/passkey/login", http.HandlerFunc(p.loginHandler))
 	r.Post(basePath+"/passkey/register/options", http.HandlerFunc(p.registerOptionsHandler))
 	r.Post(basePath+"/passkey/register", http.HandlerFunc(p.registerHandler))
 	r.Get(basePath+"/passkey/list", http.HandlerFunc(p.listHandler))
+	r.Post(basePath+"/passkey/rename", http.HandlerFunc(p.renameHandler))
 	r.Post(basePath+"/passkey/delete", http.HandlerFunc(p.deleteHandler))
+	r.Post(basePath+"/passkey/reauth/options", http.HandlerFunc(p.reauthOptionsHandler))
+	r.Post(basePath+"/passkey/reauth", http.HandlerFunc(p.reauthHandler))
 }
 
-// maxUserHandleLen is WebAuthn's ceiling for user.id.
 const maxUserHandleLen = 64
 
 var b64url = base64.RawURLEncoding
 
-// requireFullSession resolves a session that may manage the account's
-// passkeys: signed in, not waiting on a second factor, and past the
-// second factor when the account has one. Adding a passkey adds a way
-// in, so a password-only session of a 2FA account must not do it.
 func (p *PasskeyPlugin) requireFullSession(w http.ResponseWriter, r *http.Request) (*Session, bool) {
-	sess, err := p.mgr.requestSession(r, false)
-	if err != nil {
-		writeAuthError(w, r, http.StatusUnauthorized, reasonNotAuthenticated)
-		return nil, false
-	}
-	if sess.PendingTwoFactor {
-		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-		return nil, false
-	}
-	if !sess.TwoFactorVerified {
-		on, err := p.mgr.twoFactorEnabled(r.Context(), sess.UserID)
-		if err != nil {
-			writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
-			return nil, false
-		}
-		if on {
-			writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
-			return nil, false
-		}
-	}
-	return sess, true
+	return p.mgr.requireInteractiveSession(w, r, reasonNotAuthenticated)
 }
 
-func writePasskeyJSON(w http.ResponseWriter, status int, v any) {
-	writeCredentialHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+func (p *PasskeyPlugin) fullSession(r *http.Request) (*Session, int, i18n.Phrase) {
+	return p.mgr.checkInteractiveSession(r, reasonNotAuthenticated)
 }
 
-// decodeB64Fields decodes base64url members of a request body, refusing
-// padding and empty values.
 func decodeB64Fields(fields map[string]string) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(fields))
 	for _, k := range slices.Sorted(maps.Keys(fields)) {
@@ -374,9 +418,6 @@ func decodeB64Fields(fields map[string]string) (map[string][]byte, error) {
 	return out, nil
 }
 
-// requireJSON refuses a POST that is not application/json. The options
-// endpoints read no body, but a JSON content type is what makes a
-// cross-site page send a CORS preflight before reaching them.
 func requireJSON(w http.ResponseWriter, r *http.Request) bool {
 	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		writeAuthError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
@@ -385,14 +426,15 @@ func requireJSON(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// ─── registration ─────────────────────────────────────────────────────
-
 func (p *PasskeyPlugin) registerOptionsHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) || !requireJSON(w, r) {
+	sess, first, ok := p.registerSession(w, r)
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
-	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	opts := readOptions(w, r)
+	conditional := opts.flag("conditional")
+	if first && conditional { // a silent create proves nobody's presence
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
 		return
 	}
 	if len(sess.UserID) > maxUserHandleLen {
@@ -422,35 +464,97 @@ func (p *PasskeyPlugin) registerOptionsHandler(w http.ResponseWriter, r *http.Re
 		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLimit)
 		return
 	}
-	challenge, err := createPurposeToken(r.Context(), p.challenges, purposePasskeyRegister, sess.UserID, p.config.ChallengeTTL)
+	if !p.steppedUp(w, r, sess, existing, opts.text("proof")) {
+		return
+	}
+	purpose, uv := purposePasskeyRegister, "required"
+	if conditional {
+		purpose, uv = purposePasskeyRegisterQuiet, "preferred"
+	}
+	challenge, err := createPurposeToken(r.Context(), p.challenges, purpose, sess.UserID, p.config.ChallengeTTL)
 	if err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
 		return
 	}
-	exclude := make([]map[string]string, 0, len(existing))
-	for _, c := range existing {
-		exclude = append(exclude, map[string]string{"type": "public-key", "id": b64url.EncodeToString(c.ID)})
+	binding, err := createPurposeToken(r.Context(), p.challenges, purposePasskeyRegisterSession, registrationBinding(challenge, sess), p.config.ChallengeTTL)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
+		return
 	}
 	params := make([]map[string]any, 0, len(passkeyAlgs))
 	for _, alg := range passkeyAlgs {
 		params = append(params, map[string]any{"type": "public-key", "alg": alg})
 	}
-	writePasskeyJSON(w, http.StatusOK, map[string]any{"publicKey": map[string]any{
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"binding": binding, "publicKey": map[string]any{
 		"rp":                 map[string]string{"id": p.rp.ID, "name": p.config.RPName},
 		"user":               map[string]string{"id": b64url.EncodeToString([]byte(sess.UserID)), "name": user.GetEmail(), "displayName": user.GetEmail()},
 		"challenge":          b64url.EncodeToString([]byte(challenge)),
 		"pubKeyCredParams":   params,
 		"timeout":            p.config.ChallengeTTL.Milliseconds(),
 		"attestation":        "none",
-		"excludeCredentials": exclude,
+		"excludeCredentials": credentialDescriptors(existing),
 		"authenticatorSelection": map[string]any{
-			"residentKey": "required", "requireResidentKey": true, "userVerification": "required",
+			"residentKey": "required", "requireResidentKey": true, "userVerification": uv,
 		},
 	}})
 }
 
-// passkeyName cleans the label a user gives a passkey: trimmed, control
-// and format characters refused, at most 64 characters.
+func registrationBinding(challenge string, sess *Session) string {
+	return sha256hex(challenge) + "|" + proofPayload(sess)
+}
+
+type optionsBody map[string]json.RawMessage
+
+func readOptions(w http.ResponseWriter, r *http.Request) optionsBody {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes))
+	if err != nil {
+		return nil
+	}
+	var body optionsBody
+	if handler.UnmarshalStrict(raw, &body) != nil {
+		return nil
+	}
+	return body
+}
+
+func (b optionsBody) flag(name string) bool {
+	var on bool
+	return json.Unmarshal(b[name], &on) == nil && on
+}
+
+func (b optionsBody) text(name string) string {
+	var s string
+	if json.Unmarshal(b[name], &s) != nil {
+		return ""
+	}
+	return s
+}
+
+func credentialDescriptors(creds []PasskeyCredential) []map[string]any {
+	out := make([]map[string]any, 0, len(creds))
+	for _, c := range creds {
+		d := map[string]any{"type": "public-key", "id": b64url.EncodeToString(c.ID)}
+		if len(c.Transports) > 0 {
+			d["transports"] = c.Transports
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+var knownTransports = []string{"ble", "hybrid", "internal", "nfc", "smart-card", "usb"}
+
+func passkeyTransports(ts []string) []string {
+	var out []string
+	for _, t := range ts {
+		if slices.Contains(knownTransports, t) && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func passkeyName(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -468,109 +572,211 @@ func passkeyName(s string) (string, bool) {
 }
 
 func (p *PasskeyPlugin) registerHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
+	sess, first, ok := p.registerSession(w, r)
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
-	sess, ok := p.requireFullSession(w, r)
-	if !ok {
-		return
-	}
-	// Taken before the body is read, as token creation does: a
-	// registration held open across a reset stored its key after the
-	// reset's purge and kept a second lasting credential.
 	snap, err := p.mgr.snapshotCredential(r.Context(), sess.UserID)
 	if err != nil {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
 		return
 	}
-	var body struct {
-		Name              string `json:"name"`
-		ID                string `json:"id"`
-		ClientDataJSON    string `json:"clientDataJSON"`
-		AttestationObject string `json:"attestationObject"`
-	}
+	var body registrationBody
 	if !decodeJSONLimited(w, r, &body) {
 		return
 	}
-	name, ok := passkeyName(body.Name)
+	cred, conditional, ok := p.verifiedRegistration(w, r, sess, &body)
 	if !ok {
-		writeAuthError(w, r, http.StatusBadRequest, reasonNameTooLong)
 		return
 	}
-	f, err := decodeB64Fields(map[string]string{"id": body.ID, "clientDataJSON": body.ClientDataJSON, "attestationObject": body.AttestationObject})
-	if err != nil {
-		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
+	if first && conditional {
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
 		return
 	}
-	challenge, err := p.rp.checkClientData(f["clientDataJSON"], "webauthn.create")
-	if err != nil {
-		p.refuse(w, r, sess.UserID, "register", "client_data", err)
-		return
-	}
-	// Spent before the attestation is read: a challenge is good for one
-	// attempt, and it must be one this account asked for.
-	owner, err := redeemPurposeToken(r.Context(), p.challenges, purposePasskeyRegister, challenge)
-	if err != nil || owner != sess.UserID {
-		p.refuse(w, r, sess.UserID, "register", "challenge", errors.New("challenge unknown, spent, expired or another account's"))
-		return
-	}
-	res, err := p.rp.verifyAttestation(f["attestationObject"])
-	if err != nil {
-		p.refuse(w, r, sess.UserID, "register", "attestation", err)
-		return
-	}
-	if string(res.credID) != string(f["id"]) {
-		p.refuse(w, r, sess.UserID, "register", "credential_mismatch", errors.New("credential id does not match the attestation"))
-		return
-	}
-	now := time.Now().UTC()
-	cred := PasskeyCredential{
-		ID: res.credID, UserID: sess.UserID, PublicKey: res.publicKey, Algorithm: res.alg,
-		SignCount: res.signCount, Name: name, BackupEligible: res.backupEligible, BackedUp: res.backedUp,
-		CreatedAt: now,
-	}
-	// The options call checked the cap, but challenges collected while
-	// under it would each register past it, so the store counts again as
-	// it inserts: a count here and then a store let two registrations
-	// racing for the last slot both through.
-	if err := p.store.AddPasskey(r.Context(), cred, p.config.MaxPerUser); err != nil {
-		if errors.Is(err, ErrPasskeyExists) {
-			writeAuthError(w, r, http.StatusConflict, reasonPasskeyAlreadyRegistered)
-			return
-		}
-		if errors.Is(err, ErrPasskeyLimit) {
-			writeAuthError(w, r, http.StatusConflict, reasonPasskeyLimit)
-			return
-		}
-		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
-		return
-	}
-	// The hash catches a reset or change; the session catches an account
-	// claim, which may leave a passwordless hash where it was.
-	if _, err := p.mgr.SessionStore().Get(r.Context(), sess.Token); err != nil || snap.moved(r.Context(), p.mgr) {
-		undo, cancel := undoContext(r.Context())
-		_, err := p.store.DeletePasskey(undo, sess.UserID, cred.ID)
-		cancel()
-		if err != nil {
-			slog.Error("auth: removing a passkey registered across a credential change failed",
-				"user_hash", hashedIdentifier(sess.UserID), "err", err)
-			writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
-			return
-		}
-		writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+	if !p.storeRegistration(w, r, sess, snap, cred, first) {
 		return
 	}
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind: "passkey.registered", UserID: sess.UserID, Remote: remoteHost(r),
-		Meta: map[string]string{"alg": strconv.FormatInt(res.alg, 10), "backup_eligible": strconv.FormatBool(res.backupEligible)},
+		Meta: map[string]string{"alg": strconv.FormatInt(cred.Algorithm, 10), "backup_eligible": strconv.FormatBool(cred.BackupEligible), "conditional": strconv.FormatBool(conditional)},
 	})
-	writePasskeyJSON(w, http.StatusCreated, passkeyView(cred))
+	p.noticeAdded(r, sess.UserID, cred)
+	view := passkeyView(cred)
+	if first {
+		if view["redirect"], ok = p.finishWithFirstPasskey(w, r, sess, cred); !ok {
+			return
+		}
+	}
+	writeAuthJSON(w, r, http.StatusCreated, view)
 }
 
-// ─── sign-in ──────────────────────────────────────────────────────────
+// registrationBody is what the browser posts to finish a create ceremony.
+type registrationBody struct {
+	Name              string   `json:"name"`
+	ID                string   `json:"id"`
+	ClientDataJSON    string   `json:"clientDataJSON"`
+	AttestationObject string   `json:"attestationObject"`
+	Transports        []string `json:"transports"`
+	Binding           string   `json:"binding"`
+}
+
+// verifiedRegistration answers the passkey the body's ceremony registered,
+// and whether it was a conditional create, refusing the request when any
+// check fails.
+func (p *PasskeyPlugin) verifiedRegistration(w http.ResponseWriter, r *http.Request, sess *Session, body *registrationBody) (PasskeyCredential, bool, bool) {
+	name, ok := passkeyName(body.Name)
+	if !ok {
+		writeAuthError(w, r, http.StatusBadRequest, reasonNameTooLong)
+		return PasskeyCredential{}, false, false
+	}
+	f, err := decodeB64Fields(map[string]string{"id": body.ID, "clientDataJSON": body.ClientDataJSON, "attestationObject": body.AttestationObject})
+	if err != nil {
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
+		return PasskeyCredential{}, false, false
+	}
+	challenge, err := p.rp.checkClientData(f["clientDataJSON"], "webauthn.create")
+	if err != nil {
+		p.refuse(w, r, sess.UserID, "register", "client_data", err)
+		return PasskeyCredential{}, false, false
+	}
+	purpose, owner, err := redeemAnyPurpose(r.Context(), p.challenges, challenge, purposePasskeyRegister, purposePasskeyRegisterQuiet)
+	if err != nil || owner != sess.UserID {
+		p.refuse(w, r, sess.UserID, "register", "challenge", errors.New("challenge unknown, spent, expired or another account's"))
+		return PasskeyCredential{}, false, false
+	}
+	if !bindingMatches(r, p.challenges, challenge, body.Binding, sess) {
+		p.refuse(w, r, sess.UserID, "register", "session", errors.New("challenge was issued to another session"))
+		return PasskeyCredential{}, false, false
+	}
+	res, err := p.rp.verifyAttestation(f["attestationObject"], purpose == purposePasskeyRegisterQuiet)
+	if err != nil {
+		p.refuse(w, r, sess.UserID, "register", "attestation", err)
+		return PasskeyCredential{}, false, false
+	}
+	if string(res.credID) != string(f["id"]) {
+		p.refuse(w, r, sess.UserID, "register", "credential_mismatch", errors.New("credential id does not match the attestation"))
+		return PasskeyCredential{}, false, false
+	}
+	return PasskeyCredential{
+		ID: res.credID, UserID: sess.UserID, PublicKey: res.publicKey, Algorithm: res.alg,
+		SignCount: res.signCount, Name: name, BackupEligible: res.backupEligible, BackedUp: res.backedUp,
+		Transports: passkeyTransports(body.Transports), AAGUID: res.aaguid, CreatedAt: time.Now().UTC(),
+	}, purpose == purposePasskeyRegisterQuiet, true
+}
+
+// bindingMatches reports whether binding is the token register/options gave
+// this session for challenge.
+func bindingMatches(r *http.Request, challenges MagicLinkTokenStore, challenge, binding string, sess *Session) bool {
+	bound, err := redeemPurposeToken(r.Context(), challenges, purposePasskeyRegisterSession, binding)
+	return binding != "" && err == nil && bound == registrationBinding(challenge, sess)
+}
+
+// storeRegistration adds cred to the session's account, taking it back
+// when a credential change removed the session meanwhile. A first passkey
+// is stored only while the account has none, whoever else is adding one.
+func (p *PasskeyPlugin) storeRegistration(w http.ResponseWriter, r *http.Request, sess *Session, snap credentialSnapshot, cred PasskeyCredential, first bool) bool {
+	most := p.config.MaxPerUser
+	if first {
+		most = 1
+	}
+	err := p.store.AddPasskey(r.Context(), cred, most)
+	if err == nil {
+		return p.registrationStands(w, r, sess, snap, cred)
+	}
+	switch {
+	case errors.Is(err, ErrPasskeyExists):
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyAlreadyRegistered)
+	case errors.Is(err, ErrPasskeyLimit) && first:
+		writeAuthError(w, r, http.StatusForbidden, reason2faRequired)
+	case errors.Is(err, ErrPasskeyLimit):
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLimit)
+	default:
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
+	}
+	return false
+}
+
+// registrationStands undoes a registration whose session was revoked while
+// it was stored, and reports whether the passkey stays.
+func (p *PasskeyPlugin) registrationStands(w http.ResponseWriter, r *http.Request, sess *Session, snap credentialSnapshot, cred PasskeyCredential) bool {
+	if _, err := p.mgr.SessionStore().Get(r.Context(), sess.Token); err == nil && !snap.moved(r.Context(), p.mgr) {
+		return true
+	}
+	undo, cancel := undoContext(r.Context())
+	_, err := p.store.DeletePasskey(undo, sess.UserID, cred.ID)
+	cancel()
+	if err != nil {
+		slog.Error("auth: removing a passkey registered across a credential change failed",
+			"user_hash", hashedIdentifier(sess.UserID), "err", err)
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeySaveFailed)
+		return false
+	}
+	writeAuthError(w, r, http.StatusUnauthorized, reasonInvalidSession)
+	return false
+}
+
+// OnStop cancels the added-passkey notices in flight and waits for them.
+func (p *PasskeyPlugin) OnStop(ctx context.Context) error { return p.notices.stop(ctx) }
+
+var _ AuthPluginOnStop = (*PasskeyPlugin)(nil)
+
+func (p *PasskeyPlugin) noticeAdded(r *http.Request, userID string, cred PasskeyCredential) {
+	sender := p.config.NoticeSender
+	if sender == nil || p.config.NoAddedNotice {
+		return
+	}
+	us := p.mgr.UserStore()
+	if us == nil {
+		return
+	}
+	u, err := us.FindByID(r.Context(), userID)
+	if err != nil || u.GetEmail() == "" {
+		slog.Warn("auth: no address for the added-passkey notice", "plugin", "passkey", "user_hash", hashedIdentifier(userID), "err", err)
+		return
+	}
+	vc, ok := us.(EmailVerifiedChecker)
+	if !ok {
+		return
+	}
+	if verified, err := vc.IsEmailVerified(r.Context(), userID); err != nil || !verified {
+		return
+	}
+	to, body := u.GetEmail(), passkeyAddedNoticeBody(cred)
+	p.notices.enqueue(r.Context(), to, scrubbedNoticeSend("passkey",
+		"added-passkey notice sender panicked", "added-passkey notice send failed",
+		to, sender, body))
+}
+
+func passkeyAddedNoticeBody(cred PasskeyCredential) string {
+	kind := "a passkey kept on one device"
+	if cred.BackupEligible {
+		kind = "a passkey that can sync between your devices"
+	}
+	return "A new passkey (" + kind + ") was added to your account on " +
+		cred.CreatedAt.UTC().Format("2006-01-02 15:04 UTC") + ". " +
+		"If you added it, you can ignore this message. If not, sign in, remove it " +
+		"from your passkeys, and change your password."
+}
+
+func (p *PasskeyPlugin) writeAssertionOptions(w http.ResponseWriter, r *http.Request, challenge string, allow any) {
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"publicKey": map[string]any{
+		"challenge":        b64url.EncodeToString([]byte(challenge)),
+		"rpId":             p.rp.ID,
+		"timeout":          p.config.ChallengeTTL.Milliseconds(),
+		"userVerification": "required",
+		"allowCredentials": allow,
+	}})
+}
 
 func (p *PasskeyPlugin) loginOptionsHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) || !requireJSON(w, r) {
+	if !requireJSON(w, r) {
+		return
+	}
+	limit := p.limit
+	if r.URL.Query().Get("autofill") == "1" {
+		limit = p.autofillLimit
+	}
+	if !limit.guard(w, r) {
 		return
 	}
 	challenge, err := createPurposeToken(r.Context(), p.challenges, purposePasskeyLogin, "", p.config.ChallengeTTL)
@@ -578,112 +784,31 @@ func (p *PasskeyPlugin) loginOptionsHandler(w http.ResponseWriter, r *http.Reque
 		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
 		return
 	}
-	// No allowCredentials: the browser offers the passkeys it holds for
-	// the RP ID, and the response names the account (userHandle), so the
-	// sign-in needs no username and reveals no account list.
-	writePasskeyJSON(w, http.StatusOK, map[string]any{"publicKey": map[string]any{
-		"challenge":        b64url.EncodeToString([]byte(challenge)),
-		"rpId":             p.rp.ID,
-		"timeout":          p.config.ChallengeTTL.Milliseconds(),
-		"userVerification": "required",
-		"allowCredentials": []any{},
-	}})
+	p.writeAssertionOptions(w, r, challenge, []any{})
 }
 
 func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
+	if !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
-	var body struct {
-		ID                string `json:"id"`
-		ClientDataJSON    string `json:"clientDataJSON"`
-		AuthenticatorData string `json:"authenticatorData"`
-		Signature         string `json:"signature"`
-		UserHandle        string `json:"userHandle"`
-	}
-	if !decodeJSONLimited(w, r, &body) {
-		return
-	}
-	f, err := decodeB64Fields(map[string]string{
-		"id": body.ID, "clientDataJSON": body.ClientDataJSON, "authenticatorData": body.AuthenticatorData,
-		"signature": body.Signature, "userHandle": body.UserHandle,
-	})
-	if err != nil {
-		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
-		return
-	}
-	challenge, err := p.rp.checkClientData(f["clientDataJSON"], "webauthn.get")
-	if err != nil {
-		p.refuse(w, r, "", "login", "client_data", err)
+	f, challenge, ok := p.readAssertion(w, r, "login", "")
+	if !ok {
 		return
 	}
 	if _, err := redeemPurposeToken(r.Context(), p.challenges, purposePasskeyLogin, challenge); err != nil {
 		p.refuse(w, r, "", "login", "challenge", errors.New("challenge unknown, spent or expired"))
 		return
 	}
-	cred, err := p.store.GetPasskey(r.Context(), f["id"])
-	if err != nil {
-		if !errors.Is(err, ErrPasskeyNotFound) {
-			writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
-			return
-		}
-		p.refuse(w, r, "", "login", "unknown_credential", errors.New("unknown credential id"))
+	cred, ok := p.checkAssertion(w, r, "login", f, "", nil)
+	if !ok {
 		return
 	}
-	// The authenticator names the account it holds the passkey for; it
-	// must be the account the passkey was registered to.
-	if string(f["userHandle"]) != cred.UserID {
-		p.refuse(w, r, cred.UserID, "login", "user_handle", errors.New("user handle does not match the passkey's account"))
+	user, ok := p.passkeyAccount(w, r, cred)
+	if !ok {
 		return
 	}
-	res, err := p.rp.verifyAssertion(cred.PublicKey, f["clientDataJSON"], f["authenticatorData"], f["signature"])
-	if err != nil {
-		p.refuse(w, r, cred.UserID, "login", "signature", err)
-		return
-	}
-	// Backup eligibility is fixed when the credential is made; a flip
-	// means this is not the authenticator that registered it.
-	if res.backupEligible != cred.BackupEligible {
-		p.refuse(w, r, cred.UserID, "login", "backup_eligibility", errors.New("backup eligibility differs from registration"))
-		return
-	}
-	// A counter that fails to move forward means two copies of the key
-	// exist. Synced passkeys always report zero, which is no signal.
-	if (res.signCount != 0 || cred.SignCount != 0) && res.signCount <= cred.SignCount {
-		p.mgr.emitSecurity(r.Context(), SecurityEvent{
-			Kind: "passkey.clone_suspected", UserID: cred.UserID, Remote: remoteHost(r),
-			Meta: map[string]string{"stored": strconv.FormatUint(uint64(cred.SignCount), 10), "presented": strconv.FormatUint(uint64(res.signCount), 10)},
-		})
-		writeAuthError(w, r, http.StatusUnauthorized, reasonPasskeySignIn)
-		return
-	}
-	wrote, err := p.store.RecordPasskeyUse(r.Context(), cred.ID, cred.SignCount, res.signCount, res.backedUp, time.Now().UTC())
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyUpdateFailed)
-		return
-	}
-	if !wrote {
-		writeAuthError(w, r, http.StatusConflict, reasonPasskeyConflict)
-		return
-	}
-	userStore := p.mgr.UserStore()
-	if userStore == nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
-		return
-	}
-	user, err := userStore.FindByID(r.Context(), cred.UserID)
-	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			p.refuse(w, r, cred.UserID, "login", "account_gone", errors.New("the passkey's account no longer exists"))
-			return
-		}
-		writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
-		return
-	}
-	sess, pending, err := p.mgr.MintSession(r.Context(), user.GetID(), p.mgr.Config().SessionTTL)
+	sess, pending, err := p.mintPasskeySession(r.Context(), user.GetID())
 	if errors.Is(err, ErrTwoFactorEnforcement) {
-		// Fail closed like a password login: no session, and the audit
-		// trail says why.
 		p.mgr.emitSecurity(r.Context(), SecurityEvent{
 			Kind: "login.failed", UserID: user.GetID(), Email: user.GetEmail(), Remote: remoteHost(r),
 			Meta: map[string]string{"reason": "twofa_failclosed", "via": "passkey"},
@@ -695,26 +820,10 @@ func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
 		return
 	}
-	// A reset that finished after the use above was recorded revoked
-	// sessions before this one existed and purged the passkey. Re-read
-	// the key now the session is stored: the reset purges passkeys before
-	// it revokes sessions, so a key still here means any revoke is still
-	// to come and reaches this session, and a key gone drops it.
-	if _, err := p.store.GetPasskey(r.Context(), cred.ID); err != nil {
-		undo, cancel := undoContext(r.Context())
-		delErr := p.mgr.SessionStore().Delete(undo, sess.Token)
-		cancel()
-		if delErr != nil {
-			slog.Warn("auth: dropping a session minted under a removed passkey failed",
-				"user_hash", hashedIdentifier(user.GetID()), "err", delErr)
-		}
-		if errors.Is(err, ErrPasskeyNotFound) {
-			p.refuse(w, r, cred.UserID, "login", "passkey_removed", errors.New("the passkey was removed during sign-in"))
-			return
-		}
-		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+	if !p.passkeyStillHeld(w, r, cred, sess) {
 		return
 	}
+	p.dropPending(r, user.GetID())
 	kind := "login.succeeded"
 	if pending {
 		kind = "login.pending_2fa"
@@ -724,20 +833,140 @@ func (p *PasskeyPlugin) loginHandler(w http.ResponseWriter, r *http.Request) {
 		Meta: map[string]string{"via": "passkey"},
 	})
 	mintSessionCookie(w, p.mgr.Config(), sess.Token, sess.ExpiresAt)
-	out := map[string]any{"redirect": safeRedirectURL(p.config.OnSuccessURL)}
+	out := map[string]any{"redirect": p.nextPage(r)}
 	if pending {
-		out["redirect"] = safeRedirectURL(p.config.TwoFactorURL)
+		out["redirect"] = heldAt(p.config.TwoFactorURL, handler.SafeRelativePathOr(r.URL.Query().Get("next"), ""))
 		out["two_factor_required"] = true
 	}
-	writePasskeyJSON(w, http.StatusOK, out)
+	writeAuthJSON(w, r, http.StatusOK, out)
 }
 
-// refuse answers a failed ceremony with one fixed message and records
-// why in the audit trail and the log.
-// refuse answers a failed ceremony check. reason is a fixed code for
-// the audit trail; why can quote the request (the anonymous login route
-// takes anyone's bytes), so its text goes only to the log, scrubbed and
-// bounded.
+// passkeyAccount answers the account cred signs in to, refusing the request
+// when no store can name it or the account is gone.
+func (p *PasskeyPlugin) passkeyAccount(w http.ResponseWriter, r *http.Request, cred PasskeyCredential) (User, bool) {
+	userStore := p.mgr.UserStore()
+	if userStore == nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonUserStoreNotConfigured)
+		return nil, false
+	}
+	user, err := userStore.FindByID(r.Context(), cred.UserID)
+	if err == nil {
+		return user, true
+	}
+	if errors.Is(err, ErrUserNotFound) {
+		p.refuse(w, r, cred.UserID, "login", "account_gone", errors.New("the passkey's account no longer exists"))
+		return nil, false
+	}
+	writeAuthError(w, r, http.StatusInternalServerError, reasonUserLookupFailed)
+	return nil, false
+}
+
+// passkeyStillHeld drops the session just minted and refuses the sign-in
+// when a reset removed the passkey while the session was minted.
+func (p *PasskeyPlugin) passkeyStillHeld(w http.ResponseWriter, r *http.Request, cred PasskeyCredential, sess *Session) bool {
+	_, err := p.store.GetPasskey(r.Context(), cred.ID)
+	if err == nil {
+		return true
+	}
+	undo, cancel := undoContext(r.Context())
+	delErr := p.mgr.SessionStore().Delete(undo, sess.Token)
+	cancel()
+	if delErr != nil {
+		slog.Warn("auth: dropping a session minted under a removed passkey failed",
+			"user_hash", hashedIdentifier(cred.UserID), "err", delErr)
+	}
+	if errors.Is(err, ErrPasskeyNotFound) {
+		p.refuse(w, r, cred.UserID, "login", "passkey_removed", errors.New("the passkey was removed during sign-in"))
+		return false
+	}
+	writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+	return false
+}
+
+type assertionBody struct {
+	ID                string `json:"id"`
+	ClientDataJSON    string `json:"clientDataJSON"`
+	AuthenticatorData string `json:"authenticatorData"`
+	Signature         string `json:"signature"`
+	UserHandle        string `json:"userHandle"`
+}
+
+func (p *PasskeyPlugin) readAssertion(w http.ResponseWriter, r *http.Request, ceremony, userID string) (map[string][]byte, string, bool) {
+	var body assertionBody
+	if !decodeJSONLimited(w, r, &body) {
+		return nil, "", false
+	}
+	fields := map[string]string{
+		"id": body.ID, "clientDataJSON": body.ClientDataJSON, "authenticatorData": body.AuthenticatorData,
+		"signature": body.Signature, "userHandle": body.UserHandle,
+	}
+	if userID != "" && body.UserHandle == "" {
+		delete(fields, "userHandle")
+	}
+	f, err := decodeB64Fields(fields)
+	if err != nil {
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
+		return nil, "", false
+	}
+	challenge, err := p.rp.checkClientData(f["clientDataJSON"], "webauthn.get")
+	if err != nil {
+		p.refuse(w, r, userID, ceremony, "client_data", err)
+		return nil, "", false
+	}
+	return f, challenge, true
+}
+
+func (p *PasskeyPlugin) checkAssertion(w http.ResponseWriter, r *http.Request, ceremony string, f map[string][]byte, owner string, eligible func(PasskeyCredential) bool) (PasskeyCredential, bool) {
+	cred, err := p.store.GetPasskey(r.Context(), f["id"])
+	if err == nil && owner != "" && cred.UserID != owner {
+		err = ErrPasskeyNotFound
+	}
+	if err != nil {
+		if !errors.Is(err, ErrPasskeyNotFound) {
+			writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+			return PasskeyCredential{}, false
+		}
+		p.refuse(w, r, owner, ceremony, "unknown_credential", errors.New("unknown credential id"))
+		return PasskeyCredential{}, false
+	}
+	if eligible != nil && !eligible(cred) {
+		p.refuseTooNew(w, r, cred.UserID)
+		return PasskeyCredential{}, false
+	}
+	claimed := owner
+	if handle, given := f["userHandle"]; given && string(handle) != cred.UserID {
+		p.refuse(w, r, claimed, ceremony, "user_handle", errors.New("user handle does not match the passkey's account"))
+		return PasskeyCredential{}, false
+	}
+	res, err := p.rp.verifyAssertion(cred.PublicKey, f["clientDataJSON"], f["authenticatorData"], f["signature"])
+	if err != nil {
+		p.refuse(w, r, claimed, ceremony, "signature", err)
+		return PasskeyCredential{}, false
+	}
+	if res.backupEligible != cred.BackupEligible {
+		p.refuse(w, r, cred.UserID, ceremony, "backup_eligibility", errors.New("backup eligibility differs from registration"))
+		return PasskeyCredential{}, false
+	}
+	if (res.signCount != 0 || cred.SignCount != 0) && res.signCount <= cred.SignCount {
+		p.mgr.emitSecurity(r.Context(), SecurityEvent{
+			Kind: "passkey.clone_suspected", UserID: cred.UserID, Remote: remoteHost(r),
+			Meta: map[string]string{"stored": strconv.FormatUint(uint64(cred.SignCount), 10), "presented": strconv.FormatUint(uint64(res.signCount), 10)},
+		})
+		writeAuthError(w, r, http.StatusUnauthorized, reasonPasskeySignIn)
+		return PasskeyCredential{}, false
+	}
+	wrote, err := p.store.RecordPasskeyUse(r.Context(), cred.ID, cred.SignCount, res.signCount, res.backedUp, time.Now().UTC())
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyUpdateFailed)
+		return PasskeyCredential{}, false
+	}
+	if !wrote {
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyConflict)
+		return PasskeyCredential{}, false
+	}
+	return cred, true
+}
+
 func (p *PasskeyPlugin) refuse(w http.ResponseWriter, r *http.Request, userID, ceremony, reason string, why error) {
 	p.mgr.emitSecurity(r.Context(), SecurityEvent{
 		Kind: "passkey.refused", UserID: userID, Remote: remoteHost(r),
@@ -746,19 +975,24 @@ func (p *PasskeyPlugin) refuse(w http.ResponseWriter, r *http.Request, userID, c
 	slog.Info("passkey ceremony refused", "plugin", "passkey", "ceremony", ceremony,
 		"user_hash", hashedIdentifier(userID), "reason", reason,
 		"detail", textsafe.Truncate(textsafe.ScrubControlBytes(why.Error()), 200))
-	if ceremony == "login" {
+	switch {
+	case ceremony != "register" && reason == "unknown_credential":
+		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyUnknown)
+	case ceremony != "register":
 		writeAuthError(w, r, http.StatusUnauthorized, reasonPasskeySignIn)
-		return
+	default:
+		writeAuthError(w, r, http.StatusBadRequest, reasonPasskeyRegistrationFailed)
 	}
-	writeAuthError(w, r, http.StatusBadRequest, reasonPasskeyRegistrationFailed)
 }
-
-// ─── management ───────────────────────────────────────────────────────
 
 func passkeyView(c PasskeyCredential) map[string]any {
 	v := map[string]any{
 		"id": b64url.EncodeToString(c.ID), "name": c.Name,
 		"createdAt": c.CreatedAt.UTC().Format(time.RFC3339), "backedUp": c.BackedUp,
+		"deviceType": c.DeviceType(), "transports": append([]string{}, c.Transports...),
+	}
+	if id := aaguidString(c.AAGUID); id != "" {
+		v["aaguid"] = id
 	}
 	if !c.LastUsedAt.IsZero() {
 		v["lastUsedAt"] = c.LastUsedAt.UTC().Format(time.RFC3339)
@@ -767,11 +1001,8 @@ func passkeyView(c PasskeyCredential) map[string]any {
 }
 
 func (p *PasskeyPlugin) listHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
-		return
-	}
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !p.listLimit.guard(w, r) {
 		return
 	}
 	creds, err := p.store.ListPasskeys(r.Context(), sess.UserID)
@@ -783,19 +1014,31 @@ func (p *PasskeyPlugin) listHandler(w http.ResponseWriter, r *http.Request) {
 	for _, c := range creds {
 		out = append(out, passkeyView(c))
 	}
-	writePasskeyJSON(w, http.StatusOK, map[string]any{"passkeys": out})
+	view := map[string]any{"rpId": p.rp.ID, "userId": b64url.EncodeToString([]byte(sess.UserID)), "passkeys": out}
+	if us := p.mgr.UserStore(); us != nil {
+		if u, err := us.FindByID(r.Context(), sess.UserID); err == nil {
+			view["userName"] = u.GetEmail()
+		}
+	}
+	writeAuthJSON(w, r, http.StatusOK, view)
 }
 
-func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
-	if !p.limit.guard(w, r) {
-		return
+func aaguidString(b []byte) string {
+	if len(b) != 16 || !slices.ContainsFunc(b, func(x byte) bool { return x != 0 }) {
+		return ""
 	}
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+func (p *PasskeyPlugin) renameHandler(w http.ResponseWriter, r *http.Request) {
 	sess, ok := p.requireFullSession(w, r)
-	if !ok {
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
 		return
 	}
 	var body struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	}
 	if !decodeJSONLimited(w, r, &body) {
 		return
@@ -805,12 +1048,74 @@ func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
 		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
 		return
 	}
-	deleted, err := p.store.DeletePasskey(r.Context(), sess.UserID, f["id"])
-	if err != nil {
-		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyDeleteFailed)
+	name, ok := passkeyName(body.Name)
+	if !ok {
+		writeAuthError(w, r, http.StatusBadRequest, reasonNameTooLong)
 		return
 	}
-	if !deleted {
+	renamed, err := p.store.RenamePasskey(r.Context(), sess.UserID, f["id"], name)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyUpdateFailed)
+		return
+	}
+	if !renamed {
+		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyNotFound)
+		return
+	}
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{Kind: "passkey.renamed", UserID: sess.UserID, Remote: remoteHost(r)})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
+	sess, ok := p.requireFullSession(w, r)
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
+		return
+	}
+	var body struct {
+		ID    string `json:"id"`
+		Proof string `json:"proof"`
+	}
+	if !decodeJSONLimited(w, r, &body) {
+		return
+	}
+	f, err := decodeB64Fields(map[string]string{"id": body.ID})
+	if err != nil {
+		writeAuthErrorFor(w, r, http.StatusBadRequest, err, i18n.StatusPhrase(http.StatusBadRequest))
+		return
+	}
+	existing, err := p.store.ListPasskeys(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+		return
+	}
+	if !slices.ContainsFunc(existing, func(c PasskeyCredential) bool { return string(c.ID) == string(f["id"]) }) {
+		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyNotFound)
+		return
+	}
+	required, err := p.HasTwoFactorEnabled(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reason2faLookupFailed)
+		return
+	}
+	if required && len(existing) == 1 {
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLast)
+		return
+	}
+	if !p.steppedUp(w, r, sess, existing, body.Proof) {
+		return
+	}
+	drop := p.store.DeletePasskey
+	if keeper, ok := p.store.(PasskeyLastKeeper); ok && required {
+		drop = keeper.DeletePasskeyButLast
+	}
+	switch deleted, err := drop(r.Context(), sess.UserID, f["id"]); {
+	case errors.Is(err, ErrPasskeyLast):
+		writeAuthError(w, r, http.StatusConflict, reasonPasskeyLast)
+		return
+	case err != nil:
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyDeleteFailed)
+		return
+	case !deleted:
 		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyNotFound)
 		return
 	}
@@ -818,9 +1123,130 @@ func (p *PasskeyPlugin) deleteHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// purgeUserPasskeys removes every passkey a user has, for an account
-// claim or a password reset: a passkey added by whoever held the
-// account is a way back in.
+func (p *PasskeyPlugin) reauthOptionsHandler(w http.ResponseWriter, r *http.Request) {
+	sess, ok := p.requireFullSession(w, r)
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
+		return
+	}
+	creds, err := p.store.ListPasskeys(r.Context(), sess.UserID)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonPasskeyLookupFailed)
+		return
+	}
+	if len(creds) == 0 {
+		writeAuthError(w, r, http.StatusNotFound, reasonPasskeyNotFound)
+		return
+	}
+	now := time.Now()
+	var eligible []PasskeyCredential
+	for _, c := range creds {
+		if p.reauthEligible(c, sess, now) {
+			eligible = append(eligible, c)
+		}
+	}
+	creds = eligible
+	if len(creds) == 0 {
+		writeAuthError(w, r, http.StatusForbidden, reasonPasskeyTooNew)
+		return
+	}
+	challenge, err := createPurposeToken(r.Context(), p.challenges, purposePasskeyReauth, sess.UserID, p.config.ChallengeTTL)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
+		return
+	}
+	p.writeAssertionOptions(w, r, challenge, credentialDescriptors(creds))
+}
+
+func (p *PasskeyPlugin) reauthHandler(w http.ResponseWriter, r *http.Request) {
+	sess, ok := p.requireFullSession(w, r)
+	if !ok || !requireJSON(w, r) || !p.limit.guard(w, r) {
+		return
+	}
+	f, challenge, ok := p.readAssertion(w, r, "reauth", sess.UserID)
+	if !ok {
+		return
+	}
+	owner, err := redeemPurposeToken(r.Context(), p.challenges, purposePasskeyReauth, challenge)
+	if err != nil || owner != sess.UserID {
+		p.refuse(w, r, sess.UserID, "reauth", "challenge", errors.New("challenge unknown, spent, expired or another account's"))
+		return
+	}
+	eligible := func(c PasskeyCredential) bool { return p.reauthEligible(c, sess, time.Now()) }
+	if _, ok := p.checkAssertion(w, r, "reauth", f, sess.UserID, eligible); !ok {
+		return
+	}
+	proof, err := createPurposeToken(r.Context(), p.challenges, purposePasskeyProof, proofPayload(sess), p.config.ReauthTTL)
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonChallengeCreateFailed)
+		return
+	}
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{Kind: "passkey.reauthenticated", UserID: sess.UserID, Remote: remoteHost(r)})
+	writeAuthJSON(w, r, http.StatusOK, map[string]any{"proof": proof})
+}
+
+func (p *PasskeyPlugin) reauthEligible(c PasskeyCredential, sess *Session, now time.Time) bool {
+	if c.CreatedAt.IsZero() || sess.CreatedAt.IsZero() {
+		return false
+	}
+	if c.CreatedAt.Truncate(time.Second).Add(time.Second).After(sess.CreatedAt) {
+		return false
+	}
+	return now.Sub(c.CreatedAt) >= p.config.ReauthMinAge
+}
+
+func (p *PasskeyPlugin) refuseTooNew(w http.ResponseWriter, r *http.Request, userID string) {
+	p.mgr.emitSecurity(r.Context(), SecurityEvent{
+		Kind: "passkey.refused", UserID: userID, Remote: remoteHost(r),
+		Meta: map[string]string{"ceremony": "reauth", "reason": "too_new"},
+	})
+	writeAuthError(w, r, http.StatusForbidden, reasonPasskeyTooNew)
+}
+
+func proofPayload(sess *Session) string {
+	return sha256hex(sess.UserID + "|" + sha256hex(sess.Token))
+}
+
+func (p *PasskeyPlugin) steppedUp(w http.ResponseWriter, r *http.Request, sess *Session, creds []PasskeyCredential, proof string) bool {
+	now := time.Now()
+	gated := slices.ContainsFunc(creds, func(c PasskeyCredential) bool {
+		return c.CreatedAt.IsZero() || now.Sub(c.CreatedAt) >= p.config.ReauthMinAge
+	})
+	if !gated {
+		return true
+	}
+	if proof != "" {
+		payload, err := redeemPurposeToken(r.Context(), p.challenges, purposePasskeyProof, proof)
+		if err == nil && payload == proofPayload(sess) {
+			return true
+		}
+	}
+	if !slices.ContainsFunc(creds, func(c PasskeyCredential) bool { return p.reauthEligible(c, sess, now) }) {
+		writeAuthError(w, r, http.StatusForbidden, reasonPasskeySignInAgain)
+		return false
+	}
+	writeAuthError(w, r, http.StatusForbidden, reasonPasskeyReauthRequired)
+	return false
+}
+
+// ErrReauthRequired is RedeemReauthProof's answer for a missing, spent, expired or foreign proof.
+var ErrReauthRequired = errors.New("auth: passkey re-authentication required")
+
+// RedeemReauthProof spends a step-up proof for the handler of a sensitive action.
+func (p *PasskeyPlugin) RedeemReauthProof(r *http.Request, proof string) error {
+	if p.mgr == nil || proof == "" {
+		return ErrReauthRequired
+	}
+	payload, err := redeemPurposeToken(r.Context(), p.challenges, purposePasskeyProof, proof)
+	if err != nil {
+		return ErrReauthRequired
+	}
+	sess, _, _ := p.fullSession(r)
+	if sess == nil || payload != proofPayload(sess) {
+		return ErrReauthRequired
+	}
+	return nil
+}
+
 func (m *AuthManager) purgeUserPasskeys(ctx context.Context, userID string) (int, error) {
 	plugin, ok := m.Plugin("passkey")
 	if !ok {

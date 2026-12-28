@@ -1,0 +1,52 @@
+version: v0.104.0
+notes:
+  - change: "BREAKING - the i18nui.TelemetryUTC phrase is gone; the telemetry screens name the reader's zone through i18nui.TelemetryZoned"
+    breaking: true
+    hits: edit
+    guidance: "Replace i18nui.TelemetryUTC with i18nui.TelemetryZoned, which takes a zone as well as a time, and translate its key in your catalogs as {{time}} {{zone}}. In your translation of ui.telemetry.chartPeak, write {{zone}} where it says UTC. To keep UTC as the default on the admin and telemetry pages, set Time: browserzone.Display{Zone: time.UTC} on admin.Config and telemetryui.Config; a reader can still choose another zone."
+    find:
+      uses:
+        - gofastr/framework/i18nui.TelemetryUTC
+  - change: "BREAKING - kiln/db.DropTable is removed; db.Converge moves a preview database from the tables one registry declares to those another declares"
+    breaking: true
+    hits: edit
+    guidance: "Call db.Converge(d, before, after) with the registry before and after the entity goes: it drops, renames and rebuilds what differs and keeps the rows. An error wrapping db.ErrTableRestored still means every table is as it was. To drop one table and nothing else, run DROP TABLE yourself."
+    find:
+      uses:
+        - gofastr/kiln/db.DropTable
+  - change: "BREAKING - TypedQuery on owner-scoped entities fails closed when ctx carries no owner"
+    breaking: true
+    guidance: "TypedQuery.Find, First, Count, Exists, UpdateAll, and DeleteAll on an entity with Scope.OwnerField now return an error when ctx has no owner instead of reading or mutating across all owners. Wrap ctx with owner.AllowCrossOwner(ctx) for background jobs or admin Go callers that intentionally operate across owners."
+    nodetect: "whether a TypedQuery targets an owner-scoped entity and whether the passed ctx carries an owner are runtime properties"
+  - change: "BREAKING - an API token holding only admin:access no longer reads or writes entities that declare Access through the admin"
+    breaking: true
+    guidance: "Add the permissions each entity names in its Access block to the admin token, such as posts:read, or posts:* for all of them. A create, update or delete the block leaves blank needs <table>:write. Browser sessions carry no scopes and are unaffected."
+    nodetect: "the scopes a token holds are data in the token store"
+  - change: "BREAKING - gofastr verify fails with GOFASTR1905 on an exposed entity that has a tenant_id, org_id or workspace_id field and no Scope.MultiTenant, or on a multi-tenant entity with no tenant middleware mounted"
+    breaking: true
+    guidance: "Run gofastr verify --rule GOFASTR1905. For each entity whose rows belong to a tenant, set Scope.MultiTenant to true and mount tenant.ResolveMiddleware. If the column does not separate tenants, add //gofastr:allow(GOFASTR1905) with the reason. To fix it later, set contracts.rules.GOFASTR1905 to warn in gofastr.settings.yml."
+    nodetect: "gofastr verify reports each place itself"
+  - change: "A generated app's seed asks CrudHandler.TableEmpty whether a table is empty, so rows hidden by read_scope, a soft delete or an owner field no longer make it seed again"
+    guidance: "If your app has a seed: block for an entity with read_scope, soft_delete or an owner field, change seedEntityRows in main.go. Replace n, err := ch.CountAll(ctx, framework.ListOptions{}) with empty, err := ch.TableEmpty(ctx), and if n > 0 with if !empty. Without this, a later start can add the seed rows again, or stop on a unique column. Check seeded tables for duplicate rows."
+    nodetect: "seedEntityRows is generated code in the app's own main.go, and whether its entities hide rows is in the app spec"
+  - change: "An embedded frame's script carries only the actions of the components its surface's registered screen holds"
+    guidance: "If a button inside an embedded frame stopped working, its component is built inside the screen's Render. Add the id you pass to CompileActions for it to that surface's embed.Surface.Components. The host logs each compiled component that no surface reaches or names at boot."
+    nodetect: "which components a screen builds while it renders is known only when it runs"
+  - change: "Postgres search splits words at a hyphen, so INV-1042 is found by 1042"
+    guidance: "Nothing to change. The first start after the upgrade writes the search vectors of every existing row again, in batches of 1000, before the app serves; on a large search table allow for that at the first deploy."
+    nodetect: "the stored search vectors are data in the database"
+  - change: "An anonymous rtc join with a PeerID that another socket holds is refused with close code 4409"
+    guidance: "If Authorize returns a fixed PeerID for guests, return a User with it, or leave PeerID empty for anonymous joins. Otherwise a guest whose connection drops without a close frame cannot rejoin until the server drops the dead socket."
+    nodetect: "what Authorize returns is decided when it runs"
+  - change: "On SQLite, a v0.103.0 generated migration could rebuild a parent table and delete or unlink the rows of a child table the snapshot had no record of"
+    guidance: "If you ran a migration generated by v0.103.0 that rebuilt a table (it creates <table>__rebuild) in the same file that created a table pointing at it, and that child table already existed with rows, compare the child table with a backup. Migrations generated from now on stop before the rebuild when the child holds rows."
+    nodetect: "whether a child table held rows when the migration ran is not in the code"
+  - change: "gofastr build writes a stripped binary: it runs go build -trimpath -ldflags=\"-s -w\""
+    guidance: "Nothing to change for a deploy. The binary has no symbol table and no debug information, so build with go build when you want to attach a debugger such as Delve. Pass extra linker flags with --ldflags; an -ldflags in GOFLAGS is kept."
+    nodetect: "how the binary is built is in your scripts and CI, not in the app's Go code"
+  - change: "Outside dev mode NewApp sets the GC percent to 50 and, on Linux, a memory limit of 80% of the container's cgroup limit"
+    guidance: "Nothing to change. The app uses less memory and spends more CPU time collecting. Set GOGC=100 to get Go's own collection rate back and GOMEMLIMIT=off to run with no memory limit. Neither setting is touched when GOGC or GOMEMLIMIT is set, or when the app called debug.SetGCPercent or debug.SetMemoryLimit before NewApp."
+    nodetect: "GOGC and GOMEMLIMIT are set in the environment the app runs in"
+  - change: "An MCP server and an rtc signaler refuse a request whose Sec-Fetch-Site header says cross-site or same-site with 403"
+    guidance: "If a page on another origin, a sibling subdomain included, calls your MCP endpoint from a browser, pass that origin to the server's SetAllowedOrigins. An rtc signaler with its own WS.CheckOrigin decides for itself as before. Requests with no Sec-Fetch-Site header, as a CLI or an agent sends them, are unaffected."
+    nodetect: "which origins call the endpoint is known only when requests arrive"

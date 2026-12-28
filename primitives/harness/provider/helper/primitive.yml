@@ -1,0 +1,30 @@
+primitive: harness.provider.helper
+summary: The credential helper - attaches the stored secret for a provider and account to an outbound request, so a caller never handles the raw token.
+code:
+  - framework/experimental/harness/provider/helper/
+invariants:
+  - id: bearer-for-known-providers-only
+    rule: AttachAuth sets a bearer Authorization through openai.SetBearer only for openrouter and zai, reading the "default" account when none is given, and returns ErrUnknownProvider for any other provider before reading the store, without touching the request.
+    enforced_by:
+      - test: framework/experimental/harness/provider/helper.TestInProcessAttachesBearer
+      - test: framework/experimental/harness/provider/helper.TestSweepUnknownProviderGetsNoHeader
+  - id: heartbeat-ignores-store
+    rule: InProcess.Heartbeat reports healthy whatever the store holds, since the helper lives as long as its host process.
+    enforced_by:
+      - test: framework/experimental/harness/provider/helper.TestHeartbeatIgnoresTheStore
+decisions:
+  - id: helper-shares-the-bearer-spelling
+    date: 2026-11-30
+    status: accepted
+    decision: AttachAuth's own "Bearer " header line was removed for openai.SetBearer, the one the providers' requests use; the providers still sign with the key harness.New hands them, and the helper is not yet on their request path.
+    rejected:
+      - option: Route every provider request through the helper now.
+        why: It moves who holds the key, a design change beyond merging the header spelling; in-process-helper-first records when to revisit.
+  - id: in-process-helper-first
+    date: 2026-11-18
+    status: accepted
+    decision: The helper runs in the harness process and reads the credential store directly.
+    rejected:
+      - option: A separate process holding the tokens and signing requests over a Unix socket.
+        why: Not built yet; until then the agent's Bash tool could read the same store file, and the Bash blocklist and redaction are the defence.
+    revisit_if: Operations hardening needs tokens out of the agent's process memory.

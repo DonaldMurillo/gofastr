@@ -51,6 +51,7 @@ gen/
 .vscode/
 *.swp
 *.swo
+.#*
 *~
 
 # OS
@@ -105,6 +106,13 @@ logs/
 *.tar
 *.tar.gz
 *.tgz
+# Checked-in compressed embed archives (each verified by a disk parity test).
+!core-ui/runtime/assets.tar.gz
+!framework/docs/content.tar.gz
+!framework/headless/behaviors.tar.gz
+!framework/ui/dictate_assets.tar.gz
+!framework/ui/styles.tar.gz
+!internal/upgrade/registry.tar.gz
 
 # ---- Build artifacts ----
 # Canonical output directory for `make build`, `make build-all`,
@@ -164,11 +172,16 @@ kiln-*
 /affected
 /check-embed
 /mutate
+/mergegate
 /repolint
+/auditdatagen
+/auditeval
+/codeauditdatagen
 *.png
 !assets/brand/*.png
 .playwright-mcp/
 screens/
+!primitives/**/screens/
 research-ui-approaches.md
 .mcp.json
 # pi agent state (auto-added)
@@ -178,6 +191,7 @@ pi-agent/plugins/*
 # kiln per-session journal (write-time state, not source)
 .kiln.session.jsonl
 .kiln.session.jsonl.bak
+.kiln.session.jsonl.lock
 
 # Harness TUI snapshot drift artifacts — the snapshot test writes
 # *.txt.new alongside any drifted *.txt for diff inspection. They're
@@ -192,3 +206,14 @@ worktrees/
 # Canonical build output is dist/; these are stray local builds.
 # (examples/*/site also covers the examples/site/site artifact scrubbed on main.)
 examples/*/site
+
+# Python bytecode (.claude/skills scripts)
+__pycache__/
+
+# Telemetry files the Meridian example writes beside its database when run
+# from its own directory (TELEMETRY_DIR overrides the place).
+meridian-telemetry/
+
+# Reactive benchmark runs (reactive-load, compare.sh); the leading
+# underscore also keeps their REPORT.md out of the markdown count.
+/benchmarks/reactive/_results/

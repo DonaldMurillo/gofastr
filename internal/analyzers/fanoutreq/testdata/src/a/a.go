@@ -128,6 +128,14 @@ func queryValues(c *http.Client, r *http.Request) {
 	}
 }
 
+// parenCallee ranges with a parenthesised method value: the callee
+// resolves through the parens and must not crash the walk.
+func parenCallee(store Store, r *http.Request) {
+	for _, v := range (r.Header.Values)("X-Token") { // want `fanoutreq: store\.Get runs once per element`
+		store.Get(context.Background(), v)
+	}
+}
+
 // constantTime compares bytes already read: no backend call.
 func constantTime(r *http.Request, secret string) bool {
 	for _, c := range r.Cookies() {
@@ -173,4 +181,27 @@ func (g *gate) any(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// lowSlice drops the first cookie but keeps the rest uncapped.
+func lowSlice(store Store, r *http.Request) {
+	for _, c := range r.Cookies()[1:] { // want `fanoutreq: store.Get runs once per element of r.Cookies\(\)`
+		_, _ = store.Get(r.Context(), c.Value)
+	}
+}
+
+// lowSliceLocal re-slices a local without a high bound.
+func lowSliceLocal(store Store, r *http.Request) {
+	cs := r.Cookies()
+	for _, c := range cs[1:] { // want `fanoutreq: store.Get runs once per element of r.Cookies\(\)`
+		_, _ = store.Get(r.Context(), c.Value)
+	}
+}
+
+// highSliceLocal binds a capped re-slice to a local.
+func highSliceLocal(store Store, r *http.Request) {
+	cs := r.Cookies()[:maxCandidates]
+	for _, c := range cs {
+		_, _ = store.Get(r.Context(), c.Value)
+	}
 }

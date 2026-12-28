@@ -12,15 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 )
 
-// goCommentSafe makes a declaration-derived string inert inside the Go
-// line comments this generator writes it into (a move summary, the table
-// name in a List doc). Declaration bytes reach those slots unescaped: a
-// C0 control byte — a newline above all — ends the `//` comment and puts
-// the rest of the value at statement position in emitted code that
-// compiles and runs (a probe enum value "paid\nfunc init() { panic(1)
-// } //" escaped exactly that way). U+2028/U+2029 flatten too: they are
-// line terminators in the JavaScript twin of the same text. Everything
-// else survives verbatim; the value stays prose.
 func goCommentSafe(v string) string {
 	var b strings.Builder
 	b.Grow(len(v))
@@ -34,16 +25,10 @@ func goCommentSafe(v string) string {
 	return b.String()
 }
 
-// tsCommentSafe is goCommentSafe for the block comments the JS/TS SDK
-// emitter writes (/** … */): the same control flattening, plus breaking
-// `*/`, which would otherwise end the comment early and promote the rest
-// of the value to live tokens in client.d.ts.
 func tsCommentSafe(v string) string {
 	return strings.ReplaceAll(goCommentSafe(v), "*/", "* /")
 }
 
-// clientHasMoves reports whether any declaration has a routable move, the
-// only caller of the emitted moveBody.
 func clientHasMoves(decls []framework.EntityDeclaration) bool {
 	for _, d := range decls {
 		if len(crud.RoutableTransitions(d.States)) > 0 {
@@ -53,29 +38,6 @@ func clientHasMoves(decls []framework.EntityDeclaration) bool {
 	return false
 }
 
-// renderClient builds gen/client/client.go, a standalone Go client for
-// hitting the CRUD HTTP surface of every generated entity.
-//
-// The output is a separate package ("client") with its own copies of the
-// entity structs, so consumers can import it without pulling the server
-// codegen's dependency on schema/framework. Stdlib-only: net/http +
-// encoding/json + context + fmt + net/url.
-//
-// Generated methods per entity Post:
-//   - ListPosts(ctx, params url.Values) (PostListResponse, error)
-//   - GetPost(ctx, id) (Post, error)
-//   - CreatePost(ctx, body PostInput) (Post, error)
-//   - UpdatePost(ctx, id, body PostInput) (Post, error)
-//   - PatchPost(ctx, id, body PostPatch) (Post, error)
-//   - DeletePost(ctx, id) error
-//   - BatchCreatePost / BatchUpdatePost / BatchDeletePost (the _batch routes)
-//   - WatchPost(ctx, fn): blocking SSE loop over GET {path}/_events
-//   - one method per state move and per endpoint gofastr.settings.yml
-//     declares: PublishPost(ctx, id), FeaturePost(ctx, id, in)
-//
-// PostInput is the create/update payload, same shape minus the ID, so
-// callers don't construct a zero-id Post; its optional fields are pointers.
-// PostPatch is the patch payload, every field a pointer.
 func renderClient(decls []framework.EntityDeclaration) string {
 	var sb strings.Builder
 	uploads := clientHasUploads(decls)
@@ -90,7 +52,10 @@ func renderClient(decls []framework.EntityDeclaration) string {
 	if slices.ContainsFunc(decls, intID) {
 		sb.WriteString("\t\"strconv\"\n")
 	}
-	sb.WriteString("\t\"strings\"\n)\n")
+	if uploads {
+		sb.WriteString("\t\"strings\"\n")
+	}
+	sb.WriteString(")\n")
 	sb.WriteString(`
 // maxBodyBytes caps the bytes buffered from any one response body: the
 // 2xx JSON decode and the non-2xx error snapshot alike. A response bigger
@@ -100,49 +65,7 @@ func renderClient(decls []framework.EntityDeclaration) string {
 // is a stream, not a buffer: it stays line-bounded via scanner.Buffer.
 const maxBodyBytes = 1 << 20
 
-// Client is a typed HTTP client targeting the gofastr server's CRUD routes.
-// Pass any *http.Client (httptest, retryable wrapper, etc.): Client never
-// closes it.
-//
-// Token, when set, is sent as "Authorization: Bearer <Token>" on every
-// request. Pair it with the server's API-token middleware
-// (auth.TokenMiddleware) and a scoped token minted via the app's
-// /auth/tokens endpoints; leave empty for cookie/session or public APIs.
-type Client struct {
-	BaseURL string
-	HTTP    *http.Client
-	Token   string
-}
-
-// NewClient constructs a Client with the default http.Client when one is
-// not supplied. BaseURL should NOT include a trailing slash. The default
-// refuses redirects: requests carry the bearer token when Token is set,
-// and a 3xx would re-send it to whatever origin the response names. Pass
-// your own *http.Client to keep a redirect policy.
-func NewClient(baseURL string, httpClient *http.Client) *Client {
-	if httpClient == nil {
-		//gofastr:allow(clienttimeout) requests carry the caller's context (http.NewRequestWithContext); a Client.Timeout would kill Watch's long-lived SSE stream mid-subscription
-		httpClient = &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
-	return &Client{BaseURL: baseURL, HTTP: httpClient}
-}
-
-// APIError is returned for non-2xx responses. Status is the HTTP code;
-// Body holds the raw response (capped at maxBodyBytes) so callers can
-// decode application-level error fields if they want.
-type APIError struct {
-	Status int
-	Body   []byte
-}
-
-func (e *APIError) Error() string {
-	return fmt.Sprintf("api: %d: %s", e.Status, string(e.Body))
-}
-
+` + sdkClientCore.render() + `
 // doJSON marshals body (when non-nil), sends method+path, and decodes the
 // 2xx response into out. Non-2xx returns an *APIError; transport errors
 // pass through.
@@ -229,6 +152,27 @@ func (c *Client) doSingleJSON(ctx context.Context, method, path string, body, ou
 		return err
 	}
 	return decodeExact(envelope["data"], out)
+}
+
+// decodeAs runs send with a fresh T to decode into and returns it, or T's
+// zero value when send fails.
+func decodeAs[T any](send func(out any) error) (T, error) {
+	var out T
+	if err := send(&out); err != nil {
+		var zero T
+		return zero, err
+	}
+	return out, nil
+}
+
+// jsonAs is doJSON decoding the response into a T.
+func jsonAs[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doJSON(ctx, method, path, body, out) })
+}
+
+// singleAs is doSingleJSON decoding the record into a T.
+func singleAs[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doSingleJSON(ctx, method, path, body, out) })
 }
 
 // Do is the raw escape hatch under the typed methods: it sends method+path
@@ -318,38 +262,91 @@ func (c *Client) watchSSE(ctx context.Context, path string, fn func(event string
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Allow for a leading BOM, "data: ", the delimiter, an LF from
+	// the previous CRLF, and one extra byte to diagnose overflow.
+	scanner.Buffer(make([]byte, 0, 64*1024), maxBodyBytes+len("\ufeffdata: \r\n")+1)
+	scanner.Split(sseLineSplitter())
 	var event string
 	var data []byte
 	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case line == "":
-			if len(data) > 0 {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			if data != nil {
 				if err := fn(event, data); err != nil {
 					return err
 				}
 			}
 			event, data = "", nil
-		case strings.HasPrefix(line, ":"):
-			// comment / heartbeat
-		case strings.HasPrefix(line, "event:"):
-			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case strings.HasPrefix(line, "data:"):
+			continue
+		}
+		field, value := splitSSEField(line)
+		switch string(field) {
+		case "event":
+			event = string(value)
+		case "data":
 			// An event joins its data lines until a blank line; bound the
 			// join at the body cap, or a feed that never ends an event
 			// grows the heap without limit.
-			piece := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if len(data)+len(piece) > maxBodyBytes {
+			separator := ""
+			if data != nil {
+				separator = "\n"
+			}
+			if len(data)+len(separator)+len(value) > maxBodyBytes {
 				return fmt.Errorf("event data exceeds %d bytes", maxBodyBytes)
 			}
-			data = append(data, piece...)
+			if data == nil {
+				data = []byte{}
+			}
+			data = append(data, separator...)
+			data = append(data, value...)
 		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return scanner.Err()
+}
+
+func splitSSEField(line []byte) (field, value []byte) {
+	field, value, _ = bytes.Cut(line, []byte(":"))
+	return field, bytes.TrimPrefix(value, []byte(" "))
+}
+
+func sseLineSplitter() bufio.SplitFunc {
+	first, skipLF, scanned := true, false, 0
+	return func(input []byte, atEOF bool) (int, []byte, error) {
+		start := 0
+		if skipLF && len(input) > 0 && input[0] == '\n' {
+			start = 1
+		}
+		i := max(start, scanned)
+		for i < len(input) && input[i] != '\r' && input[i] != '\n' {
+			i++
+		}
+		line := input[start:i]
+		if first {
+			line = bytes.TrimPrefix(line, []byte("\ufeff"))
+		}
+		if len(line) > maxBodyBytes {
+			field, value := splitSSEField(line)
+			if string(field) != "data" {
+				return 0, nil, fmt.Errorf("event stream line exceeds %d bytes", maxBodyBytes)
+			}
+			if len(value) > maxBodyBytes {
+				return 0, nil, fmt.Errorf("event data exceeds %d bytes", maxBodyBytes)
+			}
+		}
+		if i < len(input) {
+			first, skipLF, scanned = false, input[i] == '\r', 0
+			return i + 1, line, nil
+		}
+		if atEOF && i > start {
+			scanned = 0
+			return i, line, nil
+		}
+		scanned = i
+		return 0, nil, nil
+	}
 }
 
 `)
@@ -363,17 +360,16 @@ func (c *Client) watchSSE(ctx context.Context, path string, fn func(event string
 	return sb.String()
 }
 
-// clientRelationKeySource is the runtime half of a relation field's
-// decode. The server sends the field as the referenced key, a string or,
-// for an int key on Postgres, a number; ?include=<field> sends the
-// related record under the same JSON key, since the BelongsTo a relation
-// field derives takes the field's name.
 const clientRelationKeySource = `// relationKey reads a relation field off the wire: the referenced key,
 // sent as a string or a number, or, under ?include=<field>, the record the
 // server sends in its place. That record lands in included under the
-// field's JSON name, and its keyField is the key.
+// field's JSON name, and its keyField is the key. A plain key drops the
+// record an earlier decode into the same struct left there: it described
+// the previous relation, not this one.
 func relationKey(raw json.RawMessage, keyField, name string, included *map[string]json.RawMessage) (string, error) {
-	if len(raw) > 0 && raw[0] == '{' {
+	if len(raw) == 0 || raw[0] != '{' {
+		delete(*included, name)
+	} else {
 		var rec map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			return "", err
@@ -401,9 +397,6 @@ func relationKey(raw json.RawMessage, keyField, name string, included *map[strin
 
 `
 
-// clientRelationFields are the fields the Go client decodes through
-// relationKey: the relation fields with a target that hold a key column
-// the server sends (a many relation keeps its key on the other table).
 func clientRelationFields(decl framework.EntityDeclaration) []framework.FieldDeclaration {
 	var out []framework.FieldDeclaration
 	for _, f := range decl.Fields {
@@ -414,9 +407,6 @@ func clientRelationFields(decl framework.EntityDeclaration) []framework.FieldDec
 	return out
 }
 
-// relationKeyField is the JSON name of the key in a record ?include=
-// expands a relation field to: the target's one key column, id when decls
-// does not hold the target.
 func relationKeyField(to string, decls []framework.EntityDeclaration) string {
 	for _, d := range decls {
 		if d.Name != to && d.Table != to {
@@ -429,10 +419,6 @@ func relationKeyField(to string, decls []framework.EntityDeclaration) string {
 	return "id"
 }
 
-// renderClientRelationDecode emits the struct's Included field and the
-// UnmarshalJSON that reads each relation field through relationKey, so
-// ?include=<field> fills Included instead of failing the decode. The
-// field stays the key, typed as before.
 func renderClientRelationDecode(decl framework.EntityDeclaration, decls []framework.EntityDeclaration, struct_ string) (field, method string) {
 	rels := clientRelationFields(decl)
 	if len(rels) == 0 {
@@ -458,26 +444,33 @@ func renderClientRelationDecode(decl framework.EntityDeclaration, decls []framew
 	mb.WriteString("\t}\n\twire.plain = (*plain)(r)\n\tif err := decodeExact(data, &wire); err != nil {\n\t\treturn err\n\t}\n")
 	for _, f := range rels {
 		name, tag := appspec.ToCamelCase(f.Name), appspec.WireKey(f.Name)
-		fmt.Fprintf(&mb, "\tif wire.%[1]s != nil {\n\t\tkey, err := relationKey(wire.%[1]s, %[2]q, %[3]q, &r.%[4]s)\n\t\tif err != nil {\n\t\t\treturn fmt.Errorf(\"%[3]s: %%w\", err)\n\t\t}\n\t\tr.%[1]s = key\n\t}\n",
-			name, relationKeyField(f.To, decls), tag, included)
+		clear := "nil"
+		assign := "&key"
+		if readFieldTakesValue(decl, f) {
+			clear, assign = `""`, "key"
+		}
+		fmt.Fprintf(&mb, "\tif wire.%[1]s != nil {\n"+
+			"\t\tif string(wire.%[1]s) == `null` {\n"+
+			"\t\t\tr.%[1]s = %[5]s\n"+
+			"\t\t\tdelete(r.%[4]s, %[3]q)\n"+
+			"\t\t} else {\n"+
+			"\t\t\tkey, err := relationKey(wire.%[1]s, %[2]q, %[3]q, &r.%[4]s)\n"+
+			"\t\t\tif err != nil {\n"+
+			"\t\t\t\treturn fmt.Errorf(\"%[3]s: %%w\", err)\n"+
+			"\t\t\t}\n"+
+			"\t\t\tr.%[1]s = %[6]s\n"+
+			"\t\t}\n"+
+			"\t}\n",
+			name, relationKeyField(f.To, decls), tag, included, clear, assign)
 	}
 	mb.WriteString("\treturn nil\n}\n\n")
 	return field, mb.String()
 }
 
-// goPatchPointerTypeForField returns the PATCH payload field type: a pointer
-// to the base Go type. Pointer + json:",omitempty" is the canonical Go idiom
-// for presence-aware PATCH bodies: a nil pointer is omitted (field untouched),
-// while a non-nil pointer to a zero value (&false, ptr(0), &"") is kept and
-// sets the field. A value-typed field with omitempty cannot express "set to
-// zero", so the PATCH path gets its own pointer-based <Entity>Patch struct.
 func goPatchPointerTypeForField(value string) string {
 	return "*" + goTypeForField(value)
 }
 
-// statesWriteDrops names the fields an enforced States block keeps out of
-// the typed write shapes: every stamp, and the state field. Advisory or
-// absent States drop nothing.
 func statesWriteDrops(st *framework.StatesConfig) (stamps map[string]bool, state string) {
 	if st == nil || st.Advisory {
 		return nil, ""
@@ -489,12 +482,6 @@ func statesWriteDrops(st *framework.StatesConfig) (stamps map[string]bool, state
 	return stamps, st.Field
 }
 
-// writeShapeDrops names the fields each typed write payload leaves out,
-// on top of the id and statesWriteDrops. Both drop an auto-generated
-// column: create overwrites it and update never sets it. The update
-// payloads also drop the state field, the owner field and the MultiTenant
-// tenant column, which update always skips; a patch of only the owner
-// would compile and then fail with "no fields to update".
 func writeShapeDrops(decl framework.EntityDeclaration) (create, update func(framework.FieldDeclaration) bool) {
 	stamps, state := statesWriteDrops(decl.States)
 	var owner, tenant string
@@ -508,8 +495,6 @@ func writeShapeDrops(decl framework.EntityDeclaration) (create, update func(fram
 	create = func(f framework.FieldDeclaration) bool {
 		return (keyIsID && f.Name == "id") || stamps[f.Name] || appspec.FieldAutoGenerated(f)
 	}
-	// A key column names the record in the path; an update never
-	// changes it, so no patch carries one.
 	update = func(f framework.FieldDeclaration) bool {
 		return create(f) || slices.Contains(decl.PrimaryKey, f.Name) || f.Name == state ||
 			(owner != "" && f.Name == owner) || (tenant != "" && f.Name == tenant)
@@ -517,71 +502,215 @@ func writeShapeDrops(decl framework.EntityDeclaration) (create, update func(fram
 	return create, update
 }
 
-// inputTakesValue reports whether a create payload carries the field as a
-// value, always sent. Only a required field with no default does: a
-// required field with a default may be left out, and sending its zero
-// value would bypass the default ("" fails an enum, and a BeforeCreate
-// hook that fills an absent field never sees it absent).
+func injectedTimestamps(decl framework.EntityDeclaration) []framework.FieldDeclaration {
+	if decl.Timestamps != nil && !*decl.Timestamps {
+		return nil
+	}
+	var injected []framework.FieldDeclaration
+	for _, name := range []string{"created_at", "updated_at"} {
+		if !slices.ContainsFunc(decl.Fields, func(field framework.FieldDeclaration) bool { return field.Name == name }) {
+			injected = append(injected, framework.FieldDeclaration{Name: name, Type: "timestamp", AutoGenerate: "timestamp", ReadOnly: true})
+		}
+	}
+	return injected
+}
+
+func responseFields(decl framework.EntityDeclaration) []framework.FieldDeclaration {
+	return append(slices.Clone(decl.Fields), injectedTimestamps(decl)...)
+}
+
 func inputTakesValue(f framework.FieldDeclaration) bool {
 	return f.Required && f.Default == nil
 }
 
-// renderClientEntity emits the struct definitions and the five CRUD methods
-// for one entity. Kept inline (no template) so the output stays readable
-// when debugging generated code.
-//
-// With enforced States the write shapes match the OpenAPI request
-// schemas: stamps leave every write shape (the server sets them, and a
-// create carrying one is refused), and the state field leaves the patch
-// shapes (it changes only through a move). Input keeps the state field:
-// a create may start at an initial value, and a PUT writing the stored
-// value back passes. writeShapeDrops also keeps auto-generated columns out
-// of every shape, and the owner and tenant columns out of the patches.
+func readFieldTakesValue(decl framework.EntityDeclaration, f framework.FieldDeclaration) bool {
+	if strings.EqualFold(f.Type, "json") {
+		return true
+	}
+	if f.Required || appspec.FieldAutoGenerated(f) {
+		return true
+	}
+	for _, key := range decl.PrimaryKey {
+		if strings.EqualFold(key, f.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 func renderClientEntity(decl framework.EntityDeclaration, decls []framework.EntityDeclaration) string {
 	dropCreate, dropUpdate := writeShapeDrops(decl)
 	struct_ := appspec.ToCamelCase(decl.Name)
 	table := declTable(decl)
-	// route is the table reduced to one inert path segment for the
-	// request-path literals below. url.PathEscape is identity for every
-	// legitimate table byte and defuses path-shaping bytes (?, #, spaces,
-	// traversal) that pass the literal gate (which only refuses quote,
-	// backslash and control bytes) — same treatment the id slots already
-	// get. Comment slots keep the raw table: they are prose.
 	route := url.PathEscape(table)
 	pluralStruct := struct_
 
 	var sb strings.Builder
 
-	// Output struct (Post). Hidden fields are skipped everywhere below: the
-	// server never puts them on the wire, and the client also ships inside
-	// the downloadable SDK. Emitting hidden column names there would leak
-	// schema the API deliberately conceals.
+	keyIsID := appspec.DeclKeyIsID(decl)
+	writeClientRecordStruct(&sb, decl, decls, struct_)
+	writeClientInputStruct(&sb, decl, struct_, dropCreate)
+	sb.WriteString(fmt.Sprintf("type %sPatch struct {\n", struct_))
+	writeClientPatchFields(&sb, decl, dropUpdate)
+	sb.WriteString("}\n\n")
+
+	sb.WriteString(fmt.Sprintf("type %sListResponse struct {\n", struct_))
+	sb.WriteString(fmt.Sprintf("\tData       []%s `json:\"data\"`\n", struct_))
+	sb.WriteString("\tTotal      int `json:\"total\"`\n")
+	sb.WriteString("\tPage       int `json:\"page\"`\n")
+	sb.WriteString("\tPerPage    int `json:\"perPage\"`\n")
+	sb.WriteString("\tTotalPages int `json:\"totalPages\"`\n")
+	sb.WriteString("}\n\n")
+
+	sb.WriteString(fmt.Sprintf(`// List%s fetches a page of %s. Pass nil for params to use server defaults.
+func (c *Client) List%s(ctx context.Context, params url.Values) (%sListResponse, error) {
+	path := "/%s"
+	if params != nil {
+		path += "?" + params.Encode()
+	}
+	return jsonAs[%sListResponse](ctx, c, http.MethodGet, path, nil)
+}
+
+`, pluralStruct, goCommentSafe(table), pluralStruct, struct_, route, struct_))
+
+	keyParams, keyPath := goKeyParams(decl), goKeyPath(decl, route)
+	sb.WriteString(fmt.Sprintf(`// Get%s fetches a single record by %s. Returns *APIError with 404 when missing.
+func (c *Client) Get%s(ctx context.Context, %s) (%s, error) {
+	return singleAs[%s](ctx, c, http.MethodGet, %s, nil)
+}
+
+`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, keyPath))
+
+	sb.WriteString(fmt.Sprintf(`// Create%s posts a new record and returns the server-canonical row.
+func (c *Client) Create%s(ctx context.Context, body %sInput) (%s, error) {
+	return singleAs[%s](ctx, c, http.MethodPost, "/%s", body)
+}
+
+`, struct_, struct_, struct_, struct_, struct_, route))
+
+	sb.WriteString(fmt.Sprintf(`// Update%s updates the record at %s with the partial body.
+func (c *Client) Update%s(ctx context.Context, %s, body %sInput) (%s, error) {
+	return singleAs[%s](ctx, c, http.MethodPut, %s, body)
+}
+
+`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, struct_, keyPath))
+
+	sb.WriteString(fmt.Sprintf(`// Patch%s updates exactly the fields whose pointers in body are non-nil.
+// A nil field is omitted (the server leaves it untouched); a non-nil pointer
+// sets the field, including to a zero value (false, 0, ""), which a value
+// payload cannot express. Pass an empty %sPatch to no-op.
+func (c *Client) Patch%s(ctx context.Context, %s, body %sPatch) (%s, error) {
+	return singleAs[%s](ctx, c, http.MethodPatch, %s, body)
+}
+
+`, struct_, struct_, struct_, keyParams, struct_, struct_, struct_, keyPath))
+
+	sb.WriteString(fmt.Sprintf(`// Delete%s removes the record at %s.
+func (c *Client) Delete%s(ctx context.Context, %s) error {
+	return c.doJSON(ctx, http.MethodDelete, %s, nil, nil)
+}
+
+`, struct_, keyDoc(decl), struct_, keyParams, keyPath))
+
+	sb.WriteString(fmt.Sprintf("type %sBatchPatch struct {\n", struct_))
+	writeClientBatchKeyFields(&sb, decl, keyIsID)
+	writeClientPatchFields(&sb, decl, dropUpdate)
+	sb.WriteString("}\n\n")
+
+	sb.WriteString(fmt.Sprintf(`// BatchCreate%s creates up to 100 records atomically (one transaction).
+// Inspect Committed and the per-item Results: a 400 rollback is returned as
+// a BatchResponse, not an error.
+func (c *Client) BatchCreate%s(ctx context.Context, items []%sInput) (BatchResponse, error) {
+	return c.doBatch(ctx, http.MethodPost, "/%s/_batch", map[string]any{"items": items})
+}
+
+// BatchUpdate%s patches up to 100 records atomically. Each item names its
+// target via %s; nil pointer fields are left untouched.
+func (c *Client) BatchUpdate%s(ctx context.Context, items []%sBatchPatch) (BatchResponse, error) {
+	return c.doBatch(ctx, http.MethodPatch, "/%s/_batch", map[string]any{"items": items})
+}
+
+`, struct_, struct_, struct_, route, struct_, batchKeyDoc(decl), struct_, struct_, route))
+	sb.WriteString(fmt.Sprintf(`// BatchDelete%s deletes the given %s atomically.
+func (c *Client) BatchDelete%s(ctx context.Context, ids %s) (BatchResponse, error) {
+	%sreturn c.doBatch(ctx, http.MethodDelete, "/%s/_batch", map[string]any{"ids": %s})
+}
+
+`, struct_, batchIDsDoc(decl), struct_, goIDsType(decl), keyStrings(decl), route, keysVar(decl)))
+	if len(declKeyCols(decl)) > 1 {
+		fmt.Fprintf(&sb, `// %[1]sID is the record id of the %[2]s row keyed on (%[3]s): the id
+// BatchDelete%[1]s takes.
+func %[1]sID(%[4]s) string {
+	return %[5]s
+}
+
+`, struct_, goCommentSafe(table), keyColNames(decl), keyParams, goKeyJoin(decl))
+	}
+
+	sb.WriteString(fmt.Sprintf(`// Watch%s subscribes to the entity's live event feed (entity.created /
+// entity.updated / entity.deleted) and blocks, invoking fn per event, until
+// ctx cancels, the stream ends, or fn returns an error. data is the full
+// event JSON. Requires an authenticated client unless the entity is Public.
+func (c *Client) Watch%s(ctx context.Context, fn func(event string, data []byte) error) error {
+	return c.watchSSE(ctx, "/%s/_events", fn)
+}
+
+`, struct_, struct_, route))
+
+	writeClientTransitions(&sb, decl, struct_, keyPath, keyParams)
+
+	for _, ep := range sdkEndpoints(decl) {
+		sb.WriteString(renderClientEndpoint(ep, route))
+	}
+
+	sb.WriteString(renderClientUploads(decl, route))
+	return sb.String()
+}
+
+func writeClientTransitions(sb *strings.Builder, decl framework.EntityDeclaration, struct_, keyPath, keyParams string) {
+	for _, t := range crud.RoutableTransitions(decl.States) {
+		what := fmt.Sprintf("%s: %s → %s", goCommentSafe(decl.States.Field), goCommentSafe(strings.Join(t.From, "|")), goCommentSafe(t.To))
+		if t.Stamp != "" {
+			what += ", stamps " + goCommentSafe(t.Stamp)
+		}
+		fmt.Fprintf(sb, `// %[1]s%[2]s runs the %[3]q move on the record at %[7]s (%[4]s).
+// The server writes the state and any stamp; the request sends an empty
+// JSON body (the route requires the content type).
+func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
+	path := %[5]s+"/transitions/"+url.PathEscape(%[3]q)
+	return singleAs[%[2]s](ctx, c, http.MethodPost, path, moveBody)
+}
+
+`, appspec.ToCamelCase(t.Key), struct_, t.Key, what, keyPath, keyParams, keyDoc(decl))
+	}
+}
+
+func writeClientRecordStruct(sb *strings.Builder, decl framework.EntityDeclaration, decls []framework.EntityDeclaration, struct_ string) {
 	keyIsID := appspec.DeclKeyIsID(decl)
 	sb.WriteString(fmt.Sprintf("type %s struct {\n", struct_))
 	if keyIsID {
 		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
 	}
-	for _, field := range decl.Fields {
+	for _, field := range responseFields(decl) {
 		if (keyIsID && field.Name == "id") || field.Hidden {
 			continue
 		}
+		typ := goTypeForField(field.Type)
+		if !readFieldTakesValue(decl, field) {
+			typ = "*" + typ
+		}
 		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
 			appspec.ToCamelCase(field.Name),
-			goTypeForField(field.Type),
+			typ,
 			appspec.WireKey(field.Name)))
 	}
 	relField, relDecode := renderClientRelationDecode(decl, decls, struct_)
 	sb.WriteString(relField)
 	sb.WriteString("}\n\n")
 	sb.WriteString(relDecode)
-	// Input struct (PostInput): same shape minus the ID. We intentionally
-	// drop ID even on update: the server uses the URL path parameter for
-	// addressing, and including it in the body invites mismatch bugs. A
-	// required field with no default is a value, always sent; every other
-	// field is a pointer, so nil takes the column default and new(false)
-	// stores false. A value-typed optional field tagged omitempty would marshal
-	// false, 0 and "" away, and a create could never override a non-zero
-	// default.
+}
+
+func writeClientInputStruct(sb *strings.Builder, decl framework.EntityDeclaration, struct_ string, dropCreate func(framework.FieldDeclaration) bool) {
 	sb.WriteString(fmt.Sprintf("type %sInput struct {\n", struct_))
 	for _, field := range decl.Fields {
 		if field.Hidden || dropCreate(field) {
@@ -600,13 +729,9 @@ func renderClientEntity(decl framework.EntityDeclaration, decls []framework.Enti
 			appspec.WireKey(field.Name)))
 	}
 	sb.WriteString("}\n\n")
-	// Patch struct (<Entity>Patch): pointer fields. This is the PATCH
-	// payload, distinct from the value-typed Input: nil omits a field
-	// (leave it untouched), while a non-nil pointer sets it, including to
-	// a zero value (false, 0, ""), which a value-typed field tagged
-	// json:",omitempty" cannot represent. The server's PATCH applies only
-	// to fields present in the JSON body, so this is the faithful mapping.
-	sb.WriteString(fmt.Sprintf("type %sPatch struct {\n", struct_))
+}
+
+func writeClientPatchFields(sb *strings.Builder, decl framework.EntityDeclaration, dropUpdate func(framework.FieldDeclaration) bool) {
 	for _, field := range decl.Fields {
 		if field.Hidden || dropUpdate(field) {
 			continue
@@ -616,193 +741,15 @@ func renderClientEntity(decl framework.EntityDeclaration, decls []framework.Enti
 			goPatchPointerTypeForField(field.Type),
 			appspec.WireKey(field.Name)))
 	}
-	sb.WriteString("}\n\n")
-
-	// List response envelope: mirrors framework.ListResponse but typed.
-	sb.WriteString(fmt.Sprintf("type %sListResponse struct {\n", struct_))
-	sb.WriteString(fmt.Sprintf("\tData       []%s `json:\"data\"`\n", struct_))
-	sb.WriteString("\tTotal      int `json:\"total\"`\n")
-	sb.WriteString("\tPage       int `json:\"page\"`\n")
-	sb.WriteString("\tPerPage    int `json:\"perPage\"`\n")
-	sb.WriteString("\tTotalPages int `json:\"totalPages\"`\n")
-	sb.WriteString("}\n\n")
-
-	// List
-	sb.WriteString(fmt.Sprintf(`// List%s fetches a page of %s. Pass nil for params to use server defaults.
-func (c *Client) List%s(ctx context.Context, params url.Values) (%sListResponse, error) {
-	var out %sListResponse
-	path := "/%s"
-	if params != nil {
-		path += "?" + params.Encode()
-	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
-		return %sListResponse{}, err
-	}
-	return out, nil
 }
 
-`, pluralStruct, goCommentSafe(table), pluralStruct, struct_, struct_, route, struct_))
-
-	// Get
-	keyParams, keyPath := goKeyParams(decl), goKeyPath(decl, route)
-	sb.WriteString(fmt.Sprintf(`// Get%s fetches a single record by %s. Returns *APIError with 404 when missing.
-func (c *Client) Get%s(ctx context.Context, %s) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodGet, %s, nil, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
-}
-
-`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, keyPath, struct_))
-
-	// Create
-	sb.WriteString(fmt.Sprintf(`// Create%s posts a new record and returns the server-canonical row.
-func (c *Client) Create%s(ctx context.Context, body %sInput) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPost, "/%s", body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
-}
-
-`, struct_, struct_, struct_, struct_, struct_, route, struct_))
-
-	// Update
-	sb.WriteString(fmt.Sprintf(`// Update%s updates the record at %s with the partial body.
-func (c *Client) Update%s(ctx context.Context, %s, body %sInput) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPut, %s, body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
-}
-
-`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, struct_, keyPath, struct_))
-
-	// Patch
-	sb.WriteString(fmt.Sprintf(`// Patch%s updates exactly the fields whose pointers in body are non-nil.
-// A nil field is omitted (the server leaves it untouched); a non-nil pointer
-// sets the field, including to a zero value (false, 0, ""), which a value
-// payload cannot express. Pass an empty %sPatch to no-op.
-func (c *Client) Patch%s(ctx context.Context, %s, body %sPatch) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPatch, %s, body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
-}
-
-`, struct_, struct_, struct_, keyParams, struct_, struct_, struct_, keyPath, struct_))
-
-	// Delete
-	sb.WriteString(fmt.Sprintf(`// Delete%s removes the record at %s.
-func (c *Client) Delete%s(ctx context.Context, %s) error {
-	return c.doJSON(ctx, http.MethodDelete, %s, nil, nil)
-}
-
-`, struct_, keyDoc(decl), struct_, keyParams, keyPath))
-
-	// BatchPatch struct (<Entity>BatchPatch), one _batch update item: the
-	// target id plus the same presence-aware pointer fields as <Entity>Patch.
-	sb.WriteString(fmt.Sprintf("type %sBatchPatch struct {\n", struct_))
+func writeClientBatchKeyFields(sb *strings.Builder, decl framework.EntityDeclaration, keyIsID bool) {
 	if keyIsID {
 		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
-	} else {
-		// A composite-key item names its target by its key fields.
-		for _, k := range declKeyCols(decl) {
-			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
-				appspec.ToCamelCase(k.Name), goTypeForField(k.Field.Type), appspec.WireKey(k.Name)))
-		}
+		return
 	}
-	for _, field := range decl.Fields {
-		if field.Hidden || dropUpdate(field) {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
+	for _, k := range declKeyCols(decl) {
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
+			appspec.ToCamelCase(k.Name), goTypeForField(k.Field.Type), appspec.WireKey(k.Name)))
 	}
-	sb.WriteString("}\n\n")
-
-	// Batch create / update / delete
-	sb.WriteString(fmt.Sprintf(`// BatchCreate%s creates up to 100 records atomically (one transaction).
-// Inspect Committed and the per-item Results: a 400 rollback is returned as
-// a BatchResponse, not an error.
-func (c *Client) BatchCreate%s(ctx context.Context, items []%sInput) (BatchResponse, error) {
-	return c.doBatch(ctx, http.MethodPost, "/%s/_batch", map[string]any{"items": items})
-}
-
-// BatchUpdate%s patches up to 100 records atomically. Each item names its
-// target via %s; nil pointer fields are left untouched.
-func (c *Client) BatchUpdate%s(ctx context.Context, items []%sBatchPatch) (BatchResponse, error) {
-	return c.doBatch(ctx, http.MethodPatch, "/%s/_batch", map[string]any{"items": items})
-}
-
-`, struct_, struct_, struct_, route, struct_, batchKeyDoc(decl), struct_, struct_, route))
-	// The route takes its ids as strings; an integer id goes in decimal.
-	sb.WriteString(fmt.Sprintf(`// BatchDelete%s deletes the given %s atomically.
-func (c *Client) BatchDelete%s(ctx context.Context, ids %s) (BatchResponse, error) {
-	%sreturn c.doBatch(ctx, http.MethodDelete, "/%s/_batch", map[string]any{"ids": %s})
-}
-
-`, struct_, batchIDsDoc(decl), struct_, goIDsType(decl), keyStrings(decl), route, keysVar(decl)))
-	if len(declKeyCols(decl)) > 1 {
-		// A batch delete names each record by its id: the key values
-		// path-escaped and joined with "/", the URL tail of its record.
-		fmt.Fprintf(&sb, `// %[1]sID is the record id of the %[2]s row keyed on (%[3]s): the id
-// BatchDelete%[1]s takes.
-func %[1]sID(%[4]s) string {
-	return %[5]s
-}
-
-`, struct_, goCommentSafe(table), keyColNames(decl), keyParams, goKeyJoin(decl))
-	}
-
-	// Watch (SSE)
-	sb.WriteString(fmt.Sprintf(`// Watch%s subscribes to the entity's live event feed (entity.created /
-// entity.updated / entity.deleted) and blocks, invoking fn per event, until
-// ctx cancels, the stream ends, or fn returns an error. data is the full
-// event JSON. Requires an authenticated client unless the entity is Public.
-func (c *Client) Watch%s(ctx context.Context, fn func(event string, data []byte) error) error {
-	return c.watchSSE(ctx, "/%s/_events", fn)
-}
-
-`, struct_, struct_, route))
-
-	// One method per non-system move: the route and the MCP tools serve
-	// the same set, Advisory entities included. System moves have no
-	// route and appear nowhere.
-	for _, t := range crud.RoutableTransitions(decl.States) {
-		// The summary is a Go line comment: every declaration-derived part
-		// goes through goCommentSafe, or a newline in an enum value ends
-		// the comment and the rest compiles as live code (t.Key stays raw —
-		// it arrives quoted via %q below).
-		what := fmt.Sprintf("%s: %s → %s", goCommentSafe(decl.States.Field), goCommentSafe(strings.Join(t.From, "|")), goCommentSafe(t.To))
-		if t.Stamp != "" {
-			what += ", stamps " + goCommentSafe(t.Stamp)
-		}
-		fmt.Fprintf(&sb, `// %[1]s%[2]s runs the %[3]q move on the record at %[7]s (%[4]s).
-// The server writes the state and any stamp; the request sends an empty
-// JSON body (the route requires the content type).
-func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
-	var out %[2]s
-	path := %[5]s+"/transitions/"+url.PathEscape(%[3]q)
-	if err := c.doSingleJSON(ctx, http.MethodPost, path, moveBody, &out); err != nil {
-		return %[2]s{}, err
-	}
-	return out, nil
-}
-
-`, appspec.ToCamelCase(t.Key), struct_, t.Key, what, keyPath, keyParams, keyDoc(decl))
-	}
-
-	// One method per endpoint gofastr.settings.yml declares.
-	for _, ep := range sdkEndpoints(decl) {
-		sb.WriteString(renderClientEndpoint(ep, route))
-	}
-
-	sb.WriteString(renderClientUploads(decl, route))
-	return sb.String()
 }

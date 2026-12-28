@@ -59,112 +59,22 @@ func audit(pass *contracts.Pass, base string, extra []string, axe bool) (*contra
 			return nil, err
 		}
 	}
-	file := filepath.Join(pass.Root, contracts.SEOFile)
-	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+	file, err := beginAudit(pass.Root)
+	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{filepath.Dir(file), file} {
-		if fi, err := os.Lstat(name); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("refusing to write SEO audit through symlink %s", name)
-		} else if err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-	}
-	save := func(data []byte) error { return atomicfile.WriteFile(file, data, atomicfile.Mode(0600)) }
-	if err := save([]byte(`{"incomplete":true}`)); err != nil {
+	inv, err := s.inventory()
+	if err != nil {
 		return nil, err
 	}
-	result := &contracts.SEOAudit{Version: contracts.SEOAuditVersion, Source: pass.SEOSource(), Pages: []contracts.SEOPage{}}
-	var inv inventory
-	if b, err := s.get("/__gofastr/audit/pages", 16<<20); err == nil {
-		if json.Unmarshal(b, &inv) != nil {
-			inv = inventory{}
-		}
+	result := &contracts.SEOAudit{Version: contracts.SEOAuditVersion, Source: pass.SEOSource(), Pages: []contracts.SEOPage{}, Unexpanded: inv.Unexpanded}
+	q := pageQueue{required: map[string]bool{}}
+	if err := q.seed(pass, inv, s.listed, extra); err != nil {
+		return nil, err
 	}
-	if inv.BasePath != "" {
-		s.prefix, err = cleanPath(inv.BasePath)
-		if err != nil {
+	if len(q.queue) > 0 {
+		if err := s.crawl(&q, inv.Pages != nil, result); err != nil {
 			return nil, err
-		}
-	}
-	s.sitemapOK = s.sitemap()
-	s.robotsOK = s.robots()
-	result.Unexpanded = inv.Unexpanded
-	var queue []string
-	required := map[string]bool{}
-	add := func(raw string, must bool) error {
-		path, err := cleanPath(raw)
-		if err != nil {
-			return err
-		}
-		if _, seen := required[path]; !seen {
-			queue = append(queue, path)
-		}
-		required[path] = required[path] || must
-		return nil
-	}
-	for _, paths := range [][]string{inv.Pages, slices.Sorted(maps.Keys(s.listed)), extra} {
-		for _, p := range paths {
-			if err := add(p, true); err != nil {
-				return nil, err
-			}
-		}
-	}
-	// Candidate URLs discovered outside the public inventory still need
-	// an anonymous response. Do not publish or credit login redirects.
-	hint := func(p string) {
-		if strings.ContainsAny(p, ":{}*") || strings.HasPrefix(p, "/__") {
-			return
-		}
-		_ = add(p, false)
-	}
-	if inv.Pages == nil {
-		hint("/")
-		for _, r := range analyzers.Routes(pass).Routes {
-			if r.Screen {
-				hint(r.Pattern)
-			}
-		}
-	}
-	for _, d := range pass.Config.Deferrals {
-		if rule, ok := contracts.LookupRule(d.RuleID); ok && rule.Capability == contracts.CapSEO {
-			if err := add(d.Target, true); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if len(queue) > 0 {
-		browser, cancel, err := axetest.NewBrowserContext(context.Background())
-		if err != nil {
-			return nil, err
-		}
-		defer cancel()
-		for i := 0; i < len(queue); i++ {
-			if len(queue) > 100000 {
-				return nil, fmt.Errorf("SEO discovery exceeded 100000 paths, check for a link loop")
-			}
-			path := queue[i]
-			page, doc, err := s.visit(browser, path, required[path])
-			if err != nil {
-				return nil, err
-			}
-			if page.Path == "" {
-				continue
-			}
-			result.Pages = append(result.Pages, page)
-			if page.Problem != "" {
-				continue
-			}
-			if inv.Pages == nil {
-				for _, route := range doc.Routes {
-					hint(route)
-				}
-			}
-			for _, link := range doc.Links {
-				if u, err := url.Parse(link); err == nil && u.Host == "" && !u.IsAbs() {
-					hint(link)
-				}
-			}
 		}
 	}
 	if len(result.Pages) == 0 && inv.Pages == nil {
@@ -174,8 +84,142 @@ func audit(pass *contracts.Pass, base string, extra []string, axe bool) (*contra
 	if err != nil {
 		return nil, err
 	}
-	if err := save(data); err != nil {
+	if err := atomicfile.WriteFile(file, data, atomicfile.Mode(0600)); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+func beginAudit(root string) (string, error) {
+	file := filepath.Join(root, contracts.SEOFile)
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		return "", err
+	}
+	for _, name := range []string{filepath.Dir(file), file} {
+		if fi, err := os.Lstat(name); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to write SEO audit through symlink %s", name)
+		} else if err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+
+	if err := atomicfile.WriteFile(file, []byte(`{"incomplete":true}`), atomicfile.Mode(0600)); err != nil {
+		return "", err
+	}
+	return file, nil
+}
+
+func (s *site) inventory() (inventory, error) {
+	var inv inventory
+	if b, err := s.get("/__gofastr/audit/pages", 16<<20); err == nil {
+		if json.Unmarshal(b, &inv) != nil {
+			inv = inventory{}
+		}
+	}
+	if inv.BasePath != "" {
+		var err error
+		s.prefix, err = cleanPath(inv.BasePath)
+		if err != nil {
+			return inv, err
+		}
+	}
+	s.sitemapOK = s.sitemap()
+	s.robotsOK = s.robots()
+	return inv, nil
+}
+
+type pageQueue struct {
+	queue    []string
+	required map[string]bool
+}
+
+func (q *pageQueue) add(raw string, must bool) error {
+	path, err := cleanPath(raw)
+	if err != nil {
+		return err
+	}
+	if _, seen := q.required[path]; !seen {
+		q.queue = append(q.queue, path)
+	}
+	q.required[path] = q.required[path] || must
+	return nil
+}
+
+func (q *pageQueue) seed(pass *contracts.Pass, inv inventory, listed map[string]bool, extra []string) error {
+	for _, paths := range [][]string{inv.Pages, slices.Sorted(maps.Keys(listed)), extra} {
+		for _, p := range paths {
+			if err := q.add(p, true); err != nil {
+				return err
+			}
+		}
+	}
+	if inv.Pages == nil {
+		q.hint("/")
+		for _, r := range analyzers.Routes(pass).Routes {
+			if r.Screen {
+				q.hint(r.Pattern)
+			}
+		}
+	}
+	return q.addDeferred(pass)
+}
+
+func (q *pageQueue) addDeferred(pass *contracts.Pass) error {
+	for _, d := range pass.Config.Deferrals {
+		if rule, ok := contracts.LookupRule(d.RuleID); ok && rule.Capability == contracts.CapSEO {
+			if err := q.add(d.Target, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Candidate URLs discovered outside the public inventory still need
+// an anonymous response. Do not publish or credit login redirects.
+func (q *pageQueue) hint(p string) {
+	if strings.ContainsAny(p, ":{}*") || strings.HasPrefix(p, "/__") {
+		return
+	}
+	_ = q.add(p, false)
+}
+
+func (q *pageQueue) follow(doc document, hasInventory bool) {
+	if !hasInventory {
+		for _, route := range doc.Routes {
+			q.hint(route)
+		}
+	}
+	for _, link := range doc.Links {
+		if u, err := url.Parse(link); err == nil && u.Host == "" && !u.IsAbs() {
+			q.hint(link)
+		}
+	}
+}
+
+func (s *site) crawl(q *pageQueue, hasInventory bool, result *contracts.SEOAudit) error {
+	browser, cancel, err := axetest.NewBrowserContext(context.Background())
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	for i := 0; i < len(q.queue); i++ {
+		if len(q.queue) > 100000 {
+			return fmt.Errorf("SEO discovery exceeded 100000 paths, check for a link loop")
+		}
+		path := q.queue[i]
+		page, doc, err := s.visit(browser, path, q.required[path])
+		if err != nil {
+			return err
+		}
+		if page.Path == "" {
+			continue
+		}
+		result.Pages = append(result.Pages, page)
+		if page.Problem != "" {
+			continue
+		}
+		q.follow(doc, hasInventory)
+	}
+	return nil
 }

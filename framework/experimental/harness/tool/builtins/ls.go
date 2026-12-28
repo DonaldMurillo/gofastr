@@ -1,66 +1,43 @@
 package builtins
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
-// Ls lists files in a directory.
+// Ls lists a directory's entries, sorted, with a trailing slash on each subdirectory.
 type Ls struct{}
 
 func (Ls) Name() string        { return "Ls" }
 func (Ls) Description() string { return "List files and subdirectories in a directory." }
 func (Ls) Mutating() bool      { return false }
 func (Ls) InputSchema() []byte {
-	return []byte(`{
-  "type": "object",
-  "properties": {
-    "path": {"type": "string", "description": "Directory path (default: working dir)"}
-  },
-  "additionalProperties": false
-}`)
+	return []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Directory path (default: working dir)"}},"additionalProperties":false}`)
 }
-
-type lsArgs struct {
-	Path string `json:"path,omitempty"`
-}
-
-func (Ls) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink) (*tool.ToolResult, error) {
-	var args lsArgs
+func (Ls) Run(_ context.Context, call tool.ToolCall, _ tool.EventSink) (*tool.ToolResult, error) {
+	var args struct{ Path string }
 	if len(call.Input) > 0 {
-		if err := json.Unmarshal(call.Input, &args); err != nil {
-			return nil, fmt.Errorf("Ls: invalid arguments: %w", err)
+		var err error
+		if args, err = decodeArgs[struct{ Path string }]("Ls", call.Input); err != nil {
+			return nil, err
 		}
 	}
-	path := args.Path
-	if path == "" {
-		path = "."
-	}
-	entries, err := os.ReadDir(path)
+	entries, err := os.ReadDir(cmp.Or(args.Path, "."))
 	if err != nil {
-		return errorResult(fmt.Sprintf("Ls: %v", err)), nil
+		return errf("Ls: %v", err)
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		name := e.Name()
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
 		if e.IsDir() {
-			name += "/"
+			names[i] += "/"
 		}
-		names = append(names, name)
 	}
-	sort.Strings(names)
-	if len(names) == 0 {
-		return textResult("(empty directory)"), nil
-	}
-	return textResult(strings.Join(names, "\n")), nil
+	slices.Sort(names)
+	return textResult(cmp.Or(strings.Join(names, "\n"), "(empty directory)")), nil
 }
-
-// Confirm at least one symbol is exported even when args parsing fails.
-var _ = errors.New

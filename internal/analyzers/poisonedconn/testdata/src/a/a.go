@@ -56,6 +56,20 @@ func (p *lease) scannedNotRetired(ctx context.Context, conn *sql.Conn) {
 	_ = conn.Close()
 }
 
+// gotoFail: the error branch jumps to a label in the tail, where the
+// retire lives. The failure path REACHES the tail, so the tail is not
+// success-only and the Raw retire counts: quiet.
+func gotoFail(ctx context.Context, conn *sql.Conn) error {
+	_, err := conn.ExecContext(ctx, "RESET ALL")
+	if err != nil {
+		goto fail
+	}
+	return nil
+fail:
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	return err
+}
+
 // A session reset whose error is only logged before Close: fires.
 func resetSession(ctx context.Context, conn *sql.Conn) {
 	if _, err := conn.ExecContext(ctx, "RESET ALL"); err != nil { // want `poisonedconn: "RESET ALL" on the pinned conn can fail`
@@ -68,6 +82,12 @@ func resetSession(ctx context.Context, conn *sql.Conn) {
 func discard(ctx context.Context, conn *sql.Conn) {
 	_, _ = conn.ExecContext(ctx, "DISCARD ALL") // want `poisonedconn: "DISCARD ALL" on the pinned conn`
 	_, _ = conn.ExecContext(ctx, "UNLISTEN *")  // want `poisonedconn: "UNLISTEN \*" on the pinned conn`
+}
+
+// The _all and _shared unlocks are unlocks too: Exec drops their result.
+func unlockForms(ctx context.Context, conn *sql.Conn, key int64) {
+	_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock_all()")           // want `poisonedconn: pg_advisory_unlock returns false`
+	_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock_shared($1)", key) // want `poisonedconn: pg_advisory_unlock returns false`
 }
 
 // Session-scoped set_config (third argument false) through Sprintf: fires.
@@ -100,6 +120,7 @@ func txAndDB(ctx context.Context, db *sql.DB, tx *sql.Tx) {
 func notResets(ctx context.Context, conn *sql.Conn, q string) {
 	_, _ = conn.ExecContext(ctx, "SET LOCAL statement_timeout = 0")
 	_, _ = conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+	_, _ = conn.ExecContext(ctx, "SET CONSTRAINTS ALL DEFERRED")
 	_, _ = conn.ExecContext(ctx, "SELECT set_config('app.tenant', '', true)")
 	_, _ = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
 	_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_lock(1)")
@@ -118,4 +139,42 @@ func rawNoRetire(ctx context.Context, conn *sql.Conn) {
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil { // want `poisonedconn: "ROLLBACK" on the pinned conn`
 		_ = conn.Raw(func(any) error { return nil })
 	}
+}
+
+// A package-level function literal is a handler-table entry: the same
+// reset outside any declaration.
+var resetPkg = func(ctx context.Context, conn *sql.Conn) {
+	_, _ = conn.ExecContext(ctx, "RESET ALL") // want `poisonedconn: "RESET ALL" on the pinned conn`
+}
+
+// badConn retires the connection Raw hands it to.
+func badConn(any) error { return driver.ErrBadConn }
+
+// A named function handed to Raw retires exactly like the inline
+// literal does: no report.
+func rawNamed(ctx context.Context, conn *sql.Conn) {
+	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
+		_ = conn.Raw(badConn)
+	}
+}
+
+// A retire on the success side of the reset's own error test never
+// sees the failure: the pool still gets the poisoned session.
+func retireOnSuccessOnly(ctx context.Context, conn *sql.Conn) {
+	if _, err := conn.ExecContext(ctx, "RESET ALL"); err != nil { // want `poisonedconn: "RESET ALL" on the pinned conn`
+		slog.Warn("reset failed")
+	} else {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	conn.Close()
+}
+
+// The same shape with the error branch returning: the retire after the
+// if runs only when the reset succeeded.
+func retireAfterDivergingErr(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, "RESET ALL"); err != nil { // want `poisonedconn: "RESET ALL" on the pinned conn`
+		return err
+	}
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	return conn.Close()
 }

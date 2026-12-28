@@ -47,10 +47,47 @@ func jsStripComments(src string) string {
 	return jsLineComment.ReplaceAllString(jsBlockComment.ReplaceAllString(src, " "), " ")
 }
 
-// moduleSources is every behaviour module source this package
-// registers, one entry per RegisterBehavior. The gates read them all:
-// a hook may be declared by one component and bound by any module in
-var moduleSources = []string{behaviorJS, controlsJS, collectionsJS, wizardJS, feedbackJS, copyJS, navigationJS, whenJS, railJS, tocJS, disclosureJS, menuJS, comboboxJS, tabsJS, carouselJS, panehostJS, sidebarJS, treeJS, sortablelistJS, multiselectJS, leaveguardJS, bellJS, selectionCopyJS, datepickerJS}
+var (
+	behaviorJS    = behaviorsFS.MustString("behavior.js")
+	controlsJS    = behaviorsFS.MustString("controls.js")
+	collectionsJS = behaviorsFS.MustString("collections.js")
+	wizardJS      = behaviorsFS.MustString("wizard.js")
+)
+
+var moduleSources = []string{
+	behaviorJS, controlsJS, collectionsJS, wizardJS,
+	behaviorsFS.MustString("feedback.js"),
+	behaviorsFS.MustString("copy.js"),
+	behaviorsFS.MustString("upload.js"),
+	behaviorsFS.MustString("ready.js"),
+	behaviorsFS.MustString("navigation.js"),
+	behaviorsFS.MustString("when.js"),
+	behaviorsFS.MustString("rail.js"),
+	behaviorsFS.MustString("toc.js"),
+	behaviorsFS.MustString("disclosure.js"),
+	behaviorsFS.MustString("menu.js"),
+	behaviorsFS.MustString("combobox.js"),
+	behaviorsFS.MustString("tabs.js"),
+	behaviorsFS.MustString("carousel.js"),
+	behaviorsFS.MustString("panehost.js"),
+	behaviorsFS.MustString("sidebar.js"),
+	behaviorsFS.MustString("tree.js"),
+	behaviorsFS.MustString("sortablelist.js"),
+	behaviorsFS.MustString("sortabledrag.js"),
+	behaviorsFS.MustString("multiselect.js"),
+	behaviorsFS.MustString("leaveguard.js"),
+	behaviorsFS.MustString("carry.js"),
+	behaviorsFS.MustString("bell.js"),
+	behaviorsFS.MustString("selectioncopy.js"),
+	behaviorsFS.MustString("datepicker.js"),
+	behaviorsFS.MustString("validity.js"),
+	behaviorsFS.MustString("tooltip.js"),
+	behaviorsFS.MustString("toolbar.js"),
+	behaviorsFS.MustString("otp.js"),
+	behaviorsFS.MustString("resizable.js"),
+	behaviorsFS.MustString("fullscreen.js"),
+	behaviorsFS.MustString("overlay.js"),
+}
 
 // others' hooks unbound. The list grows as the package registers
 // more modules (headless-controls, headless-collections,
@@ -139,23 +176,29 @@ func runtimeOwned(src, name string) bool {
 // whose controls are dead DOM, because the module never loads, and a
 // marker for a hook no Spec declares is the kernel fetching a module
 // for markup this package cannot render.
+// wantMarkers are the markers the module must load on, each a root hook a Spec declares.
+var wantMarkers = []string{
+	"[data-hui-reveal]", "[data-hui-color]",
+	"[data-hui-form-errors]", "[data-hui-action]", "[data-hui-drop]",
+	"[data-hui-system]", "[data-hui-table]", "[data-hui-selection]",
+}
+
 func TestBehaviorIsRegisteredWithItsMarkers(t *testing.T) {
 	e, ok := uiregistry.LookupBehavior(BehaviorName)
 	if !ok {
 		t.Fatalf("%q is not registered: every data-hui-* hook this package renders would be bound to nothing", BehaviorName)
 	}
-	if len(e.Markers) != len(behaviorMarkers) {
-		t.Fatalf("%q registers %d markers, behaviorMarkers lists %d: the two lists have drifted",
-			BehaviorName, len(e.Markers), len(behaviorMarkers))
+	if len(e.Markers) != len(wantMarkers) {
+		t.Fatalf("%q registers %d markers, want %d: %v", BehaviorName, len(e.Markers), len(wantMarkers), e.Markers)
 	}
 	registered := map[string]bool{}
 	for _, m := range e.Markers {
 		registered[m] = true
 	}
 	declared := declaredHooks()
-	for _, m := range behaviorMarkers {
+	for _, m := range wantMarkers {
 		if !registered[m] {
-			t.Errorf("marker %s is listed in behaviorMarkers and not registered: a page carrying it loads nothing", m)
+			t.Errorf("marker %s is not registered: a page carrying it loads nothing", m)
 		}
 		if !declared[strings.Trim(m, "[]")] {
 			t.Errorf("marker %s is not a hook any Spec declares: the kernel would load the module for markup this package cannot render", m)
@@ -230,32 +273,21 @@ var adapterHooks = map[string]string{
 	"data-hui-shortcut-click":      "a chord that clicks its target, rendered by ui.ShortcutHint (BindTarget) and host chrome like the site header",
 	"data-hui-shortcut-target":     "the selector naming a chord's focus/click target, rendered by ui.GlobalSearch beside its focus chord",
 	"data-hui-shortcut-hint":       "ShortcutHint's own marker when BindTarget is set: names the element the chord will click",
-	"data-hui-copy":                "the copy wrapper framework/ui.CopyButton renders around a headless Button; no copy primitive exists by binding decision",
-	"data-hui-copy-target":         "the copied element's id, rendered by ui.CopyButton",
-	"data-hui-copy-name":           "the copied thing's name for the status sentence, rendered by ui.CopyButton",
-	"data-hui-copy-label":          "an optional label span a host renders inside its own copy button for the module to swap the copied text into; ui.CopyButton does not render it (its two label spans swap by CSS on data-hui-copy-state)",
-	"data-hui-copy-copied":         "the button's copied label, rendered by ui.CopyButton",
-	"data-hui-copy-back":           "the label restored after the copied flash, rendered by ui.CopyButton",
-	"data-hui-copy-sentence":       "the status sentence shape with {name}, rendered by ui.CopyButton",
-	"data-hui-copy-failed":         "the status sentence said when the clipboard refuses the write, rendered by ui.CopyButton",
-	"data-hui-copy-status":         "the polite status region, rendered by ui.CopyButton",
 	"data-hui-theme-toggle":        "the scheme group wrapper, rendered by ui.ThemeToggle (a Button composition, no theme primitive by binding decision)",
 	"data-hui-theme-option":        "one scheme option control, rendered by ui.ThemeToggle",
 	"data-hui-theme-cycle":         "the single-button cycler, rendered by ui.ThemeToggle",
 	"data-hui-theme-picker":        "the page-theme group wrapper, rendered by ui.ThemePicker (a Button composition, no theme primitive by binding decision)",
 	"data-hui-theme-pick":          "one page-theme option naming its override class, rendered by ui.ThemePicker",
 	"data-hui-network-retry":       "the offline banner's retry link, rendered by ui.NetworkRetryBanner as the SystemBanner's action",
-	"data-hui-copy-toast":          "the toast-on-copy config, rendered by ui.CopyButton on the button",
 	"data-hui-leave-guard":         "the leave-guard mark a form carries for this package's headless-leaveguard module; the forms that render it are the record screens and kit forms, no headless primitive owns a whole form",
 	"data-hui-leave-guard-message": "the leave guard's ask words, rendered beside the mark by the same record-screen form builder",
 	"data-hui-leave-guard-title":   "the leave guard dialog's title, rendered beside the mark by the same record-screen form builder",
 	"data-hui-leave-guard-accept":  "the leave guard dialog's accept label, rendered beside the mark by the same record-screen form builder",
+	"data-hui-leave-guard-cancel":  "the leave guard dialog's cancel label, rendered beside the mark by the kit's Form",
+	"data-hui-carry":               "what a guarded form or its hidden input says about the edit when a save redraws the page, written by a host form (runtime-contract)",
 }
 
 var hostHooks = map[string]string{
-	"data-hui-field":          "the field group's name for the kernel's form-errors module (core-ui/runtime/src/formerrors.js), which places a refused submission's messages by hook, never by kit class",
-	"data-hui-field-error":    "the field's error node, rendered filled or reserved, or added live by the kernel's form-errors module with the value \"live\"; the kit's sheet styles the hook",
-	"data-hui-choice":         "a bare choice's root for the kernel's form-errors module: the message lands after the label, where the errored kit render puts it",
 	"data-hui-lightbox":       "the viewer's identity on an unwired render: what a host's own viewer module resolves the open viewer by",
 	"data-hui-lightbox-nav":   "the nav opt-in on an unwired render: for a host module that steps the gallery group itself",
 	"data-hui-lightbox-image": "the zoom target on an unwired render: the image a host's own gesture handling owns, named by attribute so no class selector is needed",
@@ -460,6 +492,35 @@ func TestOfflineBannerReadsTheFieldsSseMirrors(t *testing.T) {
 	}
 }
 
+// behaviorMarkerCases pins, per behavior, the exact marker literals its
+// RegisterBehavior call spells — the input both halves of
+// TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers walk.
+var behaviorMarkerCases = []struct {
+	name    string
+	markers []string
+}{
+	{ControlsBehaviorName, []string{"[data-hui-counter-value]", "[data-hui-counter-animate]", "[data-hui-number-input-decrement]",
+		"[data-hui-slider-output]", "[data-hui-range-slider]", "[data-hui-json]"}},
+	{CollectionsBehaviorName, []string{"[data-hui-tag-input]", "[data-hui-repeater]"}},
+	{ValidityBehaviorName, []string{"[data-hui-field]", "[data-hui-choice]", "[data-hui-validation-live]"}},
+	{WizardBehaviorName, []string{"[data-hui-step-wizard]"}},
+	{FeedbackBehaviorName, []string{"[data-hui-copy]", "[data-hui-toast-stack]",
+		"[data-cui-toast-stack]", "[data-hui-network-retry]"}},
+	{CopyBehaviorName, []string{"[data-hui-copy]"}},
+	{UploadBehaviorName, []string{"[data-hui-drop]"}},
+	{BellBehaviorName, []string{"[data-hui-notification-bell]"}},
+	{NavigationBehaviorName, []string{"[data-hui-back-to-top]", "[data-hui-theme-toggle]", "[data-hui-theme-picker]",
+		"[data-hui-shortcut-focus]", "[data-hui-shortcut-click]"}},
+	{ComboboxBehaviorName, []string{"[data-hui-combobox-input]"}},
+	{TabsBehaviorName, []string{"[data-hui-tabs]"}},
+	{CarouselBehaviorName, []string{"[data-hui-carousel]"}},
+	{PaneHostBehaviorName, []string{"[data-hui-panehost]"}},
+	{ResizableBehaviorName, []string{"[data-hui-resizable]"}},
+	{FullscreenBehaviorName, []string{"[data-hui-fullscreen]"}},
+	{OverlayBehaviorName, []string{"[data-hui-overlay]"}},
+	{SidebarBehaviorName, []string{"[data-hui-sidebar]", "[data-hui-sidebar-group-toggle]"}},
+}
+
 // TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers holds the three
 // module registrations to the same contract the headless module's own
 // gate holds: the registered markers are exactly the literals on the
@@ -467,26 +528,7 @@ func TestOfflineBannerReadsTheFieldsSseMirrors(t *testing.T) {
 // every marker names a hook some Spec declares, so the kernel never
 // fetches a module for markup this package cannot render.
 func TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		markers []string
-	}{
-		{ControlsBehaviorName, []string{"[data-hui-counter-value]", "[data-hui-counter-animate]", "[data-hui-number-input-decrement]",
-			"[data-hui-slider-output]", "[data-hui-range-slider]", "[data-hui-json]"}},
-		{CollectionsBehaviorName, []string{"[data-hui-tag-input]", "[data-hui-repeater]"}},
-		{WizardBehaviorName, []string{"[data-hui-step-wizard]"}},
-		{FeedbackBehaviorName, []string{"[data-hui-copy]", "[data-hui-toast-stack]",
-			"[data-cui-toast-stack]", "[data-hui-network-retry]"}},
-		{CopyBehaviorName, []string{"[data-hui-copy]"}},
-		{BellBehaviorName, []string{"[data-hui-notification-bell]"}},
-		{NavigationBehaviorName, []string{"[data-hui-back-to-top]", "[data-hui-theme-toggle]", "[data-hui-theme-picker]",
-			"[data-hui-shortcut-focus]", "[data-hui-shortcut-click]"}},
-		{ComboboxBehaviorName, []string{"[data-hui-combobox-input]"}},
-		{TabsBehaviorName, []string{"[data-hui-tabs]"}},
-		{CarouselBehaviorName, []string{"[data-hui-carousel]"}},
-		{PaneHostBehaviorName, []string{"[data-hui-panehost]"}},
-		{SidebarBehaviorName, []string{"[data-hui-sidebar]", "[data-hui-sidebar-group-toggle]"}},
-	} {
+	for _, tc := range behaviorMarkerCases {
 		e, ok := uiregistry.LookupBehavior(tc.name)
 		if !ok {
 			t.Fatalf("%q is not registered: every hook its components render would be bound to nothing", tc.name)
@@ -507,26 +549,7 @@ func TestEveryRegisteredBehaviorIsRegisteredWithItsMarkers(t *testing.T) {
 	declared := declaredHooks()
 	src := jsWithoutComments()
 	read := moduleBoundHooks(src)
-	for _, tc := range []struct {
-		name    string
-		markers []string
-	}{
-		{ControlsBehaviorName, []string{"[data-hui-counter-value]", "[data-hui-counter-animate]", "[data-hui-number-input-decrement]",
-			"[data-hui-slider-output]", "[data-hui-range-slider]", "[data-hui-json]"}},
-		{CollectionsBehaviorName, []string{"[data-hui-tag-input]", "[data-hui-repeater]"}},
-		{WizardBehaviorName, []string{"[data-hui-step-wizard]"}},
-		{FeedbackBehaviorName, []string{"[data-hui-copy]", "[data-hui-toast-stack]",
-			"[data-cui-toast-stack]", "[data-hui-network-retry]"}},
-		{CopyBehaviorName, []string{"[data-hui-copy]"}},
-		{BellBehaviorName, []string{"[data-hui-notification-bell]"}},
-		{NavigationBehaviorName, []string{"[data-hui-back-to-top]", "[data-hui-theme-toggle]", "[data-hui-theme-picker]",
-			"[data-hui-shortcut-focus]", "[data-hui-shortcut-click]"}},
-		{ComboboxBehaviorName, []string{"[data-hui-combobox-input]"}},
-		{TabsBehaviorName, []string{"[data-hui-tabs]"}},
-		{CarouselBehaviorName, []string{"[data-hui-carousel]"}},
-		{PaneHostBehaviorName, []string{"[data-hui-panehost]"}},
-		{SidebarBehaviorName, []string{"[data-hui-sidebar]", "[data-hui-sidebar-group-toggle]"}},
-	} {
+	for _, tc := range behaviorMarkerCases {
 		for _, m := range tc.markers {
 			hook := strings.Trim(m, "[]")
 			known := declared[hook]

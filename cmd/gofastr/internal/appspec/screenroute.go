@@ -7,14 +7,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 )
 
-// screenRouteProblem says why a browser cannot reach a screen mounted at
-// route, or returns "". A route is a path: it starts with "/", has no
-// empty, "." or ".." segment (a browser folds those away before asking,
-// and "//host" in a link is protocol-relative), and carries none of the
-// characters a URL spends on something else (? starts the query, # the
-// fragment, a backslash is a slash to a browser) or that a sitemap and
-// llm.md cannot list raw (spaces and control bytes). A param named twice
-// keeps only one of its values.
 func screenRouteProblem(route string) string {
 	if !strings.HasPrefix(route, "/") {
 		return "must start with /"
@@ -55,34 +47,106 @@ func screenRouteProblem(route string) string {
 	return ""
 }
 
-// screenRouteOnEntityAPI returns the CRUD mount path of the entity whose
-// routes a screen at route would take, or "": the mount itself, where
-// App.Mount panics at boot (entityScreenCollisionMessage), or any path
-// under it, where the CRUD routes shadow the screen. Trailing slashes are
-// trimmed, as the framework compares.
 func screenRouteOnEntityAPI(bp AppSpec, route string) string {
-	if bp.appless {
-		// A fragment with no app: section (generate app --add, generate
-		// screen) does not say the project's api_prefix, so it cannot
-		// say where the CRUD routes mount.
+	if bp.appless && bp.projectApp == nil {
 		return ""
 	}
-	base := ""
-	if p := strings.Trim(bp.App.APIPrefix, "/"); p != "" {
-		base = "/" + p
-	}
+	base := bp.RouteApp().APIBase()
 	for _, decl := range bp.Entities {
 		if !EntityDeclarationCRUDEnabled(decl) || !project.IsGoIdentifier(ToCamelCase(decl.Name)) {
 			continue
 		}
 		mount := base + "/" + entityTable(decl)
-		// At the mount App.Mount panics; under it, CRUD's GET patterns
-		// ({id}, a composite key's segments, llm.md, _events) are
-		// registered routes and win over a screen UIHost serves from
-		// its catch-all, so the page is never shown.
 		if r := strings.TrimRight(route, "/"); r == mount || strings.HasPrefix(r, mount+"/") {
 			return mount
 		}
 	}
 	return ""
+}
+
+var frameworkRoutes = []struct {
+	path   string
+	match  int // routeExact, routeAtOrUnder or routeUnder: screen reservations
+	owner  string
+	when   func(AppSpec) bool // nil: every generated app
+	served []string           // actual path patterns for a broad reservation; exact routes use path
+}{
+	{"/healthz", routeExact, "framework health check", nil, nil},
+	{"/readyz", routeExact, "framework readiness check", nil, nil},
+	{"/api/llm.md", routeExact, "the API entity index", func(bp AppSpec) bool {
+		return appSpecHasEntities(bp) && (bp.RouteApp().EntityLLMMD == nil || *bp.RouteApp().EntityLLMMD)
+	}, nil},
+	{"/robots.txt", routeExact, "uihost.WithRobots", nil, nil},
+	{"/sitemap.xml", routeExact, "uihost.WithSitemap", nil, nil},
+	{"/sitemap", routeUnder, "uihost.WithSitemap's sitemap parts", nil, []string{"/sitemap/{part}"}},
+	{"/favicon.ico", routeExact, "uihost.WithAppIcons", nil, nil},
+	{"/mcp", routeAtOrUnder, "the MCP endpoint, framework.WithMCP", nil, []string{"/mcp", "/mcp/server-card"}},
+	{"/.well-known", routeAtOrUnder, "the well-known discovery documents", nil, []string{
+		"/.well-known/mcp/catalog.json", "/.well-known/mcp/server-card.json", "/.well-known/mcp.json", "/.well-known/agent-skills/index.json",
+	}},
+	{"/.well-known/api-catalog", routeExact, "the API discovery catalog", appSpecHasEntities, nil},
+	{"/__gofastr", routeAtOrUnder, "the UI runtime's own assets and RPC", nil, []string{
+		"/__gofastr/runtime.js", "/__gofastr/color-scheme.js", "/__gofastr/actions.js", "/__gofastr/manifest.js", "/__gofastr/app.css", "/__gofastr/sse",
+		"/__gofastr/session", "/__gofastr/action", "/__gofastr/widget/{id}", "/__gofastr/comp/{path...}", "/__gofastr/comp-bundle.css", "/__gofastr/widgets",
+		"/__gofastr/runtime/{name}", "/__gofastr/compute/{path...}", "/__gofastr/icons/icon-32.png", "/__gofastr/icons/icon-180.png", "/__gofastr/icons/icon-192.png", "/__gofastr/icons/icon-512.png",
+	}},
+	{"/openapi.json", routeExact, "the OpenAPI schema", appSpecHasEntities, nil},
+	{"/api/docs", routeAtOrUnder, "the API docs", appSpecHasEntities, []string{"/api/docs/"}},
+	{"/manifest.webmanifest", routeExact, "the PWA manifest", func(bp AppSpec) bool { return bp.RouteApp().PWA.Enabled }, nil},
+	{"/service-worker.js", routeExact, "the PWA service worker", func(bp AppSpec) bool { return bp.RouteApp().PWA.Enabled }, nil},
+	{"/llm-pages.md", routeExact, "the llm.md page index, app.llm_md", func(bp AppSpec) bool { return bp.RouteApp().LLMMD }, nil},
+}
+
+const (
+	routeExact = iota
+	routeAtOrUnder
+	routeUnder
+)
+
+func appSpecHasEntities(bp AppSpec) bool { return len(bp.Entities) > 0 }
+
+func screenRouteOnFrameworkRoute(bp AppSpec, route string) string {
+	r := strings.TrimRight(route, "/")
+	if r == "" {
+		return ""
+	}
+	under := func(base string) bool { return strings.HasPrefix(r, base+"/") }
+	for _, fr := range frameworkRoutes {
+		if fr.when != nil && !fr.when(bp) {
+			continue
+		}
+		if (fr.match != routeUnder && r == fr.path) || (fr.match != routeExact && under(fr.path)) {
+			return fmt.Sprintf("%s (%s)", fr.path, fr.owner)
+		}
+	}
+	app := bp.RouteApp()
+	if app.LLMMD && r[strings.LastIndexByte(r, '/')+1:] == "llm.md" {
+		return "a page's llm.md document (app.llm_md)"
+	}
+	if app.Admin.Enabled {
+		admin := strings.TrimRight(app.Admin.Path, "/")
+		if admin == "" {
+			admin = "/admin"
+		}
+		if r == admin || under(admin) {
+			return fmt.Sprintf("%s (the admin back-office, which serves every entity at %s/e/<table>)", admin, admin)
+		}
+	}
+	return ""
+}
+
+// AppSpecFrameworkRoutePatterns returns the path patterns a generated app's framework mounts for bp.
+func AppSpecFrameworkRoutePatterns(bp AppSpec) []string {
+	var paths []string
+	for _, fr := range frameworkRoutes {
+		if fr.when != nil && !fr.when(bp) {
+			continue
+		}
+		if fr.match == routeExact {
+			paths = append(paths, fr.path)
+		} else {
+			paths = append(paths, fr.served...)
+		}
+	}
+	return paths
 }

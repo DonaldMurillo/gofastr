@@ -1,0 +1,85 @@
+primitive: screen.markdown
+summary: The llm.md surface - the per-screen and index markdown handlers and the HTML-to-markdown converter they render pages through, with the article wrap and the document direction scripts.
+code:
+  - core-ui/app/llmmd.go
+  - core-ui/app/html2md.go
+  - core-ui/app/article.go
+  - core-ui/app/docdir.go
+invariants:
+  - id: markdown-cannot-forge-structure
+    rule: Page text, code, link text, alt text, table cells and head fields cannot start or break out of markdown structure - code fences and spans out-length their content's backtick runs, entities decode exactly once and control entities are dropped.
+    enforced_by:
+      - test: core-ui/app.TestLLMMDCodeFenceContentCannotBreakOut
+      - test: core-ui/app.TestLLMMDInlineCodeCannotBreakOut
+      - test: core-ui/app.TestLLMMDLinkTextCannotForgeLinks
+      - test: core-ui/app.TestLLMMDHeadFieldsCannotInjectStructure
+      - test: core-ui/app.TestLLMMDTextNodesCannotStartStructure
+      - test: core-ui/app.TestLLMMDDoubleEncodedStaysLiteral
+      - test: core-ui/app.TestInlineCodeDecodesExactlyOnce
+      - test: core-ui/app.TestHTML2MD_TextControlEntities
+  - id: scripts-and-styles-dropped
+    rule: The converter drops script and style blocks with their contents.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MD_ScriptStyleStripped
+  - id: hidden-chrome-dropped
+    rule: The converter drops elements carrying hidden (other than hidden="until-found"), aria-hidden="true", or data-hui-copy with their contents so decorative and copy-button UI chrome does not leak into llm.md.
+    enforced_by:
+      - test: core-ui/app.TestLLMMDSkipsHiddenChrome
+  - id: chart-titles-dropped
+    rule: The converter drops the title elements of an svg that also draws text, so a chart's tooltips do not repeat and run into the values and labels it draws; an svg with no text keeps its title.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDChartTitlesDropped
+  - id: adjacent-runs-separated
+    rule: The converter puts a space after an option, kbd, text, tspan, title, button, summary or label element when the next text would join a letter or digit to the one before it, puts one between a link and a link that opens right where it closes, and adds none before punctuation, across a block break, or between plain spans.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDSeparatesAdjacentRuns
+  - id: blocks-break-the-line
+    rule: The converter puts the texts of two neighbouring block elements on two lines, and in a heading, a link or a table cell, which are one line of markdown, puts a space between them; a cite gets a space on a side where its text would join a letter or digit. A link that wraps blocks stands on a line of its own.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDBlocksBreakTheLine
+  - id: whole-tag-names-match
+    rule: A tag pattern of the converter matches its element and no other whose name starts the same, so a path, picture or progress does not split the paragraph it stands in.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDReadsWholeTagNames
+  - id: list-items-take-their-own-lists-marker
+    rule: An item is numbered or bulleted by the list it is directly in, and indented under the item that holds its list.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDNestedLists
+  - id: deep-lists-stay-small
+    rule: The indentation of nested list items stops growing at 32 levels, so the markdown of deeply nested lists grows with the page and not with the square of its depth.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDDeepListsStaySmall
+  - id: table-captions-kept
+    rule: A table's caption is a paragraph above the table, escaped like other text.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MDTableCaption
+  - id: code-blocks-are-fenced
+    rule: The converter fences every pre with a code child, every pre whose text spans more than one line, and a one-line pre holding a ui.CodeBlock fui-code-block__line span; a one-line pre without one, such as a diff viewer cell, stays flowing text.
+    enforced_by:
+      - test: core-ui/app.TestHTML2MD_PreWithoutCodeKeepsItsLines
+      - test: core-ui/app.TestHTML2MD_OneLineCodeBlockIsFenced
+  - id: markdown-is-private
+    rule: The llm.md handlers answer Cache-Control private, no-store.
+    enforced_by:
+      - test: core-ui/app.TestMarkdownHandlersArePrivate
+  - id: page-index-links-a-served-api-index
+    rule: The page index links /api/llm.md only when the server that answers it serves that route; an exported index never does, since an export writes no such file.
+    enforced_by:
+      - test: framework.TestLLMPagesAPILinkMatchesRoutes
+      - test: framework/static.TestExportIndexLinksUseBasePath
+  - id: markdown-honours-guards
+    rule: The llm.md index and a screen's document run its region guards and resolvers, and a failed guard read yields no page.
+    enforced_by:
+      - test: core-ui/app.TestPageIndexRunsRegionGuards
+      - test: core-ui/app.TestScreenDocRunsRegionGuards
+      - test: core-ui/app.TestLLMMDGuardReadIsNoPage
+      - test: core-ui/app.TestLLMMDForPathRunsResolvers
+decisions:
+  - id: markdown-from-the-rendered-page
+    date: 2026-11-20
+    status: accepted
+    decision: llm.md is converted from each screen's rendered HTML.
+    rejected:
+      - option: A second, markdown-specific render per screen.
+        why: Every screen would carry two renders that drift apart.
+    upholds: [markdown-cannot-forge-structure]

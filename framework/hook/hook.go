@@ -2,8 +2,7 @@ package hook
 
 import (
 	"context"
-	"log/slog"
-	"runtime/debug"
+	"fmt"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -25,24 +24,13 @@ const (
 	AfterGet
 )
 
-// HookFunc is the signature for a lifecycle hook.
-// The data argument varies by hook type (e.g. map[string]any for create/update, string ID for delete).
-// Return an error to cancel the operation (for Before* hooks) or log the failure (for After* hooks).
+// HookFunc is a lifecycle hook: an error stops the chain, a write hook's error (After too) makes the write roll back, a read hook's error fails the read.
 type HookFunc func(ctx context.Context, data any) error
 
-// HookRegistry stores lifecycle hooks grouped by hook type.
-//
-// Registration is normally a setup-time activity, but two things read a
-// registry on the request path, the CRUD handler's own hook lookups, and
-// ?include= resolving a CHILD entity's registry, while kiln's build-mode
-// runtime registers hooks against a live server. An unguarded map would make
-// that pairing a concurrent read/write, which is an unrecoverable runtime
-// throw rather than a panic a hook recover() could catch.
+// HookRegistry stores lifecycle hooks grouped by hook type, safe for concurrent use.
 type HookRegistry struct {
 	mu    sync.RWMutex
 	hooks map[HookType][]HookFunc
-	// label is the entity this registry belongs to, set by the framework
-	// so a hook firing can be attributed in coverage. See SetLabel.
 	label string
 }
 
@@ -53,32 +41,30 @@ func NewHookRegistry() *HookRegistry {
 	}
 }
 
-// RegisterHook appends a hook function for the given hook type.
-// Hooks execute in registration order.
+// RegisterHook appends fn to the hooks for hookType; hooks run in registration order.
 func (hr *HookRegistry) RegisterHook(hookType HookType, fn HookFunc) {
 	hr.mu.Lock()
 	defer hr.mu.Unlock()
+	if hr.hooks == nil {
+		hr.hooks = make(map[HookType][]HookFunc)
+	}
 	hr.hooks[hookType] = append(hr.hooks[hookType], fn)
 }
 
-// ExecuteHooks runs all registered hooks for the given type in registration
-// order. It stops on the first error and returns it. A panic inside a hook
-// is caught and surfaced as an error, without recovery a single buggy or
-// third-party hook would tear down the entire request goroutine.
+// ExecuteHooks runs the hooks for hookType in order and returns the first error, a panic as *PanicError.
 func (hr *HookRegistry) ExecuteHooks(ctx context.Context, hookType HookType, data any) error {
-	// Snapshot under the lock, then run unlocked: a hook may register another
-	// hook, and holding the lock across arbitrary user code would deadlock.
 	hr.mu.RLock()
-	fns := append([]HookFunc(nil), hr.hooks[hookType]...)
+	fns := hr.copyHooksLocked(hookType)
 	label := hr.label
 	hr.mu.RUnlock()
 	if len(fns) == 0 {
-		// Nothing registered. Reporting a firing here would credit every
-		// entity with full hook coverage the moment it served one request.
 		return nil
 	}
 	if fn := observer.Load(); fn != nil {
-		(*fn)(Firing{Entity: label, Type: hookType})
+		func() {
+			defer textsafe.LogPanic(ctx, "hook: observer panicked; ignored")
+			(*fn)(Firing{Entity: label, Type: hookType})
+		}()
 	}
 	for _, fn := range fns {
 		if err := runHookSafely(ctx, fn, data); err != nil {
@@ -88,42 +74,35 @@ func (hr *HookRegistry) ExecuteHooks(ctx context.Context, hookType HookType, dat
 	return nil
 }
 
-// PanicError is the error ExecuteHooks returns for a hook that panicked.
-// A panic is a fault in the hook, not a refusal it chose: a caller that
-// answers a Before hook's error with its text (crud answers 400 with it)
-// answers this one as a server error instead, because the panic value is
-// whatever the hook held when it faulted (a DSN, a query, request bytes)
-// and was never written for the client. Error renders the value scrubbed
-// of control bytes, for logs.
+// PanicError is a hook's panic, a server error rather than a refusal; Error carries only the Go type, never Value.
 type PanicError struct {
 	// Value is what the hook passed to panic.
 	Value any
 }
 
-func (e *PanicError) Error() string { return "hook panic: " + textsafe.Recovered(e.Value) }
+func (e *PanicError) Error() string { return fmt.Sprintf("hook panic (%T)", e.Value) }
 
-// runHookSafely calls fn with a deferred recover. A recovered panic
-// becomes a *PanicError so the framework's lifecycle (tx rollback, error
-// chain) handles it deterministically instead of unwinding the http
-// stack. The stack is logged here, the one place it still exists.
 func runHookSafely(ctx context.Context, fn HookFunc, data any) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Default().ErrorContext(ctx, "hook: lifecycle hook panicked; the operation fails",
-				"panic", textsafe.Recovered(r),
-				"stack", string(debug.Stack()),
-			)
+			textsafe.LogRecovered(ctx, nil, "hook: lifecycle hook panicked; the operation fails", r, nil)
 			err = &PanicError{Value: r}
 		}
 	}()
 	return fn(ctx, data)
 }
 
-// HooksFor returns a copy of the hooks registered for the given type (for inspection/testing).
+// HooksFor returns a copy of the hooks registered for hookType, or a non-nil empty slice.
 func (hr *HookRegistry) HooksFor(hookType HookType) []HookFunc {
 	hr.mu.RLock()
 	defer hr.mu.RUnlock()
-	out := make([]HookFunc, len(hr.hooks[hookType]))
-	copy(out, hr.hooks[hookType])
-	return out
+	return hr.copyHooksLocked(hookType)
+}
+
+// copyHooksLocked copies the hook list for hookType; the caller holds the read lock.
+func (hr *HookRegistry) copyHooksLocked(hookType HookType) []HookFunc {
+	registered := hr.hooks[hookType]
+	hooks := make([]HookFunc, len(registered))
+	copy(hooks, registered)
+	return hooks
 }

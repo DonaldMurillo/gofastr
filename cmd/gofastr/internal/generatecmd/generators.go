@@ -15,13 +15,11 @@ func generatorNames() string {
 	return strings.Join(names, ", ")
 }
 
-// generatorHelp renders the registry for `gofastr generate --help`,
-// grouped by kind.
 func generatorHelp() string {
 	var b strings.Builder
 	for _, kind := range []appgen.GeneratorKind{appgen.ScaffoldKind, appgen.DerivedKind} {
 		if kind == appgen.ScaffoldKind {
-			b.WriteString("Scaffold generators write code you own, once (a second run needs --force):\n")
+			b.WriteString("Scaffold generators write code you own and never overwrite a file, except app with --force:\n")
 		} else {
 			b.WriteString("\nDerived generators rebuild DO NOT EDIT code from a source on every run:\n")
 		}

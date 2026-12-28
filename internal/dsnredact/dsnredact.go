@@ -1,24 +1,5 @@
-// Package dsnredact strips credentials from database DSNs so the
-// remainder can be logged or committed (host/db name are configuration,
-// not secrets). It is the one canonical redactor, lifted verbatim from
-// cmd/gofastr/internal/appgen/appspec.go::redactDSN (the rules there were proven
-// against the round-5 probes; the two test-infra twins that drifted from
-// them are its callers now).
-//
-// Rules:
-//
-//   - A DSN that carries no detectable secret is returned unchanged:
-//     SQLite file DSNs and passwordless URLs round-trip verbatim.
-//   - URL form: url.Parse first; a userinfo password is dropped by
-//     rebuilding the URL without it. A URL url.Parse rejects (e.g. a
-//     password containing a bad % escape) is cut TEXTUALLY at the LAST
-//     '@' before the path — the password may itself contain '@', so a
-//     first-'@' cut leaves password material past the mask. Fails closed:
-//     an unparsable URL that carries a userinfo section is treated as
-//     secret-bearing.
-//   - key=value form (libpq): the password pair is dropped whole. Values
-//     may be single-quoted and contain spaces (password='a b'), so fields
-//     split quote-aware; a bare strings.Fields would leak the quoted tail.
+// Package dsnredact strips credentials from database DSNs so the rest can
+// be logged or committed.
 package dsnredact
 
 import (
@@ -28,112 +9,205 @@ import (
 
 // Redact returns dsn with its password removed for safe logging.
 func Redact(dsn string) string {
-	if !HasSecret(dsn) {
+	// Strip keyword credentials before URL parsing can encode the spaces
+	// separating them from a network path.
+	stripped := withoutKeywordPasswords(dsn)
+	removedAt := stripped != dsn && strings.Count(stripped, "@") < strings.Count(dsn, "@")
+	if hasEmbeddedURLSecret(stripped, removedAt) {
+		return "[REDACTED]"
+	}
+	if start := authorityStart(stripped); removedAt && start >= 0 {
+		// Keyword removal can consume the userinfo terminator. The
+		// remaining authority may still contain part of the password.
+		return stripped[:start]
+	}
+	dsn = stripped
+	if !hasURLSecret(dsn) {
 		return dsn
 	}
-	if u, err := url.Parse(dsn); err == nil && u.User != nil {
-		if _, has := u.User.Password(); has {
+	if ambiguousURLUserinfo(dsn) {
+		return dsn[:authorityStart(dsn)]
+	}
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme != "" || u.Host != "" || u.User != nil) {
+		if u.User != nil {
 			u.User = url.User(u.User.Username())
-			return u.String()
 		}
+		u.RawQuery, _ = redactQuery(u.RawQuery)
+		return u.String()
 	}
-	if i := strings.Index(dsn, "://"); i >= 0 {
-		// URL-form DSN that url.Parse rejected (e.g. a bad % escape in
-		// the password): strip the userinfo textually. The password may
-		// itself contain '@', so cut at the last '@' before the path.
-		rest := dsn[i+3:]
-		end := len(rest)
-		for _, sep := range []byte{'/', '?', '#'} {
-			if j := strings.IndexByte(rest, sep); j >= 0 && j < end {
-				end = j
-			}
-		}
-		if at := strings.LastIndex(rest[:end], "@"); at >= 0 {
-			user := rest[:at]
-			if colon := strings.IndexByte(user, ':'); colon >= 0 {
-				user = user[:colon]
-			}
-			return dsn[:i+3] + user + "@" + rest[at+1:]
-		}
-		return dsn
+	if i := authorityStart(dsn); i >= 0 {
+		return redactMalformedURL(dsn, i)
 	}
-	// key=value form: drop the password pair. Values may be libpq
-	// single-quoted and contain spaces (password='a b'), so split
-	// quote-aware; a bare strings.Fields would leak the quoted tail.
+	return dsn
+}
+
+func withoutKeywordPasswords(dsn string) string {
 	fields := splitFields(dsn)
 	kept := fields[:0]
-	for _, f := range fields {
-		if strings.HasPrefix(f, "password=") {
+	for _, field := range fields {
+		key, _, found := strings.Cut(field, "=")
+		if found && passwordKey(strings.TrimSpace(key)) {
 			continue
 		}
-		kept = append(kept, f)
+		kept = append(kept, field)
+	}
+	if len(kept) == len(fields) {
+		return dsn
 	}
 	return strings.Join(kept, " ")
 }
 
-// HasSecret reports whether dsn carries a detectable credential: a
-// url.Parse-able userinfo password, a textual userinfo section on a URL
-// url.Parse rejects, or a `password=` pair. SQLite file DSNs return
-// false: nothing to hide.
-//
-// Fails CLOSED on URL-form DSNs that url.Parse rejects: if there is a
-// userinfo section we cannot prove holds no credential, treat it as
-// secret-bearing rather than passing it through verbatim.
-//
-// Exported as the one credential-shape rule for DSNs (Redact routes
-// through it). It replaces the former in-tree copies: cmd/gofastr's
-// dsnHasSecret and kiln/freeze's DSNHasSecret, which were kept in
-// lockstep only by parallel security tests.
+// HasSecret reports whether dsn carries a credential, failing closed on a
+// URL url.Parse rejects that has a userinfo section or a query.
 func HasSecret(dsn string) bool {
-	if dsn == "" {
-		return false
-	}
-	if strings.Contains(dsn, "password=") {
-		return true
-	}
-	if u, err := url.Parse(dsn); err == nil {
-		if u.User != nil {
-			if _, has := u.User.Password(); has {
-				return true
-			}
-		}
-	} else if i := strings.Index(dsn, "://"); i >= 0 && strings.Contains(dsn[i+3:], "@") {
-		return true
-	}
-	return false
+	return withoutKeywordPasswords(dsn) != dsn || hasURLSecret(dsn) || hasEmbeddedURLSecret(dsn, false)
 }
 
-// splitFields splits a libpq key/value DSN on whitespace, keeping
-// single-quoted values (with \' escapes) intact so a quoted password is
-// dropped whole rather than leaking its tail.
-func splitFields(dsn string) []string {
-	var fields []string
-	var cur strings.Builder
-	inQuote := false
-	escaped := false
-	for i := range len(dsn) {
-		c := dsn[i]
-		switch {
-		case escaped:
-			escaped = false
-			cur.WriteByte(c)
-		case c == '\\' && inQuote:
-			escaped = true
-			cur.WriteByte(c)
-		case c == '\'':
-			inQuote = !inQuote
-			cur.WriteByte(c)
-		case (c == ' ' || c == '\t') && !inQuote:
-			if cur.Len() > 0 {
-				fields = append(fields, cur.String())
-				cur.Reset()
-			}
-		default:
-			cur.WriteByte(c)
+// Pasted assignments and mixed DSNs can contain a URI after a keyword.
+func hasEmbeddedURLSecret(dsn string, removedAt bool) bool {
+	if authorityStart(dsn) >= 0 {
+		return false
+	}
+	for {
+		before, after, found := strings.Cut(dsn, "://")
+		if !found {
+			return false
+		}
+		start := strings.LastIndexAny(before, "= \t\n\r\v\f'\"") + 1
+		if start > 0 && (removedAt || hasURLSecret(dsn[start:])) {
+			return true
+		}
+		dsn = after
+	}
+}
+
+func hasURLSecret(dsn string) bool {
+	if ambiguousURLUserinfo(dsn) {
+		return true
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		i := authorityStart(dsn)
+		return i >= 0 && strings.ContainsAny(dsn[i:], "@?")
+	}
+	if u.User != nil {
+		if _, has := u.User.Password(); has {
+			return true
 		}
 	}
-	if cur.Len() > 0 {
-		fields = append(fields, cur.String())
+	if u.Scheme == "" && u.Host == "" {
+		return false
+	}
+	_, secret := redactQuery(u.RawQuery)
+	return secret
+}
+
+func passwordKey(key string) bool {
+	return strings.EqualFold(key, "password") || strings.EqualFold(key, "sslpassword")
+}
+
+func redactQuery(raw string) (string, bool) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return "", true
+	}
+	original := len(query)
+	for key := range query {
+		if passwordKey(key) {
+			query.Del(key)
+		}
+	}
+	if len(query) == original {
+		return raw, false
+	}
+	return query.Encode(), true
+}
+
+func redactMalformedURL(dsn string, i int) string {
+	rest := dsn[i:]
+	if at := strings.LastIndexByte(rest, '@'); at >= 0 {
+		user := rest[:at]
+		if colon := strings.IndexByte(user, ':'); colon >= 0 {
+			user = user[:colon]
+		}
+		rest = user + "@" + rest[at+1:]
+	}
+	if query := strings.IndexAny(rest, "?#"); query >= 0 {
+		rest = rest[:query]
+	}
+	return dsn[:i] + rest
+}
+
+// A quoted keyword value may itself contain a URL.
+func authorityStart(dsn string) int {
+	if strings.HasPrefix(dsn, "//") {
+		return 2
+	}
+	i := strings.Index(dsn, "://")
+	if i < 0 || strings.Contains(dsn[:i], "=") {
+		return -1
+	}
+	return i + 3
+}
+
+func ambiguousURLUserinfo(dsn string) bool {
+	start := authorityStart(dsn)
+	if start < 0 {
+		return false
+	}
+	remainder := dsn[start:]
+	separator := strings.IndexAny(remainder, "/?#")
+	return separator >= 0 && strings.LastIndexByte(remainder, '@') > separator
+}
+
+func splitFields(dsn string) []string {
+	var fields []string
+	for offset := 0; offset < len(dsn); {
+		for offset < len(dsn) && dsnSpace(dsn[offset]) {
+			offset++
+		}
+		start := offset
+		for offset < len(dsn) && !dsnSpace(dsn[offset]) && dsn[offset] != '=' {
+			offset++
+		}
+		keyEnd := offset
+		for offset < len(dsn) && dsnSpace(dsn[offset]) {
+			offset++
+		}
+		if offset >= len(dsn) || dsn[offset] != '=' {
+			if keyEnd > start {
+				fields = append(fields, dsn[start:keyEnd])
+			}
+			continue
+		}
+		offset++
+		for offset < len(dsn) && dsnSpace(dsn[offset]) {
+			offset++
+		}
+		inQuote := offset < len(dsn) && dsn[offset] == '\''
+		if inQuote {
+			offset++
+		}
+		for offset < len(dsn) {
+			char := dsn[offset]
+			if char == '\\' && offset+1 < len(dsn) {
+				offset += 2
+				continue
+			}
+			if inQuote && char == '\'' {
+				offset++
+				break
+			}
+			if dsnSpace(char) && !inQuote {
+				break
+			}
+			offset++
+		}
+		fields = append(fields, dsn[start:offset])
 	}
 	return fields
+}
+
+func dsnSpace(char byte) bool {
+	return char == ' ' || char == '\t' || char == '\n' || char == '\r' || char == '\v' || char == '\f'
 }

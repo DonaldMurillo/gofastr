@@ -1,102 +1,58 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
-// ─── FilterChipBar ──────────────────────────────────────────────────
-//
-// A toolbar of active filter chips above a table or search result.
-// Each chip is removable via an island RPC; an optional "Clear all"
-// trailing action wipes them in one shot.
-//
-// The chip itself is the existing ui.Tag (with Dismiss set). This
-// component handles:
-//   - role=toolbar wrapper with aria-label
-//   - "Clear all" affordance when ClearAllPath set
-//   - Empty-state collapse (renders an empty wrapper so the surface
-//     can be revealed without re-rendering when filters return)
-//
-// All chip dismissals share the same RPCSignal so the server can
-// re-render the chip bar HTML once and the runtime swaps it in.
-
 // FilterChip is one active filter.
 type FilterChip struct {
-	// Label is the visible chip text. Required.
+	// Label is the chip text. Required.
 	Label string
-
-	// DismissPath is the endpoint that removes this filter. With
-	// script the × POSTs here (with DismissBody) and the bar swaps in
-	// the response; without script the × is a link to it. Required.
+	// DismissPath removes the filter: POSTed with script, linked
+	// without. Required.
 	DismissPath string
-
-	// DismissBody is an optional static JSON body sent with the
-	// dismiss request (data-cui-rpc-body). When empty, the server
-	// is expected to deduce the filter from DismissPath alone.
+	// DismissBody is an optional static JSON body for the POST.
 	DismissBody string
-
-	// Variant maps to StatusVariant: defaults to neutral. Use to
-	// surface filter kind (info chips for tags, success for "active"
-	// status filters, etc).
-	Variant StatusVariant
+	Variant     StatusVariant
 }
 
 // FilterChipBarConfig configures the bar.
 type FilterChipBarConfig struct {
-	// Filters is the active filter set. Empty renders an empty
-	// (but valid) toolbar.
+	// Filters are the active filters; empty renders an empty group.
 	Filters []FilterChip
-
-	// ClearAllPath, when non-empty, renders a trailing "Clear all"
-	// button that POSTs here.
-	ClearAllPath string
-
-	// ClearAllLabel overrides the trailing button's text.
-	// Default "Clear all".
+	// ClearAllPath draws a "Clear all" link POSTing here when a filter
+	// is active.
+	ClearAllPath  string
 	ClearAllLabel string
-
-	// Label is the aria-label on the toolbar.
-	// Default "Active filters".
+	// Label names the group. Default "Active filters".
 	Label string
-
-	// RPCSignal, when set, is broadcast on every chip dismiss AND
-	// on Clear all, so the bar swaps itself with the server's
-	// re-rendered HTML.
+	// RPCSignal is the target for dismiss and Clear all. It defaults to
+	// SignalName, or "filter-bar" if that is empty.
 	RPCSignal string
-
-	// SignalName, when set, is also placed on the wrapper as
-	// data-cui-signal so the runtime can swap the entire bar from
-	// the RPC response. Pair with data-cui-signal-mode="html" on
-	// the parent container.
+	// SignalName makes the bar itself the html-mode signal region.
 	SignalName string
-
-	// Ctx carries the per-request context used to resolve i18n labels
-	// (Clear all / "Remove filter <label>"). When nil, English fallbacks.
-	Ctx context.Context
-
+	// Ctx resolves the bar's strings; nil uses English.
+	Ctx   context.Context
 	ID    string
 	Class string
-
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) to the toolbar's root div.
-	// Keys the component owns are dropped: class and id (use Class /
-	// ID), data-cui-*, role, and aria-label (use Label).
+	// ExtraAttrs land on the root; class, id, data-cui-*, role and
+	// aria-label are the component's.
 	ExtraAttrs html.Attrs
 }
 
-// FilterChipBar renders the toolbar.
+// FilterChipBar renders a labelled group of removable filter chips and
+// an optional Clear all action.
 func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
+	if cfg.ClearAllPath != "" {
+		checkRPCPath("FilterChipBar", "ClearAllPath", cfg.ClearAllPath)
 	}
+	ctx := bgCtx(cfg.Ctx)
 	label := cfg.Label
 	if label == "" {
 		label = i18nui.FilterChipBarLabel.Text(ctx)
@@ -106,17 +62,14 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 		clearLabel = i18nui.FilterClearAll.Text(ctx)
 	}
 
-	cls := "fui-filter-bar"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
+	cls := cls("fui-filter-bar", cfg.Class)
 
 	wrapAttrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "aria-label")
 	if wrapAttrs == nil {
 		wrapAttrs = html.Attrs{}
 	}
 	wrapAttrs["class"] = cls
-	wrapAttrs["role"] = "toolbar"
+	wrapAttrs["role"] = "group"
 	wrapAttrs["aria-label"] = label
 	if cfg.ID != "" {
 		wrapAttrs["id"] = cfg.ID
@@ -126,6 +79,7 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 		wrapAttrs["data-cui-signal-mode"] = "html"
 	}
 
+	signal := cmp.Or(cfg.RPCSignal, cfg.SignalName, "filter-bar")
 	items := make([]render.HTML, 0, len(cfg.Filters)+1)
 	for _, f := range cfg.Filters {
 		if f.Label == "" {
@@ -134,17 +88,6 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 		if f.DismissPath == "" {
 			panic("ui: FilterChip requires DismissPath")
 		}
-		// A chip's dismissal is an in-page state change and a
-		// mutation: the typed Island carries the endpoint and the
-		// signal, the request is a POST with the chip's body (so no
-		// URL is pushed), and the same anchor keeps its href for no
-		// script. The signal defaults to the bar's own region.
-		signal := cfg.RPCSignal
-		if signal == "" {
-			signal = "filter-bar"
-		}
-		// Every chip is built from FilterChip's strings, so the whole
-		// Tag is the component's own.
 		items = append(items, headless.Own(Tag(TagConfig{
 			Ctx:           ctx,
 			Label:         f.Label,
@@ -158,12 +101,6 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	}
 
 	if cfg.ClearAllPath != "" && len(cfg.Filters) > 0 {
-		signal := cfg.RPCSignal
-		if signal == "" {
-			signal = "filter-bar"
-		}
-		// Built entirely from cfg.ClearAllPath/clearLabel, never caller
-		// markup: this component's own.
 		items = append(items, render.Tag("a", map[string]string{
 			"href":                cfg.ClearAllPath,
 			"class":               "fui-filter-bar__clear",
@@ -178,41 +115,4 @@ func FilterChipBar(cfg FilterChipBarConfig) render.HTML {
 	return filterChipBarStyle.WrapHTML(render.Tag("div", flattenAttrs(wrapAttrs), items...))
 }
 
-var filterChipBarStyle = registry.RegisterStyle("ui-filter-bar", filterChipBarCSS)
-
-func filterChipBarCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-filter-bar"] {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-  padding: var(--spacing-sm, 4px) 0;
-}
-[data-cui-comp="ui-filter-bar"]:empty { display: none; }
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--spacing-touch-target, 44px);
-  padding: 0 var(--spacing-md, 8px);
-  margin-inline-start: var(--spacing-sm, 4px);
-  /* A ghost button: the chips carry the state, Clear all stays quiet. */
-  border: 0;
-  border-radius: var(--radii-md, 8px);
-  background: transparent;
-  color: var(--color-text-muted, #52525B);
-  font: inherit;
-  font-size: var(--text-sm, 0.875rem);
-  font-weight: var(--font-weight-medium);
-  text-decoration: none;
-  cursor: pointer;
-}
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:hover {
-  color: var(--color-text, #09090B);
-  background: var(--color-surface-soft, #F4F4F5);
-}
-[data-cui-comp="ui-filter-bar"] .fui-filter-bar__clear:focus-visible {
-  outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
-  outline-offset: var(--stroke-focus-offset, 2px);
-}
-`
-}
+var filterChipBarStyle = registerStaticCSS("ui-filter-bar", "filterChipBar.css")

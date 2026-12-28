@@ -11,10 +11,10 @@ import (
 )
 
 // meridianCSSCap is the most CSS, gzip-compressed, one Meridian page may
-// ship. The heaviest page on 2026-10-17 was /admin/audit at 15,425 B; the
-// cap sits a little above it, so CSS growth has to raise it in the same
-// change instead of arriving unnoticed.
-const meridianCSSCap = 17 << 10
+// ship. After the v0.101 component additions (Selection items/custom bar,
+// collapsible Toolbar, ActionList variants, and mobile input sizing), the
+// heaviest page is /admin/entities/customers at about 18,753 B.
+const meridianCSSCap = 19 << 10
 
 // meridianCSSFloor is the least CSS a styled page can ship: the theme
 // alone is several times this. A page under it lost its stylesheets, and
@@ -25,9 +25,7 @@ const meridianCSSFloor = 1 << 10
 // gate scans, then of the signed-in app and admin screens, against
 // meridianCSSCap.
 func TestCSSWeightMeridian(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds + boots the binary")
-	}
+	skipShort(t)
 	base := e2eBootApp(t)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}

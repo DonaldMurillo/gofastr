@@ -1,0 +1,139 @@
+primitive: appgen.cli
+summary: "gofastr generate cli: a stdlib-only Go command-line client for a project's entities and endpoints, or for an OpenAPI document, derived on every run except its custom.go."
+code:
+  - cmd/gofastr/internal/appgen/generate_cli.go
+  - cmd/gofastr/internal/appgen/generate_cli_json.go.txt
+  - cmd/gofastr/internal/appgen/generate_cli_watch.go.txt
+  - cmd/gofastr/internal/appgen/generate_cli_derived.go
+  - cmd/gofastr/internal/appgen/generate_cli_openapi_render.go
+  - cmd/gofastr/internal/appgen/generate_cli_test.go
+  - cmd/gofastr/internal/appgen/generate_cli_[^o]*_test.go
+  - cmd/gofastr/internal/appgen/generate_cli_ops_test.go
+docs:
+  - framework/docs/content/app-cli.md
+  - framework/docs/content/sdk.md
+invariants:
+  - id: one-declaration-selection
+    rule: CLI and SDK generation select declarations through the same CLI entity matcher and keep their own error labels.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_EntityOnlyExclude
+      - test: cmd/gofastr/internal/appgen.TestBuildSDKSpecSelection
+  - id: no-auto-renaming
+    rule: A field, upload or endpoint input whose derived flag is reserved or is taken by another, counting every suffixed filter flag the list verb registers, an entity whose command is a built-in, and two entities deriving one struct name are refused, never renamed.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_ReservedFlagCollision
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_SuffixFieldFlagCollision
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_CollidingInFlagRefused
+      - test: cmd/gofastr/internal/appgen.TestCLIUploadFlagChecks
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_ReservedCommandName
+      - test: cmd/gofastr/internal/appgen.TestEndpointGenerationRefusals
+      - test: cmd/gofastr/internal/appgen.TestCLISpecRefusals
+  - id: declaration-text-cannot-become-code
+    rule: The binary name and API prefix refuse control bytes, entity and field names must derive Go identifiers, a table may hold no quote, backslash or control byte and reaches routes path-escaped, a states block must pass the app's boot check, and move summaries reach help text scrubbed.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCLISpecRefusals
+      - test: cmd/gofastr/internal/appgen.TestCLIAPIPrefixControlCharsRefused
+      - test: cmd/gofastr/internal/appgen.TestGenerateCLI_EntityNameMustDeriveIdentifier
+      - test: cmd/gofastr/internal/appgen.TestCLIFieldNameMustDeriveIdentifier
+      - test: cmd/gofastr/internal/appgen.TestGenerateCLI_HostileTableCannotBreakOutOfPathLiterals
+      - test: cmd/gofastr/internal/appgen.TestCLISummaryControlBytesRefused
+  - id: api-prefix-is-the-framework-mount
+    rule: The CLI's --api-prefix, the path of an OpenAPI document's servers[0].url and the Go SDK's API prefix go through apiMountPrefix, which is mountpath.NormalizePrefix as framework.App mounts the entity API, so every spelling of a prefix calls the path the server serves; the control-byte refusal reads the prefix as given, before that cleaning drops the bytes.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedClientsUseTheFrameworkAPIMount
+      - test: cmd/gofastr/internal/appgen.TestCLIAPIPrefixControlCharsRefused
+    judge: Does this change build a generated client's API path from a prefix with strings.Trim or a hand-added slash instead of apiMountPrefix?
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdk.go
+      - cmd/gofastr/internal/appgen/generate_cli_openapi.go
+  - id: filter-flags-follow-the-server
+    rule: A list verb offers exactly the suffixed operator flags filter.FilterSuffixes and filter.OpSuitsType allow for the column's type, none for a NoQuery field, a separate -in flag bound to the _in parameter, and the bracket spelling where a bare key reads two ways.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_FilterFlagsMatchOpMatrix
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_InFlagBindsInParam
+      - test: cmd/gofastr/internal/appgen.TestCLIListRendererOmitsNoQueryFlagsAndForwarding
+  - id: state-field-only-on-create
+    rule: Under enforced States the state field has a create flag and no update or patch flag, and stamps have none.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestRenderCLI_EnforcedStateLeavesChangeFlags
+  - id: custom-go-is-owned
+    rule: custom.go is written only when absent; one written for the other generation mode stops the run until --force moves it to custom.go.bak, which is never overwritten.
+    enforced_by:
+      - test: cmd/gofastr/internal/generatecmd.TestCLIKeepsCustomGo
+      - test: cmd/gofastr/internal/appgen.TestCLIModeSwitchRefusesStaleCustom
+      - test: cmd/gofastr/internal/appgen.TestCLIModeSwitchKeepsOldBackup
+      - test: cmd/gofastr/internal/appgen.TestStaleCustomClientBothModes
+  - id: refused-run-leaves-custom-go
+    rule: A run whose file set is refused, two outputs of one name for instance, fails before it moves custom.go to its backup.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCLIRefusedFileSetLeavesCustomInPlace
+  - id: derived-files-are-rebuilt-and-pruned
+    rule: Every run rewrites the *.gen.go files, removes files carrying the cli marker that it no longer produces and the pre-derived layout's files a .gen.go now replaces, refuses an edited or unmarked legacy file without --force, and never deletes anything else or anything through a symlinked directory.
+    enforced_by:
+      - test: cmd/gofastr/internal/generatecmd.TestCLIRemovesDroppedEntity
+      - test: cmd/gofastr/internal/generatecmd.TestCLIMigratesLegacyLayout
+      - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesEditedLegacyFile
+      - test: cmd/gofastr/internal/generatecmd.TestCLIUnmarkedLegacyNeedsForce
+      - test: cmd/gofastr/internal/generatecmd.TestCLIRefusesSymlinkedClientDir
+  - id: openapi-url-flag-is-never-a-body-field
+    rule: A --from-openapi command names in its help the body fields that only --json can set. Without --json it sends nothing when a required one is missing, or when --url is given and the body has a url field, since --url names the server the token goes to. A field the document marks readOnly is never required.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSECURITY_CLIBodyFieldIsNotTheServer
+  - id: openapi-downloads-have-no-size-limit
+    rule: A --from-openapi command whose document declares a 2xx answer that is not JSON writes it to stdout as it arrives, whatever its size, and exits 1 when it is cut off. Every other answer is read under the 1 MiB cap.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOpenAPICLIWritesDownloadsOfAnySize
+  - id: openapi-json-refuses-only-body-flags
+    rule: A --from-openapi command refuses --json beside one of its body-field flags and accepts it beside a query flag.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOpenAPICLI_RoundTripLiveServer
+  - id: invisible-runes-come-from-textsafe
+    rule: The generated CLI's terminal scrub drops exactly the runes core/textsafe.IsInvisible names, read at generation time, beside C0, DEL and C1.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedCLIScrubDropsExactlyTextsafeInvisibles
+  - id: watch-prints-one-json-line
+    rule: Each event delivered by the generated entity CLI watch command prints one valid JSON line with a JSON string event name and a data value that is compact JSON for valid JSON payloads, or a JSON string for all other payloads, including empty data.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
+  - id: json-escapes-terminal-control-runes
+    rule: Generated CLI JSON output escapes DEL and C1 controls without changing decoded values, including watch event names and data, get records, and list JSON envelopes.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
+  - id: table-shows-what-the-answer-holds
+    rule: "A list verb's -o table draws under --fields only the columns asked for or answered, one the table otherwise leaves out included, and ends with the page line of the envelope it got: page and total for a numbered page, the next cursor or last page for a keyset page."
+    enforced_by:
+      - test: cmd/gofastr/internal/generatecmd.TestCLITableFooterFollowsThePageKind
+      - test: cmd/gofastr/internal/generatecmd.TestCLITableShowsTheFieldsAskedFor
+decisions:
+  - id: refuse-not-rename
+    date: 2026-11-28
+    status: accepted
+    decision: A derived name that collides is refused with the field or entity to rename.
+    rejected:
+      - option: Rename the flag or struct with a suffix.
+        why: The CLI's flags would stop matching the field names users and docs see.
+    upholds: [no-auto-renaming]
+  - id: binary-name-refuses-control-bytes
+    date: 2026-11-28
+    status: accepted
+    decision: The binary name refuses control bytes though only the command line sets it today, since it also lands in the header comment of the generated main.go, where a newline puts the rest at statement position.
+    rejected:
+      - option: Accept any binary name, as only the operator who runs the command can set it.
+        why: The sibling generate sdk reads its name from a discovered gofastr.settings.yml, and if generate cli gains the same the name would stop being operator-only without anyone noticing.
+    upholds: [declaration-text-cannot-become-code]
+  - id: backup-rechecks-the-bak
+    date: 2026-11-28
+    status: accepted
+    decision: backupCLICustom refuses an existing custom.go.bak itself, though RunGenerateCLI checks for one first, as defence in depth.
+    rejected:
+      - option: Rely on the caller's check alone and drop the inner one.
+        why: A file created between the check and the rename would be replaced by the rename, destroying the earlier backup the rule says is never overwritten.
+    upholds: [custom-go-is-owned]
+  - id: openapi-runner-builds-its-own-body
+    date: 2026-11-28
+    status: accepted
+    decision: A --from-openapi command's runner builds its request body itself rather than through buildBody.
+    rejected:
+      - option: Build the body through buildBody, as the entity commands do.
+        why: buildBody counts every flag set besides --url, --json and -o as a body field, so it would refuse --json with a query or header flag.
+    upholds: [openapi-json-refuses-only-body-flags]

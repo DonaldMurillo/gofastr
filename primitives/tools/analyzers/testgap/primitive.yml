@@ -1,0 +1,30 @@
+primitive: tools.analyzers.testgap
+summary: The testgap analyzer, which reports a validator's enumerated values that no string literal in the package's tests ever exercises.
+code:
+  - internal/analyzers/testgap/
+invariants:
+  - id: what-is-a-validator
+    rule: A validator is a non-test function whose name contains valid, allow, deny, scriptab, forbid, accept or reject, or that returns a bool literal from inside a string-tagged switch, or a var whose name contains allow, deny, ext(s), head(s), prefix, scheme or type(s) bound to a []string literal whose every element is a non-empty string literal; a slice with any other element is skipped whole.
+    enforced_by:
+      - test: internal/analyzers/testgap.TestTestGap
+  - id: coverage-is-a-substring-of-the-corpus
+    rule: A value is covered when it occurs, ignoring case, as a substring of any string literal in the *_test.go files on disk beside the package's files; a validator with an uncovered value is reported once, listing at most six in source order and counting the rest.
+    enforced_by:
+      - test: internal/analyzers/testgap.TestTestGap
+decisions:
+  - id: corpus-from-disk
+    date: 2026-09-01
+    status: accepted
+    decision: The test-literal corpus is read from the *_test.go files on disk beside the package, not from pass.Files.
+    rejected:
+      - option: read the corpus from pass.Files
+        why: A driver that loads tests analyses several variants of one package, and the production-only variant carries no test files, so the same site would get different messages per variant.
+    revisit_if: Test files that exist only as overlays need to count as fixtures.
+    upholds: [coverage-is-a-substring-of-the-corpus]
+  - id: enumerations-only
+    date: 2026-09-01
+    status: accepted
+    decision: Prefix-chain guards, tagless switches, map[string]bool deny-lists and non-validator dispatch switches are not read as enumerations.
+    rejected:
+      - option: read every string switch and string-keyed map
+        why: Channel routing and mode dispatch are not a security posture, and a partial view of a map or prefix chain would misreport the denominator.

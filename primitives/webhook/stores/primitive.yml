@@ -1,0 +1,148 @@
+primitive: webhook.stores
+summary: The outbound Store implementations, MemoryStore and SQLStore, their claim, settle, release, replay and retention paths, and the SecretCodec that seals subscriber secrets and credentials.
+code:
+  - battery/webhook/memory.go
+  - battery/webhook/sql.go
+  - battery/webhook/secret.go
+docs:
+  - framework/docs/content/webhooks.md
+twins:
+  - job: Store subscribers with paused state, order and claim due deliveries, settle them behind terminal and claim fences, release unstarted claims, reset dead ones, and reap successful ones.
+    why: MemoryStore operates on an in-process map under a mutex (sorting snapshots in Go and storing Subscriber structs directly), while SQLStore expresses the same ordering, active-column projection, and write fences in SQL so every replica shares one database state; the fence rules themselves are shared functions (settleFence, claimFenced, leaseFenced).
+    status: apart
+    parity:
+      - battery/webhook.TestDueDeliveryOrderParity
+      - battery/webhook.TestPausedSubscriberSurvivesReadModifySubscribe
+      - battery/webhook.TestDeadNeverOverwritesSuccess
+      - battery/webhook.TestStaleRetryKeepsLiveLease
+      - battery/webhook.TestStaleDeadSettleKeepsReplay
+      - battery/webhook.TestStaleReleaseKeepsNewClaim
+      - battery/webhook.TestClaimConsumesOneAttemptOnEveryStore
+      - battery/webhook.TestResetAndReapTouchOnlyTheirRowsOnEveryStore
+    sites:
+      - path: battery/webhook/memory.go
+        note: MemoryStore subscriber storage, dueDeliveryLess ordering, UpdateDelivery, ClaimDueDeliveries, releaseClaim, ResetDelivery and ReapTerminalBefore.
+      - path: battery/webhook/sql.go
+        note: SQLStore scanSubscriber, dueOrder, UpdateDelivery, claimPostgres, claimSqlite, releaseClaim, ResetDelivery and ReapTerminalBefore.
+invariants:
+  - id: memory-store-judges-the-deploy-shape
+    rule: MemoryStore refuses more than one replica and a host that scales to zero.
+    enforced_by:
+      - test: battery/webhook.TestManagerAsksItsStoresAboutTheDeployShape
+  - id: pause-is-reported-once
+    rule: RecordOutcome on every store zeroes the run on a success, extends an active subscriber's run on a dead delivery and pauses it at the threshold in the same write, so a racing success cannot land between the two, leaves a paused subscriber's run and revision alone on a success or a dead delivery, and reports a pause only to the call that turned an active subscriber inactive; UpdateDeliveryApplied reports a delivery write fenced as stale as not applied (a retry or dead settle onto a delivered row, or a settle from a claim another worker has since taken over).
+    enforced_by:
+      - test: battery/webhook.TestRecordOutcomeOnEveryStore
+      - test: battery/webhook.TestRacingOutcomesStillPause
+      - test: battery/webhook.TestUpdateDeliveryAppliedOnEveryStore
+  - id: previous-secret-is-sealed
+    rule: Every store keeps a subscriber's PreviousSecret and PreviousSecretUntil and clears them when stored empty, every store drops one whose overlap has ended on read, judged by the clock New points it at (the Manager's, which signing reads; the wall clock before any New), and SQLStore seals the previous secret with the SecretCodec like the current one, drops an ended one without decoding it, and exports it sealed.
+    enforced_by:
+      - test: battery/webhook.TestPreviousSecretRoundTripsOnEveryStore
+      - test: battery/webhook.TestExpiredPreviousSecretIsNotDecoded
+      - test: battery/webhook.TestPreviousSecretExpiresByTheManagerClock
+      - test: battery/webhook.TestScopedSubscriberExportImportRoundTrip
+  - id: created-by-is-kept
+    rule: Every store keeps the CreatedBy of a subscriber's first write through every later write, and the subscriber export carries it with the run and the revision.
+    enforced_by:
+      - test: battery/webhook.TestCreatedByIsKeptOnEveryStore
+  - id: first-created-is-kept-and-answered
+    rule: MemoryStore and SQLStore keep the Created of a subscriber's first write through every later write, and Subscribe answers the Created and CreatedBy the store holds, not the ones it was given.
+    enforced_by:
+      - test: battery/webhook.TestFirstCreatedIsKeptAndAnsweredOnEveryStore
+  - id: stale-subscriber-write-conflicts
+    rule: Every store bumps a subscriber's Revision on each write; a write with a non-zero Revision lands only while the stored record is at that revision and is ErrConflict otherwise (a missing id included), and a zero Revision writes unconditionally.
+    enforced_by:
+      - test: battery/webhook.TestSubscriberRevisionGuardsStaleWritesOnEveryStore
+      - test: battery/webhook.TestStaleSubscribeCannotRevertARotation
+  - id: no-stored-row-reads-at-revision-zero
+    rule: A stored subscriber does not read back at Revision 0, which a write takes as "do not check"; the revision column defaults to 1, and opening the SQLStore moves the rows an earlier release left at 0 to 1 and, on Postgres, the column's own default too (SQLite cannot change one, so a row that code older than the column adds there afterwards reads 0 until the next open), so a copy read before a rotation is refused on an upgraded table too.
+    enforced_by:
+      - test: battery/webhook.TestUpgradedSubscriberRefusesStaleWrite
+  - id: claim-consumes-one-attempt
+    rule: ClaimDueDeliveries on every store bumps the stored attempts by one per claimed row and returns the bumped value, so a crash loop reaches MaxAttempts.
+    enforced_by:
+      - test: battery/webhook.TestClaimConsumesOneAttemptOnEveryStore
+      - test: battery/webhook.TestClaimConsumesAttemptCrashLoop
+  - id: settle-never-writes-attempts
+    rule: A settle keeps the stored attempts, adding one only for a fallback dequeue no claim counted.
+    enforced_by:
+      - test: battery/webhook.TestFallbackTickReachesMaxAttempts
+  - id: stale-settles-are-fenced
+    rule: On every store a non-terminal settle never replaces a success or dead row, nothing but a success replaces a success, a retry or dead settle lands only while the row holds its claim's lease, and a release lands only on its own lease.
+    enforced_by:
+      - test: battery/webhook.TestDeadNeverOverwritesSuccess
+      - test: battery/webhook.TestStaleRetryKeepsLiveLease
+      - test: battery/webhook.TestStaleDeadSettleKeepsReplay
+      - test: battery/webhook.TestStaleSuccessLandsOverDeadLetter
+      - test: battery/webhook.TestStaleReleaseKeepsNewClaim
+  - id: reset-and-reap-touch-only-their-rows
+    rule: ResetDelivery changes only a dead row, and ReapTerminalBefore deletes only successful rows past the cutoff, keeping dead ones for Replay.
+    enforced_by:
+      - test: battery/webhook.TestResetAndReapTouchOnlyTheirRowsOnEveryStore
+  - id: lease-arguments-are-checked
+    rule: SQLStore.ClaimDueDeliveries errors on a negative lease and takes 30s for a zero one.
+    enforced_by:
+      - test: battery/webhook.TestClaimLeaseNegativeRejected
+      - test: battery/webhook.TestClaimLeaseZeroKeepsDefault
+  - id: sqlite-claim-takes-the-write-lock-first
+    rule: The SQLite claim opens BEGIN IMMEDIATE, so concurrent claimers serialize instead of failing with SQLITE_BUSY.
+    enforced_by:
+      - test: battery/webhook.TestSQLiteClaimConcurrentNoBusy
+  - id: sqlite-due-times-are-utc
+    rule: SQLStore binds every time in UTC and rewrites, at construction, the due times an earlier release stored in another zone.
+    enforced_by:
+      - test: battery/webhook.TestSQLiteStoreRewritesZonedDueTimes
+  - id: secrets-need-a-codec-choice
+    rule: NewSQLStore errors without WithSQLSecretCodec or WithSQLAllowPlaintext.
+    enforced_by:
+      - test: battery/webhook.TestSQLStore_RefusesPlaintextWithoutOptIn
+  - id: corrupt-columns-are-errors
+    rule: A subscriber whose events or auth column does not parse reads back as an error, never as no events or no credential.
+    enforced_by:
+      - test: battery/webhook.TestSQLStoreCorruptColumnsAreErrors
+  - id: upsert-aliases-its-target
+    rule: The subscriber upsert aliases its target table, so a table named excluded works on both dialects.
+    enforced_by:
+      - test: battery/webhook.TestSubscribersTableNamedExcluded
+  - id: old-tables-are-upgraded
+    rule: NewSQLStore and NewSQLInboundStore add the columns later releases introduced to a table an earlier one created.
+    enforced_by:
+      - test: battery/webhook.TestSQLStoreUpgradesOldTables
+      - test: battery/webhook.TestWebhookStoresAddOwnerColumn
+    applies:
+      - battery/webhook/inbound_sql.go
+  - id: erasure-deletes-owned-deliveries
+    rule: Erasing a user deletes every delivery whose owner is that user, pending ones included.
+    enforced_by:
+      - test: battery/webhook.TestEraseRemovesOwnedDeliveries
+  - id: legacy-plaintext-decodes
+    rule: "The AES-GCM codec decodes a value without its wbenc:v1: prefix as itself, so a deployment can roll the codec without rewriting rows."
+    enforced_by:
+      - test: battery/webhook.TestAESGCMSecretCodec_DecodeAcceptsLegacyPlaintext
+decisions:
+  - id: optimistic-subscriber-writes
+    date: 2026-11-30
+    status: accepted
+    decision: A subscriber carries a Revision every store bumps; Subscribe of a value read earlier writes only over that revision, and the Manager's and webhookapi's read-modify-writes retry a few times on ErrConflict (RetryOnConflict). A zero Revision keeps the unconditional upsert app code relies on.
+    rejected:
+      - option: Field-level updates (a SetPaused, a SetSecret) instead of a whole-record write.
+        why: Every store would grow one method per field, and app code that reads, edits and calls Subscribe would still revert a concurrent rotation.
+      - option: A lock around the read-modify-write.
+        why: Replicas share the store, not a process lock.
+    upholds: [stale-subscriber-write-conflicts]
+  - id: dead-rows-outlive-retention
+    date: 2026-11-20
+    status: accepted
+    decision: Retention reaps only successful deliveries.
+    rejected:
+      - option: Reap dead rows past the window too.
+        why: Replay needs their body and last error, and retention is not a dead-letter TTL.
+    upholds: [reset-and-reap-touch-only-their-rows]
+  - id: no-key-ring
+    date: 2026-11-20
+    status: accepted
+    decision: NewAESGCMSecretCodec takes one key; rotation reads through an old-key codec and writes through a new-key one.
+    rejected:
+      - option: Bundle a key ring.
+        why: Key management belongs in the app's KMS adapter, and the codec stays a small primitive.

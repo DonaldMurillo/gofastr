@@ -6,13 +6,18 @@ package headless
 // happened. Same harness as behavior_e2e_test.go.
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
+	"time"
+
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Enter and comma commit the draft as a chip AND a hidden input; a
@@ -20,6 +25,7 @@ import (
 // empty draft removes the last chip; the × removes its own chip and
 // returns focus to the field.
 func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -28,8 +34,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// Commit "css" with Enter.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 2`) {
@@ -43,8 +49,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// A duplicate is refused and the draft clears.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 2 &&
@@ -53,8 +59,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// Backspace on an empty draft removes the last chip.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 1 &&
@@ -63,8 +69,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// The × removes its own chip and focus returns to the field.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.activeElement.blur(); document.querySelector('[data-hui-tag-input-remove] button').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.activeElement.blur(); document.querySelector('[data-hui-tag-input-remove] button').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 0 &&
@@ -80,6 +86,7 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 // Island the same buttons fire the RPC, the region is replaced, and
 // focus lands on the add control after an addition.
 func TestE2E_RepeaterIslandSwapRestoresFocus(t *testing.T) {
+	t.Parallel()
 	// The signal region is the caller's, exactly as the DataTable
 	// documents it: wrap the island's markup in the signal the
 	// response replaces.
@@ -115,8 +122,8 @@ func TestE2E_RepeaterIslandSwapRestoresFocus(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 		t.Fatal("the rpc kernel module never loaded for the island buttons")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-repeater-action="add"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-repeater-action="add"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-repeater-item]').length === 2`) {
@@ -146,6 +153,7 @@ func TestE2E_RepeaterIslandSwapRestoresFocus(t *testing.T) {
 // dict, which Chrome honours, and a compositionstart is dispatched
 // first so the field is observably mid-composition.
 func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -153,7 +161,7 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	var composingEcho string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 		var seen = null;
 		var f = document.querySelector('[data-hui-tag-input-field]');
 		f.addEventListener('keydown', function(e){ seen = e.isComposing; });
@@ -166,14 +174,14 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 		t.Skipf("this browser drops isComposing from the init dict (%q), so the fixture cannot prove the guard", composingEcho)
 	}
 	var chips int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var f = document.querySelector('[data-hui-tag-input-field]');
 			f.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
 			f.value = 'にほんご';
 			f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, isComposing:true}));
-		})()`, nil),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
+		})()`),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -182,13 +190,13 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 	}
 	// Outside composition the same Enter commits.
 	var after int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var f = document.querySelector('[data-hui-tag-input-field]');
 			f.value = 'rust';
 			f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, isComposing:false}));
-		})()`, nil),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &after),
+		})()`),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &after),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +209,7 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 // keydown's own preventDefault is the whole guard (a real, trusted
 // Enter — the browser's implicit-submission path included).
 func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
+	t.Parallel()
 	body := `<form id="tagsform" action="/nowhere" method="post">` +
 		string(TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"go"}}, nil)) +
 		`</form>`
@@ -209,22 +218,23 @@ func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__huiSubmits = 0;
-			document.getElementById('tagsform').addEventListener('submit', () => window.__huiSubmits++);`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__huiSubmits = 0;
+			document.getElementById('tagsform').addEventListener('submit', () => window.__huiSubmits++);`),
 		chromedp.Focus(`[data-hui-tag-input-field]`),
 	); err != nil {
 		t.Fatal(err)
 	}
-	// A trusted Enter, the kind that triggers implicit submission.
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+	// KeyEvent, not PressEnter: its separate char event submits the form after
+	// a cancelled keydown, which is the submit the module has to stop.
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
 		t.Fatal(err)
 	}
 	var submits int
 	var chips int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__huiSubmits`, &submits),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__huiSubmits`, &submits),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +251,7 @@ func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
 // filled with a function, so String.prototype.replace never expands
 // the user's text against the template.
 func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -248,8 +259,8 @@ func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	const v = `a$&b$$c`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='a$&b$$c';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='a$&b$$c';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 1 &&
@@ -259,7 +270,7 @@ func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
 	var got struct {
 		Chip, Button, Status string
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`({
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`({
 		Chip: document.querySelector('li[data-hui-tag-input-remove]').getAttribute('aria-label'),
 		Button: document.querySelector('li[data-hui-tag-input-remove] button').getAttribute('aria-label'),
 		Status: document.querySelector('[data-hui-tag-input-status]').textContent,
@@ -279,20 +290,21 @@ func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
 // text and stripped the first ×, so the tag "3×5" (text "3×5×") was
 // announced as "35× removed" (2026-10-27 bug bash U40).
 func TestE2E_TagInputRemovalSaysTheValue(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"3×5"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-tag-input-remove] button').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-tag-input-remove] button').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	const said = `document.querySelector('[data-hui-tag-input-status]').textContent`
 	if !pollTrue(ctx, said+` === '3×5 removed'`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(said, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(said, &got))
 		t.Fatalf("the removal said %q, want %q", got, "3×5 removed")
 	}
 }
@@ -301,6 +313,7 @@ func TestE2E_TagInputRemovalSaysTheValue(t *testing.T) {
 // chip "abc", typing "abcdef" is the same tag again and adds nothing,
 // where it used to add a second "abc" the form submitted twice.
 func TestE2E_TagInputCapsBeforeDedup(t *testing.T) {
+	t.Parallel()
 	body := TagInput(TagInputProps{Name: "tags", Label: "Tags", MaxLength: 3, Values: []string{"abc"}}, nil)
 	b := startBehaviorServer(t, string(body))
 	ctx := behaviorPage(t, b)
@@ -308,17 +321,206 @@ func TestE2E_TagInputCapsBeforeDedup(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	var vals []string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var f = document.querySelector('[data-hui-tag-input-field]');
 			f.value = 'abcdef';
 			f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
-		})()`, nil),
-		chromedp.Evaluate(`[...document.querySelectorAll('[data-hui-tag-input] input[type=hidden]')].map(function(h){return h.value})`, &vals),
+		})()`),
+		chromedptest.EvalInto(`[...document.querySelectorAll('[data-hui-tag-input] input[type=hidden]')].map(function(h){return h.value})`, &vals),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if len(vals) != 1 || vals[0] != "abc" {
 		t.Fatalf("an over-long duplicate changed the tags: %q, want [abc]", vals)
+	}
+}
+
+func TestRepeaterDefaultsSubmitNames(t *testing.T) {
+	t.Parallel()
+	body := `<form>` + string(Repeater(RepeaterProps{Name: "links", Label: "Links", Items: []RepeaterItem{{Fields: []render.HTML{render.Text("")}}}}, nil)) + `</form>`
+	ctx := behaviorPage(t, startBehaviorServer(t, body))
+	if !evalBool(t, ctx, `(() => {
+		const form = document.querySelector('form'), add = form.querySelector('[data-hui-repeater-action="add"]'), remove = form.querySelector('[data-hui-repeater-action="remove"]');
+		return new FormData(form, add).get('links_add') === '1' && new FormData(form, remove).get('links_remove') === '0';
+	})()`) {
+		t.Fatal("default repeater buttons submit no operation")
+	}
+}
+
+func TestE2E_RepeaterEnterSubmitsTheHostDefault(t *testing.T) {
+	body := `<form id="rf" method="post" action="/save">` + string(enterRepeater()) +
+		`<input type="hidden" name="requestSubmit" value="field"><button id="save" type="submit" name="intent" value="save">Save</button></form>`
+	got := enterInRepeaterRow(t, body, "l1", `(e.submitter ? (e.submitter.id || 'nameless') : 'none') + '|remove=' + String(fd.getAll('remove')) + '|intent=' + String(fd.getAll('intent'))`)
+	if got != "save|remove=|intent=save" {
+		t.Fatalf("Enter in row 1's field submitted %q, want the form's Save with no remove", got)
+	}
+}
+
+func TestE2E_RepeaterEnterWithNoHostButtonRemovesNothing(t *testing.T) {
+	body := `<form id="rf" method="post" action="/save">` + string(enterRepeater()) + `</form>`
+	if got := enterInRepeaterRow(t, body, "l0", `'remove=' + String(fd.getAll('remove')) + '|add=' + String(fd.getAll('add'))`); got != "remove=|add=" {
+		t.Fatalf("Enter in row 0's field submitted %q, want no operation", got)
+	}
+}
+
+func enterInRepeaterRow(t *testing.T, body, field, record string) string {
+	t.Helper()
+	ctx := openBehavior(t, body, CollectionsBehaviorName)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rf').addEventListener('submit', (e) => { e.preventDefault(); const fd = new FormData(e.target, e.submitter); window.__by = `+record+`; })`),
+		chromedp.Focus(chromedp.ID(`#`+field)),
+		chromedptest.PressEnter(),
+	)
+	mustPoll(t, ctx, `window.__by !== undefined`, "Enter submitted nothing")
+	return evalString(t, ctx, `window.__by`)
+}
+
+func TestRepeaterSkipsHiddenFocus(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		blocked  render.HTML
+		fallback bool
+	}{
+		{name: "hidden identity"},
+		{name: "invisible input", blocked: render.Tag("input", map[string]string{"data-focus-hidden": ""})},
+		{name: "invisible ancestor", blocked: render.Tag("span", map[string]string{"data-focus-hidden": ""}, render.Tag("input", nil))},
+		{name: "collapsed input", blocked: render.Tag("input", map[string]string{"data-focus-collapsed": ""})},
+		{name: "add fallback", blocked: render.Tag("input", map[string]string{"data-focus-hidden": ""}), fallback: true},
+	} {
+		t.Run(test.name, func(t *testing.T) { testRepeaterFocus(t, test.blocked, test.fallback, false) })
+	}
+}
+
+func TestRepeaterLastRemovalFocusesPreviousRow(t *testing.T) {
+	t.Parallel()
+	testRepeaterFocus(t, "", false, true)
+}
+
+func TestRepeaterCanFocusTransparentControl(t *testing.T) {
+	t.Parallel()
+	ctx := testRepeaterFocus(t, render.Tag("input", map[string]string{"data-focus-opacity": "", "data-focus-target": ""}), false, false)
+	if !evalBool(t, ctx, `document.activeElement.hasAttribute('data-focus-opacity') && getComputedStyle(document.activeElement).opacity === '0'`) {
+		t.Fatal("focus recovery skipped the focusable transparent input")
+	}
+}
+
+func testRepeaterFocus(t *testing.T, blocked render.HTML, fallback, removeLast bool) context.Context {
+	t.Helper()
+	initial, remaining := 2, 1
+	if removeLast {
+		initial, remaining = 3, 2
+	}
+	renderRows := func(count int) string {
+		items := make([]RepeaterItem, count)
+		for index := range items {
+			items[index].Fields = []render.HTML{
+				render.Tag("input", map[string]string{"type": "hidden", "name": "id", "value": "stored"}),
+				render.Tag("input", map[string]string{"type": "text", "disabled": ""}),
+				blocked,
+			}
+			if !fallback {
+				items[index].Fields = append(items[index].Fields, render.Tag("input", map[string]string{"type": "text", "data-focus-target": strconv.Itoa(index)}))
+			}
+		}
+		return `<div data-cui-signal="links" data-cui-signal-mode="html">` + string(Repeater(RepeaterProps{
+			Name: "links", Label: "Links", Items: items, MinItems: 1, Action: "/__hui/links",
+			Island: Island{Endpoint: "/__hui/links", Signal: "links"},
+		}, nil)) + `</div>`
+	}
+	_, ctx := openBehaviorMux(t, `<style>[data-focus-hidden]{visibility:hidden}[data-focus-collapsed]{visibility:collapse}[data-focus-opacity]{opacity:0}</style>`+renderRows(initial), func(mux *http.ServeMux) {
+		mux.HandleFunc("/__hui/links", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte(renderRows(remaining)))
+		})
+	}, CollectionsBehaviorName, "rpc")
+	remove := `document.querySelector('[data-hui-repeater-action="remove"]')`
+	if removeLast {
+		remove = `Array.from(document.querySelectorAll('[data-hui-repeater-action="remove"]')).at(-1)`
+	}
+	mustEval(t, ctx, remove+`.click()`)
+	target := `document.activeElement.hasAttribute('data-focus-target')`
+	if fallback {
+		target = `document.activeElement.matches('[data-hui-repeater-action="add"]')`
+	}
+	if removeLast {
+		target = `document.activeElement.getAttribute('data-focus-target') === '1'`
+	}
+	mustPoll(t, ctx, `document.querySelectorAll('[data-hui-repeater-item]').length === `+strconv.Itoa(remaining)+` && `+target, "removal did not focus a usable field or the add control")
+	return ctx
+}
+
+// A tag is a hidden input, which the guard cannot compare with what was
+// rendered. Adding or removing one keeps the form dirty whatever the draft
+// field does afterwards.
+func TestTagEditKeepsFormDirty(t *testing.T) {
+	const field = `[data-hui-tag-input-field]`
+	dirty := func(t *testing.T, ctx context.Context, step string) {
+		t.Helper()
+		var is bool
+		chromedptest.MustDo(t, ctx, chromedp.Sleep(100*time.Millisecond), chromedptest.EvalInto(`gf.hasAttribute('data-hui-dirty')`, &is))
+		if !is {
+			t.Fatalf("%s: the form is not marked changed", step)
+		}
+	}
+	open := func(t *testing.T) context.Context {
+		tag := string(TagInput(TagInputProps{Name: "tags", Label: "Tags", Values: []string{"old"}}, nil))
+		b := startBehaviorServer(t, leaveGuardBody(`<form id="gf" data-hui-leave-guard>`+tag+`</form>`))
+		ctx := behaviorPage(t, b)
+		if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard'] && !!window.__gofastr.loadedModules['headless-collections']`) {
+			t.Fatal("the behaviours did not load")
+		}
+		return ctx
+	}
+	t.Run("added, then the draft is cleared", func(t *testing.T) {
+		ctx := open(t)
+		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(field), "urgent"+kb.Enter))
+		dirty(t, ctx, "added a tag")
+		chromedptest.MustDo(t, ctx, chromedp.SendKeys(chromedp.CSS(field), "b"+kb.Backspace))
+		dirty(t, ctx, "typed b, Backspace")
+		var asked int
+		var path string
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__asked = 0; window.confirm = () => { window.__asked++; return false; }`),
+			chromedp.Click(chromedp.ID(`go`)), chromedp.Sleep(500*time.Millisecond),
+			chromedptest.EvalInto(`window.__asked`, &asked), chromedptest.EvalInto(`location.pathname`, &path))
+		if asked != 1 || path != "/" {
+			t.Fatalf("the link asked %d times and the page is %s; want one question and to stay", asked, path)
+		}
+	})
+	t.Run("a saved tag removed", func(t *testing.T) {
+		ctx := open(t)
+		chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-tag-input-remove] button`)))
+		dirty(t, ctx, "removed the saved tag")
+	})
+}
+
+// The carry-over puts a form's edits back after another form's save redraws
+// the page. It cannot put a tag back, so it must not take the form as clean.
+func TestCarryRefusesFormWithNewTag(t *testing.T) {
+	tag := string(TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil))
+	b := carryServer(t, `<form id="save" action="/save" method="POST" data-cui-spa data-hui-leave-guard><input id="save-name" name="name"><button id="go" type="submit">Save</button></form>
+<form id="other" action="/other" method="POST" data-cui-spa data-hui-leave-guard>`+tag+`</form>`, "/?notice=saved")
+	ctx := behaviorPage(t, b)
+	if !pollTrue(ctx, `!!window.__gofastr._carry && !!window.__gofastr.loadedModules['headless-collections']`) {
+		t.Fatal("the behaviours did not load")
+	}
+	// The tag is added by script too: a real key press is user activation, and with it the browser shows a dialog.
+	var tags []string
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`{ const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'urgent'; f.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true})); }`),
+		chromedptest.EvalInto(`[...new FormData(document.getElementById('other')).getAll('tags')]`, &tags))
+	if len(tags) != 1 {
+		t.Fatalf("the tag was not added: %v", tags)
+	}
+	// The page's own listener comes after the guard's, so it sees whether the guard asked. A scripted
+	// submit leaves the page without user activation, so the browser shows no dialog to wait on.
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`addEventListener('beforeunload', (e) => sessionStorage.setItem('seen', e.defaultPrevented + '|' + sessionStorage.getItem('gofastr:carry'))); document.getElementById('go').click();`))
+	if !pollTrue(ctx, `sessionStorage.getItem('seen') !== null`) {
+		t.Fatal("the save redrew the page without leaving it, so the tag was dropped unasked")
+	}
+	var got string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`sessionStorage.getItem('seen')`, &got))
+	if got != "true|null" {
+		t.Errorf("asked|put aside = %s, want true|null", got)
 	}
 }

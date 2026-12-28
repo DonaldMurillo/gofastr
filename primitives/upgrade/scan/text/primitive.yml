@@ -1,0 +1,36 @@
+primitive: upgrade.scan.text
+summary: The text matcher - the declared last resort, a per-line regex over the files a glob names that no structural matcher reads.
+code:
+  - internal/upgrade/scan/text.go
+  - internal/upgrade/scan/text_test.go
+  - internal/upgrade/scan/text_bom_test.go
+invariants:
+  - id: never-go-or-css
+    rule: The text matcher never reads a .go or .css file, whatever its glob says.
+    enforced_by:
+      - test: internal/upgrade/scan.TestTextNeverGoOrCSS
+  - id: glob-segments
+    rule: In a text glob "**" crosses any number of directories and every other segment matches one path segment by path.Match.
+    enforced_by:
+      - test: internal/upgrade/scan.TestTextGlobCrossesDirs
+  - id: skips-minified-scripts
+    rule: A .min.js, .min.mjs or .min.cjs file is never read, and in any other .js, .mjs or .cjs file a line over 1000 bytes is skipped, while long lines of other files are read.
+    enforced_by:
+      - test: internal/upgrade/scan.TestTextSkipsMinifiedBundles
+      - test: internal/upgrade/scan.TestTextLongLinesCountOutsideScripts
+  - id: bom-is-not-text
+    rule: A leading byte order mark is dropped before the first line is matched.
+    enforced_by:
+      - test: internal/upgrade/scan.TestTextMatchIgnoresBOM
+decisions:
+  - id: minified-lines-are-someone-elses-build
+    date: 2026-11-29
+    status: accepted
+    decision: The matcher skips minified script names and script lines over 1000 bytes.
+    rejected:
+      - option: Report hits inside them like any other line.
+        why: A vendored bundle (maplibre, monaco) packs a whole library onto lines of tens of thousands of bytes, and a note's guidance cannot be acted on inside someone else's build.
+      - option: Skip every long line in every file.
+        why: A line-oriented data file such as a .jsonl journal has long lines by design, and each is the app's own.
+    revisit_if: Hand-written app scripts start carrying lines over 1000 bytes.
+    upholds: [skips-minified-scripts]

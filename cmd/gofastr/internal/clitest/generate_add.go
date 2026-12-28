@@ -3,12 +3,13 @@ package clitest
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
-// AddSetup creates a temp dir with go.mod, chdirs into it, and writes a
-// app spec yml. Returns (dir, bpPath).
+// AddSetup chdirs into a new module holding yml as gofastr.yml.
 func AddSetup(t *testing.T, yml string) (dir, bpPath string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -19,6 +20,18 @@ func AddSetup(t *testing.T, yml string) (dir, bpPath string) {
 		t.Fatal(err)
 	}
 	return dir, bpPath
+}
+
+// UseLocalGoFastr pins an existing test module to this checkout.
+func UseLocalGoFastr(t *testing.T, dir string) {
+	t.Helper()
+	const module = "github.com/DonaldMurillo/gofastr"
+	t.Setenv("GOWORK", "off")
+	cmd := exec.Command("go", "mod", "edit", "-require="+module+"@v0.0.0", "-replace="+module+"="+RepoRootDir(t))
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod edit: %v\n%s", err, out)
+	}
 }
 
 func WriteAddGoMod(t *testing.T, dir, module string) {
@@ -37,7 +50,7 @@ func WriteAddGoMod(t *testing.T, dir, module string) {
 	}
 }
 
-// ReadFile reads a file under dir, failing the test if it doesn't exist.
+// ReadFile returns dir/rel, failing the test when it cannot be read.
 func ReadFile(t *testing.T, dir, rel string) string {
 	t.Helper()
 	//gofastr:allow(rootread) test helper: dir is the calling test's own generated tree
@@ -55,10 +68,7 @@ func FileExists(dir, rel string) bool {
 	return err == nil
 }
 
-// ---- Test 10: --add a screen fragment into an existing project ----
-
-// AddScreenBaseAppSpec is a base project with an entity + a standalone
-// screen, so the per-screen layout (seam + screen_about.go) already exists.
+// AddScreenBaseAppSpec is an app spec with an entity and one standalone screen.
 func AddScreenBaseAppSpec(module string) string {
 	return fmt.Sprintf(`app:
   name: AddScreen
@@ -77,4 +87,21 @@ screens:
     route: /about
     title: About
 `, module)
+}
+
+// LinkProjectDir creates a Windows junction or a Unix directory symlink.
+func LinkProjectDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Setenv("JUNCTION_TARGET", target)
+		t.Setenv("JUNCTION_PATH", link)
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+			"New-Item -ItemType Junction -Path $env:JUNCTION_PATH -Target $env:JUNCTION_TARGET -ErrorAction Stop")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create project junction: %v\n%s", err, out)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
 }

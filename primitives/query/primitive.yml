@@ -1,0 +1,47 @@
+primitive: query
+summary: The core/query package, which builds parameterized SQL for Postgres and SQLite, validates and quotes identifiers, and probes the dialect; this root owns the dialect probe and the transaction helper.
+code:
+  - core/query/doc.go
+  - core/query/dialect.go
+  - core/query/transaction.go
+docs:
+  - framework/docs/content/migrations.md
+invariants:
+  - id: one-postgres-banner-probe
+    rule: IsPostgres, migrate.DetectDialectStrictContext and crud's probeDialect read the dialect through ProbePostgres, which runs SELECT version() once and reports Postgres when the banner holds postgresql in any case; each caller keeps only its own error handling, retries and cache.
+    enforced_by:
+      - test: framework/crud.TestDialectProbesReadTheBannerAlike
+  - id: probe-error-is-not-postgres
+    rule: IsPostgres reports true only when SELECT version() succeeds with a banner containing postgresql, and false on any error or other banner.
+    enforced_by:
+      - test: core/query.TestIsPostgres
+  - id: strict-probe-fails-closed
+    rule: ProbePostgresStrict probes a *sql.DB pool (never a caller-owned *sql.Tx), retries transient errors up to three times with DSN-redacted failure reporting, stops when ctx ends, and treats only unquoted deterministic SQL errors (no such function, unknown function, syntax error) as non-Postgres without retrying; SQL store constructors and EnsureSchema use it instead of permanently caching best-effort probe errors as SQLite.
+    enforced_by:
+      - test: core/query.TestProbePostgresStrict
+      - test: framework.TestEnsureAuditTable_TransientDialectProbeFailsClosed
+      - test: framework.TestNewSQLBulkStore_TransientDialectProbeFailsClosed
+      - test: framework/embed.TestNewSQLBurnStore_TransientDialectProbeFailsClosed
+      - test: framework/outbox.TestNew_TransientDialectProbeFailsClosed
+      - test: framework/access.TestEnsureSchema_TransientDialectProbeFailsClosed
+      - test: battery/desktop.TestSQLGrantStoreEnsureSchema_TransientDialectProbeFailsClosed
+      - test: battery/queue.TestNewDBQueue_TransientDialectProbeFailsClosed
+      - test: battery/webhook.TestNewSQLStores_TransientDialectProbeFailsClosed
+      - test: battery/admin.TestNewSavedViews_TransientDialectProbeFailsClosed
+      - test: core/middleware.TestNewSQLIdempotencyStore_TransientDialectProbeFailsClosed
+      - test: core/a2a.TestNewSQLStore_TransientDialectProbeFailsClosed
+      - test: core/featureflag.TestNewSQLStore_TransientDialectProbeFailsClosed
+  - id: transaction-rolls-back-unless-fn-succeeds
+    rule: Transaction commits only when fn returns nil and rolls the transaction back when fn errors or panics.
+    enforced_by:
+      - test: core/query.TestTransactionRollsBackOnPanic
+decisions:
+  - id: dialect-probe-is-best-effort
+    date: 2026-11-18
+    status: accepted
+    decision: IsPostgres asks once and reads any failure as the SQLite-compatible path.
+    rejected:
+      - option: Retry the probe and fail closed on an unreachable database.
+        why: Most callers pick SQL text at construction and must not block or fail there; boot-critical callers use the migrator's retrying probe instead.
+    revisit_if: A caller of IsPostgres must refuse to start when the database cannot be reached.
+    upholds: [probe-error-is-not-postgres]

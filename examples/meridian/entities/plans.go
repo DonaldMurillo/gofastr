@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=805d6577a79c0e84
+//gofastr:generated generator=app kind=scaffold version=dev sum=33c690a816dba0fd
 
 package entities
 
@@ -11,12 +11,12 @@ import (
 )
 
 type Plans struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name,omitempty"`
-	Slug     string             `json:"slug,omitempty"`
-	Price    string             `json:"price,omitempty"`
-	Interval PlansIntervalValue `json:"interval,omitempty"`
-	Active   bool               `json:"active,omitempty"`
+	ID       string              `json:"id"`
+	Name     string              `json:"name,omitempty"`
+	Slug     string              `json:"slug,omitempty"`
+	Price    string              `json:"price,omitempty"`
+	Interval *PlansIntervalValue `json:"interval,omitempty"`
+	Active   *bool               `json:"active,omitempty"`
 }
 
 // PlansIntervalValue is one value of the plans field interval.
@@ -74,8 +74,11 @@ func NewPlansRepo(app *framework.App) *PlansRepo {
 	if err != nil {
 		panic("entities: plans not registered: " + err.Error())
 	}
-	h := framework.NewCrudHandler(entity, app.DB)
-	h.JSONCase = app.JSONCasing()
+	// WithJSONCase, not a field assignment: the wire-key snapshot is
+	// keyed under the case (crud's fieldcache rebuilds when they differ,
+	// but the chain is the spelling framework/app.go's wireCrudHandler
+	// fixed, and the one a generated repo should read the same way).
+	h := framework.NewCrudHandler(entity, app.DB).WithJSONCase(app.JSONCasing())
 	h.Hooks = app.HookRegistry("plans")
 	h.Storage = app.Storage
 	h.Events = app.Events()
@@ -249,13 +252,6 @@ func OnPlansUpdated(app *framework.App, fn func(ctx context.Context, row *Plans)
 // has been removed (or soft-deleted).
 func OnPlansDeleted(app *framework.App, fn func(ctx context.Context, id string) error) func() {
 	return onEntityDeleted(app, "plans", fn)
-}
-
-// extractPlansRecord unmarshals an event payload's "record" field into a
-// *Plans, returning ok=false if the event is for a different entity or
-// the payload shape doesn't match.
-func extractPlansRecord(ev framework.Event, entityName string) (*Plans, bool) {
-	return extractEntityRecord[Plans](ev, entityName)
 }
 
 // registerPlans registers the "plans" entity with app.

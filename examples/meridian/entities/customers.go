@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=7dffa518f95cb54b
+//gofastr:generated generator=app kind=scaffold version=dev sum=cdf8cbd24485f6ca
 
 package entities
 
@@ -11,14 +11,14 @@ import (
 )
 
 type Customers struct {
-	ID      string               `json:"id"`
-	Name    string               `json:"name,omitempty"`
-	Email   string               `json:"email,omitempty"`
-	Company string               `json:"company,omitempty"`
-	Status  CustomersStatusValue `json:"status,omitempty"`
-	Mrr     string               `json:"mrr,omitempty"`
-	Logo    string               `json:"logo,omitempty"`
-	UserId  string               `json:"userId,omitempty"`
+	ID      string                `json:"id"`
+	Name    string                `json:"name,omitempty"`
+	Email   string                `json:"email,omitempty"`
+	Company *string               `json:"company,omitempty"`
+	Status  *CustomersStatusValue `json:"status,omitempty"`
+	Mrr     *string               `json:"mrr,omitempty"`
+	Logo    *string               `json:"logo,omitempty"`
+	UserId  *string               `json:"userId,omitempty"`
 }
 
 // CustomersStatusValue is one value of the customers field status.
@@ -83,8 +83,11 @@ func NewCustomersRepo(app *framework.App) *CustomersRepo {
 	if err != nil {
 		panic("entities: customers not registered: " + err.Error())
 	}
-	h := framework.NewCrudHandler(entity, app.DB)
-	h.JSONCase = app.JSONCasing()
+	// WithJSONCase, not a field assignment: the wire-key snapshot is
+	// keyed under the case (crud's fieldcache rebuilds when they differ,
+	// but the chain is the spelling framework/app.go's wireCrudHandler
+	// fixed, and the one a generated repo should read the same way).
+	h := framework.NewCrudHandler(entity, app.DB).WithJSONCase(app.JSONCasing())
 	h.Hooks = app.HookRegistry("customers")
 	h.Storage = app.Storage
 	h.Events = app.Events()
@@ -258,13 +261,6 @@ func OnCustomersUpdated(app *framework.App, fn func(ctx context.Context, row *Cu
 // has been removed (or soft-deleted).
 func OnCustomersDeleted(app *framework.App, fn func(ctx context.Context, id string) error) func() {
 	return onEntityDeleted(app, "customers", fn)
-}
-
-// extractCustomersRecord unmarshals an event payload's "record" field into a
-// *Customers, returning ok=false if the event is for a different entity or
-// the payload shape doesn't match.
-func extractCustomersRecord(ev framework.Event, entityName string) (*Customers, bool) {
-	return extractEntityRecord[Customers](ev, entityName)
 }
 
 // registerCustomers registers the "customers" entity with app.

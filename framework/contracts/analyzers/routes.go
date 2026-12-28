@@ -3,6 +3,7 @@ package analyzers
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,8 +12,7 @@ import (
 
 // Route is one statically discovered registration.
 type Route struct {
-	// Method is the HTTP verb exactly as written, case included, since a
-	// lowercase one is a finding rather than something to normalise away.
+	// Method is the HTTP verb exactly as written, case included.
 	Method string
 	// Pattern is the full path with any resolvable group prefix applied.
 	Pattern string
@@ -20,20 +20,15 @@ type Route struct {
 	RawPattern string
 	// Group is the receiver identifier, "" for a direct router call.
 	Group string
-	// Guarded is true when the route was registered on a group carrying
-	// access or middleware, which is the framework's guarding seam.
+	// Guarded is true when the route's group was given access or middleware,
+	// its handler is wrapped in a guard (wrappedInGuard), or a guard was
+	// passed to Use on its router or one above it (guardUses).
 	Guarded bool
 	// Handler is the handler expression, for evidence.
 	Handler string
-	// Screen marks a route declared through `app.NewScreen`. Screens are
-	// matched by core-ui's own router, NOT by ServeMux, and that router
-	// takes `:id` parameters natively. It even rewrites `{id}` into
-	// `:id`. Every rule about ServeMux pattern syntax must therefore skip
-	// them, or it reports the correct spelling as a bug.
+	// Screen marks an app.NewScreen route, matched by core-ui's router, where :id is native.
 	Screen bool
-	// Package is the import path of the registering package. Duplicate
-	// detection is scoped by it: two example apps in one repository both
-	// serving "/healthz" are not a conflict, they are two programs.
+	// Package is the import path of the registering package.
 	Package string
 
 	File string
@@ -57,15 +52,10 @@ type EntityDecl struct {
 type RouteTable struct {
 	Routes   []Route
 	Entities []EntityDecl
-	// Registered is true when at least one registration was found,
-	// distinguishing "no routes" from "this project does not register
-	// routes in a way the static pass can see". Analyzers stay quiet in
-	// the second case rather than reporting an empty app.
+	// Registered is true when at least one registration was found.
 	Registered bool
 }
 
-// routeVerbs are the RouteGroup / Router convenience methods, mapped to
-// the verb they register.
 var routeVerbs = map[string]string{
 	"Get": "GET", "Post": "POST", "Put": "PUT",
 	"Patch": "PATCH", "Delete": "DELETE",
@@ -73,8 +63,6 @@ var routeVerbs = map[string]string{
 	"PatchFunc": "PATCH", "DeleteFunc": "DELETE",
 }
 
-// mutatingMethods are the verbs that change state: the ones an access
-// declaration has to cover.
 var mutatingMethods = map[string]bool{
 	"POST": true, "PUT": true, "PATCH": true, "DELETE": true,
 }
@@ -86,11 +74,6 @@ func Routes(p *contracts.Pass) *RouteTable {
 	return p.Memo(routeTableKey, func() any { return buildRouteTable(p) }).(*RouteTable)
 }
 
-// routerScope tracks which identifiers in a file refer to a router or
-// route group, and what prefix and guarding each carries. Scoping is
-// per-file rather than per-block: route wiring is conventionally a flat
-// sequence of statements in one function, and a block-accurate resolver
-// would cost far more than the precision is worth here.
 type routerScope struct {
 	prefix  map[string]string
 	guarded map[string]bool
@@ -112,9 +95,6 @@ func buildRouteTable(p *contracts.Pass) *RouteTable {
 		if !ok {
 			continue
 		}
-		// Route registration only happens in files that can reach the
-		// router. Requiring the import keeps `.Get(` on a cache or a map
-		// from being read as a route.
 		if !importsAny(file, "core/router", "framework/routegroup", "framework", "core-ui/app", "net/http") {
 			continue
 		}
@@ -138,18 +118,7 @@ func buildRouteTable(p *contracts.Pass) *RouteTable {
 	return table
 }
 
-// collectRouterIdents records which identifiers in a file hold a router
-// or a route group, and what prefix and guarding each carries. Three
-// shapes produce one:
-//
-//	r := router.New()          // constructed directly
-//	r := app.Router()          // the app's router
-//	g := app.Group("/admin")   // a prefixed, possibly guarded group
 func collectRouterIdents(file *ast.File, aliases map[string]string, scope *routerScope) {
-	// A router handed in as a parameter, `func wire(r *router.Router)`,
-	// is how most apps split their route registration across files. Miss
-	// it and those files report nothing at all, which reads as a clean
-	// bill of health rather than as "not analysed".
 	ast.Inspect(file, func(n ast.Node) bool {
 		var params *ast.FieldList
 		switch v := n.(type) {
@@ -185,10 +154,6 @@ func collectRouterIdents(file *ast.File, aliases map[string]string, scope *route
 		if !ok || name.Name == "_" {
 			return true
 		}
-		// A router constructed straight from the package. Without this,
-		// a program that does not go through App registers routes the
-		// analyzers cannot see, and reports zero findings, which reads
-		// like a clean bill of health.
 		for _, ctor := range []string{"New", "NewRouter"} {
 			if _, isCtor := qualifiedCall(assign.Rhs[0], aliases, "core/router", ctor); isCtor {
 				scope.known[name.Name] = true
@@ -210,25 +175,16 @@ func collectRouterIdents(file *ast.File, aliases map[string]string, scope *route
 			}
 			prefix, litOK := stringLit(call.Args[0])
 			if !litOK {
-				// A computed prefix means every route under it is
-				// unresolvable. Record the group so its registrations are
-				// still recognised, but leave the prefix unknown.
 				prefix = ""
 			}
 			scope.known[name.Name] = true
 			scope.prefix[name.Name] = joinPath(inheritedPrefix(scope, recv), prefix)
-			// A group is treated as guarded when it was handed anything
-			// beyond its prefix: WithAccess and WithMiddleware are the
-			// options that exist, and both are guards.
 			scope.guarded[name.Name] = inheritedGuard(scope, recv) || len(call.Args) > 1
 		}
 		return true
 	})
 }
 
-// routerTypeNames are the types a parameter can have that make it a
-// routing surface. Matched on the type name alone. The import alias is
-// already established by the file importing the package at all.
 var routerTypeNames = map[string]bool{"Router": true, "RouteGroup": true}
 
 func isRouterType(e ast.Expr) bool {
@@ -257,9 +213,6 @@ func inheritedGuard(scope *routerScope, recv ast.Expr) bool {
 	return false
 }
 
-// routerish reports whether a receiver expression denotes a router or
-// group: a tracked identifier, or a direct `.Router()` / `.Group(...)`
-// chain.
 func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, guarded bool, ok bool) {
 	switch v := recv.(type) {
 	case *ast.Ident:
@@ -288,88 +241,785 @@ func routerish(scope *routerScope, recv ast.Expr) (name string, prefix string, g
 }
 
 func collectRegistrations(p *contracts.Pass, src contracts.SourceFile, file *ast.File, scope *routerScope, table *RouteTable) {
-	rel, pkg := src.Rel, src.Package
+	imports := importAliases(file)
+	uses := collectGuardUses(file, imports)
+	screenPolicies, screenRegistered := collectScreenPolicies(file)
 	ast.Inspect(file, func(n ast.Node) bool {
 		recv, method, call, ok := selectorCall(n)
 		if !ok {
 			return true
 		}
-
-		// Entity declarations: app.Entity("name", cfg) and
-		// app.GroupEntity(group, "name", cfg).
 		switch method {
 		case "Entity":
-			if len(call.Args) >= 1 {
-				if name, litOK := stringLit(call.Args[0]); litOK {
-					pos := p.Position(call.Pos())
-					table.Entities = append(table.Entities, EntityDecl{
-						Name: name, File: rel, Line: pos.Line, Pos: call.Pos(),
-					})
-					table.Registered = true
-				}
-			}
-			return true
+			appendEntity(p, table, src.Rel, call, 0)
 		case "GroupEntity":
-			if len(call.Args) >= 2 {
-				if name, litOK := stringLit(call.Args[1]); litOK {
-					pos := p.Position(call.Pos())
-					group := exprText(call.Args[0])
-					table.Entities = append(table.Entities, EntityDecl{
-						Name: name, Group: group, File: rel, Line: pos.Line, Pos: call.Pos(),
-					})
-					table.Registered = true
-				}
-			}
-			return true
-		}
-
-		// Screen registration: app.NewScreen("/path", component) is a GET
-		// page route, and it is how most of a UI app's surface is declared.
-		if method == "NewScreen" && len(call.Args) >= 1 {
-			if pattern, litOK := stringLit(call.Args[0]); litOK && strings.HasPrefix(pattern, "/") {
-				pos := p.Position(call.Pos())
-				table.Routes = append(table.Routes, Route{
-					Method: "GET", Pattern: pattern, RawPattern: pattern,
-					Handler: exprText(call.Args[len(call.Args)-1]),
-					File:    rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
-					Package: pkg,
-					Screen:  true,
-					Guarded: true, // screens run through the host's policy chain
-				})
-				table.Registered = true
-			}
-			return true
-		}
-
-		name, prefix, guarded, isRouter := routerish(scope, recv)
-		if !isRouter {
-			return true
-		}
-
-		switch {
-		case (method == "Handle" || method == "HandleFunc") && len(call.Args) >= 2:
-			verb, verbOK := stringLit(call.Args[0])
-			pattern, patOK := stringLit(call.Args[1])
-			if !verbOK || !patOK {
-				return true
-			}
-			appendRoute(p, table, rel, pkg, call, name, verb, pattern, prefix, guarded, handlerText(call, 2))
-		case routeVerbs[method] != "" && len(call.Args) >= 1:
-			pattern, patOK := stringLit(call.Args[0])
-			if !patOK {
-				return true
-			}
-			appendRoute(p, table, rel, pkg, call, name, routeVerbs[method], pattern, prefix, guarded, handlerText(call, 1))
+			appendEntity(p, table, src.Rel, call, 1)
+		case "NewScreen":
+			appendScreen(p, table, src, call, screenPolicies[call] || !screenRegistered[call])
+		default:
+			collectRoute(p, table, src, uses, scope, recv, method, call)
 		}
 		return true
 	})
 }
 
-func handlerText(call *ast.CallExpr, idx int) string {
-	if idx < len(call.Args) {
-		return exprText(call.Args[idx])
+// appendEntity records the entity the call names in argument nameIdx, in the
+// group named by the argument before it.
+func appendEntity(p *contracts.Pass, table *RouteTable, rel string, call *ast.CallExpr, nameIdx int) {
+	if len(call.Args) <= nameIdx {
+		return
+	}
+	name, litOK := stringLit(call.Args[nameIdx])
+	if !litOK {
+		return
+	}
+	group := ""
+	if nameIdx > 0 {
+		group = exprText(call.Args[nameIdx-1])
+	}
+	table.Entities = append(table.Entities, EntityDecl{
+		Name: name, Group: group, File: rel, Line: p.Position(call.Pos()).Line, Pos: call.Pos(),
+	})
+	table.Registered = true
+}
+
+func appendScreen(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, call *ast.CallExpr, hasPolicy bool) {
+	if len(call.Args) == 0 {
+		return
+	}
+	pattern, litOK := stringLit(call.Args[0])
+	if !litOK || !strings.HasPrefix(pattern, "/") {
+		return
+	}
+	pos := p.Position(call.Pos())
+	table.Routes = append(table.Routes, Route{
+		Method: "GET", Pattern: pattern, RawPattern: pattern,
+		Handler: exprText(call.Args[len(call.Args)-1]),
+		File:    src.Rel, Line: pos.Line, Col: pos.Column, Pos: call.Pos(),
+		Package: src.Package,
+		Screen:  true,
+		Guarded: hasPolicy,
+	})
+	table.Registered = true
+}
+
+type screenGroupState struct {
+	screens map[string]*ast.CallExpr
+	policy  map[string]bool
+	known   map[string]bool
+	parent  map[string]string
+}
+
+func newScreenGroupState() *screenGroupState {
+	return &screenGroupState{
+		screens: map[string]*ast.CallExpr{},
+		policy:  map[string]bool{},
+		known:   map[string]bool{},
+		parent:  map[string]string{},
+	}
+}
+
+func (g *screenGroupState) cloneExcluding(shadowed map[string]bool) *screenGroupState {
+	out := newScreenGroupState()
+	for k, v := range g.screens {
+		if !shadowed[k] {
+			out.screens[k] = v
+		}
+	}
+	for k, v := range g.policy {
+		if !shadowed[k] {
+			out.policy[k] = v
+		}
+	}
+	for k, v := range g.known {
+		if !shadowed[k] {
+			out.known[k] = v
+		}
+	}
+	for k, v := range g.parent {
+		if !shadowed[k] && !shadowed[v] {
+			out.parent[k] = v
+		}
+	}
+	return out
+}
+
+func (g *screenGroupState) drop(name string) {
+	delete(g.screens, name)
+	delete(g.policy, name)
+	delete(g.known, name)
+	delete(g.parent, name)
+	for child, parent := range g.parent {
+		if parent == name {
+			delete(g.parent, child)
+		}
+	}
+}
+
+func (g *screenGroupState) replaceBinding(name string, src *screenGroupState) {
+	g.drop(name)
+	g.known[name] = src.known[name]
+	g.policy[name] = src.policy[name]
+	g.screens[name] = src.screens[name]
+}
+
+func (g *screenGroupState) propagate() {
+	for changed := true; changed; {
+		changed = false
+		for child, parent := range g.parent {
+			if g.policy[parent] && !g.policy[child] {
+				g.policy[child] = true
+				changed = true
+			}
+			if g.known[parent] && !g.known[child] {
+				g.known[child] = true
+				changed = true
+			}
+		}
+	}
+}
+
+func walkLexicalStmts(v *screenScopeWalker, stmts []ast.Stmt) {
+	for _, stmt := range stmts {
+		walkLexicalStmt(v, stmt)
+	}
+}
+
+func walkLexicalStmt(v *screenScopeWalker, stmt ast.Stmt) {
+	if stmt == nil {
+		return
+	}
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		walkLexicalStmts(v.cloneVisitor(false), s.List)
+	case *ast.DeclStmt:
+		v.onDecl(s)
+	case *ast.AssignStmt:
+		v.onAssign(s)
+	case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		walkLexicalControlStmt(v.cloneVisitor(true), s)
+	case *ast.CaseClause:
+		walkLexicalExprs(v, s.List)
+		walkLexicalStmts(v.cloneVisitor(true), s.Body)
+	case *ast.CommClause:
+		child := v.cloneVisitor(true)
+		walkLexicalStmt(child, s.Comm)
+		walkLexicalStmts(child, s.Body)
+	default:
+		v.onNode(s)
+	}
+}
+
+func walkLexicalControlStmt(child *screenScopeWalker, stmt ast.Stmt) {
+	switch s := stmt.(type) {
+	case *ast.IfStmt:
+		walkLexicalStmt(child, s.Init)
+		child.onNode(s.Cond)
+		walkLexicalStmt(child, s.Body)
+		walkLexicalStmt(child, s.Else)
+	case *ast.ForStmt:
+		walkLexicalStmt(child, s.Init)
+		child.onNode(s.Cond)
+		walkLexicalStmt(child, s.Post)
+		walkLexicalStmt(child, s.Body)
+	case *ast.RangeStmt:
+		child.onNode(s.X)
+		child.onRange(s)
+		walkLexicalStmt(child, s.Body)
+	case *ast.SwitchStmt:
+		walkLexicalStmt(child, s.Init)
+		child.onNode(s.Tag)
+		walkLexicalStmt(child, s.Body)
+	case *ast.TypeSwitchStmt:
+		walkLexicalStmt(child, s.Init)
+		walkLexicalStmt(child, s.Assign)
+		walkLexicalStmt(child, s.Body)
+	case *ast.SelectStmt:
+		walkLexicalStmt(child, s.Body)
+	}
+}
+
+func walkLexicalExprs(v *screenScopeWalker, exprs []ast.Expr) {
+	for _, e := range exprs {
+		v.onNode(e)
+	}
+}
+
+func collectScreenPolicies(file *ast.File) (policies, registered map[*ast.CallExpr]bool) {
+	policies = map[*ast.CallExpr]bool{}
+	registered = map[*ast.CallExpr]bool{}
+	pkgGroups := collectPkgScreenGroups(file)
+	markChainedScreenPolicies(file, policies)
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				w := &screenScopeWalker{
+					state:      pkgGroups.cloneExcluding(funcSigShadows(d.Recv, d.Type)),
+					policies:   policies,
+					registered: registered,
+				}
+				walkLexicalStmts(w, d.Body.List)
+			}
+		case *ast.GenDecl:
+			inspectGenDeclScreenLits(d, pkgGroups, policies, registered)
+		}
+	}
+	return policies, registered
+}
+
+func inspectGenDeclScreenLits(
+	gd *ast.GenDecl,
+	pkgGroups *screenGroupState,
+	policies, registered map[*ast.CallExpr]bool,
+) {
+	ast.Inspect(gd, func(n ast.Node) bool {
+		fl, ok := n.(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+		if fl.Body != nil {
+			w := &screenScopeWalker{
+				state:      pkgGroups.cloneExcluding(funcSigShadows(nil, fl.Type)),
+				policies:   policies,
+				registered: registered,
+			}
+			walkLexicalStmts(w, fl.Body.List)
+		}
+		return false
+	})
+}
+
+type screenScopeWalker struct {
+	outer       *screenScopeWalker
+	declared    map[string]bool
+	written     map[string]bool
+	conditional bool
+	state       *screenGroupState
+	policies    map[*ast.CallExpr]bool
+	registered  map[*ast.CallExpr]bool
+}
+
+func (w *screenScopeWalker) cloneVisitor(conditional bool) *screenScopeWalker {
+	child := w.cloneExcluding(nil)
+	child.outer = w
+	child.declared = map[string]bool{}
+	child.conditional = conditional
+	return child
+}
+
+func (w *screenScopeWalker) cloneExcluding(shadowed map[string]bool) *screenScopeWalker {
+	return &screenScopeWalker{
+		state:      w.state.cloneExcluding(shadowed),
+		policies:   w.policies,
+		registered: w.registered,
+	}
+}
+
+func (w *screenScopeWalker) onRange(rs *ast.RangeStmt) {
+	var key, value ast.Expr
+	if lit, ok := unparen(rs.X).(*ast.CompositeLit); ok {
+		for _, item := range lit.Elts {
+			if kv, ok := item.(*ast.KeyValueExpr); ok {
+				key = w.rangeCandidate(key, kv.Key)
+				item = kv.Value
+			}
+			value = w.rangeCandidate(value, item)
+		}
+	}
+	w.bindExprs(rs.Tok, []ast.Expr{rs.Key, rs.Value}, []ast.Expr{key, value})
+}
+
+func (w *screenScopeWalker) rangeCandidate(prev, next ast.Expr) ast.Expr {
+	if prev == nil || (exprHasKnownGroupOrigin(next, w.state.known) && !exprHasGroupPolicy(next, w.state.policy)) {
+		return next
+	}
+	return prev
+}
+
+func (w *screenScopeWalker) onDecl(ds *ast.DeclStmt) {
+	gd, ok := ds.Decl.(*ast.GenDecl)
+	if !ok {
+		return
+	}
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		walkLexicalExprs(w, vs.Values)
+		w.bindValueSpec(vs)
+	}
+}
+
+func (w *screenScopeWalker) bindValueSpec(vs *ast.ValueSpec) {
+	for i, id := range vs.Names {
+		if id.Name == "_" {
+			continue
+		}
+		w.bind(id.Name, token.DEFINE, vs.Values, i)
+	}
+}
+
+func (w *screenScopeWalker) onAssign(as *ast.AssignStmt) {
+	walkLexicalExprs(w, as.Rhs)
+	w.bindExprs(as.Tok, as.Lhs, as.Rhs)
+}
+
+func (w *screenScopeWalker) bindExprs(tok token.Token, lhs, rhs []ast.Expr) {
+	for i, e := range lhs {
+		if id, ok := e.(*ast.Ident); ok && id.Name != "_" {
+			w.bind(id.Name, tok, rhs, i)
+		}
+	}
+}
+
+func (w *screenScopeWalker) bind(name string, tok token.Token, rhs []ast.Expr, i int) {
+	w.state.drop(name)
+	if i < len(rhs) && rhs[i] != nil {
+		recordScreenBinding(name, rhs[i], w.state)
+		w.state.propagate()
+	}
+	if tok == token.DEFINE {
+		if w.declared != nil {
+			w.declared[name] = true
+		}
+		return
+	}
+	w.writeOuter(name)
+}
+
+func (w *screenScopeWalker) writeOuter(name string) {
+	for scope := w; !scope.declared[name]; scope = scope.outer {
+		if scope.outer == nil {
+			if scope.written != nil {
+				scope.written[name] = true
+			}
+			return
+		}
+		dst := scope.outer.state
+		if scope.conditional && dst.known[name] && !dst.policy[name] {
+			break
+		}
+		dst.replaceBinding(name, w.state)
+	}
+}
+
+func (w *screenScopeWalker) onNode(root ast.Node) {
+	if root == nil {
+		return
+	}
+	ast.Inspect(root, func(n ast.Node) bool {
+		if fl, ok := n.(*ast.FuncLit); ok {
+			if fl.Body != nil {
+				shadows := funcSigShadows(nil, fl.Type)
+				child := w.cloneExcluding(shadows)
+				child.outer = w
+				child.declared = shadows
+				child.conditional = true
+				walkLexicalStmts(child, fl.Body.List)
+			}
+			return false
+		}
+		recv, method, call, ok := selectorCall(n)
+		if !ok {
+			return true
+		}
+		w.recordScreenCall(recv, method, call)
+		return true
+	})
+}
+
+func (w *screenScopeWalker) recordScreenCall(recv ast.Expr, method string, call *ast.CallExpr) {
+	state, policies, registered := w.state, w.policies, w.registered
+	if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+		w.recordWithPolicy(recv)
+		return
+	}
+	if len(call.Args) < 1 {
+		return
+	}
+	root := resolveScreenExpr(call.Args[0], state.screens)
+	if root == nil {
+		return
+	}
+	switch method {
+	case "RegisterScreen":
+		registered[root] = true
+	case "Screen":
+		if exprHasGroupPolicy(recv, state.policy) {
+			policies[root] = true
+			registered[root] = true
+		} else if exprHasKnownGroupOrigin(recv, state.known) {
+			registered[root] = true
+		}
+	}
+}
+
+func (w *screenScopeWalker) recordWithPolicy(recv ast.Expr) {
+	state, policies := w.state, w.policies
+	if root := lookupScreenVar(recv, state.screens); root != nil {
+		policies[root] = true
+	}
+	if id, ok := unparen(recv).(*ast.Ident); ok {
+		state.policy[id.Name] = true
+		state.known[id.Name] = true
+		state.propagate()
+		w.writeOuter(id.Name)
+	}
+}
+
+func resolveScreenExpr(e ast.Expr, screenVars map[string]*ast.CallExpr) *ast.CallExpr {
+	if root := rootNewScreenCall(e); root != nil {
+		return root
+	}
+	return lookupScreenVar(e, screenVars)
+}
+
+func collectPkgScreenGroups(file *ast.File) *screenGroupState {
+	state := newScreenGroupState()
+	pkgVars := map[string]bool{}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		recordPkgGroupVarDecl(gd, pkgVars, state)
+	}
+	state.propagate()
+	if len(pkgVars) == 0 {
+		return state
+	}
+	initialized := collectGroupWrites(file, state, pkgVars, true)
+	return collectGroupWrites(file, initialized, pkgVars, false)
+}
+
+func collectGroupWrites(file *ast.File, state *screenGroupState, pkgVars map[string]bool, initializing bool) *screenGroupState {
+	result := state.cloneExcluding(nil)
+	for _, decl := range file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil || (fd.Recv == nil && fd.Name.Name == "init") != initializing {
+			continue
+		}
+		shadows := funcSigShadows(fd.Recv, fd.Type)
+		w := &screenScopeWalker{
+			declared:   shadows,
+			written:    map[string]bool{},
+			state:      state.cloneExcluding(shadows),
+			policies:   map[*ast.CallExpr]bool{},
+			registered: map[*ast.CallExpr]bool{},
+		}
+		walkLexicalStmts(w, fd.Body.List)
+		w.mergePackageWrites(result, pkgVars, initializing)
+		if initializing {
+			state = result
+		}
+	}
+	return result
+}
+
+func (w *screenScopeWalker) mergePackageWrites(dst *screenGroupState, pkgVars map[string]bool, initializing bool) {
+	for name := range w.written {
+		if !pkgVars[name] || w.declared[name] {
+			continue
+		}
+		if !initializing && dst.known[name] && !dst.policy[name] {
+			continue
+		}
+		dst.replaceBinding(name, w.state)
+	}
+	dst.propagate()
+}
+
+func recordPkgGroupVarDecl(gd *ast.GenDecl, pkgVars map[string]bool, state *screenGroupState) {
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for i, id := range vs.Names {
+			if id.Name == "_" {
+				continue
+			}
+			pkgVars[id.Name] = true
+			if i < len(vs.Values) {
+				recordScreenBinding(id.Name, vs.Values[i], state)
+			}
+		}
+	}
+}
+
+func recordScreenBinding(name string, rhs ast.Expr, state *screenGroupState) {
+	if screen := resolveScreenExpr(rhs, state.screens); screen != nil {
+		state.screens[name] = screen
+		return
+	}
+	if chainHasMethodPolicy(rhs) {
+		state.policy[name] = true
+		state.known[name] = true
+		return
+	}
+	recv, method, call, ok := rootScreenGroupCall(rhs)
+	if !ok {
+		if parent := rootGroupIdent(rhs); parent != "" && parent != name {
+			state.parent[name] = parent
+		}
+		return
+	}
+	if method == "NewScreenGroup" {
+		state.known[name] = true
+		if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+			state.policy[name] = true
+		}
+		return
+	}
+	if method == "SubGroup" {
+		recordSubGroupBinding(name, recv, call, state)
+	}
+}
+
+func recordSubGroupBinding(name string, recv ast.Expr, call *ast.CallExpr, state *screenGroupState) {
+	if exprHasGroupPolicy(recv, state.policy) || hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		state.policy[name] = true
+		state.known[name] = true
+		return
+	}
+	if parent := rootGroupIdent(recv); parent != "" {
+		state.parent[name] = parent
+		return
+	}
+	if exprHasKnownGroupOrigin(recv, state.known) {
+		state.known[name] = true
+	}
+}
+
+func markChainedScreenPolicies(file *ast.File, out map[*ast.CallExpr]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		_, method, call, ok := selectorCall(n)
+		if !ok || method != "WithPolicy" || !hasNonNilPolicyArg(call.Args) {
+			return true
+		}
+		if root := rootNewScreenCall(call); root != nil {
+			out[root] = true
+		}
+		return true
+	})
+}
+
+func lookupScreenVar(e ast.Expr, screenVars map[string]*ast.CallExpr) *ast.CallExpr {
+	id, ok := unparen(e).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	return screenVars[id.Name]
+}
+
+func exprHasKnownGroupOrigin(e ast.Expr, knownGroups map[string]bool) bool {
+	if id := rootGroupIdent(e); id != "" {
+		return knownGroups[id]
+	}
+	recv, method, _, ok := rootScreenGroupCall(e)
+	if !ok {
+		return false
+	}
+	if method == "NewScreenGroup" {
+		return true
+	}
+	if method == "SubGroup" {
+		return exprHasKnownGroupOrigin(recv, knownGroups)
+	}
+	return false
+}
+
+func exprHasGroupPolicy(e ast.Expr, policyGroups map[string]bool) bool {
+	if id := rootGroupIdent(e); id != "" && policyGroups[id] {
+		return true
+	}
+	if chainHasMethodPolicy(e) {
+		return true
+	}
+	recv, method, call, ok := rootScreenGroupCall(e)
+	if !ok {
+		return false
+	}
+	if hasNonNilPolicyArg(call.Args[min(2, len(call.Args)):]) {
+		return true
+	}
+	if method == "SubGroup" {
+		return exprHasGroupPolicy(recv, policyGroups)
+	}
+	return false
+}
+
+func rootGroupIdent(e ast.Expr) string {
+	for cur := unparen(e); cur != nil; {
+		if id, ok := cur.(*ast.Ident); ok {
+			return id.Name
+		}
+		recv, method, _, ok := selectorCall(cur)
+		if !ok || method == "NewScreenGroup" {
+			return ""
+		}
+		cur = unparen(recv)
 	}
 	return ""
+}
+
+func rootScreenGroupCall(e ast.Expr) (ast.Expr, string, *ast.CallExpr, bool) {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil, "", nil, false
+		}
+		if method == "NewScreenGroup" || method == "SubGroup" {
+			return recv, method, call, true
+		}
+		cur = unparen(recv)
+	}
+	return nil, "", nil, false
+}
+
+func chainHasMethodPolicy(e ast.Expr) bool {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return false
+		}
+		if method == "WithPolicy" && hasNonNilPolicyArg(call.Args) {
+			return true
+		}
+		cur = unparen(recv)
+	}
+	return false
+}
+
+func rootNewScreenCall(e ast.Expr) *ast.CallExpr {
+	for cur := unparen(e); cur != nil; {
+		recv, method, call, ok := selectorCall(cur)
+		if !ok {
+			return nil
+		}
+		if method == "NewScreen" {
+			return call
+		}
+		cur = unparen(recv)
+	}
+	return nil
+}
+
+func hasNonNilPolicyArg(args []ast.Expr) bool {
+	for _, a := range args {
+		if !isNil(unparen(a)) {
+			return true
+		}
+	}
+	return false
+}
+
+// collectRoute records a route a router or a group registers under a
+// literal verb and pattern.
+func collectRoute(p *contracts.Pass, table *RouteTable, src contracts.SourceFile, uses *guardUses, scope *routerScope, recv ast.Expr, method string, call *ast.CallExpr) {
+	name, prefix, guarded, isRouter := routerish(scope, recv)
+	if !isRouter {
+		return
+	}
+	verb, verbOK := routeVerbs[method], true
+	args := call.Args
+	if (method == "Handle" || method == "HandleFunc") && len(args) >= 2 {
+		verb, verbOK = stringLit(args[0])
+		args = args[1:]
+	} else if verb == "" {
+		return
+	}
+	if !verbOK || len(args) == 0 {
+		return
+	}
+	pattern, patOK := stringLit(args[0])
+	if !patOK {
+		return
+	}
+	guarded = guarded || wrappedInGuard(uses.imports, args[1:]) || uses.covers(recv)
+	appendRoute(p, table, src.Rel, src.Package, call, name, verb, pattern, prefix, guarded, handlerText(args[1:]))
+}
+
+// guardConstructors return middleware that refuses a caller who is not
+// signed in or not permitted. RequireScope and RequireAPIScopes are left
+// out: they refuse a token's missing scope and pass an anonymous caller.
+var guardConstructors = map[string]map[string]bool{
+	frameworkPkg:                      {"RequirePermission": true},
+	frameworkPkg + "/access":          {"RequirePermission": true},
+	frameworkModule + "/battery/auth": {"RequireAuth": true, "RequireRole": true, "RequireSession": true},
+}
+
+// wrappedInGuard reports whether every request to the handler argument
+// passes a guardConstructors middleware: the argument is that middleware
+// applied to a handler, alone or in a middleware.Chain, or such a handler
+// inside http.HandlerFunc or a framework middleware. Any other function
+// around it, the app's own included, may drop the handler it is given.
+func wrappedInGuard(imports map[string]string, afterPattern []ast.Expr) bool {
+	return len(afterPattern) > 0 && guardedHandler(imports, afterPattern[0])
+}
+
+func guardedHandler(imports map[string]string, e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		return e.Sel.Name == "ServeHTTP" && guardedHandler(imports, e.X)
+	case *ast.CallExpr:
+		return len(e.Args) == 1 && (isGuard(imports, e.Fun) || runsItsHandler(imports, e.Fun) && guardedHandler(imports, e.Args[0]))
+	}
+	return false
+}
+
+// runsItsHandler reports whether wrap serves the one handler passed to it:
+// http.HandlerFunc and the like, or a middleware that a framework
+// package's constructor returned, a Chain when all of its parts do.
+func runsItsHandler(imports map[string]string, wrap ast.Expr) bool {
+	wrap = ast.Unparen(wrap)
+	if sel, ok := wrap.(*ast.SelectorExpr); ok {
+		return importedAs(imports, sel.X) == "net/http"
+	}
+	recv, _, _, ok := selectorCall(wrap)
+	return ok && strings.HasPrefix(importedAs(imports, recv)+"/", frameworkModule+"/") &&
+		!slices.ContainsFunc(chained(imports, wrap), func(part ast.Expr) bool { return !runsItsHandler(imports, part) })
+}
+
+// chained is the parts of a middleware.Chain call, outermost first.
+func chained(imports map[string]string, mw ast.Expr) []ast.Expr {
+	recv, name, call, ok := selectorCall(ast.Unparen(mw))
+	if !ok || name != "Chain" || importedAs(imports, recv) != frameworkModule+"/core/middleware" {
+		return nil
+	}
+	return call.Args
+}
+
+// importedAs is the path of the import e names, or "".
+func importedAs(imports map[string]string, e ast.Expr) string {
+	if pkg, ok := e.(*ast.Ident); ok {
+		return imports[pkg.Name]
+	}
+	return ""
+}
+
+// isGuard reports whether mw is a call that returns a guard, or a Chain
+// whose requests reach one.
+func isGuard(imports map[string]string, mw ast.Expr) bool {
+	for _, part := range chained(imports, mw) {
+		if isGuard(imports, part) {
+			return true
+		}
+		if !runsItsHandler(imports, part) {
+			return false
+		}
+	}
+	recv, name, _, ok := selectorCall(ast.Unparen(mw))
+	return ok && guardConstructors[importedAs(imports, recv)][name]
+}
+
+func handlerText(afterPattern []ast.Expr) string {
+	if len(afterPattern) == 0 {
+		return ""
+	}
+	return exprText(afterPattern[0])
 }
 
 func appendRoute(p *contracts.Pass, table *RouteTable, rel, pkg string, call *ast.CallExpr, group, verb, pattern, prefix string, guarded bool, handler string) {
@@ -390,8 +1040,6 @@ func appendRoute(p *contracts.Pass, table *RouteTable, rel, pkg string, call *as
 	table.Registered = true
 }
 
-// joinPath concatenates a group prefix with a pattern the way the router
-// does: plain concatenation, then a squeeze of any doubled slash.
 func joinPath(prefix, pattern string) string {
 	joined := prefix + pattern
 	for strings.Contains(joined, "//") {

@@ -1,0 +1,225 @@
+primitive: uihost.agentready
+summary: The agent-ready surface - llms.txt, the agent card and its signing, and the discovery links.
+code:
+  - framework/uihost/agentready.go
+  - framework/uihost/agentcard_signing.go
+docs:
+  - framework/docs/content/agent-ready.md
+invariants:
+  - id: one-request-scheme
+    rule: The agent card base, the well-known base, a framed plugin asset's CSP origin and a record's copyable link take their scheme from the one clientip.Scheme, which reads X-Forwarded-Proto only from a trusted peer and only when it is http or https (ASCII case-insensitive, emitted lowercase); pluginhost alone refuses the request when a trusted peer sends any other value.
+    enforced_by:
+      - test: internal/clientip.TestSchemeTakesExactForwardedProtoFromTrustedPeer
+      - test: framework/uihost.TestForwardedProtoNeedsTrustedPeer
+      - test: framework/uihost.TestForwardedProtoReadsAppProxies
+      - test: framework.TestWellKnownBaseNotSpoofable
+      - test: framework/pluginhost.TestFramedCSPForwardedProtoTrust
+      - test: framework/entityui.TestCopyLinkForwardedProtoTrust
+  - id: zero-config-installs-nothing
+    rule: WithAgentReady with a zero AgentReadyConfig installs nothing and leaves a config a granular option installed untouched.
+    enforced_by:
+      - test: framework/uihost.TestWithAgentReady_ZeroValueIsNoOp
+  - id: bundle-merges-granular
+    rule: WithAgentReady merges into the config granular options installed, in either order; a field the bundle sets wins and a field it leaves unset keeps the granular value.
+    enforced_by:
+      - test: framework/uihost.TestWithAgentReady_MergesGranular
+      - test: framework/uihost.TestAgentBundlePreservesUnsetFields
+  - id: full-text-func-wins
+    rule: A bundle that sets both FullText and FullTextFunc serves /llms-full.txt from FullTextFunc, which runs once on the first request, and a later option that sets either replaces what an earlier one set.
+    enforced_by:
+      - test: framework/uihost.TestLLMsFullTxtFuncWinsOverText
+  - id: bundle-defaults
+    rule: The bundle turns Link headers on unless LinkHeaders is false, leaves markdown negotiation alone unless ContentNegotiation is set, and serves /llms.txt when any of Title, Summary, Sections, WhenToUse or CLI is set.
+    enforced_by:
+      - test: framework/uihost.TestWithAgentReady_BundleDefaults
+      - test: framework/uihost.TestWithAgentReady_MergesGranular
+      - test: framework/uihost.TestSweepAgentLLMsTxtSectionsAloneOptIn
+  - id: llms-autolinks-defer-to-host
+    rule: /llms.txt adds the OpenAPI and MCP links only when the rendered document does not already name their paths.
+    enforced_by:
+      - test: framework/uihost.TestLLMsTxt_AutoLinksSkipHostSectionsThatCoverThem
+  - id: llms-default-links-served-index
+    rule: With no Sections, /llms.txt links only /llm-pages.md, and only while page docs are served.
+    enforced_by:
+      - test: framework/uihost.TestDefaultLLMsSections_NoneWhenPrivate
+      - test: framework/uihost.TestLLMsTxtSkipsDisabledIndex
+  - id: card-at-one-path
+    rule: The agent card is served at /.well-known/agent-card.json only; the pre-1.0 A2A path /.well-known/agent.json is not served.
+    enforced_by:
+      - test: framework/uihost.TestAgentCard_HTTPServesOnlyTheCardPath
+  - id: card-required-members
+    rule: The card always carries skills as an array and each skill's description and tags, [] and "" when empty, never null or absent.
+    enforced_by:
+      - test: framework/uihost.TestAgentSkillAlwaysEmitsRequiredKeys
+      - test: framework/uihost.TestSweepAgentCardSkillsNeverNull
+  - id: card-a2a-interface
+    rule: An A2AEndpoint is the card's JSON-RPC interface ahead of an MCPEndpoint, and it turns the streaming and pushNotifications capabilities on.
+    enforced_by:
+      - test: framework/uihost.TestAgentCard_A2AEndpoint
+  - id: card-failure-is-500
+    rule: A card that fails to sign or to encode answers 500, never an unsigned or empty card, and the signing error is logged, not sent.
+    enforced_by:
+      - test: framework/uihost.TestSweepAgentSigningFailureIs500
+      - test: framework/uihost.TestSweepAgentCardEncodeFailureIs500
+  - id: signing-needs-pinned-origin
+    rule: Mount panics when SigningKeys is set and neither AgentReadyConfig.BaseURL nor SitemapConfig.BaseURL pins the origin, so no signed card names a request-derived URL.
+    enforced_by:
+      - test: framework/uihost.TestSigning_RequiresPinnedBaseURL
+  - id: signing-keys-validated-at-mount
+    rule: Mount panics with an error naming the key on a signing key that is nil, repeats a kid, is an off-curve EC point, or is not ECDSA P-256, P-384, P-521 or Ed25519.
+    enforced_by:
+      - test: framework/uihost.TestSigning_RejectsUnsupportedKey
+      - test: framework/uihost.TestSweepAgentSigningRejectsUnsupportedCurve
+      - test: framework/uihost.TestSigning_RejectsNilSignerAndDuplicateKids
+      - test: framework/uihost.TestSigning_RejectsOffCurvePoint
+      - test: framework/uihost.TestSweepAgentSigningNilSignerNamed
+  - id: card-signature-is-detached-jws
+    rule: Each card signature is a detached JWS whose protected header holds alg, typ JOSE, kid and jku, over the JCS form of the card without signatures, with ECDSA signatures in r||s form.
+    enforced_by:
+      - test: framework/uihost.TestSignedCard_Verifies
+      - test: framework/uihost.TestSweepAgentSignatureProtectedHeader
+  - id: jwks-public-members-only
+    rule: The JWKS holds only public members (kty, crv, x, y, kid, alg, use).
+    enforced_by:
+      - test: framework/uihost.TestJWKS_PublicKeysOnly
+  - id: kid-defaults-to-thumbprint
+    rule: A signing key with no KeyID gets the RFC 7638 SHA-256 thumbprint of its public JWK as its kid.
+    enforced_by:
+      - test: framework/uihost.TestKidDefaultsToThumbprint
+  - id: origin-not-spoofable
+    rule: resolveBaseURL never reads X-Forwarded-Host and takes X-Forwarded-Proto only from a trusted proxy and only when it is http or https (ASCII case-insensitive, emitted lowercase).
+    enforced_by:
+      - test: framework/uihost.TestDiscoveryURLsIgnoreForwardedProto
+      - test: framework/uihost.TestForwardedProtoNeedsTrustedPeer
+      - test: framework/uihost.TestSweepAgentOriginIgnoresForwardedHost
+  - id: host-proxy-list-replaces-app-list
+    rule: WithTrustedProxies, when it names any proxy, replaces the App's trusted proxy list for X-Forwarded-Proto rather than adding to it.
+    enforced_by:
+      - test: framework/uihost.TestForwardedProtoReadsAppProxies
+  - id: discovery-varies-unless-pinned
+    rule: The agent card and a page's discovery Link header carry Vary on Host and X-Forwarded-Proto while the origin is request-derived, and none once a BaseURL pins it.
+    enforced_by:
+      - test: framework/uihost.TestAgentCardVaryOnOriginInputs
+      - test: framework/uihost.TestAgentLinkHeadersVaryOrigin
+      - test: framework/uihost.TestSweepAgentPinnedOriginHasNoVary
+  - id: link-header-appends
+    rule: The discovery links are appended to a Link header an earlier layer wrote, never replace it.
+    enforced_by:
+      - test: framework/uihost.TestSweepAgentLinkHeaderAppends
+  - id: link-alternate-only-for-served-docs
+    rule: A page's markdown alternate link is emitted only while page docs are served, the screen has not set NoLLMMD and the answer carries route meta (not a not-found or error page), and it uses the escaped request path with control bytes stripped.
+    enforced_by:
+      - test: framework/uihost.TestLinkAlternateSkipsNoLLMMD
+      - test: framework/uihost.TestNotFoundLinkHeaderHasNoMarkdownAlternate
+      - test: framework/uihost.TestLinkAlternatePathControlBytes
+      - test: framework/uihost.TestSweepAgentMarkdownAlternateStripsControls
+  - id: accept-q-zero-refuses
+    rule: A media range with q=0 does not select markdown or problem JSON, and */* or text/html alone never selects problem JSON.
+    enforced_by:
+      - test: framework/uihost.TestSweepAgentAcceptQZeroRefuses
+      - test: framework/uihost.TestNotFound_JSONProblemAcceptVariants
+  - id: markdown-respects-accept-weights
+    rule: Markdown requires an explicit positive Accept weight at least as high as HTML's weight, with more specific ranges overriding wildcards.
+    enforced_by:
+      - test: framework/uihost.TestMarkdownNegotiation_EndToEnd
+  - id: problem-json-respects-accept-weights
+    rule: Problem JSON requires an explicit positive Accept weight at least as high as the weight of HTML and any available Markdown. A valid application/problem+json range takes precedence over the application/json alias, even at q=0.
+    enforced_by:
+      - test: framework/uihost.TestNotFound_JSONProblemAcceptVariants
+  - id: page-markdown-not-storable
+    rule: Negotiated page markdown is sent private, no-store, with Vary Cookie added to any Vary already set.
+    enforced_by:
+      - test: framework/uihost.TestPageMarkdownIsNotStorable
+      - test: framework/uihost.TestPageMarkdownIsNoStore
+  - id: negotiated-markdown-answers-as-html
+    rule: Negotiated markdown answers as the HTML would, the redirect with spaces percent-encoded in Location for a redirect decision, the block's status clamped to 400-599, the page's own status otherwise, and title and SEO front matter only for an allowed, loaded instance.
+    enforced_by:
+      - test: framework/uihost.TestNegotiatedMarkdownKeepsPolicyStatus
+      - test: framework/uihost.TestPolicyRedirectEscapesLocationOnTheWire
+      - test: framework/uihost.TestNegotiatedMarkdownBlockStatusClamped
+      - test: framework/uihost.TestNegotiatedMarkdownSetStatus
+      - test: framework/uihost.TestSweepAgentNegotiatedMarkdownHidesGatedMetadata
+      - test: framework/uihost.TestSweepAgentNegotiatedMarkdownLoadedSEO
+decisions:
+  - id: jwks-at-well-known
+    date: 2026-11-16
+    status: accepted
+    decision: The verification keys are published at /.well-known/jwks.json, since A2A v1.0 names no path.
+    rejected:
+      - option: A path under /__gofastr/.
+        why: Verifiers look for a JWKS at the well-known convention; a framework-private path is found only through jku.
+  - id: stdlib-jose
+    date: 2026-11-16
+    status: accepted
+    decision: Card signing is written on the standard library and core/jcs, decoding the ECDSA DER signature with encoding/asn1 into JOSE r||s.
+    rejected:
+      - option: A JOSE library.
+        why: Repository policy keeps signing on the standard library.
+      - option: ecdsa.UnmarshalASN1.
+        why: Go 1.27 removed it.
+    upholds: [card-signature-is-detached-jws]
+  - id: no-rsa-signing
+    date: 2026-11-16
+    status: accepted
+    decision: Signing accepts only ECDSA on the NIST curves and Ed25519 and refuses every other key at mount.
+    rejected:
+      - option: Signing RSA keys with a chosen algorithm.
+        why: Picking an algorithm for a key type the code does not model is how algorithm-confusion bugs start.
+    revisit_if: A2A or a major verifier requires RS256 or PS256 card signatures.
+    upholds: [signing-keys-validated-at-mount]
+  - id: validate-signing-at-mount
+    date: 2026-11-16
+    status: accepted
+    decision: Signing keys and the pinned origin are resolved when the routes mount, so a bad configuration fails the boot.
+    rejected:
+      - option: Resolving on the first card request.
+        why: A misconfiguration would surface as a 500 to the first agent instead of at deploy time.
+    upholds: [signing-keys-validated-at-mount, signing-needs-pinned-origin]
+  - id: ignore-x-forwarded-host
+    date: 2026-11-16
+    status: accepted
+    decision: The request-derived origin uses the Host header and never X-Forwarded-Host; a proxy that rewrites Host is handled by setting a BaseURL.
+    rejected:
+      - option: Honouring X-Forwarded-Host from trusted proxies.
+        why: The origin is reflected into cacheable Link headers and the card, so a spoofed host would poison them; a configured BaseURL is server-controlled.
+    upholds: [origin-not-spoofable]
+  - id: llms-links-index-not-routes
+    date: 2026-11-16
+    status: accepted
+    decision: The default /llms.txt section links the /llm-pages.md index rather than every route.
+    rejected:
+      - option: One link per registered route.
+        why: Non-screen routes such as /api and /healthz have no markdown doc and would be dead links.
+    upholds: [llms-default-links-served-index]
+  - id: accept-zero-only
+    date: 2026-11-16
+    status: superseded
+    superseded_by: compare-markdown-with-html
+    decision: Accept matching honours only the q=0 exclusion of RFC 9110.
+    rejected:
+      - option: Full quality-value ranking.
+        why: The only question asked is whether the client wants the representation at all.
+  - id: compare-markdown-with-html
+    date: 2026-11-20
+    status: superseded
+    superseded_by: compare-error-format-weights
+    decision: Compare Markdown and HTML quality values while keeping ties in favor of explicit Markdown and leaving problem JSON matching unchanged.
+    rejected:
+      - option: Treat any positive Markdown q as a preference over HTML.
+        why: A client can accept Markdown while explicitly preferring HTML.
+  - id: compare-error-format-weights
+    date: 2026-11-20
+    status: accepted
+    decision: Use the same Accept parser for Markdown and problem JSON. Explicit machine formats win equal weights over HTML; problem JSON wins a tie with Markdown. Keep application/json as a compatibility alias, and continue tolerating parameters on both JSON ranges.
+    rejected:
+      - option: Select problem JSON on any positive explicit JSON range.
+        why: Accepting a JSON error does not mean the client prefers it to a higher-weight format.
+    upholds: [markdown-respects-accept-weights, problem-json-respects-accept-weights, accept-q-zero-refuses]
+  - id: one-request-scheme
+    date: 2026-11-30
+    status: accepted
+    decision: clientip.Scheme derives a request's scheme for uihost, the well-known documents, pluginhost and entityui; the four inline copies are removed, and its ok result lets pluginhost keep refusing a malformed X-Forwarded-Proto while the others fall back to the connection's scheme.
+    rejected:
+      - option: Refuse a malformed value everywhere.
+        why: A discovery document or a copy link has a safe fallback in the connection's scheme, while a CSP origin must not be guessed, so only pluginhost has a reason to fail.
+    upholds: [one-request-scheme]

@@ -1,15 +1,11 @@
 package ui
 
-// RecordSummary and MetricBand provide the missing composition primitives for
-// record- and operations-heavy pages. They deliberately own structure and
-// responsive behavior so host applications do not recreate a bespoke hero,
-// stat-card grid, or button-width override for every important record.
-
 import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -25,12 +21,9 @@ const (
 	RecordSummaryToneDanger  RecordSummaryTone = "danger"
 )
 
-// RecordSummaryConfig configures the dominant summary of one record, event, or
-// operational state. The slots are intentionally bounded: use Highlight for
-// the next decision, Metrics for a MetricBand, Aside for one compact supporting
-// fact group, Footer for ownership/context, and Actions for natural-width
-// primary controls. Actions render in the lead region so the primary path does
-// not fall below a long summary on phones.
+// RecordSummaryConfig configures the summary of one record: Highlight
+// for the next decision, Metrics for a MetricBand, Aside for supporting
+// facts, Footer for context and Actions for the primary controls.
 type RecordSummaryConfig struct {
 	Title        string
 	Eyebrow      string
@@ -46,15 +39,13 @@ type RecordSummaryConfig struct {
 	ID           string
 	Class        string
 
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) to the summary's root
-	// <article> element. Keys the component owns are dropped: class
-	// and id (use Class / ID), data-cui-*.
+	// ExtraAttrs land on the <article>; class, id and data-cui-* are
+	// the component's.
 	ExtraAttrs html.Attrs
 }
 
-// RecordSummary renders a compact semantic <article>. It is the one dominant
-// summary for a page; do not repeat the same state in a separate Banner.
+// RecordSummary renders a page's one record summary as an <article>. It
+// panics without a Title, on an unknown Tone or a HeadingLevel past 1-6.
 func RecordSummary(cfg RecordSummaryConfig) render.HTML {
 	if cfg.Title == "" {
 		panic("ui: RecordSummary requires Title")
@@ -86,12 +77,6 @@ func RecordSummary(cfg RecordSummaryConfig) render.HTML {
 		children = append(children, html.Div(html.DivConfig{Class: "fui-record-summary__status"}, cfg.Status))
 	}
 
-	// Eyebrow/Title/Description draw from strings alone, so copy never
-	// holds a caller's markup — but Aside/Actions can. With either
-	// present, lead holds a slot beside copy, so copy is marked on its
-	// own; with neither, lead holds nothing but copy, so lead itself
-	// is marked instead, to avoid marking twice inside the same
-	// subtree.
 	hasSupport := cfg.Aside != "" || cfg.Actions != ""
 	var leadOwn, copyOwn html.Attrs
 	if hasSupport {
@@ -156,17 +141,13 @@ type MetricBandConfig struct {
 	ID    string
 	Class string
 
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers) to the band's root <dl> element. Keys the
-	// component owns are dropped: class and id (use Class / ID),
-	// data-cui-*, and aria-label (derived from Label).
+	// ExtraAttrs land on the <dl>; class, id, data-cui-* and aria-label
+	// are the component's.
 	ExtraAttrs html.Attrs
 }
 
-// MetricBand renders a semantic <dl>. Wide viewports use one row; phones use
-// two columns. When the phone grid has an odd item count, the final signal
-// spans the row instead of leaving an accidental empty quadrant. It is
-// intentionally flatter than a grid of StatCards.
+// MetricBand renders one to six signals as a <dl>: one row when wide, two
+// columns on a phone, an odd last item spanning the row.
 func MetricBand(cfg MetricBandConfig) render.HTML {
 	if len(cfg.Items) < 1 || len(cfg.Items) > 6 {
 		panic("ui: MetricBand requires 1-6 Items")
@@ -183,8 +164,6 @@ func MetricBand(cfg MetricBandConfig) render.HTML {
 		if item.Hint != "" {
 			parts = append(parts, render.Tag("dd", map[string]string{"class": "fui-metric-band__hint"}, render.Text(item.Hint)))
 		}
-		// MetricBandItem draws from strings alone, so each item is
-		// always this component's own.
 		items = append(items, html.Div(html.DivConfig{Class: "fui-metric-band__item", ExtraAttrs: html.Attrs{"data-cui-internal": ""}}, parts...))
 	}
 	cls := "fui-metric-band fui-metric-band--" + strconv.Itoa(len(cfg.Items))
@@ -205,20 +184,20 @@ func MetricBand(cfg MetricBandConfig) render.HTML {
 	return metricBandStyle.WrapHTML(render.Tag("dl", attrs, items...))
 }
 
-var recordSummaryStyle = registry.RegisterStyle("ui-record-summary", recordSummaryCSS)
-var metricBandStyle = registry.RegisterStyle("ui-metric-band", metricBandCSS)
+var recordSummaryStyle = registry.LazyStyle{Name: "ui-record-summary", CSS: recordSummaryCSS}
+var metricBandStyle = registry.LazyStyle{Name: "ui-metric-band", CSS: metricBandCSS}
 
-// Knobs (beside the accent and title-size knobs set on the rules):
-// --ui-record-summary-copy-max-width (54rem) caps the copy column.
 func recordSummaryCSS(t style.Theme) string {
 	return style.NewComponentSheet("ui-record-summary", t).
 		Rule("&").Set(
 		"display", "grid",
+		"container-type", "inline-size",
+		"inline-size", "100%",
+		"box-sizing", "border-box",
+		"min-inline-size", "0",
 		"gap", "var(--spacing-lg, 16px)",
 		"padding", "clamp(var(--spacing-lg, 16px), 4vw, var(--spacing-2xl, 32px))",
 		"background", "var(--color-surface, #fff)",
-		// The tone tints the hairline rather than painting a side stripe;
-		// the status pill carries the loud signal.
 		"border", "var(--stroke-thin, 1px) solid color-mix(in oklab, var(--ui-record-summary-accent, var(--color-border, #e4e4e7)) 35%, var(--color-border, #e4e4e7))",
 		"border-radius", "var(--radii-xl, 14px)",
 		"box-shadow", "var(--shadow-xs)",
@@ -227,35 +206,62 @@ func recordSummaryCSS(t style.Theme) string {
 		Rule("&.fui-record-summary--success").Set("--ui-record-summary-accent", "var(--color-success, var(--color-primary, currentColor))").End().
 		Rule("&.fui-record-summary--warning").Set("--ui-record-summary-accent", "var(--color-warning, var(--color-primary, currentColor))").End().
 		Rule("&.fui-record-summary--danger").Set("--ui-record-summary-accent", "var(--color-danger, var(--color-primary, currentColor))").End().
-		Rule(".fui-record-summary__status").Set("display", "flex", "align-items", "center", "min-inline-size", "0").End().
+		Rule(".fui-record-summary__status").Set("display", "flex", "flex-wrap", "wrap", "align-items", "center", "min-inline-size", "0").End().
 		Rule(".fui-record-summary__lead").Set("display", "grid", "gap", "var(--spacing-lg, 16px)", "min-inline-size", "0").End().
 		Rule(".fui-record-summary__lead--with-support").Set("grid-template-columns", "minmax(0, 1fr) minmax(15rem, 0.55fr)", "align-items", "start").End().
-		Rule(".fui-record-summary__copy").Set("display", "grid", "gap", "var(--spacing-sm, 4px)", "max-inline-size", "var(--ui-record-summary-copy-max-width, 54rem)").End().
+		Rule(".fui-record-summary__lead--with-support:not(:has(.fui-record-summary__aside))").Set("grid-template-columns", "minmax(0, 1fr) auto").End().
+		Rule(".fui-record-summary__lead--with-support:not(:has(.fui-record-summary__aside)) .fui-record-summary__support").Set("padding-inline-start", "0", "border-inline-start", "0").End().
+		Rule(".fui-record-summary__copy").Set("display", "grid", "gap", "var(--spacing-sm, 4px)", "min-inline-size", "0", "max-inline-size", "var(--ui-record-summary-copy-max-width, 54rem)").End().
 		Rule(".fui-record-summary__support").Set("display", "grid", "gap", "var(--spacing-md, 8px)", "min-inline-size", "0", "padding-inline-start", "var(--spacing-lg, 16px)", "border-inline-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)", "justify-items", "start").End().
-		Rule(".fui-record-summary__aside").Set("min-inline-size", "0", "max-inline-size", "100%", "color", "var(--color-text-muted, currentColor)").End().
-		Rule(".fui-record-summary__eyebrow").Set("margin", "0", "font-size", "var(--text-sm, 0.875rem)", "font-weight", "{font-weight.medium}", "color", "var(--color-text-muted, currentColor)", "text-transform", "var(--ui-record-summary-eyebrow-case, none)").End().
-		Rule(".fui-record-summary__title").Set("margin", "0", "max-inline-size", "24ch", "font-size", "var(--ui-record-summary-title-size, var(--text-3xl, 1.875rem))", "font-weight", "{font-weight.semibold}", "line-height", "var(--leading-tight, 1.2)", "letter-spacing", "var(--tracking-tighter, -0.03em)", "color", "var(--color-text, currentColor)").End().
-		Rule(".fui-record-summary__description").Set("margin", "0", "max-inline-size", "64ch", "color", "var(--color-text-muted, currentColor)", "line-height", "var(--leading-relaxed, 1.6)").End().
+		Rule(".fui-record-summary__aside").Set("inline-size", "100%", "min-inline-size", "0", "max-inline-size", "100%", "color", "var(--color-text-muted, currentColor)").End().
+		Rule(".fui-record-summary__eyebrow").Set("margin", "0", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-sm, 0.875rem)", "font-weight", "{font-weight.medium}", "color", "var(--color-text-muted, currentColor)", "text-transform", "var(--ui-record-summary-eyebrow-case, none)").End().
+		Rule(".fui-record-summary__title").Set("margin", "0", "min-inline-size", "0", "max-inline-size", "24ch", "overflow-wrap", "anywhere", "font-size", "var(--ui-record-summary-title-size, var(--text-3xl, 1.875rem))", "font-weight", "{font-weight.semibold}", "line-height", "var(--leading-tight, 1.2)", "letter-spacing", "var(--tracking-tighter, -0.03em)", "color", "var(--color-text, currentColor)").End().
+		Rule(".fui-record-summary__description").Set("margin", "0", "min-inline-size", "0", "max-inline-size", "64ch", "overflow-wrap", "anywhere", "color", "var(--color-text-muted, currentColor)", "line-height", "var(--leading-relaxed, 1.6)").End().
 		Rule(".fui-record-summary__highlight").Set("min-inline-size", "0").End().
 		Rule(".fui-record-summary__metrics").Set("min-inline-size", "0").End().
 		Rule(".fui-record-summary__footer").Set("display", "flex", "flex-wrap", "wrap", "align-items", "center", "justify-content", "space-between", "gap", "var(--spacing-md, 8px)", "padding-block-start", "var(--spacing-md, 8px)", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End().
 		Rule(".fui-record-summary__footer-copy").Set("min-inline-size", "0", "color", "var(--color-text-muted, currentColor)").End().
-		Rule(".fui-record-summary__actions").Set("display", "flex", "flex-wrap", "wrap", "align-items", "center", "gap", "var(--spacing-sm, 4px)", "inline-size", "fit-content", "max-inline-size", "100%").End().
+		Rule(".fui-record-summary__actions").Set("display", "flex", "flex-wrap", "wrap", "align-items", "center", "gap", "var(--spacing-md, 8px)", "inline-size", "fit-content", "max-inline-size", "100%").End().
 		Rule(":where(& .fui-record-summary__actions) > [data-cui-comp=\"ui-layout\"]").Set("max-inline-size", "100%").End().
+		Container("", "(max-width: 36rem)", func(s *style.ComponentSheet) {
+			stackRecordSummary(s, "100%")
+		}).
 		Media("(max-width: 720px)", func(s *style.ComponentSheet) {
 			s.Rule("&").Set("gap", "var(--spacing-md, 8px)", "padding", "var(--spacing-lg, 16px)").End()
-			s.Rule(".fui-record-summary__lead--with-support").Set("grid-template-columns", "minmax(0, 1fr)", "gap", "var(--spacing-md, 8px)").End()
-			s.Rule(".fui-record-summary__support").Set("padding-inline-start", "0", "padding-block-start", "var(--spacing-md, 8px)", "border-inline-start", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
-			s.Rule(".fui-record-summary__actions").Set("order", "-1", "inline-size", "100%").End()
-			s.Rule(".fui-record-summary__title").Set("font-size", "var(--ui-record-summary-title-size-mobile, var(--text-2xl, 1.5rem))", "max-inline-size", "18ch").End()
-			s.Rule(".fui-record-summary__footer").Set("align-items", "flex-start", "flex-direction", "column").End()
+			stackRecordSummary(s, "18ch")
 		}).
 		MustBuild()
 }
 
+func stackRecordSummary(s *style.ComponentSheet, titleMax string) {
+	s.Rule(".fui-record-summary__lead--with-support").Set("grid-template-columns", "minmax(0, 1fr)", "gap", "var(--spacing-md, 8px)").End()
+	s.Rule(".fui-record-summary__lead--with-support:not(:has(.fui-record-summary__aside))").Set("grid-template-columns", "minmax(0, 1fr)").End()
+	s.Rule(".fui-record-summary__support").Set("padding-inline-start", "0", "padding-block-start", "var(--spacing-md, 8px)", "border-inline-start", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+	s.Rule(".fui-record-summary__lead--with-support:not(:has(.fui-record-summary__aside)) .fui-record-summary__support").Set("padding-block-start", "0", "border-block-start", "0").End()
+	s.Rule(".fui-record-summary__actions").Set("order", "-1", "inline-size", "100%").End()
+	s.Rule(".fui-record-summary__title").Set("font-size", "var(--ui-record-summary-title-size-mobile, var(--text-2xl, 1.5rem))", "max-inline-size", titleMax).End()
+	s.Rule(".fui-record-summary__footer").Set("align-items", "flex-start", "flex-direction", "column").End()
+}
+
+func stackMetricBand(s *style.ComponentSheet) {
+	s.Rule("&.fui-metric-band--2, &.fui-metric-band--3, &.fui-metric-band--4, &.fui-metric-band--5, &.fui-metric-band--6").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End()
+	s.Rule("&.fui-metric-band .fui-metric-band__item").Set("border-inline-start", "0", "border-inline-end", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+	s.Rule("&.fui-metric-band--5 .fui-metric-band__item:nth-child(n+3), &.fui-metric-band--6 .fui-metric-band__item:nth-child(n+3)").Set("border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+	s.Rule("&:not(.fui-metric-band--1) .fui-metric-band__item:nth-child(odd)").Set("border-inline-end", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+	s.Rule(".fui-metric-band__item:first-child, .fui-metric-band__item:nth-child(2)").Set("border-block-start", "0").End()
+	s.Rule("&.fui-metric-band--3 .fui-metric-band__item:last-child, &.fui-metric-band--5 .fui-metric-band__item:last-child").Set("grid-column", "1 / -1", "align-items", "center", "text-align", "center", "border-inline-end", "0").End()
+}
+
+func stackMetricBandTablet(s *style.ComponentSheet) {
+	s.Rule("&.fui-metric-band--5, &.fui-metric-band--6").Set("grid-template-columns", "repeat(3, minmax(0, 1fr))").End()
+	s.Rule("&.fui-metric-band--5 .fui-metric-band__item, &.fui-metric-band--6 .fui-metric-band__item").Set("border-inline-start", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)", "border-inline-end", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+	s.Rule("&.fui-metric-band--5 .fui-metric-band__item:nth-child(-n+3), &.fui-metric-band--6 .fui-metric-band__item:nth-child(-n+3)").Set("border-block-start", "0").End()
+	s.Rule("&.fui-metric-band--5 .fui-metric-band__item:nth-child(3n), &.fui-metric-band--6 .fui-metric-band__item:nth-child(3n), &.fui-metric-band--5 .fui-metric-band__item:last-child").Set("border-inline-end", "0").End()
+}
+
 func metricBandCSS(t style.Theme) string {
 	return style.NewComponentSheet("ui-metric-band", t).
-		Rule("&").Set("display", "grid", "margin", "0", "padding", "0", "border-block", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End().
+		Rule("&").Set("display", "grid", "min-inline-size", "0", "margin", "0", "padding", "0", "border-block", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End().
 		Rule("&.fui-metric-band--1").Set("grid-template-columns", "1fr").End().
 		Rule("&.fui-metric-band--2").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End().
 		Rule("&.fui-metric-band--3").Set("grid-template-columns", "repeat(3, minmax(0, 1fr))").End().
@@ -264,17 +270,17 @@ func metricBandCSS(t style.Theme) string {
 		Rule("&.fui-metric-band--6").Set("grid-template-columns", "repeat(6, minmax(0, 1fr))").End().
 		Rule(".fui-metric-band__item").Set("display", "flex", "flex-direction", "column", "gap", "var(--spacing-xs, 2px)", "min-inline-size", "0", "padding", "var(--spacing-md, 8px)", "border-inline-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End().
 		Rule(".fui-metric-band__item:first-child").Set("border-inline-start", "0").End().
-		Rule(".fui-metric-band__label").Set("order", "2", "font-size", "var(--text-xs, 0.75rem)", "font-weight", "{font-weight.medium}", "color", "var(--color-text-muted, currentColor)").End().
-		Rule(".fui-metric-band__value").Set("order", "1", "margin", "0", "font-size", "var(--text-lg, 1.125rem)", "font-weight", "{font-weight.semibold}", "font-variant-numeric", "tabular-nums", "color", "var(--color-text, currentColor)").End().
-		Rule(".fui-metric-band__hint").Set("order", "3", "margin", "0", "font-size", "var(--text-xs, 0.75rem)", "color", "var(--color-text-muted, currentColor)").End().
-		Media("(max-width: 720px)", func(s *style.ComponentSheet) {
-			s.Rule("&.fui-metric-band--2, &.fui-metric-band--3, &.fui-metric-band--4, &.fui-metric-band--5, &.fui-metric-band--6").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End()
-			s.Rule(".fui-metric-band__item").Set("border-inline-start", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
-			// Column divider for the two-up phone grid. A single-item band's
-			// sole item is odd AND full-width, no divider to paint.
-			s.Rule("&:not(.fui-metric-band--1) .fui-metric-band__item:nth-child(odd)").Set("border-inline-end", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
-			s.Rule(".fui-metric-band__item:first-child, .fui-metric-band__item:nth-child(2)").Set("border-block-start", "0").End()
-			s.Rule("&.fui-metric-band--3 .fui-metric-band__item:last-child, &.fui-metric-band--5 .fui-metric-band__item:last-child").Set("grid-column", "1 / -1", "align-items", "center", "text-align", "center", "border-inline-end", "0").End()
+		Rule(".fui-metric-band__label").Set("order", "2", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-xs, 0.75rem)", "font-weight", "{font-weight.medium}", "color", "var(--color-text-muted, currentColor)").End().
+		Rule(".fui-metric-band__value").Set("order", "1", "margin", "0", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-lg, 1.125rem)", "font-weight", "{font-weight.semibold}", "font-variant-numeric", "tabular-nums", "color", "var(--color-text, currentColor)").End().
+		Rule(".fui-metric-band__hint").Set("order", "3", "margin", "0", "min-inline-size", "0", "overflow-wrap", "anywhere", "font-size", "var(--text-xs, 0.75rem)", "color", "var(--color-text-muted, currentColor)").End().
+		Container("", "(min-width: 32.01rem) and (max-width: 40rem)", stackMetricBandTablet).
+		Container("", "(min-width: 32.01rem) and (max-width: 38rem)", func(s *style.ComponentSheet) {
+			s.Rule("&.fui-metric-band--4").Set("grid-template-columns", "repeat(2, minmax(0, 1fr))").End()
+			s.Rule("&.fui-metric-band--4 .fui-metric-band__item").Set("border-inline-start", "0", "border-block-start", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+			s.Rule("&.fui-metric-band--4 .fui-metric-band__item:nth-child(odd)").Set("border-inline-end", "var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)").End()
+			s.Rule("&.fui-metric-band--4 .fui-metric-band__item:first-child, &.fui-metric-band--4 .fui-metric-band__item:nth-child(2)").Set("border-block-start", "0").End()
 		}).
+		Container("", "(max-width: 32rem)", stackMetricBand).
+		Media("(max-width: 720px)", stackMetricBand).
 		MustBuild()
 }

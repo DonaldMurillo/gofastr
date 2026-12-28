@@ -1,126 +1,12 @@
-// Package settlectx catches an outcome write (ack, nack, settle, record,
-// mark) made on the same cancellable context the unit of work it records
-// just ran under.
-//
-// The bug: a worker runs a handler under ctx, the handler returns, and
-// the worker records the outcome on that same ctx. ctx is the app's
-// lifecycle context (cancelled by Shutdown before the drainers join) or a
-// request's context (cancelled when the handler returns). When the
-// cancel lands while the handler runs, the handler's effects happen, the
-// outcome write fails at once with context.Canceled, and the work is
-// re-run after the lease expires: at-least-once becomes a second email
-// or a second charge on every deploy. Found by the 2026-10-27 bug bash,
-// one ledger entry per surface:
-//   - B29: DBQueue.workerLoop settles with q.fail(ctx, …) and
-//     q.Ack(ctx, job) after q.runHandler(ctx, h, job)
-//     (battery/queue/db.go:1220,1225), ctx the app context;
-//   - B35: ProcessInbound writes the processed and failed marks with
-//     store.UpdateEnvelope(ctx, …) after fn(ctx, *env)
-//     (battery/webhook/inbound.go:432,446);
-//   - U51: RunBulkJob checkpoints a chunk with store.Settle(ctx, …)
-//     after u.runBulk(cctx, …) (framework/entityui/bulk.go:971);
-//   - M19: runSeedsBody records the seed with recordSeeded(ctx, …) after
-//     cfg.Seed(seedCtx, db) (framework/migrate/seed.go:270).
-//
-// The fix spelling is the outbox relay's settleContext
-// (framework/outbox/relay.go:233): context.WithTimeout(
-// context.WithoutCancel(ctx), settleTimeout). WithoutCancel keeps the
-// values and drops the cancel; the timeout bounds the write so a dead
-// database cannot hold Stop. The unbounded detach is its own failure
-// (B27: battery/webhook's saveDelivery settled under a bare
-// context.Background(), so a blocked UPDATE outlived Stop), and the rule
-// reports it too when it follows a callback.
-//
-// Shape, within one function body (a declaration or a literal, each on
-// its own):
-//   - the WORK is a call that runs a caller-supplied callback under a
-//     live context: a call of a func-typed value (a parameter, a field, a
-//     map entry; not a local bound to a func literal in the same body),
-//     or a call to a function that does so under the context parameter
-//     it is handed. That second kind is computed to a fixed point inside
-//     the package and exported as a runsCallback fact, so
-//     q.runHandler → invokeRecovering → h(ctx, job) and RunBulkJob →
-//     runBulk → runAppAction → runAction → a.Run(ctx, …) both count;
-//   - the SETTLE is a later call (or a deferred one anywhere in the body)
-//     whose only result is error, that takes a context resolving to the
-//     same root the work ran under, and that is outcome-shaped: its name
-//     leads with ack, nack, settle, complete, finish, checkpoint, record,
-//     mark or fail (camel-case first word: recordSeeded, MarkDone), or it
-//     writes a record whose Status/State field was set after the work
-//     returned (B35's UpdateEnvelope(ctx, done) with done.Status set
-//     between), or a composite literal with a Status/State key.
-//
-// "Same root" follows locals through their latest assignment: a
-// derivation (WithValue, WithCancel, a tracer's Start, a principal
-// attach) keeps its parent's root; r.Context() roots at r; a struct
-// field holding a context is its own root. context.WithoutCancel ends
-// the chain. A same-package or imported function that returns a context
-// and calls WithoutCancel exports a detaches fact: with a
-// WithTimeout/WithDeadline call in it too, it is the detached, bounded
-// fix; without one, the unbounded-detach report applies.
-//
-// Silent postures, deliberately:
-//   - the settle ctx is detached and bounded: WithTimeout/WithDeadline
-//     over WithoutCancel, inline, through a reassigned local, or through
-//     a detaches helper (the outbox settleContext);
-//   - WithTimeout over context.Background(): bounded, and not the
-//     shutdown bug (it drops the values, which is the caller's call);
-//   - an outcome write before the work (the processing claim B35 makes
-//     with MarkEnvelopeProcessing before fn), or a Status set before the
-//     work: claiming is not recording an outcome;
-//   - work that is the function's own code: a local func literal, a
-//     declared function that never invokes a callback, an interface
-//     method (a store call is not a handler call);
-//   - a spawned `go fn(ctx)`: the work has not returned;
-//   - a callback and a settle on different roots;
-//   - a settle that is handed the same transaction (*sql.Tx or a type
-//     named Tx) as the work: they commit or roll back together;
-//   - outcome-named calls that return more than an error (a lookup, a
-//     renderer) and calls with no outcome name and no status write;
-//   - _test.go files.
-//
-// The 2026-11 lifecycle round added three arms.
-//
-// Hand-backs (0b23d8584): DBQueue.workerLoop claimed a job with
-// q.dequeue(ctx, …), found its type gated, and handed it back with
-// `_ = q.release(ctx, job)` on the worker's own context; a shutdown in
-// between failed the UPDATE and the row stayed claimed, its attempt
-// spent. A claim-named call (claim, dequeue, acquire, lease, lock,
-// reserve) is work too, and the call that hands the claim back
-// (release, handBack, requeue, unlock) on the claim's root is its
-// outcome: "claiming is not recording an outcome", but releasing a
-// claim is. Only a hand-back settles a claim (a mark after a claim is
-// the claim's own bookkeeping). requeue and hand* also settle after a
-// callback; release and unlock do not, because framework/crud's
-// releaseObjects frees stored media inside the write it follows.
-//
-// Audit events (79cc5197, 9eaba945): battery/auth emitted its
-// SecurityEvent on the request's context after the change the event
-// records, so a client that hung up between the two cancelled the audit
-// write and the change left no row. The audit arm fires on an interface
-// method on a *Sink/*Auditor value, or one named *Event or *Audit*, handed
-// a context rooted at r.Context() after an earlier call on that same root
-// (the change). A helper that forwards its context parameter, still
-// cancellable, to such a sink exports an audits fact (to a fixed point,
-// so emitSecurity → deliverAudit → sink chains), and the report lands
-// once, on the innermost sink call, naming the caller that hands it the
-// request context. A helper that detaches first (deliverAudit after the
-// fix) hands the sink no live context, carries no fact, and so its
-// callers are quiet.
-//
-// Unbounded detach to a host (d799883c): 79cc5197 itself handed the sink
-// context.WithoutCancel(ctx) with no bound, so a host sink that blocked
-// held the auth handler as long as its remote did. Any method on an
-// exported, non-standard-library interface handed WithoutCancel with no
-// WithTimeout/WithDeadline over it is reported. An unexported interface is
-// a package's own seam over its drivers (framework/migrate's execQueryer)
-// and stays quiet.
-//
-// Out of reach, and so not in the rule: B25, where the work (a committed
-// HTTP write) and the publish (webhook.Bridge's mgr.Publish(ctx, …),
-// battery/webhook/bridge.go:110) sit in different functions joined by
-// the event bus's EmitAsync, and B27 itself, whose saveDelivery has no
-// context and no callback in its body.
+// Package settlectx reports an outcome write (an ack, a settle, a record,
+// a mark, a claim's hand-back) made on the same cancellable context the
+// work it records just ran under: when shutdown or the request's end
+// cancels that context, the work has happened, the write fails, and the
+// work runs again. It also reports an audit event written on the request's
+// context after the change it records, and a host interface handed
+// context.WithoutCancel with no bound. Record the outcome under
+// context.WithTimeout(context.WithoutCancel(ctx), d), as core/settle's
+// Context does.
 package settlectx
 
 import (
@@ -130,11 +16,13 @@ import (
 	"go/types"
 	"maps"
 	"slices"
-	"strings"
-	"unicode"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/cfg"
 	"golang.org/x/tools/go/types/typeutil"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/facts"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -146,37 +34,28 @@ var Analyzer = &analysis.Analyzer{
 
 const advice = "record the outcome under a detached, bounded context: context.WithTimeout(context.WithoutCancel(ctx), d)"
 
-// runsCallback marks a function that invokes a caller-supplied callback
-// (a func-typed value) under the context parameters at these argument
-// indexes, directly or through another runsCallback function.
 type runsCallback struct{ Index []int }
 
-func (*runsCallback) AFact() {}
-
+func (*runsCallback) AFact()           {}
 func (f *runsCallback) String() string { return fmt.Sprintf("runsCallback%v", f.Index) }
+func (f *runsCallback) indexes() []int { return f.Index }
 
-// detaches marks a function that returns a context and calls
-// context.WithoutCancel; Bounded when it also calls context.WithTimeout
-// or WithDeadline (the outbox settleContext helper).
-type detaches struct{ Bounded bool }
+type detaches struct{ Results []detachedResult }
 
-func (*detaches) AFact() {}
+type detachedResult struct {
+	Index   int
+	Bounded bool
+}
 
-func (f *detaches) String() string { return fmt.Sprintf("detaches(bounded=%t)", f.Bounded) }
+func (*detaches) AFact()           {}
+func (f *detaches) String() string { return fmt.Sprintf("detaches%v", f.Results) }
 
 func run(pass *analysis.Pass) (any, error) {
-	var fns []*ast.FuncDecl
-	for _, f := range pass.Files {
-		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
-				fns = append(fns, fn)
-			}
-		}
-	}
+	fns := allFuncDecls(pass)
 	a := &analyzer{
 		pass:       pass,
 		runs:       map[*types.Func]map[int]bool{},
-		detaching:  map[*types.Func]bool{},
+		detaching:  map[*types.Func][]detachedResult{},
 		audit:      map[*types.Func]map[int]bool{},
 		auditSinks: map[*types.Func][]*ast.CallExpr{},
 		auditUses:  map[*types.Func]token.Pos{},
@@ -185,217 +64,457 @@ func run(pass *analysis.Pass) (any, error) {
 	a.collectDetaching(fns)
 	a.collectRuns(fns)
 	a.collectAudits(fns)
-	for _, obj := range slices.SortedFunc(maps.Keys(a.detaching), byPos) {
-		pass.ExportObjectFact(obj, &detaches{Bounded: a.detaching[obj]})
+	a.exportFacts()
+	a.checkAllBodies(fns)
+	a.reportAuditHelpers()
+	return nil, nil
+}
+
+func allFuncDecls(pass *analysis.Pass) []*ast.FuncDecl {
+	var fns []*ast.FuncDecl
+	for _, f := range pass.Files {
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+				fns = append(fns, fn)
+			}
+		}
 	}
-	for _, obj := range slices.SortedFunc(maps.Keys(a.runs), byPos) {
-		pass.ExportObjectFact(obj, &runsCallback{Index: slices.Sorted(maps.Keys(a.runs[obj]))})
+	return fns
+}
+
+func (a *analyzer) exportFacts() {
+	det := map[*types.Func]*detaches{}
+	for obj, res := range a.detaching {
+		det[obj] = &detaches{Results: res}
 	}
-	for _, obj := range slices.SortedFunc(maps.Keys(a.audit), byPos) {
-		pass.ExportObjectFact(obj, &audits{Index: slices.Sorted(maps.Keys(a.audit[obj]))})
+	facts.ExportSorted(a.pass, det)
+
+	runs := map[*types.Func]*runsCallback{}
+	for obj, idx := range a.runs {
+		runs[obj] = &runsCallback{Index: slices.Sorted(maps.Keys(idx))}
 	}
+	facts.ExportSorted(a.pass, runs)
+
+	aud := map[*types.Func]*audits{}
+	for obj, idx := range a.audit {
+		aud[obj] = &audits{Index: slices.Sorted(maps.Keys(idx))}
+	}
+	facts.ExportSorted(a.pass, aud)
+}
+
+func (a *analyzer) checkAllBodies(fns []*ast.FuncDecl) {
 	for _, fn := range fns {
-		if strings.HasSuffix(pass.Fset.Position(fn.Pos()).Filename, "_test.go") {
+		if !astx.InTestFile(a.pass, fn) {
+			a.checkRootBody(fn.Body)
+		}
+	}
+	for _, f := range astx.ProdFiles(a.pass) {
+		a.checkPackageVarLits(f)
+	}
+}
+
+func (a *analyzer) checkRootBody(body *ast.BlockStmt) {
+	r := a.newResolver(body)
+	a.checkBody(r, body)
+	a.checkAudit(r, body)
+	ast.Inspect(body, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
+			a.checkBody(r, lit.Body)
+			a.checkAudit(r, lit.Body)
+		}
+		return true
+	})
+}
+
+func (a *analyzer) checkPackageVarLits(f *ast.File) {
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok {
 			continue
 		}
-		r := a.newResolver(fn.Body)
-		a.checkBody(r, fn.Body)
-		a.checkAudit(r, fn.Body)
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.FuncLit); ok {
-				a.checkBody(r, lit.Body)
-				a.checkAudit(r, lit.Body)
+		for _, spec := range gd.Specs {
+			if vs, ok := spec.(*ast.ValueSpec); ok {
+				a.checkValueSpecLits(vs)
+			}
+		}
+	}
+}
+
+func (a *analyzer) checkValueSpecLits(vs *ast.ValueSpec) {
+	for _, value := range vs.Values {
+		ast.Inspect(value, func(node ast.Node) bool {
+			if lit, ok := node.(*ast.FuncLit); ok && lit.Body != nil {
+				a.checkRootBody(lit.Body)
+				return false
 			}
 			return true
 		})
 	}
-	a.reportAuditHelpers()
-	return nil, nil
 }
 
 func byPos(a, b *types.Func) int { return int(a.Pos() - b.Pos()) }
 
 type analyzer struct {
-	pass      *analysis.Pass
-	runs      map[*types.Func]map[int]bool
-	detaching map[*types.Func]bool // value: bounded
-	audit     map[*types.Func]map[int]bool
-	// auditSinks: per local audits function, its direct sink calls.
+	pass       *analysis.Pass
+	runs       map[*types.Func]map[int]bool
+	detaching  map[*types.Func][]detachedResult
+	audit      map[*types.Func]map[int]bool
 	auditSinks map[*types.Func][]*ast.CallExpr
-	// auditUses: per local audits function, the first caller that hands it
-	// a request context after a change (reported at the helper's sink).
-	auditUses map[*types.Func]token.Pos
-	// reported: calls already reported, so two arms never report one.
-	reported map[token.Pos]bool
+	auditUses  map[*types.Func]token.Pos
+	reported   map[token.Pos]bool
 }
-
-// ---- context classification ----
 
 type kind int
 
 const (
-	unknown  kind = iota
-	live          // descends from a cancellable root
-	detached      // context.WithoutCancel on the chain
-	fresh         // context.Background / context.TODO
+	unknown kind = iota
+	live
+	detached
+	fresh
 )
 
 type state struct {
 	kind    kind
-	root    types.Object // live only
-	bounded bool         // detached or fresh: a timeout/deadline on the chain
+	root    types.Object
+	bounded bool
 }
 
 type assign struct {
-	end token.Pos
-	rhs ast.Expr
+	at     ast.Node
+	rhs    ast.Expr
+	result int
 }
 
-// resolver answers "what context does this expression hold here" for one
-// top-level function body, nested literals included.
 type resolver struct {
-	a       *analyzer
-	assigns map[types.Object][]assign
-	// closures are locals bound to a func literal in this body: the
-	// function's own code, not a caller-supplied callback.
+	a        *analyzer
+	assigns  map[types.Object][]assign
+	reaching func(types.Object, ast.Node) []assign
+	litInput func(types.Object, int) state
 	closures map[types.Object]bool
 }
 
 func (a *analyzer) newResolver(body *ast.BlockStmt) *resolver {
 	r := &resolver{a: a, assigns: map[types.Object][]assign{}, closures: map[types.Object]bool{}}
-	info := a.pass.TypesInfo
-	add := func(id *ast.Ident, rhs ast.Expr, end token.Pos) {
-		obj := info.Defs[id]
-		if obj == nil {
-			obj = info.Uses[id]
-		}
-		if obj == nil {
-			return
-		}
-		if _, ok := ast.Unparen(rhs).(*ast.FuncLit); ok && rhs != nil {
-			r.closures[obj] = true
-		}
-		if !isContext(obj.Type()) {
-			return
-		}
-		r.assigns[obj] = append(r.assigns[obj], assign{end: end, rhs: rhs})
-	}
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.AssignStmt:
-			for i, lhs := range n.Lhs {
-				id, ok := ast.Unparen(lhs).(*ast.Ident)
-				if !ok {
-					continue
-				}
-				var rhs ast.Expr
-				if len(n.Rhs) == len(n.Lhs) {
-					rhs = n.Rhs[i]
-				} else if len(n.Rhs) == 1 {
-					rhs = n.Rhs[0]
-				}
-				add(id, rhs, n.End())
-			}
-		case *ast.ValueSpec:
-			for i, id := range n.Names {
-				var rhs ast.Expr
-				if len(n.Values) == len(n.Names) {
-					rhs = n.Values[i]
-				} else if len(n.Values) == 1 {
-					rhs = n.Values[0]
-				}
-				add(id, rhs, n.End())
-			}
-		}
+		r.recordBindings(n)
 		return true
 	})
 	return r
 }
 
-// classify resolves the context e holds, following the latest assignment
-// to a local before e (straight-line: branches are not split).
+func (r *resolver) recordBindings(n ast.Node) {
+	switch x := n.(type) {
+	case *ast.AssignStmt:
+		for i, lhs := range x.Lhs {
+			if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+				r.recordBinding(id, x.Rhs, i, x)
+			}
+		}
+	case *ast.ValueSpec:
+		for i, id := range x.Names {
+			r.recordBinding(id, x.Values, i, x)
+		}
+	}
+}
+
+func (r *resolver) recordBinding(id *ast.Ident, values []ast.Expr, index int, at ast.Node) {
+	obj := r.a.pass.TypesInfo.ObjectOf(id)
+	if obj == nil {
+		return
+	}
+	rhs, result := assignValueAt(values, index)
+	if rhs != nil {
+		if _, ok := ast.Unparen(rhs).(*ast.FuncLit); ok {
+			r.closures[obj] = true
+		}
+	}
+	if isContext(obj.Type()) {
+		r.assigns[obj] = append(r.assigns[obj], assign{at: at, rhs: rhs, result: result})
+	}
+}
+
+func assignValueAt(values []ast.Expr, index int) (ast.Expr, int) {
+	if len(values) == 1 {
+		return values[0], index
+	}
+	if index < len(values) {
+		return values[index], 0
+	}
+	return nil, 0
+}
+
 func (r *resolver) classify(e ast.Expr, depth int) state {
+	return r.classifyResult(e, 0, depth)
+}
+
+func (r *resolver) classifyResult(e ast.Expr, result, depth int) state {
 	if depth > 10 || e == nil {
 		return state{}
 	}
 	info := r.a.pass.TypesInfo
-	switch e := ast.Unparen(e).(type) {
+	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		obj := info.Uses[e]
-		if obj == nil {
-			obj = info.Defs[e]
-		}
-		v, ok := obj.(*types.Var)
-		if !ok || !isContext(v.Type()) {
-			return state{}
-		}
-		var last *assign
-		for i := range r.assigns[obj] {
-			as := &r.assigns[obj][i]
-			if as.end <= e.Pos() && (last == nil || as.end > last.end) {
-				last = as
-			}
-		}
-		if last == nil {
-			// A parameter or a free variable: a root of its own.
-			return state{kind: live, root: obj}
-		}
-		return r.classify(last.rhs, depth+1)
+		return r.classifyLocal(info.ObjectOf(x), x, depth)
 	case *ast.SelectorExpr:
-		// A context held in a struct field (w.ctx): the field is the root.
-		if sel, ok := info.Selections[e]; ok && sel.Kind() == types.FieldVal && isContext(sel.Obj().Type()) {
-			return state{kind: live, root: sel.Obj()}
+		if fv := astx.FieldOf(r.a.pass, x); fv != nil && isContext(fv.Type()) {
+			return state{kind: live, root: fv}
 		}
-		return state{}
 	case *ast.CallExpr:
-		fn := typeutil.StaticCallee(info, e)
-		if fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == "context" {
-			switch fn.Name() {
-			case "WithoutCancel":
-				return state{kind: detached}
-			case "Background", "TODO":
-				return state{kind: fresh}
-			case "WithTimeout", "WithDeadline", "WithTimeoutCause", "WithDeadlineCause":
-				if len(e.Args) > 0 {
-					s := r.classify(e.Args[0], depth+1)
-					if s.kind == detached || s.kind == fresh {
-						s.bounded = true
-					}
-					return s
-				}
-			}
-		}
-		if fn != nil {
-			if ok, bounded := r.a.detachState(fn); ok {
-				return state{kind: detached, bounded: bounded}
-			}
-		}
-		if !returnsContext(info.TypeOf(e)) {
-			return state{}
-		}
-		// A derivation (WithValue, WithCancel, a tracer's Start, a
-		// principal attach): the result carries its parent's cancellation.
-		for _, arg := range e.Args {
-			if t := info.TypeOf(arg); t != nil && isContext(t) {
-				return r.classify(arg, depth+1)
-			}
-		}
-		// r.Context(): the request is the root.
-		if s, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && s.Sel.Name == "Context" && len(e.Args) == 0 {
-			if id, ok := ast.Unparen(s.X).(*ast.Ident); ok {
-				if obj := info.Uses[id]; obj != nil {
-					return state{kind: live, root: obj}
-				}
-			}
-		}
-		return state{}
+		return r.classifyCall(x, result, depth)
 	}
 	return state{}
 }
 
+func (r *resolver) classifyCall(e *ast.CallExpr, result, depth int) state {
+	info := r.a.pass.TypesInfo
+	if !isContext(callResultType(info, e, result)) {
+		return state{}
+	}
+	fn := typeutil.StaticCallee(info, e)
+	if s, ok := r.classifyContextPkgCall(fn, e, depth); ok {
+		return s
+	}
+	if fn != nil {
+		if ok, bounded := r.a.detachState(fn, result); ok {
+			return state{kind: detached, bounded: bounded}
+		}
+	}
+	if lit, ok := ast.Unparen(e.Fun).(*ast.FuncLit); ok {
+		return r.classifyImmediate(lit, e, result, depth+1)
+	}
+	if s, ok := r.classifyContextArg(e, depth); ok {
+		return s
+	}
+	return r.classifyContextMethod(e)
+}
+
+func callResultType(info *types.Info, e *ast.CallExpr, result int) types.Type {
+	t := info.TypeOf(e)
+	if tuple, ok := t.(*types.Tuple); ok && result < tuple.Len() {
+		return tuple.At(result).Type()
+	}
+	return t
+}
+
+func (r *resolver) classifyContextPkgCall(fn *types.Func, e *ast.CallExpr, depth int) (state, bool) {
+	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "context" {
+		return state{}, false
+	}
+	switch fn.Name() {
+	case "WithoutCancel":
+		return state{kind: detached}, true
+	case "Background", "TODO":
+		return state{kind: fresh}, true
+	case "WithTimeout", "WithDeadline", "WithTimeoutCause", "WithDeadlineCause":
+		if len(e.Args) > 0 {
+			s := r.classify(e.Args[0], depth+1)
+			if s.kind == detached || s.kind == fresh {
+				s.bounded = true
+			}
+			return s, true
+		}
+	}
+	return state{}, false
+}
+
+func (r *resolver) classifyContextArg(e *ast.CallExpr, depth int) (state, bool) {
+	for _, arg := range e.Args {
+		if t := r.a.pass.TypesInfo.TypeOf(arg); t != nil && isContext(t) {
+			return r.classify(arg, depth+1), true
+		}
+	}
+	return state{}, false
+}
+
+func (r *resolver) classifyContextMethod(e *ast.CallExpr) state {
+	s, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr)
+	if !ok || s.Sel.Name != "Context" || len(e.Args) != 0 {
+		return state{}
+	}
+	if id, ok := ast.Unparen(s.X).(*ast.Ident); ok {
+		if obj := r.a.pass.TypesInfo.Uses[id]; obj != nil {
+			return state{kind: live, root: obj}
+		}
+	}
+	return state{}
+}
+
+func (r *resolver) classifyImmediate(lit *ast.FuncLit, call *ast.CallExpr, index, depth int) state {
+	nested := r.a.newResolver(lit.Body)
+	nested.useReturnPaths(lit.Body)
+	sig := r.a.pass.TypesInfo.TypeOf(lit).(*types.Signature)
+	nested.litInput = func(obj types.Object, d int) state {
+		return r.resolveLitInput(lit, call, sig, obj, d)
+	}
+	var result state
+	obj := sig.Results().At(index)
+	for _, ret := range returnStatements(lit.Body) {
+		candidate := nested.classifyReturn(ret, obj, index, depth)
+		if candidate.kind == detached && !candidate.bounded {
+			return candidate
+		}
+		if result.kind == unknown || candidate.kind == detached {
+			result = candidate
+		}
+	}
+	return result
+}
+
+func (r *resolver) resolveLitInput(lit *ast.FuncLit, call *ast.CallExpr, sig *types.Signature, obj types.Object, depth int) state {
+	if obj.Pos() < lit.Pos() || obj.Pos() >= lit.End() {
+		return r.classifyLocal(obj, call, depth)
+	}
+	params := sig.Params()
+	for i := range min(params.Len(), len(call.Args)) {
+		if params.At(i) == obj {
+			return r.classify(call.Args[i], depth)
+		}
+	}
+	return state{}
+}
+
+func (r *resolver) classifyLocal(obj types.Object, use ast.Node, depth int) state {
+	if depth > 10 || obj == nil || !isContext(obj.Type()) {
+		return state{}
+	}
+	if r.reaching != nil {
+		return r.classifyReaching(obj, use, depth)
+	}
+	last := latestAssignBefore(r.assigns[obj], use.Pos())
+	if last == nil {
+		return state{kind: live, root: obj}
+	}
+	return r.classifyResult(last.rhs, last.result, depth+1)
+}
+
+func (r *resolver) classifyReaching(obj types.Object, use ast.Node, depth int) state {
+	values := r.reaching(obj, use)
+	if len(values) == 0 && r.litInput != nil {
+		return r.litInput(obj, depth+1)
+	}
+	var result state
+	for _, value := range values {
+		candidate := r.classifyResult(value.rhs, value.result, depth+1)
+		if candidate.kind == detached && !candidate.bounded {
+			return candidate
+		}
+		if result.kind == unknown || candidate.kind == detached {
+			result = candidate
+		}
+	}
+	return result
+}
+
+func latestAssignBefore(list []assign, pos token.Pos) *assign {
+	var last *assign
+	for i := range list {
+		as := &list[i]
+		if as.at.End() <= pos && (last == nil || as.at.End() > last.at.End()) {
+			last = as
+		}
+	}
+	return last
+}
+
+func returnStatements(body *ast.BlockStmt) []*ast.ReturnStmt {
+	var returns []*ast.ReturnStmt
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			returns = append(returns, n)
+		}
+		return true
+	})
+	return returns
+}
+
+func (r *resolver) classifyReturn(ret *ast.ReturnStmt, result *types.Var, index, depth int) state {
+	switch len(ret.Results) {
+	case 0:
+		return r.classifyLocal(result, ret, depth)
+	case 1:
+		return r.classifyResult(ret.Results[0], index, depth)
+	default:
+		return r.classify(ret.Results[index], depth)
+	}
+}
+
+func (r *resolver) useReturnPaths(body *ast.BlockStmt) {
+	graph := cfg.New(body, func(call *ast.CallExpr) bool {
+		return !astx.IsBuiltin(r.a.pass, call.Fun, "panic")
+	})
+	blocks, preds := indexCFG(graph)
+	r.reaching = func(obj types.Object, use ast.Node) []assign {
+		return traceReaching(r.assigns[obj], blocks, preds, blocks[use], use.Pos())
+	}
+}
+
+func indexCFG(graph *cfg.CFG) (map[ast.Node]*cfg.Block, map[*cfg.Block][]*cfg.Block) {
+	blocks := map[ast.Node]*cfg.Block{}
+	preds := map[*cfg.Block][]*cfg.Block{}
+	for _, block := range graph.Blocks {
+		if !block.Live {
+			continue
+		}
+		for _, next := range block.Succs {
+			preds[next] = append(preds[next], block)
+		}
+		indexBlockNodes(block, blocks)
+	}
+	return blocks, preds
+}
+
+func indexBlockNodes(block *cfg.Block, blocks map[ast.Node]*cfg.Block) {
+	for _, node := range block.Nodes {
+		ast.Inspect(node, func(n ast.Node) bool {
+			if _, nested := n.(*ast.FuncLit); nested {
+				return false
+			}
+			if n != nil {
+				blocks[n] = block
+			}
+			return true
+		})
+	}
+}
+
+func traceReaching(list []assign, blocks map[ast.Node]*cfg.Block, preds map[*cfg.Block][]*cfg.Block, start *cfg.Block, before token.Pos) []assign {
+	var values []assign
+	seen := map[*cfg.Block]bool{}
+	var trace func(*cfg.Block, token.Pos)
+	trace = func(block *cfg.Block, pos token.Pos) {
+		if block == nil {
+			return
+		}
+		if a, ok := latestAssignInBlock(list, blocks, block, pos); ok {
+			values = append(values, a)
+			return
+		}
+		for _, pred := range preds[block] {
+			if !seen[pred] {
+				seen[pred] = true
+				trace(pred, token.NoPos)
+			}
+		}
+	}
+	trace(start, before)
+	return values
+}
+
+func latestAssignInBlock(list []assign, blocks map[ast.Node]*cfg.Block, block *cfg.Block, before token.Pos) (assign, bool) {
+	for i := len(list) - 1; i >= 0; i-- {
+		a := list[i]
+		if blocks[a.at] == block && (!before.IsValid() || a.at.End() <= before) {
+			return a, true
+		}
+	}
+	return assign{}, false
+}
+
 func isContext(t types.Type) bool {
-	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "context" && n.Obj().Name() == "Context"
+	return astx.IsNamed(types.Unalias(t), "context", "Context")
 }
 
 func returnsContext(t types.Type) bool {
@@ -413,170 +532,173 @@ func returnsContext(t types.Type) bool {
 	return isContext(t)
 }
 
-// ---- facts ----
-
-// detachState reports whether fn returns a detached context and whether
-// that context is bounded.
-func (a *analyzer) detachState(fn *types.Func) (isDetach, bounded bool) {
+func (a *analyzer) detachState(fn *types.Func, index int) (isDetach, bounded bool) {
 	fn = fn.Origin()
-	if b, ok := a.detaching[fn]; ok {
-		return true, b
+	results := a.detaching[fn]
+	if fn.Pkg() != a.pass.Pkg {
+		fact, ok := facts.HasFact[detaches](a.pass, fn)
+		if !ok {
+			return false, false
+		}
+		results = fact.Results
 	}
-	if fn.Pkg() == a.pass.Pkg {
-		return false, false
+	for _, result := range results {
+		if result.Index == index {
+			return true, result.Bounded
+		}
 	}
-	var f detaches
-	if !a.pass.ImportObjectFact(fn, &f) {
-		return false, false
-	}
-	return true, f.Bounded
+	return false, false
 }
 
-// collectDetaching finds the local functions that return a context built
-// on context.WithoutCancel, and whether a timeout or deadline bounds it.
+type contextHelper struct {
+	fn       *types.Func
+	resolver *resolver
+	returns  []*ast.ReturnStmt
+}
+
 func (a *analyzer) collectDetaching(fns []*ast.FuncDecl) {
+	helpers := a.buildContextHelpers(fns)
+	facts.Fixpoint(0, func() bool {
+		changed := false
+		for _, h := range helpers {
+			if res := h.detachedResults(); len(res) != 0 && !slices.Equal(a.detaching[h.fn], res) {
+				a.detaching[h.fn] = res
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+func (a *analyzer) buildContextHelpers(fns []*ast.FuncDecl) []contextHelper {
+	var helpers []contextHelper
 	for _, fn := range fns {
 		obj, ok := a.pass.TypesInfo.Defs[fn.Name].(*types.Func)
 		if !ok || !returnsContext(obj.Signature().Results()) {
 			continue
 		}
-		var detach, bound bool
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			f := typeutil.StaticCallee(a.pass.TypesInfo, c)
-			if f == nil || f.Pkg() == nil || f.Pkg().Path() != "context" {
-				return true
-			}
-			switch f.Name() {
-			case "WithoutCancel":
-				detach = true
-			case "WithTimeout", "WithDeadline", "WithTimeoutCause", "WithDeadlineCause":
-				bound = true
-			}
-			return true
-		})
-		if detach {
-			a.detaching[obj] = bound
-		}
+		r := a.newResolver(fn.Body)
+		r.useReturnPaths(fn.Body)
+		helpers = append(helpers, contextHelper{fn: obj, resolver: r, returns: returnStatements(fn.Body)})
 	}
+	return helpers
 }
 
-// runsIndexes returns the argument indexes at which fn invokes a callback
-// under the passed context.
-func (a *analyzer) runsIndexes(fn *types.Func) map[int]bool {
-	fn = fn.Origin()
-	if idx, ok := a.runs[fn]; ok {
-		return idx
-	}
-	if fn.Pkg() == a.pass.Pkg {
-		return nil
-	}
-	var f runsCallback
-	if !a.pass.ImportObjectFact(fn, &f) {
-		return nil
-	}
-	out := map[int]bool{}
-	for _, i := range f.Index {
-		out[i] = true
+func (h contextHelper) detachedResults() []detachedResult {
+	var out []detachedResult
+	results := h.fn.Signature().Results()
+	for i := range results.Len() {
+		obj := results.At(i)
+		if !isContext(obj.Type()) {
+			continue
+		}
+		if detach, bounded := h.classifyResultIndex(obj, i); detach {
+			out = append(out, detachedResult{Index: i, Bounded: bounded})
+		}
 	}
 	return out
 }
 
-// collectRuns computes, to a fixed point, the local functions that run a
-// callback under one of their context parameters.
-func (a *analyzer) collectRuns(fns []*ast.FuncDecl) {
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range fns {
-			obj, ok := a.pass.TypesInfo.Defs[fn.Name].(*types.Func)
-			if !ok {
-				continue
-			}
-			params := map[types.Object]int{}
-			i := 0
-			for _, field := range fn.Type.Params.List {
-				if len(field.Names) == 0 {
-					i++
-					continue
-				}
-				for _, id := range field.Names {
-					if po := a.pass.TypesInfo.Defs[id]; po != nil && isContext(po.Type()) {
-						params[po] = i
-					}
-					i++
-				}
-			}
-			if len(params) == 0 {
-				continue
-			}
-			r := a.newResolver(fn.Body)
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				for _, root := range a.workRoots(r, call) {
-					pi, ok := params[root]
-					if !ok || a.runs[obj][pi] {
-						continue
-					}
-					if a.runs[obj] == nil {
-						a.runs[obj] = map[int]bool{}
-					}
-					a.runs[obj][pi] = true
-					changed = true
-				}
-				return true
-			})
+func (h contextHelper) classifyResultIndex(obj *types.Var, i int) (detach, bounded bool) {
+	bounded = true
+	for _, ret := range h.returns {
+		if returned := h.resolver.classifyReturn(ret, obj, i, 0); returned.kind == detached {
+			detach = true
+			bounded = bounded && returned.bounded
 		}
 	}
+	return detach, bounded
 }
 
-// workRoots returns the live context roots under which call runs a
-// callback: a call of a func-typed value with a live context argument,
-// or a call to a runsCallback function at one of its indexes.
+func (a *analyzer) runsIndexes(fn *types.Func) map[int]bool {
+	return a.factIndexes(fn, a.runs, new(runsCallback))
+}
+
+func (a *analyzer) collectRuns(fns []*ast.FuncDecl) {
+	facts.Fixpoint(0, func() bool {
+		changed := false
+		for _, fn := range fns {
+			if a.scanFuncRuns(fn) {
+				changed = true
+			}
+		}
+		return changed
+	})
+}
+
+func (a *analyzer) scanFuncRuns(fn *ast.FuncDecl) bool {
+	obj, ok := a.pass.TypesInfo.Defs[fn.Name].(*types.Func)
+	if !ok {
+		return false
+	}
+	params := ctxParams(a.pass, fn)
+	if len(params) == 0 {
+		return false
+	}
+	r := a.newResolver(fn.Body)
+	changed := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if a.markRunRoots(obj, params, a.workRoots(r, call)) {
+				changed = true
+			}
+		}
+		return true
+	})
+	return changed
+}
+
+func (a *analyzer) markRunRoots(obj *types.Func, params map[types.Object]int, roots []types.Object) bool {
+	changed := false
+	for _, root := range roots {
+		pi, ok := params[root]
+		if !ok || a.runs[obj][pi] {
+			continue
+		}
+		if a.runs[obj] == nil {
+			a.runs[obj] = map[int]bool{}
+		}
+		a.runs[obj][pi] = true
+		changed = true
+	}
+	return changed
+}
+
 func (a *analyzer) workRoots(r *resolver, call *ast.CallExpr) []types.Object {
 	info := a.pass.TypesInfo
 	var idx map[int]bool
 	if isFuncValueCall(info, call) && !r.isClosure(call) {
-		idx = nil // every context argument counts
+		idx = nil
 	} else if fn := typeutil.StaticCallee(info, call); fn != nil {
-		idx = a.runsIndexes(fn)
-		if len(idx) == 0 {
+		if idx = a.runsIndexes(fn); len(idx) == 0 {
 			return nil
 		}
 	} else {
 		return nil
 	}
+	return liveContextArgRoots(info, r, call.Args, idx)
+}
+
+func liveContextArgRoots(info *types.Info, r *resolver, args []ast.Expr, idx map[int]bool) []types.Object {
 	var roots []types.Object
-	for i, arg := range call.Args {
+	for i, arg := range args {
 		if idx != nil && !idx[i] {
 			continue
 		}
-		t := info.TypeOf(arg)
-		if t == nil || !isContext(t) {
-			continue
-		}
-		if s := r.classify(arg, 0); s.kind == live {
-			roots = append(roots, s.root)
+		if t := info.TypeOf(arg); t != nil && isContext(t) {
+			if s := r.classify(arg, 0); s.kind == live {
+				roots = append(roots, s.root)
+			}
 		}
 	}
 	return roots
 }
 
-// isClosure reports whether call invokes a local bound to a func literal
-// in this body.
 func (r *resolver) isClosure(call *ast.CallExpr) bool {
 	id, ok := ast.Unparen(call.Fun).(*ast.Ident)
 	return ok && r.closures[r.a.pass.TypesInfo.Uses[id]]
 }
 
-// isFuncValueCall reports whether call invokes a func-typed value (a
-// parameter, local, or field holding a callback) rather than a declared
-// function or method.
 func isFuncValueCall(info *types.Info, call *ast.CallExpr) bool {
 	tv, ok := info.Types[call.Fun]
 	if !ok || tv.IsType() || tv.IsBuiltin() {
@@ -596,21 +718,16 @@ func isFuncValueCall(info *types.Info, call *ast.CallExpr) bool {
 		_, isVar := info.Uses[f.Sel].(*types.Var)
 		return isVar
 	case *ast.IndexExpr:
-		// handlers[name](ctx, …)
 		_, isFunc := typeutil.Callee(info, call).(*types.Func)
 		return !isFunc
 	}
 	return false
 }
 
-// ---- detection ----
-
 type work struct {
 	end   token.Pos
 	roots []types.Object
 	call  *ast.CallExpr
-	// claim: the work is a claim (dequeue, acquire, lease, lock), not a
-	// callback. Only a hand-back (release, requeue, unlock) settles it.
 	claim bool
 }
 
@@ -620,114 +737,118 @@ type candidate struct {
 	deferred bool
 }
 
-// checkBody walks one function body (not its nested literals) and reports
-// a settle call whose context is the same live root a callback ran under
-// earlier in the body, or a detached context with no bound.
 func (a *analyzer) checkBody(r *resolver, body *ast.BlockStmt) {
-	info := a.pass.TypesInfo
+	works, cands := a.collectWorksAndCands(r, body)
+	if len(works) == 0 {
+		return
+	}
+	statusAt := statusWrites(a.pass.TypesInfo, body)
+	for _, c := range cands {
+		a.matchCandidate(r, c, works, statusAt)
+	}
+}
+
+func (a *analyzer) collectWorksAndCands(r *resolver, body *ast.BlockStmt) ([]work, []candidate) {
 	var works []work
 	var cands []candidate
-	var visit func(n ast.Node, deferred, spawned bool)
-	visit = func(n ast.Node, deferred, spawned bool) {
-		ast.Inspect(n, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.FuncLit:
+	var visit func(n ast.Node, deferred bool)
+	visit = func(n ast.Node, deferred bool) {
+		ast.Inspect(n, func(cur ast.Node) bool {
+			switch x := cur.(type) {
+			case *ast.FuncLit, *ast.GoStmt:
 				return false
 			case *ast.DeferStmt:
-				visit(n.Call, true, false)
-				return false
-			case *ast.GoStmt:
-				// The spawned call has not returned when the next
-				// statement runs: neither the work nor its settle.
+				visit(x.Call, true)
 				return false
 			case *ast.CallExpr:
-				if roots := a.workRoots(r, n); len(roots) > 0 {
-					if !deferred && !spawned {
-						works = append(works, work{end: n.End(), roots: roots, call: n})
-					}
-					return true
-				}
-				if roots := a.claimRoots(r, n); len(roots) > 0 && !deferred && !spawned {
-					works = append(works, work{end: n.End(), roots: roots, call: n, claim: true})
-				}
-				fn := typeutil.StaticCallee(info, n)
-				if fn == nil {
-					if f, ok := typeutil.Callee(info, n).(*types.Func); ok {
-						fn = f // interface method
-					}
-				}
-				if fn != nil && errorOnly(fn) {
-					cands = append(cands, candidate{call: n, fn: fn, deferred: deferred})
-				}
+				a.classifyBodyCall(r, x, deferred, &works, &cands)
 			}
 			return true
 		})
 	}
-	visit(body, false, false)
-	if len(works) == 0 {
+	visit(body, false)
+	return works, cands
+}
+
+func (a *analyzer) classifyBodyCall(r *resolver, call *ast.CallExpr, deferred bool, works *[]work, cands *[]candidate) {
+	if roots := a.workRoots(r, call); len(roots) > 0 {
+		if !deferred {
+			*works = append(*works, work{end: call.End(), roots: roots, call: call})
+		}
 		return
 	}
-	statusAt := statusWrites(info, body)
-	for _, c := range cands {
-		// Nearest work first, so the report names the callback that
-		// just returned.
-		for _, w := range slices.Backward(works) {
-			if !c.deferred && w.end > c.call.Pos() {
-				continue
-			}
-			if a.consider(r, c, w, statusAt) {
-				break
-			}
+	if roots := a.claimRoots(r, call); len(roots) > 0 && !deferred {
+		*works = append(*works, work{end: call.End(), roots: roots, call: call, claim: true})
+	}
+	if fn := callFunc(a.pass.TypesInfo, call); fn != nil && errorOnly(fn) {
+		*cands = append(*cands, candidate{call: call, fn: fn, deferred: deferred})
+	}
+}
+
+func callFunc(info *types.Info, call *ast.CallExpr) *types.Func {
+	if fn := typeutil.StaticCallee(info, call); fn != nil {
+		return fn
+	}
+	fn, _ := typeutil.Callee(info, call).(*types.Func)
+	return fn
+}
+
+func (a *analyzer) matchCandidate(r *resolver, c candidate, works []work, statusAt map[types.Object][]token.Pos) {
+	for _, w := range slices.Backward(works) {
+		if !c.deferred && w.end > c.call.Pos() {
+			continue
+		}
+		if a.consider(r, c, w, statusAt) {
+			return
 		}
 	}
 }
 
-// consider reports c against the work w ran before it, and reports
-// whether it did.
 func (a *analyzer) consider(r *resolver, c candidate, w work, statusAt map[types.Object][]token.Pos) bool {
 	info := a.pass.TypesInfo
 	settle := settleName(c.fn.Name()) || recordsStatus(info, c.call, w.end, statusAt)
 	if w.claim {
-		// After a claim, only handing the claim back is an outcome:
-		// the claim itself, or a status it set, is the claim.
 		settle = releaseName(c.fn.Name())
 	}
 	for _, arg := range c.call.Args {
-		t := info.TypeOf(arg)
-		if t == nil || !isContext(t) {
+		if t := info.TypeOf(arg); t == nil || !isContext(t) {
 			continue
 		}
-		s := r.classify(arg, 0)
-		switch {
-		case s.kind == live && slices.Contains(w.roots, s.root):
-			if !settle || sharesTx(info, c.call, w.call) {
-				return false
-			}
-			a.reported[c.call.Pos()] = true
-			if w.claim {
-				a.pass.Reportf(c.call.Pos(), "%s hands back the claim taken on line %d on the context the claim ran under; once shutdown or the request's end cancels it, this write fails and the claim stays held, its attempt spent, until the lease expires: %s",
-					c.fn.Name(), a.pass.Fset.Position(w.call.Pos()).Line, advice)
-				return true
-			}
-			a.pass.Reportf(c.call.Pos(), "%s records an outcome on the context the callback on line %d ran under; once shutdown or the request's end cancels it, the work has happened, this write fails, and the work runs again: %s",
-				c.fn.Name(), a.pass.Fset.Position(w.call.Pos()).Line, advice)
-			return true
-		case (s.kind == detached || s.kind == fresh) && !s.bounded && settle:
-			what := "context.WithoutCancel with no timeout"
-			if s.kind == fresh {
-				what = "context.Background()"
-			}
-			a.reported[c.call.Pos()] = true
-			a.pass.Reportf(c.call.Pos(), "%s records an outcome under %s; a blocked write outlives shutdown: %s",
-				c.fn.Name(), what, advice)
-			return true
+		if handled, stop := a.reportConsiderArg(r.classify(arg, 0), c, w, settle); stop {
+			return handled
 		}
 	}
 	return false
 }
 
-// statusWrites indexes `x.Status = …` / `x.State = …` assignments in body
-// by the variable x.
+func (a *analyzer) reportConsiderArg(s state, c candidate, w work, settle bool) (matched, stop bool) {
+	switch {
+	case s.kind == live && slices.Contains(w.roots, s.root):
+		if !settle || sharesTx(a.pass.TypesInfo, c.call, w.call) {
+			return false, true
+		}
+		a.reported[c.call.Pos()] = true
+		if w.claim {
+			a.pass.Reportf(c.call.Pos(), "%s hands back the claim taken on line %d on the context the claim ran under; once shutdown or the request's end cancels it, this write fails and the claim stays held, its attempt spent, until the lease expires: %s",
+				c.fn.Name(), a.pass.Fset.Position(w.call.Pos()).Line, advice)
+			return true, true
+		}
+		a.pass.Reportf(c.call.Pos(), "%s records an outcome on the context the callback on line %d ran under; once shutdown or the request's end cancels it, the work has happened, this write fails, and the work runs again: %s",
+			c.fn.Name(), a.pass.Fset.Position(w.call.Pos()).Line, advice)
+		return true, true
+	case (s.kind == detached || s.kind == fresh) && !s.bounded && settle:
+		what := "context.WithoutCancel with no timeout"
+		if s.kind == fresh {
+			what = "context.Background()"
+		}
+		a.reported[c.call.Pos()] = true
+		a.pass.Reportf(c.call.Pos(), "%s records an outcome under %s; a blocked write outlives shutdown: %s",
+			c.fn.Name(), what, advice)
+		return true, true
+	}
+	return false, false
+}
+
 func statusWrites(info *types.Info, body *ast.BlockStmt) map[types.Object][]token.Pos {
 	out := map[types.Object][]token.Pos{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -736,14 +857,8 @@ func statusWrites(info *types.Info, body *ast.BlockStmt) map[types.Object][]toke
 			return true
 		}
 		for _, lhs := range as.Lhs {
-			sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
-			if !ok || !statusField(sel.Sel.Name) {
-				continue
-			}
-			if id, ok := ast.Unparen(sel.X).(*ast.Ident); ok {
-				if obj := info.Uses[id]; obj != nil {
-					out[obj] = append(out[obj], as.Pos())
-				}
+			if obj := statusWriteBase(info, lhs); obj != nil {
+				out[obj] = append(out[obj], as.Pos())
 			}
 		}
 		return true
@@ -751,140 +866,113 @@ func statusWrites(info *types.Info, body *ast.BlockStmt) map[types.Object][]toke
 	return out
 }
 
+func statusWriteBase(info *types.Info, lhs ast.Expr) types.Object {
+	sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+	if !ok || !statusField(sel.Sel.Name) {
+		return nil
+	}
+	id, ok := ast.Unparen(sel.X).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	return info.Uses[id]
+}
+
 func statusField(name string) bool { return name == "Status" || name == "State" }
 
-// recordsStatus reports whether call writes a record whose Status/State
-// was set after the work ended: a variable assigned `v.Status = …` between
-// the work and the call, or a composite literal with a Status key.
 func recordsStatus(info *types.Info, call *ast.CallExpr, after token.Pos, statusAt map[types.Object][]token.Pos) bool {
 	for _, arg := range call.Args {
-		arg = ast.Unparen(arg)
-		if u, ok := arg.(*ast.UnaryExpr); ok && u.Op == token.AND {
-			arg = ast.Unparen(u.X)
+		if argRecordsStatus(info, arg, after, call.Pos(), statusAt) {
+			return true
 		}
-		switch arg := arg.(type) {
-		case *ast.Ident:
-			for _, p := range statusAt[info.Uses[arg]] {
-				if p > after && p < call.Pos() {
-					return true
-				}
+	}
+	return false
+}
+
+func argRecordsStatus(info *types.Info, arg ast.Expr, after, before token.Pos, statusAt map[types.Object][]token.Pos) bool {
+	arg = ast.Unparen(arg)
+	if u, ok := arg.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		arg = ast.Unparen(u.X)
+	}
+	switch x := arg.(type) {
+	case *ast.Ident:
+		for _, p := range statusAt[info.Uses[x]] {
+			if p > after && p < before {
+				return true
 			}
-		case *ast.CompositeLit:
-			for _, el := range arg.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					if k, ok := kv.Key.(*ast.Ident); ok && statusField(k.Name) {
-						return true
-					}
-				}
+		}
+	case *ast.CompositeLit:
+		return litSetsStatusField(x)
+	}
+	return false
+}
+
+func litSetsStatusField(lit *ast.CompositeLit) bool {
+	for _, el := range lit.Elts {
+		if kv, ok := el.(*ast.KeyValueExpr); ok {
+			if k, ok := kv.Key.(*ast.Ident); ok && statusField(k.Name) {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-// sharesTx reports whether the settle call and the work were handed the
-// same transaction: they commit or roll back together.
 func sharesTx(info *types.Info, settle, w *ast.CallExpr) bool {
-	txs := map[types.Object]bool{}
-	collect := func(c *ast.CallExpr, add bool) bool {
-		exprs := slices.Clone(c.Args)
-		if s, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
-			exprs = append(exprs, s.X)
+	txs := callTxObjects(info, w)
+	for obj := range callTxObjects(info, settle) {
+		if txs[obj] {
+			return true
 		}
-		for _, e := range exprs {
-			id, ok := ast.Unparen(e).(*ast.Ident)
-			if !ok || !isTx(info.TypeOf(id)) {
-				continue
-			}
-			obj := info.Uses[id]
-			if add {
-				txs[obj] = true
-			} else if txs[obj] {
-				return true
-			}
-		}
-		return false
 	}
-	collect(w, true)
-	return collect(settle, false)
+	return false
 }
 
-// isTx matches *sql.Tx and any named type called Tx (a driver or
-// framework transaction handle).
+func callTxObjects(info *types.Info, c *ast.CallExpr) map[types.Object]bool {
+	out := map[types.Object]bool{}
+	exprs := slices.Clone(c.Args)
+	if s, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr); ok {
+		exprs = append(exprs, s.X)
+	}
+	for _, e := range exprs {
+		if id, ok := ast.Unparen(e).(*ast.Ident); ok && isTx(info.TypeOf(id)) {
+			out[info.Uses[id]] = true
+		}
+	}
+	return out
+}
+
 func isTx(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	if p, ok := t.(*types.Pointer); ok {
-		t = p.Elem()
-	}
-	n, ok := types.Unalias(t).(*types.Named)
+	n, ok := types.Unalias(astx.Deref(t)).(*types.Named)
 	return ok && n.Obj().Name() == "Tx"
 }
 
-// errorOnly reports whether fn's only result is an error: the signature
-// of a write whose outcome is success or failure.
 func errorOnly(fn *types.Func) bool {
 	res := fn.Signature().Results()
 	return res.Len() == 1 && types.Identical(res.At(0).Type(), types.Universe.Lookup("error").Type())
 }
 
-// settleVerbs are the leading words of an outcome-recording call.
-var settleVerbs = map[string]bool{
-	"ack": true, "nack": true, "settle": true, "complete": true, "finish": true,
-	"checkpoint": true, "record": true, "mark": true, "fail": true,
-	// Handing work back is an outcome too (0b23d8584). release and
-	// unlock are outcomes of a claim only (claimRoots): after a callback,
-	// framework/crud's releaseObjects frees stored media inside the
-	// write, not a claim.
-	"hand": true, "requeue": true,
-}
+var (
+	settleVerbs = map[string]bool{
+		"ack": true, "nack": true, "settle": true, "complete": true, "finish": true,
+		"checkpoint": true, "record": true, "mark": true, "fail": true,
+		"hand": true, "requeue": true,
+	}
+	releaseVerbs = map[string]bool{"release": true, "hand": true, "requeue": true, "unlock": true}
+	claimVerbs   = map[string]bool{"claim": true, "dequeue": true, "acquire": true, "lease": true, "lock": true, "reserve": true}
+)
 
-func settleName(name string) bool {
-	return settleVerbs[firstWord(name)]
-}
+func settleName(name string) bool  { return settleVerbs[astx.FirstWord(name)] }
+func releaseName(name string) bool { return releaseVerbs[astx.FirstWord(name)] }
 
-// releaseVerbs lead the call that hands a claim back: release, handBack,
-// requeue, unlock.
-var releaseVerbs = map[string]bool{"release": true, "hand": true, "requeue": true, "unlock": true}
-
-func releaseName(name string) bool {
-	return releaseVerbs[firstWord(name)]
-}
-
-// claimVerbs lead a call that claims work or a lock for the caller:
-// dequeue, claim, acquire, lease, lock, reserve.
-var claimVerbs = map[string]bool{"claim": true, "dequeue": true, "acquire": true, "lease": true, "lock": true, "reserve": true}
-
-// claimRoots returns the live context roots a claim-named call (a
-// declared function or method, not a callback) runs under.
 func (a *analyzer) claimRoots(r *resolver, call *ast.CallExpr) []types.Object {
 	info := a.pass.TypesInfo
 	fn, ok := typeutil.Callee(info, call).(*types.Func)
-	if !ok || !claimVerbs[firstWord(fn.Name())] {
+	if !ok || !claimVerbs[astx.FirstWord(fn.Name())] {
 		return nil
 	}
-	var roots []types.Object
-	for _, arg := range call.Args {
-		if t := info.TypeOf(arg); t == nil || !isContext(t) {
-			continue
-		}
-		if s := r.classify(arg, 0); s.kind == live {
-			roots = append(roots, s.root)
-		}
-	}
-	return roots
-}
-
-// firstWord returns the leading camel-case word of name, lowercased.
-func firstWord(name string) string {
-	rs := []rune(name)
-	end := len(rs)
-	for i := 1; i < len(rs); i++ {
-		if unicode.IsUpper(rs[i]) {
-			end = i
-			break
-		}
-	}
-	return strings.ToLower(string(rs[:end]))
+	return liveContextArgRoots(info, r, call.Args, nil)
 }

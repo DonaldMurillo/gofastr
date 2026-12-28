@@ -8,38 +8,24 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/sourcewalk"
 )
 
-// Registered behaviours are runtime modules too. A package that calls
-// registry.RegisterBehavior embeds its JavaScript beside the Go that
-// renders the markup it binds (core-ui/ARCHITECTURE.md), so the
-// module lives outside core-ui/runtime and outside every lint that
-// walks that directory. The contract is the same for both: ES2020
-// (no var), no selector built from an unescaped value, no storage key
-// built raw. This file finds those modules so the lints can hold them
-// to it.
-
-// RegisteredBehaviorSources returns the JavaScript file behind every
-// registry.RegisterBehavior call in the tree: for each call in a Go
-// file under root (tests, vendor, node_modules, testdata and hidden
-// directories skipped), the source argument is followed to the
-// package-level variable it names, and that variable's `//go:embed`
-// directive names the file, resolved beside the Go file. Only what a
-// registration passes counts: a JavaScript asset the same file embeds
-// for another purpose is not a module.
-//
-// A registration whose source is not such a variable, a directive
-// naming a file that is not there, and a Go file that does not parse
-// are errors rather than silences, because a module the lints cannot
-// read is a module they cannot hold.
+// RegisteredBehaviorSources returns the JavaScript file behind every registry.RegisterBehavior call
+// in the tree: for each call in a Go file under root (tests, dependencies, build outputs, testdata
+// and hidden directories skipped), the source argument is followed to the package-level variable it
+// names, and that variable's `//go:embed` directive names the file, resolved beside the Go file.
 func RegisteredBehaviorSources(root string) ([]string, error) {
+	root = filepath.Clean(root)
 	var out []string
 	seen := map[string]bool{}
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := sourcewalk.Walk(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -58,9 +44,6 @@ func RegisteredBehaviorSources(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		// The cheap test first: most files in the tree never register.
-		// The name alone, not the name and its paren, so a comment
-		// between them cannot slip a registration past the parse.
 		if !strings.Contains(string(raw), "RegisterBehavior") {
 			return nil
 		}
@@ -83,18 +66,15 @@ func RegisteredBehaviorSources(root string) ([]string, error) {
 	return out, nil
 }
 
-// behaviorSourcesInFile parses one Go file and follows each
-// RegisterBehavior call's source argument to its embed directive.
 func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]string, error) {
 	f, err := parser.ParseFile(fset, path, raw, parser.ParseComments)
 	if err != nil {
 		return nil, fmt.Errorf("registered behaviour: %w", err)
 	}
-	embeds := embedDirectives(f)
+	embeds := embedDirectives(fset, f)
+	tarLookups := tarStringLookups(f)
 	pkgName, dot := registryImport(f)
 	if pkgName == "" && !dot {
-		// The file does not import the registry: a RegisterBehavior it
-		// mentions belongs to some other package and is not a module.
 		return nil, nil
 	}
 	var out []string
@@ -110,32 +90,12 @@ func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]stri
 		if len(call.Args) < 2 {
 			return true
 		}
-		ident := sourceIdent(call.Args[1])
-		pos := fset.Position(call.Pos())
-		if ident == "" {
-			walkErr = fmt.Errorf("registered behaviour at %s: the source is not a variable this file embeds, so no lint can read it", pos)
+		files, err := resolveBehaviorCallFiles(fset, path, call, embeds, tarLookups)
+		if err != nil {
+			walkErr = err
 			return false
 		}
-		patterns, ok := embeds[ident]
-		if !ok {
-			walkErr = fmt.Errorf("registered behaviour at %s: %s carries no //go:embed directive, so no lint can read its module", pos, ident)
-			return false
-		}
-		for _, pat := range patterns {
-			// Go strips the all: prefix (which admits dotfiles and
-			// underscore files) before matching; so does this.
-			pat = strings.TrimPrefix(pat, "all:")
-			matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), pat))
-			if err != nil {
-				walkErr = fmt.Errorf("registered behaviour at %s: embed pattern %q: %w", pos, pat, err)
-				return false
-			}
-			if len(matches) == 0 {
-				walkErr = fmt.Errorf("registered behaviour at %s: %s embeds %q, which is not there", pos, ident, pat)
-				return false
-			}
-			out = append(out, matches...)
-		}
+		out = append(out, files...)
 		return true
 	})
 	if walkErr != nil {
@@ -144,14 +104,151 @@ func behaviorSourcesInFile(fset *token.FileSet, path string, raw []byte) ([]stri
 	return out, nil
 }
 
-// registryImportPath is the package whose RegisterBehavior makes a
-// module. A same-named function anywhere else is not one.
+func resolveBehaviorCallFiles(fset *token.FileSet, path string, call *ast.CallExpr, embeds map[string][]string, tarLookups map[string]string) ([]string, error) {
+	pos := fset.Position(call.Pos())
+	if entry, ok := mustStringArg(call.Args[1]); ok {
+		return resolveTarBehaviorFile(pos, filepath.Dir(path), "MustString", entry)
+	}
+	ident := sourceIdent(call.Args[1])
+	if ident == "" {
+		return nil, fmt.Errorf("registered behaviour at %s: the source is not a variable this file embeds, so no lint can read it", pos)
+	}
+	if patterns, ok := embeds[ident]; ok {
+		return resolveEmbedPatterns(pos, filepath.Dir(path), ident, patterns)
+	}
+	if entry, ok := tarLookups[ident]; ok {
+		return resolveTarBehaviorFile(pos, filepath.Dir(path), ident, entry)
+	}
+	return nil, fmt.Errorf("registered behaviour at %s: %s carries no //go:embed directive, so no lint can read its module", pos, ident)
+}
+
+func resolveEmbedPatterns(pos token.Position, dir, ident string, patterns []string) ([]string, error) {
+	var out []string
+	for _, pat := range patterns {
+		pat = strings.TrimPrefix(pat, "all:")
+		matches, err := filepath.Glob(filepath.Join(dir, pat))
+		if err != nil {
+			return nil, fmt.Errorf("registered behaviour at %s: embed pattern %q: %w", pos, pat, err)
+		}
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("registered behaviour at %s: %s embeds %q, which is not there", pos, ident, pat)
+		}
+		out = append(out, matches...)
+	}
+	return out, nil
+}
+
+func resolveTarBehaviorFile(pos token.Position, dir, ident, entry string) ([]string, error) {
+	if !fs.ValidPath(entry) {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads invalid entry %q", pos, ident, entry)
+	}
+	if !dirHasTarGZEmbed(dir) {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q via MustString without a //go:embed *.tar.gz archive in %s", pos, ident, entry, dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("registered behaviour at %s: open %s: %w", pos, dir, err)
+	}
+	defer root.Close()
+	info, err := root.Stat(entry)
+	if err != nil {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is not there", pos, ident, entry)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("registered behaviour at %s: %s reads %q, which is a directory", pos, ident, entry)
+	}
+	return []string{filepath.Join(dir, filepath.FromSlash(entry))}, nil
+}
+
+func tarStringLookups(f *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		collectSpecTarLookups(gd.Specs, out)
+	}
+	return out
+}
+
+func collectSpecTarLookups(specs []ast.Spec, out map[string]string) {
+	for _, spec := range specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != len(vs.Values) {
+			continue
+		}
+		for i, name := range vs.Names {
+			if entry, ok := mustStringArg(vs.Values[i]); ok {
+				out[name.Name] = entry
+			}
+		}
+	}
+}
+
+func mustStringArg(expr ast.Expr) (string, bool) {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "MustString" {
+		return "", false
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil || s == "" {
+		return "", false
+	}
+	return s, true
+}
+
+func dirHasTarGZEmbed(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	fset := token.NewFileSet()
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".go") || strings.HasSuffix(de.Name(), "_test.go") {
+			continue
+		}
+		if fileHasTarGZEmbed(fset, filepath.Join(dir, de.Name())) {
+			return true
+		}
+	}
+	return false
+}
+
+func fileHasTarGZEmbed(fset *token.FileSet, path string) bool {
+	f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	if err != nil || !importsEmbed(f) {
+		return false
+	}
+	for _, patterns := range embedDirectives(fset, f) {
+		for _, pat := range patterns {
+			if strings.HasSuffix(strings.TrimPrefix(pat, "all:"), ".tar.gz") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func importsEmbed(f *ast.File) bool {
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil && p == "embed" {
+			return true
+		}
+	}
+	return false
+}
+
 const registryImportPath = "github.com/DonaldMurillo/gofastr/core-ui/registry"
 
-// registryImport reports how the file names the registry package: the
-// identifier it is imported as (an alias, or the last path segment),
-// or dot for a dot import. Empty and false means the file does not
-// import it.
 func registryImport(f *ast.File) (name string, dot bool) {
 	for _, imp := range f.Imports {
 		p, err := strconv.Unquote(imp.Path.Value)
@@ -172,10 +269,6 @@ func registryImport(f *ast.File) (name string, dot bool) {
 	return "", false
 }
 
-// isRegisterBehaviorCall matches the registry's RegisterBehavior as
-// the file imports it: pkg.RegisterBehavior under the import's name,
-// or a bare RegisterBehavior after a dot import. A local function or
-// another package's function of the same name is not a registration.
 func isRegisterBehaviorCall(call *ast.CallExpr, pkgName string, dot bool) bool {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
@@ -187,10 +280,6 @@ func isRegisterBehaviorCall(call *ast.CallExpr, pkgName string, dot bool) bool {
 	return false
 }
 
-// sourceIdent returns the identifier a registration's source argument
-// names: the bare variable, or the variable inside a string(...)
-// conversion for a []byte embed. Anything else, a literal or a call,
-// is not a file the lints can open.
 func sourceIdent(arg ast.Expr) string {
 	switch e := arg.(type) {
 	case *ast.Ident:
@@ -205,48 +294,75 @@ func sourceIdent(arg ast.Expr) string {
 	return ""
 }
 
-// embedDirectives maps each package-level variable to the patterns its
-// //go:embed directive names. The directive is a doc comment: on the
-// spec when the var block has several, on the declaration when it has
-// one, and both are read.
-func embedDirectives(f *ast.File) map[string][]string {
+func embedDirectives(fset *token.FileSet, f *ast.File) map[string][]string {
 	out := map[string][]string{}
+	prevEnd := f.Name.End()
 	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
-			continue
+		if gd, ok := decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+			collectVarEmbeds(fset, f.Comments, prevEnd, gd, out)
 		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			var patterns []string
-			for _, cg := range []*ast.CommentGroup{gd.Doc, vs.Doc} {
-				if cg == nil {
-					continue
-				}
-				for _, c := range cg.List {
-					if strings.HasPrefix(c.Text, "//go:embed ") {
-						patterns = append(patterns, embedPatterns(strings.TrimPrefix(c.Text, "//go:embed "))...)
-					}
-				}
-			}
-			if len(patterns) == 0 {
-				continue
-			}
-			for _, name := range vs.Names {
-				out[name.Name] = append(out[name.Name], patterns...)
-			}
-		}
+		prevEnd = decl.End()
 	}
 	return out
 }
 
-// embedPatterns splits a directive's argument the way the go command
-// does: space-separated, with a double-quoted or back-quoted pattern
-// kept whole and unquoted, so a name with a space in it stays one
-// name.
+func collectVarEmbeds(fset *token.FileSet, comments []*ast.CommentGroup, prevDeclEnd token.Pos, gd *ast.GenDecl, out map[string][]string) {
+	if !gd.Lparen.IsValid() {
+		patterns := embedPatternsInRange(fset, comments, prevDeclEnd, gd.Pos())
+		if len(gd.Specs) > 0 {
+			patterns = append(patterns, embedPatternsInRange(fset, comments, gd.Pos(), gd.Specs[0].Pos())...)
+		}
+		recordSpecEmbeds(gd.Specs, patterns, out)
+		return
+	}
+	groupPatterns := embedPatternsInRange(fset, comments, prevDeclEnd, gd.Pos())
+	after := gd.Lparen
+	for _, spec := range gd.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			after = spec.End()
+			continue
+		}
+		patterns := append(slices.Clone(groupPatterns), embedPatternsInRange(fset, comments, after, vs.Pos())...)
+		recordSpecEmbeds([]ast.Spec{vs}, patterns, out)
+		after = vs.End()
+	}
+}
+
+func embedPatternsInRange(fset *token.FileSet, comments []*ast.CommentGroup, start, end token.Pos) []string {
+	startLine := fset.PositionFor(start, false).Line
+	var patterns []string
+	for _, cg := range comments {
+		if cg.Pos() <= start || cg.End() >= end {
+			continue
+		}
+		for _, c := range cg.List {
+			if fset.PositionFor(c.Pos(), false).Line <= startLine {
+				continue
+			}
+			if rest, ok := strings.CutPrefix(c.Text, "//go:embed "); ok {
+				patterns = append(patterns, embedPatterns(rest)...)
+			}
+		}
+	}
+	return patterns
+}
+
+func recordSpecEmbeds(specs []ast.Spec, patterns []string, out map[string][]string) {
+	if len(patterns) == 0 {
+		return
+	}
+	for _, spec := range specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for _, name := range vs.Names {
+			out[name.Name] = append(out[name.Name], patterns...)
+		}
+	}
+}
+
 func embedPatterns(s string) []string {
 	var out []string
 	for i := 0; i < len(s); {
@@ -263,8 +379,6 @@ func embedPatterns(s string) []string {
 				j++
 			}
 			if j >= len(s) {
-				// An unterminated quote is the go command's error to
-				// report; the lint takes what it can read.
 				out = append(out, s[i+1:])
 				return out
 			}
@@ -292,9 +406,8 @@ func embedPatterns(s string) []string {
 	return out
 }
 
-// LintNoVarJSFiles runs the no-var lint over the given JavaScript
-// files, for modules that do not live under a directory the walker
-// covers: the registered behaviours.
+// LintNoVarJSFiles runs the no-var lint over the given JavaScript files, for modules that do not
+// live under a directory the walker covers: the registered behaviours.
 func LintNoVarJSFiles(paths ...string) (*Result, error) {
 	result := &Result{}
 	for _, p := range paths {

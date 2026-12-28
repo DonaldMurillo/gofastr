@@ -111,23 +111,17 @@ func (a menuAction) activate() {
 		s.Quit()
 	case desktop.RoleSettings:
 		if s.cfg.OnSettings != nil {
-			go s.cfg.OnSettings(s.text())
+			onSettings, text := s.cfg.OnSettings, s.text()
+			deliverOnGoroutine(func() { onSettings(text) })
 		}
 	case desktop.RoleShow:
 		_ = w.Focus()
 	case desktop.RoleAbout:
-		// A plain informational GTK dialog; no application capability is invoked.
-		title, body := desktop.AboutText(s.text())
-		var dialog uintptr
-		withString("%s", func(format uintptr) {
-			withString(body, func(text uintptr) { dialog = call(gtk.Sym.GtkMessageDialogNew, w.handle, 2, 0, 2, format, text) })
-		})
-		withString(title, func(p uintptr) { call(gtk.Sym.GtkWindowSetTitle, dialog, p) })
-		connect(dialog, "response", aboutResponse, 0)
-		call(gtk.Sym.GtkWidgetShowAll, dialog)
+		w.showAboutMain()
 	default:
 		if a.id != "" && s.cfg.OnMenu != nil {
-			go s.cfg.OnMenu(a.id)
+			onMenu, id := s.cfg.OnMenu, a.id
+			deliverOnGoroutine(func() { onMenu(id) })
 		}
 		if a.plan.FirstResponder != "" {
 			command := strings.TrimSuffix(a.plan.FirstResponder, ":")
@@ -143,8 +137,6 @@ func (s *linuxShell) text() context.Context {
 	}
 	return s.textCtx
 }
-
-var aboutResponse = ffi.NewCallback(func(a *ffi.Args) uintptr { call(gtk.Sym.GtkWidgetDestroy, a.Int[0]); return 0 })
 
 func (w *linuxWindow) releaseMenuActions() {
 	for _, id := range w.menuTokens {

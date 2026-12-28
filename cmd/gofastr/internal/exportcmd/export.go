@@ -1,6 +1,7 @@
 package exportcmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 )
+
+var runApp = (*exec.Cmd).Run
 
 type exportOptions struct {
 	pkg, base, dir string
@@ -58,11 +61,9 @@ func parseExportOptions(args []string) (exportOptions, error) {
 	return opts, nil
 }
 
-// RunExport writes the app as a static site: it runs the app's main
-// package with GOFASTR_EXPORT set, and App.Start renders every page
-// (dynamic routes through StaticPaths) into the directory and returns
-// instead of serving. A battery that adds export files, such as
-// battery/sitesearch's index, writes them too.
+// RunExport runs `gofastr export`: it runs the app's main package with
+// GOFASTR_EXPORT set, so App.Start writes the site and returns, and exits
+// non-zero unless the app's receipt for this run says it did.
 func RunExport(args []string) {
 	if cli.HasHelpFlag(args) {
 		printExportUsage()
@@ -70,11 +71,10 @@ func RunExport(args []string) {
 	}
 	opts, err := parseExportOptions(args)
 	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
+		cli.UsageFail("%v", err)
 		return
 	}
-	if err := project.ValidateBuildTarget(opts.pkg); err != nil {
+	if err := project.ValidateBuildTarget(context.Background(), opts.pkg); err != nil {
 		cli.Fail("Export target %q is invalid: %v", opts.pkg, err)
 		cli.OsExit(1)
 		return
@@ -97,14 +97,11 @@ func RunExport(args []string) {
 	cmd := exec.Command("go", "run", opts.pkg)
 	cmd.Env = append(os.Environ(), "GOFASTR_EXPORT="+dir, "GOFASTR_EXPORT_BASE="+opts.base, "GOFASTR_EXPORT_RUN="+run)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := runApp(cmd); err != nil {
 		cli.Fail("export: the app exited with %v", err)
 		cli.OsExit(1)
 		return
 	}
-	// Exit 0 is not proof: a main that returns before App.Start exits 0
-	// having exported nothing, over an empty or stale directory. App.Start
-	// writes a receipt naming this run once the export is on disk.
 	got, pages, ok, err := readReceipt(dir)
 	switch {
 	case err != nil:

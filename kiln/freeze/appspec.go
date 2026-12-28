@@ -11,16 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/settings"
+	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// AppSpecYAML converts a Kiln world into the current gofastr.yml scaffold
-// contract. world.json remains the lossless authoring snapshot; the app spec
-// is the one-shot, generator-ready graduation artifact.
+// AppSpecYAML converts w into deterministic gofastr.yml app-spec YAML.
 func AppSpecYAML(w *world.World) ([]byte, error) {
 	if w == nil {
 		return nil, fmt.Errorf("freeze: nil world")
@@ -37,77 +37,126 @@ func AppSpecYAML(w *world.World) ([]byte, error) {
 	return []byte(out.String()), nil
 }
 
+// GraduationWarnings returns the preview settings and page parts freeze leaves out.
+func GraduationWarnings(w *world.World) []string {
+	if w == nil {
+		return nil
+	}
+	var out []string
+	if w.App.DebugEndpoints {
+		out = append(out, "debug routes are not carried into the app: debug_endpoints is dev-only; set framework.AppConfig.DebugEndpoints = true in owned Go if you need them")
+	}
+	for _, path := range slices.Sorted(maps.Keys(w.Pages)) {
+		if p := w.Pages[path]; p != nil {
+			_, left := freezeNode(p.Tree, false)
+			for _, l := range left {
+				out = append(out, fmt.Sprintf("page %q: %s", path, l))
+			}
+		}
+	}
+	return out
+}
+
 func validateGraduation(w *world.World) error {
+	if err := validateGraduationJSONCase(w.App.JSONCase); err != nil {
+		return err
+	}
 	if _, err := freezeEndpoints(w); err != nil {
 		return err
 	}
+	if err := validateGraduationEntitiesAndPages(w); err != nil {
+		return err
+	}
+	if w.App.Auth.Enabled && !w.App.Auth.DevMode && w.App.Auth.JWTSecret == "" {
+		return fmt.Errorf("freeze: production auth requires app.auth.jwt_secret; set it or keep auth.dev_mode true for local development")
+	}
+	if err := validateGraduationSeeds(w); err != nil {
+		return err
+	}
+	return validateGraduationPWA(w.App.PWA)
+}
+
+func validateGraduationJSONCase(jsonCase string) error {
+	switch jsonCase {
+	case "", "camel", "camelCase":
+		return nil
+	case "snake", "snake_case":
+		return fmt.Errorf("freeze: app.json_case %q cannot be expressed by the current app spec (camelCase only); keep the Kiln preview for snake_case, or explicitly change app.json_case to camel before freezing and set framework.AppConfig.JSONCase = framework.CaseSnake in owned Go before serving clients", jsonCase)
+	default:
+		return fmt.Errorf("freeze: unknown app.json_case %q (want camel|snake)", jsonCase)
+	}
+}
+
+func validateGraduationEntitiesAndPages(w *world.World) error {
 	for _, e := range sortedEntities(w) {
 		if e.MultiTenant {
 			return fmt.Errorf("freeze: entity %q sets multi_tenant, but an app spec cannot choose the app-specific tenant resolver; use owner_field for per-user scoping or wire tenant middleware in owned Go before freezing", e.Name)
 		}
 	}
 	for path, page := range w.Pages {
-		if page != nil {
-			if err := world.ValidatePageTree(page.Tree); err != nil {
-				return fmt.Errorf("freeze: page %q: %w", path, err)
-			}
-		}
-	}
-	if w.App.Auth.Enabled && !w.App.Auth.DevMode && w.App.Auth.JWTSecret == "" {
-		return fmt.Errorf("freeze: production auth requires app.auth.jwt_secret; set it or keep auth.dev_mode true for local development")
-	}
-	// Seeds must graduate only when the live runtime would apply them.
-	// Every add_seed runs through kiln/render.ApplySeeds
-	// (live.applySideEffects), which refuses a seed whose entity is not
-	// in the world, inserts into that entity's table
-	// (world.Entity.TableName: the declared table, else the framework's
-	// default), and validates that table and every row key as a SQL
-	// identifier; an app spec that ships a seed the preview refused makes
-	// the frozen app fail at first boot — the exact divergence this gate
-	// exists to prevent.
-	for i, s := range w.Seeds {
-		if s == nil {
+		if page == nil {
 			continue
 		}
-		if s.Entity == "" {
-			return fmt.Errorf("freeze: seed %d: empty entity", i)
+		if err := world.ValidatePageTree(page.Tree); err != nil {
+			return fmt.Errorf("freeze: page %q: %w", path, err)
 		}
-		ent, ok := w.Entities[s.Entity]
-		if !ok || ent == nil {
-			return fmt.Errorf("freeze: seed %d targets entity %q, which is not in the world: the live runtime refuses it too", i, s.Entity)
+	}
+	return nil
+}
+
+func validateGraduationSeeds(w *world.World) error {
+	for i, s := range w.Seeds {
+		if err := validateGraduationSeed(w.Entities, i, s); err != nil {
+			return err
 		}
-		if _, err := query.SafeIdent(ent.TableName()); err != nil {
-			return fmt.Errorf("freeze: seed %d (%s) table: %w", i, s.Entity, err)
-		}
-		for _, row := range s.Rows {
-			for k := range row {
-				if _, err := query.SafeIdent(k); err != nil {
-					return fmt.Errorf("freeze: seed %d (%s) column: %w", i, s.Entity, err)
-				}
+	}
+	_, err := mergeSeeds(w.Seeds)
+	return err
+}
+
+func validateGraduationSeed(entities map[string]*world.Entity, i int, s *world.Seed) error {
+	if s == nil {
+		return nil
+	}
+	if s.Entity == "" {
+		return fmt.Errorf("freeze: seed %d: empty entity", i)
+	}
+	ent, ok := entities[s.Entity]
+	if !ok || ent == nil {
+		return fmt.Errorf("freeze: seed %d targets entity %q, which is not in the world: the live runtime refuses it too", i, s.Entity)
+	}
+	if _, err := query.SafeIdent(ent.TableName()); err != nil {
+		return fmt.Errorf("freeze: seed %d (%s) table: %w", i, s.Entity, err)
+	}
+	for _, row := range s.Rows {
+		for k := range row {
+			if _, err := query.SafeIdent(k); err != nil {
+				return fmt.Errorf("freeze: seed %d (%s) column: %w", i, s.Entity, err)
 			}
 		}
 	}
-	if _, err := mergeSeeds(w.Seeds); err != nil {
-		return err
+	return nil
+}
+
+func validateGraduationPWA(pwa world.PWAConfig) error {
+	if !pwa.Enabled {
+		return nil
 	}
-	if w.App.PWA.Enabled {
-		switch w.App.PWA.Display {
-		case "", "standalone", "fullscreen", "minimal-ui", "browser":
-		default:
-			return fmt.Errorf("freeze: unsupported PWA display %q", w.App.PWA.Display)
+	switch pwa.Display {
+	case "", "standalone", "fullscreen", "minimal-ui", "browser":
+	default:
+		return fmt.Errorf("freeze: unsupported PWA display %q", pwa.Display)
+	}
+	for _, entry := range []struct{ label, value string }{
+		{"start_url", pwa.StartURL},
+		{"scope", pwa.Scope},
+	} {
+		label, value := entry.label, entry.value
+		if value != "" && !strings.HasPrefix(value, "/") {
+			return fmt.Errorf("freeze: app.pwa.%s must start with /", label)
 		}
-		for label, value := range map[string]string{"start_url": w.App.PWA.StartURL, "scope": w.App.PWA.Scope} {
-			if value != "" && !strings.HasPrefix(value, "/") {
-				return fmt.Errorf("freeze: app.pwa.%s must start with /", label)
-			}
-			// HasPrefix("/") alone admits scheme-relative and backslash
-			// forms: browsers resolve "//evil.example/pwa" and
-			// "/\evil.example/" against the attacker's origin, and the
-			// graduated manifest is what the operator's browser installs.
-			// A same-origin path starts with exactly one slash.
-			if strings.HasPrefix(value, "//") || strings.HasPrefix(value, `/\`) {
-				return fmt.Errorf("freeze: app.pwa.%s must be a same-origin path, got %q", label, value)
-			}
+		if strings.HasPrefix(value, "//") || strings.HasPrefix(value, `/\`) {
+			return fmt.Errorf("freeze: app.pwa.%s must be a same-origin path, got %q", label, value)
 		}
 	}
 	return nil
@@ -151,15 +200,17 @@ func appMap(a world.AppConfig) map[string]any {
 	putString(m, "module", a.Module)
 	if a.DBDriver != "" || a.DBURL != "" {
 		db := map[string]any{}
-		putString(db, "driver", a.DBDriver)
+		driver := a.DBDriver
+		if url := strings.TrimSpace(a.DBURL); driver == "" && (dsnredact.IsPostgresURL(url) || dsnredact.IsKeyword(url)) {
+			driver = "postgres"
+		}
+		putString(db, "driver", driver)
 		putString(db, "url", dbURLRef(a.DBURL))
 		m["db"] = db
 	}
 	putString(m, "static_dir", a.StaticDir)
 	putString(m, "output_dir", a.OutputDir)
-	// Kiln stores the resolved value, so an empty prefix is a deliberate
-	// opt-out and must be emitted explicitly rather than re-defaulting to api.
-	m["api_prefix"] = strings.Trim(a.APIPrefix, "/")
+	m["api_prefix"] = world.CleanAPIPrefix(a.APIPrefix)
 	if len(a.Theme) > 0 || len(a.ThemeDark) > 0 {
 		m["theme"] = ThemeMap(a.Theme, a.ThemeDark)
 	}
@@ -187,15 +238,11 @@ func appMap(a world.AppConfig) map[string]any {
 	if a.LLMMD {
 		m["llm_md"] = true
 	}
+	m["entity_llm_md"] = a.LLMMD
 	return m
 }
 
-// ThemeMap builds the app spec `theme` section from the light and dark
-// token sets: light entries verbatim, plus a nested "dark" sub-map when
-// dark overrides exist. Exported so cmd/gofastr's appToMap (pack) and
-// freeze's appMap share one serialization shape instead of a copied
-// block; key order is irrelevant here because writeYAMLMap sorts via
-// OrderedKeys.
+// ThemeMap builds the app-spec theme section from light and dark token maps.
 func ThemeMap(theme, dark map[string]string) map[string]any {
 	m := map[string]any{}
 	for k, v := range theme {
@@ -286,68 +333,62 @@ func entityMaps(w *world.World) []any {
 }
 
 func screenMaps(w *world.World) []any {
-	paths := make([]string, 0, len(w.Pages))
-	for path := range w.Pages {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	// An unnamed page takes its name from its path and the root is
-	// "home", so `/` and `/home` both froze to one screen and the
-	// generator refused the pair (2026-10-27 K23). A derived name that a
-	// named page or an earlier path already holds gains a suffix.
-	taken := map[string]bool{}
-	for _, p := range w.Pages {
-		if p != nil && p.Name != "" {
-			taken[identifier(p.Name)] = true
-		}
-	}
+	paths := slices.Sorted(maps.Keys(w.Pages))
+	taken := reservedScreenNames(w.Pages)
 	out := make([]any, 0, len(paths))
 	for _, path := range paths {
 		p := w.Pages[path]
 		if p == nil {
 			continue
 		}
-		layout := ""
-		if p.Layout != nil {
-			layout = p.Layout.Name
-		}
-		name := p.Name
-		if name == "" {
-			base := identifier(strings.Trim(path, "/"))
-			if base == "" {
-				base = "home"
-			}
-			name = base
-			for n := 2; taken[name]; n++ {
-				name = fmt.Sprintf("%s_%d", base, n)
-			}
-			taken[name] = true
-		}
-		route := p.Path
-		if route == "" {
-			route = path
-		}
-		m := compact(map[string]any{
-			"name": name, "route": route, "title": p.Title,
-			"description": p.Description, "type": p.Type, "layout": layout,
-			"body": []any{nodeMap(p.Tree)},
-		})
-		if p.Access.Auth || p.Access.Role != "" {
-			m["access"] = compact(map[string]any{"auth": p.Access.Auth || p.Access.Role != "", "role": p.Access.Role})
-		}
-		out = append(out, m)
+		out = append(out, screenMap(path, p, taken))
 	}
 	return out
 }
 
-func nodeMap(n world.Node) map[string]any {
-	m := compact(map[string]any{"kind": n.Kind, "props": n.Props})
-	if len(n.Children) > 0 {
-		children := make([]any, 0, len(n.Children))
-		for _, child := range n.Children {
-			children = append(children, nodeMap(child))
+func reservedScreenNames(pages map[string]*world.Page) map[string]bool {
+	taken := map[string]bool{}
+	for _, p := range pages {
+		if p != nil && p.Name != "" {
+			taken[identifier(p.Name)] = true
 		}
-		m["children"] = children
+	}
+	return taken
+}
+
+func uniqueScreenName(path, explicit string, taken map[string]bool) string {
+	if explicit != "" {
+		return explicit
+	}
+	base := identifier(strings.Trim(path, "/"))
+	if base == "" {
+		base = "home"
+	}
+	name := base
+	for n := 2; taken[name]; n++ {
+		name = fmt.Sprintf("%s_%d", base, n)
+	}
+	taken[name] = true
+	return name
+}
+
+func screenMap(path string, p *world.Page, taken map[string]bool) map[string]any {
+	layout := ""
+	if p.Layout != nil {
+		layout = p.Layout.Name
+	}
+	route := p.Path
+	if route == "" {
+		route = path
+	}
+	body, _ := freezeNode(p.Tree, false)
+	m := compact(map[string]any{
+		"name": uniqueScreenName(path, p.Name, taken), "route": route, "title": p.Title,
+		"description": p.Description, "type": p.Type, "layout": layout,
+		"body": []any{body},
+	})
+	if p.Access.Auth || p.Access.Role != "" {
+		m["access"] = compact(map[string]any{"auth": true, "role": p.Access.Role})
 	}
 	return m
 }
@@ -365,7 +406,7 @@ func navMaps(items []world.NavItem) []any {
 }
 
 func seedMaps(seeds []*world.Seed) []any {
-	merged, _ := mergeSeeds(seeds) // validateGraduation refused a conflict
+	merged, _ := mergeSeeds(seeds)
 	out := make([]any, 0, len(merged))
 	for _, seed := range merged {
 		m := compact(map[string]any{"entity": seed.Entity, "rows": seed.Rows, "count": seed.Count, "weights": seed.Weights})
@@ -374,13 +415,6 @@ func seedMaps(seeds []*world.Seed) []any {
 	return out
 }
 
-// mergeSeeds folds every seed for one entity into one block at the first
-// one's place: rows in order, counts summed, weights joined. Each
-// add_seed appends a seed, so a world seeding an entity twice is
-// ordinary, but the generator refuses two blocks for one entity (its
-// boot hook skips the second once the table has rows). Two seeds
-// weighting the same column differently have no merge that keeps both,
-// so that is an error naming the column.
 func mergeSeeds(seeds []*world.Seed) ([]*world.Seed, error) {
 	var out []*world.Seed
 	at := map[string]*world.Seed{}
@@ -410,15 +444,6 @@ func mergeSeeds(seeds []*world.Seed) ([]*world.Seed, error) {
 	return out, nil
 }
 
-// hookMaps carries the world's entity lifecycle hooks into the
-// graduation app spec, the same way endpointMaps carries routes: as a
-// declaration naming an owned-Go handler to implement.
-//
-// They used to be dropped. The live preview registers every world hook on
-// the framework HookRegistry, so an operator watches a before_create
-// validation reject bad rows and then ships an app with no such
-// validation -- no error, no stub, no TODO. Only world.json kept them,
-// and the generated app never reads world.json.
 func hookMaps(w *world.World) []any {
 	out := make([]any, 0, len(w.Hooks))
 	for i, h := range w.Hooks {
@@ -444,9 +469,6 @@ func hookMaps(w *world.World) []any {
 	return out
 }
 
-// endpointMaps writes the world's endpoints as the app spec's top-level
-// endpoints: list. validateGraduation has already refused any freeze
-// cannot carry.
 func endpointMaps(w *world.World) []any {
 	eps, _ := freezeEndpoints(w)
 	out := make([]any, 0, len(eps))
@@ -459,15 +481,12 @@ func endpointMaps(w *world.World) []any {
 	return out
 }
 
-// freezeEndpoints turns the world's endpoints into the shape the app
-// spec's endpoints: list and gofastr.settings.yml hold: each hangs under
-// an entity, its path relative to the entity's route, and links a typed
-// handler that generate app stubs in entities/<entity>_endpoints.go.
-// Entity endpoints come first, in entity order, then the scaffold's.
-//
-// A world route, or a scaffold endpoint with no entity or a path outside
-// its entity's route, has no such spelling. Freeze refuses it rather than
-// move its URL: the route belongs in owned Go after generation.
+type endpointSpecInput struct {
+	entity, name, method, routePath, handler, description string
+	mcp                                                   bool
+	index                                                 int
+}
+
 func freezeEndpoints(w *world.World) ([]settings.Endpoint, error) {
 	for _, r := range w.Routes {
 		if r != nil {
@@ -475,69 +494,94 @@ func freezeEndpoints(w *world.World) ([]settings.Endpoint, error) {
 		}
 	}
 	var out []settings.Endpoint
-	add := func(entity, name, method, routePath, handler, description string, mcp bool, i int) error {
-		where := fmt.Sprintf("endpoint %s %s", method, routePath)
-		if entity == "" {
-			return fmt.Errorf("freeze: %s names no entity, and an app spec endpoint hangs under one; give it an entity or register it by hand in owned Go after generation (fwApp.Router().Handle)", where)
-		}
-		ent, ok := w.Entities[entity]
-		if !ok || ent == nil {
-			return fmt.Errorf("freeze: %s hangs under entity %q, which is not in the world", where, entity)
-		}
-		// The app serves an entity, and the endpoints under it, at its
-		// table: /api/<table>/...
-		table := ent.TableName()
-		rel := strings.TrimPrefix(routePath, "/")
-		if strings.HasPrefix(routePath, "/") {
-			if rel, ok = strings.CutPrefix(rel, table+"/"); !ok {
-				return fmt.Errorf("freeze: %s is not under /%s/, the route of its entity %q; move it there or register it by hand in owned Go after generation (fwApp.Router().Handle)", where, table, entity)
-			}
-		}
-		if name = identifier(name); name == "" {
-			name = endpointName(method, rel, i)
-		}
-		// A handler already spelled as an exported Go name keeps its
-		// spelling; anything else is folded from its words.
-		if !token.IsIdentifier(handler) || !token.IsExported(handler) || !isASCII(handler) {
-			if handler = identifier(handler); handler == "" {
-				handler = name
-			}
-			handler = exportedName(handler)
-		}
-		e := settings.Endpoint{
-			Name: name, Entity: entity, Method: strings.ToUpper(method), Path: rel,
-			Handler:     "entities/" + entity + "_endpoints.go#" + handler,
-			Description: description, MCP: mcp,
-		}
-		for _, prev := range out {
-			if prev.Name == e.Name || prev.Handler == e.Handler {
-				return fmt.Errorf("freeze: endpoints %s and %s both freeze to endpoint %s (%s); give each its own name", prev.Name, e.Name, e.Name, e.Handler)
-			}
-		}
-		// The checks generate runs on the app spec's list: an endpoint
-		// freeze writes is one generate takes.
-		if err := settings.CheckEndpoints(append(slices.Clone(out), e)); err != nil {
-			return fmt.Errorf("freeze: %s: %w", where, err)
-		}
-		out = append(out, e)
-		return nil
-	}
 	for _, ent := range sortedEntities(w) {
 		for i, ep := range ent.Endpoints {
-			if err := add(ent.Name, ep.Name, ep.Method, ep.Path, "", ep.Description, ep.MCP, i); err != nil {
+			e, err := buildFrozenEndpoint(w.Entities, out, endpointSpecInput{
+				entity: ent.Name, name: ep.Name, method: ep.Method, routePath: ep.Path,
+				description: ep.Description, mcp: ep.MCP, index: i,
+			})
+			if err != nil {
 				return nil, err
 			}
+			out = append(out, e)
 		}
 	}
 	for i, ep := range w.Endpoints {
 		if ep == nil {
 			continue
 		}
-		if err := add(ep.Entity, ep.Name, ep.Method, ep.Path, ep.Handler, ep.Description, ep.MCP, len(out)+i); err != nil {
+		e, err := buildFrozenEndpoint(w.Entities, out, endpointSpecInput{
+			entity: ep.Entity, name: ep.Name, method: ep.Method, routePath: ep.Path,
+			handler: ep.Handler, description: ep.Description, mcp: ep.MCP, index: len(out) + i,
+		})
+		if err != nil {
 			return nil, err
 		}
+		out = append(out, e)
 	}
 	return out, nil
+}
+
+func buildFrozenEndpoint(entities map[string]*world.Entity, existing []settings.Endpoint, in endpointSpecInput) (settings.Endpoint, error) {
+	where := fmt.Sprintf("endpoint %s %s", in.method, in.routePath)
+	rel, err := resolveEndpointRelativePath(entities, in.entity, in.routePath, where)
+	if err != nil {
+		return settings.Endpoint{}, err
+	}
+	name := identifier(in.name)
+	if name == "" {
+		name = endpointName(in.method, rel, in.index)
+	}
+	handler := resolveEndpointHandler(in.handler, name)
+	e := settings.Endpoint{
+		Name: name, Entity: in.entity, Method: strings.ToUpper(in.method), Path: rel,
+		Handler:     "entities/" + in.entity + "_endpoints.go#" + handler,
+		Description: in.description, MCP: in.mcp,
+	}
+	if err := checkEndpointUniqueness(existing, e, where); err != nil {
+		return settings.Endpoint{}, err
+	}
+	return e, nil
+}
+
+func resolveEndpointRelativePath(entities map[string]*world.Entity, entity, routePath, where string) (string, error) {
+	if entity == "" {
+		return "", fmt.Errorf("freeze: %s names no entity, and an app spec endpoint hangs under one; give it an entity or register it by hand in owned Go after generation (fwApp.Router().Handle)", where)
+	}
+	ent, ok := entities[entity]
+	if !ok || ent == nil {
+		return "", fmt.Errorf("freeze: %s hangs under entity %q, which is not in the world", where, entity)
+	}
+	table := ent.TableName()
+	rel := strings.TrimPrefix(routePath, "/")
+	if strings.HasPrefix(routePath, "/") {
+		if rel, ok = strings.CutPrefix(rel, table+"/"); !ok {
+			return "", fmt.Errorf("freeze: %s is not under /%s/, the route of its entity %q; move it there or register it by hand in owned Go after generation (fwApp.Router().Handle)", where, table, entity)
+		}
+	}
+	return rel, nil
+}
+
+func resolveEndpointHandler(handler, fallbackName string) string {
+	if token.IsIdentifier(handler) && token.IsExported(handler) && isASCII(handler) {
+		return handler
+	}
+	if handler = identifier(handler); handler == "" {
+		handler = fallbackName
+	}
+	return exportedName(handler)
+}
+
+func checkEndpointUniqueness(existing []settings.Endpoint, e settings.Endpoint, where string) error {
+	for _, prev := range existing {
+		if prev.Name == e.Name || prev.Handler == e.Handler {
+			return fmt.Errorf("freeze: endpoints %s and %s both freeze to endpoint %s (%s); give each its own name", prev.Name, e.Name, e.Name, e.Handler)
+		}
+	}
+	if err := settings.CheckEndpoints(append(slices.Clone(existing), e)); err != nil {
+		return fmt.Errorf("freeze: %s: %w", where, err)
+	}
+	return nil
 }
 
 func isASCII(s string) bool {
@@ -549,8 +593,6 @@ func isASCII(s string) bool {
 	return true
 }
 
-// exportedName spells a snake identifier as an exported Go name:
-// refund_order is RefundOrder.
 func exportedName(snake string) string {
 	var b strings.Builder
 	for _, word := range strings.Split(snake, "_") {
@@ -574,13 +616,6 @@ func middlewareMaps(w *world.World) []any {
 	return out
 }
 
-// handlerName maps an agent-authored surface name to the Go identifier
-// of its owned-handler stub. identifier() strips to letters, digits and
-// underscore, so a name with none of those ("🔴", "???", "   ")
-// sanitizes to the empty string — and compact() would then drop the
-// handler key entirely, shipping a stub surface the generator has
-// nothing valid to name. Fall back to a deterministic positional name
-// instead; colliding hostile names get distinct indices.
 func handlerName(prefix, value string, i int) string {
 	if id := identifier(value); id != "" {
 		return id
@@ -701,9 +736,6 @@ func compact(m map[string]any) map[string]any {
 	return m
 }
 
-// normalizeYAMLValue turns arbitrary JSON-clean maps/slices in props,
-// properties, seed rows, and defaults into the two container types the
-// deterministic writer understands.
 func normalizeYAMLValue(value any) any {
 	if value == nil {
 		return nil
@@ -743,31 +775,28 @@ func writeYAMLMap(sb *strings.Builder, m map[string]any, indent int, order []str
 }
 
 func writeYAMLEntry(sb *strings.Builder, key string, value any, indent int) {
-	pad := strings.Repeat(" ", indent)
+	head := strings.Repeat(" ", indent) + coreyaml.FormatKey(key) + ":"
 	switch v := value.(type) {
 	case map[string]any:
-		// An empty map is a bare `key:` with nothing indented under it,
-		// which core/yaml reads back as an empty map. It refuses the flow
-		// form `{}`, so writing that made the frozen app spec unparseable.
-		sb.WriteString(pad + key + ":\n")
+		sb.WriteString(head + "\n")
 		writeYAMLMap(sb, v, indent+2, orderFor(key))
 	case []any:
 		if len(v) == 0 {
-			sb.WriteString(pad + key + ": []\n")
+			sb.WriteString(head + " []\n")
 			return
 		}
 		if allScalars(v) {
-			sb.WriteString(pad + key + ": ")
+			sb.WriteString(head + " ")
 			writeFlowList(sb, v)
 			sb.WriteByte('\n')
 			return
 		}
-		sb.WriteString(pad + key + ":\n")
+		sb.WriteString(head + "\n")
 		for _, item := range v {
 			writeYAMLListItem(sb, item, indent+2, orderFor(key))
 		}
 	default:
-		sb.WriteString(pad + key + ": ")
+		sb.WriteString(head + " ")
 		writeScalarInline(sb, value)
 		sb.WriteByte('\n')
 	}
@@ -775,28 +804,7 @@ func writeYAMLEntry(sb *strings.Builder, key string, value any, indent int) {
 
 func writeYAMLListItem(sb *strings.Builder, item any, indent int, order []string) {
 	if m, ok := item.(map[string]any); ok {
-		if len(m) == 0 {
-			sb.WriteString(strings.Repeat(" ", indent) + "-\n")
-			return
-		}
-		keys := OrderedKeys(m, order)
-		// core/yaml expects the first list-map key to carry an inline value:
-		// a scalar, or a flow list of scalars. validateYAMLRepresentable
-		// guarantees one exists.
-		if i := inlineLeadKey(keys, m); i > 0 {
-			keys[0], keys[i] = keys[i], keys[0]
-		}
-		first := keys[0]
-		sb.WriteString(strings.Repeat(" ", indent) + "- " + first + ": ")
-		if lst, ok := m[first].([]any); ok {
-			writeFlowList(sb, lst)
-		} else {
-			writeScalarInline(sb, m[first])
-		}
-		sb.WriteByte('\n')
-		for _, key := range keys[1:] {
-			writeYAMLEntry(sb, key, m[key], indent+2)
-		}
+		writeYAMLMapListItem(sb, m, indent, order)
 		return
 	}
 	if lst, ok := item.([]any); ok && allScalars(lst) {
@@ -806,12 +814,36 @@ func writeYAMLListItem(sb *strings.Builder, item any, indent int, order []string
 		return
 	}
 	sb.WriteString(strings.Repeat(" ", indent) + "- ")
-	writeScalarInline(sb, item)
+	if s, ok := item.(string); ok && strings.Contains(s, ":") {
+		sb.WriteString(strconv.Quote(s))
+	} else {
+		writeScalarInline(sb, item)
+	}
 	sb.WriteByte('\n')
 }
 
-// inlineLeadKey returns the index of the first key whose value can head a
-// list item inline: a scalar, or a list of scalars. Returns -1 if none.
+func writeYAMLMapListItem(sb *strings.Builder, m map[string]any, indent int, order []string) {
+	if len(m) == 0 {
+		sb.WriteString(strings.Repeat(" ", indent) + "-\n")
+		return
+	}
+	keys := OrderedKeys(m, order)
+	if i := inlineLeadKey(keys, m); i > 0 {
+		keys[0], keys[i] = keys[i], keys[0]
+	}
+	first := keys[0]
+	sb.WriteString(strings.Repeat(" ", indent) + "- " + coreyaml.FormatKey(first) + ": ")
+	if lst, ok := m[first].([]any); ok {
+		writeFlowList(sb, lst)
+	} else {
+		writeScalarInline(sb, m[first])
+	}
+	sb.WriteByte('\n')
+	for _, key := range keys[1:] {
+		writeYAMLEntry(sb, key, m[key], indent+2)
+	}
+}
+
 func inlineLeadKey(keys []string, m map[string]any) int {
 	for i, key := range keys {
 		if isScalar(m[key]) {
@@ -863,9 +895,6 @@ func writeScalarInline(sb *strings.Builder, value any) {
 	case float64:
 		sb.WriteString(formatYAMLFloat(v))
 	case json.Number:
-		// The journal keeps an integer past 2^53 as a json.Number. Write
-		// it as the integer it is (core/yaml reads it back as an int64);
-		// one past int64 range is written as the float it always was.
 		if i, err := v.Int64(); err == nil {
 			sb.WriteString(strconv.FormatInt(i, 10))
 		} else if f, err := v.Float64(); err == nil {
@@ -907,44 +936,12 @@ func isScalar(value any) bool {
 }
 
 func quoteYAMLString(value string) string {
-	if !needsQuote(value) {
+	if !coreyaml.NeedsQuote(value) {
 		return value
 	}
 	return strconv.Quote(value)
 }
 
-func needsQuote(value string) bool {
-	if value == "" {
-		return true
-	}
-	switch strings.ToLower(value) {
-	case "true", "false", "null", "~":
-		return true
-	}
-	if _, err := strconv.ParseInt(value, 10, 64); err == nil {
-		return true
-	}
-	if _, err := strconv.ParseFloat(value, 64); err == nil && strings.ContainsAny(value, ".eE") {
-		return true
-	}
-	if strings.ContainsAny(value[:1], "[]{}&*!|>'\"%@`#,?: -") ||
-		strings.Contains(value, ": ") || strings.Contains(value, " #") ||
-		// Commas split core/yaml flow lists; quotes and brackets anywhere
-		// confuse its quote/flow scanning; a colon in a block list item
-		// re-parses as `- key: value`. Quote them wherever they appear,
-		// over-quoting is harmless, under-quoting corrupts silently.
-		strings.ContainsAny(value, `,'"[]{}:`) ||
-		strings.ContainsAny(value, "\n\t") || value != strings.TrimSpace(value) ||
-		strings.HasSuffix(value, ":") {
-		return true
-	}
-	return false
-}
-
-// validateYAMLRepresentable rejects values the core/yaml emitter cannot
-// round-trip, so freeze fails loudly instead of writing a gofastr.yml that
-// silently re-parses into different data. Kiln worlds carry arbitrary JSON
-// (seed rows, props), so this is reachable, not theoretical.
 func validateYAMLRepresentable(value any, path string) error {
 	switch v := value.(type) {
 	case map[string]any:
@@ -973,21 +970,17 @@ func validateYAMLRepresentable(value any, path string) error {
 				return err
 			}
 		}
+	default:
+		if scalar := reflect.ValueOf(value); scalar.Kind() == reflect.String && !utf8.ValidString(scalar.String()) {
+			return fmt.Errorf("freeze: %s: invalid UTF-8 cannot be represented in gofastr.yml", path)
+		}
 	}
 	return nil
 }
 
-// validateYAMLKey rejects map keys core/yaml cannot parse back: it cuts each
-// line at the first colon and has no quoted-key syntax, comments start at
-// "#", and "[]{}" is rejected key syntax.
 func validateYAMLKey(key, path string) error {
-	if key == "" {
-		return fmt.Errorf("freeze: %s: empty map key cannot be represented in gofastr.yml", joinPath(path, key))
-	}
-	if strings.ContainsAny(key, ":#[]{}\n\t") ||
-		key != strings.TrimSpace(key) ||
-		strings.ContainsAny(key[:1], "-'\"") {
-		return fmt.Errorf("freeze: %s: map key %q cannot be represented in gofastr.yml (no colons, comments, brackets, quotes, or surrounding whitespace)", joinPath(path, key), key)
+	if reason := coreyaml.KeyRejectReason(key); reason != "" {
+		return fmt.Errorf("freeze: %q: map key %q cannot be represented in gofastr.yml: %s", path, key, reason)
 	}
 	return nil
 }
@@ -999,12 +992,7 @@ func joinPath(path, key string) string {
 	return path + "." + key
 }
 
-// OrderedKeys returns m's keys in `order` first (only those present in m),
-// then the remaining keys sorted, so the emitted YAML keeps the documented
-// key order while never depending on map iteration order.
-//
-// Exported because cmd/gofastr/internal/packcmd/pack.go carried a byte-identical private
-// copy for its own YAML writer; that copy is deleted and calls this one.
+// OrderedKeys returns m's keys with present order keys first followed by remaining keys sorted.
 func OrderedKeys(m map[string]any, order []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(m))
@@ -1026,7 +1014,7 @@ func OrderedKeys(m map[string]any, order []string) []string {
 
 var (
 	topLevelOrder = []string{"app", "entities", "screens", "nav", "seed", "endpoints", "middleware", "plugins", "helpers"}
-	appOrder      = []string{"name", "module", "db", "static_dir", "output_dir", "api_prefix", "theme", "auth", "admin", "pwa", "llm_md"}
+	appOrder      = []string{"name", "module", "db", "static_dir", "output_dir", "api_prefix", "theme", "auth", "admin", "pwa", "llm_md", "entity_llm_md"}
 	entityOrder   = []string{"name", "table", "crud", "mcp", "soft_delete", "multi_tenant", "owner_field", "cross_owner_read", "search_fields", "timestamps", "cursor_field", "cursor_fields", "properties", "access", "indices", "fields", "relations"}
 	fieldOrder    = []string{"name", "type", "required", "unique", "default", "max", "min", "pattern", "values", "to", "many", "auto_generate", "read_only", "hidden"}
 	screenOrder   = []string{"name", "route", "title", "description", "type", "layout", "access", "body"}
@@ -1083,14 +1071,6 @@ func orderFor(key string) []string {
 	}
 }
 
-// envRef replaces a live credential with a "${NAME}" reference for the
-// frozen app spec.
-//
-// Freeze writes gofastr.yml into a project directory that is about to be
-// committed, so the value must not be the secret itself, same rule the
-// generated app already follows. An empty value stays empty: there is
-// nothing to reference, and emitting "${JWT_SECRET}" for an unset secret
-// would turn "not configured" into "misconfigured".
 func envRef(value, name string) string {
 	if value == "" {
 		return ""
@@ -1098,13 +1078,6 @@ func envRef(value, name string) string {
 	return "${" + name + "}"
 }
 
-// dbURLRef routes a credential-bearing DSN through envRef. A DSN with an
-// embedded password (postgres://user:pw@host/db, a key/value password=
-// pair) is live credential material: freeze writes into a directory that
-// is about to be committed, so the password must not ride along verbatim.
-// A DSN that carries no credentials (a SQLite file path, a URL with no
-// userinfo) stays verbatim so local frozen apps keep booting. The
-// credential predicate is dsnredact.HasSecret, the one canonical rule.
 func dbURLRef(dsn string) string {
 	if dsn == "" || !dsnredact.HasSecret(dsn) {
 		return dsn

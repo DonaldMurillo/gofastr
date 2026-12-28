@@ -1,0 +1,44 @@
+primitive: desktop.platform.linux
+summary: The linux shell on GTK 3 and WebKitGTK 4.1, CGO-free windows, menus, tray, clipboard, dialogs, notifications and persistent profiles, plus the frame placement it restores windows with.
+code:
+  - battery/desktop/linux/
+  - battery/desktop/internal/placement/
+docs:
+  - framework/docs/content/desktop.md
+on_change:
+  - Many of its tests need a display, D-Bus or the GTK stack and skip without them; run them under the Linux desktop CI job before merging.
+invariants:
+  - id: file-manager-over-the-bus-then-the-default-app
+    rule: Reveal and ShowFolder call org.freedesktop.FileManager1 on the local session bus with file URIs, open the folder in the default inode/directory app when no service answers, and answer unsupported without naming the path when there is no such app.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeFileManager
+  - id: notification-held-only-while-on-screen
+    rule: A notification waits for its click only when the service offers actions, and is let go when it is clicked, when it closes, when its id is used again, when more than maxShownNotifications wait and when the shell ends; a service without actions still shows it.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeNotificationSignals
+      - test: battery/desktop/linux.TestNativeNotificationOpensPath
+  - id: frame-needs-real-overlap
+    rule: placement.Restore keeps a remembered frame only when it overlaps a screen by at least 100 by 50, and otherwise centres a default frame no larger than the first usable screen.
+    enforced_by:
+      - test: battery/desktop/internal/placement.TestRestoreDropsInvisibleFrames
+      - test: battery/desktop/internal/placement.TestRestoreFitsSmallWorkArea
+  - id: navigation-policy-every-action
+    rule: refuseNavigation asks AllowNavigation for every navigation action except about:srcdoc, every new-window action, and a response only for the main resource.
+    enforced_by:
+      - test: battery/desktop/linux.TestRefuseNavigationChecksEveryAction
+  - id: one-frame-overlap-rule
+    rule: The linux, Windows and macOS shells decide whether a remembered frame still meets a screen through placement.Meets, at least MinVisibleWidth by MinVisibleHeight points on one screen scaled to that platform's units, and differ only in converting the frame and screens into those units.
+    enforced_by:
+      - test: battery/desktop/internal/placement.TestMeetsNeedsAHundredByFifty
+      - test: battery/desktop/internal/placement.TestRestoreDropsInvisibleFrames
+      - test: battery/desktop/internal/win32.TestRestoreMonitorFramePhysicalOverlapThreshold
+decisions:
+  - id: frame-overlap-in-placement
+    date: 2026-11-30
+    status: accepted
+    decision: placement.Meets holds the overlap test and its 100 by 50 point thresholds; Restore, win32's RestoreMonitorFrame (scale per monitor DPI) and macOS's frameVisibleOnScreens (scale 1, AppKit points) call it, and macOS's minVisibleFrameW/H and the two hand-written overlap computations are gone. Centring the default frame stays per platform, since macOS hands it to AppKit's center.
+    rejected:
+      - option: Keep three overlap computations pinned by tests.
+        why: Only the units differ, which the caller converts, so the overlap and the thresholds are one rule.
+    revisit_if: A platform needs a threshold that is not the point thresholds scaled.
+    upholds: [one-frame-overlap-rule]

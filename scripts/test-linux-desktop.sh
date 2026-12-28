@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the real Linux shell tests, not the default no-display suite. Each
 # graphical invocation gets its own process, an authenticated Xvfb and a
-# session bus. The activation transport check needs only its private bus.
+# session bus. The activation transport, file manager and tray protocol checks
+# need only a private bus.
 # Requires GTK 3, WebKitGTK 4.1, dbus, xvfb, xauth, dunst >= 1.7.0, xdotool
 # and xcompmgr.
 set -euo pipefail
@@ -42,7 +43,7 @@ fi
 export GOOS="$host_os" GOARCH="$(go env GOHOSTARCH)"
 output="$PWD/dist/ci/linux-native"
 mkdir -p "$output"
-export CGO_ENABLED=0 GOFASTR_LINUX_COMPOSITOR=1 GOFASTR_LINUX_NATIVE=1 GOFASTR_LINUX_ACTIVATION=1 GOFASTR_LINUX_PROFILE=1 GOFASTR_LINUX_TRAY=1 GOFASTR_LINUX_NOTIFICATIONS=1 GOFASTR_LINUX_PICKERS=1 GDK_BACKEND=x11
+export CGO_ENABLED=0 GOFASTR_LINUX_COMPOSITOR=1 GOFASTR_LINUX_NATIVE=1 GOFASTR_LINUX_FILEMANAGER=1 GOFASTR_LINUX_ACTIVATION=1 GOFASTR_LINUX_PROFILE=1 GOFASTR_LINUX_TRAY=1 GOFASTR_LINUX_NOTIFICATIONS=1 GOFASTR_LINUX_PICKERS=1 GDK_BACKEND=x11
 # The permission-dialog test selects an English label. Do not inherit the
 # developer's desktop locale (LANGUAGE takes precedence over LANG in gettext).
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=en
@@ -52,11 +53,14 @@ export GOFASTR_LINUX_TEST_OUTPUT="$output"
 # TestNativeGTKLifetimes alone proves several shell lifetimes share a process.
 # -count=1 also forbids a cached success from standing in for actual
 # graphical execution.
-for test in TestNativeGTKWebKit TestNativeGTKLifetimes TestNativeWindowEffects TestNativeGoFastrBridge TestNativeActivation TestNativeActivationGraphical TestNativeProfile TestNativeTray TestNativeTrayGraphical TestNativeNotifications TestNativeNotificationGraphical TestNativePickersAutomated; do
+for test in TestNativeGTKWebKit TestNativeGTKLifetimes TestNativeWindowEffects TestNativeGoFastrBridge TestNativeActivation TestNativeActivationGraphical TestNativeFileManager TestNativeProfile TestNativeTray TestNativeTrayGraphical TestNativeNotifications TestNativeNotificationGraphical TestNativeNotificationSignals TestNativeNotificationOpensPath TestNativePickersAutomated TestLinuxDesktopUpdateNative; do
   log="$output/$test.log"
   timeout=90s
+  pkg=./battery/desktop/linux
   linker=()
   case "$test" in
+    # Builds the app twice, installs it, and lets it update and relaunch.
+    TestLinuxDesktopUpdateNative) timeout=300s pkg=./cmd/gofastr/internal/desktopcmd ;;
     TestNativeActivation) timeout=120s ;;
     TestNativeActivationGraphical) timeout=150s ;;
     TestNativeProfile) timeout=240s ;;
@@ -69,11 +73,11 @@ for test in TestNativeGTKWebKit TestNativeGTKLifetimes TestNativeWindowEffects T
     linker=(-ldflags '-X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test')
   fi
   runner=(dbus-run-session --)
-  if [[ $test != TestNativeActivation && $test != TestNativeTray ]]; then
+  if [[ $test != TestNativeActivation && $test != TestNativeFileManager && $test != TestNativeTray ]]; then
     runner+=(xvfb-run --auto-servernum '--server-args=-screen 0 1280x800x24 -nolisten tcp')
   fi
   # bash 3.2 (macOS /bin/bash) reads an empty array as unbound under set -u.
-  "${runner[@]}" go test ./battery/desktop/linux -run "^${test}$" -count=1 -timeout="$timeout" -v ${linker[@]+"${linker[@]}"} \
+  "${runner[@]}" go test "$pkg" -run "^${test}$" -count=1 -timeout="$timeout" -v ${linker[@]+"${linker[@]}"} \
     2>&1 | tee "$log"
   # Missing/renamed tests and t.Skip both make go test exit zero. Require
   # this specific test to pass so CI cannot turn green without exercising it.

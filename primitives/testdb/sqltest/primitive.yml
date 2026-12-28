@@ -1,0 +1,37 @@
+primitive: testdb.sqltest
+summary: The SQL read helpers tests of any package of the module share, framework/internal/testdb being import-restricted to the framework tree, in internal/sqltest.
+code:
+  - internal/sqltest/
+invariants:
+  - id: only-tests-import-it
+    rule: Only _test.go files import sqltest, so neither testing nor the SQLite driver it loads links into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
+  - id: column-reads-every-row-in-order
+    rule: Column returns every row of a one-column query in the order the query returns them, nil for no rows, and fails the test on a query, scan or iteration error.
+    enforced_by:
+      - test: internal/sqltest.TestColumnReadsEveryRowInQueryOrder
+  - id: memory-db-is-one-connection
+    rule: "OpenMemory returns an in-memory SQLite database capped at one open connection, since each :memory: connection is its own database, and closes it at the test's cleanup."
+    enforced_by:
+      - test: internal/sqltest.TestOpenMemoryIsOneConnection
+  - id: positional-binds-by-first-appearance
+    rule: OpenPositional binds numbered parameters by order of first appearance in fixture statements, including repeated references to a parameter.
+    enforced_by:
+      - test: internal/sqltest.TestPositionalUsesFirstAppearance
+      - test: framework/outbox.TestReplayPositionalBindings
+      - test: framework/softdelete.TestHelpersWriteOnlyTheNamedRow
+  - id: guarded-sqlite-is-the-browsers
+    rule: GuardedSQLite is the "sqlite3" driver of a native build with the guard in front that a WebAssembly build has, and asks SQLite itself whether a transaction is open.
+    enforced_by:
+      - test: sqlite/guard.TestATransactionAsksOnceAndLeavesWhenItIsOver
+      - test: sqlite/guard.TestATransactionThatEndsOtherwiseLeaves
+decisions:
+  - id: positional-test-driver
+    date: 2026-12-12
+    status: accepted
+    decision: Run affected statements against SQLite while remapping numbered parameters according to their first occurrence.
+    rejected:
+      - option: undefined
+        why: undefined
+    upholds: [positional-binds-by-first-appearance]

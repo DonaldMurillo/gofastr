@@ -17,10 +17,10 @@ Use these to orient before reading code or before issuing requests.
 Any GoFastr app running under `gofastr dev` has the full surface
 automatically (mount + introspection + control automatically, plus
 `log_*` tools when `battery/log` is registered; opt-out
-`GOFASTR_DEV_MCP=0`). The `framework_docs_*` tools are never implied:
+`gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`). The `framework_docs_*` tools are never implied:
 the app adds `framework.WithMCPTools(mcptools.Register)`. Outside the dev loop the app
 must be built with `framework.WithMCPIntrospection()` and expose `/mcp`
-(via `framework.WithMCP()`); `examples/site`, `examples/ecommerce` and
+(via `framework.WithMCP()`); `examples/site`, `internal/testapps/ecommerce` and
 generated apps wire all three. Launch the site with `./scripts/dev-watch.sh` (port
 8082) or `go run ./examples/site` (port 8083; plain go-run has no
 `PORT` set). The curl examples below use 8082; adjust to how the app
@@ -31,6 +31,9 @@ was launched.
 | Tool                    | Use                                                                                  |
 |-------------------------|--------------------------------------------------------------------------------------|
 | `app_routes`            | Every `(method, pattern)` registered via the router, including from Groups + plugin Init. |
+| `app_pages`             | **Dev loop only.** Every page: path, title, layouts, policy count, and the Go type and source file that render it. |
+| `app_entities`          | **Dev loop only.** Every entity, or one in full by `name`: fields, key, scope, access, relations, indexes. |
+| `app_find_route`        | **Dev loop only.** What answers a `path` (and `method`): the route or page with its source, or the methods the path takes. |
 | `app_plugins`           | List plugin names in registration order.                                              |
 | `app_batteries`         | List batteries with `deps` and `initialized` state, in dependency-resolved order.      |
 | `app_modules`           | List modules with manifest metadata (version, deps, migration group), enabled state, and owned surface counts. |

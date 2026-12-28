@@ -1,244 +1,535 @@
 // check-csp:ignore-file
-// This file builds regex patterns that match (and strip) <script> and
-// <style> blocks from rendered HTML before converting it to Markdown
-// for /llm.md. The patterns never emit script tags, they only consume
-// them, but the literal `<script` substring trips the no-inline-script
-// linter. The directive exempts this file from that check.
+
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"html"
-	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	nethtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
-// Pre-compiled regexes, compiled once, reused per request.
+const (
+	tagEnd = `(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>`
+	// tagRest ends a tag whose quoted > are escaped, and keeps <p from matching <path>.
+	tagRest = `(?:[\s/][^>]*)?>`
+)
+
+// blockTags break the line on either side, as a browser does.
+var blockTags = []string{
+	"address", "article", "aside", "blockquote", "details", "dialog", "div", "fieldset", "figcaption", "figure",
+	"footer", "form", "header", "hgroup", "legend", "main", "nav", "search", "section",
+}
+
+var blockAlt = strings.Join(blockTags, "|")
+
 var (
-	reScript    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-	reStyle     = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
-	reCode      = regexp.MustCompile(`(?is)<code[^>]*>(.*?)</code>`)
-	reStrong    = regexp.MustCompile(`(?is)<strong[^>]*>(.*?)</strong>`)
-	reB         = regexp.MustCompile(`(?is)<b(?:\s[^>]*)?>(.*?)</b>`)
-	reEm        = regexp.MustCompile(`(?is)<em[^>]*>(.*?)</em>`)
-	reI         = regexp.MustCompile(`(?is)<i(?:\s[^>]*)?>(.*?)</i>`)
-	reLink      = regexp.MustCompile(`(?is)<a[^>]*href="([^"]*)"[^>]*>(.*?)</a>`)
-	reImgAltSrc = regexp.MustCompile(`(?is)<img[^>]*alt="([^"]*)"[^>]*src="([^"]*)"[^>]*/?\s*>`)
-	reImgSrcAlt = regexp.MustCompile(`(?is)<img[^>]*src="([^"]*)"[^>]*alt="([^"]*)"[^>]*/?\s*>`)
-	reHR        = regexp.MustCompile(`(?is)<hr[^>]*/?\s*>`)
-	reLiOpen    = regexp.MustCompile(`(?is)<li[^>]*>`)
-	reLiClose   = regexp.MustCompile(`(?is)</li>`)
-	reOlBlock   = regexp.MustCompile(`(?is)(<ol[^>]*>)(.*?)(</ol>)`)
-	reOlTag     = regexp.MustCompile(`(?is)</?ol[^>]*>`)
-	reUlTag     = regexp.MustCompile(`(?is)</?ul[^>]*>`)
-	rePOpen     = regexp.MustCompile(`(?is)<p[^>]*>`)
-	rePClose    = regexp.MustCompile(`(?is)</p>`)
-	reDivOpen   = regexp.MustCompile(`(?is)<div[^>]*>`)
-	reDivClose  = regexp.MustCompile(`(?is)</div>`)
-	reBR        = regexp.MustCompile(`(?is)<br[^>]*/?\s*>`)
-	reAnyTag    = regexp.MustCompile(`(?is)<[^>]+>`)
-	reStripTag  = regexp.MustCompile(`<[^>]+>`)
+	reScript        = lazyre.Pattern{Expr: `(?is)<script[^>]*>.*?</script>`}
+	reStyle         = lazyre.Pattern{Expr: `(?is)<style[^>]*>.*?</style>`}
+	reCode          = lazyre.Pattern{Expr: `(?is)<code` + tagRest + `(.*?)</code>`}
+	reStrong        = lazyre.Pattern{Expr: `(?is)<strong` + tagRest + `(.*?)</strong>`}
+	reB             = lazyre.Pattern{Expr: `(?is)<b` + tagRest + `(.*?)</b>`}
+	reEm            = lazyre.Pattern{Expr: `(?is)<em` + tagRest + `(.*?)</em>`}
+	reI             = lazyre.Pattern{Expr: `(?is)<i` + tagRest + `(.*?)</i>`}
+	reLink          = lazyre.Pattern{Expr: `(?is)(<a` + tagEnd + `)(.*?)</a>`}
+	reImg           = lazyre.Pattern{Expr: `(?is)<img` + tagEnd}
+	reHR            = lazyre.Pattern{Expr: `(?is)<hr` + tagRest}
+	reListTag       = lazyre.Pattern{Expr: `(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest}
+	reItemLead      = lazyre.Pattern{Expr: `(?is)^(?:\s|<(?:p|` + blockAlt + `)` + tagRest + `)+`}
+	rePOpen         = lazyre.Pattern{Expr: `(?is)<p` + tagRest + `[ \t]*`}
+	rePClose        = lazyre.Pattern{Expr: `(?is)</p>`}
+	reBlockTag      = lazyre.Pattern{Expr: `(?is)</?(?:` + blockAlt + `)` + tagRest + `[ \t]*`}
+	reBR            = lazyre.Pattern{Expr: `(?is)<br` + tagRest}
+	reAnyTag        = lazyre.Pattern{Expr: `</?[a-zA-Z!?][^>]*>`}
+	reQuotedTag     = lazyre.Pattern{Expr: `</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`}
+	reStripTag      = lazyre.Pattern{Expr: `<[^>]+>`}
+	reTable         = lazyre.Pattern{Expr: `(?is)<table` + tagRest + `(.*?)</table>`}
+	reCaption       = lazyre.Pattern{Expr: `(?is)<caption` + tagRest + `(.*?)</caption>`}
+	reRow           = lazyre.Pattern{Expr: `(?is)<tr` + tagRest + `(.*?)</tr>`}
+	reCell          = lazyre.Pattern{Expr: `(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`}
+	reLineBreak     = lazyre.Pattern{Expr: `(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + blockAlt + `)` + tagRest + `)+`}
+	reDtDd          = lazyre.Pattern{Expr: `(?is)</dt>\s*<dd(?:\s[^>]*)?>`}
+	reDlBreak       = lazyre.Pattern{Expr: `(?is)<d[td](?:\s[^>]*)?>|</d[td]>`}
+	reCellSlot      = lazyre.Pattern{Expr: slotOpen + "a([0-9]+)" + slotClose}
+	rePreBlock      = lazyre.Pattern{Expr: `(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`}
+	rePreBare       = lazyre.Pattern{Expr: `(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`}
+	reCodeBlockLine = lazyre.Pattern{Expr: `(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`}
+	reFenceSlot     = lazyre.Pattern{Expr: slotOpen + "f([0-9]+)" + slotClose}
+	reTagStart      = lazyre.Pattern{Expr: `<([a-zA-Z!/?` + slotOpen + `])`}
+	reEntityAmp     = lazyre.Pattern{Expr: `&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`}
+	headingRes      [7]lazyre.Pattern // index 1-6 used
+	reHeadingMark   = lazyre.Pattern{Expr: `\n(?:#{1,6} )?`}
 
-	// Table regexes
-	reTable   = regexp.MustCompile(`(?is)<table[^>]*>(.*?)</table>`)
-	reRow     = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
-	reCell    = regexp.MustCompile(`(?is)<t[hd][^>]*>(.*?)</t[hd]>`)
-	reOlInner = regexp.MustCompile(`(?is)<li[^>]*>`)
-
-	// rePreBlock matches one <pre><code>…</code></pre> block whole, so
-	// its content can be fenced (and entity-decoded exactly once)
-	// before any inline pass runs over it.
-	rePreBlock = regexp.MustCompile(`(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`)
-	// reFenceSlot matches the \x00-parked fenced-block placeholders
-	// extractFencedBlocks leaves in the document.
-	reFenceSlot = regexp.MustCompile("\x00f([0-9]+)\x00")
-	// reTagStart matches a '<' that begins something tag-shaped, so a
-	// decoded entity (&lt;script&gt;) can be re-neutralized without
-	// touching comparison operators ("1 < 2").
-	reTagStart = regexp.MustCompile(`<([a-zA-Z!/])`)
-
-	// textWS flattens line breaks and tabs to single spaces: HTML
-	// renders them that way, and a flattened value cannot start a
-	// markdown line of its own.
 	textWS = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
-	// mdTextEscaper escapes the characters that open or close markdown
-	// link/image syntax in flowing text. Backslash first so an escaped
-	// bracket cannot be smuggled in as a literal one.
-	mdTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
-	// mdLinkTextEscaper additionally escapes parentheses: link text
-	// sits bracket-adjacent, where a stray (…) can unbalance the
-	// syntax around it.
+	mdTextEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
 	mdLinkTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
-	// mdCellEscaper escapes the link-syntax characters plus the pipe
-	// (backslashes first, so an escaped bracket cannot smuggle a raw
-	// column split through).
-	mdCellEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
+	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
 
-	// Heading regexes built once
-	headingRes [7]*regexp.Regexp // index 1-6 used
+	angleParker = strings.NewReplacer("<", parkedLT, ">", parkedGT)
+)
+
+const (
+	slotOpen  = "\x00"
+	slotClose = "\x01"
+	parkedLT  = "\x02"
+	parkedGT  = "\x03"
 )
 
 func init() {
 	for i := 1; i <= 6; i++ {
 		tag := string(rune('0' + i))
-		headingRes[i] = regexp.MustCompile(`(?is)<h` + tag + `[^>]*>(.*?)</h` + tag + `>`)
+		headingRes[i].Expr = `(?is)<h` + tag + tagRest + `(.*?)</h` + tag + `>`
+	}
+	for _, name := range blockTags {
+		blockBoundaries[name] = true
 	}
 }
 
-// htmlToMarkdown converts rendered HTML into readable markdown.
-// It handles headings, paragraphs, lists, code blocks, tables,
-// links, images, emphasis, and strips the rest to plain text.
-//
-// Every extracted value is decoded and escaped per markdown slot on
-// its way in (fence lengths, link brackets, cell pipes, head fields):
-// the content is component- and entity-derived, and llm.md exists to
-// be trusted by agents, so no value may introduce markdown structure
-// of its own. Decoding happens once per value, before escaping — a
-// document-wide unescape after the structure is built would re-decode
-// already-escaped values (&amp;#124; → | after the pipe pass).
 func htmlToMarkdown(h string) string {
 	s := scrubControls(h)
 
-	// Remove script/style blocks entirely
 	s = reScript.ReplaceAllString(s, "")
 	s = reStyle.ReplaceAllString(s, "")
+	s = escapeQuotedTagGT(s)
+	s = dropHiddenChrome(s)
+	s = dropChartTitles(s)
+	s = separateAdjacentRuns(s)
 
-	// Fenced code blocks are lifted out whole before any text-level
-	// pass: their content is decoded once and fenced with a backtick
-	// run one longer than any run inside it. The fenced markdown is
-	// parked in a \x00 slot and restored after the inline passes, so
-	// the normalization below cannot reach through the fence markers.
 	s, fences := extractFencedBlocks(s)
-
-	// Decode entities once per text node (runs between tags) and
-	// flatten line breaks the way HTML renders them. Attribute values
-	// are decoded where each regex extracts them instead.
-	s = decodeTextNodes(s)
-
-	// Inline code: a backtick run one longer than the longest run in
-	// the content, so the content cannot close its own span.
-	s = reCode.ReplaceAllStringFunc(s, func(m string) string {
-		return mdCodeSpan(submatch(m, reCode, 1))
+	var inlineCode []string
+	s = reCode.ReplaceAllStringFunc(s, func(match string) string {
+		inlineCode = append(inlineCode, textWS.Replace(decodeEntities(stripTags(submatch(match, &reCode, 1)))))
+		return "<code></code>"
 	})
 
-	// Headings: h1-h6
+	s = decodeTextNodes(s)
+
+	inlineIndex := 0
+	s = reCode.ReplaceAllStringFunc(s, func(string) string {
+		content := inlineCode[inlineIndex]
+		inlineIndex++
+		return mdCodeSpan(angleParker.Replace(content))
+	})
+
 	for i := 6; i >= 1; i-- {
 		prefix := strings.Repeat("#", i)
-		res := headingRes[i]
+		res := &headingRes[i]
 		s = res.ReplaceAllStringFunc(s, func(m string) string {
-			return "\n" + prefix + " " + mdInlineText(submatch(m, res, 1)) + "\n"
+			return "\n" + prefix + " " + mdInlineText(oneLine(submatch(m, res, 1))) + "\n"
 		})
 	}
 
-	// Bold
 	s = reStrong.ReplaceAllStringFunc(s, func(m string) string {
-		return "**" + mdInlineText(submatch(m, reStrong, 1)) + "**"
+		return "**" + mdInlineText(submatch(m, &reStrong, 1)) + "**"
 	})
 	s = reB.ReplaceAllStringFunc(s, func(m string) string {
-		return "**" + mdInlineText(submatch(m, reB, 1)) + "**"
+		return "**" + mdInlineText(submatch(m, &reB, 1)) + "**"
 	})
 
-	// Italic
 	s = reEm.ReplaceAllStringFunc(s, func(m string) string {
-		return "*" + mdInlineText(submatch(m, reEm, 1)) + "*"
+		return "*" + mdInlineText(submatch(m, &reEm, 1)) + "*"
 	})
 	s = reI.ReplaceAllStringFunc(s, func(m string) string {
-		return "*" + mdInlineText(submatch(m, reI, 1)) + "*"
+		return "*" + mdInlineText(submatch(m, &reI, 1)) + "*"
 	})
 
-	// Links: text and destination escaped per slot; href decodes here
-	// (attribute values sit inside tags, which decodeTextNodes skips).
+	s = convertTables(s, fences)
+
 	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
 		sub := reLink.FindStringSubmatch(m)
-		return "[" + mdLinkText(sub[2]) + "](" + mdLinkDest(html.UnescapeString(sub[1])) + ")"
+		href, ok := tagAttribute(tagAttributes(sub[1]), "href")
+		if !ok {
+			return m
+		}
+		link := func(text string) string { return "[" + mdLinkText(text) + "](" + mdLinkDest(href) + ")" }
+		if text := oneLine(reHeadingMark.ReplaceAllString(sub[2], "<br>")); text != sub[2] {
+			return "\n" + link(text) + "\n"
+		}
+		return link(sub[2])
 	})
 
 	// Images: alt text and src treated exactly like link text/dest.
-	s = reImgAltSrc.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reImgAltSrc.FindStringSubmatch(m)
-		return "![" + mdLinkText(html.UnescapeString(sub[1])) + "](" + mdLinkDest(html.UnescapeString(sub[2])) + ")"
-	})
-	s = reImgSrcAlt.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reImgSrcAlt.FindStringSubmatch(m)
-		return "![" + mdLinkText(html.UnescapeString(sub[2])) + "](" + mdLinkDest(html.UnescapeString(sub[1])) + ")"
+	s = reImg.ReplaceAllStringFunc(s, func(m string) string {
+		alt, src, ok := imageAttributes(m)
+		if !ok {
+			return m
+		}
+		return "![" + mdImageAlt(alt) + "](" + mdLinkDest(src) + ")"
 	})
 
-	// Horizontal rules
 	s = reHR.ReplaceAllString(s, "\n---\n")
 
-	// Table handling
-	s = convertTables(s)
+	s = convertLists(s)
 
-	// Ordered lists: track ol/li, must run before generic <li> replacement
-	s = reOlBlock.ReplaceAllStringFunc(s, func(match string) string {
-		inner := reOlInner.ReplaceAllStringFunc(
-			reOlTag.ReplaceAllString(match, ""),
-			func(string) string { return "\n1. " },
-		)
-		return inner
-	})
-	s = reOlTag.ReplaceAllString(s, "")
+	s = reDtDd.ReplaceAllString(s, ": ")
+	s = reDlBreak.ReplaceAllString(s, "\n")
 
-	// Unordered lists: <li> → "- item"
-	s = reLiOpen.ReplaceAllString(s, "\n- ")
-	s = reLiClose.ReplaceAllString(s, "")
-
-	s = reUlTag.ReplaceAllString(s, "")
-
-	// Paragraphs → double newline
 	s = rePOpen.ReplaceAllString(s, "\n\n")
 	s = rePClose.ReplaceAllString(s, "\n")
 
-	// Div → newline
-	s = reDivOpen.ReplaceAllString(s, "\n")
-	s = reDivClose.ReplaceAllString(s, "\n")
+	s = reBlockTag.ReplaceAllString(s, "\n")
 
-	// BR
 	s = reBR.ReplaceAllString(s, "\n")
 
-	// Strip all remaining tags
 	s = reAnyTag.ReplaceAllString(s, "")
 
-	// Collapse whitespace, put the fenced blocks back, trim
 	s = collapseWhitespace(s)
 	s = restoreFences(s, fences)
+	s = strings.NewReplacer(parkedLT, "<", parkedGT, ">").Replace(s)
 	return strings.TrimSpace(s)
 }
 
-// convertTables converts HTML tables to markdown tables. Cell content
-// arrives already entity-decoded (decodeTextNodes); mdTableCell keeps
-// it inside its cell.
-func convertTables(h string) string {
+// dropHiddenChrome parses s the way a browser does, so an end tag HTML
+// implies (option, p, li, tr, ...) closes a hidden element, and renders
+// it back only when something was dropped.
+func dropHiddenChrome(s string) string {
+	lower := strings.ToLower(s)
+	if !strings.Contains(lower, "hidden") && !strings.Contains(lower, "data-hui-copy") {
+		return s
+	}
+	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
+	nodes, err := nethtml.ParseFragment(strings.NewReader(s), ctx)
+	if err != nil {
+		return s
+	}
+	root := &nethtml.Node{Type: nethtml.DocumentNode}
+	for _, n := range nodes {
+		root.AppendChild(n)
+	}
+	if !pruneHiddenChrome(root) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for n := root.FirstChild; n != nil; n = n.NextSibling {
+		if err := nethtml.Render(&b, n); err != nil {
+			return s
+		}
+	}
+	return b.String()
+}
+
+func pruneHiddenChrome(n *nethtml.Node) bool {
+	dropped := false
+	for c := n.FirstChild; c != nil; {
+		next := c.NextSibling
+		if c.Type == nethtml.ElementNode && isHiddenChrome(c.Attr) {
+			n.RemoveChild(c)
+			dropped = true
+		} else if pruneHiddenChrome(c) {
+			dropped = true
+		}
+		c = next
+	}
+	return dropped
+}
+
+func dropChartTitles(s string) string {
+	if !strings.Contains(s, "<svg") || !strings.Contains(s, "<title") || !strings.Contains(s, "<text") {
+		return s
+	}
+	d := chartTitleDropper{}
+	d.b.Grow(len(s))
+	z := nethtml.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			d.flush()
+			return d.b.String()
+		}
+		name := tokenTagName(z, tt)
+		if d.depth == 0 && !(tt == nethtml.StartTagToken && name == "svg") {
+			d.b.Write(z.Raw())
+			continue
+		}
+		d.svg = append(d.svg, svgToken{tt, name, string(z.Raw())})
+		d.trackSVG(tt, name)
+	}
+}
+
+type svgToken struct {
+	tt   nethtml.TokenType
+	name string
+	raw  string
+}
+
+type chartTitleDropper struct {
+	b     strings.Builder
+	svg   []svgToken
+	depth int
+}
+
+func tokenTagName(z *nethtml.Tokenizer, tt nethtml.TokenType) string {
+	if tt == nethtml.StartTagToken || tt == nethtml.EndTagToken || tt == nethtml.SelfClosingTagToken {
+		n, _ := z.TagName()
+		return string(n)
+	}
+	return ""
+}
+
+func (d *chartTitleDropper) trackSVG(tt nethtml.TokenType, name string) {
+	if name != "svg" {
+		return
+	}
+	switch tt {
+	case nethtml.StartTagToken:
+		d.depth++
+	case nethtml.EndTagToken:
+		if d.depth--; d.depth == 0 {
+			d.flush()
+		}
+	}
+}
+
+func (d *chartTitleDropper) flush() {
+	hasText := svgDrawsText(d.svg)
+	inTitle := 0
+	for _, t := range d.svg {
+		if hasText && t.name == "title" {
+			if next, isTag := titleDepth(t.tt, inTitle); isTag {
+				inTitle = next
+				continue
+			}
+		}
+		if inTitle == 0 {
+			d.b.WriteString(t.raw)
+		}
+	}
+	d.svg = d.svg[:0]
+}
+
+func svgDrawsText(svg []svgToken) bool {
+	for _, t := range svg {
+		if t.tt == nethtml.StartTagToken && t.name == "text" {
+			return true
+		}
+	}
+	return false
+}
+
+func titleDepth(tt nethtml.TokenType, inTitle int) (int, bool) {
+	switch tt {
+	case nethtml.StartTagToken:
+		return inTitle + 1, true
+	case nethtml.EndTagToken:
+		return max(0, inTitle-1), true
+	}
+	return inTitle, false
+}
+
+var runEnds = map[string]bool{
+	"option": true, "kbd": true, "text": true, "tspan": true, "title": true,
+	"button": true, "summary": true, "label": true, "cite": true,
+}
+
+func separateAdjacentRuns(s string) string {
+	if !hasAdjacentRunCandidate(s) {
+		return s
+	}
+	r := runSeparator{last: ' '}
+	r.b.Grow(len(s) + 32)
+	z := nethtml.NewTokenizer(strings.NewReader(s))
+	for {
+		tt := z.Next()
+		afterLink := r.linkEnd
+		r.linkEnd = false
+		switch tt {
+		case nethtml.ErrorToken:
+			r.release(false)
+			return r.b.String()
+		case nethtml.TextToken:
+			r.text(z.Raw())
+			continue
+		case nethtml.StartTagToken, nethtml.EndTagToken, nethtml.SelfClosingTagToken:
+			if r.tag(z, tt, afterLink) {
+				continue
+			}
+		}
+		r.write(z.Raw())
+	}
+}
+
+func hasAdjacentRunCandidate(s string) bool {
+	s = strings.ToLower(s)
+	if strings.Contains(s, "</a><a") {
+		return true
+	}
+	for name := range runEnds {
+		if strings.Contains(s, "</"+name) {
+			return true
+		}
+	}
+	return false
+}
+
+type runSeparator struct {
+	b, held strings.Builder
+	pending bool
+	last    rune
+	linkEnd bool
+	pre     int
+}
+
+func (r *runSeparator) release(space bool) {
+	if space {
+		r.b.WriteByte(' ')
+	}
+	r.b.WriteString(r.held.String())
+	r.held.Reset()
+	r.pending = false
+}
+
+func (r *runSeparator) text(raw []byte) {
+	if len(raw) == 0 {
+		return
+	}
+	text := raw
+	if bytes.IndexByte(raw, '&') >= 0 {
+		text = []byte(html.UnescapeString(string(raw)))
+	}
+	if r.pending {
+		first, _ := utf8.DecodeRune(text)
+		r.release(isWordRune(r.last) && isWordRune(first))
+	}
+	r.last, _ = utf8.DecodeLastRune(text)
+	r.b.Write(raw)
+}
+
+func (r *runSeparator) tag(z *nethtml.Tokenizer, tt nethtml.TokenType, afterLink bool) bool {
+	n, _ := z.TagName()
+	name := string(n)
+	if r.inPre(name, tt) {
+		return false
+	}
+	if name == "a" {
+		if afterLink && tt == nethtml.StartTagToken && !r.pending {
+			r.b.WriteByte(' ')
+		}
+		r.linkEnd = tt == nethtml.EndTagToken
+	}
+	if r.pending && blockBoundaries[name] {
+		r.release(false)
+	}
+	if name == "cite" && tt == nethtml.StartTagToken {
+		r.pending = true
+	}
+	if tt != nethtml.EndTagToken || !runEnds[name] {
+		return false
+	}
+	if r.pending {
+		r.release(false)
+	}
+	r.b.Write(z.Raw())
+	r.pending = true
+	return true
+}
+
+// inPre tracks pre nesting: a code sample's runs are kept as written.
+func (r *runSeparator) inPre(name string, tt nethtml.TokenType) bool {
+	if name == "pre" {
+		switch tt {
+		case nethtml.StartTagToken:
+			r.pre++
+		case nethtml.EndTagToken:
+			r.pre = max(0, r.pre-1)
+		}
+	}
+	if r.pre == 0 {
+		return false
+	}
+	if r.pending {
+		r.release(false)
+	}
+	return true
+}
+
+// write writes a token, holding it while a space decision is pending.
+func (r *runSeparator) write(raw []byte) {
+	if r.pending {
+		r.held.Write(raw)
+	} else {
+		r.b.Write(raw)
+	}
+}
+
+// blockBoundaries are the elements the converter turns into a line or
+// paragraph break, which already separate the text on either side.
+var blockBoundaries = map[string]bool{
+	"p": true, "br": true, "menu": true, "hr": true, "li": true, "ul": true, "ol": true,
+	"dl": true, "dt": true, "dd": true, "table": true, "tr": true, "td": true, "th": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true,
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func isHiddenChrome(attrs []nethtml.Attribute) bool {
+	for _, a := range attrs {
+		val := strings.TrimSpace(a.Val)
+		switch a.Key {
+		case "hidden":
+			if !strings.EqualFold(val, "until-found") {
+				return true
+			}
+		case "aria-hidden":
+			if strings.EqualFold(val, "true") {
+				return true
+			}
+		case "data-hui-copy":
+			return true
+		}
+	}
+	return false
+}
+
+func tagAttributes(tag string) []nethtml.Attribute {
+	z := nethtml.NewTokenizer(strings.NewReader(tag))
+	z.Next()
+	return z.Token().Attr
+}
+
+func tagAttribute(attrs []nethtml.Attribute, key string) (string, bool) {
+	for _, attr := range attrs {
+		if attr.Key == key {
+			return scrubControls(attr.Val), true
+		}
+	}
+	return "", false
+}
+
+func imageAttributes(tag string) (alt, src string, ok bool) {
+	attrs := tagAttributes(tag)
+	alt, hasAlt := tagAttribute(attrs, "alt")
+	src, hasSrc := tagAttribute(attrs, "src")
+	return alt, src, hasAlt && hasSrc
+}
+
+func convertTables(h string, fences []fencedBlock) string {
 	return reTable.ReplaceAllStringFunc(h, func(table string) string {
 		var b strings.Builder
 		b.WriteString("\n")
-
-		rows := reRow.FindAllString(table, -1)
-
+		if caption := reCaption.FindStringSubmatch(table); caption != nil {
+			b.WriteString(caption[1] + "\n\n")
+		}
 		first := true
-		for _, row := range rows {
+		for _, row := range reRow.FindAllString(table, -1) {
 			cells := reCell.FindAllStringSubmatch(row, -1)
 			if len(cells) == 0 {
 				continue
 			}
-
-			b.WriteString("| ")
-			for _, cell := range cells {
-				content := stripTags(cell[1])
-				content = strings.TrimSpace(content)
-				content = mdTableCell(content)
-				b.WriteString(content + " | ")
-			}
-			b.WriteString("\n")
-
-			// Add separator after header row
+			writeTableRow(&b, cells, fences)
 			if first {
-				for range cells {
-					b.WriteString("| --- ")
-				}
-				b.WriteString("|\n")
+				b.WriteString(strings.Repeat("| --- ", len(cells)) + "|\n")
 				first = false
 			}
 		}
@@ -247,21 +538,163 @@ func convertTables(h string) string {
 	})
 }
 
-// stripTags removes all HTML tags from a string.
-func stripTags(s string) string {
-	return reStripTag.ReplaceAllString(s, "")
+func writeTableRow(b *strings.Builder, cells [][]string, fences []fencedBlock) {
+	b.WriteString("| ")
+	for _, cell := range cells {
+		b.WriteString(mdTableCellHTML(cell[1], fences) + " | ")
+	}
+	b.WriteString("\n")
 }
 
-// collapseWhitespace reduces multiple blank lines to at most two newlines.
+func mdTableCellHTML(cellHTML string, fences []fencedBlock) string {
+	var parked []string
+	park := func(md string) string {
+		parked = append(parked, md)
+		return fmt.Sprintf(slotOpen+"a%d"+slotClose, len(parked)-1)
+	}
+	cellHTML = reFenceSlot.ReplaceAllStringFunc(cellHTML, func(m string) string {
+		idx, err := strconv.Atoi(reFenceSlot.FindStringSubmatch(m)[1])
+		if err != nil || idx >= len(fences) {
+			return ""
+		}
+		code := strings.ReplaceAll(textWS.Replace(strings.TrimRight(fences[idx].code, "\r\n")), "|", `\|`)
+		return park(angleParker.Replace(mdCodeSpan(code)))
+	})
+	text := func(v string) string {
+		return strings.ReplaceAll(mdLinkText(stripTags(oneLine(v))), "|", `\|`)
+	}
+	dest := func(v string) string { return strings.ReplaceAll(mdLinkDest(v), "|", "%7C") }
+	image := func(alt, src string) string {
+		return "![" + strings.ReplaceAll(mdImageAlt(alt), "|", `\|`) + "](" + dest(src) + ")"
+	}
+	c := reImg.ReplaceAllStringFunc(cellHTML, func(m string) string {
+		alt, src, ok := imageAttributes(m)
+		if !ok {
+			return m
+		}
+		return park(image(alt, src))
+	})
+	c = reLink.ReplaceAllStringFunc(c, func(m string) string {
+		sub := reLink.FindStringSubmatch(m)
+		href, ok := tagAttribute(tagAttributes(sub[1]), "href")
+		if !ok {
+			return m
+		}
+		return park("[" + strings.TrimSpace(text(sub[2])) + "](" + dest(href) + ")")
+	})
+	c = oneLine(c)
+	c = mdTableCell(strings.TrimSpace(stripTags(c)))
+	return restoreCellSlots(c, parked, len(parked))
+}
+
+func restoreCellSlots(s string, parked []string, limit int) string {
+	return reCellSlot.ReplaceAllStringFunc(s, func(m string) string {
+		idx, err := strconv.Atoi(reCellSlot.FindStringSubmatch(m)[1])
+		if err != nil || idx >= limit {
+			return ""
+		}
+		return restoreCellSlots(parked[idx], parked, idx)
+	})
+}
+
+const maxListIndent = 32
+
+type listWriter struct {
+	b      strings.Builder
+	open   []openList
+	closed bool
+}
+
+type openList struct {
+	marker  string
+	hasItem bool
+}
+
+// convertLists gives each item the marker of the list it is in, indented under the item that list is in.
+func convertLists(s string) string {
+	var w listWriter
+	for {
+		m := reListTag.FindStringSubmatchIndex(s)
+		if m == nil {
+			w.between(s)
+			return w.b.String()
+		}
+		w.between(s[:m[0]])
+		end, ordered, bulleted := m[2] < m[3], m[4] >= 0, m[6] >= 0
+		s = s[m[1]:]
+		switch {
+		case ordered || bulleted:
+			w.list(end, ordered)
+		case !end:
+			w.item()
+			s = s[len(reItemLead.FindString(s)):]
+		}
+	}
+}
+
+func (w *listWriter) between(s string) {
+	if w.closed && strings.TrimSpace(s) != "" {
+		w.b.WriteByte('\n')
+		w.closed = false
+	}
+	w.b.WriteString(s)
+}
+
+func (w *listWriter) list(end, ordered bool) {
+	switch {
+	case !end && ordered:
+		w.open = append(w.open, openList{marker: "1. "})
+	case !end:
+		w.open = append(w.open, openList{marker: "- "})
+	case len(w.open) > 0:
+		w.open = w.open[:len(w.open)-1]
+	}
+	w.closed = end
+}
+
+func (w *listWriter) item() {
+	w.b.WriteByte('\n')
+	w.closed = false
+	if len(w.open) == 0 {
+		w.b.WriteString("- ")
+		return
+	}
+	last := len(w.open) - 1
+	for _, outer := range w.open[:min(last, maxListIndent)] {
+		if outer.hasItem {
+			w.b.WriteString(strings.Repeat(" ", len(outer.marker)))
+		}
+	}
+	w.b.WriteString(w.open[last].marker)
+	w.open[last].hasItem = true
+}
+
+// oneLine turns the tags that break a line into spaces, for a heading, link or table cell, which markdown ends with its line.
+func oneLine(s string) string {
+	if t := reLineBreak.ReplaceAllString(s, " "); t != s {
+		return strings.TrimSpace(t)
+	}
+	return s
+}
+
+func stripTags(s string) string {
+	for range 8 {
+		next := reStripTag.ReplaceAllString(s, "")
+		if next == s {
+			return s
+		}
+		s = next
+	}
+	return ""
+}
+
 func collapseWhitespace(s string) string {
-	// Trim trailing spaces from each line
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(line, " \t")
 	}
 	s = strings.Join(lines, "\n")
 
-	// Collapse 3+ newlines to 2
 	for strings.Contains(s, "\n\n\n") {
 		s = strings.ReplaceAll(s, "\n\n\n", "\n\n")
 	}
@@ -269,17 +702,6 @@ func collapseWhitespace(s string) string {
 	return s
 }
 
-// ── per-slot markdown escaping ─────────────────────────────────────
-//
-// llm.md is an agent-facing surface built from entity-derived content;
-// each helper prepares one kind of value for one kind of markdown slot
-// so a value cannot introduce structure of its own (fences, headings,
-// links, table columns). The sibling per-value escaper for the SEO
-// front-matter is framework/uihost/llmmd_seo.go::yamlDoubleQuote.
-
-// scrubControls drops C0 control bytes other than tab, newline and CR.
-// They are invalid in HTML text, and \x00 doubles as the fence-slot
-// marker below, so an input-borne control byte must not reach it.
 func scrubControls(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
@@ -289,26 +711,45 @@ func scrubControls(s string) string {
 	}, s)
 }
 
-// extractFencedBlocks replaces every <pre><code> block with a slot
-// marker and returns the built fenced markdown alongside. Content is
-// tag-stripped, decoded exactly once, and fenced one backtick longer
-// than the longest run it contains, so no line of it can close the
-// fence.
-func extractFencedBlocks(s string) (string, []string) {
-	var blocks []string
+func decodeEntities(s string) string {
+	return scrubControls(html.UnescapeString(s))
+}
+
+type fencedBlock struct {
+	md, code string
+}
+
+func extractFencedBlocks(s string) (string, []fencedBlock) {
+	var blocks []fencedBlock
+	add := func(content string) string {
+		code := decodeEntities(content)
+		blocks = append(blocks, fencedBlock{md: mdFencedBlock(code), code: code})
+		return fmt.Sprintf(slotOpen+"f%d"+slotClose, len(blocks)-1)
+	}
 	s = rePreBlock.ReplaceAllStringFunc(s, func(m string) string {
-		content := stripTags(rePreBlock.FindStringSubmatch(m)[1])
-		blocks = append(blocks, mdFencedBlock(html.UnescapeString(content)))
-		return fmt.Sprintf("\x00f%d\x00", len(blocks)-1)
+		return add(trimPreNewline(stripTags(rePreBlock.FindStringSubmatch(m)[1])))
+	})
+	s = rePreBare.ReplaceAllStringFunc(s, func(m string) string {
+		inner := rePreBare.FindStringSubmatch(m)[1]
+		content := trimPreNewline(stripTags(inner))
+		if !strings.Contains(strings.TrimRight(content, "\r\n"), "\n") && !reCodeBlockLine.MatchString(inner) {
+			return m
+		}
+		return add(content)
 	})
 	return s, blocks
 }
 
-// restoreFences puts the parked fenced blocks back. The block ends
-// with a newline, so whatever follows one starts a line:
-// escapeLeadingSplit neutralizes a structure initiator at its head,
-// mirroring decodeTextNode for text nodes after tags.
-func restoreFences(s string, blocks []string) string {
+// trimPreNewline drops the one newline HTML ignores after <pre>, which an
+// HTML parser has already dropped when hidden chrome re-rendered the page.
+func trimPreNewline(s string) string {
+	if t, ok := strings.CutPrefix(s, "\r\n"); ok {
+		return t
+	}
+	return strings.TrimPrefix(s, "\n")
+}
+
+func restoreFences(s string, blocks []fencedBlock) string {
 	if len(blocks) == 0 {
 		return s
 	}
@@ -321,7 +762,7 @@ func restoreFences(s string, blocks []string) string {
 		}
 		idx, _ := strconv.Atoi(s[m[2]:m[3]])
 		b.WriteString(s[:m[0]])
-		b.WriteString(blocks[idx])
+		b.WriteString(blocks[idx].md)
 		head, rest := escapeLeadingSplit(s[m[1]:])
 		b.WriteString(head)
 		s = rest
@@ -329,18 +770,46 @@ func restoreFences(s string, blocks []string) string {
 	return b.String()
 }
 
-// decodeTextNodes decodes HTML entities once per text node (the runs
-// between tags) and flattens line breaks to spaces, matching how HTML
-// renders text. A '<' the decode produces is re-encoded as &lt; when
-// it begins something tag-shaped, so a decoded &lt;script&gt; cannot
-// masquerade as a real tag for the structure passes. A structure
-// initiator at the head of the node (which lands at a line start once
-// the preceding tag becomes a newline) is backslash-escaped.
+func escapeQuotedTagGT(s string) string {
+	if !strings.Contains(s, ">") || (!strings.Contains(s, `"`) && !strings.Contains(s, `'`)) {
+		return s
+	}
+	return reQuotedTag.ReplaceAllStringFunc(s, escapeTagAttrGT)
+}
+
+func escapeTagAttrGT(tag string) string {
+	if strings.HasPrefix(tag, "<!") || strings.HasPrefix(tag, "<?") || strings.Count(tag, ">") <= 1 {
+		return tag
+	}
+	var b strings.Builder
+	b.Grow(len(tag) + 8)
+	var quote byte
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if quote == 0 {
+			if c == '"' || c == '\'' {
+				quote = c
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == quote {
+			quote = 0
+			b.WriteByte(c)
+		} else if c == '>' {
+			b.WriteString("&gt;")
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 func decodeTextNodes(s string) string {
 	var b strings.Builder
 	pos := 0
 	for {
-		loc := reStripTag.FindStringIndex(s[pos:])
+		loc := reQuotedTag.FindStringIndex(s[pos:])
 		if loc == nil {
 			b.WriteString(decodeTextNode(s[pos:]))
 			break
@@ -358,19 +827,27 @@ func decodeTextNode(t string) string {
 	}
 	d := t
 	if strings.Contains(d, "&") {
-		d = reTagStart.ReplaceAllString(html.UnescapeString(d), "&lt;$1")
+		d = reTagStart.ReplaceAllString(reEntityAmp.ReplaceAllString(decodeAroundFenceSlots(d), "&amp;$1"), "&lt;$1")
 	}
 	d = textWS.Replace(d)
 	head, rest := escapeLeadingSplit(d)
-	return head + rest
+	return angleParker.Replace(head + rest)
 }
 
-// escapeLeadingSplit splits s at its first markdown structure
-// initiator, backslash-escaping it: "#", ">", "-", "+", "*", "`",
-// "=" (setext rule), "|" (table row), "![" (image), and an ordered-
-// list opener (digits + "." or ")"). Leading spaces and tabs are kept
-// but skipped by the check. head carries the escaped initiator (or is
-// empty when there is none); rest is the unexamined remainder.
+func decodeAroundFenceSlots(t string) string {
+	var b strings.Builder
+	for {
+		loc := reFenceSlot.FindStringIndex(t)
+		if loc == nil {
+			b.WriteString(decodeEntities(t))
+			return b.String()
+		}
+		b.WriteString(decodeEntities(t[:loc[0]]))
+		b.WriteString(t[loc[0]:loc[1]])
+		t = t[loc[1]:]
+	}
+}
+
 func escapeLeadingSplit(s string) (head, rest string) {
 	i := 0
 	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
@@ -399,23 +876,18 @@ func escapeLeadingSplit(s string) (head, rest string) {
 	return "", s
 }
 
-// mdInlineText prepares a single-line inline value for flowing text:
-// line breaks collapse to spaces (HTML renders them that way) and
-// brackets are escaped so the value cannot open or close link syntax.
 func mdInlineText(s string) string {
 	return mdTextEscaper.Replace(textWS.Replace(s))
 }
 
-// mdLinkText prepares anchor/alt text: mdInlineText plus parentheses,
-// which are bracket-adjacent in this slot.
 func mdLinkText(s string) string {
 	return mdLinkTextEscaper.Replace(textWS.Replace(s))
 }
 
-// mdLinkDest percent-encodes the bytes that can terminate a markdown
-// link destination (whitespace, parentheses, angle brackets). A
-// backslash escape would not work here: destinations do not process
-// them.
+func mdImageAlt(alt string) string {
+	return mdLinkText(reTagStart.ReplaceAllString(alt, "&lt;$1"))
+}
+
 func mdLinkDest(u string) string {
 	var b strings.Builder
 	for _, c := range []byte(u) {
@@ -429,17 +901,10 @@ func mdLinkDest(u string) string {
 	return b.String()
 }
 
-// mdTableCell keeps a value inside one table cell: line breaks flatten
-// (a newline would split the row) and pipes escape (a pipe would add a
-// column).
 func mdTableCell(s string) string {
 	return mdCellEscaper.Replace(textWS.Replace(s))
 }
 
-// mdHeadField normalizes a one-line header field (a screen title, a
-// description bullet): the first line only — anything after a line
-// break is structure the value tried to inject, not title text — with
-// inline escaping on what remains.
 func mdHeadField(s string) string {
 	line := s
 	if i := strings.IndexAny(s, "\n\r"); i >= 0 {
@@ -448,24 +913,15 @@ func mdHeadField(s string) string {
 	return strings.TrimRight(mdInlineText(line), " \t")
 }
 
-// mdCodeSpan wraps inline code content in a backtick run one longer
-// than the longest run the content contains, padding with single
-// spaces when the content starts or ends with a backtick (CommonMark
-// code-span rule).
 func mdCodeSpan(content string) string {
 	run := strings.Repeat("`", longestBacktickRun(content)+1)
-	if strings.HasPrefix(content, "`") || strings.HasSuffix(content, "`") {
+	spaced := strings.HasPrefix(content, " ") && strings.HasSuffix(content, " ") && strings.Trim(content, " ") != ""
+	if spaced || strings.HasPrefix(content, "`") || strings.HasSuffix(content, "`") {
 		return run + " " + content + " " + run
 	}
 	return run + content + run
 }
 
-// mdFencedBlock fences code content with a backtick run one longer
-// than the longest run the content contains (minimum three). A content
-// line whose first non-space characters are a backtick run is tab-
-// prefixed: a tab is four columns of indentation in CommonMark, which
-// cannot close a fence, and it keeps line-walking consumers from
-// misreading the line as a fence toggle.
 func mdFencedBlock(content string) string {
 	n := longestBacktickRun(content)
 	if n < 3 {
@@ -485,8 +941,6 @@ func mdFencedBlock(content string) string {
 	return b.String()
 }
 
-// longestBacktickRun returns the length of the longest run of
-// backticks in s. Backticks are ASCII, so byte scanning is rune-safe.
 func longestBacktickRun(s string) int {
 	best, cur := 0, 0
 	for _, c := range []byte(s) {
@@ -502,8 +956,6 @@ func longestBacktickRun(s string) int {
 	return best
 }
 
-// submatch extracts capture group n from a match handed to a
-// ReplaceAllStringFunc callback.
-func submatch(m string, re *regexp.Regexp, n int) string {
+func submatch(m string, re *lazyre.Pattern, n int) string {
 	return re.FindStringSubmatch(m)[n]
 }

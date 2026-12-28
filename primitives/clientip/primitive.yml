@@ -1,0 +1,120 @@
+primitive: clientip
+summary: The client address read from X-Forwarded-For from the right past the trusted proxy tiers, the request scheme from X-Forwarded-Proto, the trusted-proxy list a request carries and the warning for an unlisted proxy, and the per-client rate-limit key, shared by core/middleware, framework/ratelimit, battery/log and core/webbotauth, in internal/clientip.
+code:
+  - internal/clientip/
+  - core/handler/https.go
+on_change:
+  - Forwarded only reads the header; whether the immediate peer may speak for it at all is the caller's check.
+invariants:
+  - id: forwarded-proto-is-one-value
+    rule: X-Forwarded-Proto counts only when every line of the header agrees under the caller's comparison, Scheme reports ok false for lines that disagree, and IsHTTPS is false for them, so a client's own line cannot stand in for the one a trusted proxy appended.
+    enforced_by:
+      - test: internal/clientip.TestForwardedProtoListIsNotHTTPS
+  - id: proxies-match-every-address-spelling
+    rule: A trusted proxy is one address however it is spelled, an IPv4 range covering the IPv4-mapped IPv6 form a dual-stack socket reports and a peer carrying a port, an entry naming no address the list can hold trusts nothing, and the XFF walk skips a trusted hop in any spelling.
+    enforced_by:
+      - test: internal/clientip.TestProxiesMatchEveryAddressSpelling
+      - test: internal/clientip.TestForwardedSkipsTrustedHopSpellings
+  - id: walk-from-the-right
+    rule: Forwarded reads every X-Forwarded-For line as one list from the last hop of the last line backwards, skips trusted hops and returns the first untrusted one.
+    enforced_by:
+      - test: internal/clientip.TestForwardedWalksFromTheRight
+      - test: internal/clientip.TestForwardedReadsTheLastLineFirst
+      - test: framework/ratelimit.TestClientIPIgnoresClientXFFPrefix
+      - test: framework/ratelimit.TestLimiterClientIPSkipsTrustedTiers
+  - id: junk-ends-the-walk
+    rule: Forwarded reports no address when it meets an entry that is not an IP, with or without a port, before an untrusted hop, so the caller falls back to the TCP peer.
+    enforced_by:
+      - test: internal/clientip.TestForwardedWalksFromTheRight
+  - id: typo-trusts-nothing
+    rule: ParseProxies drops an entry that is neither an IP nor a CIDR, and the zero Proxies trusts nothing.
+    enforced_by:
+      - test: internal/clientip.TestParseProxiesDropsTypos
+      - test: internal/clientip.TestProxiesZeroValueTrustsNothing
+  - id: configured-typo-panics
+    rule: Every setting that lists trusted proxies (AppConfig, uihost and island WithTrustedProxies, the SecurityHeaders, CSRF and RateLimit middleware configs, ratelimit.Config) parses it with MustParseProxies, which panics naming the setting and the entry on one that is neither blank nor an IP or CIDR.
+    enforced_by:
+      - test: internal/clientip.TestMustParseProxiesRefusesTypos
+      - test: framework.TestTrustedProxiesTypoPanicsAtConstruction
+  - id: empty-list-falls-back
+    rule: A configured trusted-proxy list that parses empty (no entries, or only blank ones) lists nothing, so SecurityHeaders, CSRF, uihost and the island manager all fall back to the list on the request context.
+    enforced_by:
+      - test: framework/uihost.TestBlankTrustedProxiesFallBackToTheAppList
+      - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
+  - id: ipv6-keyed-by-slash-64
+    rule: RateKey keys an IPv4 address, an IPv4-mapped one included, by itself and an IPv6 address by its /64 prefix.
+    enforced_by:
+      - test: framework/ratelimit.TestIPKeyCollapsesIPv6ToSlash64
+      - test: framework/ratelimit.TestMiddlewareLimitsAWholeSlash64
+  - id: is-https-requires-trusted-peer
+    rule: IsHTTPS returns true only over direct TLS or when r.RemoteAddr is in trusted and X-Forwarded-Proto equals https under ASCII-only case folding (refusing untrusted peers, comma-separated lists and Unicode homoglyphs).
+    enforced_by:
+      - test: internal/clientip.TestIsHTTPSRequiresTrustedPeer
+      - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
+      - test: core/handler.TestIsHTTPSReadsTrustedProxiesFromContext
+      - test: framework/uihost.TestSessionCookieIgnoresUntrustedForwardedProto
+      - test: framework.TestAppProxiesReachUIHost
+  - id: app-list-reaches-everything-served
+    rule: Every request a started App serves, the setup wizard and WrapServer wrappers included, carries the App's TrustedProxies on its context, so handler.IsHTTPS and ratelimit.ClientIP read the same list wherever they run.
+    enforced_by:
+      - test: framework.TestServerWrappersSeeAppTrustedProxies
+      - test: framework.TestSetupWizardSeesAppTrustedProxies
+  - id: ignored-https-warns-once
+    rule: The first plaintext request whose X-Forwarded-Proto is one https value from a peer the trusted list does not hold logs one slog warning per process from whichever of Scheme and IsHTTPS sees it first, naming the peer and telling the reader to list it in AppConfig.TrustedProxies or uihost.WithTrustedProxies if it is their reverse proxy; a trusted peer, direct TLS, plain HTTP and a header that is not one https value log nothing.
+    enforced_by:
+      - test: internal/clientip.TestIgnoredForwardedHTTPSIsLoggedOnce
+  - id: scheme-folds-ascii-case-and-emits-lowercase
+    rule: Scheme accepts http and https in any ASCII case via asciicase (refusing non-ASCII look-alikes, lists and padded values) so it agrees with IsHTTPS, and always emits canonical lowercase http or https.
+    enforced_by:
+      - test: internal/clientip.TestSchemeFoldsASCIICaseAndEmitsLowercase
+      - test: framework/pluginhost.TestFramedAssetsRefusePoisonedOrigin
+      - test: framework.TestSweepAgentsForwardedProtoMustBeExactScheme
+decisions:
+  - id: rightmost-untrusted-hop
+    date: 2026-11-29
+    status: accepted
+    decision: The client is the first hop from the right that no trusted proxy vouches past, the address the outermost trusted proxy saw.
+    rejected:
+      - option: The leftmost entry.
+        why: An appending proxy leaves whatever the client sent on the left, so a client could rotate it per request or name a third party in a rate limit or an access log.
+    upholds: [walk-from-the-right]
+  - id: slash-64-rate-key
+    date: 2026-11-29
+    status: accepted
+    decision: An IPv6 client is rate-limited by its /64.
+    rejected:
+      - option: The full IPv6 address.
+        why: One subscriber is routinely handed a whole /64, so a fresh source address per request rotated past every per-IP limit.
+    upholds: [ipv6-keyed-by-slash-64]
+  - id: proxies-ride-the-request
+    date: 2026-11-29
+    status: accepted
+    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted before DefaultMiddleware runs, and once more outermost on everything Start serves, so the setup wizard, WrapServer wrappers and the locale and shutdown wrappers outside the router see the same list, and middleware, mounted hosts and the setup cookie read them with TrustedFrom.
+    rejected:
+      - option: Hand each package its own copy of the list.
+        why: A package such as framework/pluginhost's framed assets holds no App, and a second list could disagree with the first.
+    upholds: [is-https-requires-trusted-peer, app-list-reaches-everything-served]
+  - id: warn-on-an-ignored-https-header
+    date: 2026-12-16
+    status: accepted
+    decision: Scheme and IsHTTPS log a one-time warning through the shared ProxyHint (the island stream cap's hint uses it too) when they ignore X-Forwarded-Proto https from an unlisted peer, since HSTS, Secure and __Host- cookies and https URLs turn off behind an unlisted proxy with no error.
+    rejected:
+      - option: Stay silent, or warn on every request.
+        why: Silence hides a security downgrade until someone inspects cookies; a warning per request lets any client fill the log with a spoofed header.
+    upholds: [ignored-https-warns-once]
+  - id: reject-typos-at-construction
+    date: 2026-12-16
+    status: accepted
+    decision: A configured trusted-proxy entry that is no IP or CIDR panics when its setting is built, and a list that parses empty falls back to the request's list in uihost and island as it does in the middleware.
+    rejected:
+      - option: Keep dropping the entry.
+        why: Each surface handled the emptied list its own way (middleware fell back to the App's list, uihost trusted nothing, ratelimit.Config with TrustForwardedFor trusted every peer), so one typo meant three different trust decisions, none of them reported.
+    upholds: [configured-typo-panics, empty-list-falls-back]
+  - id: rfc3986-lowercase-scheme
+    date: 2026-12-17
+    status: accepted
+    decision: Scheme folds ASCII case on X-Forwarded-Proto via asciicase and always returns lowercase http or https (RFC 3986 section 3.1), matching IsHTTPS so uppercase HTTPS from proxies like IIS/ARR works without emitting uppercase schemes in CSP origins or well-known URLs.
+    rejected:
+      - option: Keep Scheme exact-lowercase while IsHTTPS folds ASCII case.
+        why: Cookies and HSTS saw HTTPS while CSP origins and absolute links fell back to http or answered 400 on the same request.
+    upholds: [scheme-folds-ascii-case-and-emits-lowercase]

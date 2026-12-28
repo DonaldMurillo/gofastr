@@ -1,0 +1,386 @@
+primitive: mcp
+summary: The MCP server, which registers tools, prompts and resources and answers their JSON-RPC methods.
+code:
+  - core/mcp/
+docs:
+  - framework/docs/content/mcp.md
+invariants:
+  - id: cursor-secret-is-shared
+    rule: SetCursorSecret sets the list-cursor key, so servers given one key accept each other's cursors and a server with its own random key refuses them.
+    enforced_by:
+      - test: core/mcp.TestCursorSecretIsSharedAcrossServers
+      - test: core/mcp.TestCursorSecretIsCopied
+  - id: one-recover-guard
+    rule: Every app-supplied gate, handler and callback core/mcp runs (listing, tool, call, server, Gated, prompt, resource and notification gates, tool and prompt handlers, resource contents) runs inside guarded, which logs the recovered panic scrubbed with its operation, the item's name and the stack and reports it, and each caller turns a report into its own fail-closed answer.
+    enforced_by:
+      - test: core/mcp.TestCallbackPanicsAreLogged
+      - test: core/mcp.TestPanickingGateFailsClosedEverywhere
+      - test: core/mcp.TestSweepPanickingGatesMaskAsUnknown
+      - test: core/mcp.TestPanickingGatesAreLoggedNotSwallowed
+  - id: one-callback-error-rule
+    rule: tools/call, prompts/get and resources/read decide which callback error crosses the transport in one function, callerFacingError, so an RPCError (wrapped or not) crosses as itself, a typed 4xx handler.Error crosses as invalid params with its code, and every other error is answered with a generic message.
+    enforced_by:
+      - test: core/mcp.TestCallbackErrorAnswersAlikeOnEveryMethod
+    judge: Does this change decide outside callerFacingError whether a tool, prompt or resource callback's error text reaches the client?
+  - id: nil-gate-panics
+    rule: WithToolGate, WithResourceGate, WithResourceTemplateGate, WithPromptGate and Gated panic on a nil gate.
+    enforced_by:
+      - test: core/mcp.TestNilGateOptionsPanic
+  - id: request-id-is-scalar
+    rule: HandleRequest refuses a request whose id is not a string, a number or null with -32600 and a null id, and one whose jsonrpc is not "2.0" with -32600.
+    enforced_by:
+      - test: core/mcp.TestNonScalarIDRefused
+      - test: core/mcp.TestInvalidJSONRPCVersion
+  - id: args-refusal-is-a-tool-error
+    rule: On the wire, tools/call answers a call that passes the tool's gates but whose arguments fail the tool's own inputSchema with a result carrying isError true and the reason as its one text block, without running the handler, while CallTool and CallToolFor return an *RPCError with -32602 for the same arguments; a handler that returns such an RPCError from a nested CallTool answers it as a JSON-RPC error, not as the caller's isError, and a tool its gates hide answers -32602 not found, never isError.
+    enforced_by:
+      - test: core/mcp.TestArgsRefusalIsToolExecutionError
+      - test: core/mcp.TestNestedArgsRefusalIsNotTheCallersToolError
+      - test: core/mcp.TestGateHiddenToolIsNotFoundNotToolError
+      - test: core/mcp.TestToolCallArgsMatchInputSchema
+  - id: not-found-codes
+    rule: tools/call answers an unknown or hidden tool with -32602, and resources/read answers an unknown or hidden resource with -32002 (ErrResourceNotFound) on initialize-negotiated revisions and -32602 on modern 2026-07-28 requests; -32601 is kept for an unknown method.
+    enforced_by:
+      - test: core/mcp.TestNotFoundCodes
+      - test: core/mcp.TestCallTool_UnknownTool
+      - test: core/mcp.TestResourcesRead_Unknown
+      - test: core/mcp.TestModernRemovedMethodsAndCodes
+  - id: icons-are-safe-urls
+    rule: WithToolIcons, WithResourceIcons, WithResourceTemplateIcons and WithPromptIcons panic, and SetServerDetails errors without changing serverInfo, on an icon whose src is not an https URL with a host or a data URI with a payload, or whose theme is not empty, light or dark; SetServerDetails also refuses a websiteUrl that is not https.
+    enforced_by:
+      - test: core/mcp.TestIconOptionsRefuseUnsafeSrc
+      - test: core/mcp.TestServerDetailsInInitialize
+      - test: core/mcp.TestIconsAppearInListings
+  - id: tool-arguments-are-an-object
+    rule: tools/call answers -32602 before the tool is looked up when arguments is present and is not a JSON object, null included; omitted arguments reach the tool as a nil map.
+    enforced_by:
+      - test: core/mcp.TestToolsCallRefusesNullArguments
+  - id: params-refuse-ambiguous-keys
+    rule: HandleRequest answers -32602 before dispatch when any object at any depth of params repeats a key or holds two keys that case-fold onto each other.
+    enforced_by:
+      - test: core/mcp.TestParamsDuplicateKeysRefused
+  - id: server-gate-covers-data-surface
+    rule: The server-wide gate (SetGate) runs before tools/list, tools/call, resources/list, resources/read, resources/templates/list, resources/subscribe, resources/unsubscribe, prompts/list and prompts/get, and never before initialize, ping or server/discover; its refusal answers through gateRefusal.
+    enforced_by:
+      - test: core/mcp.TestDiscoverStaysOpenUnderServerGate
+      - test: core/mcp.TestServerGateClosesListAndCall
+      - test: core/mcp.TestServerGateClosesResourceSubscribe
+      - test: core/mcp.TestInitializeAndPingStayOpenUnderServerGate
+  - id: one-protocol-rule-for-both-servers
+    rule: core/mcp and the harness control-plane MCP server negotiate initialize with NegotiateProtocolVersion, decode a message with DecodeRequest (-32700 for bytes that are not JSON, 400 and -32600 for a duplicate, case-folded or unknown key at any depth or a notification without jsonrpc 2.0 and a method), check an HTTP POST's MCP headers with HTTPHeaderRefusal (400, -32600 from VersionHeaderError, also on GET, and -32020 for a per-request revision header whose request declares none in _meta), refuse a request's id and jsonrpc version with EnvelopeRefusal (-32600, 200 over HTTP), answer ping with an empty result and an unknown tool with ToolNotFound (-32602), so both give one table of requests the same status, code, message and revision. The harness serves only initialize-negotiated revisions, so a request core/mcp would serve under the per-request 2026-07-28 revision gets 400 and -32022 from it, with data.supported listing only the handshake revisions.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestMCPProtocolParity
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPRefusesPerRequestRevision
+      - test: core/mcp.TestInitializeNegotiatesVersion
+      - test: core/mcp.TestVersionHeaderRefusesUnsupported
+      - test: core/mcp.TestEnvelopeErrorCodes
+      - test: core/mcp.TestNotFoundCodes
+    applies:
+      - framework/experimental/harness/control/mcpserver/server.go
+      - framework/experimental/harness/control/mcpserver/http.go
+  - id: version-negotiation
+    rule: initialize answers the client's protocolVersion when it is one of HandshakeProtocolVersions (2025-11-25, 2025-06-18, 2025-03-26), and LatestHandshakeVersion for any other, missing or non-string value, 2026-07-28 included, because that revision has no handshake.
+    enforced_by:
+      - test: core/mcp.TestInitializeNegotiatesVersion
+      - test: core/mcp.TestSupportedProtocolVersionsList
+  - id: version-header-checked
+    rule: For a request whose params carry no _meta protocolVersion, ServeHTTP and ServeSSE (POST and GET) answer 400 with -32600 and the SupportedProtocolVersions list in error data when the MCP-Protocol-Version header names a revision initialize does not negotiate, or is repeated (then saying "repeated"); the reply carries the request id when it is a string, a number or null, and a null id otherwise. An absent header, a supported one (the GET stream opens and sends its endpoint event), or any header on initialize, is served.
+    enforced_by:
+      - test: core/mcp.TestVersionHeaderRefusesUnsupported
+      - test: core/mcp.TestVersionHeaderLeavesInitializeToNegotiation
+      - test: core/mcp.TestVersionHeaderRefusesNotification
+      - test: core/mcp.TestVersionHeaderRefusesStream
+      - test: core/mcp.TestVersionHeaderOpensStreamWhenSupported
+      - test: core/mcp.TestVersionHeaderRepeatedSaysRepeated
+      - test: core/mcp.TestVersionHeaderRefusalNullsInvalidID
+  - id: transport-refusals-null-invalid-ids
+    rule: A refusal the HTTP transports answer before HandleRequest (an unsupported MCP-Protocol-Version header, a modern header mismatch) answers under the request's id when it is a string, a number or null, and under a null id otherwise.
+    enforced_by:
+      - test: core/mcp.TestVersionHeaderRefusalNullsInvalidID
+      - test: core/mcp.TestModernHeaderMismatchNullsInvalidID
+  - id: modern-requests-are-stateless
+    rule: A request whose params._meta carries io.modelcontextprotocol/protocolVersion is served without initialize under that revision; a non-string value answers -32602 and a revision outside the modern list (2026-07-28) answers -32022 with data.supported listing only the modern revisions and data.requested echoing at most 64 bytes of the request, and a handshake revision is refused with a message naming initialize, so a client retrying from supported cannot loop.
+    enforced_by:
+      - test: core/mcp.TestModernUnsupportedVersion
+      - test: core/mcp.TestModernOverStdio
+  - id: modern-result-fields
+    rule: Every successful modern result carries resultType complete, except a tools/call whose handler returns ElicitForm's pending form, which carries resultType input_required with inputRequests and requestState, and every one carries _meta io.modelcontextprotocol/serverInfo, and the results of server/discover, tools/list, prompts/list, resources/list, resources/templates/list and resources/read also carry ttlMs 0 and cacheScope private; a request served under an initialize-negotiated revision gets none of these fields.
+    enforced_by:
+      - test: core/mcp.TestModernResultFields
+      - test: core/mcp.TestFormContinuation
+      - test: core/mcp.TestExtendedFormCapabilityAndWire
+  - id: form-needs-declared-capability
+    rule: ElicitForm answers -32021 with data.requiredCapabilities, and SupportsForm reports false, unless the modern request's _meta clientCapabilities declares elicitation.form as an object or an empty elicitation object and, for an extended form, extensions openai/elicitation form as an object; a request under an initialize-negotiated revision never gets a form.
+    enforced_by:
+      - test: core/mcp.TestFormRefusesClientWithoutFormCapability
+      - test: core/mcp.TestExtendedFormCapabilityAndWire
+  - id: form-config-checked
+    rule: ElicitForm refuses, as an internal tool error, a FormConfig without a Secret of at least 32 bytes, a Principal that is valid UTF-8, a Validate, a Schema whose type is object, a Key of 1 to 128 bytes, a non-blank Message, or a TTL from 1s to 15m, and a zero TTL means 5m.
+    enforced_by:
+      - test: core/mcp.TestFormConfigRefused
+      - test: core/mcp.TestFormStateExpiry
+  - id: form-only-at-top-level
+    rule: A tool handler that another tool's handler runs through CallTool or CallToolFor during a modern tools/call cannot ask a form; there SupportsForm reports false and ElicitForm answers -32603 before signing or reading any state, so one answer cannot be spent by several nested calls, while a nested call that asks no form runs as before.
+    enforced_by:
+      - test: core/mcp.TestNestedCallCannotAskForm
+  - id: form-state-binds-the-call
+    rule: "A form's requestState is the expiry in Unix seconds, a dot and an HMAC-SHA256 under FormConfig.Secret over a domain prefix, the expiry and a JSON array of the principal, tool name, arguments, key, message, schema and extended flag; it is compared with hmac.Equal, and a state that is tampered, non-canonical, at or past its expiry, or minted for any other value of one of those fields answers -32602."
+    enforced_by:
+      - test: core/mcp.TestFormStateBindsEveryField
+      - test: core/mcp.TestFormContinuation
+      - test: core/mcp.TestFormStateExpiry
+      - analyzer: secretcompare
+  - id: form-answer-validated
+    rule: ElicitForm returns an accept only when its content is a JSON object that passes ValidateToolArguments against the form's Schema and then Validate; decline or cancel carrying content, an unknown or missing action, an accept without object content, inputResponses over 64 KiB, and inputResponses without requestState answer -32602, while a retry under a valid state with no answer under the form's Key asks again with the same state and other keys are ignored.
+    enforced_by:
+      - test: core/mcp.TestFormAnswerValidatedAgainstSchema
+      - test: core/mcp.TestFormAnswerShapeRefused
+      - test: core/mcp.TestFormAsksAgainWithoutItsAnswer
+      - test: core/mcp.TestFormContinuation
+  - id: server-discover
+    rule: server/discover answers, with or without _meta, supportedVersions (SupportedProtocolVersions), the modern capabilities (tools always, resources and prompts when registered, with listChanged and resources subscribe only when the request arrived on ServeSSE's POST), instructions when set, and the modern result fields.
+    enforced_by:
+      - test: core/mcp.TestServerDiscover
+      - test: core/mcp.TestListenOnlyOnStreamingTransport
+  - id: modern-removed-methods
+    rule: A modern request for initialize, ping, resources/subscribe, resources/unsubscribe or any unknown method answers -32601, and a modern resources/read of an unknown or hidden resource answers -32602 instead of -32002.
+    enforced_by:
+      - test: core/mcp.TestModernRemovedMethodsAndCodes
+  - id: modern-http-headers
+    rule: Over ServeHTTP and ServeSSE, a modern request answers 400 with -32020 (ErrHeaderMismatch) unless it carries exactly one MCP-Protocol-Version equal to its _meta version, one Mcp-Method equal to its method, and for tools/call, resources/read and prompts/get one Mcp-Name equal to params.name or params.uri after decoding a =?base64?...?= sentinel, each in visible ASCII, space or tab; a request without _meta protocolVersion under a modern MCP-Protocol-Version header answers the same, except server/discover.
+    enforced_by:
+      - test: core/mcp.TestModernHTTPHeaders
+      - test: core/mcp.TestModernHTTPStatusMapping
+  - id: modern-http-status
+    rule: Over HTTP, -32020, -32021 and -32022 answer 400, a modern -32601 answers 404, and every other response, legacy -32601 included, answers 200; a 400 or 404 is a JSON body even when Accept names only text/event-stream; a notification POST under a modern MCP-Protocol-Version header answers 202; a GET under a modern MCP-Protocol-Version header answers 405.
+    enforced_by:
+      - test: core/mcp.TestModernNotificationAccepted
+      - test: core/mcp.TestModernErrorOverStreamAcceptIsJSON
+      - test: core/mcp.TestModernHTTPStatusMapping
+      - test: core/mcp.TestModernGETRefused
+  - id: listen-delivers-only-what-was-asked
+    rule: A modern subscriptions/listen on ServeSSE answers an event stream whose first message is notifications/subscriptions/acknowledged with the honored filter, after which only the notification types the filter set and resources/updated for its listed URIs are delivered, each carrying _meta io.modelcontextprotocol/subscriptionId equal to the request id, and each still passing the server-wide gate and the resource's gate; a notification the filter does not deliver never enters the stream's buffer; when the server ends the stream (dropped, evicted or no longer held) it first sends the listen result, resultType complete with the subscription id.
+    enforced_by:
+      - test: core/mcp.TestListenFilterKeepsBufferFree
+      - test: core/mcp.TestListenGracefulClosure
+      - test: core/mcp.TestListenFiltersAndTags
+      - test: core/mcp.TestListenHonorsResourceGate
+  - id: listen-releases-on-close
+    rule: A listen stream holds one subscriber seat and one count per distinct listed URI, in counters of its own that resources/unsubscribe never touches, from open to close; closing it releases exactly those, NotifyResourceUpdated reaches a URI either kind holds, and the 1024, 4096 and per-caller 256 limits count both kinds together.
+    enforced_by:
+      - test: core/mcp.TestListenReleasesOnClose
+      - test: core/mcp.TestEvictedListenLeavesReplacementSubscribed
+      - test: core/mcp.TestListenSurvivesLegacyUnsubscribe
+      - test: core/mcp.TestListenAndLegacyShareCallerCap
+  - id: listen-refusals
+    rule: subscriptions/listen answers a JSON-RPC error without opening a stream when its envelope fails the checks HandleRequest applies (refuseEnvelope), the server-wide gate refuses, the filter is malformed (a non-boolean flag, a non-array or over-256 URI list, an empty or over-2048-byte URI), or holding its URIs would pass the resources/subscribe limits (1024 distinct URIs, 4096 caller-URI pairs, 256 distinct URIs per caller across all its streams); it answers -32601 on ServeHTTP, stdio or HandleRequest, which hold no streams; a caller at its seat cap gets 429 with a JSON-RPC -32000 (ErrTooManyStreams) under the request id.
+    enforced_by:
+      - test: core/mcp.TestListenSeatRefusalIsJSON
+      - test: core/mcp.TestListenRefusals
+      - test: core/mcp.TestListenRefusesAmbiguousEnvelope
+      - test: core/mcp.TestListenCapsURIsPerCaller
+      - test: core/mcp.TestListenOnlyOnStreamingTransport
+  - id: capabilities-follow-registries
+    rule: initialize always advertises tools, advertises resources (with subscribe) when a resource or a resource template is registered, and prompts only when a prompt is registered.
+    enforced_by:
+      - test: core/mcp.TestTemplatesAdvertiseResources
+      - test: core/mcp.TestResourcesCapability_OnlyWhenRegistered
+      - test: core/mcp.TestInitializeOmitsPromptsWhenEmpty
+  - id: registered-extensions-advertised
+    rule: Both discovery and initialization advertise only explicitly registered extension capabilities without exposing mutable registry values or changing standard capabilities.
+    enforced_by:
+      - test: core/mcp.TestExtensionCapabilities
+  - id: extension-registration-validated
+    rule: RegisterExtension refuses a name longer than 256 bytes or outside the MCP _meta key grammar (dot-separated prefix labels, a slash, then a name that starts and ends alphanumeric), a nil capability, one that does not marshal to JSON or marshals to more than 64 KiB, and a name already registered.
+    enforced_by:
+      - test: core/mcp.TestExtensionRejectsInvalidRegistration
+  - id: cursor-is-unforgeable
+    rule: A list cursor carries only its method and resume offset under an HMAC keyed by a per-server random secret, and a cursor that is malformed, tampered, minted for another list method or holds a negative offset answers -32602 "invalid cursor".
+    enforced_by:
+      - test: core/mcp.TestForgedCursorIsRejected
+  - id: paging-walks-post-gate-sorted-listing
+    rule: tools/list, resources/list, resources/templates/list and prompts/list drop items the caller's gates refuse and sort by name, URI or uriTemplate before the page is cut, so a gated item never appears on a page or counts toward an offset.
+    enforced_by:
+      - test: core/mcp.TestPagingNeverRevealsGatedItems
+      - test: core/mcp.TestListPaginationCoversAllItems
+  - id: page-boundaries
+    rule: A listing that fits one page carries no nextCursor, a cursor at or past the end answers an empty page with no nextCursor and no error, and the page end is computed without integer overflow for any page size.
+    enforced_by:
+      - test: core/mcp.TestListShortSetOmitsNextCursor
+      - test: core/mcp.TestStaleCursorPastEndEmptyPage
+      - test: core/mcp.TestListHugePageSizeDoesNotOverflow
+  - id: panicking-gate-fails-closed
+    rule: A gate or callback that panics never unwinds the transport; a listing hides the item, a direct call answers as an unknown name, and a handler panic answers -32603 with a generic message.
+    enforced_by:
+      - test: core/mcp.TestSweepPanickingGatesMaskAsUnknown
+      - test: core/mcp.TestPanickingGateFailsClosedEverywhere
+      - test: core/mcp.TestCallGatePanicRedScrubbed
+      - test: core/mcp.TestServerGatePanicRedScrubbed
+  - id: initialize-serves-instructions
+    rule: initialize carries instructions exactly when SetInstructions set non-empty text, and the text as set.
+    enforced_by:
+      - test: core/mcp.TestInitializeServesInstructions
+  - id: gated-app-protects-resource-and-listing
+    rule: "RegisterApp propagates the gates of a Gated or Decorate(Gated) handler to its ui:// resource gate and its tool listing and notification gate, while running the handler's gates once on tools/call."
+    enforced_by:
+      - test: core/mcp.TestGatedAppProtectsResourceAndList
+  - id: listing-check-distinguished-from-call
+    rule: "IsListingCheck reports true inside server-wide (SetGate) and per-item explicit listing gates (tools/list, ListToolsFor, resources/list, resources/templates/list, prompts/list), IsNotificationCheck reports true inside SSE notification visibility checks (list_changed fanout), and both report false inside direct invocations (tools/call, CallToolFor, prompts/get, resources/read) even when a caller supplies a listing-marked context."
+    enforced_by:
+      - test: core/mcp.TestIsListingCheckDistinguishesListFromCall
+decisions:
+  - id: duplicate-key-refusal-lives-in-handler
+    date: 2026-11-30
+    status: accepted
+    decision: Every JSON-RPC decoder (core/mcp, the harness MCP server and client, core/moduleproto, core/acp, core/a2a) refuses duplicate and case-folded keys through handler.CheckTopLevelKeys, UnmarshalStrict and CheckObjectKeys, and only maps the refusal to its own protocol's error.
+    rejected:
+      - option: Track the decoders as twins of one rule.
+        why: The refusal already has one implementation in core/handler; the sites differ only in each protocol's error answer (an MCP or ACP error object, HTTP 400 for A2A, ErrInvalidFrame for module frames, a failed call in a client), which is intentional, and harness-speaks-core-protocol aligns both MCP servers on -32600.
+  - id: listen-on-serve-sse-only
+    date: 2026-11-28
+    status: accepted
+    decision: subscriptions/listen is served on ServeSSE's POST only, and server/discover advertises listChanged and subscribe only to requests that arrived there.
+    rejected:
+      - option: Serve listen on stdio too.
+        why: ServeStdio answers one line at a time from a single loop and writes nothing unprompted, so listen there needs a locked writer, a goroutine per subscription and notifications/cancelled handling; left for when a stdio client needs change notifications.
+      - option: Advertise listChanged everywhere.
+        why: A client would wait on a stream ServeHTTP and stdio can never open.
+    revisit_if: A stdio MCP client relies on change notifications under 2026-07-28.
+    upholds: [listen-refusals, server-discover]
+  - id: dual-era-server
+    date: 2026-11-28
+    status: accepted
+    decision: The server speaks 2026-07-28 per request (chosen by params._meta protocolVersion) beside the initialize-negotiated 2025-11-25, 2025-06-18 and 2025-03-26 on the same endpoint and process, as the spec's dual-era server.
+    rejected:
+      - option: Move to 2026-07-28 only.
+        why: Every client released before mid-2026 speaks only the handshake revisions and has no fall-forward path, so a modern-only server would cut them off.
+      - option: Pick the era per connection or session.
+        why: The server keeps no sessions; the era of each request is decidable from its own body, which is what the spec prescribes for a dual-era server.
+    revisit_if: The spec removes the handshake revisions, or the clients that matter all speak 2026-07-28.
+    upholds: [modern-requests-are-stateless, version-negotiation]
+  - id: private-zero-ttl-cache-hints
+    date: 2026-11-28
+    status: accepted
+    decision: Cacheable modern results carry ttlMs 0 and cacheScope private, with no setting to change them.
+    rejected:
+      - option: cacheScope public for tools/list, prompts/list and resources/templates/list.
+        why: Gates make every listing per caller, and a public response may be shared across authorization contexts by a gateway.
+      - option: A positive default TTL.
+        why: Registries change at run time (RegisterTool, UnregisterTool) and 2026-07-28 change notifications arrive only on subscriptions/listen, so a client trusting a TTL could call a tool that is gone.
+    revisit_if: An app needs clients or gateways to cache listings, which needs a per-server setting that knows whether its gates vary by caller.
+    upholds: [modern-result-fields]
+  - id: spec-error-codes
+    date: 2026-11-28
+    status: accepted
+    decision: An unknown or gate-hidden tool answers -32602, and an unknown or gate-hidden resource answers -32002 on initialize-negotiated revisions (2025-11-25 and earlier) and -32602 on modern 2026-07-28 requests, instead of the -32601 both answered before.
+    rejected:
+      - option: Keep -32601 for both or use one code across both eras.
+        why: -32601 means the JSON-RPC method does not exist, 2025-11-25 specifies -32002 for missing resources, and 2026-07-28 specifies -32602.
+    upholds: [not-found-codes, modern-removed-methods]
+  - id: args-refusal-as-tool-error
+    date: 2026-11-28
+    status: accepted
+    decision: Arguments that fail the inputSchema answer tools/call as an isError tool result for every negotiated version, while the Go API keeps returning an RPCError.
+    rejected:
+      - option: Only for clients that negotiated 2025-11-25.
+        why: The spec change is a clarification (SEP-1303) of what an input validation error is, the server keeps no per-session version on HTTP, and the result shape is valid in every revision it speaks.
+      - option: Return the isError result from CallTool too.
+        why: Go callers branch on the RPCError code; a result value would hide the refusal from them.
+    upholds: [args-refusal-is-a-tool-error]
+  - id: callback-errors-share-one-function
+    date: 2026-11-16
+    status: accepted
+    decision: callTool and handlerErrorResponse both ask callerFacingError; callTool's inline typed-4xx branch and handlerErrorResponse's own unwrapped RPCError type assertion are removed.
+    rejected:
+      - option: Keep the prompt and resource copy and add the missing cases to it.
+        why: It was the second copy of the rule and had already drifted, answering a wrapped RPCError and a typed 4xx as internal errors where tools/call let them cross.
+    upholds: [one-callback-error-rule]
+  - id: refuse-ambiguous-keys-at-dispatch
+    date: 2026-11-18
+    status: accepted
+    decision: Duplicate and case-folded keys in params are refused once, at HandleRequest, for every method that decodes params.
+    rejected:
+      - option: Plain encoding/json decoding of params.
+        why: It keeps the last duplicate and folds key case, so a proxy, WAF or audit log reading the first occurrence and the dispatcher could disagree on which tool ran or which uri was read.
+      - option: A check in each method handler.
+        why: A new method would ship without it.
+    upholds: [params-refuse-ambiguous-keys]
+  - id: handshake-outside-server-gate
+    date: 2026-11-18
+    status: accepted
+    decision: initialize, ping and server/discover stay outside the server-wide gate.
+    rejected:
+      - option: Gate the handshake too.
+        why: It carries only the protocol version, capability booleans and the server name, and no MCP client can present credentials before it completes the handshake.
+    upholds: [server-gate-covers-data-surface]
+  - id: protocol-versions
+    date: 2026-11-18
+    status: accepted
+    decision: initialize negotiates 2025-11-25, 2025-06-18 and 2025-03-26 and leaves 2024-11-05 off; 2026-07-28 is served per request.
+    rejected:
+      - option: Also accept 2024-11-05.
+        why: Its HTTP+SSE transport answers each POST with 202 and delivers the response on the stream, while this server answers in the POST body, so such a client would wait forever.
+    revisit_if: A 2025-03-26 client depends on JSON-RPC batches, which that revision requires and this server answers with an invalid-request error.
+    upholds: [version-negotiation]
+  - id: signed-offset-cursors
+    date: 2026-11-18
+    status: accepted
+    decision: List cursors are "v1.<payload>.<hmac>" with only the method and offset in the payload, authenticated but not encrypted, under a per-process secret.
+    rejected:
+      - option: A plain offset as the cursor.
+        why: A client could mint any offset, negative or mid-set, or reuse a cursor across list methods.
+      - option: Carry the total count or page size in the cursor.
+        why: The cursor would become an oracle for how many items exist.
+      - option: A secret that survives restarts.
+        why: A restart only makes the client restart the walk from page 1, which the spec's repeat-until-absent loop handles.
+    upholds: [cursor-is-unforgeable]
+  - id: stateless-signed-form-state
+    date: 2026-12-07
+    status: accepted
+    decision: A pending form's requestState is a stateless token, the expiry and an HMAC-SHA256 under an app-supplied secret of at least 32 bytes over the expiry and a JSON array binding the caller, tool, arguments and form, so the server keeps nothing between rounds.
+    rejected:
+      - option: Keep pending forms in server memory or a store keyed by a random id.
+        why: Server state lives in the DB or the client, never in server RAM, and a retry can land on another replica.
+      - option: A per-process random secret, as list cursors use.
+        why: A restart or another replica would refuse a form the user is filling in.
+      - option: Concatenate the bound fields with a separator.
+        why: A field holding the separator could make two different calls sign the same bytes; JSON array encoding escapes every string and keeps each field's boundary.
+      - option: Allow clock skew past the expiry.
+        why: The same server mints and checks the state, so only clock drift between replicas matters, and an allowance would only lengthen the replay window.
+      - option: Encrypt the state.
+        why: It carries only the expiry and the MAC; the bound fields are not in it.
+      - option: Support several forms per call by chaining keys in one state.
+        why: One form per call covers the use; a second form with another key, message, schema or mode in one call is refused as an invalid state.
+      - option: Let a nested tool call ask a form under the top-level call's state.
+        why: The state binds the top-level tool and arguments, so every nested call asking the same form would accept the one answer, and a batch tool could run two deletes on one confirmation.
+      - option: Bind the nested call chain into the state so each nested call gets its own form.
+        why: The client answers one round under one state, so the second nested form would fail after the first nested call had already acted; refusing every nested form fails before any work.
+    revisit_if: Key rotation is needed without voiding open forms, or the spec requires a server to keep continuation state.
+    upholds: [form-state-binds-the-call, form-config-checked, form-only-at-top-level]
+  - id: replayable-form-state
+    date: 2026-12-07
+    status: accepted
+    decision: A form's requestState and its answer can be replayed until the state expires, with the TTL capped at 15 minutes, and handlers must make side effects idempotent.
+    rejected:
+      - option: Single-use states through a store of spent nonces.
+        why: It needs shared server state across replicas, and the spec says its anti-replay measures do not by themselves guarantee single use.
+    revisit_if: core/mcp gains a shared store that every replica reads, or the spec makes request state single-use.
+    upholds: [form-state-binds-the-call]
+  - id: page-size-one-hundred
+    date: 2026-11-18
+    status: accepted
+    decision: Every list method serves pages of 100 items.
+    rejected:
+      - option: A smaller page.
+        why: Every listing a GoFastr app serves today fits in 100, so a client written before pagination sees the same single-page response.
+    upholds: [page-boundaries]
+  - id: harness-speaks-core-protocol
+    date: 2026-11-30
+    status: accepted
+    decision: core/mcp exports NegotiateProtocolVersion, VersionHeaderError, DecodeEnvelope and ToolNotFound, and the harness control-plane server calls them; its fixed 2024-11-05 initialize answer, its -32601 unknown tool, its -32602 envelope refusal and its unread MCP-Protocol-Version header are gone.
+    rejected:
+      - option: Keep the harness on its own answers.
+        why: A client that negotiated 2025-11-25 with one server was told 2024-11-05 by the other, and a refused envelope or unknown tool carried a different code on each.
+      - option: Run the harness tools on a core/mcp.Server.
+        why: The harness server is a newline-delimited stdio loop with its own in-flight table, cancellation and raw request ids, so swapping the server is a rewrite rather than a merge.
+    upholds: [one-protocol-rule-for-both-servers]

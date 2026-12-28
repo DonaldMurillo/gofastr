@@ -269,12 +269,12 @@ func (s *winShell) receiveDeepLink(hwnd, lparam uintptr) uintptr {
 	if !owned || scheme == "" || callback == nil {
 		return 0
 	}
-	message := (*copyDataMessage)(unsafe.Pointer(lparam))
+	message := (*copyDataMessage)(win32.NativePtr(lparam))
 	if message.Tag != copyDataDeepLink || message.Data == 0 || message.Bytes < 2 ||
 		message.Bytes > maxCopyDataBytes || message.Bytes%2 != 0 {
 		return 0
 	}
-	units := unsafe.Slice((*uint16)(unsafe.Pointer(message.Data)), int(message.Bytes/2))
+	units := unsafe.Slice((*uint16)(win32.NativePtr(message.Data)), int(message.Bytes/2))
 	if units[len(units)-1] != 0 {
 		return 0
 	}
@@ -351,6 +351,21 @@ func deliverDeepLink(rawURL string, deliver func(string)) {
 		}
 	}()
 	deliver(rawURL)
+}
+
+// deliverOnGoroutine runs a host callback on its own goroutine behind a
+// recover, so a panicking menu, focus, frame or close handler drops that
+// one event instead of the desktop process (the darwin and linux shells'
+// spelling).
+func deliverOnGoroutine(fn func()) {
+	go func() {
+		defer func() {
+			if v := recover(); v != nil {
+				slog.Default().Error("desktop/windows: callback panicked", "panic", textsafe.Recovered(v))
+			}
+		}()
+		fn()
+	}()
 }
 
 // activateExistingWindow brings the main window forward for a second

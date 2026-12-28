@@ -1,22 +1,11 @@
 package engine
 
-import (
-	"context"
-	"sync"
-)
+import "context"
 
-// CancelTree wires cancellation hierarchically so cancelling a turn
-// propagates to its tool calls and to any child engines it spawned
-// (e.g., via the `delegate` tool).
-//
-// The doc commits to: cancellation tree (turn → tool calls → child
-// engines). v0.x scopes `delegate` to sync-only-blocking; the child
-// engine has its own CancelTree rooted at the delegate's call.
+// CancelTree is a tree of cancellable contexts: cancelling a node cancels its descendants.
 type CancelTree struct {
-	mu       sync.Mutex
-	root     context.Context
-	cancel   context.CancelCauseFunc
-	children []*CancelTree
+	root   context.Context
+	cancel context.CancelCauseFunc
 }
 
 // NewCancelTree returns a root CancelTree bound to parent.
@@ -28,24 +17,11 @@ func NewCancelTree(parent context.Context) *CancelTree {
 // Context returns the context tied to this node.
 func (t *CancelTree) Context() context.Context { return t.root }
 
-// Child returns a child node. Cancelling the parent cancels every
-// child (transitively). Cancelling a child does not affect the parent
-// or siblings.
-func (t *CancelTree) Child() *CancelTree {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	ctx, cancel := context.WithCancelCause(t.root)
-	c := &CancelTree{root: ctx, cancel: cancel}
-	t.children = append(t.children, c)
-	return c
-}
+// Child returns a child node cancelled with this node whose own cancellation does not reach parent or siblings.
+func (t *CancelTree) Child() *CancelTree { return NewCancelTree(t.root) }
 
-// Cancel cancels this node and all descendants with the given cause.
-func (t *CancelTree) Cancel(cause error) {
-	t.cancel(cause)
-}
+// Cancel cancels this node and all descendants with cause.
+func (t *CancelTree) Cancel(cause error) { t.cancel(cause) }
 
-// Cause returns the reason this node was cancelled (or nil if not).
-func (t *CancelTree) Cause() error {
-	return context.Cause(t.root)
-}
+// Cause returns the reason this node was cancelled, or nil.
+func (t *CancelTree) Cause() error { return context.Cause(t.root) }

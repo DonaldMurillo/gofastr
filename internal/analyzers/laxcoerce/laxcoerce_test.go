@@ -9,5 +9,9 @@ import (
 )
 
 func TestLaxCoerce(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), laxcoerce.Analyzer, "a", "b", "c", "d", "e", "nilfold")
+	analysistest.Run(t, analysistest.TestData(), laxcoerce.Analyzer, "a", "b", "c", "d", "e", "f", "nilfold")
+}
+
+func TestReviewSharedErrorLabels(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), laxcoerce.Analyzer, "review")
 }

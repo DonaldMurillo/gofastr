@@ -5,68 +5,36 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
-// ─── ShortcutHint ───────────────────────────────────────────────────
-//
-// Renders a keyboard chord (e.g. "Mod+K", "/", "Esc") as a sequence
-// of <kbd> chips. Used to surface available keyboard shortcuts next
-// to triggers: Command Palette buttons, search inputs, menu items.
-//
-// Mod-key glyphs auto-resolve to ⌘ on Mac / Ctrl elsewhere via the
-// runtime-set <html data-cui-os> attribute, with both labels rendered
-// in the SSR output and the wrong one hidden via CSS. Screen readers
-// see the SR-only label exactly once via aria-label on the wrapper.
-//
-// When BindTarget is set, the hint root carries the
-// data-hui-shortcut-click hook with BindTarget as the selector of the
-// element headless-navigation clicks when the chord is pressed.
-// The hint itself is purely visual.
-
 // ShortcutHintConfig configures the chord display.
 type ShortcutHintConfig struct {
-	// Chord is the human-readable chord string accepted by the
-	// runtime's parseCombo: "Mod+K", "Ctrl+/", "Shift+Tab", "/",
-	// "Esc", "Enter". Required.
+	// Chord is the chord to draw, such as "Mod+K", "/" or "Esc". Required.
 	Chord string
-	// BindTarget is an optional CSS selector. When set, the hint
-	// renders data-hui-shortcut-hint carrying the selector and the
-	// headless-navigation module resolves the first connected match and
-	// CLICKS it when the chord is pressed. The selector is validated at
-	// render: control bytes and markup openers are refused, and the
-	// value must be a single selector.
+	// BindTarget is a CSS selector the chord clicks; control bytes and markup are refused.
 	BindTarget string
-
-	// SROnlyLabel overrides the screen-reader announcement.
-	// Default: humanized chord (e.g. "Command-K", "Slash", "Escape").
+	// SROnlyLabel overrides the screen-reader words. Default: the chord spelled out.
 	SROnlyLabel string
-
-	ID    string
-	Class string
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) to the hint's root element.
-	// Keys the component owns are dropped: class and id (use Class /
-	// ID), data-cui-*, and aria-hidden — the wrapper must stay in the
-	// accessibility tree for its SR-only label.
+	// AlwaysShow keeps keycaps visible on touch-only devices where ShortcutHint
+	// normally hides via @media (pointer: coarse) and (hover: none). Useful for
+	// shortcut reference sheets and documentation.
+	AlwaysShow bool
+	ID         string
+	Class      string
+	// ExtraAttrs land on the root; class, id, data-cui-* and aria-hidden are dropped.
 	ExtraAttrs html.Attrs
-	// Ctx carries the per-request context the keycap words and the
-	// screen-reader sentence are said in. When nil, English applies.
+	// Ctx resolves the keycap words and the sentence. Nil uses English.
 	Ctx context.Context
 }
 
-// ShortcutHint renders the visual chord chips.
+// ShortcutHint renders a chord as <kbd> chips with a screen-reader sentence.
 func ShortcutHint(cfg ShortcutHintConfig) render.HTML {
 	if cfg.Chord == "" {
 		panic("ui: ShortcutHint requires Chord")
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	parts := parseChordParts(ctx, cfg.Chord)
 	if len(parts) == 0 {
 		panic("ui: ShortcutHint Chord parsed to zero parts: " + cfg.Chord)
@@ -81,6 +49,9 @@ func ShortcutHint(cfg ShortcutHintConfig) render.HTML {
 	}
 
 	cls := "fui-shortcut-hint"
+	if cfg.AlwaysShow {
+		cls += " fui-shortcut-hint--always"
+	}
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
@@ -95,10 +66,6 @@ func ShortcutHint(cfg ShortcutHintConfig) render.HTML {
 	if extras == nil {
 		extras = html.Attrs{}
 	}
-	// The real binding: the chord names the selector the
-	// headless-navigation module resolves and clicks. The module also
-	// carries the chord itself, so one declaration serves both the
-	// visual hint and the keyboard behavior.
 	if cfg.BindTarget != "" {
 		extras["data-hui-shortcut-hint"] = cfg.BindTarget
 		extras["data-hui-shortcut-click"] = cfg.Chord
@@ -106,17 +73,12 @@ func ShortcutHint(cfg ShortcutHintConfig) render.HTML {
 	}
 
 	return shortcutHintStyle.WrapHTML(html.Span(html.TextConfig{
-		Class: cls,
-		ID:    cfg.ID,
-		// Owned aria-hidden wins over any caller override (protected
-		// above), so the SR-only label stays reachable.
+		Class:      cls,
+		ID:         cfg.ID,
 		ExtraAttrs: html.MergeAttrs(extras, html.Attrs{"aria-hidden": "false"}),
 	}, chips...))
 }
 
-// checkShortcutSelector refuses a BindTarget this component cannot hand
-// to the module: control bytes and markup openers never reach the
-// browser intact, and the module resolves ONE selector.
 func checkShortcutSelector(sel string) {
 	if sel == "" {
 		panic("ui: ShortcutHint BindTarget is empty — a chord that clicks nothing is not a binding")
@@ -131,10 +93,9 @@ func checkShortcutSelector(sel string) {
 	}
 }
 
-// chordPart is one normalized component of a chord.
 type chordPart struct {
-	kind string // "mod" | "shift" | "alt" | "key"
-	key  string // for kind=key: literal text (e.g. "K", "/", "Esc")
+	kind string
+	key  string
 }
 
 func parseChordParts(ctx context.Context, chord string) []chordPart {
@@ -184,37 +145,33 @@ func displayKey(ctx context.Context, k string) string {
 	return k
 }
 
+func shortcutKbd(extraClass string, children ...render.HTML) render.HTML {
+	return html.Kbd(html.TextConfig{
+		Class:      joinNonEmpty("fui-shortcut-hint__key", extraClass),
+		ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
+	}, children...)
+}
+
+func shortcutDualKbd(modClass, mac, other string) render.HTML {
+	return shortcutKbd(modClass,
+		html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-mac"}, render.Text(mac)),
+		html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-other"}, render.Text(other)),
+	)
+}
+
 func renderChordPart(ctx context.Context, p chordPart) render.HTML {
 	switch p.kind {
 	case "mod":
-		// Two spans: ⌘ for Mac, Ctrl for others. CSS hides the wrong one.
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key fui-shortcut-hint__key--mod",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		},
-			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-mac"}, render.Text("⌘")),
-			html.Span(html.TextConfig{Class: "fui-shortcut-hint__mod-other"}, render.Text(i18nui.KeyCtrl.Text(ctx))),
-		)
+		return shortcutDualKbd("fui-shortcut-hint__key--mod", "⌘", i18nui.KeyCtrl.Text(ctx))
 	case "shift":
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		}, render.Text("⇧"))
+		return shortcutKbd("", render.Text("⇧"))
 	case "alt":
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		}, render.Text("⌥"))
+		return shortcutDualKbd("fui-shortcut-hint__key--alt", "⌥", i18nui.KeyAlt.Text(ctx))
 	default:
-		return html.Kbd(html.TextConfig{
-			Class:      "fui-shortcut-hint__key",
-			ExtraAttrs: html.Attrs{"aria-hidden": "true", "data-cui-internal": ""},
-		}, render.Text(p.key))
+		return shortcutKbd("", render.Text(p.key))
 	}
 }
 
-// ariaKeyShortcuts spells a chord the way aria-keyshortcuts reads it:
-// "Mod+S" is "Meta+S Control+S", one alternative per platform.
 func ariaKeyShortcuts(chord string) string {
 	var mods []string
 	key := ""
@@ -274,53 +231,4 @@ func humanizeChord(ctx context.Context, parts []chordPart) string {
 	return strings.Join(out, "-")
 }
 
-var shortcutHintStyle = registry.RegisterStyle("ui-shortcut-hint", shortcutHintCSS)
-
-func shortcutHintCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-shortcut-hint"] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs, 2px);
-  font-family: var(--font-mono, ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace);
-  vertical-align: middle;
-}
-[data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: 1.5em;
-  block-size: 1.5em;
-  padding: 0 calc(var(--spacing-sm, 4px) * 1.5);
-  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
-  border-bottom-width: var(--stroke-thick, 2px);
-  border-radius: var(--radii-sm, 6px);
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
-  font-size: var(--text-xs, 0.75rem);
-  font-weight: var(--font-weight-semibold);
-  line-height: 1;
-}
-[data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-mac,
-[data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other {
-  display: inline;
-}
-html[data-cui-os="mac"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other { display: none; }
-html[data-cui-os="other"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-mac { display: none; }
-/* Default (SSR before runtime boots, or non-JS): show Mac symbol. */
-html:not([data-cui-os]) [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__mod-other { display: none; }
-
-/* Inside a button the chips take the button's own ink, so a hint on
-   a primary button reads as part of it rather than a pasted-on key. */
-[data-cui-comp="ui-button"] [data-cui-comp="ui-shortcut-hint"] .fui-shortcut-hint__key {
-  border-color: color-mix(in srgb, currentColor 30%, transparent);
-  border-bottom-width: var(--stroke-thin, 1px);
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  color: inherit;
-}
-
-/* Touch devices have no physical keyboard — hide hints to avoid confusion. */
-@media (pointer: coarse) and (hover: none) {
-  [data-cui-comp="ui-shortcut-hint"] { display: none; }
-}
-`
-}
+var shortcutHintStyle = registerStaticCSS("ui-shortcut-hint", "shortcutHint.css")

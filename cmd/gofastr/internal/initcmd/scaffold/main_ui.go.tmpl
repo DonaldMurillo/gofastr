@@ -1,0 +1,54 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
+	"github.com/DonaldMurillo/gofastr/framework/isolation"
+	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+)
+
+func main() {
+	framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
+	runtimeIsolation, err := isolation.Resolve(".")
+	if err != nil {
+		return nil, "", err
+	}
+
+	fwApp := framework.NewApp(
+		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
+		framework.WithMCPTools(mcptools.Register),
+	)
+
+	site := app.NewApp("%[2]s").WithTheme(uitheme.Default())
+	site.SetDefaultLayout(app.NewLayout("app", app.LayoutSpec{}, appLayout))
+	site.Register("/", &HomeScreen{}, nil)
+	site.Register("/interactive", &InteractiveScreen{}, nil)
+
+	fwApp.Router().Get(pingIslandPath, pingIslandHandler)
+	// static/ is served at the site root: static/logo.svg is /logo.svg.
+	fwApp.Mount(uihost.New(site, uihost.WithStaticDir("static"),
+		uihost.WithDescription("Welcome to %[2]s."),
+		uihost.WithSitemap(uihost.SitemapConfig{
+			BaseURL:       getEnv("APP_BASE_URL", "http://localhost:8080"),
+			AutoCanonical: true,
+		}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+	))
+
+	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.OnReady(func(boundAddr string) {
+		fmt.Printf("  %%s Server running at http://%%s\n", "✓", boundAddr)
+	})
+	return fwApp, addr, nil
+}

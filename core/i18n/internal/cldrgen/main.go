@@ -1,22 +1,7 @@
-// Command cldrgen writes core/i18n's CLDR table (cldr_tables.gen.go) from the
-// Unicode CLDR JSON release named by cldrVersion: for every locale CLDR
-// rates "modern", its date and time patterns, month, weekday, era and
-// day-period names, the flexible day periods a "B" pattern reads, GMT
-// formats, list patterns, number symbols and patterns, and its cardinal
-// plural rules; plus the plural rules of the languages CLDR has rules
-// for but no modern locale. golang.org/x/text carries currency symbols
-// and rounding, but no date or list data, and its number and plural
-// data predate CLDR 47 (Arabic digits for ar, grouping "1.234" for es,
-// French's million read as "other"), so this table holds the rest. It
-// also writes every plural rule's CLDR samples into
-// cldr_plural_samples_test.go, which checks the rules against them.
-//
-// Run from the repo root (go generate ./core/i18n/ runs it):
+// Command cldrgen writes core/i18n's CLDR table, cldr_tables.gen.go, and its
+// plural samples test from the CLDR JSON release named by cldrVersion.
 //
 //	go run ./core/i18n/internal/cldrgen
-//
-// Downloads are cached under the user cache dir, so a second run reads
-// no network. Bumping cldrVersion and re-running is the whole upgrade.
 package main
 
 import (
@@ -25,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
-	"go/token"
 	"io"
 	"log"
 	"maps"
@@ -45,20 +29,17 @@ const (
 	cldrVersion = "47.0.0"
 	baseURL     = "https://raw.githubusercontent.com/unicode-org/cldr-json/" + cldrVersion + "/cldr-json/"
 	outFile     = "core/i18n/cldr_tables.gen.go"
+	outBinFile  = "core/i18n/cldr_tables.bin.gz"
 	samplesFile = "core/i18n/cldr_plural_samples_test.go"
-	// maxBody caps one downloaded JSON file; the largest CLDR file read
-	// here is under 100 KB.
-	maxBody = 4 << 20
+	maxBody     = 4 << 20
 )
 
-// skeletons are the flexible formats the table keeps, in cldrLocale's
-// field order: year-month, month-day, weekday-month-day.
 var skeletons = []string{"yMMM", "MMMd", "MMMEd", "yMMMM"}
+
+var clocks = []string{"hms", "hm", "Hms", "Hm"}
 
 var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
-// pluralCategories are the categories a rule set names, in the order
-// cldrLocale.plural holds them; "other" is what none of them match.
 var pluralCategories = []string{"zero", "one", "two", "few", "many"}
 
 var client = &http.Client{Timeout: 60 * time.Second}
@@ -69,11 +50,33 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	locales, err := modernLocales(cache)
+	if err != nil {
+		log.Fatal(err)
+	}
+	sup, err := loadSupplemental(cache)
+	if err != nil {
+		log.Fatal(err)
+	}
+	records, err := loadRecords(cache, locales)
+	if err != nil {
+		log.Fatal(err)
+	}
+	modern, err := addSupplementalRecords(records, locales, sup)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := writeTables(cache, locales, records, sup, modern); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func modernLocales(cache string) ([]string, error) {
 	var cov struct {
 		EffectiveCoverageLevels map[string]string `json:"effectiveCoverageLevels"`
 	}
 	if err := fetchJSON(cache, "cldr-core/coverageLevels.json", &cov); err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	var locales []string
 	for loc, level := range cov.EffectiveCoverageLevels {
@@ -82,12 +85,10 @@ func main() {
 		}
 	}
 	slices.Sort(locales)
+	return locales, nil
+}
 
-	sup, err := loadSupplemental(cache)
-	if err != nil {
-		log.Fatal(err)
-	}
-
+func loadRecords(cache string, locales []string) ([]record, error) {
 	records := make([]record, len(locales))
 	errs := make([]error, len(locales))
 	var wg sync.WaitGroup
@@ -102,8 +103,12 @@ func main() {
 		}()
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		log.Fatal(err)
+	return records, errors.Join(errs...)
+}
+
+func addSupplementalRecords(records []record, locales []string, sup *supplemental) (map[string]bool, error) {
+	if err := inheritDayPeriods(records, locales, sup); err != nil {
+		return nil, err
 	}
 	modern := map[string]bool{}
 	for i, loc := range locales {
@@ -111,40 +116,61 @@ func main() {
 		r := &records[i]
 		id, ok := sup.pluralID(loc)
 		if !ok {
-			log.Fatalf("%s: no plural rules on its parent chain", loc)
+			return nil, fmt.Errorf("%s: no plural rules on its parent chain", loc)
 		}
 		r.plural = sup.rules[id].conds
 		if usesFlexiblePeriod(r) {
-			if r.periods, err = sup.periodsFor(loc, r.periodNames); err != nil {
-				log.Fatal(err)
+			periods, err := sup.periodsFor(loc, r.periodNames)
+			if err != nil {
+				return nil, err
 			}
+			r.periods = periods
 		}
 	}
+	return modern, nil
+}
 
-	src, err := render(locales, records, sup, modern)
+func writeTables(cache string, locales []string, records []record, sup *supplemental, modern map[string]bool) error {
+	src, bin, err := render(locales, records, sup, modern)
 	if err != nil {
-		log.Fatal(err)
-	}
-	//gofastr:allow(worldreadable) a generated Go source file checked into the repo is public by nature
-	if err := os.WriteFile(outFile, src, 0o644); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	samples, err := renderSamples(sup)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	//gofastr:allow(worldreadable) a generated Go test file checked into the repo is public by nature
-	if err := os.WriteFile(samplesFile, samples, 0o644); err != nil {
-		log.Fatal(err)
+	calendars, calBin, err := renderCalendars(cache, locales)
+	if err != nil {
+		return err
 	}
-	log.Printf("cldrgen: %d locales from CLDR %s → %s, %s", len(locales), cldrVersion, outFile, samplesFile)
+	langNamesBin, err := encodeLangNamesBin()
+	if err != nil {
+		return err
+	}
+	for _, output := range []struct {
+		name string
+		data []byte
+	}{
+		{outFile, src},
+		{outBinFile, bin},
+		{samplesFile, samples},
+		{calendarFile, calendars},
+		{calendarBinFile, calBin},
+		{langNamesBinFile, langNamesBin},
+	} {
+		//gofastr:allow(worldreadable) generated files checked into the repo are public
+		if err := os.WriteFile(output.name, output.data, 0o644); err != nil {
+			return err
+		}
+	}
+	log.Printf("cldrgen: %d locales from CLDR %s → %s, %s, %s, %s, %s, %s", len(locales), cldrVersion, outFile, outBinFile, samplesFile, calendarFile, calendarBinFile, langNamesBinFile)
+	return nil
 }
 
-// record is one locale's slice of CLDR. Its fields are cldrLocale's,
-// and render writes them by these names.
 type record struct {
 	date, time, dateTime [4]string // full, long, medium, short
 	skeletons            [4]string // yMMM, MMMd, MMMEd, yMMMM
+	clocks               [4]string // hms, hm, Hms, Hm
 	months, monthsAbbr   [12]string
 	monthsStandalone     [12]string
 	monthsStandaloneAbbr [12]string
@@ -156,6 +182,7 @@ type record struct {
 	numbering            string
 	decimal, group       string
 	minus, percentSign   string
+	nan                  string
 	minGrouping          int
 	decimalPattern       string
 	percentPattern       string
@@ -165,9 +192,6 @@ type record struct {
 	periodNames          map[string]string
 }
 
-// period is one flexible day period: minutes from midnight it starts
-// at and ends before, and its abbreviated name. An "at" period (CLDR's
-// midnight, noon) starts and ends at the same minute.
 type period struct {
 	from, before int
 	name         string
@@ -175,7 +199,13 @@ type period struct {
 
 func load(cache, loc string) (record, error) {
 	var r record
+	if err := errors.Join(r.loadDates(cache, loc), r.loadZones(cache, loc), r.loadLists(cache, loc), r.loadNumbers(cache, loc)); err != nil {
+		return r, err
+	}
+	return r, r.checkComplete(loc)
+}
 
+func (r *record) loadDates(cache, loc string) error {
 	var dates map[string]map[string]struct {
 		Dates struct {
 			Calendars struct {
@@ -184,7 +214,7 @@ func load(cache, loc string) (record, error) {
 		} `json:"dates"`
 	}
 	if err := fetchJSON(cache, "cldr-dates-full/main/"+loc+"/ca-gregorian.json", &dates); err != nil {
-		return r, err
+		return err
 	}
 	g := dates["main"][loc].Dates.Calendars.Gregorian
 	for i, l := range []string{"full", "long", "medium", "short"} {
@@ -195,6 +225,9 @@ func load(cache, loc string) (record, error) {
 	avail := g.DateTimeFormats.available()
 	for i, s := range skeletons {
 		r.skeletons[i] = avail[s]
+	}
+	for i, s := range clocks {
+		r.clocks[i] = avail[s]
 	}
 	for m := range 12 {
 		k := strconv.Itoa(m + 1)
@@ -211,7 +244,10 @@ func load(cache, loc string) (record, error) {
 	r.pm = g.DayPeriods.Format.Abbreviated["pm"]
 	r.periodNames = g.DayPeriods.Format.Abbreviated
 	r.eras = [2]string{g.Eras.EraAbbr["0"], g.Eras.EraAbbr["1"]}
+	return nil
+}
 
+func (r *record) loadZones(cache, loc string) error {
 	var zones map[string]map[string]struct {
 		Dates struct {
 			TimeZoneNames struct {
@@ -222,38 +258,44 @@ func load(cache, loc string) (record, error) {
 		} `json:"dates"`
 	}
 	if err := fetchJSON(cache, "cldr-dates-full/main/"+loc+"/timeZoneNames.json", &zones); err != nil {
-		return r, err
+		return err
 	}
 	tz := zones["main"][loc].Dates.TimeZoneNames
 	r.gmt, r.gmtZero, r.hour = tz.GMTFormat, tz.GMTZeroFormat, tz.HourFormat
+	return nil
+}
 
+func (r *record) loadLists(cache, loc string) error {
 	var lists map[string]map[string]struct {
 		ListPatterns map[string]map[string]string `json:"listPatterns"`
 	}
 	if err := fetchJSON(cache, "cldr-misc-full/main/"+loc+"/listPatterns.json", &lists); err != nil {
-		return r, err
+		return err
 	}
 	lp := lists["main"][loc].ListPatterns
 	r.and = listParts(lp["listPattern-type-standard"])
 	r.or = listParts(lp["listPattern-type-or"])
+	return nil
+}
 
+func (r *record) loadNumbers(cache, loc string) error {
 	var nums map[string]map[string]struct {
 		Numbers map[string]json.RawMessage `json:"numbers"`
 	}
 	if err := fetchJSON(cache, "cldr-numbers-full/main/"+loc+"/numbers.json", &nums); err != nil {
-		return r, err
+		return err
 	}
 	n := nums["main"][loc].Numbers
 	if err := json.Unmarshal(n["defaultNumberingSystem"], &r.numbering); err != nil {
-		return r, fmt.Errorf("%s: numbering system: %w", loc, err)
+		return fmt.Errorf("%s: numbering system: %w", loc, err)
 	}
 	var minGrouping string
 	if err := json.Unmarshal(n["minimumGroupingDigits"], &minGrouping); err != nil {
-		return r, fmt.Errorf("%s: minimum grouping digits: %w", loc, err)
+		return fmt.Errorf("%s: minimum grouping digits: %w", loc, err)
 	}
 	mg, err := strconv.Atoi(minGrouping)
 	if err != nil || mg < 1 || mg > 4 {
-		return r, fmt.Errorf("%s: minimum grouping digits %q", loc, minGrouping)
+		return fmt.Errorf("%s: minimum grouping digits %q", loc, minGrouping)
 	}
 	r.minGrouping = mg
 	var sym struct {
@@ -261,11 +303,13 @@ func load(cache, loc string) (record, error) {
 		Group       string `json:"group"`
 		MinusSign   string `json:"minusSign"`
 		PercentSign string `json:"percentSign"`
+		NaN         string `json:"nan"`
 	}
 	if err := json.Unmarshal(n["symbols-numberSystem-"+r.numbering], &sym); err != nil {
-		return r, fmt.Errorf("%s: symbols: %w", loc, err)
+		return fmt.Errorf("%s: symbols: %w", loc, err)
 	}
 	r.decimal, r.group, r.minus, r.percentSign = sym.Decimal, sym.Group, sym.MinusSign, sym.PercentSign
+	r.nan = sym.NaN
 	var standard struct {
 		Standard string `json:"standard"`
 	}
@@ -279,23 +323,29 @@ func load(cache, loc string) (record, error) {
 	} {
 		standard.Standard = ""
 		if err := json.Unmarshal(n[f.key+"-numberSystem-"+r.numbering], &standard); err != nil {
-			return r, fmt.Errorf("%s: %s: %w", loc, f.key, err)
+			return fmt.Errorf("%s: %s: %w", loc, f.key, err)
 		}
 		*f.dst = standard.Standard
 	}
+	return nil
+}
 
+func (r *record) checkComplete(loc string) error {
+	if slices.Contains(r.clocks[:], "") {
+		return fmt.Errorf("%s: CLDR has an empty entry in clocks", loc)
+	}
 	for _, f := range r.fields() {
 		if f.name == "plural" {
 			continue // generated after load; an unused category is empty
 		}
 		if s, ok := f.value.(string); ok && s == "" {
-			return r, fmt.Errorf("%s: CLDR has no %s", loc, f.name)
+			return fmt.Errorf("%s: CLDR has no %s", loc, f.name)
 		}
 		if a, ok := f.value.([]string); ok && slices.Contains(a, "") {
-			return r, fmt.Errorf("%s: CLDR has an empty entry in %s", loc, f.name)
+			return fmt.Errorf("%s: CLDR has an empty entry in %s", loc, f.name)
 		}
 	}
-	return r, nil
+	return nil
 }
 
 type field struct {
@@ -303,7 +353,6 @@ type field struct {
 	value any
 }
 
-// fields lists the record in cldrLocale's field order.
 func (r *record) fields() []field {
 	return []field{
 		{"date", r.date[:]},
@@ -329,6 +378,7 @@ func (r *record) fields() []field {
 		{"group", r.group},
 		{"minus", r.minus},
 		{"percentSign", r.percentSign},
+		{"nan", r.nan},
 		{"minGrouping", r.minGrouping},
 		{"decimalPattern", r.decimalPattern},
 		{"percentPattern", r.percentPattern},
@@ -338,8 +388,6 @@ func (r *record) fields() []field {
 	}
 }
 
-// supplemental is the locale-independent CLDR data: plural rules by
-// CLDR id, the parent locale map, and the day-period rule sets.
 type supplemental struct {
 	rules   map[string]pluralRules // lower-cased id → rules
 	ids     []string               // the rule ids, as CLDR spells them
@@ -349,10 +397,12 @@ type supplemental struct {
 		From   string `json:"_from"`
 		Before string `json:"_before"`
 	}
+	currencyDigits map[string]int
+	defaultDigits  int
+	firstDay       map[string]int
+	worldFirstDay  int
 }
 
-// pluralRules is one id's rule set: each category's condition, and
-// each category's samples (other's last).
 type pluralRules struct {
 	conds   [5]string
 	samples [6]string
@@ -432,13 +482,102 @@ func loadSupplemental(cache string) (*supplemental, error) {
 	for k, v := range periods.Supplemental.RuleSet {
 		sup.periods[strings.ToLower(strings.ReplaceAll(k, "_", "-"))] = v
 	}
+	if err := sup.loadCurrencyDigits(cache); err != nil {
+		return nil, err
+	}
+	if err := sup.loadFirstDays(cache); err != nil {
+		return nil, err
+	}
 	return sup, nil
 }
 
-// chain is loc and its ancestors, most specific first: CLDR's explicit
-// parent where it names one (pt-AO → pt-PT, en-AU → en-001), else the
-// id with its last subtag cut. A parent of root falls back to the cut,
-// so zh-Hant reaches zh and sr-Latn reaches sr, whose rules they share.
+const maxCurrencyDigits = 20
+
+func (s *supplemental) loadCurrencyDigits(cache string) error {
+	var data struct {
+		Supplemental struct {
+			CurrencyData struct {
+				Fractions map[string]struct {
+					Digits string `json:"_digits"`
+				} `json:"fractions"`
+			} `json:"currencyData"`
+		} `json:"supplemental"`
+	}
+	if err := fetchJSON(cache, "cldr-core/supplemental/currencyData.json", &data); err != nil {
+		return err
+	}
+	fractions := data.Supplemental.CurrencyData.Fractions
+	fallback, ok := fractions["DEFAULT"]
+	if !ok {
+		return errors.New("currencyData: no DEFAULT fraction")
+	}
+	var err error
+	if s.defaultDigits, err = currencyDigits("DEFAULT", fallback.Digits); err != nil {
+		return err
+	}
+	s.currencyDigits = map[string]int{}
+	for code, fraction := range fractions {
+		if code == "DEFAULT" {
+			continue
+		}
+		if !upperLetters(code, 3) {
+			return fmt.Errorf("currencyData: code %q", code)
+		}
+		if s.currencyDigits[code], err = currencyDigits(code, fraction.Digits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func currencyDigits(code, digits string) (int, error) {
+	count, err := strconv.Atoi(digits)
+	if err != nil || count < 0 || count > maxCurrencyDigits {
+		return 0, fmt.Errorf("currencyData %s: digits %q", code, digits)
+	}
+	return count, nil
+}
+
+func upperLetters(s string, size int) bool {
+	return len(s) == size && strings.Trim(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
+}
+
+func (s *supplemental) loadFirstDays(cache string) error {
+	var data struct {
+		Supplemental struct {
+			WeekData struct {
+				FirstDay map[string]string `json:"firstDay"`
+			} `json:"weekData"`
+		} `json:"supplemental"`
+	}
+	if err := fetchJSON(cache, "cldr-core/supplemental/weekData.json", &data); err != nil {
+		return err
+	}
+	days := data.Supplemental.WeekData.FirstDay
+	world := slices.Index(weekdays, days["001"])
+	if world < 0 {
+		return fmt.Errorf("weekData: world firstDay %q", days["001"])
+	}
+	s.worldFirstDay = world
+	s.firstDay = map[string]int{}
+	for region, day := range days {
+		if region == "001" || strings.Contains(region, "-alt-") {
+			continue
+		}
+		if !upperLetters(region, 2) {
+			return fmt.Errorf("weekData: region %q", region)
+		}
+		index := slices.Index(weekdays, day)
+		if index < 0 {
+			return fmt.Errorf("weekData %s: firstDay %q", region, day)
+		}
+		if index != world {
+			s.firstDay[region] = index
+		}
+	}
+	return nil
+}
+
 func (s *supplemental) chain(loc string) []string {
 	id := strings.ToLower(loc)
 	var out []string
@@ -457,9 +596,6 @@ func (s *supplemental) chain(loc string) []string {
 	return out
 }
 
-// pluralID is the rule id the locale's plurals come from: the nearest
-// on its chain, else root's ("und", where every count is other; kok has
-// no rules of its own).
 func (s *supplemental) pluralID(loc string) (string, bool) {
 	for _, id := range s.chain(loc) {
 		if _, ok := s.rules[id]; ok {
@@ -470,9 +606,6 @@ func (s *supplemental) pluralID(loc string) (string, bool) {
 	return "und", ok
 }
 
-// periodsFor is the locale's flexible day periods: its language's rule
-// set (the rule sets are kept by language) with the locale's own
-// abbreviated names.
 func (s *supplemental) periodsFor(loc string, names map[string]string) ([]period, error) {
 	var set map[string]struct {
 		At     string `json:"_at"`
@@ -525,7 +658,6 @@ func (s *supplemental) periodsFor(loc string, names map[string]string) ([]period
 	return out, nil
 }
 
-// minutes reads "HH:MM" (24:00 included) as minutes from midnight.
 func minutes(hm string) (int, error) {
 	h, m, ok := strings.Cut(hm, ":")
 	hh, err1 := strconv.Atoi(h)
@@ -536,22 +668,43 @@ func minutes(hm string) (int, error) {
 	return hh*60 + mm, nil
 }
 
-// usesFlexiblePeriod reports a "B" field outside quoted literal text in
-// any of the record's time patterns.
 func usesFlexiblePeriod(r *record) bool {
-	pats := append(append(append([]string{}, r.time[:]...), r.dateTime[:]...), r.skeletons[:]...)
-	for _, p := range pats {
-		quoted := false
-		for _, c := range p {
-			switch {
-			case c == '\'':
-				quoted = !quoted
-			case c == 'B' && !quoted:
-				return true
-			}
+	pats := slices.Concat(r.time[:], r.dateTime[:], r.skeletons[:], r.clocks[:])
+	return slices.ContainsFunc(pats, func(p string) bool { return hasField(p, "B") })
+}
+
+// hasField reports whether pattern p has one of the field letters outside its quotes.
+func hasField(p, letters string) bool {
+	quoted := false
+	for _, c := range p {
+		if c == '\'' {
+			quoted = !quoted
+		} else if !quoted && strings.ContainsRune(letters, c) {
+			return true
 		}
 	}
 	return false
+}
+
+// inheritDayPeriods takes a 12-hour pattern that names no day period, as CLDR
+// has for fr-CM, from the nearest parent whose pattern does.
+func inheritDayPeriods(records []record, locales []string, sup *supplemental) error {
+	byID := map[string]*record{}
+	for i, loc := range locales {
+		byID[strings.ToLower(loc)] = &records[i]
+	}
+	for _, loc := range locales {
+		r := byID[strings.ToLower(loc)]
+		for i := range r.clocks[:2] {
+			named := func(id string) bool { return byID[id] != nil && hasField(byID[id].clocks[i], "abB") }
+			at := slices.IndexFunc(sup.chain(loc), named)
+			if at < 0 {
+				return fmt.Errorf("%s: no day period in %q or a parent's", loc, r.clocks[i])
+			}
+			r.clocks[i] = byID[sup.chain(loc)[at]].clocks[i]
+		}
+	}
+	return nil
 }
 
 type gregorian struct {
@@ -578,8 +731,6 @@ type eras struct {
 	EraAbbr map[string]string `json:"eraAbbr"`
 }
 
-// dateTimeFormats holds the four combining patterns as strings and the
-// availableFormats object beside them, so it decodes through raw values.
 type dateTimeFormats map[string]string
 
 func (d *dateTimeFormats) UnmarshalJSON(b []byte) error {
@@ -630,8 +781,6 @@ func cacheDir() (string, error) {
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
-// fetchJSON decodes one CLDR JSON file into v, from the cache when an
-// earlier run stored it.
 func fetchJSON(cache, rel string, v any) error {
 	local := filepath.Join(cache, filepath.FromSlash(rel))
 	b, err := os.ReadFile(local) //gofastr:allow(rootread) rel is a CLDR path this command builds from CLDR's own locale list
@@ -672,71 +821,31 @@ func download(url string) ([]byte, error) {
 	return b, nil
 }
 
-// render writes the table: each distinct record once, and every locale
-// pointing at its record, so the many regional locales that repeat
-// their parent cost one map entry.
-func render(locales []string, records []record, sup *supplemental, modern map[string]bool) ([]byte, error) {
-	var uniq []record
-	index := map[string]int{}
-	var b bytes.Buffer
-	fmt.Fprintf(&b, "// Code generated by core/i18n/internal/cldrgen from CLDR %s; DO NOT EDIT.\n\npackage i18n\n\n", cldrVersion)
-	fmt.Fprintf(&b, "// cldrVersion is the CLDR release cldrLocales was generated from.\nconst cldrVersion = %q\n\n", cldrVersion)
-	b.WriteString("// cldrLocaleIndex maps a lower-cased CLDR locale id to its entry in\n// cldrLocales.\nvar cldrLocaleIndex = map[string]uint16{\n")
-	for i, loc := range locales {
-		key := fmt.Sprintf("%#v", records[i].fields())
-		n, ok := index[key]
-		if !ok {
-			n = len(uniq)
-			index[key] = n
-			uniq = append(uniq, records[i])
-		}
-		fmt.Fprintf(&b, "\t%q: %d,\n", strings.ToLower(loc), n)
-	}
-	b.WriteString("}\n\n// cldrLocales holds each distinct locale record once.\nvar cldrLocales = [...]cldrLocale{\n")
-	for _, r := range uniq {
-		b.WriteString("\t{\n")
-		for _, f := range r.fields() {
-			if !token.IsIdentifier(f.name) {
-				return nil, fmt.Errorf("field name %q is not an identifier", f.name)
-			}
-			switch v := f.value.(type) {
-			case string:
-				fmt.Fprintf(&b, "\t\t%s: %q,\n", f.name, v)
-			case int:
-				fmt.Fprintf(&b, "\t\t%s: %d,\n", f.name, v)
-			case []string:
-				fmt.Fprintf(&b, "\t\t%s: %s,\n", f.name, strs(v))
-			case []period:
-				if len(v) == 0 {
-					continue
-				}
-				fmt.Fprintf(&b, "\t\t%s: []dayPeriod{\n", f.name)
-				for _, p := range v {
-					fmt.Fprintf(&b, "\t\t\t{%d, %d, %q},\n", p.from, p.before, p.name)
-				}
-				b.WriteString("\t\t},\n")
-			}
-		}
-		b.WriteString("\t},\n")
-	}
-	b.WriteString("}\n\n")
-	b.WriteString("// cldrPluralOnly holds the cardinal plural rules of the languages CLDR\n" +
-		"// has rules for but no modern locale, keyed by lower-cased id.\n" +
-		"var cldrPluralOnly = map[string][5]string{\n")
-	for _, id := range sup.ids {
-		low := strings.ToLower(id)
-		if modern[low] || low == "und" {
-			continue
-		}
-		pr := sup.rules[low]
-		fmt.Fprintf(&b, "\t%q: %s,\n", low, strs(pr.conds[:]))
-	}
-	b.WriteString("}\n")
-	return format.Source(b.Bytes())
+func recordKey(r *record) string {
+	return fmt.Sprintf("%#v", r.fields())
 }
 
-// renderSamples writes every rule set's CLDR samples, by lower-cased id,
-// in the order zero, one, two, few, many, other.
+func render(locales []string, records []record, sup *supplemental, modern map[string]bool) ([]byte, []byte, error) {
+	bin, err := encodeTablesBin(locales, records, sup, modern)
+	if err != nil {
+		return nil, nil, err
+	}
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "// Code generated by core/i18n/internal/cldrgen from CLDR %s; DO NOT EDIT.\n\npackage i18n\n\nimport (\n\t_ \"embed\"\n\t\"time\"\n)\n\n", cldrVersion)
+	fmt.Fprintf(&b, "// cldrVersion is the CLDR release cldr_tables.bin.gz was generated from.\nconst cldrVersion = %q\n\n", cldrVersion)
+	fmt.Fprintf(&b, "// cldrCurrencyDefaultDigits is the standard fraction digits of a\n"+
+		"// currency cldrCurrencyDigits does not list.\nconst cldrCurrencyDefaultDigits = %d\n\n", sup.defaultDigits)
+	fmt.Fprintf(&b, "// cldrWorldFirstDay is the first day of the week in a region\n"+
+		"// cldrFirstDay does not list: CLDR's world default.\nconst cldrWorldFirstDay = %s\n\n", weekdayConst(sup.worldFirstDay))
+	b.WriteString("//go:embed cldr_tables.bin.gz\nvar cldrTablesBinGZ []byte\n")
+	src, err := format.Source(b.Bytes())
+	return src, bin, err
+}
+
+func weekdayConst(index int) string {
+	return "time." + time.Weekday(index).String()
+}
+
 func renderSamples(sup *supplemental) ([]byte, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "// Code generated by core/i18n/internal/cldrgen from CLDR %s; DO NOT EDIT.\n\npackage i18n\n\n", cldrVersion)

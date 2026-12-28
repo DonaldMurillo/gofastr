@@ -7,12 +7,13 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
-// MemoryStore is the bundled in-process Store. It keeps subscribers
-// and deliveries in maps protected by a single mutex. Suitable for
-// single-instance apps and tests; nothing is persistent.
+// MemoryStore is the in-process Store, for single-instance apps and tests.
 type MemoryStore struct {
+	storeClock
 	mu          sync.RWMutex
 	subscribers map[string]Subscriber
 	deliveries  map[string]Delivery
@@ -26,13 +27,58 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-// AddSubscriber stores s, replacing any existing record with the same ID.
-func (m *MemoryStore) AddSubscriber(_ context.Context, s Subscriber) error {
+// AddSubscriber stores s, replacing any existing record with the same ID and
+// scope; an ID another scope holds is ErrScopeChange. A non-zero Revision
+// writes only over the record at that revision, ErrConflict otherwise.
+func (m *MemoryStore) AddSubscriber(ctx context.Context, s Subscriber) error {
+	_, err := m.addSubscriber(ctx, s)
+	return err
+}
+
+func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (Subscriber, error) {
 	m.mu.Lock()
-	s.Events = slices.Clone(s.Events)
-	m.subscribers[s.ID] = s
-	m.mu.Unlock()
-	return nil
+	defer m.mu.Unlock()
+	cur, ok := m.subscribers[s.ID]
+	if ok && cur.Scope() != s.Scope() {
+		return Subscriber{}, ErrScopeChange
+	}
+	if s.Revision != 0 && (!ok || cur.Revision != s.Revision) {
+		return Subscriber{}, ErrConflict
+	}
+	s.Revision = cur.Revision + 1
+	if ok {
+		s.Created, s.CreatedBy = cur.Created, cur.CreatedBy
+	}
+	stored := s
+	stored.Events = slices.Clone(s.Events)
+	m.subscribers[s.ID] = stored
+	return s, nil
+}
+
+// ScopingEnabled implements ScopedStore; MemoryStore always keeps the scope.
+func (m *MemoryStore) ScopingEnabled() bool { return true }
+
+// SubscribersAdmitting implements ScopedStore.
+func (m *MemoryStore) SubscribersAdmitting(_ context.Context, ev Scope) ([]Subscriber, error) {
+	return m.subscribersWhere(func(s Subscriber) bool { return s.Scope().Admits(ev) }), nil
+}
+
+// SubscribersIn implements ScopedStore.
+func (m *MemoryStore) SubscribersIn(_ context.Context, sc Scope) ([]Subscriber, error) {
+	return m.subscribersWhere(func(s Subscriber) bool { return s.Scope() == sc }), nil
+}
+
+// GetDelivery implements ScopedStore.
+func (m *MemoryStore) GetDelivery(_ context.Context, id string) (*Delivery, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	d, ok := m.deliveries[id]
+	if !ok {
+		return nil, nil
+	}
+	d.Payload = cloneBytes(d.Payload)
+	d.claimedUntil = time.Time{}
+	return &d, nil
 }
 
 // GetSubscriber returns (nil, nil) when the ID is unknown.
@@ -44,19 +90,29 @@ func (m *MemoryStore) GetSubscriber(_ context.Context, id string) (*Subscriber, 
 		return nil, nil
 	}
 	s.Events = slices.Clone(s.Events)
+	dropEndedOverlap(&s, m.now())
 	return &s, nil
 }
 
 func (m *MemoryStore) ListSubscribers(_ context.Context) ([]Subscriber, error) {
+	return m.subscribersWhere(func(Subscriber) bool { return true }), nil
+}
+
+func (m *MemoryStore) subscribersWhere(keep func(Subscriber) bool) []Subscriber {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]Subscriber, 0, len(m.subscribers))
+	now := m.now()
 	for _, s := range m.subscribers {
+		if !keep(s) {
+			continue
+		}
 		s.Events = slices.Clone(s.Events)
+		dropEndedOverlap(&s, now)
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out
 }
 
 func (m *MemoryStore) DeleteSubscriber(_ context.Context, id string) error {
@@ -74,31 +130,24 @@ func (m *MemoryStore) AddDelivery(_ context.Context, d Delivery) error {
 	return nil
 }
 
-// UpdateDelivery persists a delivery's post-attempt state. The attempts
-// counter is owned by the claim (ClaimDueDeliveries consumes one attempt
-// per claim), so an existing row's attempts survive this write: d.Attempts
-// is a claim-time snapshot, and overwriting it absolutely let a stale
-// claimant's settle rewind the attempts a re-claimant's claim had consumed.
-// A delivery the Manager's plain DueDeliveries fallback dequeued had no
-// claim, so its settle adds the one attempt (see SQLStore.UpdateDelivery).
-// A missing row is a no-op, as SQLStore's UPDATE is: retention may have
-// reaped a delivered row, and a stale settle inserting it again made
-// completed work deliverable again.
-func (m *MemoryStore) UpdateDelivery(_ context.Context, d Delivery) error {
+// UpdateDelivery persists a delivery's post-attempt state, keeping the stored
+// attempts and fencing a stale settle.
+func (m *MemoryStore) UpdateDelivery(ctx context.Context, d Delivery) error {
+	_, err := m.UpdateDeliveryApplied(ctx, d)
+	return err
+}
+
+// UpdateDeliveryApplied implements FailureCounter.
+func (m *MemoryStore) UpdateDeliveryApplied(_ context.Context, d Delivery) (bool, error) {
 	m.mu.Lock()
 	cur, ok := m.deliveries[d.ID]
 	if !ok {
 		m.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	if slices.Contains(settleFence(d.Status), cur.Status) || claimFenced(d, cur.NextAttemptAt) {
-		// Fenced no-op: a stale claimant's settle must not regress a
-		// terminal row (settleFence) nor replace a newer claim's lease
-		// (claimFenced). No error: the write is stale, not failed —
-		// the same fenced no-op the queue's completions report for an
-		// outrun claim.
 		m.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	d.Attempts = cur.Attempts
 	if d.unclaimedAttempt {
@@ -109,49 +158,64 @@ func (m *MemoryStore) UpdateDelivery(_ context.Context, d Delivery) error {
 	d.Payload = cloneBytes(d.Payload)
 	m.deliveries[d.ID] = d
 	m.mu.Unlock()
-	return nil
+	return true, nil
 }
 
-func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, limit int) ([]Delivery, error) {
+func (m *MemoryStore) listDeliveriesWhere(keep func(Delivery) bool, less func(Delivery, Delivery) bool, limit int) []Delivery {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := []Delivery{}
 	for _, d := range m.deliveries {
-		if subscriberID != "" && d.SubscriberID != subscriberID {
+		if !keep(d) {
 			continue
 		}
 		d.Payload = cloneBytes(d.Payload)
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out
 }
 
-// ListDeadDeliveries implements [ReplayableStore]: terminally-failed
-// (StatusDead) deliveries, newest-first.
-func (m *MemoryStore) ListDeadDeliveries(_ context.Context, limit int) ([]Delivery, error) {
+func newestFirst(a, b Delivery) bool { return a.CreatedAt.After(b.CreatedAt) }
+
+func isDeliveryDue(d Delivery, now time.Time) bool {
+	return d.Status == StatusPending && (d.NextAttemptAt.IsZero() || !d.NextAttemptAt.After(now))
+}
+
+func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, limit int) ([]Delivery, error) {
+	return m.listDeliveriesWhere(func(d Delivery) bool {
+		return subscriberID == "" || d.SubscriberID == subscriberID
+	}, newestFirst, limit), nil
+}
+
+// LastDeliveryForEvent returns the most recently created delivery for
+// subscriberID with the exact event name, or (nil, nil) if none exists.
+func (m *MemoryStore) LastDeliveryForEvent(_ context.Context, subscriberID, event string) (*Delivery, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := []Delivery{}
+	var latest *Delivery
 	for _, d := range m.deliveries {
-		if d.Status == StatusDead {
-			d.Payload = cloneBytes(d.Payload)
-			out = append(out, d)
+		if d.SubscriberID != subscriberID || d.Event != event {
+			continue
+		}
+		if latest == nil || d.CreatedAt.After(latest.CreatedAt) {
+			cp := d
+			cp.Payload = cloneBytes(d.Payload)
+			latest = &cp
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return latest, nil
 }
 
-// ResetDelivery implements [ReplayableStore]: returns a dead delivery to
-// pending (attempts + error cleared, due now). Only StatusDead rows are
-// touched, so resetting a non-dead/unknown delivery is a no-op.
+// ListDeadDeliveries implements ReplayableStore.
+func (m *MemoryStore) ListDeadDeliveries(_ context.Context, limit int) ([]Delivery, error) {
+	return m.listDeliveriesWhere(func(d Delivery) bool { return d.Status == StatusDead }, newestFirst, limit), nil
+}
+
+// ResetDelivery implements ReplayableStore.
 func (m *MemoryStore) ResetDelivery(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -159,9 +223,7 @@ func (m *MemoryStore) ResetDelivery(_ context.Context, id string) error {
 	if !ok || d.Status != StatusDead {
 		return nil
 	}
-	d.Status = StatusPending
-	d.Attempts = 0
-	d.LastError = ""
+	d.Status, d.Attempts, d.LastError = StatusPending, 0, ""
 	d.NextAttemptAt = time.Now().UTC()
 	d.UpdatedAt = d.NextAttemptAt
 	m.deliveries[id] = d
@@ -169,62 +231,34 @@ func (m *MemoryStore) ResetDelivery(_ context.Context, id string) error {
 }
 
 func (m *MemoryStore) DueDeliveries(_ context.Context, now time.Time, limit int) ([]Delivery, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := []Delivery{}
-	for _, d := range m.deliveries {
-		if d.Status != StatusPending {
-			continue
-		}
-		if d.NextAttemptAt.After(now) {
-			continue
-		}
-		d.Payload = cloneBytes(d.Payload)
-		out = append(out, d)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].NextAttemptAt.Before(out[j].NextAttemptAt) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return m.listDeliveriesWhere(func(d Delivery) bool { return isDeliveryDue(d, now) }, dueDeliveryLess, limit), nil
 }
 
-// ClaimDueDeliveries reserves rows under the store's write lock and
-// pushes their NextAttemptAt to now+leasePeriod so a concurrent
-// claimer sees them as not-yet-due. Single-process by design, the
-// memory store can't span instances, but exposing the same interface
-// keeps Manager wiring uniform across store backends. A leasePeriod of
-// 0 keeps the 30s default; a negative one is rejected — a negative
-// lease can only be a sign or unit error, and folding it onto the
-// default would hand the caller a longer lease than they asked for.
-//
-// Each claim consumes one attempt (Attempts++ under the same lock), the
-// memory twin of SQLStore's `attempts = attempts + 1` claim UPDATE: a
-// worker that dies between claim and settle has still consumed a
-// delivery, so MaxAttempts bounds claims, not just landed settles.
+func dueDeliveryLess(a, b Delivery) bool {
+	if a.NextAttemptAt.IsZero() != b.NextAttemptAt.IsZero() {
+		return a.NextAttemptAt.IsZero()
+	}
+	if a.NextAttemptAt.Equal(b.NextAttemptAt) {
+		return a.ID < b.ID
+	}
+	return a.NextAttemptAt.Before(b.NextAttemptAt)
+}
+
+// ClaimDueDeliveries implements LeasedStore under the store's lock.
 func (m *MemoryStore) ClaimDueDeliveries(_ context.Context, now time.Time, limit int, leasePeriod time.Duration) ([]Delivery, error) {
-	if leasePeriod < 0 {
-		return nil, fmt.Errorf("webhook: MemoryStore.ClaimDueDeliveries: leasePeriod must be >= 0 (got %v)", leasePeriod)
-	}
-	if leasePeriod == 0 {
-		leasePeriod = 30 * time.Second
-	}
-	if limit <= 0 {
-		limit = 32
+	leasePeriod, limit, err := normalizeClaimArgs("MemoryStore", limit, leasePeriod)
+	if err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	candidates := make([]Delivery, 0)
 	for _, d := range m.deliveries {
-		if d.Status != StatusPending {
-			continue
+		if isDeliveryDue(d, now) {
+			candidates = append(candidates, d)
 		}
-		if d.NextAttemptAt.After(now) {
-			continue
-		}
-		candidates = append(candidates, d)
 	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].NextAttemptAt.Before(candidates[j].NextAttemptAt) })
+	sort.Slice(candidates, func(i, j int) bool { return dueDeliveryLess(candidates[i], candidates[j]) })
 	if len(candidates) > limit {
 		candidates = candidates[:limit]
 	}
@@ -232,9 +266,7 @@ func (m *MemoryStore) ClaimDueDeliveries(_ context.Context, now time.Time, limit
 	for i := range candidates {
 		d := &candidates[i]
 		d.Attempts++
-		d.NextAttemptAt = leaseUntil
-		d.UpdatedAt = leaseUntil
-		// The store keeps its own payload; the caller gets one copy.
+		d.NextAttemptAt, d.UpdatedAt = leaseUntil, leaseUntil
 		m.deliveries[d.ID] = *d
 		d.Payload = cloneBytes(d.Payload)
 		d.claimedUntil = leaseUntil
@@ -242,9 +274,19 @@ func (m *MemoryStore) ClaimDueDeliveries(_ context.Context, now time.Time, limit
 	return candidates, nil
 }
 
-// releaseClaim hands back a claim the worker never started (see
-// claimReleaser): pending, due at now, its attempt refunded. It touches the
-// row only while it still holds d's lease.
+func normalizeClaimArgs(storeName string, limit int, leasePeriod time.Duration) (time.Duration, int, error) {
+	if leasePeriod < 0 {
+		return 0, 0, fmt.Errorf("webhook: %s.ClaimDueDeliveries: leasePeriod must be >= 0 (got %v)", storeName, leasePeriod)
+	}
+	if leasePeriod == 0 {
+		leasePeriod = 30 * time.Second
+	}
+	if limit <= 0 {
+		limit = 32
+	}
+	return leasePeriod, limit, nil
+}
+
 func (m *MemoryStore) releaseClaim(_ context.Context, d Delivery, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -253,16 +295,13 @@ func (m *MemoryStore) releaseClaim(_ context.Context, d Delivery, now time.Time)
 		return nil
 	}
 	cur.Attempts--
-	cur.NextAttemptAt = now
-	cur.UpdatedAt = now
+	cur.NextAttemptAt, cur.UpdatedAt = now, now
 	m.deliveries[d.ID] = cur
 	return nil
 }
 
-// ReapTerminalBefore implements [RetentionSweeper]: it deletes successful
-// deliveries whose UpdatedAt is older than cutoff, the memory twin of
-// SQLStore.ReapTerminalBefore. Dead rows are deliberately retained —
-// Replay needs the body, retention is not a dead-letter TTL.
+// ReapTerminalBefore deletes successful deliveries older than cutoff; dead
+// ones are kept for Replay.
 func (m *MemoryStore) ReapTerminalBefore(_ context.Context, cutoff time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -271,11 +310,6 @@ func (m *MemoryStore) ReapTerminalBefore(_ context.Context, cutoff time.Time) (i
 	}), nil
 }
 
-// reapMatching deletes every entry of m for which match reports true and
-// returns the count deleted. The caller holds whatever lock guards m. It
-// replaces the duplicated delete-and-count loops formerly in
-// MemoryStore.ReapTerminalBefore and MemoryInboundStore.ReapTerminalBefore,
-// which differed only in map type and terminal status.
 func reapMatching[K comparable, V any](m map[K]V, match func(V) bool) int64 {
 	var n int64
 	for k, v := range m {
@@ -285,4 +319,25 @@ func reapMatching[K comparable, V any](m map[K]V, match func(V) bool) int64 {
 		}
 	}
 	return n
+}
+
+func memoryDeployFindings(shape deploy.Shape, repProblem, scaleProblem, fix string) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{Refuse: true, Problem: repProblem, Fix: fix})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{Refuse: true, Problem: scaleProblem, Fix: fix})
+	}
+	return out
+}
+
+// CheckDeployShape refuses replicas, which each keep their own subscribers
+// and deliveries, and a host that stops the app, which loses pending
+// retries.
+func (m *MemoryStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return memoryDeployFindings(shape,
+		"The in-memory webhook store keeps subscribers and deliveries in one process, so a subscriber added on one replica gets no events another replica sends.",
+		"The in-memory webhook store loses every subscriber and pending retry each time the host stops the idle app.",
+		"Use webhook.NewSQLStore.")
 }

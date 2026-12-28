@@ -1,16 +1,4 @@
-// Package scantest builds throwaway apps for tests that drive the
-// upgrade scanner (internal/upgrade/scan) over registry notes.
-//
-// An app is a module in a temp directory. Notes whose matchers read
-// strings, CSS, gofastr.yml, go.mod or other text need nothing else.
-// Notes that name gofastr Go API need the old symbols to exist: pass a
-// Kit, a stub of the gofastr module holding just those declarations at
-// their import paths, and the app requires it through a replace
-// directive, so the type checker resolves the app's uses against the
-// stub exactly as it would against the old release.
-//
-// Every scan runs hermetic: no network, no workspace, modules resolved
-// through replace directives only.
+// Package scantest builds throwaway apps for tests that scan them for registry notes.
 package scantest
 
 import (
@@ -19,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -26,14 +15,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/upgrade/scan"
 )
 
-// shipped is the embedded registry, parsed once per test binary: every
-// test reads the same shipped YAML, and none of them writes to it.
 var shipped = sync.OnceValues(upgrade.Load)
 
-// Registry returns the registry embedded in the binary (upgrade.Load),
-// parsed on the first call and shared after that, failing the test when
-// it does not parse. Callers must treat it as read-only; Only copies a
-// note before narrowing it.
+// Registry returns the embedded registry, shared and read-only, failing t if it does not parse.
 func Registry(t testing.TB) *upgrade.Registry {
 	t.Helper()
 	reg, err := shipped()
@@ -43,12 +27,10 @@ func Registry(t testing.TB) *upgrade.Registry {
 	return reg
 }
 
-// Options shape an app. The zero value is a module with no
-// dependencies.
+// Options shape an app; the zero value is a module with no dependencies.
 type Options struct {
 	// Kit, when set, is a stub gofastr module: slash paths relative to
-	// the module root ("framework/ui/ui.go") mapped to file contents. The
-	// app requires it as upgrade.ModulePath through a replace.
+	// its root mapped to file contents.
 	Kit map[string]string
 }
 
@@ -76,8 +58,7 @@ func App(t testing.TB, files map[string]string, opts Options) string {
 	return appDir
 }
 
-// Run scans root for notes with the given marker sinks, in the hermetic
-// environment, and fails the test when the scan cannot start.
+// Run scans root for notes offline, failing the test when the scan cannot start.
 func Run(t testing.TB, root string, notes []*upgrade.Note, sinks upgrade.MarkerSinks) *scan.Result {
 	t.Helper()
 	t.Setenv("GOPROXY", "off")
@@ -99,8 +80,7 @@ func Hits(res *scan.Result, n *upgrade.Note) []string {
 	return out
 }
 
-// Note returns the index-th note (0-based) of release version in reg,
-// failing the test when either is missing.
+// Note returns the index-th note of release version in reg, failing t if missing.
 func Note(t testing.TB, reg *upgrade.Registry, version string, index int) *upgrade.Note {
 	t.Helper()
 	i := slices.IndexFunc(reg.Releases, func(r upgrade.Release) bool { return r.Version == version })
@@ -114,10 +94,23 @@ func Note(t testing.TB, reg *upgrade.Registry, version string, index int) *upgra
 	return notes[index]
 }
 
-// Only returns a copy of n whose Find keeps just the matcher kinds
-// named (uses, shapes, imports, fields, strings, css, config, gomod,
-// text). A test that checks one matcher kind in isolation strips the
-// rest.
+// NoteByChange returns the note of version whose change starts with prefix, failing t if none.
+func NoteByChange(t testing.TB, reg *upgrade.Registry, version, prefix string) *upgrade.Note {
+	t.Helper()
+	i := slices.IndexFunc(reg.Releases, func(r upgrade.Release) bool { return r.Version == version })
+	if i < 0 {
+		t.Fatalf("registry has no release %s", version)
+	}
+	for _, n := range reg.Releases[i].Notes {
+		if strings.HasPrefix(n.Change, prefix) {
+			return n
+		}
+	}
+	t.Fatalf("%s has no note starting %q", version, prefix)
+	return nil
+}
+
+// Only returns a copy of n whose Find keeps just the named matcher kinds.
 func Only(n *upgrade.Note, kinds ...string) *upgrade.Note {
 	c := *n
 	f := upgrade.Find{}
@@ -149,8 +142,6 @@ func Only(n *upgrade.Note, kinds ...string) *upgrade.Note {
 	return &c
 }
 
-// write creates rel under dir through an os.Root, so a path that would
-// leave the module fails instead of landing elsewhere.
 func write(t testing.TB, dir, rel, content string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {

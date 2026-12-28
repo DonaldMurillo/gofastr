@@ -1,5 +1,27 @@
 # Third-party notices
 
+## WebMCP polyfill
+
+`@w3c/webmcp-polyfill@0.1.1` is copyright 2026 World Wide Web Consortium
+and distributed under Apache-2.0. The unmodified standalone browser bundle
+and its license are in `framework/experimental/webmcp/vendor`.
+
+- [Upstream release](https://github.com/w3c-oss/webmcp-polyfill/releases/tag/v0.1.1)
+- [npm release archive](https://registry.npmjs.org/@w3c/webmcp-polyfill/-/webmcp-polyfill-0.1.1.tgz)
+- Archive integrity: `sha512-oIVCnVLd8pEvf8dPoU1j5SizqMi01LDeg4He0gfDRr34Krq64FA8J6CBELFKVfrmF0C3OfXehFVAgDRFqQZ8LQ==`
+
+## SQLite WebAssembly build
+
+`@sqlite.org/sqlite-wasm@3.55.0-build1` is distributed under Apache-2.0.
+SQLite itself is in the public domain. The unmodified `dist/sqlite3.wasm` of
+the package and its license are in `internal/wasmhost/vendor`. Every build made
+with `gofastr build --target` holds a copy of `sqlite3.wasm`.
+
+- [Repository](https://github.com/sqlite/sqlite-wasm)
+- [npm release archive](https://registry.npmjs.org/@sqlite.org/sqlite-wasm/-/sqlite-wasm-3.55.0-build1.tgz)
+- Archive integrity: `sha512-2ajHNbyUy2uYQRSRJzHOV/AofeV2Cf0EuXg/3oCvlvJa7QXurx2BEn5YiDsCpnUcilXbtc178Tf5um1ZpYZ5BA==`
+- `sqlite3.wasm` SHA-256: `179b9ead9276152427a51ff88a9e670fb35a13ff432713f9fdf0a4788ecdb3b5`
+
 ## Feather icons
 
 Repository: https://github.com/feathericons/feather
@@ -95,3 +117,52 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Unicode locale and calendar data
+
+GoFastr generates locale data from CLDR 47 and derives Umm al-Qura month
+starts and Persian leap corrections from ICU 77.1.
+[CLDR license](https://raw.githubusercontent.com/unicode-org/cldr-json/47.0.0/LICENSE), [ICU license](https://raw.githubusercontent.com/unicode-org/icu/release-77-1/LICENSE).
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2016-2025 Unicode, Inc. (ICU)
+Copyright © 2015-2024 Unicode, Inc. (CLDR)
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0

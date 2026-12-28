@@ -1,0 +1,33 @@
+primitive: tools.analyzers.resolvedial
+summary: The resolvedial analyzer, which reports an SSRF guard that resolves and checks a host and then lets the transport resolve the name again to dial it, the DNS-rebinding gap.
+code:
+  - internal/analyzers/resolvedial/
+invariants:
+  - id: resolve-then-pass-through
+    rule: In one function body, a RoundTrip(*http.Request) call after a host resolution (a net lookup entry point, or a function that performs one, a resolvesHost fact across packages) is reported unless an assignment to a url.URL's Host or a request's URL comes before it; a RoundTrip before the first resolution is quiet.
+    enforced_by:
+      - test: internal/analyzers/resolvedial.TestResolveDial
+  - id: nil-only-guard-install
+    rule: In a function that resolves a host, an if on client.Transport == nil with no else, or a switch case on the same test with no default, that assigns the client's Transport, directly, by a client literal that sets Transport, or through a package-local helper, is reported.
+    enforced_by:
+      - test: internal/analyzers/resolvedial.TestResolveDial
+  - id: no-resolution-is-quiet
+    rule: A function that resolves nothing is not checked, function literals are walked as their own bodies, and _test.go files are skipped.
+    enforced_by:
+      - test: internal/analyzers/resolvedial.TestResolveDial
+decisions:
+  - id: check-at-dial-time
+    date: 2026-10-27
+    status: accepted
+    decision: The fix checks the address actually dialled with netguard.GuardedTransport or GuardPlainTransport, or a DialContext that dials the IP it checked.
+    rejected:
+      - option: a preflight lookup before the send
+        why: The inner transport resolves again at connect time, so a name whose owner controls its DNS answers public to the check and 169.254.169.254 to the dial (battery/webhook, core/a2a push, the harness webfetch).
+    upholds: [resolve-then-pass-through, nil-only-guard-install]
+  - id: do-after-preflight-is-quiet
+    date: 2026-10-27
+    status: accepted
+    decision: A client sent with Do or Get after a preflight lookup stays quiet when the function installs no transport conditionally.
+    rejected:
+      - option: report every send after a lookup
+        why: The rule cannot see which transport the client carries, and a preflight in front of a dial-guarded transport is defence in depth.

@@ -1,0 +1,26 @@
+primitive: mountpath
+summary: Literal mount-path validation for batteries and path-only prefix normalization for App CRUD, auth, and route groups, in core/mountpath.
+code:
+  - core/mountpath/
+invariants:
+  - id: mount-paths-are-literal
+    rule: "Validate refuses a mount path that is not absolute, is the root /, ends in a slash, carries a control byte or space, a ServeMux metacharacter ({, } or $), %, #, ? or a backslash, an empty or traversal segment, the bare reserved root /__gofastr, or a reserved /__gofastr segment; ValidateSegments carries the per-character and per-segment half for route prefixes."
+    enforced_by:
+      - test: core/mountpath.TestValidateRefusesNonLiteralMounts
+      - test: core/mountpath.TestValidateAcceptsLiteralMounts
+      - test: core/mountpath.TestValidateSegmentsRefusesBadPrefixes
+      - test: battery/relay.TestRouteConfigRequiresLiteralPaths
+      - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
+      - test: battery/rtc.TestNewPanicsOnBadConfig
+    applies:
+      - battery/relay/relay.go
+      - battery/rtc/rtc.go
+decisions:
+  - id: one-mount-path-validator
+    date: 2026-12-09
+    status: accepted
+    decision: core/mountpath owns literal mount-path validation and prefix normalization so rtc, unmountable batteries (relay and auth), framework.App, and the generators all call one shared implementation without apart twins.
+    rejected:
+      - option: Keep mountpath under internal/ and maintain parity-tested copies in battery/relay and battery/auth.
+        why: The copied validators previously drifted apart and added unnecessary unmount apart twins.
+    upholds: [mount-paths-are-literal]

@@ -1,0 +1,132 @@
+primitive: tools.primitives.harness
+summary: The multi-harness hooks behind primitives hook and primitives stop (Claude Code, Codex CLI, Antigravity, and omp) - the same-job notice after edits, and the stop check that runs vet and tests over changed packages and asks what else a change needs.
+code:
+  - cmd/primitives/harness.go
+  - cmd/primitives/gogroup_other.go
+  - cmd/primitives/gogroup_unix.go
+  - cmd/primitives/gogroup_unix_test.go
+  - cmd/primitives/run_test.go
+docs:
+  - primitives/README.md
+on_change:
+  - "The hooks are wired in .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .omp/extensions/primitives.ts, and evals/primitives/cmd/primitives-eval/tasks.go for the hook and harness conditions; a change to how they are invoked, or to the stop timeout, changes all of them. (The four harness config files stay out of code: because evals/primitives isolate() strips them from eval cells.)"
+invariants:
+  - id: stop-checks-deleted-references
+    rule: Stop checks for missing registry references even when a deletion removes the last Go source in a package. If Git cannot report changes, Stop still checks the registry and settings.
+    enforced_by:
+      - test: cmd/primitives.TestStopChecksDeletedReferences
+      - test: cmd/primitives.TestStopChecksProjectSettings
+      - test: cmd/primitives.TestStopSkipsUnchangedRegistry
+  - id: check-project-guides
+    rule: A strict project gets Stop feedback on broken agent guide references even when the guide alone changed and it has no explicit primitive owner.
+    enforced_by:
+      - test: cmd/primitives.TestStrictStopChecksGuideOnlyChanges
+  - id: project-prose-feedback
+    rule: When the project declares prose limits, Stop reports exceeded limits even for comment-only edits or Markdown outside owned paths, without triggering package checks or code review reminders for those edits.
+    enforced_by:
+      - test: cmd/primitives.TestStopChecksProjectProse
+  - id: stop-speaks-through-stdout
+    rule: stop always exits 0 and sends an agent back only by printing a block decision as JSON on stdout, because the hook runs through go run, which reports every failing exit as 1, and Claude Code blocks only on 2.
+    enforced_by:
+      - test: cmd/primitives.TestStop
+      - test: cmd/primitives.TestStopBlocksOnARegistryThatCannotBeRead
+      - test: cmd/primitives.TestStopBlocksWhenGeneratedFilesCannotBeChecked
+  - id: a-session-is-sent-back-once
+    rule: An event with stop_hook_active or continuationActive set is let go without a check, including when the registry cannot be read, so a failure the agent cannot fix does not hold the session forever.
+    enforced_by:
+      - test: cmd/primitives.TestStop
+      - test: cmd/primitives.TestStopBlocksOnARegistryThatCannotBeRead
+      - test: cmd/primitives.TestAntigravityHookAndStopWireFormat
+  - id: broken-registry-blocks
+    rule: stop blocks on a registry that cannot be read, that does not parse, whose lint has findings, or whose generated files are stale or cannot be checked.
+    enforced_by:
+      - test: cmd/primitives.TestStopBlocksOnARegistryThatCannotBeRead
+      - test: cmd/primitives.TestStopBlocksOnARegistryThatDoesNotParse
+      - test: cmd/primitives.TestStopBlocksWhenGeneratedFilesCannotBeChecked
+  - id: comment-only-edits-skip-the-check
+    rule: "A Go file whose token stream, ordinary comments dropped, equals its base version is left out of the check; //go:, //gofastr: and // +build comments count as code, and a new, gone or unreadable file is never comment-only."
+    enforced_by:
+      - test: cmd/primitives.TestStop
+  - id: each-module-runs-its-own-packages
+    rule: Changed packages are vetted and tested grouped by the nearest go.mod above them, each group from its own module directory.
+    enforced_by:
+      - test: cmd/primitives.TestStopRunsNestedModuleInItsOwnModule
+  - id: changed-module-builds-whole
+    rule: A changed go.mod or go.sum makes the stop check run go build ./... in that module and block on a package there that no longer builds, changed or not.
+    enforced_by:
+      - test: cmd/primitives.TestStop
+      - test: cmd/primitives.TestStopDoesNotBuildTestdataModule
+      - test: cmd/primitives.TestStopBuildsAChangedModuleWhole
+  - id: module-build-leaves-no-program
+    rule: The stop check's module build writes no program into the working tree, also when the module's only package is a main package, where a plain go build ./... would.
+    enforced_by:
+      - test: cmd/primitives.TestStopLeavesNoBuiltProgram
+  - id: testdata-is-skipped
+    rule: No package or module under a testdata directory is built, vetted or tested by the stop check.
+    enforced_by:
+      - test: cmd/primitives.TestStopSkipsTestdataPackages
+      - test: cmd/primitives.TestStopDoesNotBuildTestdataModule
+  - id: a-passed-tree-is-not-retested
+    rule: A tree whose state, the base commit and every changed file's content, was recorded as passing skips vet, tests and module builds; the same changes over another base, or an empty file in place of a deleted one, are another state.
+    enforced_by:
+      - test: cmd/primitives.TestStopDoesNotRetestATreeThatPassed
+      - test: cmd/primitives.TestTheSameChangeOverAnotherBaseIsAnotherTree
+      - test: cmd/primitives.TestStop
+  - id: time-out-is-a-warning
+    rule: A check that runs past stopBudget yields a warning, and what the earlier checks found still blocks.
+    enforced_by:
+      - test: cmd/primitives.TestStopKeepsWhatItFoundWhenACheckRunsOutOfTime
+  - id: a-cut-off-check-leaves-nothing-behind
+    rule: On Unix a go command cut off by stopBudget or a stop signal takes the test binaries it started with it and removes its temporary directory.
+    enforced_by:
+      - test: cmd/primitives.TestACutOffGoTestLeavesNothingBehind
+  - id: temp-dir-is-used-as-configured
+    rule: A go command's temporary directory is made in, handed to go and removed from the one place its GOTMPDIR, go env or TMPDIR setting names; a relative setting is made absolute without cleaning, so link/../tmp still goes through the link, and a trailing space is kept.
+    enforced_by:
+      - test: cmd/primitives.TestARelativeTempDirThroughASymlinkIsUsedAndCleaned
+      - test: cmd/primitives.TestTempBaseKeepsParentSegments
+      - test: cmd/primitives.TestGoEnvTmpDirKeepsATrailingSpace
+  - id: failures-keep-what-failed
+    rule: A failing go vet or go test run is reported by its failing-test, message, package and diagnostic lines, capped, or by its tail when it names none.
+    enforced_by:
+      - test: cmd/primitives.TestFailuresKeepsWhatFailed
+  - id: questions-come-once-per-session
+    rule: Once the code passes, a nameable session is asked the siblings question once, and shown each changed primitive's on_change lines, its untouched docs and each rule applied to a changed file once; a session it cannot name is asked nothing.
+    enforced_by:
+      - test: cmd/primitives.TestStop
+      - test: cmd/primitives.TestAppliedRulesReachForAndStop
+  - id: hook-tells-each-twin-once
+    rule: hook prints the same-job notice for a changed twins site once per session and file, says nothing for a file in no twins entry, and says nothing on input it cannot read.
+    enforced_by:
+      - test: cmd/primitives.TestHook
+  - id: hook-state-only-for-a-nameable-session
+    rule: Hook state is read and written only for a session name matching [A-Za-z0-9_-]{1,80}, as a 0600 file under .gofastr/primitives-hook; any other name is told every time.
+    enforced_by:
+      - test: cmd/primitives.TestHookStateIsKeptOnlyForANameableSession
+decisions:
+  - id: block-decision-on-stdout
+    date: 2026-11-26
+    status: accepted
+    decision: stop blocks with a JSON decision on stdout and exit 0.
+    rejected:
+      - option: Exit 2 to block.
+        why: The hook runs through go run, which turns every non-zero exit of the program into 1, and Claude Code treats 1 as non-blocking.
+    upholds: [stop-speaks-through-stdout]
+  - id: let-a-sent-back-session-go
+    date: 2026-11-26
+    status: accepted
+    decision: A session the stop hook has already sent back once may finish.
+    rejected:
+      - option: Block until the check passes.
+        why: A failure the agent cannot fix, such as a flaky test elsewhere in the package, would hold the session forever.
+    upholds: [a-session-is-sent-back-once]
+  - id: module-build-goes-to-the-null-device
+    date: 2026-12-22
+    status: accepted
+    decision: The stop check builds a changed module with go build -o os.DevNull ./..., which cmd/go reads as write nothing before it counts the packages, so it links every program and works for one main package, several or none.
+    rejected:
+      - option: Write the programs into a temporary folder.
+        why: go build -o with a folder exits 1 with "no main packages to build" in a module that holds only libraries.
+      - option: Delete what the build wrote afterwards.
+        why: A file of the program's name may already be there, and it can be the user's.
+    upholds: [module-build-leaves-no-program, changed-module-builds-whole]

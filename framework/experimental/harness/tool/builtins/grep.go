@@ -2,8 +2,8 @@ package builtins
 
 import (
 	"bufio"
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,154 +16,109 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
-// Grep finds lines matching a regex across files. Tiny ripgrep
-// substitute, exact line matches per file.
+// Grep returns the lines matching a Go regexp in a file or in the regular files under a directory.
 type Grep struct{}
+
+const (
+	maxGrepFileBytes = 8 << 20
+	maxGrepMatches   = 1000
+)
 
 func (Grep) Name() string        { return "Grep" }
 func (Grep) Description() string { return "Search files for lines matching a regular expression." }
 func (Grep) Mutating() bool      { return false }
 func (Grep) InputSchema() []byte {
-	return []byte(`{
-  "type": "object",
-  "properties": {
-    "pattern": {"type": "string", "description": "Go regexp pattern"},
-    "path":    {"type": "string", "description": "File or directory to search (default: working dir)"},
-    "glob":    {"type": "string", "description": "Optional filename glob filter (e.g. *.go)"}
-  },
-  "required": ["pattern"],
-  "additionalProperties": false
-}`)
+	return []byte(`{"type":"object","properties":{"pattern":{"type":"string","description":"Go regexp pattern"},"path":{"type":"string","description":"File or directory to search (default: working dir)"},"glob":{"type":"string","description":"Optional filename glob filter (e.g. *.go)"}},"required":["pattern"],"additionalProperties":false}`)
 }
-
-type grepArgs struct {
-	Pattern string `json:"pattern"`
-	Path    string `json:"path,omitempty"`
-	Glob    string `json:"glob,omitempty"`
-}
-
 func (Grep) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink) (*tool.ToolResult, error) {
-	var args grepArgs
-	if err := json.Unmarshal(call.Input, &args); err != nil {
-		return nil, fmt.Errorf("Grep: invalid arguments: %w", err)
+	args, err := decodeArgs[struct{ Pattern, Path, Glob string }]("Grep", call.Input)
+	if err != nil {
+		return nil, err
 	}
 	if args.Pattern == "" {
 		return nil, errors.New("Grep: pattern is required")
 	}
 	re, err := regexp.Compile(args.Pattern)
 	if err != nil {
-		return errorResult(fmt.Sprintf("Grep: invalid regexp: %v", err)), nil
+		return errf("Grep: invalid regexp: %v", err)
 	}
-	root := args.Path
-	if root == "" {
-		root = "."
-	}
-
-	var out strings.Builder
-	matched := 0
-	walk := func(path string, d fs.DirEntry, walkErr error) error {
-		// A cancelled turn (CancelTurn, shutdown) ends the walk: Grep
-		// over "/" otherwise keeps the turn busy until it finishes.
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if args.Glob != "" {
-			ok, _ := filepath.Match(args.Glob, filepath.Base(path))
-			if !ok {
-				return nil
-			}
-		}
-		f, ok := openRegular(path, d)
-		if !ok {
-			return nil
-		}
-		defer f.Close()
-		scanner := bufio.NewScanner(io.LimitReader(f, maxGrepFileBytes))
-		scanner.Buffer(make([]byte, 1024*64), 1024*1024)
-		lineNo := 0
-		var read int64
-		defer func() {
-			// Scan stops on a line past the buffer cap and reports it
-			// only through Err. Silently returning the matches found so
-			// far tells the caller this file held nothing more.
-			if err := scanner.Err(); err != nil {
-				fmt.Fprintf(&out, "%s: results truncated: %v\n", path, err)
-			} else if read >= maxGrepFileBytes {
-				fmt.Fprintf(&out, "%s: results truncated: read the first %d bytes\n", path, int64(maxGrepFileBytes))
-			}
-		}()
-		for scanner.Scan() {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			read += int64(len(scanner.Bytes())) + 1
-			lineNo++
-			if re.MatchString(scanner.Text()) {
-				fmt.Fprintf(&out, "%s:%d: %s\n", path, lineNo, scanner.Text())
-				matched++
-				if matched >= 1000 { // cap output
-					return fs.SkipAll
-				}
-			}
-		}
-		return nil
-	}
-
+	root := cmp.Or(args.Path, ".")
 	info, err := os.Stat(root)
 	if err != nil {
-		return errorResult(fmt.Sprintf("Grep: stat %s: %v", root, err)), nil
+		return errf("Grep: stat %s: %v", root, err)
 	}
+	s := &grepSearcher{ctx: ctx, re: re, glob: args.Glob}
 	switch {
 	case info.IsDir():
-		_ = filepath.WalkDir(root, walk)
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		_ = filepath.WalkDir(root, s.walk)
 	case info.Mode().IsRegular():
-		_ = walk(root, fs.FileInfoToDirEntry(info), nil)
+		_ = s.walk(root, fs.FileInfoToDirEntry(info), nil)
 	default:
-		return errorResult(fmt.Sprintf("Grep: %s is not a regular file or directory", root)), nil
+		return errf("Grep: %s is not a regular file or directory", root)
 	}
 	if ctx.Err() != nil {
-		return errorResult(fmt.Sprintf("Grep: cancelled.\nPartial output:\n%s", out.String())), nil
+		return errf("Grep: cancelled.\nPartial output:\n%s", s.out.String())
 	}
-	if out.Len() == 0 {
-		return textResult("(no matches)"), nil
+	if s.capped {
+		fmt.Fprintf(&s.out, "results truncated: stopped at %d matches; narrow the pattern or the path\n", maxGrepMatches)
 	}
-	return textResult(out.String()), nil
+	return textResult(cmp.Or(s.out.String(), "(no matches)")), nil
 }
 
-// maxGrepFileBytes caps how much of one file Grep reads, so a huge log
-// or a sparse file cannot hold the turn.
-const maxGrepFileBytes = 8 << 20
+type grepSearcher struct {
+	ctx     context.Context
+	re      *regexp.Regexp
+	glob    string
+	out     strings.Builder
+	matched int
+	capped  bool
+}
 
-// openRegular opens path only when it is a regular file. FIFOs, devices
-// and sockets are skipped: opening a FIFO blocks until a writer appears,
-// and /dev/tty or /dev/urandom never end. A symlink counts when its
-// target is a regular file. The open handle is checked again so a path
-// swapped after the first check is still refused.
-func openRegular(path string, d fs.DirEntry) (*os.File, bool) {
-	mode := d.Type()
-	if mode&fs.ModeSymlink != 0 {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, false
-		}
-		mode = info.Mode().Type()
+func (s *grepSearcher) walk(path string, d fs.DirEntry, walkErr error) error {
+	if s.ctx.Err() != nil {
+		return s.ctx.Err()
 	}
-	if !mode.IsRegular() {
-		return nil, false
+	if ok, _ := filepath.Match(s.glob, filepath.Base(path)); walkErr != nil || d.IsDir() || (s.glob != "" && !ok) {
+		return nil
 	}
-	f, err := os.Open(path)
+	return s.scanFile(path)
+}
+func (s *grepSearcher) scanFile(path string) error {
+	f, err := openRegularPath(path)
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, false
+	defer f.Close()
+	limited := &io.LimitedReader{R: f, N: maxGrepFileBytes}
+	sc := bufio.NewScanner(limited)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	defer s.noteTruncation(path, f, limited, sc)
+	for lineNo := 1; sc.Scan(); lineNo++ {
+		if s.ctx.Err() != nil {
+			return s.ctx.Err()
+		}
+		if s.re.MatchString(sc.Text()) {
+			fmt.Fprintf(&s.out, "%s:%d: %s\n", path, lineNo, sc.Text())
+			if s.matched++; s.matched >= maxGrepMatches {
+				s.capped = true
+				return fs.SkipAll
+			}
+		}
 	}
-	return f, true
+	return nil
+}
+func (s *grepSearcher) noteTruncation(path string, f *os.File, limited *io.LimitedReader, sc *bufio.Scanner) {
+	if s.capped {
+		return
+	}
+	if err := sc.Err(); err != nil {
+		fmt.Fprintf(&s.out, "%s: results truncated: %v\n", path, err)
+	} else if limited.N == 0 {
+		if n, err := f.Read(make([]byte, 1)); err == nil && n > 0 {
+			fmt.Fprintf(&s.out, "%s: results truncated: read the first %d bytes\n", path, int64(maxGrepFileBytes))
+		}
+	}
 }

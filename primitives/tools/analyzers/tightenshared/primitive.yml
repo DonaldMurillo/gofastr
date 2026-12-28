@@ -1,0 +1,45 @@
+primitive: tools.analyzers.tightenshared
+summary: The tightenshared analyzer, which reports an owner-only os.Chmod or fileperm.Restrict of a caller-named directory after a create call that leaves an existing directory in place, so the tighten rewrites a directory the call did not make.
+code:
+  - internal/analyzers/tightenshared/
+invariants:
+  - id: tighten-after-create-fires
+    rule: In one function, os.Chmod with a constant mode that has no group or other bits, or fileperm.Restrict(X, true), on a directory X that an earlier os.MkdirAll(X) created, or an earlier os.Mkdir(X) whose EEXIST an os.IsExist or errors.Is(err, fs.ErrExist) test tolerated, is reported once per directory.
+    enforced_by:
+      - test: internal/analyzers/tightenshared.TestTightenShared
+  - id: caller-named-only
+    rule: X counts only when it is a parameter, filepath.Dir of a caller-named path, or a local bound to either; a directory joined under a receiver field, an environment value or a temp root is the package's own and quiet.
+    enforced_by:
+      - test: internal/analyzers/tightenshared.TestTightenShared
+  - id: mkdir-success-proves-creation
+    rule: A tighten in the then-branch of an if on err == nil, where err is the tolerated os.Mkdir's own error and nothing reassigned it in between, or a local bound to that test, is quiet; a strict os.Mkdir with no EEXIST tolerance arms nothing.
+    enforced_by:
+      - test: internal/analyzers/tightenshared.TestTightenShared
+  - id: non-tightening-calls-are-quiet
+    rule: An os.Chmod with a mode that is not a constant or keeps group or other bits, fileperm.Restrict(X, false), and a tighten in a _test.go file are not reported.
+    enforced_by:
+      - test: internal/analyzers/tightenshared.TestTightenShared
+decisions:
+  - id: tighten-only-what-this-call-made
+    date: 2026-10-27
+    status: accepted
+    decision: A caller-named directory is tightened only when this call created it, and an existing one that is too open is refused or warned about.
+    rejected:
+      - option: MkdirAll(dir, 0o700) then chmod
+        why: MkdirAll leaves an existing directory alone, so the chmod strips /var/log for every other daemon or fails boot as non-root, and on Windows fileperm.Restrict replaces the DACL.
+    upholds: [tighten-after-create-fires]
+  - id: stat-before-create-is-no-proof
+    date: 2026-11-20
+    status: accepted
+    decision: Only the Mkdir's own nil error exempts a tighten.
+    rejected:
+      - option: a consulted os.Stat of X before the create
+        why: Another process's mkdir lands between the Stat and the create, the tolerated EEXIST continues, and the chmod rewrites their directory.
+    upholds: [mkdir-success-proves-creation]
+  - id: storage-tree-walk-left-out
+    date: 2026-10-27
+    status: accepted
+    decision: fileperm.RestrictDirectoryTree is not a tightening here.
+    rejected:
+      - option: check it like Restrict
+        why: The storage chain walk derives its directories from the key under a configured root, which a parameter test cannot follow.

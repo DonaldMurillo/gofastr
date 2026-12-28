@@ -1,8 +1,9 @@
 # UI composition recipes
 
 GoFastr's component catalog lists what components exist. This guide covers
-which layout pattern fits a given user task. Pick a recipe after filling out
-the project's `DESIGN.md`, then build it from framework primitives. Apps ship
+which layout pattern fits a given user task. Pick a recipe once you know each
+route's primary task and dominant element, then build it from framework
+primitives. Apps ship
 no CSS of their own and don't rebuild structural markup that already exists.
 
 These are decision recipes, not templates to copy unchanged. Preserve the
@@ -19,8 +20,9 @@ layout primitive (`app.NewLayout`, outlets, fills, route areas —
 see [layouts](layouts.md)), composed out of `framework/ui` components.
 **There is no layout constructor in `framework/ui`** and the framework
 ships no ready-made layouts: a page shape is your layout declared with
-the primitive, not an export. Real apps, not fixtures, carry each
-shape.
+the primitive, not an export. `examples/meridian` carries the app shell
+(`app.go`, `appLayout`) and the marketing site (`marketingLayout`);
+`internal/testapps/layoutlab` holds the test fixtures for every shape.
 
 ### App shell
 
@@ -33,7 +35,8 @@ are static chrome; a crumbs area follows the route server-side; a
 toolbar outlet and an aside outlet are the page's own regions; the
 primary slot is the route's screen.
 
-From `examples/tracker` (`main.go`, `buildSite` + `buildShell`):
+A shell with a toolbar outlet, a deferred aside outlet and a crumbs
+route area:
 
 <!-- gofastr:compile
 import "context"
@@ -89,11 +92,12 @@ func buildShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 ```
 
 `nav` is the rendered `ui.Sidebar`. `appBar` is the app's own package,
-not a framework component: `examples/tracker/appbar` is one Go file
-that renders the `html.Header` banner landmark (brand, search,
-notifications, theme toggle, the sidebar's drawer trigger) and an
-owned style sheet that holds the bar at `--size-header-height`, the
-token the row's viewport mode subtracts. `Aside` releases
+not a framework component: one Go file that renders the `html.Header`
+banner landmark (brand, search, notifications, theme toggle, the
+sidebar's drawer trigger) and an owned style sheet that holds the bar
+at `--size-header-height`, the token the row's viewport mode subtracts.
+`gofastr generate package siteheader` copies a canonical bar to start
+from. `Aside` releases
 its column when the outlet is empty. `Viewport` keeps desktop scroll
 inside the row's regions and returns to document flow on phones.
 
@@ -113,8 +117,8 @@ layer's primary. The layer key embeds the resolved value, so one
 project's list is kept across its pages and re-rendered when the
 entity changes.
 
-From `examples/tracker` (`screens.go`, `newProjectLayout` +
-`buildProject`):
+A project layer that keeps its issue list across the project's issue
+pages:
 
 <!-- gofastr:compile
 import "context"
@@ -170,9 +174,9 @@ func buildProject(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 ```
 
 The list scrolls independently and keeps its DOM across detail navigation.
-On phones the detail stacks above the list. Tracker adds a `FilterToolbar`
-GET form: Apply filters on the server; issue links retain the filter query.
-Tracker opts into `MobileSinglePane: true` and wraps its unselected index
+On phones the detail stacks above the list. A `FilterToolbar` GET form
+above the list filters on the server; the issue links keep the filter
+query. Opt into `MobileSinglePane: true` and wrap the unselected index
 in `ui.ListDetailPlaceholder`. That gives the phone journey: list on the
 project index, detail on an issue. `BackHref: "/projects/" + slug` and
 `BackLabel: "Back to issues"` add the way back: ListDetail renders the
@@ -181,8 +185,8 @@ it only on a phone with a selected detail. Setting `BackHref` without
 `MobileSinglePane` panics.
 
 `ui.ListDetail` fills the column the content row gives it, so the
-frame sets the panes' width. Tracker's row uses `Viewport: true` and
-leaves the aside outlet unfilled on screens without a context panel
+frame sets the panes' width. Set `Viewport: true` on the row and
+leave the aside outlet unfilled on screens without a context panel
 (an empty aside releases its column). With a sidebar, an aside, and no
 width opt-in the detail pane gets roughly 300px at 1280px. A
 marketing-measure page that needs the panes wide drops the reading
@@ -235,21 +239,24 @@ The build places the header, `l.Primary()` and the footer in a
 page-tall stack. The header and the footer are the site's own packages,
 not framework components. Each is a Go file that composes `core-ui/html`
 elements and framework parts, plus an owned style sheet
-(`siteheader.style.css`) that `gofastr gen styles` turns into typed
-class methods. Every dimension is a theme token: the page measure
+(`siteheader.style.css`) that `gofastr generate styles` turns into typed
+class methods. Every shared dimension is a theme token: the page measure
 (`--size-page-width`, with `--size-page-gutter` outside it) and the bar
 height (`--size-header-height`) are built-ins, and a value only the
 header needs is the package's own token in `siteheader.tokens.css`,
-which the site adds with `Theme.Extend`. The phone menu is
-`headless.Disclosure`: it traps focus while open and closes on Escape,
+which the site adds with `Theme.Extend`. Two footer dimensions are
+intrinsic instead: the tagline's `max-inline-size: 32ch` and the link
+columns' `minmax(10rem, 1fr)` stay literal in the owned sheet. The phone
+menu is `headless.Disclosure`: it traps focus while open and closes on Escape,
 on a link tap and on navigation. [Theming](theming.md) covers owned
 sheets and app tokens.
 
 `gofastr generate package siteheader` and `gofastr generate package
 sitefooter` copy the canonical packages into the app as owned code
-(Go, owned sheet, generated class methods, tests); `examples/acme-site`
-keeps customised copies of the same packages as a worked example. The
-header has the brand, a nav whose Help link stays lit on every page
+(Go, owned sheet, generated class methods, tests); `examples/site`
+keeps customised copies of the same packages (`siteheader`,
+`sitefooter`, `docpage`) as a worked example. The canonical header has
+the brand, a nav whose Help link stays lit on every page
 under `/help` (`data-cui-match-prefix`), a call to action, a theme
 toggle, and a phone menu that works without JavaScript. Its chromium
 test checks that the brand and the call to action sit on the page
@@ -260,12 +267,12 @@ ContainerPage}`. The container's `Pad` gives the page its block rhythm:
 `ContainerPadPage` pads under the header and above the footer,
 `ContainerPadEnd` only above the footer (for a page whose first block
 sits right under the header). Without it the first block touches the
-header's rule. Acme's screens each bring their own container with
-`Pad: ContainerPadEnd`. Acme also places an announcement outlet above
-the header; only the changelog fills it, and navigation clears it when
-the visitor leaves the changelog.
+header's rule. A region only some pages show, such as an announcement
+above the header, is an outlet only those pages fill; navigation clears
+it when the visitor leaves them.
 
-From `examples/acme-site` (`main.go`, `buildSite` + `buildSiteShell`):
+From `examples/site` (`layout.go`, `mainLayout`), with the announcement
+outlet added:
 
 <!-- gofastr:compile
 import "context"
@@ -293,8 +300,8 @@ func buildSiteShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 The theme picks up the packages' tokens once, where the site is built:
 
 ```go
-site.WithTheme(theme.Default(theme.Overrides{Primary: "#0F766E"}).
-	Extend(siteheader.Tokens, helpdocs.Tokens))
+site.WithTheme(createTheme().
+	Extend(siteheader.Tokens, sitefooter.Tokens, docpage.Tokens))
 ```
 
 **Avoid:** a page-owned header or footer wrapper, overriding a framework
@@ -307,70 +314,97 @@ Compose the screen's own rhythm from `ui.Stack` gaps, `ui.Section`, and
 
 A group layout under the section prefix draws the docs page, and the
 page is again the site's own package: `gofastr generate package
-docpage` copies the canonical one into the app (`examples/acme-site/
-helpdocs` is a customised copy of it). Its sheet lays out the nav
+docpage` copies the canonical one into the app (`examples/site/docpage`
+is a customised copy of it). Its sheet lays out the nav
 rail, the article and the contents rail on the page measure, keeps
 the rails sticky under the header, sets the article's reading rhythm,
-and draws the previous/next cards. The nav
-rail is a route area (the current-article mark is re-derived
-server-side on every navigation). Crumbs, toc and pager are outlets each
-article fills; the crumbs are `ui.Breadcrumbs`. An article without
-headings declines the TOC fill (`ErrNoFill`), and the sheet collapses
-the empty column with `:has(> :empty)`, including after client
-navigation. A rail left unset collapses the same way, because the
-unset region renders an empty element itself; a page with neither
-rail is one centred column at the prose measure, the shape a blog
-post or a standalone page uses.
+and draws the previous/next cards. The nav rail is static chrome the
+layer keeps, scroll included, across doc-to-doc navigations; the
+runtime's active-link sweep marks the current article. (A nav that must
+be re-derived server-side per page is a route area instead.) Each page
+fills the crumbs, pager and rail outlets. Use `ui.Breadcrumbs` for the
+crumbs.
 
-From `examples/acme-site` (`main.go`, `buildSite` + `buildHelpDocs`):
+An unfilled outlet, or a fill that returns `ErrNoFill`, renders an empty
+element. The site's `.rail:has(> :empty)` selector hides that column on
+desktop and removes the **On this page** bar on phones. This also works
+when a navigation clears a previously filled outlet.
+
+Pass the request context in `PagerConfig.Ctx` to translate the pager's
+nav label and its default "Previous" and "Next" labels for the reader
+(`i18nui.NavMoreArticles`, `i18nui.PaginationPrevious`,
+`i18nui.PaginationNext`). With no context, the pager uses the app's
+default translator in its fallback locale. A label uses its built-in
+English text when there is no default translator or the translator
+has no translation for that label.
+
+Here’s a shorter version of `docsGroup` and `docsLayout` in `examples/site`.
+The group starts at `/` so guides, `/philosophy` and `/components/...` can
+share the same frame without changing their URLs:
 
 <!-- gofastr:compile
 import "context"
 import uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 import "github.com/DonaldMurillo/gofastr/core/render"
-type ArticleScreen struct{}
-func (a *ArticleScreen) Render() render.HTML { return render.Text("Article") }
-type ArticleCrumbs struct{}
-func (c *ArticleCrumbs) Render() render.HTML { return render.Text("Crumbs") }
-type ArticleToc struct{}
-func (t *ArticleToc) Render() render.HTML { return render.Text("TOC") }
-type ArticlePager struct{}
-func (p *ArticlePager) Render() render.HTML { return render.Text("Pager") }
+type DocsIndexScreen struct{}
+func (a *DocsIndexScreen) Render() render.HTML { return render.Text("Index") }
+type DocPageScreen struct{}
+func (a *DocPageScreen) Render() render.HTML { return render.Text("Doc") }
+func (a *DocPageScreen) SetParams(map[string]string) {}
+type DocsIndexRail struct{}
+func (c *DocsIndexRail) Render() render.HTML { return render.Text("Rail") }
+type DocCrumbs struct{}
+func (c *DocCrumbs) Render() render.HTML { return render.Text("Crumbs") }
+type DocPager struct{}
+func (p *DocPager) Render() render.HTML { return render.Text("Pager") }
 var crumbs = uiapp.NewOutlet("crumbs")
-var toc = uiapp.NewOutlet("toc")
 var pager = uiapp.NewOutlet("pager")
-func buildHelpDocs(ctx context.Context, l *uiapp.LayoutTree) render.HTML { return l.Primary() }
+var rail = uiapp.NewOutlet("rail")
+func buildDocs(ctx context.Context, l *uiapp.LayoutTree) render.HTML { return l.Primary() }
 var site *uiapp.App
 -->
 ```go
 docs := uiapp.NewLayout("docs", uiapp.LayoutSpec{
-	Outlets: []*uiapp.Outlet{crumbs, toc, pager},
-}, buildHelpDocs)
-group := uiapp.NewScreenGroup("/help", docs)
-group.Screen(uiapp.NewScreen("/help/{slug}", &ArticleScreen{}).
-	Fill(crumbs, &ArticleCrumbs{}).
-	Fill(toc, &ArticleToc{}).
-	Fill(pager, &ArticlePager{}), nil)
+	Outlets: []*uiapp.Outlet{crumbs, pager, rail},
+}, buildDocs)
+group := uiapp.NewScreenGroup("/", docs)
+group.Screen(uiapp.NewScreen("/docs/", &DocsIndexScreen{}).
+	Fill(rail, &DocsIndexRail{}), nil)
+group.Screen(uiapp.NewScreen("/docs/{path...}", &DocPageScreen{}).
+	Fill(crumbs, &DocCrumbs{}).
+	Fill(pager, &DocPager{}), nil)
 site.Router.ScreenGroup(group)
 ```
 
-`buildHelpDocs` hands the layout's parts to the package:
+`buildDocs` hands the layout's parts to the package:
 
 ```go
-func buildHelpDocs(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
-	return helpdocs.Render(helpdocs.Config{
-		Nav: l.RouteArea("helpnav", func(ctx context.Context, m uiapp.Match) render.HTML {
-			return helpNav(ctx, m.Path())
-		}),
-		Crumbs: l.Place(docsCrumbs),
+func buildDocs(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
+	menu := docsSectionMenuConfig()
+	menu.DrawerName = ""
+	menu.Ctx = ctx
+	return docpage.Layer(docpage.LayerConfig{
+		Nav:    interactive.SectionMenu(menu),
+		Crumbs: l.Place(crumbs),
 		Body:   l.Primary(),
-		Pager:  l.Place(docsPager),
-		Toc:    l.Place(docsToc),
+		Pager:  l.Place(pager),
+		Rail:   l.Place(rail),
 	})
 }
 ```
 
-Use `SidebarConfig.Compact` for article navigation: short rows and a thin
+The site builds one `interactive.SectionMenu` from its reading groups.
+Desktop readers can filter the list without opening individual topics.
+Mount `interactive.SectionMenuDrawer` once with the original configuration.
+Clearing `DrawerName` only on the desktop copy suppresses its floating
+trigger. The mobile header's menu button opens that drawer using
+`data-cui-open` with the original drawer name. For **On this page**, wrap
+the rail fill in `interactive.PhoneSheet` with `Top: true`. That puts
+the outline just below the header. On the live server,
+[delta navigation](browser-runtime.md)
+replaces the article and outlet contents without rebuilding that menu.
+
+If you use a sidebar instead, `SidebarConfig.Compact` gives articles short rows and a thin
 current-item marker instead of the application sidebar's filled item.
 Groups remain optional; use them only when the articles need categories.
 On phones the compact rail shows `NavLabel` on a full-width drawer trigger;
@@ -406,7 +440,7 @@ func helpNav(path string) render.HTML {
 
 The article's rhythm (heading margins, a reading measure for paragraphs
 from the package's own `--size-prose-measure` token) lives in
-`helpdocs.style.css` under `.article`, so screens render article blocks
+`cmd/gofastr/packages/docpage/docpage.style.css`, so screens render article blocks
 directly instead of adding a `Stack` gap on top.
 `PageHeaderConfig.Compact` removes the article title's divider. The
 docs page owns the full rail-and-article width: give it a plain main,
@@ -581,7 +615,9 @@ Mobile detail should keep identity, price, availability, and the primary
 action close to the first useful image. Do not make the user traverse a full
 desktop gallery before reaching the action.
 
-**Live proof:** [Gallery](/components/gallery), [Lightbox](/components/lightbox), and [FilterToolbar](/components/filtertoolbar) in the component gallery.
+**Live proof:** [FilterToolbar](/components/filtertoolbar) in the component gallery.
+
+For wiring notes, see [Gallery](/components/gallery) and [Lightbox](/components/lightbox).
 
 ---
 
@@ -628,7 +664,7 @@ missing.
 
 - [Layouts](layouts.md) — the primitive these page shapes are built from.
 - [UI capability map](ui-capability-map.md) chooses the state, mutation, delivery, and scaling boundaries before a page recipe.
-- [UI components index](ui-new-components.md) lists every constructor and live gallery route.
+- [UI components index](ui-new-components.md) lists constructors and gallery routes.
 - [Runtime contract](runtime-contract.md) defines SSR, RPC islands, and SSE.
 - [Signal store](signal-store.md) covers typed client projection and derived state.
 - [Optimistic UI](optimistic-ui.md) for the mutation lifecycle and how optimistic recipes compose into each page grammar.

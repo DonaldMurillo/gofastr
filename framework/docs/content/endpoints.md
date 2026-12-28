@@ -1,156 +1,85 @@
 # Custom endpoints
 
-An entity's CRUD routes cover reads and writes of its rows. An operation
-that is neither, such as refunding an order or featuring a post, is a
-custom endpoint: a route under the entity with a Go handler you write.
+CRUD routes cover standard record operations, and plain `app.Router()` handlers cover arbitrary HTTP routes. When you want a custom action that also appears in OpenAPI and optionally publishes an MCP tool, declare an `Endpoint` (either on an entity or in `gofastr.yml`).
 
-Declare it under `endpoints:` in [`gofastr.settings.yml`](settings.md) and
-link the handler. `gofastr generate` reads the handler's input and output
-types from the Go source, so the YAML holds only what the code cannot say:
+## Declaring custom endpoints in Go
+
+Attach `Endpoints` to an entity in `EntityConfig` (or register standalone routes directly on `app`):
+
+```go
+app.Entity("reports", framework.EntityConfig{
+	Fields: []schema.Field{
+		{Name: "title", Type: schema.String, Required: true},
+	},
+	Endpoints: []entity.Endpoint{
+		{
+			Name:        "regenerate",
+			Method:      "POST",
+			Path:        "{id}/regenerate",
+			Description: "Rebuild the report snapshot from current data.",
+			MCP:         true,
+			Handler:     regenerateReportHandler,
+			MCPHandler:  regenerateReportMCPHandler,
+		},
+	},
+})
+```
+
+Key behaviors:
+- **Path mounting:** a relative `Path` (no leading `/`, such as `"{id}/regenerate"`) joins the entity's route prefix (e.g., `/api/reports/{id}/regenerate`). A `Path` starting with `/` mounts at that literal absolute path instead.
+- **`MCPHandler` required when `MCP: true`:** enabling `MCP: true` without setting `MCPHandler` fails registration.
+- **Independent of `Exposure.CRUD`:** setting `CRUD: false` disables only generated CRUD routes; declared `Endpoints` still mount, and an endpoint with `MCP: true` still registers its MCP tool regardless of `Exposure.MCP`.
+- **Reserved EntityUI paths:** if you use `framework/entityui`, custom entity endpoints cannot claim `POST _bulk`, `GET _export.csv`, or `POST _pick` — registration rejects collisions in either order.
+
+## Catch-all routes in OpenAPI
+
+A Go endpoint ending in `{path...}` appears in OpenAPI as `{path}`, with one
+required path parameter named `path`. Its description notes that the value may
+contain slashes. OpenAPI has no standard way to express a wildcard that spans
+multiple segments, so generated clients may not handle slash-containing values
+as intended.
+
+OpenAPI does not allow separate path items that differ only in wildcard names,
+such as `/files/{file}` and `/files/{path}`. When a catch-all would create
+such a path item or would repeat a method on the same path item, it goes under
+`x-gofastr-catch-all-operations` instead. The single-segment operation, if
+present, keeps its standard method key. A catch-all stays under a standard
+method key when its normalized template matches the path item's template and
+no single-segment operation of the same method uses that template shape.
+
+The extension uses lowercase method keys (such as `get`). Each entry contains
+`path` (the catch-all's OpenAPI template) and `operation` (the complete OpenAPI
+operation). GoFastr's API reference page lists these catch-all operations.
+Clients that ignore extensions do not see them.
+
+## Auth and `MCPGate`
+
+Both the HTTP route and its MCP tool require a signed-in caller (`framework.MCPRequireUser()`) by default unless `Public: true` is set. The catch is that arbitrary HTTP route middleware (such as custom role or rate-limit wrappers) does **not** run on the MCP path, and setting `Endpoint.MCPGate` **replaces** the default `MCPRequireUser()` check rather than narrowing it—so any custom `MCPGate` must enforce authentication itself (for example by calling `framework.MCPRequireUser()` first inside the gate). Permission checks inside `MCPHandler` or a `Decider` supplement authentication rather than replacing it (a `Decider` can return `access.DecisionAllow` even for an anonymous caller if the gate does not require a signed-in user). In OpenAPI, `Hidden: true` fields in `InputSchema` are omitted from path, query, and body parameters, and `RequestView` omits non-public custom endpoints for anonymous callers and non-GET/HEAD/OPTIONS custom endpoints when a scoped token lacks `<table>:write`.
+
+## MCP tool hints
+
+In Go, set `MCPAnnotations` (`*mcp.Annotations`) on `entity.Endpoint` so agent clients know whether the action is read-only, destructive, idempotent, or open-world. In `gofastr.settings.yml` (or a top-level `endpoints:` section in `gofastr.yml`), configure the same metadata under `hints:` with required `entity`, `handler` (pointing to an owned file under `entities/`, not the generator-owned `entities/<entity>.go`), and relative `path`:
 
 ```yaml
 endpoints:
-  - name: refund_order
-    entity: orders
+  - name: archive_old_reports
+    entity: reports
     method: POST
-    path: "{id}/refund"
-    handler: entities/refunds.go#RefundOrder
-    description: Refund an order, in full or in part.
+    path: archive-old
+    handler: entities/reports_endpoints.go#ArchiveOldReports
     mcp: true
+    hints:
+      destructive: true
+      idempotent: true
 ```
 
-```go
-package entities
-
-type RefundOrderInput struct {
-    ID     string  `path:"id" json:"-"`
-    Amount *int    `json:"amount"`
-    Reason string  `json:"reason"`
-}
-
-func RefundOrder(ctx context.Context, in RefundOrderInput) (Orders, error) {
-    // ...
-}
-```
-
-From those two pieces you get:
-
-- `entities/endpoints.gen.go`, which registers the route
-  `POST /orders/{id}/refund` with typed input and output schemas.
-- `c.RefundOrder(ctx, id, client.RefundOrderRequest{...})` in the Go client
-  (`entities/client`) and the Go SDK.
-- `api.orders.refundOrder(id, {...})` in the JS SDK, typed in `client.d.ts`.
-- `shop orders refund-order <id> --reason ... [--amount 5]` in the
-  generated CLI.
-- An OpenAPI operation, and an MCP tool named `refund_order` when
-  `mcp: true`.
-
-The SDK schema hash covers endpoints, so a changed input type shows up as
-drift like any entity change.
-
-## Keys
-
-| Key | Required | Meaning |
-| --- | --- | --- |
-| `name` | yes | snake_case. Names the calls: `RefundOrder` in Go, `refundOrder` in JS, `refund-order` in the CLI, and the MCP tool. |
-| `entity` | yes | The entity declared in `entities/` that the route hangs under. |
-| `method` | yes | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
-| `path` | yes | Relative to the entity's route: `"{id}/refund"` on `orders` serves `/orders/{id}/refund`. Quote a path that starts with `{`. |
-| `handler` | yes | `entities/<file>.go#<Name>`: a file in the entities package and the func or var in it. |
-| `description` | no | One line for docs, OpenAPI, the MCP tool and the CLI help. |
-| `mcp` | no | Also register the endpoint as an MCP tool. |
-| `public` | no | Serve callers with no session, over HTTP and MCP. |
-
-## The handler
-
-The linked name is either a func or a typed var:
-
-```go
-func RefundOrder(ctx context.Context, in RefundOrderInput) (Orders, error)
-
-var SearchOrders handler.Handler[SearchOrdersInput, []Orders] = func(ctx context.Context, in SearchOrdersInput) ([]Orders, error) {
-    // ...
-}
-```
-
-The output is an entity type (`Orders`, `*Orders`), a slice of one
-(`[]Orders`), or `struct{}` for an endpoint that returns nothing. The input
-is a named struct in the entities package. Each field says where it travels
-with the same tags `handler.Bind` reads:
-
-- `path:"id" json:"-"`: a `{id}` segment of the path. Every `{name}` in the
-  path needs one. Never a pointer: a path value is always present.
-- `query:"q" json:"-"`: a query-string value. Only `GET` and `DELETE` take
-  them, and they take nothing else besides path values. `query:"q,empty"`
-  keeps an explicit `?q=` (see below); it is the only option a query tag
-  takes, and a path tag takes none.
-- `json:"amount"`: a JSON body key, for `POST`, `PUT` and `PATCH`.
-
-A pointer field is optional; any other field is required. The generated CLI
-refuses a call that leaves out a required flag before it sends anything.
-Path and query values are strings, numbers or bools. Body fields may also be
-`time.Time`, `json.RawMessage`, slices, maps, or structs declared in the
-entities package. That limit is the generator's: the generated clients and
-CLI spell a path or query value as a plain scalar. A hand-registered handler gets all
-of `handler.Bind`, which also binds a `time.Time` or any other
-`encoding.TextUnmarshaler` from a query, path or header value (see
-[core packages](core-packages.md) → handler).
-
-An empty query value (`?q=`) is the same as no value: the field stays at
-its zero value and a pointer field stays nil. Before this release `?q=`
-bound `""` into a string field, and `?page=` failed an int field with a
-400. A field tagged `query:"q,empty"` gets the empty value instead: a
-`*string` is a non-nil pointer to `""`, so the handler can tell `?q=` from
-no `q`. The generated Go client sends `?q=` when an optional field points
-at `""`, and the JS client when the value is `""`.
-
-## Who can call it
-
-An endpoint answers only a signed-in caller unless it sets `public: true`.
-Over HTTP a request with no user gets 401, and every gated response carries
-`Cache-Control: no-store`. The MCP tool requires an authenticated caller the
-same way. A write that a plain HTML form could send from another site (no
-`Content-Type`, urlencoded, multipart or `text/plain`) gets 403, public or
-not. The generated clients send JSON, so they pass.
-
-These gates apply to every `framework.Endpoint`, including ones registered
-by hand in Go. See [entity declarations](entity-declarations.md) → Custom
-Endpoints.
-
-## Rebuilding
-
-Plain `gofastr generate` rebuilds `entities/endpoints.gen.go` whenever the
-settings file has an `endpoints:` section, and deletes it when the section
-goes away. The same run rebuilds `entities/client` and the configured `cli`
-and `sdk` generators, which read the endpoints from the settings file.
-`gofastr build` and `gofastr generate --watch` do the same.
-`gofastr generate endpoints` rebuilds only `endpoints.gen.go`.
-
-## Starting from an app spec
-
-An app spec's top-level `endpoints:` list takes the same entries. `gofastr
-generate app` writes them into this settings section, writes each linked
-handler as a stub that answers 501 Not Implemented, and writes
-`endpoints.gen.go` and the client calls with it. `gofastr pack` reads the
-section back. See [App specs](app-spec.md#custom-endpoints-endpoints).
+In `gofastr.yml`, declaring top-level `endpoints:` wires routes into `gofastr.settings.yml` and codegen. See [App specs](app-spec.md#custom-endpoints-endpoints).
 
 ## Common mistakes
 
-- A `name` that an entity resource already uses: `list`, `get`, `create`,
-  `update`, `patch`, `remove`, the batch and watch calls, a state move's key,
-  or a CLI verb. Generation refuses it and names the clash. The same goes
-  for a name the Go client already holds as a field: `token`, `h_t_t_p` or
-  `base_u_r_l` would declare a `Client.Token`, `Client.HTTP` or
-  `Client.BaseURL` method beside the field of that name.
-- Two names that differ only before a digit, such as `cache_bust1` and
-  `cache_bust_1`. Both become `CacheBust1`, so generation refuses the
-  pair, across entities too: the Go client's methods share one namespace.
-- A body field on a `GET` or `DELETE`, or a query field on a `POST`. Tag the
-  field for where the method carries input.
-- A path field without `json:"-"`. A body key of the same name would
-  overwrite the path value, so generation refuses it.
-- A handler that returns an entity the SDK or CLI selection leaves out.
-  The generated client could not name the type, so generation refuses it.
-  Add the entity to the selection or return `struct{}`.
-- Expecting a hand-written `app.Router().Handle` route to get these gates.
-  Only `Endpoint` routes do.
+- **Adding a leading `/` to an entity endpoint `Path`:** `Path: "/{id}/regenerate"` mounts at the root instead of `/api/reports/{id}/regenerate`. Omit the leading slash for entity-relative paths.
+- **Setting `MCP: true` without `MCPHandler`:** registration rejects an MCP-enabled endpoint that has no `MCPHandler`.
+- **Assuming HTTP route middleware protects the MCP tool (or that `MCPGate` stacks on top of login):** both paths require login unless `Public: true`, but extra route middleware does not run on MCP calls, and a custom `MCPGate` replaces `MCPRequireUser()`—check authentication as well as role/permission inside `MCPGate`.
+- **Assuming `CRUD: false` also disables custom `Endpoints`:** `CRUD: false` turns off only generated CRUD routes; remove or gate custom endpoints separately.
+- **Colliding with EntityUI reserved paths:** `POST _bulk`, `GET _export.csv`, and `POST _pick` belong to `framework/entityui`.
+- **Omitting `MCPAnnotations` / `hints:` on destructive MCP endpoints:** mark mutating or irreversible tools destructive so agent harnesses prompt before calling them.

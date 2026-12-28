@@ -10,74 +10,51 @@ import (
 	"time"
 )
 
-// A regular file swapped for a FIFO between the walk's stat and the open
-// blocked the read-only open until a writer appeared, and a cancelled
-// context did not unblock it. The open does not wait, and the
-// regular-file check after it skips the pipe.
+func runNonBlockingOnFIFO(t *testing.T, pipe string, fn func() error, blockedMsg string) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		if f, err := os.OpenFile(pipe, os.O_WRONLY, 0); err == nil {
+			_ = f.Close()
+		}
+		<-done
+		t.Fatal(blockedMsg)
+		return nil
+	}
+}
+
 func TestReadCappedSkipsSwappedFIFO(t *testing.T) {
 	dir := t.TempDir()
 	pipe := filepath.Join(dir, "pipe.md")
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
-	r, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
+	r := mustOpenRoot(t, dir)
 	w := NewWatcher(nil, WatchOptions{PollInterval: -1})
-	type result struct {
-		skip bool
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		_, skip, err := w.readCapped(r, "pipe.md")
-		done <- result{skip, err}
-	}()
-	select {
-	case res := <-done:
-		if res.err != nil || !res.skip {
-			t.Fatalf("skip %v err %v; want the pipe skipped", res.skip, res.err)
-		}
-	case <-time.After(2 * time.Second):
-		// Release the blocked open so the goroutine ends.
-		if f, err := os.OpenFile(pipe, os.O_WRONLY, 0); err == nil {
-			_ = f.Close()
-		}
-		<-done
-		t.Fatal("the open blocked on a FIFO until a writer appeared")
-	}
+	var skip bool
+	err := runNonBlockingOnFIFO(t, pipe, func() error {
+		_, s, err := w.readCapped(r, "pipe.md")
+		skip = s
+		return err
+	}, "the open blocked on a FIFO until a writer appeared")
+	mustIf(t, err != nil || !skip, "skip %v err %v; want the pipe skipped", skip, err)
 }
 
-// The root itself, Lstat'd as a directory and then swapped for a FIFO
-// before os.OpenRoot, blocked the open the same way: OpenRoot opens
-// without O_DIRECTORY or O_NONBLOCK and checks the type afterwards.
-// openDirRoot refuses a non-directory during the open.
 func TestOpenDirRootRefusesFIFO(t *testing.T) {
 	pipe := filepath.Join(t.TempDir(), "root")
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
-	done := make(chan error, 1)
-	go func() {
+	err := runNonBlockingOnFIFO(t, pipe, func() error {
 		r, err := openDirRoot(pipe)
 		if r != nil {
-			r.Close()
+			_ = r.Close()
 		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("openDirRoot accepted a FIFO as a root")
-		}
-	case <-time.After(2 * time.Second):
-		// Release the blocked open so the goroutine ends.
-		if f, err := os.OpenFile(pipe, os.O_WRONLY, 0); err == nil {
-			_ = f.Close()
-		}
-		<-done
-		t.Fatal("opening the root blocked on a FIFO until a writer appeared")
-	}
+		return err
+	}, "opening the root blocked on a FIFO until a writer appeared")
+	mustFail(t, err, "openDirRoot accepted a FIFO as a root")
 }

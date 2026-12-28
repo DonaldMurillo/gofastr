@@ -1,0 +1,34 @@
+// runWatchVerb is the shared watch body: stream the entity's live event
+// feed until interrupted; each event is one JSON line on stdout. watch is
+// the typed client method expression ((*client.Client).Watch<Entity>),
+// bound by each entity's wrapper.
+func runWatchVerb(cmd string, watch func(c *client.Client, ctx context.Context, fn func(event string, data []byte) error) error, args []string) int {
+	fs := newFlagSet(cmd)
+	g, code := parseGlobals(fs, args)
+	if g == nil {
+		return code
+	}
+	if strayArgs(cmd, fs) {
+		return 2
+	}
+	// g.ctx is already signal-cancellable: parseGlobals built it with
+	// signal.NotifyContext, so Ctrl-C cancels the stream here too.
+	err := watch(g.client, g.ctx, func(event string, data []byte) error {
+		if json.Valid(data) {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, data); err != nil {
+				return err
+			}
+			data = compact.Bytes()
+		} else {
+			data, _ = json.Marshal(string(data))
+		}
+		name, _ := json.Marshal(event)
+		fmt.Printf("{\"event\":%s,\"data\":%s}\n", escapeJSONControls(name), escapeJSONControls(data))
+		return nil
+	})
+	if err != nil && g.ctx.Err() == nil {
+		return apiFail(err)
+	}
+	return 0
+}

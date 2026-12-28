@@ -7,49 +7,41 @@ import (
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/devcmd"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
-// desktopKeygenFlags carries `desktop keygen`'s flags.
 type desktopKeygenFlags struct {
 	out string
 }
 
-// parseDesktopKeygenFlags parses the keygen flag list.
 func parseDesktopKeygenFlags(args []string) desktopKeygenFlags {
 	var f desktopKeygenFlags
-	for i := 0; i < len(args); i++ {
-		name, value, hasValue := devcmd.SplitFlagEqual(args[i])
-		switch name {
-		case "-o", "--o", "-out", "--out":
-			if hasValue {
-				f.out = value
-			} else if i+1 < len(args) {
-				f.out = args[i+1]
-				i++
-			}
-		case "--help", "-h":
-			printDesktopUsage()
-			cli.OsExit(0)
-		default:
-			cli.Fail("Unknown keygen flag: %s", args[i])
-			cli.OsExit(1)
+	var help bool
+	for index, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			args = args[:index+1]
+			break
 		}
+	}
+	if _, err := cli.ParseFlags(args, map[string]*string{
+		"-o": &f.out, "--o": &f.out, "-out": &f.out, "--out": &f.out,
+	}, map[string]*bool{"--help": &help, "-h": &help}); err != nil {
+		cli.UsageFail("keygen: %v", err)
+		return f
+	}
+	if help {
+		printDesktopUsage()
+		cli.OsExit(0)
 	}
 	return f
 }
 
-// runDesktopKeygen writes the update signing pair: <path> holding
-// hex(seed)+hex(public) (0600) and <path>.pub holding hex(public).
-// It refuses to overwrite an existing key or .pub file, and to write
-// through a symlink at either path.
 func runDesktopKeygen(args []string) {
 	f := parseDesktopKeygenFlags(args)
 	if f.out == "" {
 		cli.Fail("keygen needs -o <path> (where the private key file goes)")
 		printDesktopUsage()
-		cli.OsExit(1)
+		cli.OsExit(2)
 		return
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -60,9 +52,6 @@ func runDesktopKeygen(args []string) {
 	}
 	body := hex.EncodeToString(priv.Seed()) + hex.EncodeToString(pub)
 	pubPath := f.out + ".pub"
-	// Lstat, not Stat: a symlink at either path, live or dangling, is
-	// refused before anything is written, and the exclusive creates
-	// below refuse one planted after this check.
 	for _, p := range []string{f.out, pubPath} {
 		if _, err := os.Lstat(p); err == nil {
 			cli.Fail("%s already exists; keygen refuses to overwrite a key file or write through a link (move it aside or pick another -o)", p)
@@ -76,8 +65,6 @@ func runDesktopKeygen(args []string) {
 		return
 	}
 	if err := fileperm.WriteNewOwnerOnly(pubPath, []byte(hex.EncodeToString(pub))); err != nil {
-		// No half pair: a private key without its .pub would make the
-		// next keygen refuse while the app has no public key to ship.
 		_ = os.Remove(f.out)
 		cli.Fail("writing %s failed: %v", pubPath, err)
 		cli.OsExit(1)

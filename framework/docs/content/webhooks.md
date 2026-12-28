@@ -1,663 +1,404 @@
-# Outbound webhooks
+# Outbound webhooks (`battery/webhook`)
 
-`battery/webhook` delivers signed POST requests to subscriber URLs
-with retry-with-backoff and a dead-letter terminal state. It's the
-external mirror of `framework/event` (which is internal pub/sub). Use
-events for in-process listeners, webhooks for talking to other
-systems.
+`battery/webhook` delivers signed JSON event payloads to customer-registered HTTP endpoints with durable retries, configurable backoff, SSRF protection, and multi-replica lease claiming.
 
-## Wiring
+## Quickstart
 
 ```go
 import "github.com/DonaldMurillo/gofastr/battery/webhook"
 
-store := webhook.NewMemoryStore()
-mgr := webhook.New(store, webhook.Options{
-    // All optional; defaults shown.
-    // MaxAttempts:          6,
-    // Backoff:              []time.Duration{30s, 1m, 5m, 15m, 1h, 3h},
-    // PollInterval:         1 * time.Second,
-    // MaxResponseBodyBytes: 64 << 10,   // 64 KiB; protects against malicious receivers
-    // AllowPrivateNetworks: false,      // SSRF guard; flip true for dev/tests only
-    // Retention:            0,          // terminal-row reaping; see "Retention" below
-})
-mgr.Start()
-defer mgr.Stop(ctx)
-```
-
-`Stop(ctx)` cancels any in-flight HTTP attempt via the worker's context
-and waits for the worker goroutine to drain. Pass a tight context if
-shutdown speed matters more than letting a hung receiver complete.
-On a `LeasedStore`, the deliveries of the claimed batch that had not
-started go back with their attempt refunded, so the next process
-sends them at once instead of after the lease. So does the POST that
-`Stop` cancelled mid-flight: a shutdown is not a failed attempt, and a
-delivery on its last attempt is retried by the next process rather than
-dead-lettered. The receiver may have seen that POST, so it can arrive
-twice; dedupe on `X-GoFastr-Delivery-ID`.
-
-Register a subscriber and publish:
-
-```go
-sub, err := mgr.Subscribe(ctx, webhook.Subscriber{
-    URL:    "https://customer.example.com/hooks",
-    Secret: "share-this-with-the-customer",
-    Events: []string{"orders.**", "shipments.created"},
-})
-// ...
-queued, err := mgr.Publish(ctx, "orders.created", []byte(`{"id":42}`))
-```
-
-### Authenticating to the receiver
-
-Many receivers check their own credential before they look at a
-signature. Set `Subscriber.Auth` and every delivery sends it beside
-the signature:
-
-```go
-sub, err := mgr.Subscribe(ctx, webhook.Subscriber{
-    URL:    "https://customer.example.com/hooks",
-    Secret: "share-this-with-the-customer",
-    Auth:   webhook.Auth{Kind: webhook.AuthAPIKey, Token: apiKey}, // X-API-Key: <apiKey>
-})
-```
-
-| `Kind`        | Header sent                                          |
-|---------------|------------------------------------------------------|
-| `AuthNone`    | none (the default)                                   |
-| `AuthBearer`  | `Authorization: Bearer <Token>`                      |
-| `AuthAPIKey`  | `<Header>: <Token>`; `Header` defaults to `X-API-Key` |
-| `AuthBasic`   | `Authorization: Basic <base64(Username:Password)>`   |
-
-`Subscribe` refuses a malformed credential: an unknown kind, a missing
-token, a value holding a control byte, or an API key header the
-delivery sets itself (`Host`, `Content-Type`, `User-Agent`, any
-`X-GoFastr-*`). Its errors never repeat the credential.
-
-A credential needs an `https://` URL. `Subscribe` refuses `Auth` on an
-`http://` URL, and a subscriber that reached the store with one anyway
-fails each attempt without sending: the token or password would cross
-the network in clear text. A receiver on loopback or a trusted LAN
-segment can opt in with `Options.AllowPlaintextAuth = true`.
-
-A delivery that carries a credential never follows a redirect, even
-through a caller-supplied `HTTPClient` that does. Go drops
-`Authorization` on a cross-host redirect but not `X-API-Key` or any
-other header, so a receiver that answers 3xx would otherwise hand the
-key to whatever host it names. The 3xx is recorded as a failed
-attempt.
-
-The `SQLStore` seals `Auth` with the same codec as `Secret` (see
-[Secret encryption at rest](#secret-encryption-at-rest)). `Subscribe`
-replaces the whole subscriber, so re-subscribing an ID with a zero
-`Auth` clears its credential; read the subscriber first when you change
-only its URL. A `Store` of your own must persist `Auth`, or deliveries
-go out without it.
-
-`Publish` returns the number of subscribers the event was queued for.
-The actual HTTP POST happens on the manager's worker goroutine.
-
-When the payload carries one user's data, publish with `PublishFor`:
-
-```go
-queued, err := mgr.PublishFor(ctx, userID, "orders.created", payload)
-```
-
-Each delivery records `Owner`, and the `SQLStore` registers a data
-eraser, so `App.EraseUserData` deletes that user's deliveries, sent or
-not. `Publish` is `PublishFor` with no owner.
-
-Event names (and the glob patterns `Subscribe` accepts) are validated:
-empty names are refused, and so is any character from the unsafe
-control set — C0, DEL, the C1 block (U+0080–U+009F, whose 8-bit CSI/OSC
-forms drive terminal escapes and which Go's header writer would
-otherwise carry raw in `X-GoFastr-Event`), and the zero-width/bidi
-invisible set. No control character reaches an outbound header or a
-persisted row through an event name.
-
-## SSRF guard
-
-By default, `Subscribe` rejects URLs that target internal
-infrastructure: RFC1918 (`10.*`, `192.168.*`, `172.16-31.*`), loopback
-(`127.0.0.0/8`, `::1`), link-local (`169.254.0.0/16`, including the
-AWS/GCP metadata endpoint at `169.254.169.254`), the unspecified
-address (`0.0.0.0`), `localhost`, `*.localhost`, `*.internal`, and
-`metadata.google.internal`. Schemes other than `http`/`https` are
-always rejected.
-
-The guard runs both on the hostname directly and on every resolved IP
-when the host is a name (DNS lookup at subscribe time). It also runs
-**again at dial time**: the default delivery client's
-`Transport.DialContext` installs a `net.Dialer.Control` hook that
-re-validates the actual resolved IP at connect time. This closes the
-DNS-rebinding / TOCTOU window where a host validates public at
-`Subscribe` and is then re-pointed at `127.0.0.1` /
-`169.254.169.254` / an RFC1918 address before the worker fires; the
-connection is refused before any bytes leave the process. The default
-transport ignores `HTTP_PROXY`/`HTTPS_PROXY`: through a proxy the hook
-would see only the proxy's address. To deliver through an egress proxy,
-supply your own client (next paragraph).
-
-Supplying your own `Options.HTTPClient` (proxy, tracing, custom
-timeout) does **not** drop the guard: `New` wraps the client with a
-per-request check that resolves the delivery target and refuses
-internal IPs before your transport runs. Your transport itself is
-used verbatim: a private egress proxy, SSH tunnel, or custom dialer
-keeps working, since it is the *target* that must be public, not the
-route to it. Only `AllowPrivateNetworks: true` opts out.
-
-For development and tests, opt out via `Options.AllowPrivateNetworks =
-true`. This disables both the subscribe-time and the dial-time IP
-checks. The scheme guard still applies: `file://`, `gopher://`, etc.
-are always refused.
-
-### Receivers on the same LAN or machine
-
-A receiver at `192.168.1.20`, `10.0.0.5`, `localhost` or a
-`*.internal` name is refused unless the manager opts out with
-`Options.AllowPrivateNetworks = true`. The setting covers the whole
-manager, not one subscriber: once it is on, any subscriber URL may name
-an internal address, the cloud metadata endpoint included. Turn it on
-only when the people who can register subscribers are trusted with
-your network. When subscribers come from untrusted tenants, run a
-separate manager with the guard on for them.
-
-## Delivered request shape
-
-| Header                   | Meaning                                                                    |
-|--------------------------|----------------------------------------------------------------------------|
-| `Content-Type`           | `application/json`                                                         |
-| `User-Agent`             | `GoFastr-Webhook/1`                                                        |
-| `X-GoFastr-Event`        | The event name (`orders.created`)                                          |
-| `X-GoFastr-Delivery-ID`  | Stable random ID for this delivery row                                     |
-| `X-GoFastr-Timestamp`    | Unix seconds at send time (informational; the signed value is authoritative) |
-| `X-GoFastr-Signature`    | `t=<unix>,v1=<hex HMAC-SHA256(secret, "<unix>\n<event>\n<delivery id>\n<body>")>` |
-
-Binding the timestamp into the signed material is the same convention
-Stripe uses; receivers reject captured payloads outside their tolerance
-window so a leaked delivery cannot replay forever. The event name and the
-delivery id are signed too, so a captured delivery cannot be re-sent under
-another event or id inside that window. The parts are joined with a
-newline (`\n`), which a header value cannot carry; event names contain
-dots, so a dot would let one event, id and body read as another.
-
-A receiver written in another language computes the same HMAC:
-
-```python
-material = f"{t}\n{event}\n{delivery_id}\n".encode() + body
-expected = hmac.new(secret.encode(), material, hashlib.sha256).hexdigest()
-ok = hmac.compare_digest(expected, v1) and abs(time.time() - t) <= 300
-```
-
-The body is whatever you passed to `Publish`; `application/json`
-isn't required, but the header advertises it.
-
-No `traceparent` header is sent. The default delivery client records an
-OpenTelemetry client span per attempt (`HTTP POST`, URL without its query
-string) but does not pass trace context to the subscriber, whose server
-is not yours; see
-[observability](observability.md#spans-for-sql-jobs-and-outbound-calls).
-
-## Verifying inbound webhooks (receiver side)
-
-```go
-body, _ := io.ReadAll(r.Body)
-ok := webhook.VerifyTimestamped(
-    secret,
-    r.Header.Get(webhook.SignatureHeader),
-    r.Header.Get(webhook.EventHeader),
-    r.Header.Get(webhook.DeliveryIDHeader),
-    body,
-    5*time.Minute, // tolerance window
-)
-if !ok {
-    http.Error(w, "bad signature", http.StatusUnauthorized)
-    return
-}
-```
-
-`VerifyTimestamped` is constant-time and rejects:
-
-- an empty or whitespace-only secret
-- header missing `t=` or `v1=` fields
-- a timestamp outside the tolerance window (replay defense)
-- an event or delivery id carrying a newline
-- mismatched HMAC (any tampering with the body, event or delivery id)
-
-## Response handling
-
-Each attempt reads at most `Options.MaxResponseBodyBytes` of the
-receiver's response body (default 64 KiB). A malicious or buggy
-receiver cannot exhaust the manager's memory by returning a
-multi-gigabyte body.
-
-The delivery keeps what the receiver said, so a refusal can be
-diagnosed without a packet capture:
-
-- `Delivery.ResponseStatus`: the status of the last attempt that got a
-  response; 0 when it got none (a dial error, a timeout).
-- `Delivery.ResponseBody`: the first `Options.ResponseBodyLimit` bytes
-  of that body (default 1024; negative keeps none). Invalid UTF-8 is
-  replaced and control bytes are percent-encoded, so printing it cannot
-  drive a terminal.
-
-`LastError` stays short (`http 401`). A subscriber's own credential is
-replaced with `[redacted]` wherever the receiver echoes it back (an
-error page that prints the `Authorization` or API key header), since
-the body column is not sealed like the auth column. The body is stored
-with the delivery, so a receiver that echoes the payload or a secret back puts
-it in the store; keep the limit at what an error message needs. The
-`SQLStore` keeps both in `response_status` and `response_body`, which
-the data exporter includes and `App.EraseUserData` deletes with the
-row.
-
-## Event matching
-
-Subscriber `Events` is a list of glob patterns. Two wildcards are
-supported:
-
-| Pattern         | Matches                                                |
-|-----------------|--------------------------------------------------------|
-| `*`             | everything                                             |
-| `**`            | everything (alias of `*`)                              |
-| `orders.created`| exact only                                             |
-| `orders.*`      | `orders.created`, `orders.shipped` (single segment)    |
-| `orders.**`     | `orders.created`, `orders.line.added`, `orders.x.y.z`  |
-| `*.created`     | `orders.created`, `users.created` (single segment)     |
-| `a.*.c`         | `a.b.c`, `a.x.c`                                       |
-| `a.**.c`        | `a.b.c`, `a.b.x.c`, ...                                |
-
-Pass an empty list to `Subscribe` and it defaults to `["*"]`.
-
-## Retry semantics
-
-A delivery succeeds when the receiver returns 2xx. Anything else (4xx,
-5xx, network error) marks the delivery `failed`, schedules the next
-attempt using `Options.Backoff`, and the worker picks it up at the
-scheduled time.
-
-After `Options.MaxAttempts` attempts the delivery transitions to
-`dead`. Every **claim** consumes one attempt: the store bumps the row's
-counter when `ClaimDueDeliveries` reserves it, so a worker that crashes
-between claim and settle (deploy kill, OOM) still burns budget and a
-crash loop terminates at `MaxAttempts` instead of redelivering forever.
-A claimed delivery whose count is already past `MaxAttempts` (earlier
-claims spent the budget and their workers died before settling) is
-marked `dead` without a request, so `MaxAttempts: 1` means at most one
-POST even across crashes. Settles never rewrite the counter — two overlapping runners (a worker
-whose lease expired mid-POST, the designed recovery re-claim) each count
-their own POST, so the recorded attempts always equal the deliveries
-that ran. A transient error looking the subscriber up (a store blip, a
-cancelled worker context) is not one of those: it records `failed` and
-schedules the next attempt, since `dead` is reserved for an exhausted
-attempt budget or a subscriber that is definitively gone or inactive. A
-row already `success` or `dead` is fenced: a stale claimant's late
-non-terminal settle is a no-op, never a re-queue of a delivered row.
-A retry or `dead` settle from a claim the row has moved past is fenced
-too: once another worker re-claims, the late retry would replace that
-worker's lease, and a third worker could claim the delivery while the
-second is still sending it; once an operator resets the delivery, a late
-give-up would dead-letter the replay before it ran. A success settle is
-never lease-fenced, since the receiver already has the payload. A settle for a row retention already reaped does
-nothing, so completed work never becomes deliverable again.
-Nothing but a success replaces a `success` row: a claimant past the
-budget that dead-letters while the worker it outran is still mid-POST
-does not mark that delivery `dead` once it lands. Dead deliveries are not retried; they remain in the store for
-inspection / replay via your own admin tooling.
-
-If a subscriber is removed while a delivery for it is pending, the
-delivery transitions straight to `dead` with `LastError =
-"subscriber gone or inactive"`.
-
-### Retention (optional)
-
-Successful delivery rows and processed inbound envelopes are terminal —
-they can never become deliverable again — and by default they live
-forever. Every `Publish` writes one row per matching subscriber and
-every verified inbound POST writes an envelope (payload up to 1 MiB),
-so routine traffic grows the tables until the disk fills unless
-something reaps them.
-
-Set `Options.Retention` (a `time.Duration`, zero = off, the outbox-style
-opt-in) and the manager's worker tick reaps successful deliveries —
-and, when you also wire `Options.InboundStore`, processed envelopes —
-whose `updated_at` is older than the window. Dead deliveries and failed
-envelopes are deliberately never reaped: replay and post-mortems need
-the body, so retention is not a dead-letter TTL. A negative value is
-clamped to zero (off).
-
-```go
-mgr := webhook.New(store, webhook.Options{
-    Retention:    30 * 24 * time.Hour,
-    InboundStore: inboundStore, // swept by the same pass; optional
-})
-```
-
-The worker survives a panicking store: every store call on the delivery
-loop runs under a recover guard that logs through `Options.Logger`, so a
-custom `Store` implementation that panics costs the affected tick or
-attempt (due rows stay pending and retry, at-least-once) instead of the
-process. A subscriber row whose `events` column no longer parses as JSON
-is surfaced as a lookup error rather than silently matching zero events.
-
-## Pausing a subscriber
-
-Set `Paused: true` in the `Subscriber` you pass to `Subscribe` to
-register it inactive; `Publish` skips paused subscribers and no
-deliveries are queued. To resume, re-subscribe (Subscribe upserts on
-ID) with `Paused: false`. The default for a new subscription is active.
-
-## Stores
-
-`webhook.Store` covers subscribers and deliveries:
-
-```go
-type Store interface {
-    AddSubscriber(ctx, Subscriber) error
-    GetSubscriber(ctx, id) (*Subscriber, error)
-    ListSubscribers(ctx) ([]Subscriber, error)
-    DeleteSubscriber(ctx, id) error
-
-    AddDelivery(ctx, Delivery) error
-    UpdateDelivery(ctx, Delivery) error
-    ListDeliveries(ctx, subscriberID, limit) ([]Delivery, error)
-    DueDeliveries(ctx, now, limit) ([]Delivery, error)
-}
-```
-
-`MemoryStore` copies subscriber event slices and delivery payload bytes
-when storing and returning records, so editing a returned record requires
-an explicit store write to change delivery state.
-
-Two stores are bundled:
-
-- `NewMemoryStore()`: in-process maps, suitable for tests and
-  single-instance apps that tolerate restart loss.
-- `NewSQLStore(db, opts...)`: SQL-backed (sqlite + postgres),
-  creates `webhook_subscribers` and `webhook_deliveries` on first
-  use. Options:
-  - `WithSQLSubscribersTable(name)` / `WithSQLDeliveriesTable(name)`
-    : override table names.
-  - `WithSQLSecretCodec(codec)`: encrypt subscriber secrets at rest
-    (see Secret encryption below).
-  - `WithSQLAllowPlaintext()`: opt into plaintext storage
-    (`NoopSecretCodec`).
-
-`NewSQLStore` fails closed: given neither option it returns an error
-rather than silently storing subscriber secrets in cleartext.
-
-Both bundled stores implement the optional `LeasedStore` interface:
-
-```go
-type LeasedStore interface {
-    Store
-    ClaimDueDeliveries(ctx, now, limit, leasePeriod) ([]Delivery, error)
-}
-```
-
-`ClaimDueDeliveries` atomically reserves rows for the calling worker,
-pushes their `NextAttemptAt` forward by `leasePeriod`, and consumes one
-attempt per claimed row, so a concurrent Manager sees them as
-not-yet-due and skips them. The Manager auto-detects the interface and
-uses the claim path, which makes multi-instance deployments safe
-against double delivery. Set `Options.LeasePeriod` (default 30s) above
-your worst-case handler latency. A `LeasePeriod` no longer than
-`HTTPClient.Timeout` (10s on the default client) is raised by `New` to
-twice that timeout and logged, so a slow receiver is not sent the same
-delivery by a second Manager. A worker sends a claimed batch one
-delivery at a time; when less of the lease is left than the HTTP
-client's timeout (capped at half the lease), it hands that delivery
-and the rest of the batch back, attempt refunded, for the next tick.
-A store without `LeasedStore` still counts each attempt and
-dead-letters at `MaxAttempts`.
-
-A `leasePeriod` of `0` selects the 30 s default; a negative one is
-rejected by both bundled stores — a negative lease can only be a sign
-or unit error, and folding it onto the default would hand the caller a
-longer lease than they asked for.
-
-SQLite stores a timestamp as text with its offset and compares the
-text, so the SQL stores bind every timestamp in UTC whatever zone the
-caller's clock carries. Workers in different zones, or a lease that
-spans a DST change, then read each other's leases and due times
-correctly. Opening a `SQLStore` on SQLite rewrites in UTC the due
-times of pending rows an earlier release stored in the writer's zone.
-A replica still running that earlier release keeps writing its own
-zone until it is upgraded.
-
-## Secret encryption at rest
-
-The SQL store can encrypt `webhook_subscribers.secret`, and the
-`auth` column holding `Subscriber.Auth`, so a DB snapshot doesn't hand
-out HMAC keys or receiver credentials:
-
-```go
-key := mustReadFromKMS() // 32 bytes for AES-256
+// Seal subscriber secrets at rest; key is 16, 24 or 32 bytes from your secret store.
 codec, err := webhook.NewAESGCMSecretCodec(key)
-if err != nil { /* ... */ }
-store, _ := webhook.NewSQLStore(db, webhook.WithSQLSecretCodec(codec))
-```
-
-The encoded format is `wbenc:v1:<base64(nonce||ciphertext)>`. Rows
-without the `wbenc:` prefix are returned as-is on read so an existing
-deployment can roll the codec without a one-shot rewrite job; each
-subscriber's secret is re-encrypted the next time the row is
-upserted.
-
-Key rotation: re-encrypt subscribers by reading them through a codec
-that decrypts with the old key and encrypts with the new one
-(typically a small wrapper around two `NewAESGCMSecretCodec`
-instances), then write each subscriber back through `AddSubscriber`.
-The package keeps a single-key codec primitive on purpose; a key
-ring belongs in your KMS adapter.
-
-## Auto-bridging from `framework/event`
-
-To send every internal event to webhook subscribers without writing
-per-event glue, call `webhook.Bridge`:
-
-```go
-cancel := webhook.Bridge(app.Events(), mgr)              // entity.created/updated/deleted
-defer cancel()
-
-cancel := webhook.Bridge(app.Events(), mgr, "orders.**") // custom list
-```
-
-The bridge subscribes one handler per event type, marshals
-`event.Event.Data` to JSON, and calls `Manager.PublishFor` with the owner
-the event names under `event.DataKeyOwnerID` (CRUD events on an entity
-with an owner field carry it), so erasing that user deletes the deliveries
-that copied their row. The owner is read before `WithBridgeRedactor` runs,
-so a redactor that drops it from the payload keeps the tag. The returned
-`cancel` detaches every subscription at once; call it before
-`Manager.Stop` so no Emit lands after the worker exits.
-
-With several replicas on one fanout (`framework.WithFanout`), the bridge queues
-an event only on the replica that emitted it and skips the copies other
-replicas receive (`event.IsRemote`). Every replica that emits events must
-run the bridge, and the replicas must share one `Store`: with a store per
-replica, an event emitted on one never reaches subscribers recorded only in
-another's.
-
-## Inbound ingestion
-
-Everything above is outbound: you calling other systems. The receiving
-side is `IngestHandler`: an HTTP handler that verifies a request, persists
-an envelope, acks immediately, and hands the real work to the queue
-battery. It is the inbound mirror of the Manager.
-
-### Wiring
-
-```go
-import "github.com/DonaldMurillo/gofastr/battery/webhook"
-import "github.com/DonaldMurillo/gofastr/battery/queue"
-
-store := webhook.NewMemoryInboundStore()
-q := queue.NewMemoryQueue(4)
-
-// Build the ingestion endpoint. The handler does NOT touch the store
-// until the signature checks out.
-h, err := webhook.IngestHandler(webhook.IngestConfig{
-    Source:       "github",
-    Verifier:     webhook.TimestampedVerifier(secret, 5*time.Minute),
-    Store:        store,
-    Queue:        q,
-    JobType:      "webhook.inbound",
-    MaxBodyBytes: 1 << 20,             // default 1 MiB
-    KeepHeaders:  []string{"X-GitHub-Event", "X-GitHub-Delivery"},
-    DedupeKeyFunc: func(r *http.Request, _ []byte) string {
-        return r.Header.Get("X-GitHub-Delivery")
-    },
+if err != nil {
+	return err
+}
+store, err := webhook.NewSQLStore(db, webhook.WithSQLSecretCodec(codec))
+if err != nil {
+	return err
+}
+mgr := webhook.New(store, webhook.Options{
+	MaxAttempts: 6,
 })
-mux.Handle("/hooks/github", h)
-q.Start()
-defer q.Close()
 
-// Register the queue handler that does the actual work.
-q.RegisterHandler("webhook.inbound", webhook.ProcessInbound(store, func(ctx context.Context, e webhook.InboundEnvelope) error {
-    // ...your business logic, with the verified payload in hand
-    return nil
-}))
+// Register a customer subscriber for specific event types:
+_, err = mgr.Subscribe(ctx, webhook.Subscriber{
+	URL:    "https://partner.example.com/hooks",
+	Secret: signingSecret, // 32-byte random secret for HMAC-SHA256
+	Events: []string{"order.created", "order.paid"},
+})
+
+// Start background delivery workers (call mgr.Stop(ctx) on shutdown):
+mgr.Start()
+
+// Emit an event (persisted and delivered asynchronously; use PublishFor when scoped to a user):
+_, err = mgr.Publish(ctx, "order.paid", []byte(`{"order_id":"ord_123"}`))
 ```
 
-`IngestConfig.Queue` is optional. Leave it nil to persist-and-forget
-(the envelope is still acked 202); set it to fan processing off the
-request path.
+`webhook.NewSQLStore` errors without a `SecretCodec`. `webhook.NewAESGCMSecretCodec(key)` seals each subscriber secret and credential with AES-GCM (stored with a `wbenc:v1:` prefix; an unprefixed value reads back as itself, so an older plaintext table keeps working). Keep the key out of the database. `webhook.WithSQLAllowPlaintext()` stores secrets in clear instead, for development only.
 
-`IngestConfig.Owner` maps a verified event to the local user it
-concerns, for example by looking a provider account id up in the app's
-own table. The envelope stores the result in `InboundEnvelope.Owner`,
-and `SQLInboundStore` registers a data eraser, so `App.EraseUserData`
-deletes that user's payloads. Nil, or an empty return, names nobody.
-The handler runs only after the signature checks out. The 202 ack sets
-`Cache-Control: no-store`.
+Use a SQL-backed `LeasedStore` in production so multiple replicas share a single durable queue and claim deliveries with leases (see [Horizontal scaling](scaling.md)). Delivery is **at-least-once**: a crash or lease expiry after an endpoint receives a request can cause a retry, so receivers must deduplicate by the delivery ID header.
 
-### Request flow
+## Owner and tenant subscribers (opt-in)
 
-1. Non-POST → `405`.
-2. Body read through `http.MaxBytesReader`; oversize → `413`.
-3. **Verify, then persist**: an unverified payload is never written to
-   the store. A verification failure responds `401` with a generic body
-   (`signature verification failed`); no header value or reason detail
-   is echoed.
-4. Dedupe: if `DedupeKeyFunc` returns a non-empty key the store has
-   already seen for this source, the handler acks `200` immediately
-   without re-persisting or enqueuing; idempotent redelivery.
-5. Persist the envelope as `received`, allowlisted headers only. With a
-   queue wired, the dedupe key is deliberately **not** stored yet.
-6. Enqueue a `queue.Job{Type: JobType, Payload: {"envelope_id", "source"}}`.
-7. Register the dedupe key on the envelope; only now that the event is
-   durably queued may redeliveries be dedupe-acked. A worker may already
-   hold the envelope, so the bundled stores write the key alone
-   (`RegisterDedupeKey`), at any status, and a settle that carries no key
-   keeps the stored one. A host store without `RegisterDedupeKey` gets
-   the key through `UpdateEnvelope`.
-8. Respond `202` with `{"id": "<envelope id>"}`.
+By default every subscriber is global: it is yours, and it receives every
+event it matches. A SaaS that lets its own users register webhooks turns
+on scoping, so a user's subscriber only hears about that user's records:
 
-On enqueue failure the handler responds `500` (the sender retries) and
-best-effort marks the just-written envelope `failed` with `LastError` as
-a forensic record. Because the key is registered only *after* a
-successful enqueue (step 7), an envelope that never reached the queue
-can never dedupe-ack the sender's retry; the redelivery persists and
-enqueues a fresh copy even if the forensic marking itself failed.
-Without a queue, persistence alone is durable acceptance, so the key is
-stored with the envelope up front. Failures of these best-effort updates
-are reported through `IngestConfig.Logger` (default `log.Printf`).
+```go
+store, err := webhook.NewSQLStore(db,
+	webhook.WithSQLSecretCodec(codec),
+	webhook.WithSQLScoping(), // adds subscriber owner and tenant columns
+)
+mgr := webhook.New(store, webhook.Options{Scoped: true})
 
-### Verifiers
+// A user's subscriber: hears only about records that user owns.
+scope, err := webhook.OwnerScope(userID, tenantID) // refuses an empty userID
+sub, err := mgr.SubscribeIn(ctx, scope, webhook.Subscriber{
+	URL:    "https://customer.example/hooks",
+	Secret: secret,
+	Events: []string{"order.*"},
+})
 
-Two are bundled:
-
-- `TimestampedVerifier(secret, tolerance)`: wraps
-  `VerifyTimestamped` over `X-GoFastr-Signature`, reading the event and
-  delivery id from their headers. The timestamp, event and id are bound
-  into the signed material, so a captured request can't replay past
-  `tolerance` or be re-sent under another event or id. **Preferred whenever the sender supports it.**
-- `HMACSHA256Verifier(header, prefix, secret)`: GitHub-style
-  `<prefix><hex-hmac-sha256-of-body>` (e.g. header
-  `X-Hub-Signature-256`, prefix `sha256=`). Uses `hmac.Equal`, but note
-  there is **no timestamp binding**; it offers no replay defense. Use it
-  for providers that don't send a timestamp; pair it with a short
-  dedupe window if you can.
-
-Both verifiers reject every request when `secret` is empty. An HMAC keyed
-with `""` is a signature anyone can compute, so a receiver wired from an
-unset environment variable answers 401 instead of accepting forgeries.
-
-Provide your own `InboundVerifier` for other schemes (RSA signatures,
-mTLS-extracted identity, a multi-key rotation lookup). Implementations
-must be constant-time on the secret.
-
-### Envelope lifecycle
-
-`ProcessInbound` adapts your business function into a `queue.Handler`
-that drives the envelope through its states:
-
-```
-received → processing → processed
-                   └→ failed  (fn returned an error)
+// Publish about a record; only subscribers whose scope admits it get a delivery.
+_, err = mgr.PublishScoped(ctx, webhook.Scope{Owner: order.UserID, Tenant: order.TenantID}, "order.paid", payload)
 ```
 
-It loads the envelope by `envelope_id` from the job payload, marks it
-`processing` — consuming one attempt store-side (`attempts = attempts + 1`
-when the store implements the claim; both bundled stores do), so two
-overlapping runs under the queue's lease expiry each count — before
-calling your function, then `processed` on success or `failed` (with
-`LastError` set) on error. It returns your function's error so the
-queue's own retry/backoff can reschedule it. `failed` is not final: the
-retry marks the envelope `processing` again, consumes an attempt, and
-records its own error. Only `processed` is fenced, so a stale runner's
-late failure cannot overwrite a success.
+Without `Options.Scoped`, `Subscribe` refuses an `Owner` or `Tenant` and
+the scoped methods return an error. Without `WithSQLScoping`, a new table
+gets no scope columns. `New` panics when `Scoped` is set on a store that
+cannot keep the scope (`MemoryStore` always can).
 
-A job for an envelope already `processed` (redelivered after a crash
-before the queue's ack, or after a lease expiry) is acked without
-calling your function. The store-side claim reports whether it marked
-the envelope, so one that settled or was deleted between the load and
-the claim is skipped too. Two runs that overlap while the envelope is
-still `processing` both call your function, so keep it idempotent.
+Who receives what (`Scope.Admits`):
 
-### Stores
+| Subscriber scope | Receives |
+|---|---|
+| Global (`Scope{}`) | Every matching event, as before. |
+| Tenant (`Scope{Tenant: t}`) | Events about records in tenant `t`, whoever owns them. |
+| Owner (`Scope{Owner: u}`) | Events about records `u` owns that carry no tenant. |
+| Owner in a tenant (`Scope{Owner: u, Tenant: t}`) | Events about records `u` owns in tenant `t`, and no other tenant. |
 
-Two `InboundStore` implementations ship:
+The owner and the tenant must both match exactly. In a multi-tenant app
+whose user ids are unique only inside a tenant, always give a user's
+scope its tenant: a subscriber made with no tenant hears only events that
+carry none, never the same user id's records in other tenants.
 
-- `NewMemoryInboundStore()`: in-process map; tests and single-instance.
-- `NewSQLInboundStore(db, opts...)`: SQL-backed (sqlite + postgres),
-  creates `webhook_inbound` on first use. `WithInboundTable(name)`
-  overrides the table name. Headers persist as a JSON TEXT column.
+A tenant scope is admin-grade: it receives every owner's records in the
+tenant. Give one only to the tenant's admins.
 
-Dedupe is enforced application-side via `SeenDedupeKey` rather than a
-database unique constraint: a portable partial index (Postgres) can't be
-written in one DDL that also works on SQLite, and a plain unique index
-would forbid two legitimately-undedupe'd (empty-key) requests from
-coexisting. The `(source, dedupe_key)` index keeps the lookup cheap, but
-there is an inherent check-then-insert race window under concurrency;
-make your `ProcessInbound` handler idempotent to absorb the rare duplicate.
+An event about no one (`Publish`, or a CRUD event with no owner or tenant)
+reaches only global subscribers. `Bridge` publishes each CRUD event under
+the `ownerId` and `tenantId` it carries (`event.DataKeyOwnerID`,
+`event.DataKeyTenantID`).
+
+### What a user's subscriber receives from the bridge
+
+A CRUD event carries the stored record: Hidden fields are already gone, but
+Mask fields are not masked. Your own global subscribers get it as stored.
+Owner and tenant subscribers get a bridged event only through a projector,
+which shows the record the way a GET by the subscriber's reader would:
+
+```go
+cancel := webhook.BridgeWithOptions(app.Events(), mgr, nil,
+	webhook.WithBridgeProjector(app.ProjectEvent),
+	webhook.WithBridgeViewer(func(ctx context.Context, s webhook.Scope) context.Context {
+		// ctx already carries s.Tenant.
+		if s.Owner == "" {
+			// A tenant scope: stay anonymous, so only Public entities reach it.
+			return ctx
+		}
+		// Sign in the subscriber's owner the way your auth middleware would,
+		// with the roles their live session has.
+		return signInAs(ctx, s.Owner)
+	}),
+)
+```
+
+`App.ProjectEvent` applies the read gates a GET of the record applies:
+the entity must have mounted CRUD routes (not `Exposure.CRUD` off, not
+an app with no database), an entity
+that is not `Public` needs a signed-in reader, the reader needs the
+`Access.Read` permission on that record (a Decider is asked about it),
+an `OwnerField` entity shows only the reader's own records unless the
+reader holds `Scope.CrossOwnerRead`, and a `MultiTenant` entity only the
+reader's tenant's. Then it withholds a row the entity's ReadScope or
+BeforeList/BeforeGet hooks hide, masks Mask fields and runs AfterGet. A
+versioned entity's event names its version (`event.DataKeyVersion`), and
+the record is read with that version's config; an event naming a version
+that is not registered is refused.
+
+The reader is the context `WithBridgeViewer` builds for the subscriber's
+scope, from a context that carries only the subscriber's tenant. Without a
+viewer it is that anonymous context, so a non-public entity's records
+reach no user subscriber: the bridge fails closed.
+
+For a tenant scope `s.Owner` is `""`, so there is no user to sign in.
+Either return the context unchanged, which keeps the anonymous reader and
+fails closed (only `Public` entities reach tenant subscribers), or sign in
+a reader with the roles of the tenant's admins and
+`Scope.CrossOwnerRead`, since a tenant subscriber receives every owner's
+records. Never sign in a user with an empty id.
+
+The viewer decides what every user webhook can read. A viewer that grants
+more than the owner's live session would (extra roles, `CrossOwnerRead`,
+or a user whose account is gone or locked) widens every user webhook to
+what that reader sees. The projector runs
+once per distinct subscriber scope, and only when a subscriber of that
+scope matches the event. A redactor (`WithBridgeRedactor`) runs after the
+projector. A view the projector refuses, or that does not marshal, skips
+only that scope's subscribers; global subscribers still get the event.
+Without a projector, owner and tenant subscribers receive no bridged
+events (the bridge logs this once).
+
+An event that is not a CRUD lifecycle event (one you added to the
+bridge's event list) passes `App.ProjectEvent` unchanged, whatever
+`ownerId` it carries: it reaches the owner's subscribers as emitted, so
+emit only what that owner may read.
+
+Publishing yourself, `PublishScoped` sends the same payload, nil
+included, to every subscriber the event reaches. `PublishScopedFunc(ctx,
+scope, event, appPayload, scoped)` sends `appPayload` to global
+subscribers and asks `scoped` for each owner or tenant subscriber's
+payload; a false answer, or a payload that is not JSON or too large,
+skips only that subscriber.
+
+The scoped methods (`SubscribeIn`, `SubscribersIn`, `SubscriberIn`,
+`UnsubscribeIn`, `DeliveriesIn`, `DeliveryIn`, `ReplayIn`) take the
+caller's scope and answer `webhook.ErrNotFound` for anything outside it,
+the same answer as a missing id. They refuse the global scope
+(`Scope{}`) with `webhook.ErrGlobalScope`: a session with no user or
+tenant must not reach the app's own subscribers. Build the scope with
+`webhook.OwnerScope(userID, tenantID)` or `webhook.TenantScope(tenantID)`,
+which refuse an empty user or tenant. Take it from the signed-in session,
+never from the request body.
+
+A `Subscriber.ID` is unique across every scope. A subscriber never moves
+to another scope: storing a different scope under an existing id is
+`webhook.ErrScopeChange` from the store (`ErrNotFound` from `SubscribeIn`).
+
+Owner and tenant subscribers always keep the SSRF guard, at `Subscribe`
+and when a delivery dials, even with `Options.AllowPrivateNetworks`:
+that option is for the app's own integrations, never for a URL a user
+typed.
+
+Once a table has the scope columns, every later `NewSQLStore` reads them,
+with or without `WithSQLScoping`, so turning the option off cannot make a
+user's subscriber global. Erasing a user (`App.EraseUserData`) deletes the
+subscribers they own. The data export of the subscriber table carries
+every column, the secret and credential as the store holds them: sealed
+by the codec (as the auth export carries password hashes), or in clear
+for a plaintext store (`WithSQLAllowPlaintext`, no codec). `App.ImportData`
+restores working subscribers given the same codec key.
+
+**Rolling it out.** Create no owner or tenant subscriber until every
+replica runs a version with scoping, and do not roll back past it while
+any exist: an older binary does not read the scope columns and treats
+every subscriber as global, so it would send each user's subscriber every
+event.
+
+## Self-service routes (`webhookapi`)
+
+`battery/webhook/webhookapi` serves the routes a signed-in user manages
+their own webhooks through. It needs a Manager with `Options.Scoped` and
+`Options.AuthorizeScoped` (see below for going without).
+
+```go
+import "github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
+
+mgr := webhook.New(store, webhook.Options{
+	Scoped: true,
+	// Asked at publish and before each send: false stops a user who was
+	// suspended or demoted. accountActive is your own check.
+	AuthorizeScoped: func(ctx context.Context, sub webhook.Subscriber, event string) bool {
+		return accountActive(ctx, sub.CreatedBy)
+	},
+})
+api, err := webhookapi.New(webhookapi.Config{
+	Manager: mgr,
+	Events: []webhookapi.Event{ // the only names users may subscribe to
+		{Name: "order.created", Description: "An order was placed."},
+		{Name: "order.paid"},
+	},
+})
+if err != nil {
+	return err
+}
+app.RegisterPlugin(api) // or api.RegisterRoutes(router)
+```
+
+| Route | Does |
+|---|---|
+| `GET /webhooks/events` | The catalog. |
+| `GET /webhooks` | The caller's webhooks (never their secrets). |
+| `POST /webhooks` | `{"url","events","paused"}`; answers `201` with the generated `secret` (`whsec_...`), shown this once. |
+| `GET /webhooks/{id}` | One webhook. |
+| `PATCH /webhooks/{id}` | Any of `url`, `events`, `paused`; the secret stays. |
+| `DELETE /webhooks/{id}` | `204`. |
+| `POST /webhooks/{id}/rotate-secret` | Optional `{"overlapSeconds": n}` (0 to 604800, default 86400). Answers the new `secret`, shown this once, and `oldSecretUntil`. |
+| `POST /webhooks/{id}/test` | Queues one `webhook.test` delivery (`202`). `409` while paused, `429` within 10s of the last test. |
+| `GET /webhooks/{id}/deliveries?limit=` | Newest first, up to 100: status, attempts, last error, response code and body (credential redacted), payload. |
+| `POST /webhooks/{id}/deliveries/{delivery}/replay` | Re-queues a dead delivery (`202`); `409` for any other. |
+
+The owner comes from `owner.Get` (what your auth battery installs) and the
+tenant from `tenant.GetTenantID`; a body field the route does not read,
+such as `owner`, `tenant`, `id` or `secret`, is a `400`. Another user's
+webhook, or the same user's in another tenant, is a `404`. Users subscribe
+to exact catalog names only, never patterns. A URL must be `https://`
+(`400` otherwise, unless `AllowHTTP`), and one that `Subscribe` refuses
+(userinfo, a host that is or resolves to a private or internal address)
+is a `400` naming why; an address refusal says only "the URL points to a
+private or internal address", never the address the host resolved to.
+A delivery the dial-time guard refuses (the host resolved to a private
+address after the webhook was saved) stores the same fixed text as its
+last error, so the deliveries list never shows the address either.
+
+Every answer is `Cache-Control: no-store`. The routes read only a JSON
+body of at most 64 KiB (`415` for any other content type, `413` past the
+limit, `400` with reason `body_unreadable` when the body fails to
+arrive), and a forgeable cross-site write — including a sandboxed-iframe
+`Origin: null` post with no `Sec-Fetch-Site` header — is refused (`403`)
+before `Config.Middleware` (rate limiters) or any route runs, the
+bodyless `test`, `replay` and `rotate-secret` posts included.
+
+A replay re-queues one dead delivery for a fresh run of the retry
+schedule, so each replay costs at most `MaxAttempts` sends; only a dead
+delivery can be replayed. The test cooldown, like the caps, is checked
+before the write: parallel tests can pass it by a few. The Manager finds
+the last test with the store's `LastDeliveryForEvent(ctx, subscriberID,
+event)`, which `MemoryStore` and `SQLStore` have: the newest delivery by
+`CreatedAt` for that exact event, or `(nil, nil)` when there is none. A
+custom store without it still works, but each test then calls
+`ListDeliveries(ctx, subscriberID, 0)`, where a limit of 0 must return every
+delivery. A store that returns none for 0 lets tests skip the cooldown.
+
+A user can resume (`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
+suspension. To suspend a user, have `Options.AuthorizeScoped` refuse them,
+or delete their webhooks.
+
+`New` refuses a Manager built without `Options.AuthorizeScoped`: without
+it a user's webhooks keep receiving after the user is suspended or
+demoted. Set `Config.SkipReauthorization` to go without. Each create
+records the signed-in user as the webhook's `Subscriber.CreatedBy`, so the
+hook can re-check whoever made a tenant webhook.
+
+Config:
+
+- `MaxPerOwner` (default 10) and `MaxPerTenant` (default 25) cap webhooks
+  per scope (`409` past them; concurrent creates can pass a cap by a few).
+- `Authorize` runs on every request. The default, `SessionsOnly`, refuses
+  API-token and embed callers (`403`). `AllowTokenScopes("webhooks:read",
+  "webhooks:write")` lets a token through with the scope the action needs;
+  any `func(*http.Request, webhookapi.Request) bool` works.
+- `TenantRoutes` mounts the same routes at `TenantPrefix` (default
+  `/tenant-webhooks`) for tenant-wide webhooks; they need a tenant and
+  `TenantPermission` (default `webhooks:manage_tenant`, an RBAC permission
+  checked with `access.Can`).
+- `Middleware` wraps every route: put your rate limiter here.
+- `AllowHTTP` accepts `http://` URLs, for local development only.
+- `Prefix` (default `/webhooks`) and `TenantPrefix` must not be `/`, and
+  must not equal or contain each other; `New` refuses them otherwise.
+
+### The same operations from Go
+
+A settings page of your own (server-rendered forms, not the JSON routes)
+calls the operations the routes are built on, so both apply one set of
+rules. Take the scope from the request with `OwnerScope`, never from the
+form:
+
+```go
+func createWebhook(w http.ResponseWriter, r *http.Request) {
+	s, err := api.OwnerScope(r, webhookapi.ActionWrite) // ErrSignIn, ErrForbidden
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	sub, secret, err := api.Create(r.Context(), s, r.FormValue("url"), r.Form["events"], false)
+	switch {
+	case errors.Is(err, webhookapi.ErrBadEvents), errors.Is(err, webhookapi.ErrLimit),
+		errors.Is(err, webhookapi.ErrNeedHTTPS):
+		// refuse: not catalog names, the scope holds api.Limit(s) already,
+		// or the URL is not https
+	case errors.Is(err, webhook.ErrRefused):
+		// the URL was refused; webhookapi.RefusalDetail(err) says why
+	}
+	_ = sub
+	_ = secret // show it in this answer only: no redirect, no URL, Cache-Control: no-store
+}
+```
+
+| Method | Does | Refuses with |
+|---|---|---|
+| `OwnerScope(r, act)` | The signed-in caller's scope in their tenant, after `Authorize`. | `ErrSignIn`, `ErrForbidden` |
+| `Create(ctx, s, url, events, paused)` | A webhook with a generated secret, returned this once; the signed-in caller in `ctx` becomes its `CreatedBy`. | `ErrBadEvents`, `ErrLimit`, `ErrNeedHTTPS`, `webhook.ErrRefused` |
+| `SetPaused(ctx, s, id, paused)` | Pause or resume; resuming zeroes `ConsecutiveFailures`. It rereads and reapplies when another write lands first, so it never reverts a rotation or an auto-pause it did not see. | `webhook.ErrNotFound`, `webhook.ErrConflict` (if it keeps losing) |
+| `RotateSecret(ctx, s, id, overlap)` | A new secret, returned this once; the old one signs for `overlap` (0 to `MaxOverlap`). | `ErrBadOverlap`, `webhook.ErrNotFound` |
+| `Replay(ctx, s, webhookID, deliveryID)` | Re-queues a dead delivery of that webhook. | `ErrNotDead`, `webhook.ErrNotFound` |
+| `Events()`, `Limit(s)` | The catalog, and how many webhooks `s` may hold. | |
+
+List, read, delete, test and deliveries need no extra rule: call the
+Manager's `SubscribersIn`, `SubscriberIn`, `UnsubscribeIn`, `TestIn` and
+`DeliveriesIn` with the same scope. A form post to a cookie session is
+forgeable from another site: wrap the handlers in
+`handler.RefuseCrossSite` (or mount `auth.CSRF`). Meridian's Webhooks
+screen (`examples/meridian/webhooks_screen.go`) is a full example: an
+RPC form gets the secret as HTML for a signal-bound region, a script-off
+post gets a page rendered with `UIHost.RenderScreen`, and a refused
+script-off create shows a field's refusal on the field and any other
+(a store failure) as the form's summary. Its `webhooks.go` wires the
+Manager the way an app with users should: `AuthorizeScoped` stops a
+webhook once the account behind it (its owner, or for a tenant webhook
+its `CreatedBy`) is gone, and the bridge's `WithBridgeViewer` signs the
+subscriber's owner in with their roles, so each owner's webhook gets
+their own records as their GET shows them and nobody else's.
+
+## Payload signing and verification
+
+Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`) computed over:
+
+```text
+<timestamp>\n<event>\n<delivery_id>\n<raw_body>
+```
+
+- Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID. All built-in verifiers (`VerifyRequest`, `TimestampedVerifier`, `SignatureFormat.Verify`, `HMACSHA256Verifier`) also reject repeated HTTP header lines for any header they inspect, and `VerifyRequest` / `TimestampedVerifier` reject a present `X-GoFastr-Timestamp` header that disagrees with `t=`.
+- Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once. A credential (`Subscriber.Auth`) may not use the `NextHeader` name. An expired previous secret is dropped when the subscriber is read, by either store and by the Manager's clock (the one signing uses), and the SQL store drops it without decoding it, so a codec key retired after the overlap does not break lookups; `Subscribe` refuses a `PreviousSecretUntil` further off than `MaxRotationOverlap`. The data export carries the previous secret sealed, like the current one.
+- Subscribing again with the same `ID` replaces the subscriber, except its `Created` and `CreatedBy`, which stay as first stored. `Subscribe` answers the stored ones.
+- Concurrent changes: every store write bumps `Subscriber.Revision`. `Subscribe` of a subscriber you read from the store writes only while the stored record is still at that revision, and answers `webhook.ErrConflict` otherwise, so a stale read-modify-write cannot revert a rotation; read it again and reapply, or wrap the read-modify-write in `webhook.RetryOnConflict`. `RotateSecret`, `RotateSecretIn` and the webhookapi `PATCH` and `rotate-secret` routes retry on their own (`409` if they keep losing). A subscriber you build yourself (`Revision` zero) is written unconditionally, as before. `Subscribe` answers the subscriber with the `Revision` the store now holds, so you can write the answer again without reading it back.
+
+## SSRF and network hardening
+
+Because customers supply webhook destination URLs, outbound delivery enforces strict network guards (`core/netguard`):
+- **HTTPS:** the `webhookapi` routes refuse a URL that is not `https://` unless `AllowHTTP` is set. `Manager.Subscribe` called from Go also accepts `http://`, except for a subscriber with a stored credential (`Subscriber.Auth`), which needs `https://` unless `Options.AllowPlaintextAuth` is set.
+- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), IPv6 ULA, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/96`, and `64:ff9b:1::/48`), SIIT (`::ffff:0:0:0/96`), 6to4, and Teredo addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU). Registration and `ResolveGuard` run `netguard.CheckHostLiteral` before DNS (refusing trailing-dot and Unicode IDNA internal names, ambiguous leading-zero IPv4 hosts, internal IPv6 zone IDs, and legacy internal IPv4 spellings, while skipping DNS only for canonical public IP literals so non-canonical public spellings still resolve through the guarded lookup). A delivery refused in the dial hook stores the last error "refused: the URL points to a private or internal address", without the address.
+- **Redirects refused:** `3xx` responses are not followed on the default client, on a caller-supplied `Options.HTTPClient` whose `CheckRedirect` is `nil`, on deliveries carrying `Subscriber.Auth`, or on any owner/tenant subscriber (even if the global client sets a custom `CheckRedirect`), preventing redirect-to-localhost bypasses and secret or signed-payload leakage.
+- **Timeouts & response caps:** short per-attempt timeouts and small response body caps prevent slowloris or memory-exhaustion attacks from hostile receivers.
+
+## Retries, backoff, and circuit breaking
+
+- Non-2xx responses and transport timeouts retry up to `Options.MaxAttempts` (default `6`) using the `Options.Backoff` duration schedule (defaults: `30s`, `1m`, `5m`, `15m`, `1h`, `3h`). Six attempts leave five waits, so the default schedule stops after the `1h` wait, about 1h21m after the first attempt; the `3h` step, and its repeat for every later attempt, needs a `MaxAttempts` above 6.
+- For subscriber lookup, request construction and transport failures, `Delivery.LastError` records a category such as `webhook request timed out`. These categories omit the subscriber URL and underlying error text from `LastError`. Receiver response bodies can still contain sensitive information.
+- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). What counts is a delivery that died on the endpoint's account: after its retries (an HTTP failure or a transport or address refusal), with a stored credential refused before sending, or with its attempt budget used up by crashed workers. A delivery dead-lettered because its subscriber was gone, paused, or refused by `AuthorizeScoped` does not count. A delivery counts only once its dead write lands: a settle fenced as stale (another worker already delivered it) or failed by the store does not count. Test sends (`TestIn`) neither count nor reset the run. `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
+
+  ```go
+  webhook.Options{
+  	AutoPauseAfter: 20,
+  	OnAutoPause: func(ctx context.Context, s webhook.Subscriber) {
+  		_ = notifier.Send(ctx, notify.Notification{
+  			Type: "webhook.paused",
+  			To:   notify.Recipient{UserID: s.Owner},
+  			Data: map[string]any{"url": s.URL},
+  		})
+  	},
+  }
+  ```
+
+  `Subscriber.ConsecutiveFailures` holds the run (`Subscribe` refuses a negative one); resume with `Paused: false` and the run zeroed (the `webhookapi` PATCH does both). Every change to the run bumps `Subscriber.Revision`, so a write of a subscriber read before an auto-pause fails with `ErrConflict` instead of resuming it. A panic in `OnAutoPause` is recovered and logged. Deliveries queued while paused are dead-lettered; replay them after resuming.
+- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `sub.CreatedBy` names who created it (`webhookapi` records the signed-in user), so a tenant webhook made by an admin who has since been demoted can be refused. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent, with last error `subscriber no longer authorized`. It runs on every publish and send, so keep it fast: it gets a 5s deadline (before a send, cut to what the delivery's claim can spare after the full HTTP client timeout), and a timeout or a panic counts as `false`. With the hook set, `New` raises a `LeasedStore`'s `LeasePeriod` to at least 5s plus the client timeout plus a slack for claiming, the larger of 2s and a fifth of those two (18s for the default 10s timeout; 14s with no timeout), and logs the raise; a hook that answers inside 5s is waited for and the delivery sent with the full client timeout left on its claim, however short the configured lease. A `Stop` while it runs, a hook that runs out a deadline the claim had to cut short, or a hook so slow the claim no longer leaves the full client timeout to send, hands the delivery back unsent with its attempt refunded.
+
+A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) refuses `NewMemoryStore` and `NewMemoryInboundStore` on more than 1 replica and on a host that scales to zero. The webhook API plugin asks its manager; a `Manager` started by hand is checked after `app.AddDeployShapeChecker(mgr)`.
 
 ## Common mistakes
 
-- **Don't pass the same secret to every subscriber.** Generate one
-  per subscriber on registration so a leaked secret only exposes one
-  endpoint.
-- **Don't trust an unsigned request.** Even if the URL is private,
-  rotate keys via the same code path you use for public consumers;
-  signature checks are cheap insurance.
-- **Don't put a database call on the publish path.** `Publish` writes
-  one delivery row per matching subscriber. If you have many
-  subscribers per event, accept the latency or denormalize.
-- **Don't catch up old events at startup by replaying everything.**
-  Use the `DueDeliveries` query for genuinely retryable rows; events
-  that pre-date the subscriber should be backfilled deliberately, not
-  resurrected by the retry loop.
-- **Multi-instance writers need the lease path.** The bundled SQL
-  store implements `LeasedStore`: on Postgres via
-  `FOR UPDATE SKIP LOCKED` inside an `UPDATE … RETURNING`, on SQLite
-  via a serializable `BEGIN IMMEDIATE` transaction. The Manager
-  automatically uses it when the store implements the interface.
-  Custom stores that don't implement `LeasedStore` are safe for
-  single-instance deployments only; concurrent workers against a
-  plain `DueDeliveries`-only store can double-deliver.
-- **The bridge calls `Publish` synchronously inside the emitter's
-  goroutine.** With a SQL store, that means each `Emit` does a write
-  per matching subscriber before returning. If the emitter is a hot
-  path, switch to `EmitAsync` or fork a goroutine in your own
-  subscribe handler.
+- **Assuming exactly-once delivery:** webhooks are **at-least-once**. Receivers must make handlers idempotent and dedupe by the delivery ID header.
+- **Delivering webhooks synchronously inside an HTTP handler or SQL transaction:** a slow customer endpoint stalls your user's request and holds DB locks. Always persist first and deliver asynchronously.
+- **Skipping DNS-time SSRF validation:** checking the URL string once at save time does not stop DNS rebinding; rely on GoFastr's built-in dial-time `core/netguard` checks.
+- **Following HTTP redirects on webhook POSTs:** an attacker can register `https://ok.example/hook` and 302-redirect it to `http://169.254.169.254/`. Keep redirects disabled.
+- **Using an in-memory webhook store across multiple replicas:** switch to `NewSQLStore` (`LeasedStore`) so deliveries survive restarts and replicas claim deliveries cleanly.

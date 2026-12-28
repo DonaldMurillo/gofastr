@@ -13,8 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/settings"
 )
 
-// endpointsHandlers is a handler file for the posts entity of
-// cliTempModule: one of each input location and output shape.
 const endpointsHandlers = `package entities
 
 import (
@@ -66,15 +64,9 @@ func ClearCache(ctx context.Context, in ClearCacheInput) (struct{}, error) {
 	return struct{}{}, nil
 }
 
-func ArchivePost(ctx context.Context, in ClearCacheInput) (struct{}, error) {
-	return struct{}{}, nil
-}
+func ArchivePost(ctx context.Context, in ClearCacheInput) (struct{}, error) { return struct{}{}, nil }
 `
 
-// endpointsWireTest runs inside the generated module: it boots the app's
-// entities on a bare framework.App and calls each endpoint through the
-// generated client, so the request the client builds is the one the
-// handler binds.
 const endpointsWireTest = `package entities_test
 
 import (
@@ -100,9 +92,6 @@ import (
 func TestEndpointsOverTheWire(t *testing.T) {
 	app := framework.NewApp()
 	entities.RegisterAll(app)
-	// srv stands in for an app with auth and a CSRF gate wired: every
-	// request is signed in, and a write with no JSON body is refused the
-	// way a CSRF gate refuses a form post that carries no token.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && handler.IsForgeableRequest(r) {
 			http.Error(w, "csrf token required", http.StatusForbidden)
@@ -111,22 +100,19 @@ func TestEndpointsOverTheWire(t *testing.T) {
 		app.Router().ServeHTTP(w, r.WithContext(handler.SetUser(r.Context(), "u1")))
 	}))
 	defer srv.Close()
-	c := client.NewClient(srv.URL, srv.Client())
-	ctx := context.Background()
+	c, ctx := client.NewClient(srv.URL, srv.Client()), context.Background()
 
-	// Anonymous: only the endpoint the settings mark public answers.
 	anon := httptest.NewServer(app.Router())
 	defer anon.Close()
 	ac := client.NewClient(anon.URL, anon.Client())
 	if _, err := ac.SearchPosts(ctx, client.SearchPostsRequest{Limit: 1}); err != nil {
-		t.Errorf("public endpoint refused an anonymous caller: %v", err)
+		t.Errorf("public endpoint refused anonymous caller: %v", err)
 	}
 	var apiErr *client.APIError
 	if _, err := ac.FeaturePost(ctx, "p1", client.FeaturePostRequest{Rank: 1}); !errors.As(err, &apiErr) || apiErr.Status != 401 {
 		t.Errorf("anonymous FeaturePost = %v, want 401", err)
 	}
 
-	// The MCP twin binds the same input from tool arguments.
 	resp := app.MCP.HandleRequest(handler.SetUser(ctx, "u1"), mcp.Request{
 		JSONRPC: "2.0", ID: 1, Method: "tools/call",
 		Params: json.RawMessage(` + "`" + `{"name":"feature_post","arguments":{"id":"p9","rank":2}}` + "`" + `),
@@ -136,13 +122,11 @@ func TestEndpointsOverTheWire(t *testing.T) {
 	}
 
 	note := "staff pick"
-	post, err := c.FeaturePost(ctx, "p 1", client.FeaturePostRequest{Rank: 3, Note: &note})
-	if err != nil || post.ID != "p 1" || post.Title != "featured p 1 at 3 (staff pick)" {
+	if post, err := c.FeaturePost(ctx, "p 1", client.FeaturePostRequest{Rank: 3, Note: &note}); err != nil || post.ID != "p 1" || post.Title != "featured p 1 at 3 (staff pick)" {
 		t.Fatalf("FeaturePost = %+v, %v", post, err)
 	}
 	q := "go"
-	list, err := c.SearchPosts(ctx, client.SearchPostsRequest{Q: &q, Limit: 2})
-	if err != nil || len(list) != 2 || list[1].Title != "go" {
+	if list, err := c.SearchPosts(ctx, client.SearchPostsRequest{Q: &q, Limit: 2}); err != nil || len(list) != 2 || list[1].Title != "go" {
 		t.Fatalf("SearchPosts = %+v, %v", list, err)
 	}
 	if err := c.ClearCache(ctx, "p1"); err != nil {
@@ -151,16 +135,13 @@ func TestEndpointsOverTheWire(t *testing.T) {
 	if err := c.ArchivePost(ctx, "p1"); err != nil {
 		t.Fatalf("ArchivePost: %v", err)
 	}
-	live := sdk.SchemaHash(sdk.RegistryNamedConfigs(app.Registry, []string{"posts", "documents"}))
-	if want := os.Getenv("WANT_SCHEMA_HASH"); live != want {
-		t.Fatalf("live schema hash %s, generated %s: the SDK would report drift", live, want)
+	if live, want := sdk.SchemaHash(sdk.RegistryNamedConfigs(app.Registry, []string{"posts", "documents"}), "camelCase"), os.Getenv("WANT_SCHEMA_HASH"); live != want {
+		t.Fatalf("schema hash %s != %s", live, want)
 	}
 
-	// The generated CLI: positional path values, flags in the body or the
-	// query string, the required flag enforced before any request.
 	bin := filepath.Join(t.TempDir(), "shop")
 	if out, err := exec.Command("go", "build", "-mod=mod", "-o", bin, "../cmd/shop").CombinedOutput(); err != nil {
-		t.Fatalf("build the CLI: %v\n%s", err, out)
+		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
 	shop := func(args ...string) (string, error) {
 		cmd := exec.Command(bin, args...)
@@ -183,10 +164,9 @@ func TestEndpointsOverTheWire(t *testing.T) {
 		}
 	}
 	if out, err := shop("posts", "feature-post", "p1"); err == nil || !strings.Contains(out, "--rank is required") {
-		t.Errorf("a missing required flag was not refused: %v\n%s", err, out)
+		t.Errorf("missing required flag not refused: %v\n%s", err, out)
 	}
 
-	// The generated JS SDK under node, when node is installed.
 	node, err := exec.LookPath("node")
 	if err != nil {
 		return
@@ -213,18 +193,12 @@ console.log(JSON.stringify({ title: post.title, n: list.length, q: list[1].title
 }
 `
 
-// endpointsApp generates cliTempModule's app, links the handler file and
-// declares its endpoints, then runs a plain generate.
 func endpointsApp(t *testing.T) string {
 	t.Helper()
 	dir := cliTempModule(t)
-	if err := os.WriteFile(filepath.Join(dir, "entities", "featured.go"), []byte(endpointsHandlers), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(dir, "entities", "featured.go"), endpointsHandlers)
 	clitest.WriteSettings(t, dir, clitest.EndpointsSettings)
-	var code int
-	out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, func() { appgen.GenerateProject(nil) }) })
-	if code != -1 {
+	if out, code := capRun(t, func() { appgen.GenerateProject(nil) }); code != -1 {
 		t.Fatalf("generate exited %d:\n%s", code, out)
 	}
 	return dir
@@ -242,23 +216,15 @@ func TestEndpointsRegisterAndCallTyped(t *testing.T) {
 		`Returns: "[]posts",`,
 	} {
 		if !strings.Contains(reg, want) {
-			t.Errorf("%s lacks %s:\n%s", appgen.AppEndpointsPath, want, reg)
+			t.Errorf("%s lacks %s", appgen.AppEndpointsPath, want)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "entities", "endpoints_wire_test.go"), []byte(endpointsWireTest), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	decls, err := appgen.ReadAppDecls(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hash, err := appgen.SdkSchemaHash(decls)
-	if err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(dir, "entities", "endpoints_wire_test.go"), endpointsWireTest)
+	decls := must(appgen.ReadAppDecls(dir))(t)
+	hash := must(appgen.SdkSchemaHash(decls))(t)
 	withoutEndpoints, _ := appgen.SdkSchemaHash(appgen.DeclsWithEndpoints(decls, []appgen.AppEndpoint{{Endpoint: settings.Endpoint{Entity: "none"}}}))
 	if hash == withoutEndpoints {
-		t.Fatal("the schema hash ignores the settings endpoints")
+		t.Fatal("schema hash ignores settings endpoints")
 	}
 	clitest.VariantBuild(t)
 	cmd := exec.Command("go", "test", "-mod=mod", "-count=1", "./entities/")
@@ -269,16 +235,6 @@ func TestEndpointsRegisterAndCallTyped(t *testing.T) {
 	}
 }
 
-func readFileT(t *testing.T, p string) string {
-	t.Helper()
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
-// resolverPrelude opens every handler file the refusal cases write.
 const resolverPrelude = `package entities
 
 import (
@@ -292,16 +248,31 @@ var _ context.Context
 
 `
 
+func writeEndpointYAML(t *testing.T, dir, overrides string) {
+	t.Helper()
+	entry := map[string]string{"name": "call_it", "entity": "posts", "method": "POST", "path": "x", "handler": "entities/x.go#H"}
+	for _, line := range strings.Split(overrides, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), ": "); ok {
+			entry[k] = v
+		}
+	}
+	var yml strings.Builder
+	yml.WriteString("endpoints:\n")
+	for i, k := range []string{"name", "entity", "method", "path", "handler"} {
+		lead := "    "
+		if i == 0 {
+			lead = "  - "
+		}
+		yml.WriteString(lead + k + ": " + entry[k] + "\n")
+	}
+	clitest.WriteSettings(t, dir, yml.String())
+}
+
 func TestEndpointResolverRefusals(t *testing.T) {
 	dir := cliTempModule(t)
-	decls, err := appgen.PackReadEntities(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	decls := must(appgen.PackReadEntities(dir))(t)
 	sig := "func H(ctx context.Context, in In) (Posts, error) { return Posts{}, nil }\n"
-	for _, c := range []struct {
-		name, src, entry, want string
-	}{
+	for _, c := range []struct{ name, src, entry, want string }{
 		{"unknown entity", "type In struct{}\n" + sig, "entity: nope\n    method: POST\n    path: x", `entity "nope" is not declared`},
 		{"missing file", "type In struct{}\n" + sig, "handler: entities/gone.go#H", "does not exist"},
 		{"missing handler", "type In struct{}\n" + sig, "handler: entities/x.go#G", "declares no func or var G"},
@@ -335,100 +306,42 @@ func TestEndpointResolverRefusals(t *testing.T) {
 		{"go field clash", "type In struct{ A string `json:\"foo_bar\"`\n\tB string `json:\"fooBar\"` }\n" + sig, "", "both become the Go field FooBar"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if err := os.WriteFile(filepath.Join(dir, "entities", "x.go"), []byte(resolverPrelude+c.src), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			entry := map[string]string{"name": "call_it", "entity": "posts", "method": "POST", "path": "x", "handler": "entities/x.go#H"}
-			for _, line := range strings.Split(c.entry, "\n") {
-				if k, v, ok := strings.Cut(strings.TrimSpace(line), ": "); ok {
-					entry[k] = v
-				}
-			}
-			var yml strings.Builder
-			yml.WriteString("endpoints:\n")
-			for i, k := range []string{"name", "entity", "method", "path", "handler"} {
-				lead := "    "
-				if i == 0 {
-					lead = "  - "
-				}
-				yml.WriteString(lead + k + ": " + entry[k] + "\n")
-			}
-			clitest.WriteSettings(t, dir, yml.String())
-			_, err := appgen.ReadAppEndpoints(dir, decls)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
+			writeFile(t, filepath.Join(dir, "entities", "x.go"), resolverPrelude+c.src)
+			writeEndpointYAML(t, dir, c.entry)
+			if _, err := appgen.ReadAppEndpoints(dir, decls); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("want %q, got %v", c.want, err)
 			}
 		})
 	}
 }
 
-// Two snake names that fold to one generated call are refused, on any
-// pair of entities: the Go client's methods share one namespace.
 func TestEndpointNamesFoldingTogether(t *testing.T) {
 	dir := cliTempModule(t)
-	decls, err := appgen.PackReadEntities(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := resolverPrelude + "type In struct{}\nfunc H(ctx context.Context, in In) (Posts, error) { return Posts{}, nil }\n"
-	if err := os.WriteFile(filepath.Join(dir, "entities", "x.go"), []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	clitest.WriteSettings(t, dir, `endpoints:
-  - name: cache_bust1
-    entity: posts
-    method: POST
-    path: a
-    handler: entities/x.go#H
-  - name: cache_bust_1
-    entity: posts
-    method: POST
-    path: b
-    handler: entities/x.go#H
-`)
+	decls := must(appgen.PackReadEntities(dir))(t)
+	writeFile(t, filepath.Join(dir, "entities", "x.go"), resolverPrelude+"type In struct{}\nfunc H(ctx context.Context, in In) (Posts, error) { return Posts{}, nil }\n")
+	clitest.WriteSettings(t, dir, "endpoints:\n  - name: cache_bust1\n    entity: posts\n    method: POST\n    path: a\n    handler: entities/x.go#H\n  - name: cache_bust_1\n    entity: posts\n    method: POST\n    path: b\n    handler: entities/x.go#H\n")
 	if _, err := appgen.ReadAppEndpoints(dir, decls); err == nil || !strings.Contains(err.Error(), "both become the call CacheBust1") {
 		t.Fatalf("folded names: %v", err)
 	}
 }
 
-// generate endpoints in an app with no entities yet fails on a declared
-// endpoint instead of writing nothing in silence.
 func TestEndpointsWithNoEntitiesFail(t *testing.T) {
 	dir := cliTempModule(t)
-	if err := os.RemoveAll(filepath.Join(dir, "entities")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "entities"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "entities", "register.go"), []byte(appgen.RenderRegisterSeam()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.RemoveAll(filepath.Join(dir, "entities")))
+	noErr(t, os.MkdirAll(filepath.Join(dir, "entities"), 0o700))
+	writeFile(t, filepath.Join(dir, "entities", "register.go"), appgen.RenderRegisterSeam())
 	clitest.WriteSettings(t, dir, "endpoints:\n  - name: ping\n    entity: posts\n    method: POST\n    path: ping\n    handler: entities/register.go#H\n")
 	if _, err := appgen.RefreshAppEndpoints(dir, true, true); err == nil || !strings.Contains(err.Error(), `entity "posts" is not declared`) {
 		t.Fatalf("no entities: %v", err)
 	}
 }
 
-// TestEndpointResolverAcceptsEmptyQueryOption pins that a query tag's
-// ",empty" option (handler.Bind keeps an explicit ?q= for it) is accepted
-// and the wire name stays the bare name.
 func TestEndpointResolverAcceptsEmptyQueryOption(t *testing.T) {
 	dir := cliTempModule(t)
-	decls, err := appgen.PackReadEntities(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := resolverPrelude + "type In struct{ Q *string `query:\"q,empty\" json:\"-\"` }\n" +
-		"func H(ctx context.Context, in In) (Posts, error) { return Posts{}, nil }\n"
-	if err := os.WriteFile(filepath.Join(dir, "entities", "x.go"), []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	clitest.WriteSettings(t, dir, "endpoints:\n  - name: call_it\n    entity: posts\n    method: GET\n    path: x\n    handler: entities/x.go#H\n")
-	eps, err := appgen.ReadAppEndpoints(dir, decls)
-	if err != nil {
-		t.Fatalf("query:\"q,empty\" refused: %v", err)
-	}
+	decls := must(appgen.PackReadEntities(dir))(t)
+	writeFile(t, filepath.Join(dir, "entities", "x.go"), resolverPrelude+"type In struct{ Q *string `query:\"q,empty\" json:\"-\"` }\nfunc H(ctx context.Context, in In) (Posts, error) { return Posts{}, nil }\n")
+	writeEndpointYAML(t, dir, "method: GET")
+	eps := must(appgen.ReadAppEndpoints(dir, decls))(t)
 	var names []string
 	for _, d := range appgen.DeclsWithEndpoints(decls, eps) {
 		for _, e := range d.Endpoints {

@@ -2,6 +2,7 @@ package uinoderender
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,6 +18,18 @@ func mustContain(t *testing.T, got render.HTML, want string) {
 	if !strings.Contains(string(got), want) {
 		t.Fatalf("expected output to contain %q\noutput: %s", want, got)
 	}
+}
+
+// renderNode renders one single-node tree through a fresh renderer,
+// failing the test on the error every happy-path mapping treats as
+// fatal.
+func renderNode(t *testing.T, n uinodev1.Node) render.HTML {
+	t.Helper()
+	h, err := New(context.Background(), nil).Render(tree(n))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return h
 }
 
 // staticResolver returns a resolver that maps every ref to a fixed namespaced
@@ -41,110 +54,74 @@ func keyResolver(m map[string]string) ActionResolver {
 // --- Per-component golden-ish: assert on the real design-system marker ---
 
 func TestRenderStackMapsToLayoutPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompStack,
 		Props:     uinodev1.StackProps{Direction: "vertical", Gap: "md"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, `data-cui-comp="ui-layout"`)
 	mustContain(t, h, "fui-stack")
 }
 
 func TestRenderStackHorizontalMapsToCluster(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompStack,
 		Props:     uinodev1.StackProps{Direction: "horizontal"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, "fui-cluster")
 	mustContain(t, h, "fui-cluster--nowrap")
 }
 
 func TestRenderClusterMapsToLayoutPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompCluster, Props: uinodev1.ClusterProps{Gap: "sm"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, "fui-cluster")
 }
 
 func TestRenderGridMapsToLayoutPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompGrid, Props: uinodev1.GridProps{Columns: 3, Gap: "md"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, "fui-grid")
 	mustContain(t, h, `data-min="18rem"`)
 }
 
 func TestRenderSectionMapsToHtmlSection(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompSection,
 		Props:     uinodev1.SectionProps{Title: "Dashboard", Subtitle: "sub"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, "<section")
 	mustContain(t, h, `aria-label="Dashboard"`)
 	mustContain(t, h, `role="region"`)
 }
 
 func TestRenderSectionFallbackLabel(t *testing.T) {
-	r := New(context.Background(), nil)
 	// A section with no title must still get an a11y label (html.Section
 	// panics without one); the host supplies "Section".
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompSection, Props: uinodev1.SectionProps{},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, `aria-label="Section"`)
 }
 
 func TestRenderCardMapsToCardPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompCard, Props: uinodev1.CardProps{Title: "C", Elevation: "flat"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, `data-cui-comp="ui-card"`)
 	mustContain(t, h, ">C<")
 }
 
 func TestRenderDividerMapsToDividerPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{Component: uinodev1.CompDivider, Props: uinodev1.DividerProps{}}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	h := renderNode(t, uinodev1.Node{Component: uinodev1.CompDivider, Props: uinodev1.DividerProps{}})
 	mustContain(t, h, `data-cui-comp="ui-divider"`)
 }
 
 func TestRenderHeadingUsesHtmlHeading(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(uinodev1.Node{
+	h := renderNode(t, uinodev1.Node{
 		Component: uinodev1.CompHeading, Props: uinodev1.HeadingProps{Level: 3, Text: "Hi"},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	})
 	mustContain(t, h, "<h3")
 	mustContain(t, h, ">Hi<")
 }
@@ -199,41 +176,29 @@ func TestRenderBadgeToneMapsToStatusVariant(t *testing.T) {
 }
 
 func TestRenderDetailListMapsToPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(node(uinodev1.CompDetailList, uinodev1.DetailListProps{
+	h := renderNode(t, node(uinodev1.CompDetailList, uinodev1.DetailListProps{
 		Items: []uinodev1.DetailItem{{Label: "Name", Value: "Ada"}},
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, `data-cui-comp="ui-detail-list"`)
 	mustContain(t, h, ">Name<")
 	mustContain(t, h, ">Ada<")
 }
 
 func TestRenderKeyValueReusesDetailList(t *testing.T) {
-	r := New(context.Background(), nil)
 	// key-value reuses the <dl> DetailList primitive (no distinct KV
 	// component exists; both render label/value description rows).
-	h, err := r.Render(tree(node(uinodev1.CompKeyValue, uinodev1.KeyValueProps{
+	h := renderNode(t, node(uinodev1.CompKeyValue, uinodev1.KeyValueProps{
 		Items: []uinodev1.KeyValueItem{{Key: "K", Value: "V"}},
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, `data-cui-comp="ui-detail-list"`)
 	mustContain(t, h, ">K<")
 	mustContain(t, h, ">V<")
 }
 
 func TestRenderStatCardMapsToPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(node(uinodev1.CompStatCard, uinodev1.StatCardProps{
+	h := renderNode(t, node(uinodev1.CompStatCard, uinodev1.StatCardProps{
 		Label: "MRR", Value: "$1k", Unit: "USD", Trend: "up",
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, `data-cui-comp="ui-stat-card"`)
 	mustContain(t, h, ">MRR<")
 	mustContain(t, h, ">$1k USD<")
@@ -241,13 +206,9 @@ func TestRenderStatCardMapsToPrimitive(t *testing.T) {
 }
 
 func TestRenderImageMapsToHtmlImage(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(node(uinodev1.CompImage, uinodev1.ImageProps{
+	h := renderNode(t, node(uinodev1.CompImage, uinodev1.ImageProps{
 		Src: "/assets/logo.png", Alt: "Logo",
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, "<img")
 	mustContain(t, h, `src="/assets/logo.png"`)
 	mustContain(t, h, `alt="Logo"`)
@@ -256,14 +217,10 @@ func TestRenderImageMapsToHtmlImage(t *testing.T) {
 // --- DataTable panic-safety (design §9 named hazard) --------------------
 
 func TestRenderDataTableMapsToPrimitive(t *testing.T) {
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(node(uinodev1.CompDataTable, uinodev1.DataTableProps{
+	h := renderNode(t, node(uinodev1.CompDataTable, uinodev1.DataTableProps{
 		Columns: []uinodev1.DataColumn{{Key: "name", Label: "Name"}},
 		Rows:    []uinodev1.DataRow{{Cells: []uinodev1.DataCell{{Text: "Ada"}}}},
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, `data-cui-comp="ui-data-table"`)
 	mustContain(t, h, ">Name<")
 	mustContain(t, h, ">Ada<")
@@ -273,26 +230,36 @@ func TestRenderDataTableEmptyColumns(t *testing.T) {
 	// The validator rejects empty columns, but the renderer must be
 	// panic-safe for a hand-built Tree too: empty columns render an
 	// empty-state, never a panic (datatable.go:154).
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(node(uinodev1.CompDataTable, uinodev1.DataTableProps{
+	h := renderNode(t, node(uinodev1.CompDataTable, uinodev1.DataTableProps{
 		Columns: nil,
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, "fui-empty-state")
+}
+
+func TestDataTableDupKeysErrNoPanic(t *testing.T) {
+	// A hand-built Tree skips the validator; a repeated or empty column
+	// key would panic inside headless.Table, so the renderer refuses it.
+	for _, cols := range [][]uinodev1.DataColumn{
+		{{Key: "a", Label: "First"}, {Key: "a", Label: "Second"}},
+		{{Key: "", Label: "Blank"}},
+	} {
+		r := New(context.Background(), nil)
+		_, err := r.Render(tree(node(uinodev1.CompDataTable, uinodev1.DataTableProps{
+			Columns: cols,
+			Rows:    []uinodev1.DataRow{{Cells: []uinodev1.DataCell{{Text: "x"}, {Text: "y"}}}},
+		})))
+		if err == nil {
+			t.Fatalf("columns %v: want an error, got nil", cols)
+		}
+	}
 }
 
 func TestRenderDataTableEmptyRows(t *testing.T) {
 	// Empty rows are handled by ui.DataTable itself; the renderer passes
 	// them through and must not panic.
-	r := New(context.Background(), nil)
-	h, err := r.Render(tree(node(uinodev1.CompDataTable, uinodev1.DataTableProps{
+	h := renderNode(t, node(uinodev1.CompDataTable, uinodev1.DataTableProps{
 		Columns: []uinodev1.DataColumn{{Key: "name", Label: "Name"}},
-	})))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	}))
 	mustContain(t, h, "ui-data-table")
 	mustContain(t, h, "is-empty")
 }
@@ -507,7 +474,7 @@ func TestRenderAllComponentsNoPanic(t *testing.T) {
 		node(uinodev1.CompImage, uinodev1.ImageProps{Src: "/x.png", Alt: "x"}),
 	}
 	for i, n := range nodes {
-		t.Run(string(n.Component)+"#"+itoa(i), func(t *testing.T) {
+		t.Run(string(n.Component)+"#"+strconv.Itoa(i), func(t *testing.T) {
 			// If a framework/ui primitive panics on a minimal-but-valid
 			// node, this test fails, surfacing the bug rather than
 			// masking it. The datatable empty-columns case is the
@@ -534,26 +501,89 @@ func node(c uinodev1.Component, p uinodev1.Props) uinodev1.Node {
 	return uinodev1.Node{Component: c, Props: p}
 }
 
-// itoa keeps the test file free of strconv for parity with the validator's
-// own test helper.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
+func TestSweepSeoUnknownComponentErrors(t *testing.T) {
+	h, err := New(context.Background(), nil).Render(tree(uinodev1.Node{Component: uinodev1.Component("marquee")}))
+	if err == nil || h != "" {
+		t.Fatalf("unknown component: html %q, err %v; want no html and an error", h, err)
 	}
-	neg := n < 0
-	if neg {
-		n = -n
+}
+
+func TestSweepSeoNilTreeErrors(t *testing.T) {
+	if _, err := New(context.Background(), nil).Render(nil); err == nil {
+		t.Fatal("a nil tree rendered without an error")
 	}
-	var buf [12]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
+}
+
+func TestSweepSeoChildErrorRejectsWholeTree(t *testing.T) {
+	root := uinodev1.Node{
+		Component: uinodev1.CompStack,
+		Props:     uinodev1.StackProps{Direction: "vertical"},
+		Children: []uinodev1.Node{
+			node(uinodev1.CompParagraph, uinodev1.ParagraphProps{Text: "kept?"}),
+			{Component: uinodev1.CompButton, Props: uinodev1.ButtonProps{Label: "Go"}, ActionRef: "ghost"},
+		},
 	}
-	if neg {
-		i--
-		buf[i] = '-'
+	h, err := New(context.Background(), staticResolver("")).Render(tree(root))
+	if err == nil || h != "" {
+		t.Fatalf("a failing child: html %q, err %v; want no html and an error", h, err)
 	}
-	return string(buf[i:])
+}
+
+func TestSweepSeoEmptyOrBlankActionRefErrors(t *testing.T) {
+	always := func(string) (string, bool) { return "/m/x", true }
+	blank := func(string) (string, bool) { return "", true }
+	refused := func(string) (string, bool) { return "/m/x", false }
+	for name, c := range map[string]struct {
+		ref     string
+		resolve ActionResolver
+	}{"empty ref": {"", always}, "blank url": {"save", blank}, "refused": {"save", refused}} {
+		_, err := New(context.Background(), c.resolve).Render(tree(uinodev1.Node{
+			Component: uinodev1.CompButton, Props: uinodev1.ButtonProps{Label: "Save"}, ActionRef: c.ref,
+		}))
+		if err == nil {
+			t.Errorf("%s: rendered a button with no URL", name)
+		}
+	}
+}
+
+func TestSweepSeoDataTableDropsExtraCells(t *testing.T) {
+	h, err := New(context.Background(), nil).Render(tree(node(uinodev1.CompDataTable, uinodev1.DataTableProps{
+		Columns: []uinodev1.DataColumn{{Key: "a", Label: "A"}},
+		Rows:    []uinodev1.DataRow{{Cells: []uinodev1.DataCell{{Text: "first"}, {Text: "overflow"}}}},
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(h), ">first<") || strings.Contains(string(h), "overflow") {
+		t.Fatalf("want the first cell only:\n%s", h)
+	}
+}
+
+func TestSweepSeoKeyValueKeyIsTheLabel(t *testing.T) {
+	h, err := New(context.Background(), nil).Render(tree(node(uinodev1.CompKeyValue, uinodev1.KeyValueProps{
+		Items: []uinodev1.KeyValueItem{{Key: "Kterm", Value: "Vvalue"}},
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, v := strings.Index(string(h), ">Kterm<"), strings.Index(string(h), ">Vvalue<"); k < 0 || v < k {
+		t.Fatalf("the key is not the row's term:\n%s", h)
+	}
+}
+
+func TestSweepSeoGridColumnsMapToMin(t *testing.T) {
+	for cols, want := range map[int]string{0: "", -1: "", 1: "60rem", 3: "18rem", 5: "10rem", 6: "8rem", 12: "8rem"} {
+		if got := gridMinForColumns(cols); got != want {
+			t.Errorf("gridMinForColumns(%d) = %q, want %q", cols, got, want)
+		}
+	}
+}
+
+func TestSweepSeoCardAndTrendMapping(t *testing.T) {
+	if cardVariant("flat") == cardVariant("high") || cardVariant("low") != cardVariant("") {
+		t.Error("card elevation: flat must differ from the elevated default that low, high and empty share")
+	}
+	if statDirection("up") == statDirection("") || statDirection("down") == statDirection("") || statDirection("flat") != statDirection("") {
+		t.Error("stat trend: up and down must differ from the flat default")
+	}
 }

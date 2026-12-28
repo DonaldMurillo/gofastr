@@ -2,15 +2,21 @@ package verifycmd
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/localrun"
+	"github.com/DonaldMurillo/gofastr/framework/semcov"
+	"github.com/DonaldMurillo/gofastr/internal/contractstest"
 )
 
 func TestParseVerifyArgs(t *testing.T) {
@@ -105,44 +111,34 @@ func TestParseVerifyArgsAcceptsDirectoryAsRoot(t *testing.T) {
 	}
 }
 
-// captureVerify runs the command with stdout redirected and osExit
-// intercepted, returning the output and the requested exit code.
+// captureVerify runs the command with stdout captured and osExit
+// recorded, returning the output and the last requested exit code.
 func captureVerify(t *testing.T, args []string) (string, int) {
+	t.Helper()
+	return runVerifyCaptured(t, args, clitest.CovT_capStdout)
+}
+
+// captureVerifyBoth is captureVerify with stderr joined after stdout: the
+// report and help go to stdout, the ✗ verdict line to stderr (cli.Fail),
+// and a failing run asserts either.
+func captureVerifyBoth(t *testing.T, args []string) (string, int) {
+	t.Helper()
+	return runVerifyCaptured(t, args, clitest.CovT_capOutput)
+}
+
+// runVerifyCaptured records osExit without stopping RunVerify, so the run
+// finishes its output before the code is read.
+func runVerifyCaptured(t *testing.T, args []string, capture func(*testing.T, func()) string) (string, int) {
 	t.Helper()
 	// cmd/affected sets it for the sweep, and verify would read the repo's
 	// semantic-coverage manifest instead of the fixture's.
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
-	origExit, origStdout := cli.OsExit, os.Stdout
+	origExit := cli.OsExit
 	code := 0
 	cli.OsExit = func(c int) { code = c }
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	defer func() {
-		cli.OsExit, os.Stdout = origExit, origStdout
-	}()
-
-	done := make(chan string, 1)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, readErr := r.Read(buf)
-			b.Write(buf[:n])
-			if readErr != nil {
-				break
-			}
-		}
-		done <- b.String()
-	}()
-
-	RunVerify(args)
-	w.Close()
-	out := <-done
-	r.Close()
+	defer func() { cli.OsExit = origExit }()
+	out := capture(t, func() { RunVerify(args) })
 	return out, code
 }
 
@@ -467,6 +463,7 @@ func TestVerifyBaselineWriteRejectsNarrowedRuns(t *testing.T) {
 	for _, args := range [][]string{
 		{"--root", dir, "--no-vet", "--strict", "--rule", "GOFASTR1902", "--baseline-write"},
 		{"--root", dir, "--no-vet", "--strict", "--baseline-write", "routing"},
+		{"--root", dir, "--no-vet", "--strict", "--analyzer", "routing", "--baseline-write"},
 	} {
 		out, code := captureVerify(t, args)
 		if code != 2 {
@@ -510,10 +507,8 @@ func TestVerifyJSONFixFailureCarriesPartialWrites(t *testing.T) {
 		"b.go": "package main\n\nimport \"github.com/DonaldMurillo/gofastr/core/router\"\n\n" +
 			"func wireB(r *router.Router) {\n\tr.Handle(\"put\", \"/b\", nil)\n}\n",
 	})
-	if err := os.Chmod(filepath.Join(dir, "b.go"), 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "b.go"), 0o644) })
+	// Discovery reads the linked source; Apply refuses it after a.go.
+	contractstest.ObstructApply(t, filepath.Join(dir, "b.go"))
 
 	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--json", "--fix"})
 	if code != 2 {
@@ -536,7 +531,7 @@ func TestVerifyJSONFixFailureCarriesPartialWrites(t *testing.T) {
 func TestVerifySarifModeStatesTheVerdictOnFailure(t *testing.T) {
 	dir := unguardedModule(t)
 	sarif := filepath.Join(dir, "out.sarif")
-	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--sarif", sarif})
+	out, code := captureVerifyBoth(t, []string{"--root", dir, "--no-vet", "--strict", "--sarif", sarif})
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1\n%s", code, out)
 	}
@@ -609,12 +604,10 @@ func wireB(r *router.Router) {
 }
 `,
 	})
-	if err := os.Chmod(filepath.Join(dir, "b.go"), 0o444); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "b.go"), 0o644) })
+	// Discovery reads the linked source; Apply refuses it after a.go.
+	contractstest.ObstructApply(t, filepath.Join(dir, "b.go"))
 
-	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--fix"})
+	out, code := captureVerifyBoth(t, []string{"--root", dir, "--no-vet", "--fix"})
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2\n%s", code, out)
 	}
@@ -687,7 +680,7 @@ func TestVerifyRuleFilterNarrowsReportAndExitCode(t *testing.T) {
 	dir := t.TempDir()
 	writeVerifyFixture(t, dir)
 
-	all, allCode := captureVerify(t, []string{"--root", dir, "--no-vet"})
+	all, allCode := captureVerifyBoth(t, []string{"--root", dir, "--no-vet"})
 	if !strings.Contains(all, "GOFASTR1002") || !strings.Contains(all, "GOFASTR1005") {
 		t.Fatalf("fixture does not produce both rules:\n%s", all)
 	}
@@ -695,7 +688,7 @@ func TestVerifyRuleFilterNarrowsReportAndExitCode(t *testing.T) {
 		t.Fatalf("unfiltered run exited %d, want 1", allCode)
 	}
 
-	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--rule", "GOFASTR1005"})
+	out, code := captureVerifyBoth(t, []string{"--root", dir, "--no-vet", "--rule", "GOFASTR1005"})
 	if strings.Contains(out, "GOFASTR1002") {
 		t.Errorf("--rule leaked another rule's finding:\n%s", out)
 	}
@@ -710,7 +703,7 @@ func TestVerifyRuleFilterNarrowsReportAndExitCode(t *testing.T) {
 	}
 
 	// Narrowing to a rule this tree does not violate is a genuine pass.
-	clean, cleanCode := captureVerify(t, []string{"--root", dir, "--no-vet", "--rule", "GOFASTR1404"})
+	clean, cleanCode := captureVerifyBoth(t, []string{"--root", dir, "--no-vet", "--rule", "GOFASTR1404"})
 	if cleanCode != 0 {
 		t.Errorf("narrowing to a clean rule exited %d, want 0:\n%s", cleanCode, clean)
 	}
@@ -719,7 +712,7 @@ func TestVerifyRuleFilterNarrowsReportAndExitCode(t *testing.T) {
 func TestVerifyRuleFilterRejectsAnUnknownRule(t *testing.T) {
 	dir := t.TempDir()
 	writeVerifyFixture(t, dir)
-	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--rule", "GOFASTR9999"})
+	out, code := captureVerifyBoth(t, []string{"--root", dir, "--no-vet", "--rule", "GOFASTR9999"})
 	if code != 2 {
 		t.Errorf("unknown rule exited %d, want 2:\n%s", code, out)
 	}
@@ -1038,5 +1031,249 @@ func TestVerifyFixReportsFixablesOutsideTheChange(t *testing.T) {
 	}
 	if !strings.Contains(readFixtureFile(t, dir, "untouched.go"), `"post"`) {
 		t.Error("the untouched file's fixable finding was consumed")
+	}
+}
+
+// Once a root is given, a bare word that is not a capability is a typo,
+// not a second root to skip.
+func TestParseVerifyArgsRejectsAWordAfterTheRoot(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	for _, args := range [][]string{
+		{"--root", ".", "sercurity"},
+		{"--root=.", "sercurity"},
+		{dir, "sercurity"},
+		{"--root", dir, other},
+	} {
+		_, err := parseVerifyArgs(args)
+		if err == nil {
+			t.Errorf("parseVerifyArgs(%q) accepted the last word", args)
+			continue
+		}
+		if last := args[len(args)-1]; !strings.Contains(err.Error(), last) && !strings.Contains(err.Error(), strconv.Quote(last)) {
+			t.Errorf("parseVerifyArgs(%q): error does not name %q: %v", args, last, err)
+		}
+	}
+}
+
+const deferRoutes = `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router){
+ r.Handle("GET","/orders",nil)
+ r.Handle("GET","/other",nil)
+}
+`
+
+func TestDeferredExactRuleAndBaseline(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go": deferRoutes, "main_test.go": "package main\nconst path=\"/unrelated\"\n",
+		settings.FileName: `contracts:
+  rules:
+    GOFASTR1003: error
+  defer:
+    - rule: routing/untested-route
+      route: "GET /orders"
+      reason: Test client pending
+`,
+		contracts.BaselineFileName: `{"schema":1,"counts":{"GOFASTR1003":{"main.go":1}}}`,
+	})
+	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--json"})
+	var doc struct {
+		Deferred    []contracts.DeferredRequirement
+		Diagnostics []contracts.Diagnostic
+		Baselined   int
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if code != 1 || len(doc.Deferred) != 1 || doc.Deferred[0].Status != "open" || doc.Deferred[0].Location == "" || doc.Baselined != 0 {
+		t.Fatalf("must reserve the deferred slot: %s", out)
+	}
+	if len(doc.Diagnostics) == 0 || doc.Diagnostics[0].Evidence["pattern"] != "/other" {
+		t.Fatalf("other route escaped: %s", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package main\nconst path=\"/other\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, code = captureVerify(t, []string{"--root", dir, "--no-vet", "--strict"})
+	if code != 0 || !strings.Contains(out, "Test client pending") || !strings.Contains(out, "1 blocking production") {
+		t.Fatalf("strict verify should report the obligation and pass: %d %s", code, out)
+	}
+	out, code = captureVerify(t, []string{"--root", dir, "--deferred", "--json"})
+	if code != 0 || !strings.Contains(out, `"pending":1`) {
+		t.Fatalf("deferred list: %d %s", code, out)
+	}
+	_, code = captureVerify(t, []string{"--root", dir, "--no-vet", "--strict", "--baseline-write"})
+	b, err := contracts.ReadBaseline(filepath.Join(dir, contracts.BaselineFileName))
+	if err != nil || code != 0 || b == nil || b.Total() != 0 {
+		t.Fatalf("baseline absorbed a deferral: %v %+v", err, b)
+	}
+}
+
+func TestDeferRejectsInvalidWithoutChangingSettings(t *testing.T) {
+	const original = "contracts:\n  strict: true\n"
+	dir := clitest.WriteModule(t, map[string]string{settings.FileName: original})
+	for _, args := range [][]string{
+		{"GOFASTR1401", "--route", "GET /orders", "--reason", "later"},
+		{"GOFASTR1902", "--route", "POST /orders", "--reason", "later"},
+		{"GOFASTR9999", "--route", "GET /orders", "--reason", "later"},
+		{"GOFASTR1101", "--route", "GET /*", "--reason", "later"},
+		{"GOFASTR1101", "--route", "/orders", "--reason", "later"},
+		{"GOFASTR1101", "--entity", "orders", "--reason", "later"},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "  "},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "a\nb"},
+		{"GOFASTR1101", "--route", "GET /orders", "--role", "user", "--reason", "later"},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "--clean"},
+		{"GOFASTR1101", "--route", "GET /orders", "--reason", "one", "--reason", "two"},
+		{"--clean", "--list"},
+	} {
+		if err := runDefer(append(args, "--root", dir)); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, settings.FileName))
+	if err != nil || string(data) != original {
+		t.Fatalf("settings changed: %s %v", data, err)
+	}
+}
+
+func TestDeferEditAndClean(t *testing.T) {
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	for _, initial := range []string{"", "contracts:\n", "contracts:\n    defer: [] # keep\n", "version: 1\r\ncontracts:\r\n  # keep\r\n  strict: true\r\ncodegen:\r\n  out: hello\r\n"} {
+		t.Run(initial, func(t *testing.T) {
+			checkDeferEdit(t, initial)
+
+		})
+	}
+}
+
+func TestFullAppSelectsOnlyRunnableRoots(t *testing.T) {
+	t.Setenv("GOFASTR_VERIFY_CHILD", "")
+	dir := t.TempDir()
+	check := func(want bool) {
+		t.Helper()
+		p, err := contracts.NewPass(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (verifyOptions{}).fullApp(p); got != want {
+			t.Fatalf("full app = %v, want %v", got, want)
+		}
+		for _, o := range []verifyOptions{{changed: true}, {noVet: true}, {rules: []string{"GOFASTR1101"}}, {fix: true}, {baselineWrite: true}} {
+			if o.fullApp(p) {
+				t.Fatalf("unexpected execution for %+v", o)
+			}
+		}
+	}
+	check(false)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	t.Setenv("GOFASTR_VERIFY_CHILD", "1")
+	check(false)
+}
+
+func TestRunningAppRequiresLocalDevAndSameDirectory(t *testing.T) {
+	dir := t.TempDir()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	base := "http://" + listener.Addr().String()
+	runs := []localrun.Record{
+		{Dir: dir, Dev: true, URL: "https://example.org"},
+		{Dir: dir, URL: base},
+		{Dir: t.TempDir(), Dev: true, URL: base},
+		{Dir: dir, Dev: true, URL: base},
+	}
+	if got := runningApp(dir, runs); got != runs[3].URL {
+		t.Fatalf("wrong server %s", got)
+	}
+	if got := runningApp(dir, runs[:3]); got != "" {
+		t.Fatalf("unexpected server %s", got)
+	}
+	_ = listener.Close()
+	if got := runningApp(dir, runs); got != "" {
+		t.Fatalf("used dead listener %s", got)
+	}
+}
+
+func TestAppTestsRefreshEvidenceAndPropagateFailures(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", dir)
+	t.Setenv("GOWORK", "off")
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.org/sample\ngo 1.24\n")
+	write("main.go", "package main\nfunc main(){}")
+	if err := os.Mkdir(filepath.Join(dir, ".gofastr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(semcov.FileName, `{"version":1,"routes":{"/removed":["GET"]}}`)
+	if err := runAppTests(dir); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := semcov.Read(dir); err != nil || len(m.Routes) != 0 {
+		t.Fatalf("old test credited %v, %v", m, err)
+	}
+	write("main_test.go", `package main
+import "testing"
+func TestFail(t *testing.T){t.Fatal("denial should return 403")}`)
+	if err := runAppTests(dir); err == nil || !strings.Contains(err.Error(), "denial should return 403") {
+		t.Fatalf("lost failed test: %v", err)
+	}
+}
+
+func checkDeferEdit(t *testing.T, initial string) {
+	t.Helper()
+	dir := clitest.WriteModule(t, map[string]string{"main.go": deferRoutes, "main_test.go": "package main\nconst url=\"/orders\"\n"})
+	path := filepath.Join(dir, settings.FileName)
+	if initial != "" {
+		if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if err := runDefer(append(args, "--root", dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("GOFASTR1003", "--route", "GET /orders", "--reason", "quote \" and # comment")
+	if err := runDefer([]string{"routing/untested-route", "--route", "GET /orders", "--reason", "duplicate", "--root", dir}); err == nil {
+		t.Fatal("duplicate via slug")
+	}
+	run("--clean")
+	cfg, err := contracts.LoadConfig(dir, "")
+	if err != nil || len(cfg.Deferrals) != 0 {
+		t.Fatalf("cleanup: %+v %v", cfg, err)
+	}
+	run("GOFASTR1101", "--route", "GET /orders", "--reason", "integration tests")
+	run("seo/missing-canonical", "--route", "/pricing", "--reason", "domain")
+	run("GOFASTR1003", "--route", "GET /orders", "--reason", "tests")
+	run("--clean")
+	cfg, err = contracts.LoadConfig(dir, "")
+	if err != nil || len(cfg.Deferrals) != 2 || cfg.Deferrals[0].RuleID != "GOFASTR1101" || cfg.Deferrals[1].RuleID != contracts.RuleSEOCanonical {
+		t.Fatalf("unverified requirement lost: %+v %v", cfg, err)
+	}
+	checkSettingsPreserved(t, path, initial)
+}
+func checkSettingsPreserved(t *testing.T, path, initial string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(initial, "# keep") && !strings.Contains(string(data), "# keep") {
+		t.Fatalf("comment lost: %s", data)
+	}
+	if strings.Contains(initial, "codegen:") && !strings.HasSuffix(string(data), "  strict: true\r\ncodegen:\r\n  out: hello\r\n") {
+		t.Fatalf("unrelated settings changed: %s", data)
 	}
 }

@@ -1,4 +1,4 @@
-.PHONY: analyze build build-all build-cmd build-examples csp-check embed-check test test-all test-pg test-pg-env test-pg-only test-race bench bench-sqlite bench-pg bench-pg-evidence bench-tier1 bench-tier2 bench-tier3 bench-tier4 bench-tier5 bench-tier6 bench-tier7 bench-tier8 bench-tier9 bench-techempower bench-overhead bench-resources bench-smoke lint repo-lint dupl mutate postgres-up postgres-down generate dev clean security security-full fuzz hooks install ollama-up ollama-down ollama-logs semantic-live
+.PHONY: analyze primitives build build-all build-cmd build-examples csp-check embed-check test test-all test-pg test-pg-env test-pg-only test-race bench bench-sqlite bench-pg bench-pg-evidence bench-tier1 bench-tier2 bench-tier3 bench-tier4 bench-tier5 bench-tier6 bench-tier7 bench-tier8 bench-tier9 bench-techempower bench-overhead bench-resources bench-smoke lint repo-lint dupl gocognit mutate postgres-up postgres-down generate dev clean security security-full fuzz hooks install ollama-up ollama-down ollama-logs semantic-live
 
 # ---- Build ----
 #
@@ -17,22 +17,11 @@ build-cmd: $(DIST_DIR)
 build-examples: csp-check embed-check $(DIST_DIR)
 	@SITE_VER=$$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//'); \
 	LDFLAGS=$$( [ -n "$$SITE_VER" ] && echo "-ldflags=-X=main.siteVersion=$$SITE_VER" ); \
-	for dir in examples/api-tour examples/blog examples/semantic-demo \
-	            examples/embed-demo examples/spa examples/static-site \
-	            examples/rtc-call examples/team-builder examples/webmcp-remote-assist examples/site \
-	            examples/hn; do \
+	for dir in examples/site examples/meridian; do \
 		name=$$(basename $$dir); \
 		echo "  building $$name → $(DIST_DIR)/examples/$$name"; \
 		go build $$LDFLAGS -o $(DIST_DIR)/examples/$$name ./$$dir || exit 1; \
 	done
-	@# ecommerce is the declaration-driven flagship: its app is scaffolded
-	@# from gofastr.yml into the owned app/ subpackage (output_dir: app — see
-	@# framework/ARCHITECTURE.md).
-	@# --force refreshes the committed scaffold from the current generator.
-	@echo "  scaffolding ecommerce from app spec"
-	@(cd examples/ecommerce && go run github.com/DonaldMurillo/gofastr/cmd/gofastr generate app gofastr.yml --force) || exit 1
-	@echo "  building ecommerce → $(DIST_DIR)/examples/ecommerce"
-	@go build -o $(DIST_DIR)/examples/ecommerce ./examples/ecommerce/app || exit 1
 
 build-all: csp-check embed-check build-cmd build-examples
 
@@ -78,30 +67,46 @@ red-tests:
 	@./scripts/red-tests.sh
 
 
-# Duplicate-code gate (issue #417): dupl over the repo's Go files
-# (threshold 100, test files included, examples/evals/testdata/*.gen.go
-# excluded), gated by scripts/dupl-baseline.txt: fails when the
-# clone-group count GROWS. Pay clones down and the count drops; accept
-# new debt deliberately with scripts/dupl.sh --rebaseline, committed
-# together with the change that moved the number.
+# Duplicate-code gate (issue #417): dupl over the repo's Go files, gated by
+# scripts/dupl-baseline.txt, which lists every accepted clone group with a
+# reason. Rules: primitives/tools/dupl/primitive.yml.
 dupl:
 	@./scripts/dupl.sh
 
-# Repo-local go/analysis analyzers (internal/analyzers): CLAUDE.md hard
-# rules as vet checks. Runs in CI's vet step and the pre-commit hook.
+# Cognitive-complexity gate: every function over the threshold is listed in
+# scripts/gocognit-baseline.txt, a listed score only falls, and a change that
+# edits a listed function brings it under. Rules:
+# primitives/tools/gocognit/primitive.yml.
+gocognit:
+	@./scripts/gocognit.sh
+
+# The primitives registry (primitives/): lint every reference, fail on stale
+# generated files.
+primitives:
+	go run ./cmd/primitives lint
+	go run ./cmd/primitives gen --check
+
+# Repo-local go/analysis analyzers (internal/analyzers): AGENTS.md hard
+# rules as vet checks. Runs in CI's vet step; the pre-push hook
+# runs them over the packages you changed, on the host OS.
 # Affected packages, except that a change under internal/analyzers or
 # cmd/vettool vets everything: a new rule can flag code nobody touched.
 # The host OS first, then windows and darwin (as CI does), so the
-# _windows.go / _darwin.go files are vetted too. affected runs as a built
+# _windows.go / _darwin.go files are vetted too. Those two passes vet only
+# the packages whose Go files are not the ones the first pass read
+# (-files-differ-from, cmd/affected): ANALYZE_HOST is the first pass's
+# environment as go reports it, cgo included. affected runs as a built
 # binary so its go list reads each GOOS's own files; `go run` would build
-# it for the target OS. The pre-commit hook runs the host OS only.
+# it for the target OS.
 ANALYZE_AFFECTED = -all-if-changed internal/analyzers/ -all-if-changed cmd/vettool/
+ANALYZE_HOST = GOOS=$(shell go env GOOS) GOARCH=$(shell go env GOARCH) CGO_ENABLED=$(shell go env CGO_ENABLED)
 analyze: $(DIST_DIR)
-	go build -o $(DIST_DIR)/vettool ./cmd/vettool
+	go build -buildvcs=false -o $(DIST_DIR)/vettool ./cmd/vettool
 	go build -o $(DIST_DIR)/affected ./cmd/affected
 	$(DIST_DIR)/affected $(ANALYZE_AFFECTED) -- go vet -vettool=$(DIST_DIR)/vettool
-	CGO_ENABLED=0 GOOS=windows $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -- go vet -vettool=$(DIST_DIR)/vettool
-	CGO_ENABLED=0 GOOS=darwin $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -- go vet -vettool=$(DIST_DIR)/vettool
+	CGO_ENABLED=0 GOOS=windows $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -files-differ-from "$(ANALYZE_HOST)" -- go vet -vettool=$(DIST_DIR)/vettool
+	CGO_ENABLED=0 GOOS=darwin $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -files-differ-from "$(ANALYZE_HOST)" -- go vet -vettool=$(DIST_DIR)/vettool
+	CGO_ENABLED=0 GOOS=js GOARCH=wasm $(DIST_DIR)/affected $(ANALYZE_AFFECTED) -files-differ-from "$(ANALYZE_HOST)" -match '/sqlite/|/internal/(jspromise|jshost)$$' -- go vet -vettool=$(DIST_DIR)/vettool
 
 # Run framework tests against Postgres via TEST_POSTGRES_DSN. Set the DSN to
 # point at a local PG you don't mind us creating per-test schemas in.
@@ -196,10 +201,10 @@ bench-sqlite: $(BENCH_OUT)
 		-count=$(BENCH_COUNT) -timeout=$(BENCH_TIMEOUT) $(BENCH_PKGS) | tee $(BENCH_OUT)/sqlite.txt
 
 bench-pg: $(BENCH_OUT)
-	@if [ -z "$$TEST_POSTGRES_DSN" ] && ! command -v docker >/dev/null 2>&1; then \
-		echo "✗ Need TEST_POSTGRES_DSN or Docker for Postgres benchmarks"; exit 1; \
+	@if [ -z "$$TEST_POSTGRES_DSN" ]; then \
+		echo "✗ Need TEST_POSTGRES_DSN for Postgres benchmarks: make postgres-up starts one and prints it"; exit 1; \
 	fi
-	go test -run=^$$ -bench=postgres -benchmem -benchtime=$(BENCHTIME) -count=$(BENCH_COUNT) \
+	go test -run=^$$ -bench=/postgres -benchmem -benchtime=$(BENCHTIME) -count=$(BENCH_COUNT) \
 		-timeout=$(BENCH_TIMEOUT) $(BENCH_PKGS) | tee $(BENCH_OUT)/pg.txt
 
 bench-pg-evidence: $(BENCH_OUT)
@@ -299,6 +304,12 @@ dev:
 
 clean:
 	rm -rf $(DIST_DIR)/ bin/ gen/ .gofastr/
+	@# A bare `go build ./cmd/x` or `./examples/x` drops its binary in the
+	@# repo root, and screenshots leave *.png there. A root *.db can be an
+	@# app's dev data, so it stays.
+	@for f in $(notdir $(patsubst %/main.go,%,$(wildcard cmd/*/main.go examples/*/main.go internal/testapps/*/main.go))) *.png; do \
+		[ -f "$$f" ] && ! git ls-files -- ":(literal)$$f" | grep -qxF "$$f" && rm -f -- "$$f"; \
+	done; true
 	@# The coverage manifests cmd/affected keeps outside the module. The
 	@# variable is cleared so an exported override is never deleted.
 	@d="$$(GOFASTR_AXE_COVERAGE_DIR= go run ./cmd/affected -coverage-dir)"; [ -z "$$d" ] || rm -rf "$$d"
@@ -353,18 +364,18 @@ secret-scan:
 		'Dockerfile' '*/Dockerfile' 'Dockerfile.*' '*/Dockerfile.*' \
 		'Makefile' '*/Makefile' \
 		| grep -v -E '(^|/)(node_modules|vendor|testdata/fixtures)/' || true); do \
-		for pattern in 'BEGIN RSA PRIVATE KEY' 'BEGIN PRIVATE KEY' 'BEGIN OPENSSH PRIVATE KEY' \
-			'(password|passwd|secret_key|api[-_]?key)(["'"'"']?\s*={1,2}|\s*:)\s*["'"'"'][A-Za-z0-9+/_.-]{8,}["'"'"']' \
-			'sk_(live|test)_[A-Za-z0-9]{10,}' 'ghp_[A-Za-z0-9]{36}' 'AKIA[0-9A-Z]{16}' 'xoxb-[0-9A-Za-z-]{10,}'; do \
-			matches=$$(grep -n -i -E "$$pattern" "$$file" 2>/dev/null | grep -v -E "not-a-secret:|nosecret:|for pattern in" || true); \
-			if [ -n "$$matches" ]; then \
-				found="$$found\n  $$file: $$matches"; \
-			fi; \
+		lines=$$(grep -niE -e 'BEGIN (RSA |OPENSSH )?PRIVATE KEY' \
+			-e '(password|passwd|secret_key|api[-_]?key)(["'"'"']?[[:space:]]*={1,2}|[[:space:]]*:)[[:space:]]*["'"'"'][A-Za-z0-9+/_.-]{8,}["'"'"']' \
+			-e 'sk_(live|test)_[A-Za-z0-9]{10,}' -e 'ghp_[A-Za-z0-9]{36}' \
+			-e 'AKIA[0-9A-Z]{16}' -e 'xoxb-[0-9A-Za-z-]{10,}' -- "$$file" 2>/dev/null \
+			| awk -F: '/^[0-9]+:/ && !/not-a-secret:|nosecret:/ {print $$1}'); \
+		for line in $$lines; do \
+			if [ -z "$$found" ]; then echo "✗ Potential secrets found:"; fi; \
+			found=yes; \
+			printf '  %s:%s\n' "$$file" "$$line"; \
 		done; \
 	done; \
 	if [ -n "$$found" ]; then \
-		echo "✗ Potential secrets found:"; \
-		printf '%b\n' "$$found"; \
 		exit 1; \
 	fi
 	@echo "  ✓ No secrets detected"
@@ -398,7 +409,8 @@ fuzz:
 		"framework/pagination FuzzDecodeMultiCursor" \
 		"framework/dsl FuzzParseDSL" \
 		"core/markdown FuzzRenderHTML" \
-		"framework/filter FuzzParseFilters"; do \
+		"framework/filter FuzzParseFilters" \
+		"framework/crud FuzzReadScopeSQLMatchesEvents"; do \
 		set -- $$t; \
 		echo "  → fuzzing $$2 ($$1) for $(FUZZTIME)"; \
 		go test ./$$1/ -run='^$$' -fuzz="^$$2$$" -fuzztime=$(FUZZTIME) \

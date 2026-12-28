@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -14,15 +15,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
 )
 
-// configMatchers walks gofastr.yml (and every *.gofastr.yml beside it)
-// through the YAML parser. A missing file is not an error: there is
-// nothing to match.
 func (e *engine) configMatchers() {
 	if len(e.configNotes) == 0 {
 		return
 	}
 	entries, err := fs.ReadDir(e.appFS, ".")
 	if err != nil {
+		e.noteUnscanned(".", "unreadable: "+err.Error())
 		return
 	}
 	names := []string{"gofastr.yml"}
@@ -33,14 +32,15 @@ func (e *engine) configMatchers() {
 	}
 	sort.Strings(names[1:])
 	for _, name := range names {
-		data, err := e.appRoot.ReadFile(name)
+		data, err := e.readFile(name)
 		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) || name != "gofastr.yml" {
+				e.noteUnscanned(name, "unreadable: "+err.Error())
+			}
 			continue
 		}
 		doc, err := coreyaml.Parse(string(data))
 		if err != nil {
-			// No config note can read it: say so, or every one of them
-			// reads "nothing found" over a file nobody looked at.
 			e.noteUnscanned(name, "did not parse: "+err.Error())
 			continue
 		}
@@ -52,9 +52,6 @@ func (e *engine) configMatchers() {
 	}
 }
 
-// configWalk descends one key segment; "*" matches any one map key or
-// list item. The matched node's line is the hit; a Value regexp must
-// match the scalar's source text, and a Refused policy must refuse it.
 func (e *engine) configWalk(n *upgrade.Note, cm upgrade.ConfigMatch, node *coreyaml.Node, segs, walked []string, file string) {
 	if node == nil {
 		return
@@ -95,8 +92,6 @@ func (e *engine) configWalk(n *upgrade.Note, cm upgrade.ConfigMatch, node *corey
 	}
 }
 
-// scalarText renders a scalar the way it was written; the parser keeps
-// strings verbatim and other kinds as their source spelling.
 func scalarText(v any) string {
 	if s, ok := v.(string); ok {
 		return s

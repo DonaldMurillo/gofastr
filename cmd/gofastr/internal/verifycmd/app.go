@@ -167,19 +167,8 @@ func startPreview(root string) (string, func(), error) {
 		}
 	}()
 	exe := filepath.Join(dir, "preview.exe")
-	build := exec.CommandContext(ctx, "go", "build", "-o", exe, ".")
-	build.Dir = root
-	build.WaitDelay = 5 * time.Second
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", nil, fmt.Errorf("go build: %w\n%s", err, out)
-	}
-	for _, name := range []string{"static", "pages", "public"} {
-		src := filepath.Join(root, name)
-		if st, err := os.Lstat(src); err == nil && st.IsDir() {
-			if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(src)); err != nil {
-				return "", nil, err
-			}
-		}
+	if err := buildPreview(ctx, exe, dir, root); err != nil {
+		return "", nil, err
 	}
 	child = exec.CommandContext(ctx, exe)
 	child.Dir = dir
@@ -202,25 +191,52 @@ func startPreview(root string) (string, func(), error) {
 		exitErr = child.Wait()
 		close(done)
 	}()
+	base, err := waitPreview(ctx, dir, child.Process.Pid, done, &exitErr)
+	if err != nil {
+		return "", nil, err
+	}
+	ready = true
+	return base, stop, nil
+}
+
+func buildPreview(ctx context.Context, exe, dir, root string) error {
+	build := exec.CommandContext(ctx, "go", "build", "-o", exe, ".")
+	build.Dir = root
+	build.WaitDelay = 5 * time.Second
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("go build: %w\n%s", err, out)
+	}
+	for _, name := range []string{"static", "pages", "public"} {
+		src := filepath.Join(root, name)
+		if st, err := os.Lstat(src); err == nil && st.IsDir() {
+			if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(src)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{}, exitErr *error) (string, error) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		runs, err := localrun.List()
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
 		for _, r := range runs {
-			if r.PID == child.Process.Pid {
+			if r.PID == pid {
 				if base := runningApp(dir, []localrun.Record{r}); base != "" {
-					ready = true
-					return base, stop, nil
+
+					return base, nil
 				}
 			}
 		}
 		select {
 		case <-done:
-			return "", nil, fmt.Errorf("app exited before registering a listener (%v)", exitErr)
+			return "", fmt.Errorf("app exited before registering a listener (%v)", *exitErr)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return "", nil, fmt.Errorf("no loopback dev listener registered within 30s")
+	return "", fmt.Errorf("no loopback dev listener registered within 30s")
 }

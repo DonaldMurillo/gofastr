@@ -18,7 +18,6 @@ import (
 	"time"
 )
 
-// rangeBody is 1000 patterned bytes, so a wrong offset shows up in the body.
 func rangeBody() []byte {
 	b := make([]byte, 1000)
 	for i := range b {
@@ -27,19 +26,14 @@ func rangeBody() []byte {
 	return b
 }
 
-// rangeHandlers serves rangeBody as clip.mp4 from a disk FS (the *os.Root
-// branch) and from an in-memory FS (the plain fs.FS branch).
 func rangeHandlers(t *testing.T) map[string]http.Handler {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "clip.mp4"), rangeBody(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mem := fstest.MapFS{"clip.mp4": &fstest.MapFile{Data: rangeBody(), ModTime: time.Unix(1_700_000_000, 0)}}
-	return map[string]http.Handler{
-		"disk":   Handler(Config{FS: os.DirFS(dir)}),
-		"memory": Handler(Config{FS: mem}),
-	}
+	mem := fstest.MapFS{"clip.mp4": {Data: rangeBody(), ModTime: time.Unix(1_700_000_000, 0)}}
+	return map[string]http.Handler{"disk": Handler(Config{FS: os.DirFS(dir)}), "memory": Handler(Config{FS: mem})}
 }
 
 func serveWith(h http.Handler, method, target string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -52,37 +46,46 @@ func serveWith(h http.Handler, method, target string, hdr map[string]string) *ht
 	return rec
 }
 
+func serveWithMulti(h http.Handler, method, target string, hdr http.Header) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	for k, vals := range hdr {
+		for _, v := range vals {
+			req.Header.Add(k, v)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func assertRange206(t *testing.T, h http.Handler, rng, contentRange string, want []byte) {
+	t.Helper()
+	rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": rng})
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("Range %s: status %d, want 206", rng, rec.Code)
+	}
+	if rec.Header().Get("Content-Range") != contentRange || rec.Header().Get("Content-Length") != strconv.Itoa(len(want)) {
+		t.Errorf("Range %s: headers CR=%q CL=%q", rng, rec.Header().Get("Content-Range"), rec.Header().Get("Content-Length"))
+	}
+	if !bytes.Equal(rec.Body.Bytes(), want) || rec.Header().Get("Content-Type") != "video/mp4" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("Range %s: body/type/nosniff mismatch", rng)
+	}
+}
+
 func TestRangeAnswers206(t *testing.T) {
 	body := rangeBody()
+	cases := []struct {
+		rng, contentRange string
+		want              []byte
+	}{
+		{"bytes=0-99", "bytes 0-99/1000", body[:100]},
+		{"bytes=900-", "bytes 900-999/1000", body[900:]},
+		{"bytes=-10", "bytes 990-999/1000", body[990:]},
+	}
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
-			for _, tc := range []struct {
-				rng, contentRange string
-				want              []byte
-			}{
-				{"bytes=0-99", "bytes 0-99/1000", body[:100]},
-				{"bytes=900-", "bytes 900-999/1000", body[900:]},
-				{"bytes=-10", "bytes 990-999/1000", body[990:]},
-			} {
-				rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": tc.rng})
-				if rec.Code != http.StatusPartialContent {
-					t.Fatalf("Range %s: status %d, want 206", tc.rng, rec.Code)
-				}
-				if got := rec.Header().Get("Content-Range"); got != tc.contentRange {
-					t.Errorf("Range %s: Content-Range %q, want %q", tc.rng, got, tc.contentRange)
-				}
-				if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(tc.want)) {
-					t.Errorf("Range %s: Content-Length %q, want %d", tc.rng, got, len(tc.want))
-				}
-				if !bytes.Equal(rec.Body.Bytes(), tc.want) {
-					t.Errorf("Range %s: body is not the requested slice", tc.rng)
-				}
-				if got := rec.Header().Get("Content-Type"); got != "video/mp4" {
-					t.Errorf("Range %s: Content-Type %q, want video/mp4", tc.rng, got)
-				}
-				if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-					t.Errorf("Range %s: nosniff missing on a 206", tc.rng)
-				}
+			for _, tc := range cases {
+				assertRange206(t, h, tc.rng, tc.contentRange, tc.want)
 			}
 		})
 	}
@@ -91,18 +94,9 @@ func TestRangeAnswers206(t *testing.T) {
 func TestFullGETAdvertisesRanges(t *testing.T) {
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
-			rec := serveWith(h, http.MethodGet, "/clip.mp4", nil)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status %d, want 200", rec.Code)
-			}
-			if got := rec.Header().Get("Accept-Ranges"); got != "bytes" {
-				t.Errorf("Accept-Ranges %q, want bytes", got)
-			}
-			if got := rec.Header().Get("Content-Length"); got != "1000" {
-				t.Errorf("Content-Length %q, want 1000", got)
-			}
-			if !bytes.Equal(rec.Body.Bytes(), rangeBody()) {
-				t.Error("full body differs from the file")
+			rec := doGet(h, "/clip.mp4")
+			if rec.Code != http.StatusOK || rec.Header().Get("Accept-Ranges") != "bytes" || rec.Header().Get("Content-Length") != "1000" || !bytes.Equal(rec.Body.Bytes(), rangeBody()) {
+				t.Fatalf("full GET mismatch: %d AR=%q CL=%q", rec.Code, rec.Header().Get("Accept-Ranges"), rec.Header().Get("Content-Length"))
 			}
 		})
 	}
@@ -112,117 +106,86 @@ func TestUnsatisfiableRangeIs416(t *testing.T) {
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
 			rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=5000-6000"})
-			if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-				t.Fatalf("status %d, want 416", rec.Code)
-			}
-			if got := rec.Header().Get("Content-Range"); got != "bytes */1000" {
-				t.Errorf("Content-Range %q, want bytes */1000", got)
+			if rec.Code != http.StatusRequestedRangeNotSatisfiable || rec.Header().Get("Content-Range") != "bytes */1000" {
+				t.Fatalf("got %d CR=%q, want 416 bytes */1000", rec.Code, rec.Header().Get("Content-Range"))
 			}
 		})
 	}
 }
 
 func TestMultiRangeIsMultipart(t *testing.T) {
+	re := regexp.MustCompile(`^multipart/byteranges; boundary=`)
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
 			rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=0-9,100-109"})
-			if rec.Code != http.StatusPartialContent {
-				t.Fatalf("status %d, want 206", rec.Code)
-			}
-			if ct := rec.Header().Get("Content-Type"); !regexp.MustCompile(`^multipart/byteranges; boundary=`).MatchString(ct) {
-				t.Errorf("Content-Type %q, want multipart/byteranges", ct)
+			if rec.Code != http.StatusPartialContent || !re.MatchString(rec.Header().Get("Content-Type")) {
+				t.Fatalf("got %d CT=%q", rec.Code, rec.Header().Get("Content-Type"))
 			}
 		})
 	}
 }
 
-// If-Range resumes a download only while the file is unchanged: a stale
-// validator gets the whole file, never a slice of a different revision.
 func TestIfRangeResumesOnlyUnchanged(t *testing.T) {
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
-			etag := serveWith(h, http.MethodGet, "/clip.mp4", nil).Header().Get("ETag")
+			etag := doGet(h, "/clip.mp4").Header().Get("ETag")
 			if etag == "" {
-				t.Fatal("no ETag on the full response")
+				t.Fatal("no ETag")
 			}
-			rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=500-", "If-Range": etag})
-			if rec.Code != http.StatusPartialContent {
-				t.Errorf("current If-Range: status %d, want 206", rec.Code)
+			if rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=500-", "If-Range": etag}); rec.Code != http.StatusPartialContent {
+				t.Errorf("current If-Range: %d, want 206", rec.Code)
 			}
-			rec = serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=500-", "If-Range": `"stale"`})
-			if rec.Code != http.StatusOK || rec.Body.Len() != 1000 {
-				t.Errorf("stale If-Range: status %d with %d bytes, want 200 with 1000", rec.Code, rec.Body.Len())
+			if rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=500-", "If-Range": `"stale"`}); rec.Code != http.StatusOK || rec.Body.Len() != 1000 {
+				t.Errorf("stale If-Range: %d len=%d", rec.Code, rec.Body.Len())
 			}
 		})
 	}
 }
 
-// RFC 9110 §14.2 defines Range for GET only; a HEAD ignores it and
-// describes the full file.
 func TestHeadIgnoresRange(t *testing.T) {
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
 			for _, hdr := range []map[string]string{nil, {"Range": "bytes=0-99"}} {
 				rec := serveWith(h, http.MethodHead, "/clip.mp4", hdr)
-				if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
-					t.Errorf("HEAD %v: status %d with %d body bytes, want 200 and none", hdr, rec.Code, rec.Body.Len())
-				}
-				if got := rec.Header().Get("Content-Length"); got != "1000" {
-					t.Errorf("HEAD %v: Content-Length %q, want 1000", hdr, got)
-				}
-				if got := rec.Header().Get("Content-Range"); got != "" {
-					t.Errorf("HEAD %v: Content-Range %q, want none", hdr, got)
+				if rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("Content-Length") != "1000" || rec.Header().Get("Content-Range") != "" {
+					t.Errorf("HEAD %v: %d len=%d CL=%q CR=%q", hdr, rec.Code, rec.Body.Len(), rec.Header().Get("Content-Length"), rec.Header().Get("Content-Range"))
 				}
 			}
 		})
 	}
 }
 
-// A conditional GET that matches still answers 304 before any range logic.
 func TestRangeWithMatchingETagIs304(t *testing.T) {
 	for name, h := range rangeHandlers(t) {
 		t.Run(name, func(t *testing.T) {
-			etag := serveWith(h, http.MethodGet, "/clip.mp4", nil).Header().Get("ETag")
-			rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=0-9", "If-None-Match": etag})
-			if rec.Code != http.StatusNotModified {
+			etag := doGet(h, "/clip.mp4").Header().Get("ETag")
+			if rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=0-9", "If-None-Match": etag}); rec.Code != http.StatusNotModified {
 				t.Errorf("status %d, want 304", rec.Code)
 			}
 		})
 	}
 }
 
-// The 404 page is not the resource the client asked for, so a Range or
-// a precondition aimed at the missing URL must not slice or 412 it.
 func TestNotFoundPageIgnoresRange(t *testing.T) {
-	fsys := fstest.MapFS{"404.html": &fstest.MapFile{Data: []byte("<h1>gone</h1>")}}
-	h := Handler(Config{FS: fsys, NotFoundFile: "404.html"})
+	h := Handler(Config{FS: fstest.MapFS{"404.html": {Data: []byte("<h1>gone</h1>")}}, NotFoundFile: "404.html"})
 	for _, hdr := range []map[string]string{
 		{"Range": "bytes=0-3"},
 		{"If-Match": `"nope"`},
 		{"If-Unmodified-Since": "Mon, 02 Jan 2006 15:04:05 GMT"},
 	} {
 		rec := serveWith(h, http.MethodGet, "/missing.mp4", hdr)
-		if rec.Code != http.StatusNotFound || rec.Body.String() != "<h1>gone</h1>" {
-			t.Errorf("%v: status %d body %q, want 404 with the full page", hdr, rec.Code, rec.Body.String())
-		}
-		if got := rec.Header().Get("Accept-Ranges"); got != "" {
-			t.Errorf("%v: Accept-Ranges %q on the 404 page, want none", hdr, got)
+		if rec.Code != http.StatusNotFound || rec.Body.String() != "<h1>gone</h1>" || rec.Header().Get("Accept-Ranges") != "" {
+			t.Errorf("%v: %d %q AR=%q", hdr, rec.Code, rec.Body.String(), rec.Header().Get("Accept-Ranges"))
 		}
 	}
 }
 
-// bigFile is a seekable synthetic file of zeros that counts the bytes
-// read from it. A handle that reads before it ever seeks is the
-// background hash (ServeContent seeks first), and it waits on hold.
 type bigFile struct {
-	size, off int64
-	modTime   time.Time
-	read      int64
-	hold      chan struct{}
-	seeked    bool
-	// laterMod, when set, becomes the modtime once the last byte is read:
-	// a file rewritten while it was being hashed.
-	laterMod time.Time
+	size, off, read int64
+	modTime         time.Time
+	laterMod        time.Time
+	hold            chan struct{}
+	seeked          bool
 }
 
 type bigInfo struct {
@@ -230,15 +193,15 @@ type bigInfo struct {
 	modTime time.Time
 }
 
-func (i bigInfo) Name() string       { return "big.mp4" }
-func (i bigInfo) Size() int64        { return i.size }
-func (i bigInfo) Mode() fs.FileMode  { return 0o644 }
-func (i bigInfo) ModTime() time.Time { return i.modTime }
-func (i bigInfo) IsDir() bool        { return false }
-func (i bigInfo) Sys() any           { return nil }
-
+func (i bigInfo) Name() string                { return "big.mp4" }
+func (i bigInfo) Size() int64                 { return i.size }
+func (i bigInfo) Mode() fs.FileMode           { return 0o644 }
+func (i bigInfo) ModTime() time.Time          { return i.modTime }
+func (i bigInfo) IsDir() bool                 { return false }
+func (i bigInfo) Sys() any                    { return nil }
 func (f *bigFile) Stat() (fs.FileInfo, error) { return bigInfo{f.size, f.modTime}, nil }
 func (f *bigFile) Close() error               { return nil }
+
 func (f *bigFile) Read(p []byte) (int, error) {
 	if f.hold != nil && !f.seeked {
 		<-f.hold
@@ -292,9 +255,19 @@ func (b bigFS) Open(name string) (fs.File, error) {
 	return f, nil
 }
 
-// Hashing a multi-GB video for its ETag read the whole file before the
-// first byte went out. A large file now answers at once with no ETag and
-// is hashed off the request path; later requests carry the content hash.
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+func pollETag(h http.Handler, path string) string {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if etag := serveWith(h, http.MethodHead, path, nil).Header().Get("ETag"); etag != "" {
+			return etag
+		}
+	}
+	return ""
+}
+
 func TestLargeFileHashesOffRequest(t *testing.T) {
 	size := int64(largeFileETagThreshold + 1)
 	fsys := newBigFS(size, time.Unix(1_700_000_000, 0))
@@ -307,40 +280,23 @@ func TestLargeFileHashesOffRequest(t *testing.T) {
 	fsys.mu.Lock()
 	first := (*fsys.opened)[0]
 	fsys.mu.Unlock()
-	if got := first.read; got > 100 {
-		t.Errorf("request read %d bytes to answer a 100-byte range; the ETag hashed the file inline", got)
+	if first.read > 100 || rec.Header().Get("ETag") != "" {
+		t.Errorf("read=%d ETag=%q before background hash", first.read, rec.Header().Get("ETag"))
 	}
-	if got := rec.Header().Get("ETag"); got != "" {
-		t.Errorf("ETag %s before the background hash finished, want none", got)
+	if r := serveWith(h, http.MethodGet, "/big.mp4", map[string]string{"Range": "bytes=0-9", "If-Range": `"guess"`}); r.Code != http.StatusOK {
+		t.Errorf("If-Range while hashing: %d, want 200", r.Code)
 	}
-	// With no ETag yet, an If-Range ETag cannot be confirmed: whole file.
-	rec = serveWith(h, http.MethodGet, "/big.mp4", map[string]string{"Range": "bytes=0-9", "If-Range": `"guess"`})
-	if rec.Code != http.StatusOK {
-		t.Errorf("If-Range while hashing: status %d, want 200", rec.Code)
-	}
-
 	close(fsys.hold)
 	want, _ := hashETag(io.LimitReader(zeroReader{}, size))
-	var etag string
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if etag = serveWith(h, http.MethodHead, "/big.mp4", nil).Header().Get("ETag"); etag != "" {
-			break
-		}
-	}
+	etag := pollETag(h, "/big.mp4")
 	if etag != want {
-		t.Fatalf("ETag after the background hash: %q, want the content hash %s", etag, want)
+		t.Fatalf("ETag = %q, want %s", etag, want)
 	}
-	rec = serveWith(h, http.MethodGet, "/big.mp4", map[string]string{"Range": "bytes=10-19", "If-Range": etag})
-	if rec.Code != http.StatusPartialContent {
-		t.Errorf("If-Range with the content hash: status %d, want 206", rec.Code)
+	if r := serveWith(h, http.MethodGet, "/big.mp4", map[string]string{"Range": "bytes=10-19", "If-Range": etag}); r.Code != http.StatusPartialContent {
+		t.Errorf("If-Range with content hash: %d, want 206", r.Code)
 	}
 }
 
-type zeroReader struct{}
-
-func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
-
-// waitIdle waits for every background hash on c to finish.
 func waitIdle(t *testing.T, c *digestCache) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -353,8 +309,6 @@ func waitIdle(t *testing.T, c *digestCache) {
 	t.Fatal("background hash still running after 10s")
 }
 
-// A file replaced between the request's open and the background open must
-// not lend its digest to the revision the request saw.
 func TestBackgroundHashSkipsReplacedFile(t *testing.T) {
 	mod := time.Unix(1_700_000_000, 0)
 	for _, tc := range []struct {
@@ -375,38 +329,29 @@ func TestBackgroundHashSkipsReplacedFile(t *testing.T) {
 			if _, ok := c.done.Load(key); ok != tc.want {
 				t.Errorf("digest stored = %v, want %v", ok, tc.want)
 			}
-			// A file already replaced is not worth reading: for a
-			// multi-GB video that is the whole cost this hash avoids.
 			if tc.bgMod != mod && f.read != 0 {
-				t.Errorf("read %d bytes of a file already replaced, want 0", f.read)
+				t.Errorf("read %d bytes of replaced file", f.read)
 			}
 		})
 	}
 }
 
-// Every slot busy means no new goroutine: the request moves on and a
-// later one retries.
 func TestBackgroundHashRespectsSlots(t *testing.T) {
 	c := newDigestCache()
 	for range backgroundHashSlots {
 		c.slots <- struct{}{}
 	}
 	opened := false
-	c.hashInBackground(digestKey{name: "x"}, func() (fs.File, error) {
-		opened = true
-		return nil, fs.ErrNotExist
-	})
+	c.hashInBackground(digestKey{name: "x"}, func() (fs.File, error) { opened = true; return nil, fs.ErrNotExist })
 	time.Sleep(20 * time.Millisecond)
 	if opened {
 		t.Error("hash started with every slot busy")
 	}
 	if _, ok := c.inflight.Load(digestKey{name: "x"}); ok {
-		t.Error("key left in flight with no hash running, so no later request retries it")
+		t.Error("key left in flight with no hash running")
 	}
 }
 
-// conditionalHandlers serve the same file, with a sub-second modtime, from
-// the *os.Root branch, an in-memory FS, and a non-seekable FS.
 func conditionalHandlers(t *testing.T) map[string]http.Handler {
 	t.Helper()
 	mod := time.Unix(1_700_000_000, 500_000_000)
@@ -418,7 +363,7 @@ func conditionalHandlers(t *testing.T) map[string]http.Handler {
 	if err := os.Chtimes(p, mod, mod); err != nil {
 		t.Fatal(err)
 	}
-	mem := fstest.MapFS{"clip.mp4": &fstest.MapFile{Data: rangeBody(), ModTime: mod}}
+	mem := fstest.MapFS{"clip.mp4": {Data: rangeBody(), ModTime: mod}}
 	return map[string]http.Handler{
 		"disk":         Handler(Config{FS: os.DirFS(dir)}),
 		"memory":       Handler(Config{FS: mem}),
@@ -426,13 +371,10 @@ func conditionalHandlers(t *testing.T) map[string]http.Handler {
 	}
 }
 
-// RFC 9110 §13.2.2: If-Match and If-Unmodified-Since are evaluated before
-// If-None-Match, so a failed If-Match is a 412 even when If-None-Match
-// matches. Both branches answer alike.
 func TestPreconditionOrder(t *testing.T) {
 	for name, h := range conditionalHandlers(t) {
 		t.Run(name, func(t *testing.T) {
-			full := serveWith(h, http.MethodGet, "/clip.mp4", nil)
+			full := doGet(h, "/clip.mp4")
 			etag, lastMod := full.Header().Get("ETag"), full.Header().Get("Last-Modified")
 			for _, tc := range []struct {
 				name string
@@ -455,11 +397,100 @@ func TestPreconditionOrder(t *testing.T) {
 	}
 }
 
-// rewindOnlyFS hands out files whose Seek supports only SeekStart, which
-// is all the handler needed before ServeContent; ServeContent also seeks
-// to the end.
-type rewindOnlyFS struct{ inner fs.FS }
+func checkIfNoneMatchHelper(t *testing.T) {
+	t.Helper()
+	const etag = `"abc123"`
+	for _, tc := range []struct {
+		name string
+		vals []string
+		want bool
+	}{
+		{"split match", []string{`"other"`, etag}, true},
+		{"split weak match", []string{`"other"`, "W/" + etag}, true},
+		{"split blank first line", []string{"", etag}, true},
+		{"split wildcard", []string{`"other"`, "*"}, true},
+		{"split malformed before wildcard", []string{"junk", "*"}, false},
+		{"split miss", []string{`"a"`, `"b"`}, false},
+		{"split all blank", []string{"", ""}, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		for _, v := range tc.vals {
+			req.Header.Add("If-None-Match", v)
+		}
+		if got := IfNoneMatch(req, etag); got != tc.want {
+			t.Errorf("%s: IfNoneMatch = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
 
+func TestSplitETagPreconditionHeaders(t *testing.T) {
+	past := "Mon, 02 Jan 2006 15:04:05 GMT"
+	for name, h := range conditionalHandlers(t) {
+		t.Run(name, func(t *testing.T) {
+			full := doGet(h, "/clip.mp4")
+			runSplitPreconditionCases(t, h, full.Header().Get("ETag"), full.Header().Get("Last-Modified"), past, name != "non-seekable")
+		})
+	}
+	t.Run("IfNoneMatch helper", checkIfNoneMatchHelper)
+}
+
+func TestBlankETagPreconditionsFallBackToDates(t *testing.T) {
+	for name, h := range conditionalHandlers(t) {
+		t.Run(name, func(t *testing.T) {
+			lastMod := doGet(h, "/clip.mp4").Header().Get("Last-Modified")
+			for _, tc := range []struct {
+				name string
+				hdr  http.Header
+				want int
+			}{
+				{"single blank If-Match", http.Header{"If-Match": {" \t"}}, http.StatusOK},
+				{"blank If-Match with current date", http.Header{"If-Match": {" \t", " "}, "If-Unmodified-Since": {lastMod}}, http.StatusOK},
+				{"blank If-Match with stale date", http.Header{"If-Match": {" \t"}, "If-Unmodified-Since": {"Mon, 02 Jan 2006 15:04:05 GMT"}}, http.StatusPreconditionFailed},
+				{"single blank If-None-Match", http.Header{"If-None-Match": {" \t"}, "If-Modified-Since": {lastMod}}, http.StatusNotModified},
+				{"multiple blank If-None-Match", http.Header{"If-None-Match": {" \t", " "}, "If-Modified-Since": {lastMod}}, http.StatusNotModified},
+			} {
+				if got := serveWithMulti(h, http.MethodGet, "/clip.mp4", tc.hdr).Code; got != tc.want {
+					t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func runSplitPreconditionCases(t *testing.T, h http.Handler, etag, lastMod, past string, seekable bool) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		hdr  http.Header
+		want int
+	}{
+		{"If-Match split match", http.Header{"If-Match": {`"other"`, etag}}, http.StatusOK},
+		{"If-Match blank then stale", http.Header{"If-Match": {"", `"other"`}}, http.StatusPreconditionFailed},
+		{"If-Match blank then match", http.Header{"If-Match": {"", etag}}, http.StatusOK},
+		{"If-Match split wildcard", http.Header{"If-Match": {`"other"`, "*"}}, http.StatusOK},
+		{"If-Match malformed then wildcard", http.Header{"If-Match": {"junk", "*"}}, http.StatusPreconditionFailed},
+		{"If-Match split beats unmodified-since", http.Header{"If-Match": {`"other"`, etag}, "If-Unmodified-Since": {past}}, http.StatusOK},
+		{"If-Match all blank ignored", http.Header{"If-Match": {"", ""}}, http.StatusOK},
+		{"If-None-Match split match", http.Header{"If-None-Match": {`"other"`, etag}}, http.StatusNotModified},
+		{"If-None-Match split weak match", http.Header{"If-None-Match": {`"other"`, "W/" + etag}}, http.StatusNotModified},
+		{"If-None-Match blank then match", http.Header{"If-None-Match": {"", etag}}, http.StatusNotModified},
+		{"If-None-Match split wildcard", http.Header{"If-None-Match": {`"other"`, "*"}}, http.StatusNotModified},
+		{"If-None-Match split miss beats modified-since", http.Header{"If-None-Match": {`"a"`, `"b"`}, "If-Modified-Since": {lastMod}}, http.StatusOK},
+		{"If-None-Match all blank ignored", http.Header{"If-None-Match": {"", ""}}, http.StatusOK},
+	} {
+		if got := serveWithMulti(h, http.MethodGet, "/clip.mp4", tc.hdr).Code; got != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	if seekable {
+		rec := serveWithMulti(h, http.MethodGet, "/clip.mp4", http.Header{"If-Match": {`"other"`, etag}, "Range": {"bytes=0-9"}})
+		if rec.Code != http.StatusPartialContent || rec.Body.Len() != 10 {
+			t.Errorf("If-Match split + Range: %d len=%d", rec.Code, rec.Body.Len())
+		}
+	}
+}
+
+type rewindOnlyFS struct{ inner fs.FS }
 type rewindOnlyFile struct{ fs.File }
 
 func (f rewindOnlyFile) Seek(off int64, whence int) (int64, error) {
@@ -468,7 +499,6 @@ func (f rewindOnlyFile) Seek(off int64, whence int) (int64, error) {
 	}
 	return f.File.(io.Seeker).Seek(off, whence)
 }
-
 func (r rewindOnlyFS) Open(name string) (fs.File, error) {
 	f, err := r.inner.Open(name)
 	if err != nil {
@@ -477,57 +507,69 @@ func (r rewindOnlyFS) Open(name string) (fs.File, error) {
 	return rewindOnlyFile{f}, nil
 }
 
-// fs.FS promises no seeking, and ServeContent needs Seek to the end as
-// well as a rewind. A handle that cannot do both keeps the full-body
-// answer and must not advertise ranges it cannot serve.
 func TestUnseekableHandleServesFull(t *testing.T) {
-	mem := fstest.MapFS{"clip.mp4": &fstest.MapFile{Data: rangeBody()}}
-	for name, fsys := range map[string]fs.FS{
-		"no Seek":     nonSeekableFS{inner: mem},
-		"rewind only": rewindOnlyFS{inner: mem},
-	} {
+	mem := fstest.MapFS{"clip.mp4": {Data: rangeBody()}}
+	for name, fsys := range map[string]fs.FS{"no Seek": nonSeekableFS{inner: mem}, "rewind only": rewindOnlyFS{inner: mem}} {
 		t.Run(name, func(t *testing.T) {
 			rec := serveWith(Handler(Config{FS: fsys}), http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=0-99"})
-			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), rangeBody()) {
-				t.Fatalf("status %d with %d bytes, want 200 with the full 1000", rec.Code, rec.Body.Len())
-			}
-			if got := rec.Header().Get("Accept-Ranges"); got != "" {
-				t.Errorf("Accept-Ranges %q, want none", got)
+			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), rangeBody()) || rec.Header().Get("Accept-Ranges") != "" {
+				t.Fatalf("status=%d len=%d AR=%q", rec.Code, rec.Body.Len(), rec.Header().Get("Accept-Ranges"))
 			}
 		})
 	}
 }
 
-// An in-place rewrite of the same size with the modtime put back (cp -p,
-// rsync -t) must not keep the old digest: the cached ETag would validate
-// the new bytes, and If-Range would splice a resumed download.
 func TestRewriteKeepingModTimeNewETag(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("fileRevision is wired for linux and darwin")
 	}
 	dir := t.TempDir()
 	p := filepath.Join(dir, "clip.mp4")
-	if err := os.WriteFile(p, bytes.Repeat([]byte("A"), 1000), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	mod := time.Unix(1_700_000_000, 0)
-	if err := os.Chtimes(p, mod, mod); err != nil {
-		t.Fatal(err)
+	writeTimed := func(b byte) {
+		if err := os.WriteFile(p, bytes.Repeat([]byte{b}, 1000), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
 	}
+	writeTimed('A')
 	h := Handler(Config{FS: os.DirFS(dir)})
-	before := serveWith(h, http.MethodGet, "/clip.mp4", nil).Header().Get("ETag")
-
-	if err := os.WriteFile(p, bytes.Repeat([]byte("B"), 1000), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(p, mod, mod); err != nil {
-		t.Fatal(err)
-	}
+	before := doGet(h, "/clip.mp4").Header().Get("ETag")
+	writeTimed('B')
 	rec := serveWith(h, http.MethodGet, "/clip.mp4", map[string]string{"Range": "bytes=500-", "If-Range": before})
-	if after := rec.Header().Get("ETag"); after == before {
-		t.Errorf("ETag %s survived a same-size rewrite with the modtime put back", after)
+	if rec.Header().Get("ETag") == before || rec.Code != http.StatusOK {
+		t.Errorf("rewrite kept ETag or returned %d", rec.Code)
 	}
-	if rec.Code != http.StatusOK {
-		t.Errorf("If-Range with the old ETag: status %d, want 200 (whole new file)", rec.Code)
+}
+
+func TestDigestRevisionSettled(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ctime int64
+		want  bool
+	}{
+		{"no disk revision", 0, true},
+		{"old revision", time.Now().Add(-2 * time.Second).UnixNano(), true},
+		{"current revision", time.Now().UnixNano(), false},
+		{"future revision", time.Now().Add(time.Hour).UnixNano(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (digestKey{ctime: tc.ctime}).settled(); got != tc.want {
+				t.Errorf("settled = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEpochModTimeOmitsLastModified(t *testing.T) {
+	h := Handler(Config{FS: fstest.MapFS{"epoch.txt": {Data: []byte("epoch"), ModTime: time.Unix(0, 0)}}})
+	rec := doGet(h, "/epoch.txt")
+	if rec.Code != http.StatusOK || rec.Header().Get("Last-Modified") != "" {
+		t.Fatalf("status=%d LM=%q", rec.Code, rec.Header().Get("Last-Modified"))
+	}
+	if ims := serveWith(h, http.MethodGet, "/epoch.txt", map[string]string{"If-Modified-Since": time.Unix(0, 0).UTC().Format(http.TimeFormat)}); ims.Code != http.StatusOK {
+		t.Errorf("IMS status = %d, want 200", ims.Code)
 	}
 }

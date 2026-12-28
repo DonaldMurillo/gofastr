@@ -1,0 +1,35 @@
+primitive: entity.casing
+summary: The snake_case and camelCase conversions between column names and JSON keys, with bounded caches and row key conversion shared by the framework and app generator.
+code:
+  - internal/casing/
+invariants:
+  - id: caches-are-bounded
+    rule: Each conversion cache holds at most 4096 entries, evicting one before it grows past that.
+    enforced_by:
+      - test: internal/casing.TestCachesBounded
+  - id: conversions
+    rule: ToCamel preserves the first segment, upper-cases an ASCII lowercase first byte of each later segment and drops the underscores, and ToSnake puts an underscore before every upper-case letter but a leading one and lower-cases it.
+    enforced_by:
+      - test: internal/casing.TestConversionsAndMappings
+      - test: internal/casing.TestSnakeStillConverts
+  - id: first-letter-is-a-rune
+    rule: UpperFirst capitalizes the first letter whatever its width in bytes, and returns text that does not start with a valid letter unchanged.
+    enforced_by:
+      - test: internal/casing.TestUpperFirstTakesAnyLetter
+      - test: framework/openapi.TestTransitionSummaryUppercasesTheFirstLetter
+      - test: framework/sdkdocs.TestEntityExamplesKeepANonASCIIName
+  - id: one-bounded-cache
+    rule: ToCamel and ToSnake are each a cache value of one type, whose get looks a conversion up under a read lock, else converts, drops one entry at maxCacheSize and stores it.
+    enforced_by:
+      - test: internal/casing.TestCachesBounded
+decisions:
+  - id: bounded-random-eviction
+    date: 2026-11-17
+    status: accepted
+    decision: At the cap a cache evicts the first key map iteration yields, an approximately random entry with no bookkeeping.
+    rejected:
+      - option: An unbounded cache.
+        why: Client JSON keys reach the snake cache through crud's key conversion, so it would leak memory slowly.
+      - option: LRU.
+        why: It adds bookkeeping to every lookup, and the cap already covers real column-name working sets.
+    upholds: [caches-are-bounded]

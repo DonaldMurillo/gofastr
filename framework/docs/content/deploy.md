@@ -1,54 +1,67 @@
 # Deployment
 
-GoFastr apps compile to a **single static binary** with templates, runtime
-JS, and (optionally) embedded migrations baked in. That makes deployment
-boring in the good way: build one binary, run it with a few env vars.
+GoFastr apps compile to a single static binary with templates, runtime JS, and optional embedded migrations baked in. Build one binary, pass your environment variables, and run it.
 
-## The single-binary model
+## Building the binary
 
-`go build` your `main` package → one executable. It serves HTTP, runs
-auto-migrations on `Start`, and embeds the UI runtime. No Node, no asset
-pipeline, no sidecar.
+`go build` compiles your `main` package into one executable—no Node, no asset pipeline, no sidecar:
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o app ./
-./app                 # listens on :8080 (or $PORT)
+./app                 # scaffolds default to localhost:8080 (or $PORT when read in main.go; App.Start takes an explicit addr)
 ```
 
-The CLI runs generation, project-wide vet, and the accessibility gate before
-building. It targets the project root by default; when the executable lives
-under `cmd/`, select only the final main package with `--pkg`. Vet and
-accessibility checks still run from the project root, matching `gofastr dev`:
+`gofastr build` runs code generation, project-wide `go vet`, and the accessibility check before building. Pass `--pkg` when `main` lives under `cmd/`:
 
 ```bash
 gofastr build
 gofastr build --pkg ./cmd/server
 ```
 
-> **Go version.** `go.mod` declares `go 1.27.3`. The patch level is a
-> security floor: Go 1.27.0 to 1.27.2 build `crypto/x509` with
-> GO-2026-6809, which the SMTP sender's TLS handshake reaches. `go get`
-> raises an app's own `go` line to match, and the default
-> `GOTOOLCHAIN=auto` downloads 1.27.3; with `GOTOOLCHAIN=local`, install
-> it first. The framework uses the 1.27
-> standard library directly: `uuid` for request ids and entity keys,
-> `strings.CutLast`, and the runtime's `goroutineleak` profile behind
-> `/.debug/goroutineleak`. Go 1.21+ refuses to build a module whose `go`
-> directive is below a dependency's, so the floor can only rise: `chromedp`
-> (v0.15.1, `go 1.26`) is a direct dependency of the browser-driven tooling in
-> `framework/testkit/axetest`, the CLI accessibility audit, and the eval
-> harness. `battery/print/chromepdf` is a nested module that isolates the print
-> feature's own chromedp usage and does not set the floor.
+- **WebAssembly:** `gofastr build --target=browser` and `--target=cloudflare` write the files that run the app in a browser or a Cloudflare Worker. Both are experiments and not supported yet. See [WebAssembly builds](wasm.md).
+- **Go toolchain:** GoFastr targets `go 1.27.5` (minimum security floor for `crypto/x509`, `encoding/json`, `mime/multipart`, and `net/http` fixes, plus 1.27 stdlib features). With default `GOTOOLCHAIN=auto`, Go downloads it automatically.
+- **SQLite vs. Postgres:** `CGO_ENABLED=0` works with pure-Go Postgres (`jackc/pgx` stdlib driver) and `modernc.org/sqlite`. If you use CGO `mattn/go-sqlite3`, build with `CGO_ENABLED=1` and run on a base image with libc.
 
-> **SQLite vs Postgres.** The bundled `gofastr` CLI uses SQLite. For a
-> Postgres deployment, import a Postgres driver in your app and pass a
-> `*sql.DB` via `framework.WithDB`. `CGO_ENABLED=0` works with the pure-Go
-> `jackc/pgx` stdlib driver; the `mattn/go-sqlite3` driver needs CGO, so
-> choose your base image accordingly (see the Dockerfile note below).
+## One server over SSH: `gofastr deploy`
+
+For a single Linux server (with `sshd`, `systemd`, `bash`, and root or passwordless sudo), `gofastr deploy` cross-compiles the binary for the server's CPU (`x86_64`, `aarch64`, or 32-bit ARM: `armv6l`, `armv7l`, `armv8l`, so any Raspberry Pi), uploads it, and manages it as a systemd service—no agent or container runtime required:
+
+```bash
+gofastr deploy deploy@203.0.113.7 --name shop --domain shop.example.com --email ops@example.com
+gofastr deploy status deploy@203.0.113.7 --name shop
+gofastr deploy rollback deploy@203.0.113.7 --name shop
+```
+
+For HTTPS, first point the domain's A and AAAA records at the server, open TCP port 443 and install `curl` with a current CA bundle on the server. The CLI checks each address returned by your local resolver against the SSH target before it builds or uploads. Use a target hostname that resolves to both addresses for a dual-stack server. The CLI resolves the effective target hostname with `ssh -G`, so SSH config `HostName` overrides apply.
+
+Repeat `--domain` for each DNS name. Use ASCII or punycode names without wildcards. This enables Let's Encrypt, accepts its [subscriber agreement](https://letsencrypt.org/repository/) and sets the systemd socket to port 443. The contact `--email` is optional. Use a current GoFastr app with socket activation and a single replica on persistent storage. Code that sets `framework.WithTLS` or `AppConfig.TLS` takes precedence.
+
+For a first trial, add `--staging`. The staging certificates are untrusted. Deploy again without `--staging` for production. Each release saves the TLS settings separately from `--env-file`, so repeat the domain flags on each HTTPS deploy. A rollback restores the chosen release's settings. The service reuses certificates and account keys in `/var/lib/<name>/certs` across releases and keeps staging data in its `staging` subdirectory. Protect this directory as private key material.
+
+For plain HTTP behind a proxy, omit `--domain`, for example `gofastr deploy deploy@203.0.113.7 --name shop --env-file prod.env --port 8080`.
+
+Useful flags: `--keep` (releases retained, default 5), `--bin <file>` (deploy a prebuilt Linux binary), `--pkg` (main package if not `.`), `--ssh-port`, and `-i`.
+
+What it configures on the host:
+
+- `/opt/<name>/releases/<UTC-time>/<name>` and `/opt/<name>/current` symlink, plus per-release unit snapshots under `units/`.
+- A non-login system user `<name>` and writable data directory `/var/lib/<name>` (`HOME` is `/var/lib/<name>` and `XDG_STATE_HOME` is `/var/lib/<name>/state`, so relative SQLite paths and [telemetry](telemetry.md) stay contained).
+- `/opt/<name>/releases/<UTC-time>/env` from `--env-file`, readable only by root and the app's group. systemd reads `/opt/<name>/current/env`.
+- `/etc/systemd/system/<name>.service` (auto-restarts on crash, starts on boot, forces `GOFASTR_ENV=production`) and `<name>.socket`.
+
+If you omit `--env-file`, the new release copies the current release's env file. If that file is absent, it copies the legacy `/etc/<name>/env` if present or starts with an empty env file.
+
+After starting a release, `gofastr deploy` waits for a 2xx response from `/healthz`. With `--domain`, the default wait is 120 seconds for certificate issuance. The server runs `curl` against loopback over HTTPS for every name, sending the requested hostname and verifying production certificates. With no domain flags, the default wait is 30 seconds. If that HTTP check encounters a TLS listener, it retries over HTTPS on loopback without certificate verification. Override the path with `--health` and the deadline with `--wait`. HTTPS checks require `curl` and bypass proxies. On failure, it rolls back to the previous release, prints the failing app logs, and exits non-zero.
+
+### Zero-refusal restarts via socket activation
+
+systemd owns the listening socket (`--port` on all interfaces) and hands it to `App.Start`. During a same-port deploy, rollback, or crash restart, incoming connections queue in the kernel socket instead of being refused, then get served once the new process starts. Switching ports—such as moving between plain HTTP and `--domain` on port 443—replaces the socket unit, so connections do not queue across that cutover.
+
+Deploy leaves the firewall and multi-node orchestration to you. Let's Encrypt uses TLS-ALPN-01 on port 443. Set up a separate listener or proxy if you want HTTP redirects on port 80.
 
 ## Production Dockerfile
 
-Multi-stage, distroless runtime, non-root, pure-Go build (Postgres):
+Multi-stage, distroless, non-root, pure-Go build (Postgres):
 
 ```dockerfile
 # ---- build ----
@@ -68,182 +81,109 @@ USER nonroot:nonroot
 ENTRYPOINT ["/app"]
 ```
 
-> Using the CGO SQLite driver (`mattn/go-sqlite3`) instead? Build with
-> `CGO_ENABLED=1` on `golang:1.27` and run on `gcr.io/distroless/base-debian12`
-> (has libc) rather than `static`.
+Using CGO `mattn/go-sqlite3`? Build with `CGO_ENABLED=1` and run on `gcr.io/distroless/base-debian12` instead of `static`.
 
-## Configuration (env)
+## Environment & secrets
 
-GoFastr reads config from the environment. `NewApp` also loads `.env`
-files at boot in every environment, not just development; set
-`GOFASTR_DOTENV=off` to suppress it, see [dotenv](dotenv.md); real env
-always wins. Common vars:
+GoFastr reads config from real process environment variables. `NewApp` also loads `.env` files at boot in every environment; real env vars always win, and you can disable `NewApp`'s file loading with `GOFASTR_DOTENV=off` (see [dotenv](dotenv.md)). Note that database, app-spec, and barebones scaffolds call `dotenv.LoadAndApply` directly in `main.go` before `NewApp` so `DATABASE_URL` is loaded before opening the DB—direct `dotenv.LoadAndApply` calls ignore `GOFASTR_DOTENV=off` unless your `main.go` guards them. Never commit `.env` files or bake them into container images—inject production secrets from your platform's secret store (Kubernetes Secrets, AWS Secrets Manager/SSM, Vault).
 
-| Var | Purpose |
-|-----|---------|
-| `PORT` | Listen port. A bare value like `8080` is normalized to `:8080`, so PaaS-injected `$PORT` works. |
-| `DATABASE_URL` | Your app reads this and passes the connection to `WithDB`. |
-| `APP_ENV` | Adds `.env.<APP_ENV>` to the dotenv load order whenever it is set. |
-| auth secrets | If you use `battery/auth`, set its JWT/session secret explicitly in production. Do not rely on the dev auto-generated secret (it rotates per process and silently invalidates sessions). See [auth](auth.md). |
-| `GOFASTR_SECRET` | HMAC signing key for the uihost session token. Set it (or use `framework.WithSecret` in code) so a session token issued by one replica verifies on every other replica. With one replica and no secret, an ephemeral boot secret is minted (sessions roll over on restart). With `WithFanout` and no secret, the app refuses to boot. See [Reactivity model](reactivity.md) and [Horizontal scaling](scaling.md). |
+| Variable | Purpose |
+|---|---|
+| `PORT` | Read by scaffolded `main.go` (defaults to `localhost:8080` when unset; bare values like `8080` normalize to `:8080`). `App.Start` itself listens on the address passed to it and does not read `$PORT`. |
+| `DATABASE_URL` | Read by your app and passed to `framework.WithDB`. |
+| `APP_ENV` | Adds `.env.<APP_ENV>` to the dotenv load order whenever set. |
+| `GOFASTR_SECRET` | HMAC signing key (≥32 chars) for `uihost` session tokens. Set it (or `framework.WithSecret`) before running multiple replicas; required with `WithFanout`. |
+| `GOFASTR_SECRET_PREVIOUS` | Comma-separated previous `GOFASTR_SECRET` values for zero-downtime key rotation. |
+| `GOFASTR_TLS_DOMAINS`, `GOFASTR_TLS_CACHE_DIR` | A comma-separated domain list enables AutoCert when the app has no explicit TLS config. Set the cache directory to a persistent path. |
+| `GOFASTR_TLS_EMAIL`, `GOFASTR_TLS_STAGING` | Optional ACME contact and staging switch. Set the switch to `true` or `1` for staging, or `false`, `0`, or unset for production. |
+| `GOFASTR_REPLICAS`, `GOFASTR_DISK`, `GOFASTR_SCALE_TO_ZERO` | The [deploy shape](#deploy-shape-check-the-setup-against-the-host) the boot checks the setup against. |
+| `AuthConfig.JWTSecret` | Required in production (`DevMode=false`) when using `battery/auth`; `Init` fails closed if empty. |
 
-## Secrets
+### Memory limits and garbage collection
 
-GoFastr reads secrets from the process environment. It does not bundle a
-secrets manager, and `.env` files are a **development** convenience only
-(never commit them, never ship them in the image). In production, inject
-secrets as env vars from your platform's secret store:
+Outside dev mode, `NewApp` changes two Go runtime settings and `Run` returns unused boot memory to the operating system before it starts serving:
 
-- **Kubernetes:** a `Secret` mounted as env vars (or via the CSI secrets
-  store driver).
-- **AWS:** Secrets Manager / SSM Parameter Store → env at task start
-  (ECS task definition `secrets:`, or fetch-on-boot).
-- **Vault:** the Vault Agent injector or `vault kv get` in an init step.
+| Setting | Value | Left alone when |
+|---|---|---|
+| GC percent | `50` instead of Go's `100`: a smaller heap for more CPU time spent collecting | `GOGC` is set, or the app called `debug.SetGCPercent` before `NewApp` |
+| Memory limit | On Linux, 80% of the container's cgroup limit when that limit is 64 MiB or more | `GOMEMLIMIT` is set, or the app called `debug.SetMemoryLimit` before `NewApp` |
 
-### Rotating secrets without a mass logout
+Set `GOGC=100` to get Go's own collection rate back, and `GOMEMLIMIT=off` to run without a memory limit. `GOMEMLIMIT` is a target the collector works towards, not a cap, so still give the container its own limit.
 
-Both the uihost session key (`GOFASTR_SECRET`) and the auth JWT key
-(`AuthConfig.JWTSecret`) rotate gracefully: new tokens are signed with the
-new secret, and verification accepts the new **or** the previous secret for
-one token lifetime, after which you drop the old one.
+### Rotating secrets without logging everyone out
 
-- **`GOFASTR_SECRET`**: set `GOFASTR_SECRET` to the new value and
-  `GOFASTR_SECRET_PREVIOUS` to the old (comma-separated to roll through
-  several; each ≥32 chars). In code: `framework.WithSecretRotation(newSecret,
-  oldSecret)`. Deploy to every replica, wait one session TTL, then unset
-  `GOFASTR_SECRET_PREVIOUS` and redeploy. `GOFASTR_SECRET` is used exactly as set,
-  surrounding whitespace included; an old value that carries some (a
-  trailing newline from a file, a pasted space or tab) is accepted in
-  `GOFASTR_SECRET_PREVIOUS` both with and without it. In a comma-separated
-  list the spaces around each comma are layout, so only an entry's line
-  break is kept there: move such a value in on its own.
-- **`AuthConfig.JWTSecret`**: set `JWTSecret` to the new value and move the
-  old into `JWTPreviousSecrets`. Wait one `JWTExpiry` (default 1h), then
-  remove it and redeploy.
+Both session and JWT keys support dual verification during a rotation window—sign with the new secret, verify against new **or** previous, wait one token lifetime, then drop the old secret:
 
-Omitting the previous key, the pre-rotation behavior, still invalidates
-every outstanding token at once. Use the previous-key form only during an
-active rotation. See [security](security.md) for the underlying key rules.
-
-The one secret every auth-enabled app must set is **`AuthConfig.JWTSecret`**
-(typically from env). With `DevMode=false` and no `JWTSecret`, the auth
-battery **fails closed**: `Init` returns an error and the app refuses to
-start, because an empty signing key yields forgeable, restart-unstable
-sessions. In dev, a per-process secret is auto-minted (with a WARN log)
-so the boilerplate never ships a literal `change-me`.
+- **`GOFASTR_SECRET`:** Set `GOFASTR_SECRET` to the new key and `GOFASTR_SECRET_PREVIOUS` to the old key (or pass `framework.WithSecretRotation(newSecret, oldSecret)` in Go). Deploy, wait one session TTL, then unset `GOFASTR_SECRET_PREVIOUS`. Note: `GOFASTR_SECRET` is used verbatim including whitespace; a single entry in `GOFASTR_SECRET_PREVIOUS` tolerates accidental trailing whitespace/newlines.
+- **`AuthConfig.JWTSecret`:** Set `JWTSecret` to the new key and put the old one in `JWTPreviousSecrets`. Deploy, wait one `JWTExpiry` (default 1h), then remove `JWTPreviousSecrets`.
 
 ## Migrations
 
-`App.Start` auto-migrates on boot: it creates missing tables and adds
-missing columns (additive only: it never drops, renames, or retypes;
-those need a reviewed versioned migration from `gofastr migrate generate`,
-applied with `gofastr migrate up`). For controlled rollouts, run migrations
-as a separate step with the CLI instead of on every replica's boot:
+`App.Start` runs additive auto-migrations on boot (creating missing tables and adding missing columns—never drops, renames, or retypes). For controlled rollouts or destructive changes, use versioned migrations.
+
+### Running migrations from the app binary
+
+Pass versioned migrations to the app with `framework.WithMigrations` and end `main` with `framework.Main` instead of `app.Start`. The binary then has a `migrate` command:
+
+```bash
+./app                         # serve on addr; Start applies pending migrations first
+./app migrate                 # apply the schema and exit without serving (same as: ./app migrate up)
+./app migrate generate <name> # diff compiled Go schema against snapshot and write the next SQL file
+```
+
+`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on an unknown `migrate` argument or when `migrate` is not the first argument. `./app migrate generate <name>` (or `go run . migrate generate <name>`) emits the next numbered `.sql` file directly from your compiled Go entity declarations with no `gofastr.yml`. It needs no `gofastr` CLI and no shell, so `./app migrate` works as a platform's pre-deploy or release command in the distroless image above. With `framework.Main`, setup code runs before `Main` inspects the command line, and an unrecovered panic there exits `2`. An app whose setup writes to the database before serving (`WithAuditLog`, `authMgr.Init`, `queue.NewDBQueue`) calls `framework.MainFunc(build)` instead: it reads the command line before it calls `build`, so `./app migrate --help` and a bad argument need no database, and an error or panic in `build` exits `1`. `gofastr init` (framework templates) and `gofastr generate app` write `main.go` that way, and their setup returns errors to `buildApp` instead of calling `log.Fatal`. The default `gofastr init` fullstack starter wires `WithMigrations` to its `RegisterMigrations` function; an app scaffolded by `gofastr generate app` passes no `WithMigrations` by default, so add `WithMigrations` to `buildApp` in `main.go` when you adopt versioned SQL files from `./app migrate generate` (or `gofastr migrate generate --from=gofastr.yml`). See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
+
+Run it before the new release starts serving. Postgres takes an advisory lock and SQLite a lease row, so replicas that boot at the same time still apply each migration once.
+
+### Running migrations with the CLI
+
+Where the `gofastr` CLI and the `migrations/` directory are available, it runs the `.sql` files directly:
 
 ```bash
 gofastr migrate up --db-url="$DATABASE_URL"
 gofastr migrate status --db-url="$DATABASE_URL"
 ```
 
-See [Migrations](migrations.md) for the production-hardening details
-(locking, checksums, dirty-state, destructive-change gating).
+See [Migrations](migrations.md) for locking, checksums, and destructive-change rules.
 
 ## TLS & graceful shutdown
 
-Terminate TLS at your ingress/load balancer (the common setup) and run the
-app over plain HTTP behind it. When nothing sits in front, the app can
-serve HTTPS itself (next section). `App.Start` installs signal handling and
-drains in-flight requests on `SIGINT`/`SIGTERM` via `App.Shutdown`, so
-rolling deploys don't cut active requests.
+Most deployments terminate TLS at an ingress or reverse proxy and speak plain HTTP to the app.
 
-First, `/readyz` turns `503` and the app keeps serving for the readiness
-grace (default 5s, `framework.WithReadinessDrain`; see
-[Health and readiness](health-checks.md#draining-on-shutdown)), so the
-load balancer stops routing here before the listener closes. `/healthz`
-stays `200` until exit. The grace counts against `Shutdown`'s deadline
-and takes at most half of it; an app bound to loopback only, or run by
-`battery/service`, skips it.
+On `SIGINT`/`SIGTERM`, `App.Start` drains cleanly via `App.Shutdown`:
 
-The drain after it is **bounded**: `AppConfig.ShutdownTimeout` (default
-15s, on top of the grace) caps it, and anything still open at the deadline is force-closed so the process
-exits well inside Kubernetes' 30s SIGTERM→SIGKILL window. Long-lived
-connections never go idle, so the drain does not wait on them; it ends
-them when it starts, and the client reconnects to another replica or to
-the restarted process:
+1. `/readyz` immediately flips to `503` while the server keeps serving for the readiness grace (`framework.WithReadinessDrain`, default 5s, capped at half the shutdown deadline; skipped on loopback binds and `battery/service`). `/healthz` stays `200` until exit.
+2. The listener stops accepting new connections (dropping idle speculative preconnects) and drains active requests up to `AppConfig.ShutdownTimeout` (default 15s on top of grace).
+3. Long-lived connections end immediately so they don't stall shutdown: GET SSE streams (`text/event-stream`) have their context cancelled, `core/stream` WebSockets receive close code `1001` (with up to 2s for close handshakes), manually hijacked connections are closed, and in-flight cron jobs have their contexts cancelled.
 
-- An event stream (a GET whose response goes out as `text/event-stream`,
-  whatever the request's `Accept` said) has its request context
-  cancelled, so its handler returns. A POST answered as a stream (MCP's
-  streamable HTTP) is one call's reply and drains like any other request.
-- A WebSocket opened with `core/stream`'s `Upgrade` (the `battery/rtc`
-  signaler included) gets a close frame with code 1001, going away,
-  even if the handler that opened it has returned. A connection a
-  handler hijacked by hand is closed. Neither would end otherwise:
-  `http.Server.Shutdown` does not wait for or close a hijacked
-  connection. A hijack attempted after the drain started is refused,
-  and its connection closed. The drain gives the close handshakes up to
-  2s (less if the `Shutdown` context ends first), then closes any
-  connection whose peer has not answered.
-
-A connection that was accepted but never sent
-a request (a browser's speculative preconnect) is closed once the
-listener stops accepting, so it cannot hold the drain to its deadline.
-That covers one accepted while the drain was ending the streams above. In-flight cron jobs are joined under the
-same deadline (their contexts are cancelled when the drain starts).
-If your process owns signal handling itself, set
-`AppConfig.DisableSignalHandling` and call `App.Shutdown` (or
-`App.RunWithSignals`) from your own handler. `Shutdown` is idempotent,
-so double-wiring is harmless: the teardown runs once, and a later or
-concurrent call waits for it to finish (or for its own context to end)
-before it returns.
+If your process manages OS signals itself, set `AppConfig.DisableSignalHandling` and call `App.Shutdown` (idempotent) or `App.RunWithSignals`.
 
 ### Serving HTTPS from the app
 
-`framework.WithTLS` (or `AppConfig.TLS`) serves HTTPS on the listen
-address. Pick one certificate source:
+When nothing sits in front of the app, `framework.WithTLS` (or `AppConfig.TLS`) terminates TLS 1.2+ with HTTP/2 directly. Pick exactly one certificate source:
 
 ```go
-// Files on disk, e.g. from certbot. A renewal is picked up on the next
-// handshake after either file changes; no restart.
+// Disk files (e.g., certbot); renewals are picked up automatically on the next handshake.
 framework.WithTLS(framework.TLSConfig{
     CertFile: "/etc/letsencrypt/live/example.com/fullchain.pem",
     KeyFile:  "/etc/letsencrypt/live/example.com/privkey.pem",
 })
 
-// Let's Encrypt, obtained and renewed by the app.
+// Automatic Let's Encrypt via TLS-ALPN-01 on :443 (no :80 listener required).
 framework.WithTLS(framework.TLSConfig{AutoCert: &framework.AutoCertConfig{
     Domains:  []string{"example.com", "www.example.com"},
-    CacheDir: "/var/lib/myapp/certs",
+    CacheDir: "/var/lib/myapp/certs", // required to avoid hitting ACME rate limits on restart
     Email:    "ops@example.com",
 }})
 ```
 
-The third source, `Config`, takes a `*tls.Config` you build (client
-certificates, a certificate store). Setting none or more than one fails
-`Start`, as does a certificate pair that does not load.
+For an app on a home or office network, `framework.TLSConfig{LocalCA: &framework.LocalCAConfig{Dir: "/var/lib/myapp/ca"}}` issues the certificate from a private certificate authority that each device installs once; see [Local network](local-network.md#https-on-the-network-tlsconfiglocalca).
 
-- TLS 1.2 is the minimum for every source; a `Config` asking for less
-  fails `Start`.
-- HTTP/2 is offered over TLS.
-- `AutoCert` answers the TLS-ALPN-01 challenge on the HTTPS port, so the
-  app must be reachable on `:443` at every name in `Domains` and nothing
-  needs to listen on `:80`. Handshakes for other names are refused.
-  `CacheDir` keeps certificates across restarts; without it each restart
-  asks Let's Encrypt again and hits its rate limits. Setting `AutoCert`
-  accepts the authority's terms of service; set `DirectoryURL` to the
-  staging directory while testing a deployment.
-- The startup banner prints `https://` URLs, and the `Secure` cookie and
-  HSTS checks see the connection as HTTPS.
-
-Plain HTTP on the same port gets net/http's 400 answer. To redirect
-port 80, run a second listener or let the load balancer do it.
+You can also pass a custom `*tls.Config` via `TLSConfig.Config` (TLS 1.2 minimum enforced; a `GetConfigForClient` callback cannot lower the outer `Config.MinVersion` or drop its configured `CipherSuites`). `AutoCert` refuses handshakes for unlisted hostnames; set `DirectoryURL` to Let's Encrypt staging while testing. Plain HTTP on the TLS port returns 400—run a separate `:80` listener or proxy if you need HTTP→HTTPS redirects.
 
 ### HTTP versions
 
-`framework.WithHTTPProtocols` (or `AppConfig.HTTPProtocols`) passes an
-`http.Protocols` to the server. Unset, the app speaks HTTP/1.1, plus
-HTTP/2 when TLS is on. A proxy that speaks HTTP/2 to the app without TLS
-(h2c, prior knowledge) needs:
+By default the server speaks HTTP/1.1, plus HTTP/2 over TLS. To accept unencrypted HTTP/2 (`h2c` prior knowledge) from an internal proxy, pass `framework.WithHTTPProtocols`:
 
 ```go
 var p http.Protocols
@@ -252,26 +192,20 @@ p.SetUnencryptedHTTP2(true)
 app := framework.NewApp(framework.WithHTTPProtocols(p))
 ```
 
-h2c by `Upgrade: h2c` is not supported, and HTTP/3 is not offered.
+`Upgrade: h2c` and HTTP/3 are not supported.
 
 ## HTTP server timeouts
 
-`App.Start` builds the embedded `http.Server` with four connection deadlines:
+`App.Start` sets four `http.Server` connection deadlines by default:
 
-| Field | Default | Bounds |
-|-------|---------|--------|
-| `ReadHeaderTimeout` | 10s | Time to receive the request headers (slowloris defence). Keep this set. |
-| `ReadTimeout` | 60s | Whole request read: headers + body. Caps upload time. |
-| `WriteTimeout` | 60s | Whole response write, from first header byte to the last. Caps every response. |
-| `IdleTimeout` | 120s | How long a keep-alive connection may sit idle between requests. |
+| Field | Default | Purpose |
+|---|---|---|
+| `ReadHeaderTimeout` | 10s | Time to receive request headers (slowloris defense). Keep set. |
+| `ReadTimeout` | 60s | Whole request read (headers + body). Caps upload time. |
+| `WriteTimeout` | 60s | Whole response write. Caps every handler response. |
+| `IdleTimeout` | 120s | Max idle time on keep-alive connections. |
 
-These used to be hardcoded; a handler that needed to run longer than 60s was
-out of luck regardless of its own `ctx` deadline. Override any of them through
-`framework.WithHTTPServerTimeouts` (or the `AppConfig.HTTPServerTimeouts`
-field). Each field is a `*time.Duration`: leave it `nil` to keep the default,
-or point at a value, including `0`, which **disables** that one deadline
-(matching `net/http`, where a zero duration means "no timeout"). Build the
-pointers with the `new(expr)` builtin:
+Override any field via `framework.WithHTTPServerTimeouts` (or `AppConfig.HTTPServerTimeouts`). Each field is a `*time.Duration`. Leave it `nil` to keep the default. Zero disables `ReadTimeout` or `WriteTimeout`, while a zero `ReadHeaderTimeout` or `IdleTimeout` inherits `ReadTimeout`. A negative value disables the corresponding deadline.
 
 <!-- gofastr:compile
 stmt: _ = app
@@ -280,46 +214,16 @@ import "time"
 -->
 ```go
 app := framework.NewApp(framework.WithHTTPServerTimeouts(framework.HTTPServerTimeoutsConfig{
-    WriteTimeout: new(2 * time.Minute), // slow report handler
-    ReadTimeout:  new(time.Duration(0)), // disable: accept arbitrarily large uploads
+    WriteTimeout: new(2 * time.Minute),    // slow report handler
+    ReadTimeout:  new(time.Duration(0)),   // disable for large uploads
 }))
 ```
 
-`AppConfig.DisableRequestTimeout` is the coarser, older knob: it removes the
-per-request `Timeout` middleware from the chain **and** zeroes the server
-`ReadTimeout`/`WriteTimeout`. An explicit `HTTPServerTimeouts` value wins over
-that zeroing, so you can drop the middleware yet keep a custom deadline: set
-the field you want to keep and leave `DisableRequestTimeout` for the rest.
+### Long-running requests & per-route budgets
 
-### Long-running requests
+Prefer raising `WriteTimeout` just enough for your slowest real endpoint instead of disabling it globally. When the active request budget (default 30s) reaches or exceeds the default write timeout, GoFastr raises an unset `WriteTimeout` to the budget plus 10s. `App.Start` rejects an explicit positive `WriteTimeout` at or below the active budget so the server can still send a buffered 504 response.
 
-A request that legitimately outlives the default `WriteTimeout`, a slow
-report, a large export, an AI completion, needs the deadline raised or
-removed for that path:
-
-<!-- gofastr:compile
-stmt: _ = app
-import "github.com/DonaldMurillo/gofastr/framework"
-import "time"
--->
-```go
-// Raise the server write deadline app-wide for a report-heavy service.
-app := framework.NewApp(framework.WithHTTPServerTimeouts(framework.HTTPServerTimeoutsConfig{
-    WriteTimeout: new(2 * time.Minute),
-}))
-```
-
-Prefer the smallest raise that covers your slowest real request over disabling
-the deadline entirely. `WriteTimeout` is a whole-response backstop: without
-it, a handler that hangs holds its connection (and a goroutine) forever.
-A `RequestTimeout` raised past the write deadline raises an unset
-`WriteTimeout` to the budget plus 10s; an explicit `WriteTimeout` no
-longer than an explicit `RequestTimeout` makes `Start` return an error,
-since every buffered response finished after the write deadline would be
-lost. `0` still disables it.
-
-The per-request middleware deadline (`AppConfig.RequestTimeout`, default
-30s) can be overridden per route or per group instead of app-wide:
+You can override the middleware timeout per route or group:
 
 <!-- gofastr:compile
 stmt: _ = app
@@ -329,95 +233,257 @@ import "time"
 -->
 ```go
 app := framework.NewApp()
-// One slow dashboard keeps its own budget; every other route stays at 30s.
 app.Router().SetRouteTimeout("GET", "/reports/{id}", 2*time.Minute)
-// Or budget a whole group; the nearest enclosing group wins, and an
-// exact SetRouteTimeout beats any group.
+
 admin := app.Router().Group("/admin")
 admin.SetTimeout(5 * time.Minute)
-// router.NoTimeout exempts a route from the middleware deadline entirely.
+
 app.Router().SetRouteTimeout("POST", "/exports", router.NoTimeout)
 ```
 
-When the deadline fires, the 504 logs a structured `request timeout`
-line naming the method, path, budget, and — when a route or group
-override is configured — the matched pattern. Two caveats:
-the server-level `WriteTimeout` above still bounds the whole response,
-so a route budget beyond it needs `WithHTTPServerTimeouts` raised too;
-and `DisableRequestTimeout` removes the middleware entirely, taking the
-per-route budgets with it.
+Note that `WriteTimeout` still caps the whole response, so a route budget above 60s also needs `WithHTTPServerTimeouts` raised. `AppConfig.DisableRequestTimeout` removes the timeout middleware (including per-route budgets) and zeroes unset `ReadTimeout`/`WriteTimeout`.
 
-A buffered handler that finishes at or after its budget returns 504 even
-when the middleware observes its completion before the timer notification.
-A handler that finishes before the deadline keeps its successful response.
+`app.Router().LongestBudget()` reports the longest budget a registered route is enforced under, and whether a route is exempt. With `WithIdempotency`, `Start` refuses a store whose in-flight TTL does not outlive that deadline (see [Idempotency](idempotency.md)), so raise the store's in-flight TTL (`middleware.WithMemoryIdempotencyInFlightTTL` / `WithSQLIdempotencyInFlightTTL`) together with a route budget.
 
 ### SSE and streaming
 
-`WriteTimeout` bounds the whole response, and a Server-Sent Events stream is a
-single response, so the stream is cut when the deadline lapses. That does not
-break the framework's `/__gofastr/sse` bus: the browser's `EventSource`
-reconnects automatically, so live updates keep flowing at any
-`WriteTimeout`. The default 60s simply means an idle-enough stream reconnects
-at most once a minute. For a presence/collaboration surface where you want
-fewer reconnects on a single long-lived stream, raise `WriteTimeout` or set it
-to `0`. The per-request middleware deadline is a separate concern: a handler
-that flushes (as every SSE subscription does) already sheds it at first flush;
-see [Reactivity](reactivity.md).
+Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it lapses. On `/__gofastr/sse`, `EventSource` reconnects automatically, so the 60s default works out of the box. For long-lived presence streams where you want fewer reconnects, raise `WriteTimeout` or set it to `0`. Flushing responses already bypass the per-request `Timeout` middleware (see [Reactivity](reactivity.md)).
 
-## Running more than one replica
+## Deploy shape: check the setup against the host
 
-Everything on this page assumes one replica. Sessions, rate limits,
-cron, in-memory queues, and SSE push are **process-local by default**
-and need a shared backend (or a single-runner strategy) before you
-scale out. See [Horizontal scaling](scaling.md) for the complete
-what-breaks/what-fixes-it list.
+Hosts differ in three ways that change how an app must be set up: how many copies of the app run at once, whether the disk keeps its files across a redeploy, and whether the host stops the app when no requests come. Tell the app with environment variables:
 
-## Health & metrics
+```bash
+export GOFASTR_REPLICAS=2          # copies that run at once
+export GOFASTR_DISK=ephemeral      # persistent, shared or ephemeral
+export GOFASTR_SCALE_TO_ZERO=true  # the host stops the app while it is idle
+```
 
-- **Readiness/liveness:** auto-registered probes (plus a DB readiness check
-  when a DB is configured). Point your orchestrator's probes at them. See
-  [Health checks](health-checks.md).
-- **Metrics:** enable `framework.WithMetrics()` to expose Prometheus
-  `/metrics`; enable `framework.WithTracing()` for OpenTelemetry. See
-  [Observability](observability.md). Scrape `/metrics` from inside the
-  cluster. It is unauthenticated by design.
+On a platform, set them in its environment settings or `.env`.
 
-## Checklist
+`GOFASTR_DISK` takes three values:
 
-- [ ] `CGO_ENABLED` matches your DB driver (0 for pgx, 1 for go-sqlite3).
-- [ ] Auth/session secret set explicitly (not the dev default).
-- [ ] `GOFASTR_SECRET` set (or `framework.WithSecret` in code) before running a second replica. Required with `WithFanout`.
-- [ ] Migrations run as a deploy step (or accepted on-boot for single-replica).
-- [ ] Readiness/liveness probes wired.
-- [ ] `/metrics` scraped from inside the network only.
-- [ ] TLS terminated at ingress, or served by the app with `WithTLS`.
-- [ ] Database backup scheduled and a restore actually tested. See [Backups and restore](backups.md).
-- [ ] Server timeouts fit your slowest real request. Raise `WriteTimeout` via `WithHTTPServerTimeouts` for report/export/AI endpoints instead of letting the 60s default cut them.
+- `persistent`: the files survive a redeploy, and each replica has its own disk (a server's disk, or a volume mounted on one replica).
+- `shared`: persistent, and every replica mounts the same volume.
+- `ephemeral`: the files are wiped on a redeploy (a container's own filesystem).
+
+`GOFASTR_REPLICAS=0` or unset leaves the count undeclared. Each process declares the count of its own kind: a single `GOFASTR_ROLE=worker` process next to 3 serve replicas sets `GOFASTR_REPLICAS=1`, or its cron is refused.
+
+Or declare it in code. A field set in `WithDeployShape` overrides its variable, which is then not read; a field left at its zero value is read from the variable. `ScaleToZero: true` in code turns scale to zero on, but `false` does not turn off `GOFASTR_SCALE_TO_ZERO=true`:
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+-->
+```go
+app := framework.NewApp(
+	framework.WithDeployShape(framework.DeployShape{Replicas: 2, Disk: framework.DiskEphemeral}),
+)
+framework.Main(app, ":8080")
+```
+
+The app checks its database against the shape before migrations, and the rest of its setup after every plugin and battery `Init`, which can add cron jobs or replace stores. A refusal stops the boot with an error that names each problem and its fix, so `./app migrate` in a pre-deploy step fails before the new release goes live. A warning is logged and the boot goes on. An app that declares no shape is not checked.
+
+A refusal means the setup is wrong on that shape:
+
+- a feature fails when its requests reach different replicas or cross a redeploy: a signed-in session, a setup wizard's token, an AutoCert challenge, two peers in one call;
+- a record the app saved is missing on another replica, such as an upload, a task or a webhook subscription;
+- a security check is weaker than configured, such as a nonce that can be spent again or a retried write that runs twice;
+- work runs once per replica instead of once, such as a cron job;
+- or work the app accepted is lost on a routine event of the shape (a redeploy of an ephemeral disk, a stop on a host that scales to zero) and no one is told, such as a queued job or a saved upload.
+
+A warning means it works worse, for example:
+
+- a limit is looser;
+- a value stays stale until it expires or the app restarts, such as a cached value, a flag or a module toggle;
+- a search index, a live update or a job reaches only one replica, and the data it comes from is still saved;
+- history is lost;
+- or state in progress is lost where the user sees it and can do it again, such as a session at a stop, a setup wizard's progress, an MCP list page after the first or an A2A task at a stop.
+
+An in-memory SQLite database on a host that scales to zero is warned: an app that keeps its database in memory has chosen to lose it at a stop.
+
+### What is checked
+
+"Replicas" below means more than 1 replica.
+
+**Database, secrets and the app's own state**
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| SQLite database (file or in-memory) | replicas | refused: each copy has its own data, even on a shared disk |
+| File-backed SQLite database | ephemeral disk | refused: the data is lost on redeploy (in-memory SQLite never touches disk, so 1 replica on an ephemeral disk is allowed) |
+| In-memory SQLite database | scales to zero | warning: the data is lost at each stop |
+| A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret`, outside `GOFASTR_ROLE=worker` | replicas | refused: sessions signed on one replica fail on the others |
+| `WithMCP` with no app secret | replicas | warning: an MCP list page after the first fails on another replica. With a secret every replica signs list cursors with the same key. |
+| No `WithFanout` | replicas | warning: SSE push reaches only the browsers on the replica that sent it |
+| `WithGrantStore` without `WithFanout` | replicas | refused: a revoked permission stays live on the other replicas until they restart |
+| Registered modules without `WithDB` | replicas | refused: each replica has its own module toggles |
+| Registered modules with `WithDB` but no `WithFanout` | replicas | warning: a toggle reaches the other replicas when they restart |
+| `WithIdempotency` without `IdempotencyConfig.Store` | replicas | refused: a retry that reaches another replica runs the write again |
+| `WithIdempotency` without `IdempotencyConfig.Store` | scales to zero | warning: a retry after a stop runs the write again |
+| `app.Flags()` called before boot, on the default in-memory store | replicas | warning: a flag changed while the app runs changes on one replica |
+| `WithA2A` with no `WithDB` and no `A2AConfig.Store` | replicas | refused: a task is unknown on the other replicas |
+| `WithA2A` with no `WithDB` and no `A2AConfig.Store` | scales to zero | warning: tasks are lost at each stop |
+| An embed host on `embed.NewMemoryBurnStore` | replicas | refused: a nonce spent on one replica can be spent again on another |
+| `WithSetup` that would serve the setup wizard | replicas | refused: the wizard's token and progress live in one process |
+| `WithSetup` that would serve the setup wizard | scales to zero | warning: progress is lost if the app stops before setup ends |
+| TLS `AutoCert` | replicas | refused: each replica orders its own certificate, and a challenge sent to another replica fails |
+| TLS `AutoCert` | ephemeral disk | refused: every redeploy orders new certificates and soon hits the issuer's rate limit |
+| TLS `LocalCA` | replicas or ephemeral disk | warning: devices must trust a new CA for each replica or redeploy |
+
+**Files, jobs and caches**
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| `WithFileStorage(upload.NewLocalStorage(...))` | replicas, unless the disk is `shared` | refused: an upload saved on one replica is missing on the others |
+| `WithFileStorage(upload.NewLocalStorage(...))` | ephemeral disk | refused: uploads are lost on redeploy |
+| `WithFileStorage(storage.NewMemoryStorage())` | replicas or scales to zero | refused |
+| `AddCron` scheduler without `WithLeaderElection`, in a process that runs workers | replicas | refused: each job runs once per replica |
+| `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
+| `AddQueue(queue.NewScheduler(...))`, in a process that runs workers | replicas | refused: each schedule queues its job once per replica. `queue.NewDurableScheduler` holds a lease. |
+| `AddQueue(queue.NewScheduler(...))` | scales to zero | warning |
+| `queue.NewMemoryQueue`, when the app holds it (the admin battery, a `Scheduler`, `AddDeployShapeChecker`) | scales to zero | refused: queued jobs are lost at each stop |
+| `queue.NewMemoryQueue`, when the app holds it | replicas | warning: a job runs only on the replica that queued it |
+| `search.NewMemory` in the search battery | replicas or scales to zero | warning: each replica finds only what was indexed through it, and a stop loses the index |
+| `cache.NewMemoryCache`, when the app holds it (the cache battery, `AddDeployShapeChecker`) | replicas | warning: a `Delete` reaches one replica; the others serve the old value until it expires |
+| `ratelimit.NewLimiter` without `Config.Store`, added with `AddDeployShapeChecker` | replicas or scales to zero | warning: each replica admits the full budget |
+
+**Batteries**
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not, outside `GOFASTR_ROLE=worker` | replicas | refused: users are signed out, lose 2FA or get invalid links on another replica |
+| `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
+| `battery/auth` rate limiters without a `Store` | replicas or scales to zero | warning, naming each limiter: a guesser gets as many tries per replica |
+| OAuth replay in memory or SQLite, including a separate replay database | replicas | refused: each replica would have independent replay records. Use shared PostgreSQL or a shared custom store. |
+| OAuth replay in a SQLite file | ephemeral disk | refused: redeploy loses replay records |
+| OAuth replay in memory, including in-memory SQLite | scales to zero | warning: stopping loses replay records |
+| `auth.OAuth2Plugin` with no `StateSecret` | replicas | refused: a sign-in started on one replica fails its callback on another |
+| `auth.OAuth2Plugin` with no `StateSecret` | scales to zero | warning: a sign-in under way at a stop fails its callback |
+| `webhook.NewMemoryStore` or `webhook.NewMemoryInboundStore` | replicas or scales to zero | refused: subscribers, retries and envelopes stay in one process |
+| `rtc.Signaler` without `WithFanout` | replicas | refused: peers in one room on different replicas never meet |
+| `semantic` index not on `semantic.NewPgVector` | replicas | warning: a document added through one replica is not found through another |
+| `semantic` index | ephemeral disk with `Options.Path`, or scales to zero without it | warning: the index is lost |
+| `semantic` index with `Options.Path` | replicas on a `shared` disk | warning: if the path is on the shared disk, the second replica fails with `ErrIndexLocked` |
+| `battery/log` default file sink with the console off | ephemeral disk | warning: logs are lost and the host's log view is empty |
+| `battery/log` default file sink | replicas on a `shared` disk | warning: if the file is on the shared disk, every replica appends to and rotates it |
+| `battery/telemetry` | ephemeral disk | warning: history is lost on redeploy |
+| `battery/telemetry` | replicas on a `shared` disk | warning: if `Config.Dir` is on the shared disk, every replica writes the same day files |
+| `battery/telemetry` with alerts on | replicas | warning: each replica alerts on its own share of traffic |
+| `battery/telemetry` with `Heartbeat` | scales to zero | warning: the monitor reports an outage while the app is stopped |
+
+[Scaling](scaling.md) lists the per-process state the check cannot see.
+
+### How a component is checked
+
+A type that keeps state in one process or on the local disk says how it fits a shape: it implements `CheckDeployShape`. The types are in `core/deploy`, so a package below the framework can implement it; `framework.DeployShape`, `framework.DeployFinding` and `framework.DeployShapeChecker` are the same types.
+
+The app asks:
+
+1. every registered plugin and battery that implements it;
+2. every mounted component (`app.Mount`);
+3. the values it holds: file storage, the flag, idempotency and A2A stores, the mounted embed host, and each queue given to `AddQueue`;
+4. each checker added with `app.AddDeployShapeChecker(c)`.
+
+A `GOFASTR_ROLE=worker` process answers only `/healthz` and `/readyz`, so it skips mounted components, the embed host and the idempotency and A2A stores. It still asks file storage, the flag store and the queues, which jobs use.
+
+A component that holds another asks it in turn: the cache battery asks its cache, the search battery its backend, a `queue.Scheduler` its queues, the admin battery its queues, the webhook API its manager, the auth manager its plugins. A holder of your own calls `deploy.Ask(v, shape)`, which skips a value that is not a checker or is a nil pointer (`deploy.NilPointer`). A checker held in two places is asked once, and a finding equal to an earlier one is reported once.
+
+The `WithSetup` wizard is judged only in a process that serves it: `./app migrate`, a static export and a `GOFASTR_ROLE=worker` process skip it.
+
+The flag store is checked when the app has one at boot. `app.Flags()` called first inside a handler builds the default store after the check, so that store is not checked. A checker that panics fails the boot with an error that names it.
+
+A component wired by hand in `OnStart` is not held by the app, so add it:
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/battery/queue"
+import "github.com/DonaldMurillo/gofastr/framework"
+var app *framework.App
+-->
+```go
+q := queue.NewMemoryQueue(4)
+app.AddDeployShapeChecker(q)
+app.OnStart(func(context.Context) error { q.Start(); return nil })
+```
+
+A component of your own implements the method:
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+type uploads struct{ local bool }
+-->
+```go
+func (u *uploads) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
+	if !u.local || s.Disk != framework.DiskEphemeral {
+		return nil
+	}
+	return []framework.DeployFinding{{
+		Refuse:  true,
+		Problem: "Uploads on the local disk are lost on every redeploy.",
+		Fix:     "Store uploads in S3-compatible storage.",
+	}}
+}
+```
+
+Test it with `core/deploy/deploytest`. `Run` fails unless the findings for each shape have exactly the verdicts listed, in order, and each has a problem and a fix:
+
+<!-- gofastr:compile
+import "testing"
+import "github.com/DonaldMurillo/gofastr/core/deploy"
+import "github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
+type uploads struct{ local bool }
+func (u *uploads) CheckDeployShape(deploy.Shape) []deploy.Finding { return nil }
+-->
+```go
+func TestUploadsDeployShape(t *testing.T) {
+	deploytest.Run(t, &uploads{local: true}, []deploytest.Case{
+		{Shape: deploy.Shape{Replicas: 1, Disk: deploy.Persistent}, Want: nil},
+		{Shape: deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}, Want: []string{deploytest.Refuse}},
+	})
+}
+```
+
+`deploytest.Grid(replicas, scaleToZero, both)` builds the four cases a store kept in memory is judged on: 1 replica on an ephemeral disk, which must fit, then 2 replicas, 1 replica that scales to zero, and 2 that scale to zero, with the verdicts for each:
+
+<!-- gofastr:compile
+import "testing"
+import "github.com/DonaldMurillo/gofastr/core/deploy"
+import "github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
+type store struct{}
+func (s *store) CheckDeployShape(deploy.Shape) []deploy.Finding { return nil }
+-->
+```go
+func TestStoreDeployShape(t *testing.T) {
+	deploytest.Run(t, &store{}, deploytest.Grid(
+		[]string{deploytest.Refuse},
+		[]string{deploytest.Warn},
+		[]string{deploytest.Refuse, deploytest.Warn},
+	))
+}
+```
+
+## Multi-replica deployments, health & metrics
+
+- **Scaling out:** Sessions, rate limits, cron, in-memory queues, and SSE push are process-local by default. See [Horizontal scaling](scaling.md) before running more than one replica.
+- **Health probes:** `/healthz` and `/readyz` (including DB checks when configured) are registered automatically. See [Health checks](health-checks.md).
+- **Observability:** Enable `framework.WithMetrics()` for Prometheus `/metrics` (scrape internally—it is unauthenticated by design) and `framework.WithTracing()` for OpenTelemetry. See [Observability](observability.md).
+
+## Pre-launch checklist
+
+- [ ] `CGO_ENABLED` matches your DB driver (`0` for `pgx`/`modernc`, `1` for `go-sqlite3`).
+- [ ] `AuthConfig.JWTSecret` set from env (not dev fallback).
+- [ ] `GOFASTR_SECRET` set before running multiple replicas (required with `WithFanout`).
+- [ ] `GOFASTR_REPLICAS` and `GOFASTR_DISK` set to what the host gives the app, so the boot refuses a setup that does not fit it ([deploy shape](#deploy-shape-check-the-setup-against-the-host)).
+- [ ] Migrations run as a deploy step (`./app migrate` or `gofastr migrate up`), or additive auto-migrate accepted for a single replica.
+- [ ] `/healthz` and `/readyz` wired in your orchestrator; `/metrics` restricted to internal network.
+- [ ] TLS terminated at ingress or configured via `framework.WithTLS`.
+- [ ] Database backups (`pg_dump` or SQLite `.backup` / `VACUUM INTO`) scheduled and restore tested.
+- [ ] `WriteTimeout` / `ReadTimeout` fit your slowest report, export, AI, or upload route.
 
 ## Common mistakes
 
-- **Shipping `.env` files in the image.** They are a development
-  convenience only. In production, inject secrets as real env vars
-  from your platform's secret store. Real env always wins over file
-  values anyway, so a stowaway `.env` is at best dead weight and at
-  worst a leaked secret.
-- **Expecting boot auto-migrate to handle every schema change.** It
-  creates tables and adds columns, additive only. Drops, renames, and
-  type changes need a reviewed versioned migration (`gofastr migrate
-  generate <name>` then `gofastr migrate up`); booting won't do them.
-- **CGO flag and base image out of sync.** `CGO_ENABLED=0` with
-  `mattn/go-sqlite3` fails at build; a CGO build on
-  `distroless/static` fails at runtime (no libc, so use
-  `base-debian12`). Pure-Go pgx is what makes the static image work.
-- **Booting production auth without a `JWTSecret`.** With
-  `DevMode=false` and no `JWTSecret`, the battery refuses to start
-  (`Init` errors, `App.Start` fails). There is no auto-minted fallback
-  in production: the dev fallback rotates per process, which would
-  silently invalidate sessions on every deploy. Set the secret
-  explicitly from env.
-- **A slow handler dies at exactly 60s.** The server's `WriteTimeout` is a
-  60s default; a report, export, or AI-completion handler that runs longer is
-  cut mid-response no matter what `ctx` deadline it sets. Raise
-  `WriteTimeout` (or `ReadTimeout` for uploads) via `WithHTTPServerTimeouts`
-  to fit your slowest real request, see "HTTP server timeouts" above. SSE is
-  not affected the same way: `EventSource` reconnects when a stream is cut.
+- **Shipping `.env` files in container images.** `.env` is for local dev only—inject production secrets via real environment variables, set `GOFASTR_DOTENV=off` to disable `NewApp`'s dotenv loader, and remove or guard any direct `dotenv.LoadAndApply` call in `main.go`.
+- **Expecting boot auto-migrate to drop or rename columns.** Auto-migrate is additive only. Destructive changes require `./app migrate generate <name>` (or `gofastr migrate generate --from=gofastr.yml`) and `./app migrate` / `gofastr migrate up`.
+- **CGO flag and base image mismatch.** `CGO_ENABLED=0` fails with `mattn/go-sqlite3`, and a `CGO_ENABLED=1` binary crashes on `distroless/static` (missing libc—use `base-debian12`).
+- **Booting production auth without `JWTSecret`.** With `DevMode=false`, `auth.Init` fails closed instead of minting an ephemeral key.
+- **Slow endpoints dying at 60s.** The server `WriteTimeout` defaults to 60s regardless of handler `ctx` deadlines. Raise it via `WithHTTPServerTimeouts` for reports, exports, or LLM endpoints.

@@ -1,12 +1,37 @@
 package siteheader_test
 
 import (
+	"context"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/packages/siteheader"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
+
+func TestHeaderLinksUseThemeFocusRing(t *testing.T) {
+	entry, ok := registry.Lookup(siteheader.Style.Name())
+	if !ok {
+		t.Fatal("header stylesheet is not registered")
+	}
+	css := entry.CSSFor(style.DefaultTheme())
+	ring := regexp.MustCompile(`([^{}]+)\{\s*outline:\s*var\(--stroke-focus\) solid var\(--color-text-subtle\);\s*outline-offset:\s*var\(--stroke-focus-offset\)\s*;?\s*\}`)
+	selectors := make(map[string]bool)
+	for _, rule := range ring.FindAllStringSubmatch(css, -1) {
+		for selector := range strings.SplitSeq(rule[1], ",") {
+			selectors[strings.TrimSpace(selector)] = true
+		}
+	}
+	for _, selector := range []string{".toggle", ".brand", ".links a", ".panel-links a"} {
+		if !selectors[selector+":focus-visible"] {
+			t.Errorf("%s lacks the theme focus ring", selector)
+		}
+	}
+}
 
 // testMark stands in for the app's logo: a monochrome currentColor SVG,
 // the shape .mark colours with the theme's primary.
@@ -103,7 +128,7 @@ func TestRenderPhoneMenu(t *testing.T) {
 	html := string(siteheader.Render(full()))
 	for _, want := range []string{
 		"<details", `class="menu"`, "<summary", `class="toggle"`, `class="panel"`, `class="panel-links"`,
-		// The disclosure traps focus while open (headless.Disclosure).
+		"data-hui-disclosure-trap", `aria-label="Toggle navigation"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the phone menu missing %q:\n%s", want, html)
@@ -117,5 +142,48 @@ func TestRenderPhoneMenu(t *testing.T) {
 	none := string(siteheader.Render(cfg))
 	if strings.Contains(none, "<details") {
 		t.Errorf("no links and no CTA should draw no phone menu:\n%s", none)
+	}
+}
+
+func TestHeaderSpeaksTheLocale(t *testing.T) {
+	cat := i18n.NewMapCatalog()
+	cat.Set("es", "ui.nav.primary", i18n.Message{Text: "Principal"})
+	cat.Set("es", "ui.nav.mobilePrimary", i18n.Message{Text: "Principal móvil"})
+	cat.Set("es", "ui.nav.toggle", i18n.Message{Text: "Abrir navegación"})
+	cfg := full()
+	cfg.Ctx = i18n.WithTranslator(i18n.WithContext(context.Background(), i18n.Locale{Tag: "es"}), i18n.NewTranslator(cat, "en"))
+	got := string(siteheader.Render(cfg))
+	for _, want := range []string{`aria-label="Principal"`, `aria-label="Principal móvil"`, `aria-label="Abrir navegación"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("an es header lacks %s:\n%s", want, got)
+		}
+	}
+}
+
+func TestHeaderWithoutCtxUsesTheDefaultTranslator(t *testing.T) {
+	cat := i18n.NewMapCatalog()
+	cat.Set("es", "ui.nav.primary", i18n.Message{Text: "Principal"})
+	cat.Set("es", "ui.nav.toggle", i18n.Message{Text: "Abrir navegación"})
+	prev := i18n.Default()
+	i18n.SetDefault(i18n.NewTranslator(cat, "es"))
+	t.Cleanup(func() { i18n.SetDefault(prev) })
+	got := string(siteheader.Render(full()))
+	for _, want := range []string{`aria-label="Principal"`, `aria-label="Abrir navegación"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a header with no Ctx ignores the default translator, lacks %s:\n%s", want, got)
+		}
+	}
+}
+
+func TestHeaderBoundsOverflowingDesktopLinksAndCTA(t *testing.T) {
+	entry, ok := registry.Lookup(siteheader.Style.Name())
+	if !ok {
+		t.Fatal("header stylesheet is not registered")
+	}
+	css := entry.CSSFor(style.DefaultTheme())
+	for _, want := range []string{"min-inline-size:0", "overflow-x:auto", "max-inline-size:50%", "scroll-padding-inline:calc(var(--stroke-focus)+var(--stroke-focus-offset))"} {
+		if !strings.Contains(strings.ReplaceAll(css, " ", ""), want) {
+			t.Errorf("header CSS missing %q:\n%s", want, css)
+		}
 	}
 }

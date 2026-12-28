@@ -22,8 +22,11 @@ import (
 
 func readSrc(t *testing.T, rel string) string {
 	t.Helper()
-	// Tests run from the package dir (core-ui/runtime). runtime.js sits
-	// alongside; src/* under src/.
+	// "runtime.js" is the composed full bundle; every other rel is a
+	// file relative to the package dir (core-ui/runtime).
+	if rel == "runtime.js" {
+		return composedRuntime(t)
+	}
 	b, err := os.ReadFile(rel)
 	if err != nil {
 		t.Fatalf("read %s: %v", rel, err)
@@ -454,8 +457,9 @@ func TestSelectorInterpolationEscaped(t *testing.T) {
 		{"runtime.js", `link[data-cui-style="`, "component name → style-link dedup lookup (composed from frag/kernel.js)"},
 		{"runtime.js", `[data-widget="${`, "closest data-component/data-widget value → hydrate lookup (composed from frag/boot.js)"},
 		// Control group: these sites escape today and must keep doing so.
-		{"src/sse.js", `'[data-island="'`, "island name lookup (pinned by TestSseIslandSelectorEscaped)"},
-		{"../../framework/headless/sortablelist.js", `data-hui-sortable-group="`, "sortable group lookup"},
+		// (sortablelist.js previously sat here; it now queries static
+		// [data-hui-sortable-group] and compares getAttribute directly.)
+		{"src/sse.js", `'[data-cui-push][data-island="'`, "push island name lookup (pinned by TestSseIslandSelectorEscaped)"},
 		{"src/widgets.js", `'[data-cui-widget="'`, "widget name → mounted-widget lookup"},
 		{"src/widgets.js", `'[data-cui-backdrop="'`, "widget name → backdrop lookup"},
 		{"runtime.js", `'[data-cui-signal="'`, "signal name → consumer fanout lookup"},
@@ -468,9 +472,8 @@ func TestSelectorInterpolationEscaped(t *testing.T) {
 		}
 	}
 
-	// The property itself, over the whole runtime (frag/ + src/; the
-	// generated runtime.js is pinned byte-identical to the fragments by
-	// TestComposedRuntimeMatchesOnDiskFile).
+	// The property itself, over the whole runtime (frag/ + src/, the
+	// sources the composed bundle is built from).
 	res, err := check.LintSelectorInterpolation(".")
 	if err != nil {
 		t.Fatal(err)
@@ -527,8 +530,7 @@ func TestRegistryLookupsAreOwnProps(t *testing.T) {
 	}{
 		{"src/widgets.js", `NS._widgetCatalog[name]`},
 		{"src/widgets.js", `NS._widgets[name]`},
-		{"src/rpc.js", `NS._widgets[widgetName]`},
-		{"src/rpc.js", `NS._widgets[refreshName]`},
+		{"src/rpc.js", `NS._widgets[n]`},
 		{"src/popover.js", `NS._widgets[name]`},
 		{"src/widgetfocus.js", `G._widgets[name]`},
 	}
@@ -600,13 +602,14 @@ func TestResponseHTMLMountedOnlyAfterOK(t *testing.T) {
 		from, to string // unique literals bracketing the fetch→mount span
 		where    string
 	}{
-		{"../../framework/headless/sortablelist.js", "fetch(crpc", "dest.innerHTML = html", "conflict-recovery refresh"},
-		{"src/poll.js", "fetch(NS._lp?.(src) ?? src", "el.innerHTML = html", "poll region swap"},
+		// The refresh keeps the rows on dest.__huiRefresh; record() mounts them.
+		{"../../framework/headless/sortablelist.js", "fetch(crpc", "dest.__huiRefresh = { seq: mine[0], html, next, msg }", "conflict-recovery refresh"},
+		{"src/poll.js", "fetch(NS._lp?.(src) ?? src", "el.innerHTML = NS._html?.(html) ?? html", "poll region swap"},
 		{"src/intercept.js", "fetch(path", "mountLayer(res", "intercept overlay mount"},
 		// Both refetches mount through swap, fed only by fetchOverlay,
 		// whose !r.ok arm answers null before any text is read.
 		{"src/intercept.js", "fetchOverlay(path, t.fromURL)", "swap(t, res)", "intercept pane query refetch"},
-		{"src/intercept.js", "fetchOverlay(u, lay.fromURL)", "swap(lay, res)", "intercept history refetch"},
+		{"src/intercept.js", "fetchOverlay(u, lay.fromURL)", "refresh(lay, res, focus)", "intercept history refetch"},
 	}
 
 	for _, s := range surfaces {
@@ -746,14 +749,14 @@ func TestBannerDismissCookieEncodesId(t *testing.T) {
 	g := startGadgetServer(t, `[]`, `
 <div data-hui-system="" data-hui-system-id="boot-marker" id="bn0"></div>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.headless)`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.headless)`,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(`(function () {
+		chromedptest.EvalInto(`(function () {
 			var bn = document.createElement('div');
 			bn.setAttribute('data-hui-system', '');
 			bn.setAttribute('data-hui-system-id', 'probe=x; Path=/');
@@ -806,17 +809,17 @@ func TestRpcScrollSelectorDegradesOnly(t *testing.T) {
         data-cui-rpc-signal="result" data-cui-rpc-scroll-to="[[">go</button>
 <span id="sig" data-cui-signal="result"></span>`)
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.rpc)`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.rpc)`,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Click(`#rpcbtn`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.getSignal && window.__gofastr.getSignal('result') !== undefined`, nil,
+		chromedp.Click(chromedp.ID(`rpcbtn`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.getSignal && window.__gofastr.getSignal('result') !== undefined`,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(`(function () {
+		chromedptest.EvalInto(`(function () {
 			var s = window.__gofastr.getSignal('result');
 			if (s && typeof s === 'object') {
 				return JSON.stringify({ object: true, ok: s.ok, status: s.status, text: String(s.text || '') });
@@ -1250,64 +1253,61 @@ func TestModuleURLsGateAttrNames(t *testing.T) {
 	}
 }
 
+// lintRuntimeShapeWithVacuity runs one of the core-ui/check runtime-shape
+// lints over the package tree, then proves the lint still fires on the
+// pre-fix spelling pinned in vacuitySrc (the vacuity control every
+// lint-backed test below carries).
+func lintRuntimeShapeWithVacuity(t *testing.T, failMsg, vacuitySrc, vacuityMsg string,
+	lint func(roots ...string) (*check.Result, error)) {
+	t.Helper()
+	res, err := lint(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HasErrors() {
+		t.Errorf("%s:\n%s", failMsg, strings.TrimSpace(res.Error()))
+	}
+	vdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(vdir, "vacuity.js"), []byte(vacuitySrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vres, err := lint(vdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !vres.HasErrors() {
+		t.Error(vacuityMsg)
+	}
+}
+
 // TestSelectorBareArgGuarded: a querySelector whose argument is a bare
 // identifier read from a data-cui-* attribute runs inside a try, so a
 // malformed value degrades instead of throwing out of the delegated
 // handler. Property over the whole runtime; vacuity control on the
 // pre-fix copy.js spelling.
 func TestSelectorBareArgGuarded(t *testing.T) {
-	res, err := check.LintSelectorBareArgGuarded(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.HasErrors() {
-		t.Errorf("SECURITY: [selector-bare-arg] unguarded attribute-borne selector lookup(s) in the shipped runtime:\n%s",
-			strings.TrimSpace(res.Error()))
-	}
-	vdir := t.TempDir()
-	vsrc := "function onClick(el) {\n" +
-		"  const sel = el.getAttribute('data-cui-copy-text-from');\n" +
-		"  const src = document.querySelector(sel);\n" +
-		"  return src;\n}\n"
-	if err := os.WriteFile(filepath.Join(vdir, "vacuity.js"), []byte(vsrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	vres, err := check.LintSelectorBareArgGuarded(vdir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !vres.HasErrors() {
-		t.Error("VACUITY: LintSelectorBareArgGuarded no longer fires on the pre-fix bare querySelector(sel) spelling")
-	}
+	lintRuntimeShapeWithVacuity(t,
+		"SECURITY: [selector-bare-arg] unguarded attribute-borne selector lookup(s) in the shipped runtime",
+		"function onClick(el) {\n"+
+			"  const sel = el.getAttribute('data-cui-copy-text-from');\n"+
+			"  const src = document.querySelector(sel);\n"+
+			"  return src;\n}\n",
+		"VACUITY: LintSelectorBareArgGuarded no longer fires on the pre-fix bare querySelector(sel) spelling",
+		check.LintSelectorBareArgGuarded)
 }
 
 // TestCookieWritesEncodeOperands: document.cookie writes never splice a
 // raw non-literal operand (the banner dismiss id used to). Vacuity
 // control on the pre-fix banner.js spelling.
 func TestCookieWritesEncodeOperands(t *testing.T) {
-	res, err := check.LintCookieConcat(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.HasErrors() {
-		t.Errorf("SECURITY: [cookie-concat] raw operand in a document.cookie write in the shipped runtime:\n%s",
-			strings.TrimSpace(res.Error()))
-	}
-	vdir := t.TempDir()
-	vsrc := "const STORAGE_PREFIX = 'gofastr.banner-dismiss.';\n" +
-		"function recordDismiss(id) {\n" +
-		"  document.cookie = STORAGE_PREFIX + id + '=1; Path=/; Max-Age=31536000; SameSite=Lax';\n" +
-		"}\n"
-	if err := os.WriteFile(filepath.Join(vdir, "vacuity.js"), []byte(vsrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	vres, err := check.LintCookieConcat(vdir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !vres.HasErrors() {
-		t.Error("VACUITY: LintCookieConcat no longer fires on the pre-fix STORAGE_PREFIX + id spelling")
-	}
+	lintRuntimeShapeWithVacuity(t,
+		"SECURITY: [cookie-concat] raw operand in a document.cookie write in the shipped runtime",
+		"const STORAGE_PREFIX = 'gofastr.banner-dismiss.';\n"+
+			"function recordDismiss(id) {\n"+
+			"  document.cookie = STORAGE_PREFIX + id + '=1; Path=/; Max-Age=31536000; SameSite=Lax';\n"+
+			"}\n",
+		"VACUITY: LintCookieConcat no longer fires on the pre-fix STORAGE_PREFIX + id spelling",
+		check.LintCookieConcat)
 }
 
 // TestModuleURLsGateTheirId: a script src or dynamic import built from a
@@ -1315,32 +1315,17 @@ func TestCookieWritesEncodeOperands(t *testing.T) {
 // loadModule is the pattern). Vacuity control on the pre-fix
 // actionloader.js spelling.
 func TestModuleURLsGateTheirId(t *testing.T) {
-	res, err := check.LintModuleURLShape(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.HasErrors() {
-		t.Errorf("SECURITY: [module-url-shape] ungated module URL build in the shipped runtime:\n%s",
-			strings.TrimSpace(res.Error()))
-	}
-	vdir := t.TempDir()
-	vsrc := "function scan(root, manifest) {\n" +
-		"  root.querySelectorAll('[data-widget]').forEach(function (el) {\n" +
-		"    const id = el.getAttribute('data-widget');\n" +
-		"    const s = document.createElement('script');\n" +
-		"    s.src = '/__gofastr/widget/' + id + '.js?v=' + manifest[id];\n" +
-		"    document.head.appendChild(s);\n" +
-		"  });\n}\n"
-	if err := os.WriteFile(filepath.Join(vdir, "vacuity.js"), []byte(vsrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	vres, err := check.LintModuleURLShape(vdir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !vres.HasErrors() {
-		t.Error("VACUITY: LintModuleURLShape no longer fires on the pre-fix '/__gofastr/widget/' + id spelling")
-	}
+	lintRuntimeShapeWithVacuity(t,
+		"SECURITY: [module-url-shape] ungated module URL build in the shipped runtime",
+		"function scan(root, manifest) {\n"+
+			"  root.querySelectorAll('[data-widget]').forEach(function (el) {\n"+
+			"    const id = el.getAttribute('data-widget');\n"+
+			"    const s = document.createElement('script');\n"+
+			"    s.src = '/__gofastr/widget/' + id + '.js?v=' + manifest[id];\n"+
+			"    document.head.appendChild(s);\n"+
+			"  });\n}\n",
+		"VACUITY: LintModuleURLShape no longer fires on the pre-fix '/__gofastr/widget/' + id spelling",
+		check.LintModuleURLShape)
 }
 
 // TestStorageKeysEncodeAttrValues: a storage key the runtime reads from
@@ -1352,27 +1337,12 @@ func TestModuleURLsGateTheirId(t *testing.T) {
 // any localStorage key on the origin. Vacuity control on the pre-fix
 // sidebar.js spelling.
 func TestStorageKeysEncodeAttrValues(t *testing.T) {
-	res, err := check.LintStorageKeyRaw(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.HasErrors() {
-		t.Errorf("SECURITY: [storage-key-raw] attribute-borne storage key(s) used raw in the shipped runtime:\n%s",
-			strings.TrimSpace(res.Error()))
-	}
-	vdir := t.TempDir()
-	vsrc := "const setCollapsed = (root, collapsed) => {\n" +
-		"  const key = root.getAttribute('data-cui-sidebar-storage');\n" +
-		"  try { localStorage.setItem(key, collapsed ? 'true' : 'false'); } catch (_) {}\n" +
-		"};\n"
-	if err := os.WriteFile(filepath.Join(vdir, "vacuity.js"), []byte(vsrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	vres, err := check.LintStorageKeyRaw(vdir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !vres.HasErrors() {
-		t.Error("VACUITY: LintStorageKeyRaw no longer fires on the pre-fix raw localStorage.setItem(key) spelling")
-	}
+	lintRuntimeShapeWithVacuity(t,
+		"SECURITY: [storage-key-raw] attribute-borne storage key(s) used raw in the shipped runtime",
+		"const setCollapsed = (root, collapsed) => {\n"+
+			"  const key = root.getAttribute('data-cui-sidebar-storage');\n"+
+			"  try { localStorage.setItem(key, collapsed ? 'true' : 'false'); } catch (_) {}\n"+
+			"};\n",
+		"VACUITY: LintStorageKeyRaw no longer fires on the pre-fix raw localStorage.setItem(key) spelling",
+		check.LintStorageKeyRaw)
 }

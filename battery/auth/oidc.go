@@ -3,10 +3,8 @@ package auth
 import (
 	"container/list"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,54 +13,27 @@ import (
 	"time"
 )
 
-// ─── OIDC (generic OpenID Connect provider) ─────────────────────────────────
-//
-// OIDCProvider implements OAuth2Provider for any OpenID Connect-compliant
-// identity provider (Keycloak, Authentik, Authelia, Zitadel, Entra ID, Okta,
-// …) using OIDC discovery + JWKS. It is a SEPARATE verifier from the HS256
-// JWT verifier in token.go: app-issued session JWTs stay HS256-only by design,
-// and only third-party id_tokens are validated here against the IdP's published
-// asymmetric keys.
-//
-// id_token verification is the security core. See oidc_jwks.go. Signature
-// algorithms are pinned to RS256/ES256; "none", HS256 and alg-confusion
-// attacks are rejected before any key lookup.
-
-// OIDCClaimsMapping maps id_token/userinfo claim names to the fields
-// OAuth2UserInfo exposes. Zero-value fields fall back to the OIDC standard
-// claims (sub, email, name, picture).
+// OIDCClaimsMapping names the claims read into OAuth2UserInfo; empty fields mean the standard claims.
 type OIDCClaimsMapping struct {
 	IDClaim     string
 	EmailClaim  string
 	NameClaim   string
 	AvatarClaim string
-	// EmailVerifiedClaim names the boolean claim that asserts the email
-	// has been verified by the IdP. Defaults to "email_verified" per
-	// OIDC Core §5.1. Some IdPs emit the value as the string "true"
-	// rather than a JSON bool; both shapes are accepted (the string is
-	// matched case-insensitively). When the claim is absent or unparseable,
-	// EmailVerified is set to false, an unverifiable email must never
-	// bind to an existing local account.
+	// EmailVerifiedClaim names the email-verified claim (default email_verified); a bool or "true"/"false" string, anything else false.
 	EmailVerifiedClaim string
 }
 
-// Token endpoint client authentication methods for
-// OIDCConfig.TokenAuthMethod (OpenID Connect Core §9).
+// Token endpoint client authentication methods for OIDCConfig.TokenAuthMethod.
 const (
-	// OIDCAuthClientSecretPost sends client_id and client_secret in the
-	// token request's form body.
+	// OIDCAuthClientSecretPost sends the client credentials in the form body.
 	OIDCAuthClientSecretPost = "client_secret_post"
-	// OIDCAuthClientSecretBasic sends them in an HTTP Basic
-	// Authorization header, each form-encoded first (RFC 6749 §2.3.1).
+	// OIDCAuthClientSecretBasic sends them form-encoded in HTTP Basic auth.
 	OIDCAuthClientSecretBasic = "client_secret_basic"
 )
 
 // OIDCConfig configures an OIDCProvider.
 type OIDCConfig struct {
 	// Issuer is the IdP issuer identifier, e.g.
-	// "https://keycloak.example/realms/myrealm". Required. Must be an https://
-	// URL; http:// is accepted only for localhost/127.0.0.1/::1 (local IdPs
-	// and tests).
 	Issuer string
 	// ClientID is the OAuth client_id registered at the IdP. Required.
 	ClientID string
@@ -71,32 +42,24 @@ type OIDCConfig struct {
 	// RedirectURL is the app's callback URL. Required.
 	RedirectURL string
 	// ProviderName is returned by Name() and set as OAuth2UserInfo.Provider.
-	// Defaults to "oidc".
 	ProviderName string
-	// Scopes requested at the authorization endpoint. Defaults to
-	// ["openid","email","profile"].
+	// Scopes are the requested scopes; default openid, email, profile.
 	Scopes []string
 	// Claims maps id_token/userinfo claims to OAuth2UserInfo fields.
 	Claims OIDCClaimsMapping
-	// HTTPClient overrides the default 10s-deadline client. If nil,
-	// defaultOAuthHTTPClient is used.
+	// HTTPClient replaces the default 10-second client; redirects are never followed.
 	HTTPClient *http.Client
 	// JWKSCacheTTL is how long a fetched JWKS is trusted before refresh.
-	// Defaults to 1h.
 	JWKSCacheTTL time.Duration
 	// TokenAuthMethod is how the code exchange authenticates the client:
-	// OIDCAuthClientSecretPost or OIDCAuthClientSecretBasic. Empty follows
-	// discovery's token_endpoint_auth_methods_supported: the form body
-	// when the list is absent or names client_secret_post, Basic when it
-	// names client_secret_basic and not post. A list naming neither fails
-	// the exchange before the secret is sent.
 	TokenAuthMethod string
-	// DisablePKCE stops the PKCE (S256) challenge and verifier the
-	// provider sends by default. Only for an IdP that refuses them; PKCE
-	// is what stops a stolen authorization code being redeemed in an
-	// attacker's own flow (see OAuth2PKCEProvider).
+	// DisablePKCE stops sending PKCE, for an IdP that refuses it.
 	DisablePKCE bool
+	// Tenants lists the tenant ids a multi-tenant issuer admits; "*" admits every tenant.
+	Tenants []string
 }
+
+const tenantPlaceholder = "{tenantid}"
 
 // OIDCProvider implements OAuth2Provider for a generic OIDC IdP.
 type OIDCProvider struct {
@@ -105,26 +68,18 @@ type OIDCProvider struct {
 	scopes     []string
 	httpClient *http.Client
 
-	// discovery is cached forever after first success; a process restart picks
-	// up IdP endpoint moves. Guarded by mu; failures are NOT cached, so a
-	// transient IdP outage remains retryable on the next call.
 	mu        sync.Mutex
 	discovery *oidcDiscovery
-	// discFetch admits one discovery fetch at a time (a one-slot
-	// semaphore, created lazily under mu). mu itself is never held across
-	// the network: a waiter gives up at its own deadline instead of
-	// queueing behind another caller's 10s fetch.
 	discFetch chan struct{}
 
 	jwks *jwksCache
 
-	// verified id_token claims cached by access token so FetchUserInfo doesn't
-	// re-fetch. Bounded (cap 1024); evicts oldest by insert order.
 	claims *orderedCache
+
+	clientSecret func() (string, error)
 }
 
-// NewOIDCProvider validates cfg and returns a provider WITHOUT performing any
-// network I/O, discovery runs lazily on first use.
+// NewOIDCProvider validates cfg and returns a provider; discovery runs on first use.
 func NewOIDCProvider(cfg OIDCConfig) (*OIDCProvider, error) {
 	if cfg.Issuer == "" {
 		return nil, errors.New("oidc: Issuer is required")
@@ -133,11 +88,6 @@ func NewOIDCProvider(cfg OIDCConfig) (*OIDCProvider, error) {
 		return nil, errors.New("oidc: ClientID is required")
 	}
 	if cfg.ClientSecret == "" {
-		// Confidential-client only. The secret authenticates the exchange
-		// and the PKCE verifier binds the code to its flow; a public/SPA
-		// client would rest on the verifier alone, and DisablePKCE would
-		// leave it nothing. Do not relax this without making PKCE
-		// mandatory for secret-less clients.
 		return nil, errors.New("oidc: ClientSecret is required")
 	}
 	if cfg.RedirectURL == "" {
@@ -154,7 +104,6 @@ func NewOIDCProvider(cfg OIDCConfig) (*OIDCProvider, error) {
 	}
 	switch u.Scheme {
 	case "https":
-		// ok
 	case "http":
 		if !isLocalhostHost(u.Hostname()) {
 			return nil, errors.New("oidc: Issuer must be https:// (http only allowed for localhost)")
@@ -184,18 +133,11 @@ func NewOIDCProvider(cfg OIDCConfig) (*OIDCProvider, error) {
 	if claims.AvatarClaim == "" {
 		claims.AvatarClaim = "picture"
 	}
+	cfg.Tenants = slices.Clone(cfg.Tenants)
 	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = defaultOAuthHTTPClient
 	}
-	// The provider's fetches never follow redirects: every URL it fetches
-	// is pinned by the configured issuer's discovery document
-	// (transport-validated in fetchDiscovery); a redirect answer is not a
-	// shape a conformant IdP produces on those endpoints, and following one
-	// re-sends the request at another origin — for the token exchange that
-	// means the POST body (client_secret, code) verbatim on 307/308, pinned
-	// by TestOIDCSec_TokenRedirectKeepsSecret. Mirrors the redirects-off
-	// posture of core/a2a push delivery and battery/webhook.
 	hc = oidcNoRedirect(hc)
 	ttl := cfg.JWKSCacheTTL
 	if ttl <= 0 {
@@ -217,35 +159,43 @@ func NewOIDCProvider(cfg OIDCConfig) (*OIDCProvider, error) {
 // Name returns the provider identifier.
 func (p *OIDCProvider) Name() string { return p.name }
 
-// ─── Discovery ───────────────────────────────────────────────────────────────
-
-// oidcDiscovery is the subset of the OpenID discovery document we consume.
 type oidcDiscovery struct {
-	Issuer                string `json:"issuer"`
-	AuthorizationEndpoint string `json:"authorization_endpoint"`
-	TokenEndpoint         string `json:"token_endpoint"`
-	JWKSURI               string `json:"jwks_uri"`
-	UserinfoEndpoint      string `json:"userinfo_endpoint"`
-	// TokenAuthMethods is token_endpoint_auth_methods_supported. Absent,
-	// the spec's default is client_secret_basic, but the body form is
-	// kept for it (tokenAuthMethod).
-	TokenAuthMethods []string `json:"token_endpoint_auth_methods_supported"`
+	Issuer                string   `json:"issuer"`
+	AuthorizationEndpoint string   `json:"authorization_endpoint"`
+	TokenEndpoint         string   `json:"token_endpoint"`
+	JWKSURI               string   `json:"jwks_uri"`
+	UserinfoEndpoint      string   `json:"userinfo_endpoint"`
+	TokenAuthMethods      []string `json:"token_endpoint_auth_methods_supported"`
+
+	tenantIssuer string
 }
 
-// discoveryURL joins the well-known path to the issuer using exactly one slash,
-// tolerating a single trailing slash on the issuer.
+func tenantTemplateFits(template, issuer string) bool {
+	before, after, ok := strings.Cut(normalizeIssuer(template), tenantPlaceholder)
+	if !ok || strings.Contains(after, tenantPlaceholder) {
+		return false
+	}
+	_, path, ok := strings.Cut(before, "://")
+	if !ok || !strings.Contains(path, "/") || !strings.HasSuffix(before, "/") ||
+		(after != "" && !strings.HasPrefix(after, "/")) {
+		return false
+	}
+	issuer = normalizeIssuer(issuer)
+	if !strings.HasPrefix(issuer, before) || !strings.HasSuffix(issuer, after) || len(issuer) < len(before)+len(after) {
+		return false
+	}
+	seg := issuer[len(before) : len(issuer)-len(after)]
+	return seg != "" && !strings.ContainsAny(seg, "/?#")
+}
+
 func discoveryURL(issuer string) string {
 	return strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration"
 }
 
-// normalizeIssuer trims a single trailing slash for issuer comparison. OIDC
-// §4.3 requires the document's issuer to match the configured one exactly.
 func normalizeIssuer(s string) string {
 	return strings.TrimSuffix(s, "/")
 }
 
-// isLocalhostHost reports whether host is a loopback address, permitting
-// plain-http Issuers for local IdPs and tests.
 func isLocalhostHost(host string) bool {
 	switch host {
 	case "localhost", "127.0.0.1", "::1":
@@ -254,16 +204,6 @@ func isLocalhostHost(host string) bool {
 	return false
 }
 
-// validateOIDCEndpoint enforces the transport trust of one URL the
-// provider will fetch because a discovery document named it: https from
-// any host, or plain http only when BOTH the configured issuer itself is
-// plain-http (the documented literal-loopback dev posture) AND the
-// endpoint's own host is a literal loopback (the same literal set as
-// isLocalhostHost — a loopback-http issuer must not be able to direct
-// token/JWKS/userinfo traffic at a non-loopback cleartext host).
-// Distinct hosts ARE allowed: OIDC discovery legitimately serves
-// jwks/userinfo from another origin. Embedded userinfo and non-HTTP(S)
-// schemes are refused outright.
 func validateOIDCEndpoint(raw string, plainHTTPIssuer bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -285,9 +225,6 @@ func validateOIDCEndpoint(raw string, plainHTTPIssuer bool) error {
 	}
 }
 
-// oidcNoRedirect returns a shallow copy of c that answers redirects as
-// final responses instead of following them. The copy shares Transport,
-// Timeout and Jar; the caller's own *http.Client value is never mutated.
 func oidcNoRedirect(c *http.Client) *http.Client {
 	cp := *c
 	cp.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -296,10 +233,6 @@ func oidcNoRedirect(c *http.Client) *http.Client {
 	return &cp
 }
 
-// ensureDiscovery returns the cached discovery document, fetching it on first
-// use. Concurrent first-callers fetch one at a time (no thundering herd),
-// each waiting no longer than its own ctx allows, and only a success is
-// cached, so a failed fetch stays retryable.
 func (p *OIDCProvider) ensureDiscovery(ctx context.Context) (*oidcDiscovery, error) {
 	p.mu.Lock()
 	if d := p.discovery; d != nil {
@@ -319,7 +252,6 @@ func (p *OIDCProvider) ensureDiscovery(ctx context.Context) (*oidcDiscovery, err
 	}
 	defer func() { <-slot }()
 
-	// The fetch that held the slot before us may have succeeded.
 	p.mu.Lock()
 	d := p.discovery
 	p.mu.Unlock()
@@ -337,40 +269,37 @@ func (p *OIDCProvider) ensureDiscovery(ctx context.Context) (*oidcDiscovery, err
 }
 
 func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*oidcDiscovery, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL(p.cfg.Issuer), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc: discovery returned %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
 	var d oidcDiscovery
-	if err := json.Unmarshal(body, &d); err != nil {
+	err := getProviderJSON(ctx, p.httpClient, discoveryURL(p.cfg.Issuer), oauthProviderMaxBody, acceptTokenJSON, func(code int) error {
+		return fmt.Errorf("oidc: discovery returned %d", code)
+	}, &d)
+	if err != nil {
 		return nil, err
 	}
-	if normalizeIssuer(d.Issuer) != normalizeIssuer(p.cfg.Issuer) {
-		// Issuer-spoofing guard (OIDC §4.3): a discovery document served from
-		// one origin that claims a different issuer could impersonate the
-		// configured IdP.
-		return nil, errors.New("oidc: discovery issuer does not match configured issuer")
+	if err := p.validateDiscovery(&d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (p *OIDCProvider) validateDiscovery(d *oidcDiscovery) error {
+	if len(p.cfg.Tenants) > 0 {
+		if !tenantTemplateFits(d.Issuer, p.cfg.Issuer) {
+			return errors.New("oidc: OIDCConfig.Tenants needs an issuer whose discovery names a {tenantid} template")
+		}
+		d.tenantIssuer = normalizeIssuer(d.Issuer)
+	} else if normalizeIssuer(d.Issuer) != normalizeIssuer(p.cfg.Issuer) {
+		return errors.New("oidc: discovery issuer does not match configured issuer")
 	}
 	if d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
-		return nil, errors.New("oidc: discovery document missing required endpoints")
+		return errors.New("oidc: discovery document missing required endpoints")
 	}
-	plainHTTPIssuer := false
-	if iu, perr := url.Parse(p.cfg.Issuer); perr == nil && iu.Scheme == "http" {
-		plainHTTPIssuer = true // issuer passed NewOIDCProvider's loopback literal check
-	}
+	return p.validateDiscoveryEndpoints(d)
+}
+
+func (p *OIDCProvider) validateDiscoveryEndpoints(d *oidcDiscovery) error {
+	iu, perr := url.Parse(p.cfg.Issuer)
+	plainHTTPIssuer := perr == nil && iu.Scheme == "http" // issuer passed NewOIDCProvider's loopback literal check
 	for _, ep := range []struct{ field, raw string }{
 		{"authorization_endpoint", d.AuthorizationEndpoint},
 		{"token_endpoint", d.TokenEndpoint},
@@ -381,24 +310,13 @@ func (p *OIDCProvider) fetchDiscovery(ctx context.Context) (*oidcDiscovery, erro
 			continue // userinfo_endpoint is optional
 		}
 		if verr := validateOIDCEndpoint(ep.raw, plainHTTPIssuer); verr != nil {
-			return nil, fmt.Errorf("oidc: discovery %s: %v", ep.field, verr)
+			return fmt.Errorf("oidc: discovery %s: %v", ep.field, verr)
 		}
 	}
-	return &d, nil
+	return nil
 }
 
-// ─── OAuth2Provider interface ────────────────────────────────────────────────
-
-// AuthURL builds the authorization-endpoint redirect. No nonce is sent: this
-// is the confidential-client authorization-code flow, the code is single-use
-// and exchanged server-to-server with the client secret, and the OAuth2
-// plugin's HMAC state token already binds the callback to this redirect. A
-// nonce is only mandatory for the implicit/hybrid flow, where no server-side
-// code exchange happens.
-//
-// AuthURL cannot return an error. If discovery has not yet run (or fails), it
-// falls back to a best-effort "<issuer>/authorize?…" URL and lets the callback
-// fail cleanly rather than send the user to a stale or wrong endpoint.
+// AuthURL returns the authorization-endpoint URL for state.
 func (p *OIDCProvider) AuthURL(state string) string { return p.AuthURLWithChallenge(state, "") }
 
 // AuthURLWithChallenge implements OAuth2PKCEProvider.
@@ -409,26 +327,13 @@ func (p *OIDCProvider) AuthURLWithChallenge(state, challenge string) string {
 	if d, err := p.ensureDiscovery(ctx); err == nil {
 		endpoint = d.AuthorizationEndpoint
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		u = &url.URL{Path: "/"}
-	}
-	q := u.Query()
-	q.Set("response_type", "code")
-	q.Set("client_id", p.cfg.ClientID)
-	q.Set("redirect_uri", p.cfg.RedirectURL)
-	q.Set("scope", strings.Join(p.scopes, " "))
-	q.Set("state", state)
-	setPKCEChallenge(q, challenge, p.cfg.DisablePKCE)
-	u.RawQuery = q.Encode()
-	return u.String()
+	return buildAuthURL(
+		endpoint, p.cfg.ClientID, p.cfg.RedirectURL, strings.Join(p.scopes, " "), state,
+		pkceValue(challenge, p.cfg.DisablePKCE),
+		map[string]string{"response_type": "code"},
+	)
 }
 
-// tokenAuthMethod picks how the code exchange authenticates the client.
-// A discovery document with no list keeps the body form every release
-// before this one sent, though the spec's default is Basic: a provider
-// that worked keeps working. Basic is chosen only for a provider that
-// lists it and not post.
 func (p *OIDCProvider) tokenAuthMethod(d *oidcDiscovery) (string, error) {
 	if m := p.cfg.TokenAuthMethod; m != "" {
 		return m, nil
@@ -443,9 +348,7 @@ func (p *OIDCProvider) tokenAuthMethod(d *oidcDiscovery) (string, error) {
 		d.TokenAuthMethods, OIDCAuthClientSecretPost, OIDCAuthClientSecretBasic)
 }
 
-// ExchangeCode trades the authorization code for tokens at the token endpoint,
-// then fully verifies the id_token BEFORE returning. Verified claims are cached
-// by access token so FetchUserInfo can map them without re-fetching.
+// ExchangeCode redeems code and verifies the id_token before returning.
 func (p *OIDCProvider) ExchangeCode(ctx context.Context, code string) (*OAuth2Token, error) {
 	return p.ExchangeCodeWithVerifier(ctx, code, "")
 }
@@ -465,41 +368,32 @@ func (p *OIDCProvider) ExchangeCodeWithVerifier(ctx context.Context, code, verif
 	data.Set("code", code)
 	data.Set("redirect_uri", p.cfg.RedirectURL)
 	setPKCEVerifier(data, verifier, p.cfg.DisablePKCE)
+	secret := p.cfg.ClientSecret
+	if p.clientSecret != nil {
+		if secret, err = p.clientSecret(); err != nil {
+			return nil, err
+		}
+	}
 	if method == OIDCAuthClientSecretPost {
 		data.Set("client_id", p.cfg.ClientID)
-		data.Set("client_secret", p.cfg.ClientSecret)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		d.TokenEndpoint, strings.NewReader(data.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	if method == OIDCAuthClientSecretBasic {
-		req.SetBasicAuth(url.QueryEscape(p.cfg.ClientID), url.QueryEscape(p.cfg.ClientSecret))
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc: token exchange returned %d", resp.StatusCode)
+		data.Set("client_secret", secret)
 	}
 	var body struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		ExpiresIn    int64  `json:"expires_in"`
-		IDToken      string `json:"id_token"`
+		tokenBody
+		IDToken string `json:"id_token"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+	err = postTokenRequest(ctx, p.httpClient, d.TokenEndpoint, data, &body, func(req *http.Request) {
+		acceptTokenJSON(req)
+		if method == OIDCAuthClientSecretBasic {
+			req.SetBasicAuth(url.QueryEscape(p.cfg.ClientID), url.QueryEscape(secret))
+		}
+	}, func(resp *http.Response) error {
+		return fmt.Errorf("oidc: token exchange returned %d", resp.StatusCode)
+	})
+	if err != nil {
 		return nil, err
 	}
 	if body.IDToken == "" {
-		// scope includes openid, so an id_token is expected. Without it we
-		// cannot establish identity, refuse rather than trust the (unsigned)
-		// access token alone.
 		return nil, errors.New("oidc: token response missing id_token")
 	}
 	claims, err := p.verifyIDToken(ctx, body.IDToken, d.JWKSURI)
@@ -509,24 +403,14 @@ func (p *OIDCProvider) ExchangeCodeWithVerifier(ctx context.Context, code, verif
 	if body.AccessToken != "" {
 		p.claims.put(body.AccessToken, claims)
 	}
-	return &OAuth2Token{
-		AccessToken:  body.AccessToken,
-		RefreshToken: body.RefreshToken,
-		Expiry:       tokenExpiry(body.ExpiresIn),
-	}, nil
+	return oauthToken(body.tokenBody), nil
 }
 
-// FetchUserInfo maps the verified id_token claims (cached at ExchangeCode) into
-// OAuth2UserInfo. If the mapped email is empty and the IdP exposes a
-// userinfo_endpoint, it is fetched with the bearer token and only the missing
-// email/name/avatar fields are merged in (the userinfo sub MUST match the
-// id_token sub). With no cached claims, the info is built purely from userinfo.
+// FetchUserInfo maps the verified id_token claims, filling a missing email or email_verified from userinfo with the same subject.
 func (p *OIDCProvider) FetchUserInfo(ctx context.Context, token string) (*OAuth2UserInfo, error) {
 	if cached, ok := p.claims.get(token); ok {
 		return p.userInfoFromClaims(ctx, token, cached)
 	}
-	// No verified claims for this token (e.g. process restart with a stale
-	// access token). Fall back to userinfo if the IdP exposes one.
 	d, err := p.ensureDiscovery(ctx)
 	if err != nil {
 		return nil, err
@@ -538,10 +422,12 @@ func (p *OIDCProvider) FetchUserInfo(ctx context.Context, token string) (*OAuth2
 	if err != nil {
 		return nil, err
 	}
-	// With no id_token to anchor identity, ID must come from userinfo's sub.
 	id := claimString(ui, "sub")
 	if id == "" {
 		return nil, errors.New("oidc: userinfo missing subject")
+	}
+	if p.tenantTemplate() != "" {
+		return nil, errors.New("oidc: a multi-tenant issuer needs the id_token's tid; sign in again")
 	}
 	email := claimString(ui, p.cfg.Claims.EmailClaim)
 	return &OAuth2UserInfo{
@@ -554,18 +440,6 @@ func (p *OIDCProvider) FetchUserInfo(ctx context.Context, token string) (*OAuth2
 	}, nil
 }
 
-// verifiedFlagCovers reports whether the email_verified flag read from src
-// vouches for email, the address the callback keeps.
-//
-// OIDC Core §5.1 defines email_verified as a statement about the `email`
-// claim and nothing else. With EmailClaim mapped to another claim
-// (preferred_username, upn) the flag still describes `email`: an account
-// whose preferred_username named the victim and whose own `email` was
-// verified read as a verified victim address, and the callback auto-linked
-// the victim's account. The flag therefore counts only when the source's
-// `email` claim is exactly the kept address. Under the default mapping that
-// is the same claim; under a remap it holds only when the IdP's verified
-// email and the mapped value are one address.
 func verifiedFlagCovers(src map[string]any, email string) bool {
 	return email != "" && claimString(src, "email") == email
 }
@@ -576,24 +450,12 @@ func (p *OIDCProvider) userInfoFromClaims(ctx context.Context, token string, cla
 	name := claimString(claims, p.cfg.Claims.NameClaim)
 	avatar := claimString(claims, p.cfg.Claims.AvatarClaim)
 	emailVerified, verifiedPresent := parseEmailVerifiedClaim(claims, p.cfg.Claims.EmailVerifiedClaim)
-	// verifiedSrc is the claim set the flag was read from: the flag says
-	// something only about that set's own `email` claim.
 	verifiedSrc := claims
-	// Fetch userinfo when the id_token is missing the email OR the
-	// email_verified claim. Either gap can block a legitimate verified-email
-	// migration (a passwordless account that should auto-link), and the IdP
-	// often surfaces the missing claim at the userinfo endpoint.
 	if email == "" || !verifiedPresent {
 		if d, err := p.ensureDiscovery(ctx); err == nil && d.UserinfoEndpoint != "" {
 			if ui, err := p.fetchUserinfo(ctx, token, d.UserinfoEndpoint); err == nil {
 				tokenSub := claimString(claims, "sub")
 				uiSub := claimString(ui, "sub")
-				// OIDC §5.3.2: the userinfo subject MUST equal the
-				// id_token subject, else the response is about a
-				// different user. An ABSENT uiSub is not a match — it is
-				// a response that declines to say who it describes, and
-				// skipping the check for it merged unattributed claims
-				// into a verified identity.
 				if tokenSub != "" && tokenSub != uiSub {
 					return nil, errors.New("oidc: userinfo subject missing or does not match id_token subject")
 				}
@@ -606,12 +468,6 @@ func (p *OIDCProvider) userInfoFromClaims(ctx context.Context, token string, cla
 				if avatar == "" {
 					avatar = claimString(ui, p.cfg.Claims.AvatarClaim)
 				}
-				// A signature-bound id_token email_verified ALWAYS wins, never
-				// overwrite a signed `false` with an unsigned userinfo `true`.
-				// Consult userinfo only when the id_token did NOT carry the claim,
-				// and only for the address kept: a userinfo flag describing
-				// another address marked the id_token's email verified, and
-				// the callback auto-linked that address's account.
 				if !verifiedPresent && claimString(ui, p.cfg.Claims.EmailClaim) == email {
 					emailVerified, _ = parseEmailVerifiedClaim(ui, p.cfg.Claims.EmailVerifiedClaim)
 					verifiedSrc = ui
@@ -622,6 +478,12 @@ func (p *OIDCProvider) userInfoFromClaims(ctx context.Context, token string, cla
 	if id == "" {
 		return nil, errors.New("oidc: id_token missing subject claim")
 	}
+	if p.tenantTemplate() != "" {
+		id = claimString(claims, "tid") + "/" + id
+		if v, _ := claims["xms_edov"].(bool); !v || !verifiedPresent || email != claimString(claims, "email") {
+			emailVerified = false
+		}
+	}
 	return &OAuth2UserInfo{
 		ID:            id,
 		Email:         email,
@@ -629,39 +491,28 @@ func (p *OIDCProvider) userInfoFromClaims(ctx context.Context, token string, cla
 		AvatarURL:     avatar,
 		Provider:      p.name,
 		EmailVerified: emailVerified && verifiedFlagCovers(verifiedSrc, email),
+		noEmailLink:   p.tenantTemplate() != "",
 	}, nil
 }
 
-// parseEmailVerified reads the configured EmailVerifiedClaim from a claim
-// map. Accepts a JSON bool, or the strings "true"/"false" (some IdPs emit
-// the value as a string). Anything else, including the claim's absence,
-// resolves to false. An unverifiable email must never bind to an account.
-// parseEmailVerifiedClaim reads the configured email_verified claim, returning
-// its boolean value AND whether the claim was PRESENT at all. Presence drives
-// the OIDC userinfo fallback: a signature-bound id_token claim (even an
-// explicit `false`) must never be overwritten by an unsigned userinfo `true`,
-// so callers consult userinfo only when the id_token did not carry the claim.
+// parseEmailVerifiedClaim preserves claim presence even for invalid values.
+// OIDC consults unsigned userinfo only when the signed claim is absent.
 func parseEmailVerifiedClaim(claims map[string]any, claimName string) (value, present bool) {
-	if len(claims) == 0 {
-		return false, false
-	}
 	if claimName == "" {
 		claimName = "email_verified"
 	}
-	raw, ok := claims[claimName]
-	if !ok {
-		return false, false
-	}
-	switch v := raw.(type) {
+	raw, present := claims[claimName]
+	return emailVerifiedValue(raw), present
+}
+
+func emailVerifiedValue(raw any) bool {
+	switch value := raw.(type) {
 	case bool:
-		return v, true
+		return value
 	case string:
-		return strings.EqualFold(v, "true"), true
+		return strings.EqualFold(value, "true")
 	}
-	// Present but an unrecognized type, treat as present + false: an
-	// unparseable verification claim must never read as verified, and the
-	// signed token having carried *something* means we do not re-fetch.
-	return false, true
+	return false
 }
 
 func parseEmailVerified(claims map[string]any, claimName string) bool {
@@ -670,33 +521,12 @@ func parseEmailVerified(claims map[string]any, claimName string) bool {
 }
 
 func (p *OIDCProvider) fetchUserinfo(ctx context.Context, token, endpoint string) (map[string]any, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc: userinfo returned %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
 	var m map[string]any
-	//gofastr:allow(floatnum) userinfo is read through claimString; numeric members are never used
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, err
-	}
-	return m, nil
+	err := getProviderJSON(ctx, p.httpClient, endpoint, oauthProviderMaxBody, bearerJSON(token), func(code int) error {
+		return fmt.Errorf("oidc: userinfo returned %d", code)
+	}, &m)
+	return m, err
 }
-
-// ─── verified-claims cache (bounded, FIFO eviction) ─────────────────────────
 
 type orderedCache struct {
 	mu  sync.Mutex
@@ -743,8 +573,6 @@ func (c *orderedCache) get(key string) (map[string]any, bool) {
 	return e.Value.(*claimsEntry).claims, true
 }
 
-// ─── claim helpers ──────────────────────────────────────────────────────────
-
 func claimString(claims map[string]any, key string) string {
 	if claims == nil {
 		return ""
@@ -755,14 +583,40 @@ func claimString(claims map[string]any, key string) string {
 	return ""
 }
 
-// verifyClaims enforces the id_token claim checks (iss/aud/exp/iat/sub). It is
-// called by verifyIDToken AFTER the signature has been verified.
+func (p *OIDCProvider) tenantTemplate() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.discovery == nil {
+		return ""
+	}
+	return p.discovery.tenantIssuer
+}
+
+func (p *OIDCProvider) checkIssuer(claims map[string]any) error {
+	iss := normalizeIssuer(claimString(claims, "iss"))
+	template := p.tenantTemplate()
+	if template == "" {
+		if iss != normalizeIssuer(p.cfg.Issuer) {
+			return errors.New("oidc: id_token iss does not match issuer")
+		}
+		return nil
+	}
+	tid := claimString(claims, "tid")
+	if tid == "" || strings.ContainsAny(tid, "/?#{}") || iss != strings.Replace(template, tenantPlaceholder, tid, 1) {
+		return errors.New("oidc: id_token iss does not match the issuer for its tenant")
+	}
+	if !slices.Contains(p.cfg.Tenants, "*") && !slices.Contains(p.cfg.Tenants, tid) {
+		return errors.New("oidc: id_token tenant is not admitted by OIDCConfig.Tenants")
+	}
+	return nil
+}
+
 func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 	const leeway int64 = 60 // seconds, covers clock skew and IdP drift
 	now := time.Now().Unix()
 
-	if normalizeIssuer(claimString(claims, "iss")) != normalizeIssuer(p.cfg.Issuer) {
-		return errors.New("oidc: id_token iss does not match issuer")
+	if err := p.checkIssuer(claims); err != nil {
+		return err
 	}
 
 	aud, ok := claims["aud"]
@@ -779,9 +633,6 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 	if !found {
 		return errors.New("oidc: id_token aud does not contain client_id")
 	}
-	// The authorized-party claim, when present, must name this client, OIDC
-	// §3.1.3.7.3 states this unconditionally (not only for multi-audience
-	// tokens). A multi-audience token additionally MUST carry azp at all.
 	if azp := claimString(claims, "azp"); azp != "" {
 		if azp != p.cfg.ClientID {
 			return errors.New("oidc: id_token azp does not match client_id")
@@ -802,7 +653,6 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 		return errors.New("oidc: id_token is expired")
 	}
 
-	// A not-before in the future MUST NOT be accepted (RFC 7519 §4.1.5).
 	if nbfRaw, ok := claims["nbf"]; ok {
 		nbf, err := toUnixTime(nbfRaw)
 		if err != nil {

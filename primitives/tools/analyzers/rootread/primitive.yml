@@ -1,0 +1,42 @@
+primitive: tools.analyzers.rootread
+summary: The rootread analyzer, which reports a read under a caller-supplied root whose containment is lexical only, so a symlinked directory component leads the read out; the read twin of rootwrite.
+code:
+  - internal/analyzers/rootread/
+invariants:
+  - id: os-reads-under-a-root-fire
+    rule: os.Open, os.ReadFile, os.ReadDir, os.Stat and a read-only os.OpenFile on a path joined or concatenated under a root parameter or root-, base- or dir-named field, with a component the caller controls, are reported.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: read-helper-hop
+    rule: A same-package function whose parameter reaches an unresolved read sink is itself a sink at its call sites, and the report names it.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: resolution-postures-gate
+    rule: A read of an EvalSymlinks result whose containment check against the root dominates the read, a verified guard on the read's path, and O_NOFOLLOW in a read-only OpenFile's flags quiet it; a sanitizer, a resolution after the read, or one on another path quiets nothing.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: writes-are-rootwrites
+    rule: An OpenFile with write flags and os.Remove are not read sinks; rootwrite reports them, so one call is never reported by both.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: fs-reads-in-http-scopes
+    rule: .Open on an io/fs.FS or http.Dir and fs.ReadFile, fs.Stat or fs.ReadDir fire when the fs value is a parameter, a field or a local os.DirFS or http.Dir over a caller-named root, the name mentions a parameter, and the declaration or any function literal enclosing the call takes an http.Request or ResponseWriter.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: fs-quiet-postures
+    rule: An fs read is quiet on a concrete embed.FS or fstest.MapFS value, a package-level fs variable, a literal name, a guarded name, and in a scope with no HTTP parameter on the enclosing chain.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: tests-are-skipped
+    rule: Functions in _test.go files are not checked.
+    enforced_by:
+      - test: internal/analyzers/rootread.TestRootRead
+decisions:
+  - id: http-gate-on-fs-reads
+    date: 2026-09-04
+    status: accepted
+    decision: The fs.FS arm fires only in a scope that serves HTTP, the boundary the probes crossed.
+    rejected:
+      - option: fire on every caller-supplied fs.FS read
+        why: A library helper whose caller owns both the fs and the name (image.OpenFS, i18n.LoadJSONCatalog) is one trust domain, and firing in each would teach people to ignore the rule.
+    upholds: [fs-reads-in-http-scopes]

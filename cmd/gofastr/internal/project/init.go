@@ -1,27 +1,38 @@
 package project
 
 import (
-	"runtime/debug"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"golang.org/x/mod/module"
+
 	"github.com/DonaldMurillo/gofastr/internal/semver"
 )
 
-// InstalledFrameworkVersion returns the exact module version represented by
-// this CLI. Release binaries may inject version via ldflags; `go install
-// module/cmd/gofastr@vX.Y.Z` records it in build info without ldflags. Local
-// development builds deliberately return empty rather than pretending
-// `@latest` is reproducible.
+// InstalledFrameworkVersion is the gofastr version init pins in a new
+// go.mod, or "" when this CLI has none go mod tidy can fetch: a local build,
+// a "+dirty" checkout, or a pseudo-version stamped from a checkout.
 func InstalledFrameworkVersion() string {
-	if v := normalizeFrameworkVersion(cli.Version); v != "" {
-		return v
-	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok || (info.Main.Path != GofastrModule && !strings.HasPrefix(info.Main.Path, GofastrModule+"/cmd/")) {
+	v := normalizeFrameworkVersion(CliVersion())
+	if strings.Contains(v, "+") || module.IsPseudoVersion(v) && builtFromCheckout() {
 		return ""
 	}
-	return normalizeFrameworkVersion(info.Main.Version)
+	return v
+}
+
+// builtFromCheckout reports whether the go command stamped VCS settings,
+// which it does only for a build inside a repository, never for go install
+// module@version from the module cache.
+func builtFromCheckout() bool {
+	info, ok := ReadBuildInfo()
+	if !ok {
+		return false
+	}
+	for _, s := range info.Settings {
+		if s.Key == "vcs.revision" {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeFrameworkVersion(v string) string {

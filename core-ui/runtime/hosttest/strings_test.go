@@ -3,6 +3,7 @@ package hosttest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"testing"
 
 	_ "github.com/DonaldMurillo/gofastr/battery/auth"
+	_ "github.com/DonaldMurillo/gofastr/battery/sitesearch"
+	"github.com/DonaldMurillo/gofastr/core-ui/live"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	_ "github.com/DonaldMurillo/gofastr/framework/localentity"
@@ -35,58 +38,71 @@ func TestRuntimeSayCallsMatchPhrases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	live.EnsureRegistered() // framework/live registers these on first use, not at init
 	reg := runtime.RegisteredStrings()
 	said := map[string]bool{}
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "testdata", "dist", ".gofastr", "examples", "evals":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		// runtime.js is composed from frag/*.js, which the walk reads.
-		if !strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".min.js") || strings.HasSuffix(path, "core-ui/runtime/runtime.js") {
-			return nil
-		}
+	for _, path := range shippedJS(t, root) {
 		src, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		rel, _ := filepath.Rel(root, path)
 		for _, m := range sayCall.FindAllStringSubmatch(string(src), -1) {
-			key, en := m[2], m[5]
-			if m[1] != m[3] || m[4] != m[6] {
-				t.Errorf("%s: say(%s): mismatched quotes", rel, key)
-				continue
+			if problem := sayProblem(reg, m); problem != "" {
+				t.Errorf("%s: say(%q) %s", rel, m[2], problem)
 			}
-			if strings.Contains(en, `\`) {
-				t.Errorf("%s: say(%q): write the English without escapes, so it reads as the phrase does", rel, key)
-				continue
-			}
-			said[key] = true
-			p, ok := reg[key]
-			if !ok {
-				t.Errorf("%s: say(%q) names no phrase registered with runtime.RegisterStrings", rel, key)
-				continue
-			}
-			if p.English() != en {
-				t.Errorf("%s: say(%q) English %q, phrase %q", rel, key, en, p.English())
-			}
+			said[m[2]] = true
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, k := range slices.Sorted(maps.Keys(reg)) {
 		if !said[k] {
 			t.Errorf("%s is registered for the runtime but no JS says it", k)
 		}
 	}
+}
+
+func shippedJS(t *testing.T, root string) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "testdata", "testapps", "dist", ".gofastr", "examples", "evals":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".js") && !strings.HasSuffix(path, ".min.js") {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths
+}
+
+// sayProblem is what is wrong with m, a match of sayCall, or "".
+func sayProblem(reg map[string]i18n.Phrase, m []string) string {
+	key, en := m[2], m[5]
+	if m[1] != m[3] || m[4] != m[6] {
+		return "has mismatched quotes"
+	}
+	if strings.Contains(en, `\`) {
+		return "has escapes in its English; write it as the phrase reads"
+	}
+	p, ok := reg[key]
+	if !ok {
+		return "names no phrase registered with runtime.RegisterStrings"
+	}
+	if p.English() != en {
+		return fmt.Sprintf("has English %q, the phrase has %q", en, p.English())
+	}
+	return ""
 }
 
 // TestStringsJSONCarriesOnlyTranslations proves the block is empty for an

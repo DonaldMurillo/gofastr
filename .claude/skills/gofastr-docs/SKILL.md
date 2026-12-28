@@ -1,6 +1,6 @@
 ---
 name: gofastr-docs
-description: Auto-loads when adding, changing, or removing any GoFastr feature or exported API. Encodes the doc topology (README + ARCHITECTURE + framework/docs/content/*.md) and the change→doc mapping. Docs are embedded in the gofastr binary at build time; `gofastr docs` browses them and the MCP `framework_docs_*` tools expose them to agents. Triggers on edits to framework/*.go, core/, battery/, cmd/, kiln/, core-ui/, and on phrases like "add", "implement", "build", "refactor", "rename", "remove", "deprecate", "new feature", "new endpoint", "new field type", "API change", "expose", "wire up". Goal: docs ship in the same commit as the code, not "later".
+description: Auto-loads when adding, changing, or removing any GoFastr feature or exported API. Encodes the doc topology (README + framework/docs/content/*.md + primitives/) and the change→doc mapping. Docs are embedded in the gofastr binary at build time; `gofastr docs` browses them and the MCP `framework_docs_*` tools expose them to agents. Triggers on edits to framework/*.go, core/, battery/, cmd/, kiln/, core-ui/, and on phrases like "add", "implement", "build", "refactor", "rename", "remove", "deprecate", "new feature", "new endpoint", "new field type", "API change", "expose", "wire up". Goal: docs ship in the same commit as the code, not "later".
 ---
 
 # GoFastr docs: load this before changing the public surface
@@ -13,9 +13,11 @@ skill applies. Docs are part of the change, not a follow-up.
 
 | File | Role | Update when |
 |------|------|-------------|
-| `README.md` | Canonical entry point. The "Surfaces" table & quickstart are the source of truth for what the framework advertises. | A new surface is added/renamed/removed. A new auto-generated entity behaviour is added. CLI changes. |
-| `core-ui/ARCHITECTURE.md` | UI/runtime contract. Authoritative for SSR/hydration/island/SSE model. | Any change to `core-ui/`, `framework/ui/`, `framework/uihost/`, `runtime.js`, or the `data-cui-*` attribute set. |
-| `framework/docs/content/entity-declarations.md` | JSON + Go entity declaration reference. | New field type, new option in `EntityConfig`, new declaration loader, new validator. |
+| `framework/docs/content/*.md` | **Canonical source of truth** for narrative guides (`philosophy.md`, `get-started.md`, `browser-runtime.md`, `building-with-agents.md`) and per-feature reference pages. Embedded in the `gofastr` binary (`gofastr docs`), served over MCP (`framework_docs_*`), and rendered on the docs site. | Any exported API, CLI flag, route, behavior, or onboarding path changes. |
+| `README.md` | Storefront entry point on GitHub: headline, Quickstart (`gofastr init --template`), progressive hydration overview, runnable layered examples (`### Core only`, `### Framework`, `### Full stack` — pinned to `examples/site/screen_home.go`), `What's in the repo` table, and `91 contract rules` count. | Major framing, CLI template/quickstart, battery/CLI summary row in `What's in the repo`, runnable layer examples, or contract rule count changes. |
+| `framework/docs/content/README.md` | Curated offline/GitHub docs index linking the guides in `framework/docs/content/`. | A file in `framework/docs/content/` is added, renamed, or removed. |
+| `framework/docs/content/runtime-contract.md` | UI/runtime contract. Authoritative for SSR/hydration/island/SSE model, `data-cui-*` attributes, and `DOC_MANIFEST`. | Any change to `core-ui/`, `framework/ui/`, `framework/uihost/`, `runtime.js`, or the `data-cui-*` attribute set. |
+| `framework/docs/content/entity-declarations.md` | Go + YAML entity declaration reference. | New field type, new option in `EntityConfig`, new declaration loader, new validator. |
 | `framework/docs/content/query-dsl.md` | Query DSL parser surface. | New operator, new clause, new column type, change to DSL grammar. |
 | `framework/docs/content/migrations.md` | SQL-file migrate directives + CLI subcommands. | New directive, new CLI subcommand, dialect change. |
 | `framework/docs/content/search.md` | `battery/search` interface + backends. | New backend, interface change, new query option. |
@@ -23,12 +25,15 @@ skill applies. Docs are part of the change, not a follow-up.
 | `framework/docs/content/widgets.md` | `core-ui/widget` builder API. | New widget, new preset, new theme hook. |
 | `framework/docs/content/reactivity.md` | The reactivity ladder (client signals → RPC → poll → SSE push) + the stateless-interactive-layer contract. | Any change to signals, polling, the SSE bus, session tokens, `WithSecret`, or which rung a surface should use. |
 | `framework/docs/content/contracts.md` | `gofastr verify`: the rule catalog, capabilities, config/suppression, baselines, semantic coverage, and the machine-readable output. | A rule is added/renamed/retired, a capability changes, a `verify` flag or exit code changes, the JSON/SARIF shape changes, or a contract MCP tool is added. |
-| `examples/site/docs_catalog.go` | The public docs site's curated catalog. Every embedded topic must appear here or `/docs/<slug>` 404s. | **Any** new file in `framework/docs/content/`; there is a test for this, and it is the one people forget. |
+| `examples/site/docs_catalog.go` | The public docs site's curated catalog, reading groups, sidebar order, and legacy heading bookmarks (`previousHeadings`). Every embedded topic must appear here or `/docs/<slug>` 404s. | **Any** new file in `framework/docs/content/`, heading rename, or sidebar/reading-order change. `TestEveryEmbeddedDocIsInCatalog` enforces coverage. |
+| `examples/site/screen_home.go`, `screens_pages.go`, `screens_hubs.go` | Go-authored homepage tour, hero tabs (pinned byte-identical to `README.md`), `/philosophy` + `/get-started` wrappers over the embedded docs, and taught area hubs (`/primitives`, `/framework`, `/agents`, `/interactivity`, `/generator`). | Homepage copy/tour, README runnable layer examples, or hub snippets change. |
+| `examples/site/component_guides.go`, `guide_*.go`, `headless_docs.go`, `internal/componentstarter/` | Live component guides, headless primitive guides, and `gofastr new component <slug>` starters. | Any `framework/ui` or `framework/headless` component is added or its API/behavior changes. |
 | `examples/*/README.md` | Per-example walkthrough. | When the example's behaviour or wiring changes. |
 
-There is no `docs/api-reference/`. The public API is documented via
-README's "Surfaces" table + per-feature reference page + the
-`framework/doc.go` package doc. Keep these consistent.
+The embedded markdown corpus (`framework/docs/content/*.md`) + `framework/doc.go`
+is the canonical documentation source; `README.md` and `examples/site` present
+it. Architectural invariants and decisions live in `primitives/`. The repo-root
+`docs/` holds proposals and contributor guides, not reference pages.
 
 ## The change→doc mapping (use this as a checklist)
 
@@ -38,29 +43,25 @@ change, and either edit it or note in the commit message why no edit
 was needed.
 
 **You added a new exported func/type/const in `framework/`:**
-- README "Surfaces" table or per-feature section
-- The matching `docs/<feature>.md` (or create it if the surface is
-  new enough to warrant its own page)
-- If the new symbol is referenced from a JSON entity declaration:
+- The matching `framework/docs/content/<feature>.md` (or create it if the
+  surface is new enough to warrant its own page, and add it to `docs_catalog.go`)
+- If the new symbol is referenced from an entity declaration:
   `framework/docs/content/entity-declarations.md`
+- If it changes one of the three layered examples in `README.md`, update
+  `examples/site/screen_home.go` in lockstep (`TestHeroTabsMatchReadmeQuickstart`)
 
 **You added a new entity field type** (e.g. `schema.JSON`, `schema.Money`):
 - `framework/docs/content/entity-declarations.md`: field type table
-- README "Declare an entity" example if it changes the canonical shape
 - `framework/entity/column.go` column constructors, same PR
 
 **You added a new auto-generated route or endpoint pattern**
 (e.g. `_batch`, `_events`, `_search`):
-- README's per-entity surfaces table
-- A reference page under `docs/` if the surface has its own semantics
-- `examples/api-tour/main.go` should exercise it; update the example
-  README
+- A page under `framework/docs/content/` updated in the same change;
+  a reference page of its own if the surface has its own semantics
 
 **You added a new `EntityConfig` option** (e.g. `SoftDelete`, `MCP`,
 `CursorField`, `Endpoints`):
 - `framework/docs/content/entity-declarations.md`
-- README "Declare an entity (Go)" example if it changes the default
-  story
 
 **You changed the query DSL grammar or operator set:**
 - `framework/docs/content/query-dsl.md`
@@ -97,18 +98,24 @@ was needed.
 - `cmd/gofastr/internal/migratecmd/migrate_cmd.go` (+ `migrate_generate.go`), same PR
 
 **You changed `core-ui/` or `framework/uihost/`:**
-- `core-ui/ARCHITECTURE.md`: this is mandatory; the doc is the contract
+- `framework/docs/content/runtime-contract.md`: update the attribute table or
+  `DOC_MANIFEST` table when adding or changing any `data-cui-*` / `data-hui-*`
+  / `data-fui-*` attribute or global document state key
+- `primitives/`: record new invariants or design decisions in the owning primitive
 - If you added a new `data-cui-*` attribute: update the runtime test
-  suite as well (rule from `CLAUDE.md`)
+  suite as well (rule from `AGENTS.md`)
 
-**You added/changed a battery package (`auth`, `cache`, `email`,
-`queue`, `search`, `storage`):**
-- The matching `docs/<battery>.md` (create if missing)
-- README "battery/" section if the package list changed
+**You added/changed a battery package (anything under `battery/`):**
+- The battery's existing reference page in `framework/docs/content/`
+  (find it through the docs index; create `<battery>.md` only when the
+  battery has no page yet)
+- `README.md` "What's in the repo" `battery/` row if the package list
+  changed
 
 **You added a new CLI subcommand:**
-- README "cmd/gofastr — CLI" section
-- A reference page under `docs/cli-<subcommand>.md` if non-trivial
+- `framework/docs/content/cli.md`, which maps every subcommand to its doc
+- `README.md` "What's in the repo" `cmd/gofastr` row
+- A reference page under `framework/docs/content/` if non-trivial
 
 **You ran an architecture review / security review:**
 - Findings become fixes with pinning tests in the same pass; the
@@ -118,7 +125,8 @@ was needed.
 
 **You removed or renamed an exported symbol:**
 - grep the docs for the old name and replace
-- `git grep '<OldName>' README.md docs/ examples/`
+- `git grep '<OldName>' README.md docs/ framework/docs/content/ examples/`
+  (`docs/public-api.md` lists exported symbols and their stability tiers)
 - Don't leave dangling code samples
 
 **You landed a BREAKING change / you're cutting a release:**
@@ -155,15 +163,31 @@ was needed.
   `.claude/skills/gofastr-host/SKILL.md` recipe table + trigger
   phrases, then copy to `cmd/gofastr/internal/agentscmd/embedded/gofastr-host-skill.md`
   (`TestEmbeddedHostSkillMatchesRepo` pins the sync)
-- **Publish the GitHub Release: a pushed tag is NOT a release.** After
-  the PR merges, tag the merge commit AND run
-  `gh release create vX.Y.Z --title "…" --notes-file <the CHANGELOG
-  section>`. `git push origin vX.Y.Z` only creates a tag object; the
-  repo's Releases page (and anyone watching for releases) shows nothing
-  until the Release object exists. The release is not "done" at the
-  tag; it's done when `gh release view vX.Y.Z` succeeds and it reads
-  `Latest`. (v0.27.0 and v0.28.0 are tag-only for exactly this reason;
-  backfill them if the Releases page needs to be complete.)
+- **Keep the release section under 125,000 characters.** The release
+  workflow publishes the version's CHANGELOG section as the GitHub
+  release body, which GitHub caps there; v0.96.0's publish failed after
+  its gate had passed. Summarize the Fixed and Security lists per round
+  and link the full list at the roll commit, as v0.96.0 (535852ce0) and
+  v0.97.0 did. `TestChangelogSectionsFitReleaseBody` in
+  `internal/upgrade` fails while a released section is over the limit.
+- **Compare the required checks first.** `scripts/required-checks-live.sh`
+  reads main's branch protection and names each check that only it or
+  only `scripts/release-required-checks.txt` has. Fix a difference by hand
+  in the branch protection, or in the list, before you push the tag.
+- **Publish by pushing the tag, never by hand.** Merge the release PR
+  with a merge commit (the summary links the roll commit, which must
+  stay on main), then push `vX.Y.Z` on the current head of main once
+  its CI is green. The tag push runs `.github/workflows/release.yml`:
+  `scripts/release-gate.sh` refuses unless SECURITY.md's Supported
+  versions names `X.Y.x`, the tag is main's head, every check in
+  `scripts/release-required-checks.txt` passed on that commit, and no
+  release exists yet; then the workflow creates the release from the
+  CHANGELOG section and deploys the docs site. Never run
+  `gh release create` yourself: it bypasses the gate, which exists
+  because v0.61.0 published a red commit. If the gate timed out waiting
+  for checks, re-run it with the workflow's `workflow_dispatch` once CI
+  finishes; if main moved, tag the new head instead. The release is done
+  when the Releases page shows `vX.Y.Z` as `Latest`.
 
 ## Hard rules
 
@@ -211,29 +235,25 @@ Run this mental check:
 
 ## Anti-patterns observed in this repo (don't repeat them)
 
-- **Stub doc disease.** `framework/docs/content/search.md`, `framework/docs/content/security.md`,
-  `framework/docs/content/migrations.md`, `framework/docs/content/query-dsl.md` were each ~20 lines:
-  enough to be discoverable but not enough to answer real questions.
-  Fix: expand or delete; don't leave half-done.
-- **Surfaces drift.** README's "Surfaces" table listed batch endpoints
-  and SSE streams that had no reference page anywhere. If the README
-  advertises it, `docs/` should cover it.
+- **Surfaces drift.** If the README advertises a behaviour, a page in
+  `framework/docs/content/` should cover it.
 - **Roadmap drift.** Forward-looking work lives in `ROADMAP.md`.
   Keep it accurate: when an item ships, delete it from the roadmap
-  and move per-feature truth into `docs/<feature>.md`.
+  and move per-feature truth into `framework/docs/content/<feature>.md`.
 
 ## Definition of done for a doc-touching PR
 
 - [ ] Every doc listed in the change→doc mapping above has been opened
-- [ ] README "Surfaces" table reflects reality
+- [ ] `README.md` "What's in the repo" table and `examples/site/docs_catalog.go`
+  reflect reality
 - [ ] No dangling references to removed symbols (`git grep` clean)
 - [ ] No new TODO in docs that aren't tracked elsewhere
-- [ ] If you created a new `docs/<name>.md`, it has at least:
+- [ ] If you created a new `framework/docs/content/<name>.md`, it has at least:
   a one-paragraph intro, a code sample that runs as-is against the
   current code, the full option/parameter table, and one "common
   mistake" callout
 - [ ] If you renamed/removed something, the old name does not appear
   in any doc
 
-Read `CLAUDE.md`, `README.md`, and `core-ui/ARCHITECTURE.md` if you
+Read `AGENTS.md`, `README.md`, and `framework/docs/content/runtime-contract.md` if you
 have not yet this session. They are the source of truth.

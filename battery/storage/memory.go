@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
@@ -18,7 +19,6 @@ type FileMeta struct {
 }
 
 // MemoryStorage implements Storage backed by an in-memory map.
-// It is safe for concurrent use via sync.RWMutex.
 type MemoryStorage struct {
 	mu       sync.RWMutex
 	files    map[string][]byte
@@ -33,17 +33,15 @@ func NewMemoryStorage() *MemoryStorage {
 	}
 }
 
-// maxMemoryFileSize is the default upper bound for MemoryStorage.Save.
-const maxMemoryFileSize int64 = 50 << 20 // 50 MB
+const maxMemoryFileSize int64 = 50 << 20
 
 // Save stores the contents of r under the given key.
-// Reads at most maxMemoryFileSize bytes to prevent unbounded memory allocation.
 func (ms *MemoryStorage) Save(ctx context.Context, key string, r io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if key == "" {
-		return fmt.Errorf("storage: empty key")
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
+		return err
 	}
 
 	data, err := io.ReadAll(io.LimitReader(r, maxMemoryFileSize+1))
@@ -68,9 +66,12 @@ func (ms *MemoryStorage) Save(ctx context.Context, key string, r io.Reader) erro
 	return nil
 }
 
-// Delete removes the file identified by key. It is not an error if the key does not exist.
+// Delete removes the file identified by key.
 func (ms *MemoryStorage) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
 		return err
 	}
 	ms.mu.Lock()
@@ -86,6 +87,9 @@ func (ms *MemoryStorage) Get(ctx context.Context, key string) (io.ReadCloser, er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
+		return nil, err
+	}
 	ms.mu.RLock()
 	data, ok := ms.files[key]
 	ms.mu.RUnlock()
@@ -97,11 +101,12 @@ func (ms *MemoryStorage) Get(ctx context.Context, key string) (io.ReadCloser, er
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-// GetRange implements [upload.RangeGetter]. The bytes are already in memory,
-// so a *bytes.Reader satisfies Seek for free, the wrapper only supplies the
-// no-op Close.
+// GetRange implements [upload.RangeGetter].
 func (ms *MemoryStorage) GetRange(ctx context.Context, key string) (io.ReadSeekCloser, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
 		return nil, err
 	}
 	ms.mu.RLock()
@@ -115,8 +120,6 @@ func (ms *MemoryStorage) GetRange(ctx context.Context, key string) (io.ReadSeekC
 	return nopSeekCloser{bytes.NewReader(data)}, nil
 }
 
-// nopSeekCloser adds a no-op Close to a *bytes.Reader, the in-memory analogue
-// of [io.NopCloser] for a seekable source.
 type nopSeekCloser struct{ *bytes.Reader }
 
 func (nopSeekCloser) Close() error { return nil }
@@ -126,8 +129,32 @@ func (ms *MemoryStorage) Exists(ctx context.Context, key string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if err := (DefaultKeyValidator{}).ValidateKey(key); err != nil {
+		return false, err
+	}
 	ms.mu.RLock()
 	_, ok := ms.files[key]
 	ms.mu.RUnlock()
 	return ok, nil
+}
+
+// CheckDeployShape refuses replicas, which each hold their own files, and
+// a host that stops the app, which loses them all.
+func (ms *MemoryStorage) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "MemoryStorage keeps uploads in one process, so the other replicas cannot read them.",
+			Fix:     "Use NewS3Storage.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "MemoryStorage loses every upload each time the host stops the idle app.",
+			Fix:     "Use NewS3Storage.",
+		})
+	}
+	return out
 }

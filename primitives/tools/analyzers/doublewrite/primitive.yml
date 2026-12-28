@@ -1,0 +1,25 @@
+primitive: tools.analyzers.doublewrite
+summary: The vet analyzer that reports a response write that runs after a deferred response write was armed, so the client gets both bodies in one response.
+code:
+  - internal/analyzers/doublewrite/
+invariants:
+  - id: fires-on-a-write-after-an-armed-defer
+    rule: A write to a writer variable (rwcall.Target, respond helpers included) lexically after a `defer func(){...}()` whose literal writes the same variable unconditionally at its top level is reported once, at the later write.
+    enforced_by:
+      - test: internal/analyzers/doublewrite.TestDoubleWrite
+  - id: respond-helpers-are-writes
+    rule: A same-package or imported helper that writes a ResponseWriter parameter is a write, through the writesResponse fact the analyzer exports.
+    enforced_by:
+      - test: internal/analyzers/doublewrite.TestDoubleWrite
+  - id: guarded-defers-are-quiet
+    rule: A deferred literal's write after its first if, switch, loop, select, block, label, branch or return, or inside a nested conditional, does not arm it.
+    enforced_by:
+      - test: internal/analyzers/doublewrite.TestDoubleWrite
+  - id: earlier-and-other-writes-are-quiet
+    rule: A write before the defer, a write to a different writer, a write inside a nested literal and a deferred call that is not a literal are not reported.
+    enforced_by:
+      - test: internal/analyzers/doublewrite.TestDoubleWrite
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/doublewrite.TestDoubleWrite

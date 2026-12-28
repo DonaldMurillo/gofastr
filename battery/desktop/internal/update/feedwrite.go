@@ -1,34 +1,36 @@
 package update
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/linuxbundle"
 )
 
-// The release-side helpers: reading a keygen key file, and writing a
-// signed feed pair for the `gofastr desktop feed` verb.
-
-// ErrBadKey is the sentinel for a key file that is not the keygen
-// format (hex seed, or hex seed followed by hex public key).
+// ErrBadKey is the sentinel for a key file that is not the keygen format (hex seed, or hex seed followed by hex public key).
 var ErrBadKey = errors.New("update key file is malformed")
 
-// keyHexLen is the length of one hex-encoded ed25519 component.
 const keyHexLen = ed25519.PublicKeySize * 2
 
-// LoadPrivateKey reads a keygen key file: 64 hex chars (seed) or 128
-// hex chars (seed followed by the public key, cross-checked in
-// constant time).
+// LoadPrivateKey reads a keygen key file: 64 hex chars (seed) or 128 hex chars (seed followed by the public key, cross-checked in constant time).
 func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -37,9 +39,7 @@ func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
 	hexStr := string(trimSpaceNewlines(raw))
 	switch len(hexStr) {
 	case keyHexLen:
-		// seed only
 	case 2 * keyHexLen:
-		// seed + pub; the pub half must match the seed
 	default:
 		return nil, ErrBadKey
 	}
@@ -59,9 +59,6 @@ func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
 	return priv, nil
 }
 
-// constantTimeEqualString compares two same-length hex strings without
-// leaking position information (the strings are hex, so length equality
-// is public).
 func constantTimeEqualString(a, b string) bool {
 	if len(a) != len(b) {
 		return false
@@ -73,7 +70,6 @@ func constantTimeEqualString(a, b string) bool {
 	return v == 0
 }
 
-// trimSpaceNewlines trims ASCII whitespace around the key file body.
 func trimSpaceNewlines(raw []byte) []byte {
 	start, end := 0, len(raw)
 	for start < end && isASCIISpace(raw[start]) {
@@ -89,24 +85,21 @@ func isASCIISpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
-// rePlatformKey is the platform-entry grammar: GOOS-GOARCH shaped,
-// lowercase alphanumerics joined by single dashes.
 var rePlatformKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // WriteFeed builds the manifest for one platform archive (sha256 and
 // size computed from the archive file), signs it with the key file's
 // private key, and writes manifest.json and manifest.json.sig into
-// outDir. It refuses a non-semver version, a platform key outside the
-// grammar, an archive URL outside the https rule, an archive that is
-// not a zip with exactly one top-level directory, and an archive the
-// updater's own ExtractZip refuses. A darwin-* archive's directory must
-// end in .app and its Contents/Info.plist must declare version as its
-// CFBundleShortVersionString. A windows-* archive's directory must hold
-// exactly <dir>.exe and WebView2Loader.dll, and the executable's
-// ProductVersion must be version.
-func WriteFeed(outDir, keyPath, version, notes, platform, archivePath, archiveURL string) error {
+// outDir.
+func WriteFeed(outDir, keyPath, version, notes, platform, archivePath, archiveURL string, validFor time.Duration) error {
 	if _, err := ParseVersion(version); err != nil {
 		return fmt.Errorf("version %q: %w", version, err)
+	}
+	if validFor < 0 || validFor > MaxFeedLifetime {
+		return fmt.Errorf("feed lifetime %s must be between 0 (the default, %s) and %s", validFor, DefaultFeedLifetime, MaxFeedLifetime)
+	}
+	if validFor == 0 {
+		validFor = DefaultFeedLifetime
 	}
 	if !rePlatformKey.MatchString(platform) {
 		return fmt.Errorf("platform %q must be GOOS-GOARCH shaped (lowercase, dashes)", platform)
@@ -125,22 +118,14 @@ func WriteFeed(outDir, keyPath, version, notes, platform, archivePath, archiveUR
 	if int64(len(data)) > MaxArchiveSize {
 		return fmt.Errorf("archive exceeds the %d byte cap", int64(MaxArchiveSize))
 	}
-	// A windows-* entry carries the executable and its loader under one
-	// directory named for the executable; every other platform carries
-	// one .app bundle.
 	windows := strings.HasPrefix(platform, "windows-")
-	root, err := zipRootName(data, !windows)
-	if err != nil {
+	if strings.HasPrefix(platform, "linux-") {
+		if err := checkLinuxArchive(data, platform, version); err != nil {
+			return err
+		}
+	} else if root, err := zipRootName(data, !windows); err != nil {
 		return err
-	}
-	// Every client runs ExtractZip on the download, so the feed runs it
-	// too: an archive the updater refuses (a stray top-level README.txt
-	// or .DS_Store, no directory entry for the bundle root, a symlink,
-	// an oversized entry) is never signed. The label must be the
-	// bundle's own version: a feed calling a 0.1.0 bundle 1.2.0
-	// reinstalls it on every check, and an old archive under a new
-	// label is a downgrade the updater cannot see.
-	if windows {
+	} else if windows {
 		info, err := windowsArchiveInfo(data, root)
 		if err != nil {
 			return err
@@ -161,37 +146,136 @@ func WriteFeed(outDir, keyPath, version, notes, platform, archivePath, archiveUR
 		}
 	}
 	sum := sha256.Sum256(data)
+	if err := makeFeedDir(outDir); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(outDir, ".manifest.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("feed output lock: %w", err)
+	}
+	defer lock.Close()
+	if err := fileperm.RestrictOpenFile(lock); err != nil {
+		return fmt.Errorf("feed output lock permissions: %w", err)
+	}
+	if err := filelock.Lock(lock); err != nil {
+		return fmt.Errorf("feed output lock: %w", err)
+	}
 	feed := Feed{
 		Version: version,
 		Notes:   notes,
-		Platforms: map[string]PlatformEntry{
-			platform: {
-				URL:    archiveURL,
-				SHA256: hex.EncodeToString(sum[:]),
-				Size:   int64(len(data)),
-			},
-		},
+	}
+	if existing, err := os.ReadFile(filepath.Join(outDir, "manifest.json")); err == nil {
+		existingSig, sigErr := os.ReadFile(filepath.Join(outDir, "manifest.json.sig"))
+		if sigErr != nil || VerifyFeedSignature(existing, existingSig, priv.Public().(ed25519.PublicKey)) != nil {
+			return errors.New("existing manifest: manifest.json.sig is missing or is not this key's signature over manifest.json; remove both files or use a new output directory")
+		}
+		feed = Feed{}
+		if err := json.Unmarshal(existing, &feed); err != nil {
+			return fmt.Errorf("existing manifest: %w", err)
+		}
+		if feed.Version != version {
+			return fmt.Errorf("existing manifest version %q differs from --version %q; use a new output directory", feed.Version, version)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("existing manifest: %w", err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(feed.Channels)) {
+		if _, err := ParseVersion(feed.Channels[name].Version); err != nil {
+			return fmt.Errorf("existing manifest: channel %q version: %w", name, err)
+		}
+	}
+	feed.Notes = notes
+	feed.Expires = time.Now().UTC().Add(validFor).Truncate(time.Second).Format(time.RFC3339)
+	if feed.Platforms == nil {
+		feed.Platforms = make(map[string]PlatformEntry)
+	}
+	feed.Platforms[platform] = PlatformEntry{
+		URL:    archiveURL,
+		SHA256: hex.EncodeToString(sum[:]),
+		Size:   int64(len(data)),
 	}
 	manifest, sigFile, err := SignFeed(feed, priv)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
+	if err := writePublic(filepath.Join(outDir, "manifest.json"), manifest); err != nil {
 		return err
 	}
-	// The .sig verifies over the exact manifest bytes, so both files
-	// are written atomically-enough for a release step: manifest first,
-	// signature second, neither truncated by a later step.
-	if err := fileperm.WriteOwnerOnly(filepath.Join(outDir, "manifest.json"), manifest); err != nil {
-		return err
-	}
-	return fileperm.WriteOwnerOnly(filepath.Join(outDir, "manifest.json.sig"), sigFile)
+	return writePublic(filepath.Join(outDir, "manifest.json.sig"), sigFile)
 }
 
-// zipRootName names the archive's top-level directory and, when
-// requireApp is set, requires it to end in .app. It shares the entry-cleaning guard with ExtractZip;
-// the full shape check (no top-level files, a directory entry for the
-// root) is ExtractZip's, which extractCheck runs.
+func makeFeedDir(outDir string) error {
+	outDir = filepath.Clean(outDir)
+	err := os.Mkdir(outDir, 0o755)
+	if err == nil {
+		return os.Chmod(outDir, 0o755)
+	}
+	if st, statErr := os.Stat(outDir); statErr == nil {
+		if st.IsDir() {
+			return nil
+		}
+		return err
+	}
+	parent := filepath.Dir(outDir)
+	if parent == outDir || !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := makeFeedDir(parent); err != nil {
+		return err
+	}
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		if st, statErr := os.Stat(outDir); statErr == nil && st.IsDir() {
+			return nil // another writer made it between the two calls
+		}
+		return err
+	}
+	return os.Chmod(outDir, 0o755)
+}
+
+func writePublic(path string, data []byte) error {
+	return atomicfile.WriteFile(path, data, atomicfile.Mode(0o644))
+}
+
+// checkLinuxArchive refuses a Linux release archive that walkTarGz
+// refuses, whose root directory is not <id>-<version>-linux-<arch>, or
+// whose manifest is not one ParseManifest accepts for this platform and
+// version. The payload's checksums are the installer's to check.
+func checkLinuxArchive(data []byte, platform, version string) error {
+	var raw []byte
+	root, err := walkTarGz(data, func(name string, hdr *tar.Header, body io.Reader) error {
+		top, rest, _ := strings.Cut(name, "/")
+		if rest != linuxbundle.ManifestName || hdr.Typeflag != tar.TypeReg {
+			return nil
+		}
+		if hdr.Size > linuxbundle.MaxManifest {
+			return fmt.Errorf("%w: %s/%s is larger than %d bytes", ErrBadArchive, top, rest, linuxbundle.MaxManifest)
+		}
+		var err error
+		raw, err = io.ReadAll(body)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if raw == nil {
+		return fmt.Errorf("%w: the archive has no %s/%s", ErrBadArchive, root, linuxbundle.ManifestName)
+	}
+	manifest, err := linuxbundle.ParseManifest(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrBadArchive, err)
+	}
+	if manifest.Platform != platform {
+		return fmt.Errorf("--platform %q does not match the archive: its manifest says %q", platform, manifest.Platform)
+	}
+	if manifest.Version != version {
+		return fmt.Errorf("--version %q does not match the archive: %s/%s says version %q; rebuild with gofastr desktop build --version %s", version, root, linuxbundle.ManifestName, manifest.Version, version)
+	}
+	if want, err := linuxbundle.RootName(manifest.ID, manifest.Version, strings.TrimPrefix(platform, "linux-")); err != nil || want != root {
+		return fmt.Errorf("%w: the archive root %q is not the one gofastr desktop build writes for this manifest", ErrBadArchive, root)
+	}
+	return nil
+}
+
 func zipRootName(data []byte, requireApp bool) (string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -222,9 +306,6 @@ func zipRootName(data []byte, requireApp bool) (string, error) {
 	return root, nil
 }
 
-// extractCheck extracts the archive into a throwaway 0700 directory with
-// the same ExtractZip every client runs, so the release side and the
-// install side cannot disagree on what a valid archive is.
 func extractCheck(data []byte, root string) error {
 	tmp, err := os.MkdirTemp("", "gofastr-feed-check-")
 	if err != nil {
@@ -235,9 +316,6 @@ func extractCheck(data []byte, root string) error {
 	return err
 }
 
-// windowsArchiveInfo extracts a Windows archive the way the client
-// does, checks it holds exactly the executable and its loader, and
-// reads the identity the executable's version resource declares.
 func windowsArchiveInfo(data []byte, root string) (BundleInfo, error) {
 	tmp, err := os.MkdirTemp("", "gofastr-feed-check-")
 	if err != nil {

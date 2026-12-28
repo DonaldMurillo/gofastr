@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-// DateStyle picks a date format. The zero value is DateMedium.
+// DateStyle picks a date format; the zero value is DateMedium.
 type DateStyle int
 
 const (
-	// DateMedium is "Mar 5, 2026" in English, "5 mars 2026" in French.
+	// DateMedium is "Mar 5, 2026" in English.
 	DateMedium DateStyle = iota
-	// DateShort is "3/5/26" in English, "05/03/2026" in French.
+	// DateShort is "3/5/26" in English.
 	DateShort
 	// DateLong is "March 5, 2026" in English.
 	DateLong
@@ -25,28 +25,55 @@ const (
 	DateMonthDay
 	// DateWeekdayMonthDay is "Thu, Mar 5" in English.
 	DateWeekdayMonthDay
-	// DateYearMonthLong is "March 2026" in English, "marzo de 2026" in
-	// Spanish: CLDR's year with the wide month (yMMMM), what a
-	// calendar's caption says. A locale whose CLDR format keeps the
-	// month numeric keeps it numeric here too.
+	// DateYearMonthLong is "March 2026" in English.
 	DateYearMonthLong
 )
 
-// TimeStyle picks a time format. The zero value is TimeShort.
+// TimeStyle picks a time format; the zero value is TimeShort.
 type TimeStyle int
 
 const (
-	// TimeShort is "2:05 PM" in English, "14:05" in French.
+	// TimeShort is "2:05 PM" in English.
 	TimeShort TimeStyle = iota
 	// TimeMedium adds seconds.
 	TimeMedium
-	// TimeLong adds the zone: "2:05:09 PM PST", "14:05:09 UTC+1".
+	// TimeLong adds the zone.
 	TimeLong
-	// TimeFull adds the zone as an offset: "14:05:09 UTC+01:00".
+	// TimeFull adds the zone as an offset.
 	TimeFull
 )
 
-// lengthIndex maps a style onto the full, long, medium, short arrays.
+// HourCycle picks the 12-hour or the 24-hour clock; the zero value is the
+// locale's own.
+type HourCycle int
+
+const (
+	// HourLocale follows the locale: "2:05 PM" in English, "14:05" in German.
+	HourLocale HourCycle = iota
+	// Hour12 is "2:05 PM" in English.
+	Hour12
+	// Hour24 is "14:05" in English.
+	Hour24
+)
+
+type hourCycleKey struct{}
+
+// WithHourCycle makes Time and DateTime write h's clock under ctx.
+func WithHourCycle(ctx context.Context, h HourCycle) context.Context {
+	return context.WithValue(ctx, hourCycleKey{}, h)
+}
+
+// HourCycleFor is the clock ctx asks for.
+func HourCycleFor(ctx context.Context) HourCycle {
+	if ctx == nil {
+		return HourLocale
+	}
+	if h, _ := ctx.Value(hourCycleKey{}).(HourCycle); h == Hour12 || h == Hour24 {
+		return h
+	}
+	return HourLocale
+}
+
 func (s DateStyle) lengthIndex() int {
 	switch s {
 	case DateFull:
@@ -72,48 +99,87 @@ func (s TimeStyle) lengthIndex() int {
 }
 
 func (l *cldrLocale) datePattern(s DateStyle) string {
+	return datePattern(s, &l.date, &l.skeletons)
+}
+
+func datePattern(s DateStyle, dates, skeletons *[4]string) string {
 	switch s {
 	case DateYearMonth:
-		return l.skeletons[0]
+		return skeletons[0]
 	case DateMonthDay:
-		return l.skeletons[1]
+		return skeletons[1]
 	case DateWeekdayMonthDay:
-		return l.skeletons[2]
+		return skeletons[2]
 	case DateYearMonthLong:
-		return l.skeletons[3]
+		return skeletons[3]
 	}
-	return l.date[s.lengthIndex()]
+	return dates[s.lengthIndex()]
 }
 
-// Date writes t's date in the context's locale, in t's own time zone:
-// convert with t.In first to show another zone's date.
+// Date writes t's date in ctx's locale and t's own zone.
 func Date(ctx context.Context, t time.Time, style DateStyle) string {
 	m := cldrFor(ctx)
-	return m.formatDate(m.loc.datePattern(style), t)
+	d, _ := m.calendarDate(CalendarFor(ctx), style, t)
+	return d
 }
 
-// Time writes t's time of day in the context's locale and t's zone.
-// Zone names come from Go's zone abbreviations in English and from the
-// locale's GMT format elsewhere ("UTC+1" in French), since CLDR's zone
-// names are not in the table.
+// Time writes t's time of day in ctx's locale and t's zone.
 func Time(ctx context.Context, t time.Time, style TimeStyle) string {
 	m := cldrFor(ctx)
-	return m.formatDate(m.loc.time[style.lengthIndex()], t)
+	return m.formatDate(m.timePattern(ctx, style), t)
 }
 
-// DateTime writes t's date and time joined the locale's way: "Mar 5,
-// 2026, 2:05 PM" in English, "5 mars 2026, 14:05" in French.
+// ZoneName is the short name of t's zone in ctx's locale, as TimeLong ends:
+// "UTC" or "EST" in English, "GMT-5" where the locale has no name for it.
+func ZoneName(ctx context.Context, t time.Time) string {
+	return cldrFor(ctx).shortZone(t)
+}
+
+func (m cldrMatch) timePattern(ctx context.Context, style TimeStyle) string {
+	p := m.loc.time[style.lengthIndex()]
+	want := HourCycleFor(ctx)
+	// Patterns quote a literal 'h' or 'kl', so only H tells a 24-hour one.
+	if want == HourLocale || !strings.Contains(p, "H") == (want == Hour12) {
+		return p
+	}
+	tables := loadCLDRTables()
+	all := &tables.clocks[tables.clockIndex[m.id]]
+	clocks := all[:2]
+	if want == Hour24 {
+		clocks = all[2:]
+	}
+	if style == TimeShort {
+		return clocks[1]
+	}
+	// "H:mm:ss" is also inside "HH:mm:ss", where it is not the whole clock.
+	own := m.loc.time[TimeMedium.lengthIndex()]
+	if i := strings.Index(p, own); i == 0 || i > 0 && p[i-1] != own[0] {
+		return p[:i] + clocks[0] + dropUnit(p[i+len(own):], clocks[0])
+	}
+	if style == TimeFull {
+		return clocks[0] + " zzzz"
+	}
+	return clocks[0] + " z"
+}
+
+// dropUnit is rest without the quoted unit it starts with, when clock already
+// writes that unit: Bulgarian's "H:mm:ss 'ч'. z" on "h:mm:ss 'ч'. a".
+func dropUnit(rest, clock string) string {
+	unit, _, _ := strings.Cut(rest, "z")
+	if u := strings.TrimSpace(unit); u != "" && strings.Contains(clock, u) {
+		return " " + rest[len(unit):]
+	}
+	return rest
+}
+
+// DateTime writes t's date and time joined the locale's way.
 func DateTime(ctx context.Context, t time.Time, date DateStyle, tm TimeStyle) string {
 	m := cldrFor(ctx)
-	d := m.formatDate(m.loc.datePattern(date), t)
-	c := m.formatDate(m.loc.time[tm.lengthIndex()], t)
-	return joinPattern(m.loc.dateTime[date.lengthIndex()], c, d, true)
+	d, join := m.calendarDate(CalendarFor(ctx), date, t)
+	c := m.formatDate(m.timePattern(ctx, tm), t)
+	return joinPattern(join, c, d, true)
 }
 
-// joinPattern fills a {0}/{1} pattern in one pass, so an argument that
-// itself holds "{1}" stays as written. quoted honours CLDR's
-// apostrophe quoting, which date-time combiners use ("{1} 'kl'. {0}")
-// and list patterns do not.
 func joinPattern(p, a0, a1 string, quoted bool) string {
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
@@ -133,9 +199,6 @@ func joinPattern(p, a0, a1 string, quoted bool) string {
 	return b.String()
 }
 
-// writeQuoted writes the quoted run starting at p[i] (an apostrophe)
-// and returns the index of its closing apostrophe. "”" is one
-// apostrophe, inside quotes or out.
 func writeQuoted(b *strings.Builder, p string, i int) int {
 	if i+1 < len(p) && p[i+1] == '\'' {
 		b.WriteByte('\'')
@@ -157,9 +220,11 @@ func writeQuoted(b *strings.Builder, p string, i int) int {
 	return j
 }
 
-// formatDate interprets a CLDR date pattern: runs of an ASCII letter are
-// fields, quoted text is literal, and everything else passes through.
 func (m cldrMatch) formatDate(p string, t time.Time) string {
+	return formatDatePattern(p, func(c byte, n int) string { return m.dateField(c, n, t) })
+}
+
+func formatDatePattern(p string, field func(byte, int) string) string {
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
 		c := p[i]
@@ -171,7 +236,7 @@ func (m cldrMatch) formatDate(p string, t time.Time) string {
 			for j < len(p) && p[j] == c {
 				j++
 			}
-			b.WriteString(m.dateField(c, j-i, t))
+			b.WriteString(field(c, j-i))
 			i = j - 1
 		default:
 			b.WriteByte(c)
@@ -180,99 +245,130 @@ func (m cldrMatch) formatDate(p string, t time.Time) string {
 	return b.String()
 }
 
-// dateField writes one field. Letters CLDR defines that the table's
-// patterns never use write their own letters back.
 func (m cldrMatch) dateField(c byte, n int, t time.Time) string {
-	l := m.loc
-	num := func(v, width int) string {
-		s := strconv.Itoa(v)
-		if len(s) < width {
-			s = strings.Repeat("0", width-len(s)) + s
-		}
-		return l.localDigits(s)
+	switch c {
+	case 'G', 'y', 'Y', 'u':
+		return m.gregorianYear(c, n, t)
+	case 'M', 'L':
+		return m.gregorianMonth(c, n, t.Month())
+	case 'd', 'D', 'E', 'c', 'e':
+		return m.gregorianDay(c, n, t)
+	case 'Q', 'q':
+		return m.dateNumber((int(t.Month())+2)/3, n)
+	case 'w':
+		_, w := t.ISOWeek()
+		return m.dateNumber(w, n)
+	default:
+		return m.timeField(c, n, t)
 	}
+}
+
+func (m cldrMatch) gregorianYear(c byte, n int, t time.Time) string {
 	year := t.Year()
 	switch c {
 	case 'G':
 		if year > 0 {
-			return l.eras[1]
+			return m.loc.eras[1]
 		}
-		return l.eras[0]
-	case 'y', 'Y':
-		if c == 'Y' {
-			year, _ = t.ISOWeek()
-		}
-		if year <= 0 {
-			year = 1 - year
-		}
-		if n == 2 {
-			return num(year%100, 2)
-		}
-		return num(year, n)
+		return m.loc.eras[0]
 	case 'u':
-		return num(t.Year(), n)
-	case 'M', 'L':
-		mo := int(t.Month()) - 1
-		switch {
-		case n <= 2:
-			return num(mo+1, n)
-		case c == 'M' && n == 4:
-			return l.months[mo]
-		case c == 'L' && n == 4:
-			return l.monthsStandalone[mo]
-		case c == 'L':
-			return l.monthsStandaloneAbbr[mo]
-		}
-		return l.monthsAbbr[mo]
+		return m.dateNumber(year, n)
+	case 'Y':
+		year, _ = t.ISOWeek()
+	}
+	if year <= 0 {
+		year = 1 - year
+	}
+	if n == 2 {
+		year %= 100
+	}
+	return m.dateNumber(year, n)
+}
+
+func (m cldrMatch) gregorianMonth(c byte, n int, month time.Month) string {
+	mo := int(month) - 1
+	switch {
+	case n <= 2:
+		return m.dateNumber(mo+1, n)
+	case c == 'M' && n == 4:
+		return m.loc.months[mo]
+	case c == 'L' && n == 4:
+		return m.loc.monthsStandalone[mo]
+	case c == 'L':
+		return m.loc.monthsStandaloneAbbr[mo]
+	default:
+		return m.loc.monthsAbbr[mo]
+	}
+}
+
+func (m cldrMatch) gregorianDay(c byte, n int, t time.Time) string {
+	switch c {
 	case 'd':
-		return num(t.Day(), n)
+		return m.dateNumber(t.Day(), n)
 	case 'D':
-		return num(t.YearDay(), n)
-	case 'E', 'c', 'e':
-		wd := int(t.Weekday())
-		switch {
-		case c != 'E' && n <= 2:
-			return num(wd+1, n)
-		case n == 4:
-			return l.days[wd]
-		}
-		return l.daysAbbr[wd]
-	case 'B':
-		if name := l.flexiblePeriod(t); name != "" {
-			return name
-		}
-		fallthrough
-	case 'a', 'b':
-		if t.Hour() < 12 {
-			return l.am
-		}
-		return l.pm
+		return m.dateNumber(t.YearDay(), n)
+	}
+	wd := int(t.Weekday())
+	switch {
+	case c != 'E' && n <= 2:
+		return m.dateNumber(wd+1, n)
+	case n == 4:
+		return m.loc.days[wd]
+	default:
+		return m.loc.daysAbbr[wd]
+	}
+}
+
+func (m cldrMatch) timeField(c byte, n int, t time.Time) string {
+	switch c {
+	case 'a', 'b', 'B':
+		return m.periodField(c, t)
 	case 'h':
 		h := t.Hour() % 12
 		if h == 0 {
 			h = 12
 		}
-		return num(h, n)
+		return m.dateNumber(h, n)
 	case 'H':
-		return num(t.Hour(), n)
+		return m.dateNumber(t.Hour(), n)
 	case 'K':
-		return num(t.Hour()%12, n)
+		return m.dateNumber(t.Hour()%12, n)
 	case 'k':
 		h := t.Hour()
 		if h == 0 {
 			h = 24
 		}
-		return num(h, n)
+		return m.dateNumber(h, n)
 	case 'm':
-		return num(t.Minute(), n)
+		return m.dateNumber(t.Minute(), n)
 	case 's':
-		return num(t.Second(), n)
+		return m.dateNumber(t.Second(), n)
 	case 'S':
 		frac := strconv.Itoa(t.Nanosecond() + 1_000_000_000)[1:]
 		if n < len(frac) {
 			frac = frac[:n]
 		}
-		return l.localDigits(frac)
+		return m.loc.localDigits(frac)
+	case 'z', 'v', 'O', 'Z', 'X', 'x':
+		return m.zoneField(c, n, t)
+	}
+	return strings.Repeat(string(c), n)
+}
+
+func (m cldrMatch) periodField(c byte, t time.Time) string {
+	if c == 'B' {
+		if name := m.loc.flexiblePeriod(t); name != "" {
+			return name
+		}
+	}
+	if t.Hour() < 12 {
+		return m.loc.am
+	}
+	return m.loc.pm
+}
+
+func (m cldrMatch) zoneField(c byte, n int, t time.Time) string {
+	switch c {
 	case 'z', 'v':
 		if n < 4 {
 			return m.shortZone(t)
@@ -280,7 +376,7 @@ func (m cldrMatch) dateField(c byte, n int, t time.Time) string {
 		return m.gmtOffset(t, false)
 	case 'O':
 		return m.gmtOffset(t, n < 4)
-	case 'Z', 'X', 'x':
+	default:
 		_, off := t.Zone()
 		if c == 'X' && off == 0 {
 			return "Z"
@@ -289,19 +385,18 @@ func (m cldrMatch) dateField(c byte, n int, t time.Time) string {
 		if off < 0 {
 			sign, off = "-", -off
 		}
-		return sign + num(off/3600, 2) + ":" + num(off/60%60, 2)
-	case 'Q', 'q':
-		return num((int(t.Month())+2)/3, n)
-	case 'w':
-		_, w := t.ISOWeek()
-		return num(w, n)
+		return sign + m.dateNumber(off/3600, 2) + ":" + m.dateNumber(off/60%60, 2)
 	}
-	return strings.Repeat(string(c), n)
 }
 
-// shortZone is the zone's abbreviation in English when Go knows one
-// (PST, CET, UTC), and the short GMT offset otherwise: Go's
-// abbreviations are English, and many zones have only "+05".
+func (m cldrMatch) dateNumber(v, width int) string {
+	s := strconv.Itoa(v)
+	if len(s) < width {
+		s = strings.Repeat("0", width-len(s)) + s
+	}
+	return m.loc.localDigits(s)
+}
+
 func (m cldrMatch) shortZone(t time.Time) string {
 	name, _ := t.Zone()
 	if m.lang() == "en" && len(name) >= 2 && strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
@@ -310,8 +405,6 @@ func (m cldrMatch) shortZone(t time.Time) string {
 	return m.gmtOffset(t, true)
 }
 
-// gmtOffset writes t's offset in the locale's GMT format: "UTC+1"
-// short, "UTC+01:00" long, and the zero format at offset zero.
 func (m cldrMatch) gmtOffset(t time.Time, short bool) string {
 	l := m.loc
 	_, off := t.Zone()
@@ -356,8 +449,6 @@ func (m cldrMatch) gmtOffset(t time.Time, short bool) string {
 	return joinPattern(l.gmt, l.localDigits(s), "", false)
 }
 
-// dropMinutes removes ":00" (or ".00", or a bare "00") after the hours
-// in a short offset written from pattern p.
 func dropMinutes(p, s string, h int) string {
 	mm := strings.Index(p, "mm")
 	hEnd := strings.LastIndexByte(p[:max(mm, 0)], 'H')
@@ -372,9 +463,6 @@ func dropMinutes(p, s string, h int) string {
 	return s
 }
 
-// flexiblePeriod names the flexible day period t falls in ("下午"), or
-// "" for a locale with none. An "at" period (midnight) names only its
-// exact minute; otherwise the range t's minute lies in.
 func (l *cldrLocale) flexiblePeriod(t time.Time) string {
 	m := t.Hour()*60 + t.Minute()
 	for _, p := range l.periods {

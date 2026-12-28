@@ -1,8 +1,4 @@
-// Package auth implements the capability-token model: claim set,
-// internal JWT-like encoding (no third-party dep), revocation list,
-// and the issuance flow with TTY/notification confirmation.
-//
-// See docs/harness-architecture.md § Authentication.
+// Package auth signs, verifies and issues HMAC capability tokens for the harness control plane.
 package auth
 
 import (
@@ -23,9 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
 
-// Claims is the token claim set. Verifiers MUST reject a token whose
-// Ver they do not recognize. See § Protocol versioning → Token
-// versioning.
+// Claims is the token claim set.
 type Claims struct {
 	Ver            int                   `json:"ver"`
 	JTI            ids.JTI               `json:"jti"`
@@ -38,66 +32,32 @@ type Claims struct {
 	CriticalClaims []string              `json:"critical_claims,omitempty"`
 }
 
-// VerCurrent is the claim set version this binary issues. Verifiers
-// rejecting an unrecognized Ver fail-closed.
-const VerCurrent = 1
+const (
+	// VerCurrent is the claim set version this binary issues and the only one it verifies.
+	VerCurrent = 1
+	defaultTTL = 24 * time.Hour
+)
 
-// AllowsCommand reports whether the token can issue the given command
-// kind. An empty Commands list means "any command."
+var (
+	ErrCommandScope     = errors.New("token is not scoped for command")
+	ErrSessionScope     = errors.New("token is not scoped for session")
+	knownCriticalClaims = []string{"sessions", "commands", "identity_class", "exp", "nbf", "can_mint"}
+)
+
+// AllowsCommand reports whether the token may send the command kind; an empty Commands allows any.
 func (c Claims) AllowsCommand(kind string) bool {
-	if len(c.Commands) == 0 {
-		return true
-	}
-	return slices.Contains(c.Commands, kind)
+	return len(c.Commands) == 0 || slices.Contains(c.Commands, kind)
 }
 
-// AllowsSession reports whether the token may attach to the given
-// session. An empty Sessions list means "any session", only
-// allowed for the bootstrap token.
+// AllowsSession reports whether the token may drive the session; an empty Sessions allows any.
 func (c Claims) AllowsSession(s ids.SessionID) bool {
-	if len(c.Sessions) == 0 {
-		return true
-	}
-	return slices.Contains(c.Sessions, s)
+	return len(c.Sessions) == 0 || slices.Contains(c.Sessions, s)
 }
 
 // Expired reports whether the token is past its exp at the given time.
-func (c Claims) Expired(now time.Time) bool {
-	return now.Unix() >= c.ExpiresAt
-}
+func (c Claims) Expired(now time.Time) bool { return now.Unix() >= c.ExpiresAt }
 
-// Encoder signs and encodes claim sets. Use a per-machine secret;
-// never persist tokens to disk plaintext (the bootstrap token is
-// returned to the requester and held in their keychain).
-type Encoder struct {
-	secret []byte
-}
-
-// NewEncoder returns an Encoder with the given HMAC secret.
-//
-// In production, the secret is loaded from the credstore at boot. A
-// fresh secret invalidates every outstanding token.
-func NewEncoder(secret []byte) *Encoder {
-	if len(secret) < 32 {
-		// Refuse weak secrets; the user-facing error is "weak secret".
-		panic("auth: secret must be at least 32 bytes")
-	}
-	cp := make([]byte, len(secret))
-	copy(cp, secret)
-	return &Encoder{secret: cp}
-}
-
-// GenerateSecret returns a fresh 32-byte HMAC secret.
-func GenerateSecret() ([]byte, error) {
-	b := make([]byte, 32)
-	_, err := rand.Read(b)
-	return b, err
-}
-
-// Encode signs the claim set with HMAC-SHA256 and returns the
-// `<payload>.<signature>` token string. Both halves are
-// URL-safe-base64 without padding.
-func (e *Encoder) Encode(c Claims) (string, error) {
+func (c Claims) withDefaults(now time.Time) Claims {
 	if c.Ver == 0 {
 		c.Ver = VerCurrent
 	}
@@ -105,32 +65,56 @@ func (e *Encoder) Encode(c Claims) (string, error) {
 		c.JTI = ids.NewJTI()
 	}
 	if c.ExpiresAt == 0 {
-		c.ExpiresAt = time.Now().Add(24 * time.Hour).Unix()
+		c.ExpiresAt = now.Add(defaultTTL).Unix()
 	}
-	body, err := json.Marshal(c)
+	return c
+}
+
+// Authorize refuses a command kind or session the token does not allow; empty skips that check.
+func (c Claims) Authorize(kind string, sess ids.SessionID) error {
+	if kind != "" && !c.AllowsCommand(kind) {
+		return fmt.Errorf("%w %s", ErrCommandScope, kind)
+	}
+	if sess != "" && !c.AllowsSession(sess) {
+		return fmt.Errorf("%w %s", ErrSessionScope, sess)
+	}
+	return nil
+}
+
+// Encoder signs and verifies claim sets under one HMAC secret.
+type Encoder struct{ secret []byte }
+
+// NewEncoder returns an Encoder over a copy of secret; it panics on a secret under 32 bytes.
+func NewEncoder(secret []byte) *Encoder {
+	if len(secret) < 32 {
+		panic("auth: secret must be at least 32 bytes")
+	}
+	return &Encoder{secret: slices.Clone(secret)}
+}
+
+func GenerateSecret() ([]byte, error) {
+	b := make([]byte, 32)
+	_, err := rand.Read(b)
+	return b, err
+}
+
+// Encode fills a zero Ver, JTI and exp (24h) and returns the `<payload>.<signature>` token.
+func (e *Encoder) Encode(c Claims) (string, error) {
+	body, err := json.Marshal(c.withDefaults(time.Now()))
 	if err != nil {
 		return "", err
 	}
 	payload := base64.RawURLEncoding.EncodeToString(body)
-	sig := e.sign(payload)
-	return payload + "." + sig, nil
+	return payload + "." + e.sign(payload), nil
 }
 
-// Decode parses and verifies a token. Returns the claim set or an
-// error if the signature is invalid or the version is unrecognized.
-//
-// Per § Unknown-field policy → token claims, a token with critical
-// claims the verifier doesn't recognize is rejected; non-critical
-// unknown claims are ignored. The current verifier recognizes all
-// fields above.
+// Decode checks the signature, the version and the critical claims and returns the claim set.
 func (e *Encoder) Decode(token string) (Claims, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 {
+	payload, sig, ok := strings.Cut(token, ".")
+	if !ok || strings.Contains(sig, ".") {
 		return Claims{}, errors.New("auth: malformed token")
 	}
-	payload, sig := parts[0], parts[1]
-	expected := e.sign(payload)
-	if !hmac.Equal([]byte(sig), []byte(expected)) {
+	if !hmac.Equal([]byte(sig), []byte(e.sign(payload))) {
 		return Claims{}, errors.New("auth: signature mismatch")
 	}
 	body, err := base64.RawURLEncoding.DecodeString(payload)
@@ -144,11 +128,8 @@ func (e *Encoder) Decode(token string) (Claims, error) {
 	if c.Ver != VerCurrent {
 		return Claims{}, fmt.Errorf("auth: token ver %d not supported (current %d)", c.Ver, VerCurrent)
 	}
-	// Fail-closed on unrecognized critical claims. We currently
-	// recognize every defined claim, so any string in CriticalClaims
-	// outside the known set is a v(N+1) token a v(N) verifier sees.
 	for _, cc := range c.CriticalClaims {
-		if !knownCriticalClaim(cc) {
+		if !slices.Contains(knownCriticalClaims, cc) {
 			return Claims{}, fmt.Errorf("auth: unknown critical claim %q", cc)
 		}
 	}
@@ -161,54 +142,33 @@ func (e *Encoder) sign(payload string) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-func knownCriticalClaim(s string) bool {
-	switch s {
-	case "sessions", "commands", "identity_class", "exp", "nbf", "can_mint":
-		return true
-	}
-	return false
-}
-
-// RevocationList tracks revoked JTIs. Concurrency-safe in-memory
-// store; persistent backing is the caller's responsibility (the
-// docs commit to ~/.local/state/gofastr/harness/revocations.db).
+// RevocationList is a concurrency-safe in-memory set of revoked JTIs.
 type RevocationList struct {
 	mu      sync.RWMutex
-	revoked map[ids.JTI]int64 // jti → revoke unix-ts
+	revoked map[ids.JTI]int64
 }
 
-// NewRevocationList returns an empty RevocationList.
-func NewRevocationList() *RevocationList {
-	return &RevocationList{revoked: make(map[ids.JTI]int64)}
-}
-
-// Revoke marks a JTI revoked.
+func NewRevocationList() *RevocationList { return &RevocationList{revoked: map[ids.JTI]int64{}} }
 func (r *RevocationList) Revoke(jti ids.JTI) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.revoked[jti] = time.Now().Unix()
+	r.mu.Unlock()
 }
-
-// IsRevoked reports whether a JTI has been revoked.
 func (r *RevocationList) IsRevoked(jti ids.JTI) bool {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	_, ok := r.revoked[jti]
+	r.mu.RUnlock()
 	return ok
 }
 
-// Snapshot returns a copy of the current revocation set. Used for
-// persistence at shutdown.
+// Snapshot returns a copy of the revocation set, JTI to revoke time in Unix seconds.
 func (r *RevocationList) Snapshot() map[ids.JTI]int64 {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := make(map[ids.JTI]int64, len(r.revoked))
-	maps.Copy(out, r.revoked)
-	return out
+	return maps.Clone(r.revoked)
 }
 
-// Verify validates a token end-to-end: signature, version, not-before,
-// expiry, revocation. Returns the parsed claims on success.
+// Verify decodes token and refuses it before nbf, at or after exp, or once its JTI is revoked.
 func Verify(enc *Encoder, rl *RevocationList, token string, now time.Time) (Claims, error) {
 	c, err := enc.Decode(token)
 	if err != nil {
@@ -229,11 +189,10 @@ func Verify(enc *Encoder, rl *RevocationList, token string, now time.Time) (Clai
 // ExpiredError matches control.ReasonTokenExpired on the wire.
 type ExpiredError struct{ ExpAt time.Time }
 
-func (e *ExpiredError) Error() string {
-	return "auth: token expired at " + e.ExpAt.Format(time.RFC3339)
-}
-
 // RevokedError matches control.ReasonTokenRevoked on the wire.
 type RevokedError struct{ JTI ids.JTI }
 
+func (e *ExpiredError) Error() string {
+	return "auth: token expired at " + e.ExpAt.Format(time.RFC3339)
+}
 func (e *RevokedError) Error() string { return "auth: token " + string(e.JTI) + " revoked" }

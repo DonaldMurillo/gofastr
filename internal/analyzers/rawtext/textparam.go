@@ -2,27 +2,37 @@ package rawtext
 
 import (
 	"go/ast"
-	"go/constant"
 	"go/types"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/facts"
 )
 
-// textParams maps each of the package's functions and methods to the
-// string parameters it writes into the page: a parameter passed straight
-// to render.Text, set as a label attribute (in a map literal or by
-// index, attrs["aria-label"] = p), set on a reader-facing field of a UI
-// component, or handed on at such a position of another function in the
-// map. Its call sites are uitext sinks too: chartEmpty(..., "No data
-// yet", ...) shipped English to every empty chart because the literal
-// sat one call away from the attribute it filled.
+type textParamDecl struct {
+	fn     *types.Func
+	body   *ast.BlockStmt
+	params map[*types.Var]int
+}
+
 func textParams(pass *analysis.Pass) map[*types.Func]map[int]bool {
-	type decl struct {
-		fn     *types.Func
-		body   *ast.BlockStmt
-		params map[*types.Var]int
-	}
-	var decls []decl
+	decls := collectTextParamDecls(pass)
+	out := map[*types.Func]map[int]bool{}
+	facts.Fixpoint(0, func() bool {
+		changed := false
+		for _, d := range decls {
+			if scanTextParamDecl(pass, d, out) {
+				changed = true
+			}
+		}
+		return changed
+	})
+	return out
+}
+
+func collectTextParamDecls(pass *analysis.Pass) []textParamDecl {
+	var decls []textParamDecl
 	for _, f := range pass.Files {
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
@@ -33,126 +43,137 @@ func textParams(pass *analysis.Pass) map[*types.Func]map[int]bool {
 			if !ok {
 				continue
 			}
-			sig := fn.Type().(*types.Signature)
-			params := map[*types.Var]int{}
-			for i := range sig.Params().Len() {
-				p := sig.Params().At(i)
-				if b, ok := p.Type().Underlying().(*types.Basic); ok && b.Kind() == types.String && !(sig.Variadic() && i == sig.Params().Len()-1) {
-					params[p] = i
-				}
-			}
-			if len(params) > 0 {
-				decls = append(decls, decl{fn, fd.Body, params})
+			if params := stringParamIndexes(fn.Type().(*types.Signature)); len(params) > 0 {
+				decls = append(decls, textParamDecl{fn, fd.Body, params})
 			}
 		}
 	}
-	out := map[*types.Func]map[int]bool{}
-	mark := func(d decl, e ast.Expr) bool {
-		id, ok := ast.Unparen(e).(*ast.Ident)
-		if !ok {
-			return false
-		}
-		v, _ := pass.TypesInfo.Uses[id].(*types.Var)
-		i, ok := d.params[v]
-		if !ok || out[d.fn][i] {
-			return false
-		}
-		if out[d.fn] == nil {
-			out[d.fn] = map[int]bool{}
-		}
-		out[d.fn][i] = true
-		return true
-	}
-	// Iterate to a fixpoint: a helper that forwards to another helper
-	// becomes a sink once the inner one is known to be.
-	for changed := true; changed; {
-		changed = false
-		for _, d := range decls {
-			ast.Inspect(d.body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.CallExpr:
-					if pkg, name := callee(pass, n); pkg == module+"core/render" && name == "Text" && len(n.Args) == 1 {
-						changed = mark(d, n.Args[0]) || changed
-					}
-					if sinks := out[calleeFunc(pass, n)]; sinks != nil {
-						for i, arg := range n.Args {
-							if sinks[i] {
-								changed = mark(d, arg) || changed
-							}
-						}
-					}
-				case *ast.AssignStmt:
-					for i, lhs := range n.Lhs {
-						if i < len(n.Rhs) && labelIndex(pass, lhs) {
-							changed = mark(d, n.Rhs[i]) || changed
-						}
-					}
-				case *ast.CompositeLit:
-					for _, val := range textValues(pass, n) {
-						changed = mark(d, val) || changed
-					}
-				}
-				return true
-			})
-		}
-	}
-	return out
+	return decls
 }
 
-// labelIndex reports whether e is m["aria-label"] (or another label
-// attribute) on a string-keyed map.
-func labelIndex(pass *analysis.Pass, e ast.Expr) bool {
-	ix, ok := e.(*ast.IndexExpr)
+func stringParamIndexes(sig *types.Signature) map[*types.Var]int {
+	params := map[*types.Var]int{}
+	for i := range sig.Params().Len() {
+		p := sig.Params().At(i)
+		if astx.IsString(p.Type()) && !(sig.Variadic() && i == sig.Params().Len()-1) {
+			params[p] = i
+		}
+	}
+	return params
+}
+
+func scanTextParamDecl(pass *analysis.Pass, d textParamDecl, out map[*types.Func]map[int]bool) bool {
+	changed := false
+	mark := func(e ast.Expr) {
+		if markTextParam(pass, d, e, out) {
+			changed = true
+		}
+	}
+	ast.Inspect(d.body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			markCallTextArgs(pass, x, out, mark)
+		case *ast.AssignStmt:
+			for i, lhs := range x.Lhs {
+				if i < len(x.Rhs) && labelIndex(pass, lhs) {
+					mark(x.Rhs[i])
+				}
+			}
+		case *ast.CompositeLit:
+			for _, val := range textValues(pass, x) {
+				mark(val)
+			}
+		}
+		return true
+	})
+	return changed
+}
+
+func markCallTextArgs(pass *analysis.Pass, call *ast.CallExpr, out map[*types.Func]map[int]bool, mark func(ast.Expr)) {
+	if pkg, name := pkgFunc(pass, call); pkg == module+"core/render" && name == "Text" && len(call.Args) == 1 {
+		mark(call.Args[0])
+	}
+	fn := astx.Callee(pass, call.Fun)
+	for i, arg := range call.Args {
+		if out[fn][i] {
+			mark(arg)
+		}
+	}
+}
+
+func markTextParam(pass *analysis.Pass, d textParamDecl, e ast.Expr, out map[*types.Func]map[int]bool) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
 	if !ok {
 		return false
 	}
-	if _, ok := pass.TypesInfo.TypeOf(ix.X).Underlying().(*types.Map); !ok {
+	v, _ := pass.TypesInfo.Uses[id].(*types.Var)
+	i, ok := d.params[v]
+	if !ok || out[d.fn][i] {
 		return false
 	}
-	k := pass.TypesInfo.Types[ix.Index]
-	return k.Value != nil && k.Value.Kind() == constant.String && labelAttrs[constant.StringVal(k.Value)]
+	if out[d.fn] == nil {
+		out[d.fn] = map[int]bool{}
+	}
+	out[d.fn][i] = true
+	return true
 }
 
-// textValues are the values a composite literal writes into the page:
-// label attributes of a string-keyed map, and reader-facing string
-// fields of a UI component.
+func labelIndex(pass *analysis.Pass, e ast.Expr) bool {
+	_, ok := labelIndexKey(pass, e)
+	return ok
+}
+
+func labelIndexKey(pass *analysis.Pass, e ast.Expr) (string, bool) {
+	ix, ok := e.(*ast.IndexExpr)
+	if !ok {
+		return "", false
+	}
+	if _, ok := pass.TypesInfo.TypeOf(ix.X).Underlying().(*types.Map); !ok {
+		return "", false
+	}
+	k, ok := astx.StringConstant(pass, ix.Index)
+	return k, ok && labelAttrs[k]
+}
+
 func textValues(pass *analysis.Pass, lit *ast.CompositeLit) []ast.Expr {
 	t := pass.TypesInfo.TypeOf(lit)
 	if t == nil {
 		return nil
 	}
 	var out []ast.Expr
-	if named, ok := types.Unalias(t).(*types.Named); ok {
-		if st, ok := named.Underlying().(*types.Struct); ok && named.Obj().Pkg() != nil && uiPackage(named.Obj().Pkg().Path()) {
-			for i, val := range litFields(lit, st) {
-				if f := st.Field(i); uiField(f.Name()) {
-					out = append(out, val)
-				}
+	if named, ok := types.Unalias(t).(*types.Named); ok && named.Obj().Pkg() != nil && uiPackage(named.Obj().Pkg().Path()) {
+		for fv, val := range astx.StructLitFields(pass, lit) {
+			if uiField(fv.Name()) {
+				out = append(out, val)
 			}
 		}
 	}
 	if _, ok := t.Underlying().(*types.Map); ok {
-		for _, e := range lit.Elts {
-			if kv, ok := e.(*ast.KeyValueExpr); ok {
-				if k := pass.TypesInfo.Types[kv.Key]; k.Value != nil && k.Value.Kind() == constant.String && labelAttrs[constant.StringVal(k.Value)] {
-					out = append(out, kv.Value)
-				}
+		out = append(out, mapLabelValues(pass, lit)...)
+	}
+	return out
+}
+
+func mapLabelValues(pass *analysis.Pass, lit *ast.CompositeLit) []ast.Expr {
+	var out []ast.Expr
+	for _, e := range lit.Elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok {
+			if k, ok := astx.StringConstant(pass, kv.Key); ok && labelAttrs[k] {
+				out = append(out, kv.Value)
 			}
 		}
 	}
 	return out
 }
 
-// checkTextArgs reports English passed to a parameter that textParams
-// found writing into the page.
 func checkTextArgs(pass *analysis.Pass, call *ast.CallExpr, ui uiReporter) {
-	fn := calleeFunc(pass, call)
-	sinks := ui.textParams[fn]
+	fn := astx.Callee(pass, call.Fun)
+	sinks := ui.ctx.textParams[fn]
 	for i, arg := range call.Args {
 		if !sinks[i] {
 			continue
 		}
-		if s, ok := uiProse(pass, arg); ok {
+		if s, ok := ui.prose(arg); ok {
 			ui.reportf(arg, "%s's %s parameter writes %q into the page in English: define it as an i18n.Phrase at package level and pass phrase.Text(ctx)", fn.Name(), fn.Type().(*types.Signature).Params().At(i).Name(), s)
 		}
 		reportNumberText(pass, arg, ui, "a number into "+fn.Name())

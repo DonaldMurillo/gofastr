@@ -155,3 +155,32 @@ func TestDataURLsStillRejectedByOtherPolicies(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineRasterIsALeadingRasterDataURI(t *testing.T) {
+	for u, want := range map[string]bool{
+		"data:image/png;base64,AAAA": true, "DATA:IMAGE/WEBP,AAAA": true,
+		"data:image/svg+xml,AAAA": false, " data:image/png,AAAA": false, "data:image/png,%0d": false,
+		"/uploads/a.png": false, "https://cdn.example/a.png": false, "data:": false, "": false,
+	} {
+		if got := InlineRaster(u); got != want {
+			t.Errorf("InlineRaster(%q) = %v, want %v", u, got, want)
+		}
+	}
+}
+
+func TestMedia(t *testing.T) {
+	for ref, want := range map[string]bool{
+		"https://example.com/a.png":    true,
+		"uploads/a.png":                true,
+		"https://example.com/../a.png": false,
+		"https://example.com/a..b.png": false,
+		`https://example.com/a\b.png`:  false,
+		"mailto:a@example.com":         false,
+		"data:image/png;base64,AAAA":   false,
+		"":                             false,
+	} {
+		if got := Media(ref); got != want {
+			t.Errorf("Media(%q) = %v, want %v", ref, got, want)
+		}
+	}
+}

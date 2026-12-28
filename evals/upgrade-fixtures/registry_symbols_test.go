@@ -56,6 +56,7 @@ func TestRegistrySymbolsExistedAtPriorTag(t *testing.T) {
 	if os.Getenv("GOFASTR_UPGRADE_FIXTURES") != "1" {
 		t.Skip("set GOFASTR_UPGRADE_FIXTURES=1 to run the registry symbol gate (reads git history)")
 	}
+	t.Parallel()
 	reg, err := upgrade.Load()
 	if err != nil {
 		t.Fatalf("load the migration registry: %v", err)
@@ -499,6 +500,9 @@ type pkgSymbols struct {
 	// it. (A type alias is the same object to the type checker, so the
 	// scan resolves it and it is not listed here.)
 	reexports map[upgrade.Symbol][]string
+	// aliases maps a type alias declared here (type X = pkg.Y) to the
+	// type it names, whose members are the alias's members.
+	aliases map[string]upgrade.Symbol
 }
 
 func (p *pkgSymbols) hasMember(typeName, member string) bool {
@@ -656,7 +660,6 @@ func (s *symbolSource) indexAt(ref, dir string) (*pkgSymbols, error) {
 			!strings.HasSuffix(base, ".go") || strings.HasSuffix(base, "_test.go") {
 			continue
 		}
-		found = true
 		src, err := gitOut(s.repo, "show", ref+":"+path.Join(dir, base))
 		if err != nil {
 			return nil, fmt.Errorf("git show %s:%s: %w", ref, dir+"/"+base, err)
@@ -665,6 +668,10 @@ func (s *symbolSource) indexAt(ref, dir string) (*pkgSymbols, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse %s at %s: %w", dir+"/"+base, ref, err)
 		}
+		if file.Name.Name == "main" {
+			continue
+		}
+		found = true
 		ix.addFile(file)
 	}
 	if !found {
@@ -676,7 +683,7 @@ func (s *symbolSource) indexAt(ref, dir string) (*pkgSymbols, error) {
 }
 
 func newPkgSymbols() *pkgSymbols {
-	return &pkgSymbols{decls: map[string]bool{}, members: map[string]map[string]bool{}, reexports: map[upgrade.Symbol][]string{}}
+	return &pkgSymbols{decls: map[string]bool{}, members: map[string]map[string]bool{}, reexports: map[upgrade.Symbol][]string{}, aliases: map[string]upgrade.Symbol{}}
 }
 
 func (p *pkgSymbols) member(typeName, name string) {
@@ -722,7 +729,10 @@ func (p *pkgSymbols) addFile(file *ast.File) {
 				case *ast.TypeSpec:
 					p.decls[sp.Name.Name] = true
 					if sp.Assign.IsValid() {
-						continue // a type alias declares no members
+						if sym, ok := target(sp.Type); ok {
+							p.aliases[sp.Name.Name] = sym
+						}
+						continue // a type alias declares no members of its own
 					}
 					switch t := sp.Type.(type) {
 					case *ast.StructType:

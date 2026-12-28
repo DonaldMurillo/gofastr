@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -16,22 +15,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// ToolAdapter bridges a typed Handler into an MCP tool handler, the
-// signature core/mcp's ToolHandler names, so one Handler serves both an
-// HTTP route (HandlerAdapter) and its MCP twin.
-//
-// The tool's params use the names the route binds. A field tagged
-// `query:"q"` or `path:"id"` reads params["q"] or params["id"], and the
-// remaining params decode strictly, the way Bind decodes a JSON body:
-// an unknown or duplicate key is an error. As in Bind, the body applies
-// last. A path value no route could match (a "/", a ".." segment, a
-// control byte) is refused, where the router would have cut it short.
-// No two keys anywhere in params may fold to one name ("q" and "Q"), and
-// a tagged param given as "" is absent unless its tag carries `,empty`,
-// the rules Bind applies to a query string.
-//
-// The handler's context carries no *http.Request: RequestFromContext
-// returns nil on this path. Header-tagged fields stay zero.
+// ToolAdapter serves h as an MCP tool. Params named by query and path tags
+// bind as Bind binds them, refusing a control byte or path escape; the
+// rest decode strictly as a body. No two keys anywhere may fold together.
+// The context carries no request, so header tags stay zero.
 func ToolAdapter[I, O any](h Handler[I, O]) func(ctx context.Context, params map[string]any) (any, error) {
 	return func(ctx context.Context, params map[string]any) (result any, err error) {
 		defer func() {
@@ -44,85 +31,96 @@ func ToolAdapter[I, O any](h Handler[I, O]) func(ctx context.Context, params map
 			}
 		}()
 		var in I
-		if err := bindToolParams(params, &in); err != nil {
+		if err := bindToolParams(ctx, params, &in); err != nil {
 			return nil, err
 		}
 		return h(ctx, in)
 	}
 }
 
-// bindToolParams fills dst from MCP tool params: tagged query and path
-// fields first, then the rest as a strict JSON body.
-//
-// The key rules run over the whole params object first, before it is
-// split. Split first, a tagged key and its case-folded twin landed in
-// different halves and each passed its own check: for `Q string
-// query:"q"` (no json tag), {"q":"safe","Q":"danger"} bound "safe" from
-// the tag half, then the body half's "Q" matched the Go field name and
-// overwrote it, so the handler ran "danger" while params["q"] read
-// "safe".
-//
-// An empty tagged value ("") is absence, as an empty query value is in
-// Bind, unless the tag carries `,empty`.
-func bindToolParams(params map[string]any, dst any) error {
+func bindToolParams(ctx context.Context, params map[string]any, dst any) error {
 	whole, err := json.Marshal(params)
 	if err != nil {
-		return Fail(400, ReasonInvalidParams, map[string]any{"detail": err.Error()})
+		return Fail(400, ReasonInvalidParams, map[string]any{"detail": JSONErrorDetail(err)})
 	}
 	if err := CheckObjectKeys(whole, FoldJSONKey); err != nil {
 		return err
 	}
+	rest, err := bindToolTagged(ctx, params, dst)
+	if err != nil || len(rest) == 0 {
+		return err
+	}
+	return decodeToolRest(rest, dst)
+}
+
+// bindToolTagged binds the params a query or path tag names, screened as
+// the route's Bind screens them, and answers the params left over.
+func bindToolTagged(ctx context.Context, params map[string]any, dst any) (map[string]any, error) {
 	rest := maps.Clone(params)
-	// A pointer-typed input (Handler[*T, O]) reads T's tags; settableField
-	// allocates the pointer when a tagged param arrives.
 	rv := reflect.ValueOf(dst).Elem()
-	if st := derefType(rv.Type()); st.Kind() == reflect.Struct {
-		for _, source := range []string{"query", "path"} {
-			fields, err := taggedFields(st, source)
-			if err != nil {
-				return err
-			}
-			for _, tf := range fields {
-				tag := tf.name
-				raw, ok := rest[tag]
-				if !ok {
-					continue
-				}
-				delete(rest, tag)
-				s, err := toolParamString(raw)
-				if err != nil {
-					return Fail(400, ReasonInvalidParameter, map[string]any{"source": source, "name": strconv.Quote(tag), "detail": err.Error()})
-				}
-				clean := sanitizeQueryParam(s)
-				if source == "path" {
-					clean = router.SanitizePathParam(s, false)
-				}
-				if clean != s {
-					return Fail(400, ReasonParameterControlByte, map[string]any{"source": source, "name": strconv.Quote(tag)})
-				}
-				if tf.absent(s) {
-					continue
-				}
-				fv := settableField(rv, tf.index)
-				if !fv.IsValid() {
-					continue
-				}
-				if err := setTagged(fv, s); err != nil {
-					return Fail(400, ReasonInvalidParameter, map[string]any{"source": source, "name": strconv.Quote(tag), "detail": err.Error()})
-				}
-			}
+	st := derefType(rv.Type())
+	if st.Kind() != reflect.Struct {
+		return rest, nil
+	}
+	pattern, _ := ctx.Value(routePatternKey{}).(string)
+	for _, source := range []string{"query", "path"} {
+		if err := bindToolSource(rv, st, source, pattern, rest); err != nil {
+			return nil, err
 		}
 	}
-	if len(rest) == 0 {
+	return rest, nil
+}
+
+func bindToolSource(rv reflect.Value, st reflect.Type, source, pattern string, rest map[string]any) error {
+	fields, err := taggedFields(st, source)
+	if err != nil {
+		return err
+	}
+	for _, tf := range fields {
+		if err := bindToolField(rv, tf, source, pattern, rest); err != nil {
+			return err
+		}
+	}
+	// All fields in this source can use the key before the next source sees it.
+	for _, tf := range fields {
+		delete(rest, tf.name)
+	}
+	return nil
+}
+
+func bindToolField(rv reflect.Value, tf taggedField, source, pattern string, rest map[string]any) error {
+	raw, ok := rest[tf.name]
+	if !ok {
 		return nil
 	}
+	s, err := toolParamString(raw)
+	if err != nil {
+		return Fail(400, ReasonInvalidParameter, map[string]any{"source": source, "name": strconv.Quote(tf.name), "detail": err.Error()})
+	}
+	if screenToolParam(s, source, pattern, tf.name) != s {
+		return Fail(400, ReasonParameterControlByte, map[string]any{"source": source, "name": strconv.Quote(tf.name)})
+	}
+	return bindTaggedValue(rv, tf, source, s)
+}
+
+// screenToolParam is s as the route's Bind would have screened it: a
+// query param drops control bytes, a path param also what routing cannot
+// carry.
+func screenToolParam(s, source, pattern, name string) string {
+	clean := sanitizeQueryParam(s)
+	if source == "path" {
+		clean = router.SanitizePathParam(s, pattern != "" && router.IsCatchAllParam(pattern, name))
+	}
+	return clean
+}
+
+// decodeToolRest decodes the params no tag named, strictly as a body.
+func decodeToolRest(rest map[string]any, dst any) error {
 	body, err := json.Marshal(rest)
 	if err != nil {
 		return Fail(400, ReasonInvalidParams, map[string]any{"detail": JSONErrorDetail(err)})
 	}
-	// UseNumber, then Settle, as Bind does: MCP hands an integer past 2^53
-	// over as a json.Number, and a float64 decode would round it.
-	if err := UnmarshalStrict(body, dst, UseNumber()); err != nil {
+	if err := UnmarshalStrict(body, dst, UseNumber(), bodySkipsSourceFields()); err != nil {
 		return err
 	}
 	if err := jsonexact.Settle(dst); err != nil {
@@ -131,7 +129,6 @@ func bindToolParams(params map[string]any, dst any) error {
 	return nil
 }
 
-// toolParamString spells a scalar param the way it would arrive in a URL.
 func toolParamString(v any) (string, error) {
 	switch v := v.(type) {
 	case string:
@@ -143,6 +140,35 @@ func toolParamString(v any) (string, error) {
 	case json.Number:
 		return v.String(), nil
 	default:
-		return "", fmt.Errorf("must be a string, number or boolean, not %T", v)
+		value := reflect.ValueOf(v)
+		switch value.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return strconv.FormatInt(value.Int(), 10), nil
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			return strconv.FormatUint(value.Uint(), 10), nil
+		case reflect.Float32, reflect.Float64:
+			return strconv.FormatFloat(value.Float(), 'f', -1, value.Type().Bits()), nil
+		case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
+			if value.IsNil() {
+				value = reflect.Value{}
+			}
+		}
+		got := jsonTypeNull
+		if value.IsValid() {
+			kind, ok := jsonTypeOf(value.Type())
+			if !ok {
+				return "", i18n.NewError(jsonInvalid)
+			}
+			got = kind
+		}
+		return "", i18n.NewError(jsonUnexpectedTypeRoot, map[string]any{"got": i18n.NewError(got)})
 	}
+}
+
+type routePatternKey struct{}
+
+// WithRoutePattern marks ctx with the HTTP route a tool twins, so its path
+// params are sanitized with that route's catch-all flags.
+func WithRoutePattern(ctx context.Context, pattern string) context.Context {
+	return context.WithValue(ctx, routePatternKey{}, pattern)
 }

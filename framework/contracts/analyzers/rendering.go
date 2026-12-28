@@ -2,22 +2,20 @@ package analyzers
 
 import (
 	"fmt"
-	"math"
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/codegen"
-	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/core/bom"
+	"github.com/DonaldMurillo/gofastr/core/fuzzy"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/check"
 	"github.com/DonaldMurillo/gofastr/core-ui/ownstyle"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
-	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 func init() {
@@ -51,27 +49,11 @@ func init() {
 			contracts.RuleBareThemeLiteral, contracts.RulePhysicalSide,
 			contracts.RuleFlexReverse,
 		},
-		Run: runRendering,
+		Run: runRenderingAndKitMedia,
 	})
 }
 
-// Telling a stylesheet apart from ordinary code is most of this rule's
-// work, and the obvious pattern does not do it. Matching any `selector {
-// name: value; }` flags Go and TypeScript wholesale. `{name: rel("x"),
-// content: string(data)}` is a Go composite literal, and Go struct fields
-// collide with CSS property names constantly (content, src, top, width,
-// color, gap, transform).
-//
-// Two signals survive that collision, because neither can occur in Go:
-//
-//   - a hyphenated property (`font-family`, `border-radius`, `z-index`):
-//     Go identifiers cannot contain a hyphen;
-//   - a CSS-shaped *value*: a number with a unit, a hex colour, or a
-//     custom-property reference.
-//
-// Plus at-rules and `<style>`, which are unambiguous on their own.
 var (
-	// Properties that only exist hyphenated. One of these is proof.
 	cssHyphenProps = strings.Join([]string{
 		"background-color", "background-image", "background-size", "background-position",
 		"border-radius", "border-color", "border-width", "border-top", "border-bottom",
@@ -85,84 +67,31 @@ var (
 		"box-shadow", "box-sizing", "white-space", "pointer-events", "z-index",
 		"overflow-x", "overflow-y", "list-style", "object-fit", "backdrop-filter",
 	}, "|")
-	// Single-word properties, only trusted when the value is CSS-shaped.
 	cssPlainProps = strings.Join([]string{
 		"color", "background", "margin", "padding", "border", "display", "position",
 		"top", "right", "bottom", "left", "width", "height", "font", "flex", "gap",
 		"opacity", "overflow", "cursor", "transition", "transform", "content", "src",
 		"fill", "stroke", "outline", "inset", "appearance", "visibility",
 	}, "|")
-	// A number with a CSS unit, a hex colour, or a custom property.
 	cssValueShape = `(?:-?[0-9.]+(?:px|rem|em|%|vh|vw|vmin|vmax|ch|fr|deg|ms|s)\b|#[0-9a-fA-F]{3,8}\b|var\(--)`
 )
 
-// notPropChar guards the left edge of a property name. A plain `\b` is
-// not enough for two reasons found against this repository:
-//
-//   - `\bwidth` matches inside `max-width`, so the design system's own
-//     `ss.Media("(max-width: 900px)", …)` read as bespoke CSS: the API
-//     you are supposed to use, reported as the thing to stop doing;
-//   - a hyphen is a word boundary, so every hyphenated property's tail
-//     was a match for its own shorter cousin.
 const notPropChar = `(?:^|[^-\w])`
 
 var (
-	// Hyphenated properties stay case-insensitive: a hyphen cannot occur
-	// in a Go identifier, so there is nothing to collide with.
 	reCSSHyphenRule = regexp.MustCompile(`(?i)` + notPropChar + `(?:` + cssHyphenProps + `)\s*:\s*[^;{}]+[;}]`)
-	// Single-word properties are matched case-SENSITIVELY, lowercase
-	// only. CSS is written lowercase; Go struct fields are capitalised.
-	// Without this, `&t.Colors.Background: "#15141B"` was reported as a
-	// stylesheet. That is a theme token assignment, the exact thing this
-	// rule exists to encourage.
-	//
-	// Matches containing `:=` are rejected IN CODE (looksLikeCSS), not
-	// here: Go's regexp is RE2 and has no lookahead, so `:(?!=)` cannot
-	// be written. The guard is needed because `fill` and `stroke` are
-	// property names AND legal Go identifiers, and in `fill :=
-	// "var(--color-surface)"` (issue #220) the `:` of `:=` satisfied
-	// the colon, `= "` the value gap, and the token reference the value
-	// shape. A stylesheet declaration never carries `=` directly after
-	// its colon, so a match containing `:=` is Go, not CSS.
-	// reCSSHyphenRule needs no such guard: a hyphen cannot occur in a
-	// Go identifier, so no Go construct can match it.
+	// RE2 has no lookahead, so looksLikeCSS rejects a match holding `:=`.
 	reCSSValueRule = regexp.MustCompile(notPropChar + `(?:` + cssPlainProps + `)\s*:\s*[^;{}]*` + cssValueShape)
 	reCSSAtRule    = regexp.MustCompile(`(?i)@(?:font-face|media|keyframes|supports|layer)\b`)
-	// A `<style>` block opened inside a string.
-	reStyleTag = regexp.MustCompile(`(?i)<style[\s>]`)
-	// A style attribute with a real declaration in it.
-	//
-	// The preceding-context group is OPTIONAL. notPropChar exists to stop
-	// `width` matching inside `max-width`, but it needs a character to
-	// consume, and the first declaration in an attribute has none, since
-	// the opening quote is already matched. Requiring it made
-	// `style="margin-top: 12px"`, by far the most common shape, invisible
-	// while `style="color: red; margin-top: 12px"` was caught.
-	inlineStyleLead   = `(?:[^"']*` + notPropChar + `)?`
-	reInlineStyleAttr = regexp.MustCompile(`(?i)style\s*=\s*\\?["']\s*(?:` +
-		inlineStyleLead + `(?:` + cssHyphenProps + `)\s*:|` +
-		inlineStyleLead + `(?:` + cssPlainProps + `)\s*:\s*[^"']*` + cssValueShape + `)`)
-	// Hard navigation: assigning location, or reloading. Assigning
-	// href, search or pathname, or window.location itself, loads a new
-	// document whatever the right-hand side is, so a variable counts as
-	// much as a literal. `[^.\w$]` keeps `init.location = e.location` (a
-	// property that happens to be named location) out, and `(?:[^=]|$)`
-	// keeps comparisons out. A bare `location =` needs a quoted string
-	// in a Go file, where `location` is as likely a Go variable; a script
-	// adds reHardNavBare.
-	reHardNav = regexp.MustCompile(navLead + `(?:(?:window|document|self|top)\.)?location\.(?:href|search|pathname)\s*=(?:[^=]|$)` +
-		`|` + navLead + `(?:window|document|self|top)\.location\s*=(?:[^=]|$)` +
+	reStyleTag     = regexp.MustCompile(`(?i)<style[\s>]`)
+	reHardNav      = regexp.MustCompile(navLead + navQualChain + `*location\.(?:href|search|pathname)\s*[+]?=(?:[^=]|$)` +
+		`|` + navLead + navQualChain + `+location\s*[+]?=(?:[^=]|$)` +
 		`|\blocation\s*=\s*["'\x60]|\blocation\.(?:reload|assign|replace)\s*\(`)
-	// In a script, `location` is the global: any assignment navigates.
-	reHardNavBare = regexp.MustCompile(navLead + `location\s*=(?:[^=]|$)`)
-	// A bespoke server-sent-event stream.
+	reHardNavBare = regexp.MustCompile(navLead + `location\s*[+]?=(?:[^=]|$)`)
 	reEventSource = regexp.MustCompile(`\bnew\s+EventSource\s*\(`)
 )
 
-// looksLikeCSS reports whether a line carries a stylesheet declaration,
-// returning the text that matched so the diagnostic can name the trigger
-// (empty string: nothing did). A reCSSValueRule match containing `:=` is
-// rejected: see the comment above that regex.
+// looksLikeCSS returns the text that matched, or "" when nothing did.
 func looksLikeCSS(line string) string {
 	if m := reCSSAtRule.FindString(line); m != "" {
 		return m
@@ -176,172 +105,173 @@ func looksLikeCSS(line string) string {
 	return ""
 }
 
-// clipTrigger trims a matched fragment and caps it, so a long line
-// produces a readable diagnostic rather than a wall of text.
 func clipTrigger(m string) string {
 	m = strings.TrimSpace(m)
 	r := []rune(m)
-	// Cut on runes, not bytes: a CSS value can hold any UTF-8, and
-	// slicing mid-rune puts invalid bytes in the diagnostic.
 	if len(r) > 48 {
 		return string(r[:45]) + "…"
 	}
 	return m
 }
 
-// designSystemPrefixes are the trees that OWN styling. CSS there is the
-// design system doing its job; the rule exists to stop it appearing
-// anywhere else. Matching is on the path suffix so the rules hold in a
-// host app that vendored or renamed the module.
 var designSystemPrefixes = []string{
 	"core-ui/", "framework/ui/", "framework/uihost/", "framework/sdkdocs/",
 	"framework/pluginhost/", "framework/dev/", "battery/",
 }
 
-// devOnlyPrefixes are the surfaces exempt from the single-SSE-bus and
-// hard-navigation rules. Dev tooling ships its own livereload stream and
-// reloads the page on purpose, that is its entire job, and none of it
-// runs in production. This is the exception class CLAUDE.md already
-// carves out for livereload, applied here rather than left to every
-// project's config.
 var devOnlyPrefixes = []string{"framework/dev/", "kiln/"}
 
-// navOwnerScriptPrefixes are the script trees that implement navigation
-// and the SSE bus: the runtime's router falls back to a full load when a
-// path crosses a document boundary, and it opens the one /__gofastr/sse
-// stream. The headless behaviours call that router and fall back to a
-// plain load when it is absent. GOFASTR1802/1803 guard what an app
-// writes beside them, so these scripts are not judged by them.
 var navOwnerScriptPrefixes = []string{"core-ui/runtime/", "framework/headless/"}
 
-// navLead is the character before a location reference: line start or
-// anything that cannot end a property access or an identifier.
 const navLead = `(?:^|[^.\w$])`
 
+const navQualChain = `(?:(?:window|document|self|top|parent|frames)\.)`
+
+var (
+	reDeclCSS  = regexp.MustCompile(`(?:^|[\s{;"` + "`" + `])(-{0,2}[A-Za-z][A-Za-z-]*)\s*:\s*([^;{}"` + "`" + `]+)`)
+	reDeclPair = regexp.MustCompile(`"([A-Za-z][A-Za-z-]*)",\s*"([^"]+)"`)
+)
+
+type cssDeclaration struct {
+	property, value string
+	offset          int
+}
+
+func appendCSSDeclarations(out []cssDeclaration, source, delimiter string, pattern *regexp.Regexp) []cssDeclaration {
+	if strings.Contains(source, delimiter) {
+		for _, m := range pattern.FindAllStringSubmatchIndex(source, -1) {
+			out = append(out, cssDeclaration{strings.ToLower(source[m[2]:m[3]]), source[m[4]:m[5]], m[2]})
+		}
+	}
+	return out
+}
+
+func scanCSSDeclarations(source string) []cssDeclaration {
+	decls := appendCSSDeclarations(nil, source, ":", reDeclCSS)
+	return appendCSSDeclarations(decls, source, `",`, reDeclPair)
+}
+
 func runRendering(p *contracts.Pass) ([]contracts.Diagnostic, error) {
+	var out []contracts.Diagnostic
+	out = append(out, checkRenderingAppFiles(p)...)
+	out = append(out, checkRenderingScriptFiles(p)...)
+	out = append(out, checkRenderingStyleFiles(p)...)
+	out = append(out, checkStyleGenFreshness(p)...)
+	out = append(out, checkOwnedStyles(p)...)
+	out = append(out, checkInlineScripts(p)...)
+	out = append(out, checkInlineStyles(p)...)
+	out = append(out, checkStyleTokens(p)...)
+	return out, nil
+}
+
+func checkRenderingAppFiles(p *contracts.Pass) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, f := range p.AppFiles() {
 		body, ok := p.Source(f.Rel)
 		if !ok {
 			continue
 		}
-		lines := strings.Split(string(body), "\n")
-		// Scan with comments removed, report snippets from the original.
-		// Every one of these constructs lives in a string literal, such
-		// as CSS emitted into a template or a location assignment in a
-		// script bundle, so a comment mentioning `@font-face` or
-		// `<style>` is prose about the code, never the code.
-		// stripComments preserves line numbering, so the two stay aligned.
-		scan := strings.Split(stripComments(string(body)), "\n")
-		ownsStyling := hasPrefixAny(f.Rel, designSystemPrefixes)
-		devSurface := hasPrefixAny(f.Rel, devOnlyPrefixes)
-		ownTheme := hasPrefixAny(f.Rel, ownThemePrefixes)
-		bgMirrored := ownsStyling && mirrorsBackground(scan)
-		var dark darkScheme
-		var dir dirBlock
+		out = append(out, checkRenderingAppFile(p, f.Rel, body)...)
+	}
+	return out
+}
 
-		for i, line := range scan {
-			lineNo := i + 1
-			inDir := ownsStyling && dir.line(line)
+func checkRenderingAppFile(p *contracts.Pass, rel string, body []byte) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	lines := strings.Split(string(body), "\n")
+	scan := strings.Split(stripComments(string(body)), "\n")
+	ownsStyling := hasPrefixAny(rel, designSystemPrefixes)
+	devSurface := hasPrefixAny(rel, devOnlyPrefixes)
+	ownTheme := hasPrefixAny(rel, ownThemePrefixes)
+	var dark goDarkScheme
+	if ownsStyling && !devSurface {
+		out = append(out, checkGoPhysicalSides(p, rel, body, lines)...)
+	}
+	for i, line := range scan {
+		lineNo := i + 1
+		if ownsStyling {
+			inDark := dark.line(line)
+			out = append(out, checkDesignSystemLine(rel, lineNo, line, lines[i], ownTheme, devSurface, inDark)...)
+		}
+		out = append(out, checkAppRuntimeLine(rel, lineNo, line, lines[i], ownsStyling, devSurface)...)
+	}
+	return out
+}
 
-			// GOFASTR1807 runs on the styling trees, which the byte
-			// pre-filter below would mostly skip: a Set("gap", "8px")
-			// pair line carries none of ':' '@' '<'. Its own guards are
-			// strict supersets of what the two shapes can match.
-			if ownsStyling && (strings.Contains(line, ":") || strings.Contains(line, `",`)) {
-				out = append(out, checkHardcodedTokenValues(f.Rel, lineNo, line, lines[i])...)
-			}
-			// GOFASTR1808 is the same tree, the other direction: a var()
-			// whose fallback restates the token at the wrong value.
-			if ownsStyling {
-				inDark := dark.line(line)
-				if strings.Contains(line, "var(") {
-					out = append(out, checkFallbackDrift(f.Rel, lineNo, line, lines[i], ownTheme, inDark)...)
-				}
-			}
-			// GOFASTR1823: the literals GOFASTR1807 cannot see because
-			// they sit inside a shorthand.
-			if ownsStyling && (strings.Contains(line, ":") || strings.Contains(line, `",`)) {
-				out = append(out, checkBareThemeLiterals(f.Rel, lineNo, line, lines[i], devSurface)...)
-			}
-			// GOFASTR1824: a physical side where a reading-direction one
-			// exists. Dev tooling is English-only chrome and stays out.
-			if ownsStyling && !devSurface && (strings.Contains(line, ":") || strings.Contains(line, `",`)) {
-				out = append(out, checkPhysicalSides(f.Rel, lineNo, line, lines[i], bgMirrored, inDir)...)
-			}
-			// GOFASTR1826: a reversed flex row or column, whose paint
-			// order disagrees with the reading order.
-			if ownsStyling && !devSurface && (strings.Contains(line, ":") || strings.Contains(line, `",`)) {
-				out = append(out, checkFlexReverse(f.Rel, lineNo, line, lines[i])...)
-			}
+func checkDesignSystemLine(rel string, lineNo int, scanLine, origLine string, ownTheme, devSurface bool, inDark []bool) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	if strings.Contains(scanLine, ":") || strings.Contains(scanLine, `",`) {
+		out = append(out, checkHardcodedTokenValues(rel, lineNo, scanLine, origLine)...)
+	}
+	if strings.Contains(scanLine, "var(") {
+		out = append(out, checkFallbackDrift(rel, lineNo, scanLine, origLine, ownTheme, inDark)...)
+	}
+	decls := scanCSSDeclarations(scanLine)
+	out = append(out, checkBareThemeLiterals(rel, lineNo, decls, origLine, devSurface)...)
+	if !devSurface {
+		out = append(out, checkFlexReverse(rel, lineNo, decls, origLine)...)
+	}
+	return out
+}
 
-			// Cheap pre-filter. Every pattern below needs at least one of
-			// these bytes, and the overwhelming majority of lines in a Go
-			// repository contain none of them. This analyzer was three
-			// times slower than any other, and the dev loop re-runs it on
-			// every save. Each guard is a strict superset of what its
-			// regex can match, so the finding set is unchanged:
-			//   ':'          every CSS declaration and at-rule value
-			//   '@'          at-rules
-			//   '<'          <style> tags
-			//   "location"   hard navigation
-			//   "EventSource" bespoke streams
-			if !strings.ContainsAny(line, ":@<") &&
-				!strings.Contains(line, "location") &&
-				!strings.Contains(line, "EventSource") {
-				continue
-			}
-
-			if !ownsStyling {
-				if trigger := looksLikeCSS(line); trigger != "" || reStyleTag.MatchString(line) {
-					what := "a CSS rule"
-					// Issue #220: the reporter read "a CSS rule is defined
-					// outside the design system" as being about the value on
-					// the line and went looking at what was assigned, when
-					// the match was on the property name. Name the half of
-					// the line that matched. The <style> wording is already
-					// unambiguous, so it stays as it was.
-					detail := fmt.Sprintf(": matched `%s`", clipTrigger(trigger))
-					if reStyleTag.MatchString(line) {
-						what = "a <style> block"
-						detail = ""
-					}
-					out = append(out, contracts.Diagnostic{
-						RuleID: contracts.RuleBespokeCSS, File: f.Rel, Line: lineNo,
-						Message: fmt.Sprintf("%s is defined outside the design system%s", what, detail),
-						Snippet: strings.TrimSpace(lines[i]),
-					})
-				}
-				if reInlineStyleAttr.MatchString(line) {
-					out = append(out, contracts.Diagnostic{
-						RuleID: contracts.RuleInlineStyle, File: f.Rel, Line: lineNo,
-						Message: "inline style attribute: it outranks every stylesheet rule and is blocked under a strict CSP",
-						Snippet: strings.TrimSpace(lines[i]),
-					})
-				}
-			}
-
-			if !devSurface && reHardNav.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleHardNavigation, File: f.Rel, Line: lineNo,
-					Message: "full page load used to navigate: scroll position, focus, and every open island are discarded",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
-			}
-
-			if !devSurface && reEventSource.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleBespokeEventSource, File: f.Rel, Line: lineNo,
-					Message: "bespoke EventSource: server pushes belong on the shared /__gofastr/sse bus",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
-			}
+func checkAppRuntimeLine(rel string, lineNo int, line, orig string, ownsStyling, devSurface bool) []contracts.Diagnostic {
+	if !strings.ContainsAny(line, ":@<") &&
+		!strings.Contains(line, "location") &&
+		!strings.Contains(line, "EventSource") {
+		return nil
+	}
+	var out []contracts.Diagnostic
+	if !ownsStyling {
+		if d, ok := checkBespokeCSSLine(rel, lineNo, line, orig); ok {
+			out = append(out, d)
 		}
 	}
-	// GOFASTR1802/1803 in an app's own scripts: static/app.js does the
-	// same hard navigation and opens the same bespoke stream as a script
-	// emitted from a Go string. The CSS and inline-style rules stay on Go
-	// source: a script that builds markup is the inline-style gate's job.
+	if !devSurface {
+		out = append(out, checkNavAndEventSource(rel, lineNo, line, orig, false)...)
+	}
+	return out
+}
+
+func checkNavAndEventSource(rel string, lineNo int, line, orig string, matchBare bool) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	if reHardNav.MatchString(line) || (matchBare && reHardNavBare.MatchString(line)) {
+		out = append(out, contracts.Diagnostic{
+			RuleID: contracts.RuleHardNavigation, File: rel, Line: lineNo,
+			Message: "full page load used to navigate: scroll position, focus, and every open island are discarded",
+			Snippet: strings.TrimSpace(orig),
+		})
+	}
+	if reEventSource.MatchString(line) {
+		out = append(out, contracts.Diagnostic{
+			RuleID: contracts.RuleBespokeEventSource, File: rel, Line: lineNo,
+			Message: "bespoke EventSource: server pushes belong on the shared /__gofastr/sse bus",
+			Snippet: strings.TrimSpace(orig),
+		})
+	}
+	return out
+}
+
+func checkBespokeCSSLine(rel string, lineNo int, line, orig string) (contracts.Diagnostic, bool) {
+	trigger := looksLikeCSS(line)
+	styleTag := reStyleTag.MatchString(line)
+	if trigger == "" && !styleTag {
+		return contracts.Diagnostic{}, false
+	}
+	what := "a CSS rule"
+	detail := fmt.Sprintf(": matched `%s`", clipTrigger(trigger))
+	if styleTag {
+		what = "a <style> block"
+		detail = ""
+	}
+	return contracts.Diagnostic{
+		RuleID: contracts.RuleBespokeCSS, File: rel, Line: lineNo,
+		Message: fmt.Sprintf("%s is defined outside the design system%s", what, detail),
+		Snippet: strings.TrimSpace(orig),
+	}, true
+}
+
+func checkRenderingScriptFiles(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
 	for _, f := range p.ScriptFiles() {
 		if hasPrefixAny(f.Rel, devOnlyPrefixes) || hasPrefixAny(f.Rel, navOwnerScriptPrefixes) {
 			continue
@@ -350,33 +280,28 @@ func runRendering(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 		if !ok {
 			continue
 		}
-		lines := strings.Split(string(body), "\n")
-		for i, line := range strings.Split(stripScriptComments(string(body)), "\n") {
-			if reHardNav.MatchString(line) || reHardNavBare.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleHardNavigation, File: f.Rel, Line: i + 1,
-					Message: "full page load used to navigate: scroll position, focus, and every open island are discarded",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
-			}
-			if reEventSource.MatchString(line) {
-				out = append(out, contracts.Diagnostic{
-					RuleID: contracts.RuleBespokeEventSource, File: f.Rel, Line: i + 1,
-					Message: "bespoke EventSource: server pushes belong on the shared /__gofastr/sse bus",
-					Snippet: strings.TrimSpace(lines[i]),
-				})
-			}
-		}
+		out = append(out, checkRenderingScriptFile(f.Rel, body)...)
 	}
-	// GOFASTR1809: a stylesheet file with no owner. This loop was
-	// GOFASTR1801's stylesheet arm; a stylesheet FILE is now reported
-	// under 1809 and never under 1801, so one file never carries both.
-	// The skips are the ones 1801 had (the design-system trees, testdata,
-	// sheets that only assign custom properties) plus every *.style.css,
-	// which is an owned style and never ownerless.
+	return out
+}
+
+func checkRenderingScriptFile(rel string, body []byte) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	lines := strings.Split(string(body), "\n")
+	for i, line := range strings.Split(stripScriptComments(string(body)), "\n") {
+		out = append(out, checkNavAndEventSource(rel, i+1, line, lines[i], true)...)
+	}
+	return out
+}
+
+func checkRenderingStyleFiles(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
 	for _, f := range p.StyleFiles() {
-		if hasPrefixAny(f.Rel, designSystemPrefixes) || slices.Contains(strings.Split(f.Rel, "/"), "testdata") ||
-			strings.HasSuffix(f.Rel, ".style.css") || strings.HasSuffix(f.Rel, ".tokens.css") {
+		if slices.Contains(strings.Split(f.Rel, "/"), "testdata") {
+			continue
+		}
+		ownsStyling := hasPrefixAny(f.Rel, designSystemPrefixes)
+		if !ownsStyling && (strings.HasSuffix(f.Rel, ".style.css") || strings.HasSuffix(f.Rel, ".tokens.css")) {
 			continue
 		}
 		body, ok := p.Source(f.Rel)
@@ -384,40 +309,91 @@ func runRendering(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 			continue
 		}
 		clean := blankCSSCommentsAndStrings(string(body))
-		if stylesheetOnlyCustomProperties(clean) {
+		if ownsStyling {
+			out = append(out, checkDesignSystemStyleFile(f.Rel, body, clean)...)
 			continue
 		}
-		// Keep the finding at the first rule, even when the first ordinary
-		// declaration comes later, so a leading allow covers the sheet.
-		for i, line := range strings.Split(clean, "\n") {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			out = append(out, contracts.Diagnostic{
-				RuleID: contracts.RuleOwnerlessStylesheet, File: f.Rel, Line: i + 1,
-				Message: fmt.Sprintf("%s has no owner; rename it to <name>.style.css beside the layout, screen or component it styles (app.style.css for page-wide classes) and run gofastr gen styles",
-					path.Base(f.Rel)),
-			})
-			break
-		}
+		out = append(out, checkOwnerlessStyleFile(f.Rel, clean)...)
 	}
-	out = append(out, checkStyleGenFreshness(p)...)
-	out = append(out, checkOwnedStyles(p)...)
-	out = append(out, checkInlineScripts(p)...)
-	out = append(out, checkStyleTokens(p)...)
-	return out, nil
+	return out
 }
 
-// checkStyleGenFreshness reports GOFASTR1814: every *.style.css must
-// carry its generated sibling <name>_style.gen.go, and the sibling's
-// `// Source hash: sha256:<hex>` line must match the CSS bytes. The
-// generated file is the only link between the hand-written sheet and
-// the typed class vocabulary the app calls; a stale pair silently
-// serves the old CSS under the new names.
-//
-// testdata trees are skipped, the same convention GOFASTR1809's
-// stylesheet loop uses: they hold parser fixtures, not shipped
-// packages, and the generator itself refuses them (no Go package).
+func checkDesignSystemStyleFile(rel string, body []byte, clean string) []contracts.Diagnostic {
+	devSurface := hasPrefixAny(rel, devOnlyPrefixes)
+	ownTheme := hasPrefixAny(rel, ownThemePrefixes)
+	origLines := strings.Split(string(body), "\n")
+	var out []contracts.Diagnostic
+	if !devSurface {
+		out = append(out, scanPhysicalSides(rel, clean, origLines, nil, nil)...)
+	}
+	if isOwnedStylePath(rel) || isTokensFilePath(rel) {
+		return out
+	}
+	cleanLines := strings.Split(clean, "\n")
+	darkLines := strings.Split(cssForDarkScheme(string(body)), "\n")
+	var dark darkScheme
+	for i, line := range cleanLines {
+		inDark := dark.line(darkLines[i])
+		out = append(out, checkDesignSystemLine(rel, i+1, line, origLines[i], ownTheme, devSurface, inDark)...)
+	}
+	return out
+}
+
+func checkOwnerlessStyleFile(rel, clean string) []contracts.Diagnostic {
+	if stylesheetOnlyCustomProperties(clean) {
+		return nil
+	}
+	for i, line := range strings.Split(clean, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		return []contracts.Diagnostic{{
+			RuleID: contracts.RuleOwnerlessStylesheet, File: rel, Line: i + 1,
+			Message: fmt.Sprintf("%s has no owner; rename it to <name>.style.css beside the layout, screen or component it styles (app.style.css for page-wide classes) and run gofastr gen styles",
+				path.Base(rel)),
+		}}
+	}
+	return nil
+}
+
+func cssForDarkScheme(src string) string {
+	trimmed := strings.TrimPrefix(src, "\ufeff")
+	buf := []byte(trimmed)
+	brackets := 0
+	for _, tok := range ownstyle.Tokenize(trimmed) {
+		switch tok.Type {
+		case ownstyle.TokenOpenSquare:
+			brackets++
+		case ownstyle.TokenCloseSquare:
+			brackets = max(brackets-1, 0)
+		case ownstyle.TokenComment:
+			blankNonNewlines(buf[tok.Start:tok.End])
+		case ownstyle.TokenString, ownstyle.TokenBadString:
+			if brackets == 0 || !isDarkStringToken(tok.Text) {
+				blankNonNewlines(buf[tok.Start:tok.End])
+			}
+		case ownstyle.TokenURL, ownstyle.TokenBadURL:
+			blankNonNewlines(buf[tok.Start:tok.End])
+		}
+	}
+	if len(trimmed) < len(src) {
+		return src[:len(src)-len(trimmed)] + string(buf)
+	}
+	return string(buf)
+}
+
+func isDarkStringToken(s string) bool {
+	return s == `"dark"` || s == `'dark'`
+}
+
+func blankNonNewlines(b []byte) {
+	for i, c := range b {
+		if c != '\n' {
+			b[i] = ' '
+		}
+	}
+}
+
 func checkStyleGenFreshness(p *contracts.Pass) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, f := range p.StyleFiles() {
@@ -450,9 +426,8 @@ func checkStyleGenFreshness(p *contracts.Pass) []contracts.Diagnostic {
 			})
 			continue
 		}
-		// A provenance marker on the sheet is not part of what the Go
-		// embeds: gen styles hashes the sheet without it.
-		if got, hasHash := generatedSourceHash(gen); !hasHash || got != ownstyle.SourceHash(codegen.StripMarker(f.Rel, string(css))) {
+		cssBody := bom.Trim(codegen.StripMarker(f.Rel, string(css)))
+		if got, hasHash := generatedSourceHash(gen); !hasHash || got != ownstyle.SourceHash(cssBody) {
 			out = append(out, contracts.Diagnostic{
 				RuleID: contracts.RuleStaleStyleSource,
 				File:   f.Rel,
@@ -465,8 +440,6 @@ func checkStyleGenFreshness(p *contracts.Pass) []contracts.Diagnostic {
 	return out
 }
 
-// generatedSourceHash reads the `// Source hash: sha256:<hex>` line
-// from a generated file's bytes.
 func generatedSourceHash(gen []byte) (hash string, ok bool) {
 	for _, line := range strings.Split(string(gen), "\n") {
 		if rest, isHash := strings.CutPrefix(strings.TrimSpace(line), ownstyle.SourceHashHeader); isHash {
@@ -476,12 +449,6 @@ func generatedSourceHash(gen []byte) (hash string, ok bool) {
 	return "", false
 }
 
-// stylesheetOnlyCustomProperties classifies CSS, not Go: display: flex is
-// a declaration here even though the Go-string heuristic cannot distinguish
-// it from a struct literal. Selectors and grouping rules do not style anything
-// themselves; every declaration must assign a custom property to stay quiet.
-// Comments and strings have already been blanked. Balanced function arguments
-// and custom-property blocks keep value punctuation out of the statement scan.
 func stylesheetOnlyCustomProperties(clean string) bool {
 	start, parens, brackets, valueBraces := 0, 0, 0, 0
 	custom := false
@@ -527,29 +494,6 @@ func stylesheetOnlyCustomProperties(clean string) bool {
 	return strings.TrimSpace(clean[start:]) == ""
 }
 
-// checkStyleTokens reports var(--name) references in project
-// stylesheets whose name the theme does not emit (GOFASTR1806).
-//
-// The typed theme checks the DEFINITION (a style.Radius is
-// compiler-checked), but a reference in a stylesheet is just a string,
-// and nothing connects the two. An invalid var() is not a CSS error: it
-// resolves to nothing, the declaration is silently dropped, and the
-// only symptom is missing styling (issue #214: `--radius-lg` for
-// `--radii-lg`, every rounded corner square for days).
-//
-// A reference is left alone when any of these hold:
-//
-//   - it carries a fallback, `var(--x, 8px)`: the declaration degrades
-//     instead of being dropped, so the failure this rule exists to
-//     catch cannot happen;
-//   - the name is declared as a custom property in any scanned
-//     stylesheet: the set is built across all of them, because a base
-//
-// sheet declaring what another sheet uses is normal;
-//   - it starts with `ui-` or `fui-`: per-component override knobs and
-//     runtime-owned properties, not theme tokens (see the theming doc's
-//     `--ui-*` section);
-//   - it is one of the names style.TokenNames() says the theme emits.
 func checkStyleTokens(p *contracts.Pass) []contracts.Diagnostic {
 	files := p.StyleFiles()
 	if len(files) == 0 {
@@ -574,8 +518,6 @@ func checkStyleTokens(p *contracts.Pass) []contracts.Diagnostic {
 
 	var out []contracts.Diagnostic
 	for _, f := range files {
-		// An owned style's 1806 comes from ownstyle.Check, the check gen
-		// styles runs; reporting it here too would double every finding.
 		if isOwnedStylePath(f.Rel) {
 			continue
 		}
@@ -584,7 +526,7 @@ func checkStyleTokens(p *contracts.Pass) []contracts.Diagnostic {
 			name := clean[loc[2]:loc[3]]
 			if varRefHasFallback(clean, loc[3]) ||
 				declared[name] ||
-				strings.HasPrefix(name, "ui-") || strings.HasPrefix(name, "fui-") ||
+				runtimeOwnedPrefix(name) ||
 				known[name] {
 				continue
 			}
@@ -604,31 +546,16 @@ func checkStyleTokens(p *contracts.Pass) []contracts.Diagnostic {
 	return out
 }
 
-// reCSSCustomProp matches a custom-property declaration, `--name:`; the
-// captured group is the name without the leading dashes.
+func runtimeOwnedPrefix(name string) bool {
+	//gofastr:allow(layerprefix) the token checker names the layer prefixes to exempt them
+	return strings.HasPrefix(name, "ui-") || strings.HasPrefix(name, "fui-") ||
+		strings.HasPrefix(name, "cui-") || strings.HasPrefix(name, "hui-")
+}
+
 var reCSSCustomProp = regexp.MustCompile(`--([A-Za-z0-9_-]+)\s*:`)
 
-// reAtProperty matches an `@property --name` registration. It has no
-// colon after the name, so reCSSCustomProp cannot see it, and a project
-// that registers a property this way and then reads it would otherwise
-// be told the token does not exist.
-//
-// Case-insensitive on the at-rule keyword for the same reason reVarRef
-// is on the function name; the captured NAME keeps its case.
 var reAtProperty = regexp.MustCompile(`(?i)@property\s+--([A-Za-z0-9_-]+)`)
 
-// collectDeclared adds every custom property a stylesheet DECLARES to
-// into. Position matters: `--name:` only declares inside a rule block and
-// outside parentheses.
-//
-// The case that forced this is `@supports (--brand: red) { … }`. A feature
-// query's condition asks whether the browser can PARSE that declaration;
-// it does not make one. Counting it marked `--brand` declared and silenced
-// every real finding for it, which is the failure mode this rule exists to
-// prevent, arrived at from the other side.
-//
-// Depth is counted on the cleaned text, where comments and strings are
-// already blanked, so a brace or paren inside either cannot skew it.
 func collectDeclared(clean string, into map[string]bool) {
 	for _, m := range reAtProperty.FindAllStringSubmatch(clean, -1) {
 		into[m[1]] = true
@@ -657,24 +584,8 @@ func collectDeclared(clean string, into map[string]bool) {
 	}
 }
 
-// reVarRef matches a var() reference; the captured group is the
-// referenced name without the leading dashes.
-//
-// The FUNCTION name folds case, because CSS function names are ASCII
-// case-insensitive: `VAR(--radii-lg)` and `Var(--radii-lg)` both resolve
-// in a browser, so a case-sensitive match let an uppercase reference to a
-// nonexistent token through unreported.
-//
-// The custom-property NAME does not fold, and must not: property names
-// ARE case-sensitive. Measured in Chrome, `var(--mixed)` against a
-// declared `--Mixed` resolves to nothing, so treating the two as the same
-// token would call a real miss a match.
 var reVarRef = regexp.MustCompile(`(?i)var\(\s*--([A-Za-z0-9_-]+)`)
 
-// varRefHasFallback reports whether the var() reference whose name ends
-// at s[i-1] carries a fallback: a comma at the TOP level of its
-// arguments, before the matching close paren. `var(--a, var(--b))` has
-// one; `var(--a)` does not. Parentheses nest, so depth is counted.
 func varRefHasFallback(s string, i int) bool {
 	depth := 1 // already inside the var( the name belongs to
 	for ; i < len(s); i++ {
@@ -694,34 +605,6 @@ func varRefHasFallback(s string, i int) bool {
 	return false
 }
 
-// blankCSSCommentsAndStrings blanks the bodies of `/* */` comments and
-// of '…' / "…" strings, replacing their characters with spaces so every
-// byte offset and newline position survives: checkStyleTokens computes
-// reported line numbers from the cleaned text, and anything that moves
-// would misattribute a finding.
-//
-// One left-to-right scan over four states (text, comment, 'string',
-// "string") is the whole job, because the only ambiguity in CSS is
-// which of those four a character belongs to:
-//
-//   - `/*` opens a comment in text ONLY; inside a string it is content
-//     (the false negative: an unterminated "comment" used to swallow
-//     the rest of the file, hiding real references after it);
-//   - a quote opens a string in text ONLY; inside a comment it is
-//     prose (the inverse: a quoted `*/` must not close a comment);
-//   - a backslash inside a string escapes the next character, so
-//     `"a\"b"` is one string; a backslash before a newline continues
-//     the string onto the next line, which CSS allows.
-//
-// A RAW newline inside a string terminates it rather than continuing
-// the scan to EOF: that is the spec's bad-string recovery, and it is
-// the safe reading for a pre-pass, since the text after the newline
-// resumes as ordinary CSS instead of being swallowed. Blanked bytes
-// become spaces, newlines stay newlines.
-//
-// Unlike the Go stripper it does NOT treat `//` as a comment: that
-// would truncate `url(https://…)` and every protocol-relative URL
-// mid-line, hiding real references after it.
 func blankCSSCommentsAndStrings(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -763,8 +646,6 @@ func blankCSSCommentsAndStrings(src string) string {
 		default: // stSingle / stDouble
 			switch {
 			case c == '\\' && i+1 < len(src):
-				// Escaped character: blank both without interpreting
-				// the second (a quote, a newline, anything).
 				b.WriteByte(' ')
 				if src[i+1] == '\n' {
 					b.WriteByte('\n')
@@ -786,42 +667,18 @@ func blankCSSCommentsAndStrings(src string) string {
 	return b.String()
 }
 
-// closestToken returns the token within edit distance 2 of name, if any.
-// names must be sorted, so equal distances resolve deterministically to
-// the first. Distance 2 is enough for the typo class this rule exists
-// for (`radius-lg` vs `radii-lg` is 2) without proposing nonsense for
-// every unknown name.
 func closestToken(name string, names []string) (string, bool) {
 	best, bestDist := "", 3
 	for _, cand := range names {
-		if d := access.EditDistance(name, cand); d < bestDist {
+		if d := fuzzy.Levenshtein(name, cand); d < bestDist {
 			best, bestDist = cand, d
 		}
 	}
 	return best, best != ""
 }
 
-// propTokenCategories maps a CSS property to the theme-token categories
-// (the prefix of a token key, "text" in "text-xs") whose value can
-// legally replace that property's through var(). A category no property
-// can serve is absent on purpose: breakpoint-*, because a media query
-// cannot read a custom property — var() is invalid inside an @media
-// condition — so writing the px there is forced by CSS, not a token
-// bypass.
-//
-// The property list doubles as the false-positive guard: only these
-// names are matched, so `Value: "0.75rem"` on a theme declaration and a
-// custom property like `--text-xs:` cannot fire. Properties match
-// lowercase only: CSS is written lowercase and Go fields are
-// capitalised, and folding case is what let `Colors.Background:`
-// composite literals read as stylesheets in GOFASTR1801's first draft.
-//
-// The table itself is ownstyle.PropTokenCategories, the one owned sheets
-// are judged by, so the two pipelines cannot drift.
 var propTokenCategories = ownstyle.PropTokenCategories
 
-// tokenPropAlternation is the property list as a regex alternation,
-// sorted so the compiled pattern is byte-stable.
 var tokenPropAlternation = func() string {
 	props := make([]string, 0, len(propTokenCategories))
 	for p := range propTokenCategories {
@@ -832,48 +689,15 @@ var tokenPropAlternation = func() string {
 }()
 
 var (
-	// A stylesheet declaration `prop: value` in a string. The value stops
-	// where a declaration ends (`;` `}`), at the quote or backtick of the
-	// Go string the CSS lives in, or at a newline. notPropChar keeps the
-	// left edge honest: without it `font-size` matches inside the custom
-	// property `--font-size`.
 	reTokenValueCSS = regexp.MustCompile(
 		notPropChar + `(` + tokenPropAlternation + `)\s*:\s*([^;{}"'` + "`" + `\n]*)`)
-	// The StyleSheet builder shape, where property and value are separate
-	// string literals: Set("font-size", "0.75rem"), Child(sel, "gap",
-	// "8px"). The property is fully quoted on both sides so a match can
-	// never start mid-identifier.
-	//
-	// Known limit: the pair shape cannot see the CALL it sits in, so a
-	// non-builder call passing the same two literals — e.g.
-	// strings.ReplaceAll(s, "gap", "8px") in a design-system file — would
-	// match. No such call exists in tree (the repo verify run is clean),
-	// and distinguishing them needs the call's identity, which is type
-	// information: if a real false positive ever lands, the fix is a
-	// vet-lane analyzer (internal/analyzers), not more regex here. Until
-	// then a stray match costs one reviewed //gofastr:allow line.
 	reTokenValuePair = regexp.MustCompile(`"(` + tokenPropAlternation + `)"\s*,\s*"([^"]*)"`)
 )
 
-// tokenValueIndex is the theme token map inverted: value (lower case) →
-// the tokens declaring it. Built once per process from the canonical
-// theme, the same source GOFASTR1806 validates names against.
-//
-// Two exclusions, both load-bearing:
-//
-//   - dark.* keys: the dark palette re-declares the same property names,
-//     so a literal equal to a dark-only value must not become
-//     var(--color-x) — in the light scheme that reference resolves to
-//     the light value and silently changes the pixels. The base theme
-//     ships no dark entries today; the guard holds the day one lands.
-//   - bare-keyword values: `none` is shadow-none's value, but
-//     `box-shadow: none` is idiomatic CSS for "no shadow", not a token
-//     bypass. A value needs a digit, hex, quote, comma, or paren before
-//     it is evidence; keyword-only shapes never enter the index.
 var tokenValueIndex = sync.OnceValue(func() map[string][]string {
 	out := map[string][]string{}
 	for k, v := range style.ThemeToTokens(style.DefaultTheme()) {
-		if strings.HasPrefix(k, "dark.") || bareKeyword(v) {
+		if strings.HasPrefix(k, "dark.") || style.BareKeyword(v) {
 			continue
 		}
 		lv := strings.ToLower(v)
@@ -882,40 +706,6 @@ var tokenValueIndex = sync.OnceValue(func() map[string][]string {
 	return out
 })
 
-// bareKeyword reports whether v is a single CSS identifier and nothing
-// else: no digit, hex marker, string quote, comma, or parenthesis
-// anywhere. Such a value cannot be distinctive evidence of a token
-// bypass.
-func bareKeyword(v string) bool {
-	if v == "" {
-		return true
-	}
-	for _, r := range v {
-		switch {
-		case r >= '0' && r <= '9', r == '#', r == ',', r == '(', r == '\'', r == '"':
-			return false
-		}
-	}
-	return true
-}
-
-// tokenCategory is style.TokenCategory: the longest token-type prefix
-// of a key, so font-weight-bold is a weight and never a font family.
-func tokenCategory(key string) string { return style.TokenCategory(key) }
-
-// checkHardcodedTokenValues reports one GOFASTR1807 per declaration on a
-// design-system line whose FULL value is exactly a theme token's value.
-// The value is judged whole: a shorthand (`padding: 8px 12px`), a
-// calc(), and a var() with its fallback restating the token (the
-// degraded-mode copy, which is correct) all differ from every token
-// value and stay quiet, as does any value no token carries — an
-// off-scale value is a MISSING token, a different finding.
-//
-// Design-system CSS lives in two shapes no AST unifies: stylesheet
-// strings and builder calls whose property and value are separate
-// literals. Both are text on a line, so both regexes run on the same
-// comment-stripped line the bespoke-CSS check reads. `!important` is
-// trimmed before comparing: it modifies the cascade, not the value.
 func checkHardcodedTokenValues(rel string, lineNo int, scan, orig string) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	report := func(prop, raw string) {
@@ -934,7 +724,7 @@ func checkHardcodedTokenValues(rel string, lineNo int, scan, orig string) []cont
 		}
 		var toks []string
 		for _, k := range tokenValueIndex()[strings.ToLower(val)] {
-			if allowed[tokenCategory(k)] {
+			if allowed[style.TokenCategory(k)] {
 				toks = append(toks, k)
 			}
 		}
@@ -947,7 +737,7 @@ func checkHardcodedTokenValues(rel string, lineNo int, scan, orig string) []cont
 			dashed[i] = "--" + k
 		}
 		first := toks[0]
-		ref := "{" + tokenCategory(first) + "." + strings.TrimPrefix(first, tokenCategory(first)+"-") + "}"
+		ref := "{" + style.TokenCategory(first) + "." + strings.TrimPrefix(first, style.TokenCategory(first)+"-") + "}"
 		out = append(out, contracts.Diagnostic{
 			RuleID: contracts.RuleHardcodedTokenValue,
 			File:   rel,
@@ -979,15 +769,6 @@ func hasPrefixAny(rel string, prefixes []string) bool {
 	return false
 }
 
-// checkInlineScripts reports script elements with an inline body, reusing
-// the linter `cmd/check-csp` runs rather than re-deriving the detection.
-// Two implementations of one check is how GOFASTR1804 came to miss the
-// most common shape of inline style while a second detector caught it.
-//
-// It scans the pass's own files with the pass's own cached AST, rather
-// than calling the recursive variant: that walked the tree, re-read every
-// file, and re-parsed it, all three of which had just happened, for
-// about 200ms on this repository, on every save in the dev loop.
 func checkInlineScripts(p *contracts.Pass) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	for _, f := range p.AppFiles() {
@@ -1008,12 +789,9 @@ func checkInlineScripts(p *contracts.Pass) []contracts.Diagnostic {
 		}
 		for _, v := range res.Violations {
 			out = append(out, contracts.Diagnostic{
-				RuleID: contracts.RuleInlineScript,
-				File:   f.Rel,
-				Line:   v.Line,
-				// Deliberately not spelling the tag out: this file would
-				// then trip its own rule, and a detector that has to be
-				// exempted from itself is one more thing to explain.
+				RuleID:  contracts.RuleInlineScript,
+				File:    f.Rel,
+				Line:    v.Line,
 				Message: "script element with an inline body: a strict CSP refuses to execute it, so the page ships and the script silently never runs",
 				Snippet: p.Line(f.Rel, v.Line),
 			})
@@ -1022,32 +800,44 @@ func checkInlineScripts(p *contracts.Pass) []contracts.Diagnostic {
 	return out
 }
 
-// driftCategories are the token categories GOFASTR1808 judges: the ones
-// whose values are lengths or times, where a fallback either restates
-// the token or teaches a scale the theme does not declare. Font
-// fallbacks stay out: a family stack is a degraded-mode choice. Colours
-// are judged apart (colourCategories).
+func checkInlineStyles(p *contracts.Pass) []contracts.Diagnostic {
+	var out []contracts.Diagnostic
+	for _, f := range p.AppFiles() {
+		if !strings.HasSuffix(f.Rel, ".go") {
+			continue
+		}
+		file, ok := p.AST(f.Rel)
+		if !ok {
+			continue
+		}
+		raw, ok := p.Source(f.Rel)
+		if !ok {
+			continue
+		}
+		res := check.ScanInlineStylesIn(p.FileSet(), file, f.Abs, raw)
+		if res == nil {
+			continue // file opted out with //check-csp:ignore-file
+		}
+		for _, v := range res.Violations {
+			out = append(out, contracts.Diagnostic{
+				RuleID:  contracts.RuleInlineStyle,
+				File:    f.Rel,
+				Line:    v.Line,
+				Message: "inline style attribute: it outranks every stylesheet rule and is blocked under a strict CSP",
+			})
+		}
+	}
+	return out
+}
+
 var driftCategories = map[string]bool{"spacing": true, "radii": true, "stroke": true, "leading": true, "tracking": true, "opacity": true, "text": true, "duration": true}
 
-// colourCategories are the colour token families GOFASTR1808 judges: the
-// palette and the code-highlight colours.
 var colourCategories = map[string]bool{"color": true, "tk": true}
 
-// ownThemePrefixes are design-system trees that ship their own theme, so
-// their colour fallbacks follow that palette rather than the
-// framework's. battery/desktop/ui checks its fallbacks against its own
-// per-platform theme in its package tests.
 var ownThemePrefixes = []string{"battery/desktop/ui/"}
 
-// colourKeywords are the fallbacks that name no colour of their own: a
-// degraded-mode choice, never a restated token.
 var colourKeywords = map[string]bool{"currentcolor": true, "transparent": true, "inherit": true, "initial": true, "unset": true, "revert": true, "revert-layer": true}
 
-// schemeTokens is the canonical theme's token table, the one pages ship
-// (style.DefaultTheme plus style.DefaultDarkColors, which is what
-// framework/ui/theme.Default compiles to; contracts sits below the UI
-// stack and reads the palette from core-ui/style), split by scheme: light holds every token, dark
-// the colours the dark palette redeclares.
 type schemeTokens struct{ light, dark map[string]string }
 
 var themeTokens = sync.OnceValue(func() schemeTokens {
@@ -1064,15 +854,10 @@ var themeTokens = sync.OnceValue(func() schemeTokens {
 	return t
 })
 
-// declaredTokenValues is the theme's light token table by name.
 func declaredTokenValues() map[string]string { return themeTokens().light }
 
-// reHex is an opaque CSS hex colour, #RGB or #RRGGBB. The theme declares
-// opaque colours, so an alpha hex is never one of its values.
 var reHex = regexp.MustCompile(`^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
 
-// normHex is a hex colour upper-cased with its short form expanded, so
-// #fff and #FFFFFF compare equal; anything else is "".
 func normHex(v string) string {
 	if !reHex.MatchString(v) {
 		return ""
@@ -1088,12 +873,6 @@ func normHex(v string) string {
 	return v
 }
 
-// colourFallback returns the fallback a colour token needs (the dark
-// value inside a dark-scheme block, when the dark palette redeclares
-// it, else the light one) and whether the written one restates it. A
-// keyword passes; any other spelling, rgb(), a named colour or a
-// different hex, does not. A token the theme does not declare is
-// GOFASTR1806's business and passes.
 func colourFallback(name, fallback string, dark bool) (want string, fine bool) {
 	t := themeTokens()
 	want, declared := t.light[name]
@@ -1110,99 +889,73 @@ func colourFallback(name, fallback string, dark bool) (want string, fine bool) {
 	return want, got != "" && got == normHex(want)
 }
 
-// darkScheme follows a file's lines through dark-scheme CSS: a rule or
-// @media whose prelude names the dark scheme opens a block at its "{",
-// and the block closes when its braces balance. It reads position by
-// position, since one line of CSS in a Go string can hold a light rule
-// and a dark one. A prelude whose "{" is not on its own line opens
-// nothing: that is a mention (a matchMedia query), not CSS.
-type darkScheme struct{ depth int }
+type darkScheme struct {
+	depth   int
+	pending bool
+}
 
-var reDarkPrelude = regexp.MustCompile(`prefers-color-scheme:\s*dark|data-color-scheme="?dark|data-theme="?dark`)
+var reDarkPrelude = regexp.MustCompile(`prefers-color-scheme:\s*dark|data-color-scheme=["']?dark|data-theme=["']?dark`)
 
-// line advances through s and reports, for each byte offset, whether it
-// sits inside a dark-scheme block.
 func (d *darkScheme) line(s string) []bool {
-	if d.depth == 0 && !strings.Contains(s, "dark") {
+	if d.depth == 0 && !d.pending && !strings.Contains(s, "dark") {
 		return nil // the common line: nothing dark to open or close
 	}
 	dark := make([]bool, len(s))
 	preludes := reDarkPrelude.FindAllStringIndex(s, -1)
-	pending := false
 	for i := 0; i < len(s); i++ {
 		if d.depth == 0 && len(preludes) > 0 && i == preludes[0][0] {
-			pending = true
+			d.pending = true
 		}
 		for len(preludes) > 0 && i >= preludes[0][1]-1 {
 			preludes = preludes[1:]
 		}
-		switch s[i] {
-		case '{':
-			if d.depth > 0 || pending {
-				d.depth++
-				pending = false
-			}
-		case '}':
-			d.depth = max(d.depth-1, 0)
-		}
+		d.step(s[i])
 		dark[i] = d.depth > 0
 	}
 	return dark
 }
 
-// reVarFallback matches a var() reference carrying a simple fallback: a
-// literal with no comma or parenthesis. A nested `var(--a, var(--b))` or a
-// calc() fallback is not a restated token value and is left alone.
-var reVarFallback = regexp.MustCompile(`var\(\s*--([A-Za-z0-9_-]+)\s*,\s*([^(),]+?)\s*\)`)
-
-// reColourFallback matches a var() reference to a colour token whose
-// fallback is a literal or one function call: #hex, a keyword, a named
-// colour, rgb(…). A fallback with deeper nesting (a color-mix() of
-// var()s) is not a restated value and is left alone.
-var reColourFallback = regexp.MustCompile(`var\(\s*--((?:color|tk)-[A-Za-z0-9_-]+)\s*,\s*([^()]*?(?:\([^()]*\))?)\s*\)`)
-
-// reLengthOrTime is a bare CSS length or time literal in the four units
-// the theme emits and authors write.
-var reLengthOrTime = regexp.MustCompile(`^(\d*\.?\d+)(px|rem|ms|s)$`)
-
-// sameScaleValue reports whether two CSS literals denote the same length
-// or time. rem is compared to px at the browser's 16px root default, and
-// s to ms, so `1rem` is the right fallback for a `16px` token and `.5s`
-// for a `500ms` one. Anything the regex does not parse is compared as a
-// string folded ASCII only, the way CSS matches keywords and units.
-func sameScaleValue(a, b string) bool {
-	a, b = asciicase.Lower(strings.TrimSpace(a)), asciicase.Lower(strings.TrimSpace(b))
-	if a == b {
-		return true
+func (d *darkScheme) step(c byte) {
+	switch c {
+	case '{':
+		if d.depth > 0 || d.pending {
+			d.depth++
+			d.pending = false
+		}
+	case '}':
+		d.depth = max(d.depth-1, 0)
+	case ';':
+		if d.depth == 0 {
+			d.pending = false
+		}
 	}
-	ma, mb := reLengthOrTime.FindStringSubmatch(a), reLengthOrTime.FindStringSubmatch(b)
-	if ma == nil || mb == nil {
-		return false
-	}
-	na, _ := strconv.ParseFloat(ma[1], 64)
-	nb, _ := strconv.ParseFloat(mb[1], 64)
-	ua, ub := ma[2], mb[2]
-	switch ua {
-	case "rem":
-		na, ua = na*16, "px"
-	case "s":
-		na, ua = na*1000, "ms"
-	}
-	switch ub {
-	case "rem":
-		nb, ub = nb*16, "px"
-	case "s":
-		nb, ub = nb*1000, "ms"
-	}
-	return ua == ub && math.Abs(na-nb) < 1e-6
 }
 
-// checkFallbackDrift reports one GOFASTR1808 per var() reference on a
-// design-system line whose fallback restates a length- or time-scale
-// token at a value the theme does not declare, or a colour token at
-// anything but its value in its scheme. ownTheme skips the colours of a
-// tree with its own theme; dark marks the line's bytes that sit in a
-// dark-scheme block (darkScheme.line).
+// goDarkScheme tracks dark context in Go source. It steps every byte, as
+// darkScheme does, so a builder's StyleSheet.Media callback brace and a
+// WriteByte('}') still open and close blocks; a dark prelude left pending at
+// a line break survives only inside a raw string literal, so a selector
+// constant on one line cannot open the CSS literal on the next.
+type goDarkScheme struct {
+	darkScheme
+	inRaw bool
+}
+
+func (g *goDarkScheme) line(s string) []bool {
+	dark := g.darkScheme.line(s)
+	if strings.Count(s, "`")%2 == 1 {
+		g.inRaw = !g.inRaw
+	}
+	if !g.inRaw {
+		g.pending = false
+	}
+	return dark
+}
+
+var reVarFallback = regexp.MustCompile(`var\(\s*--([A-Za-z0-9_-]+)\s*,\s*([^(),]+?)\s*\)`)
+
+var reColourFallback = regexp.MustCompile(`var\(\s*--((?:color|tk)-[A-Za-z0-9_-]+)\s*,\s*([^()]*?(?:\([^()]*\))?)\s*\)`)
+
 func checkFallbackDrift(rel string, lineNo int, scan, orig string, ownTheme bool, dark []bool) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
 	report := func(name, fallback, declared, scheme string) {
@@ -1218,7 +971,7 @@ func checkFallbackDrift(rel string, lineNo int, scan, orig string, ownTheme bool
 	for _, m := range reVarFallback.FindAllStringSubmatch(scan, -1) {
 		name, fallback := m[1], strings.TrimSpace(m[2])
 		declared, ok := declaredTokenValues()[name]
-		if !driftCategories[tokenCategory(name)] || !ok || sameScaleValue(fallback, declared) {
+		if !driftCategories[style.TokenCategory(name)] || !ok || ownstyle.SameScaleValue(fallback, declared) {
 			continue
 		}
 		report(name, fallback, declared, "")
@@ -1229,9 +982,7 @@ func checkFallbackDrift(rel string, lineNo int, scan, orig string, ownTheme bool
 	for _, ix := range reColourFallback.FindAllStringSubmatchIndex(scan, -1) {
 		name, fallback := scan[ix[2]:ix[3]], strings.TrimSpace(scan[ix[4]:ix[5]])
 		inDark := ix[0] < len(dark) && dark[ix[0]]
-		// A nested var() is a chain, not a value; a quote means Go splices
-		// the fallback in (a theme preset's own ink).
-		if !colourCategories[tokenCategory(name)] || strings.HasPrefix(fallback, "var(") || strings.Contains(fallback, `"`) {
+		if !colourCategories[style.TokenCategory(name)] || strings.HasPrefix(fallback, "var(") || strings.Contains(fallback, `"`) {
 			continue
 		}
 		want, fine := colourFallback(name, fallback, inDark)

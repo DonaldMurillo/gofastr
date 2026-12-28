@@ -1,77 +1,105 @@
 package uihost
 
 import (
-	"compress/gzip"
+	"bytes"
+	"compress/flate"
 	"crypto/sha256"
 	"encoding/base64"
+	"hash/crc32"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/flatepool"
 )
 
-// First-paint inlining. A live page cannot paint until it holds the
-// document and every render-blocking resource its <head> names: the
-// color-scheme bootstrap, the component bundle and app.css. As links
-// those cost a second round trip after the document, which on a slow
-// link is most of the time to first paint. A page whose head resources
-// are small carries them in the document instead, so the first response
-// is enough to paint.
-//
-// The budget is in gzip-compressed bytes, the way they cross the wire
-// once the app (AppConfig.Compression) or a proxy in front of it
-// compresses.
-// Inlining trades a first visit's round trip for a return visit's
-// download: linked sheets come from the cache on the next full load,
-// inlined ones arrive again inside every document. 16 KiB takes about one
-// round trip on a slow mobile link (400 kbps, 300 ms), so the bytes a
-// return visit pays for stay under the round trip a first visit saves. A
-// heavier head keeps its links.
-//
-// Every inlined block is allowed by its hash in the response's own
-// Content-Security-Policy (cspAllowInline), never by 'unsafe-inline'. A
-// page whose policy cannot take a hash keeps its links. Static exports
-// always link: their files are served by hosts whose policy the framework
-// does not write.
 const firstPaintBudget = 16 << 10
 
-// maxCachedBundles bounds the per-host cache of inlined component
-// bundles. The key set is the distinct component sets the app's pages
-// render, a few dozen in practice; past the bound a bundle is built per
-// request instead of cached.
 const maxCachedBundles = 256
 
 // WithNoInlineFirstPaint keeps every head resource a link: the component
 // sheets, app.css and the color-scheme bootstrap. Set it when the
-// Content-Security-Policy is written somewhere the page's hashes cannot
-// reach (a proxy, a CDN rule, a <meta> tag in a custom layout), where an
-// inlined block would be refused and the page would paint unstyled.
+// Content-Security-Policy is written where the page's hashes cannot reach
+// (a proxy, a CDN rule, a <meta> tag in a custom layout).
 func WithNoInlineFirstPaint() Option {
 	return func(ds *UIHost) { ds.noInlineFirstPaint = true }
 }
 
-// inlineBlock is a <style> or <script> body that can ship in the
-// document, with its compressed size and its CSP hash source.
 type inlineBlock struct {
-	body string
-	gz   int
-	hash string // 'sha256-<base64>'
+	body     string
+	gz       int
+	hash     string // 'sha256-<base64>'
+	tagHTML  string // complete <style ...>body</style>\n when pre-built
+	tagFlate []byte // byte-aligned RFC 1951 deflate stream (BFINAL=0, DefaultCompression)
+	tagCRC   uint32 // IEEE CRC-32 of tagHTML
 }
 
-// newInlineBlock refuses a body that could end its element early or open
-// a comment the parser would carry past the closing tag: such a body
-// ships as a link instead. HTML matches end tags ASCII case-insensitively.
-//
-// The browser hashes the element's text after HTML preprocessing, which
-// turns CR LF and a lone CR into LF, so the body is normalized the same
-// way first; CSS and JS read every one of them as the same newline. A NUL
-// the parser would replace refuses the block.
+const styleDeflaterIdleTTL = 100 * time.Millisecond
+
+var styleDeflaters = flatepool.Cache{
+	Level:   flate.DefaultCompression,
+	IdleTTL: styleDeflaterIdleTTL,
+	MaxIdle: 2,
+}
+
+func deflateSyncBlock(s string) ([]byte, uint32) {
+	if s == "" {
+		return nil, 0
+	}
+	var out bytes.Buffer
+	fw := styleDeflaters.Get()
+	fw.Reset(&out)
+	defer styleDeflaters.Put(fw)
+	_, _ = io.WriteString(fw, s)
+	if err := fw.Flush(); err != nil {
+		return nil, 0
+	}
+	return out.Bytes(), crc32.ChecksumIEEE([]byte(s))
+}
+
+func buildCompStyleTag(names []string, href, body string) (tag, css string) {
+	var b strings.Builder
+	b.Grow(len(body) + len(href) + 64)
+	b.WriteString(`<style data-cui-bundle="`)
+	b.WriteString(strings.Join(names, ","))
+	if href != "" {
+		b.WriteString(`" data-cui-bundle-href="`)
+		b.WriteString(stdhtml.EscapeString(href))
+	}
+	b.WriteString(`">`)
+	return finishStyleTag(&b, body)
+}
+
+func buildAppStyleTag(body string) (tag, css string) {
+	const open = `<style id="cui-app-css">`
+	var b strings.Builder
+	b.Grow(len(open) + len(body) + len("</style>\n"))
+	b.WriteString(open)
+	return finishStyleTag(&b, body)
+}
+
+func finishStyleTag(b *strings.Builder, body string) (tag, css string) {
+	start := b.Len()
+	b.WriteString(body)
+	b.WriteString("</style>\n")
+	tag = b.String()
+	return tag, tag[start : start+len(body)]
+}
+
+func (blk *inlineBlock) prepareStyle(tag, css string) {
+	blk.tagHTML, blk.body = tag, css
+	blk.tagFlate, blk.tagCRC = deflateSyncBlock(tag)
+}
+
 func newInlineBlock(body string) (inlineBlock, bool) {
 	if strings.IndexByte(body, 0) >= 0 {
 		return inlineBlock{}, false
@@ -91,10 +119,6 @@ func newInlineBlock(body string) (inlineBlock, bool) {
 	}, true
 }
 
-// newStyleBlock is newInlineBlock for a stylesheet. A relative URL
-// resolves against the sheet's address when the sheet is linked and
-// against the page's when it is inlined, so a sheet holding one keeps
-// its link.
 func newStyleBlock(css string) (inlineBlock, bool) {
 	if cssHasRelativeRef(css) {
 		return inlineBlock{}, false
@@ -102,11 +126,6 @@ func newStyleBlock(css string) (inlineBlock, bool) {
 	return newInlineBlock(css)
 }
 
-// cssHasRelativeRef reports whether css names a resource by a relative
-// URL: in a url(), in an @import string, or anywhere it uses
-// image-set(), whose bare strings are URLs too. It reads text, not
-// tokens, so a match inside a comment or a string counts as well; that
-// only keeps a link.
 func cssHasRelativeRef(css string) bool {
 	low := asciicase.Lower(css)
 	if strings.Contains(low, "image-set(") {
@@ -135,9 +154,6 @@ func cssHasRelativeRef(css string) bool {
 	return false
 }
 
-// relativeTarget reports whether the URL starting s (after any space
-// and an opening quote) is relative: not rooted at /, not a fragment,
-// and without a scheme. An empty URL is relative.
 func relativeTarget(s string) bool {
 	s = strings.TrimLeft(s, " \t\n\r\f")
 	if s != "" && (s[0] == '"' || s[0] == '\'') {
@@ -166,26 +182,28 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func gzipLen(s string) int {
+func gzipLen(parts ...string) int {
+	// RFC 1952 gzip with an empty header is 10 header bytes + raw deflate + 8 trailer bytes.
+	const gzipEnvelopeBytes = 18
 	var n countWriter
-	zw := gzip.NewWriter(&n)
-	_, _ = io.WriteString(zw, s)
-	_ = zw.Close()
-	return int(n)
+	fw := styleDeflaters.Get()
+	fw.Reset(&n)
+	for _, part := range parts {
+		_, _ = io.WriteString(fw, part)
+	}
+	_ = fw.Close()
+	styleDeflaters.Put(fw)
+	return gzipEnvelopeBytes + int(n)
 }
 
-// firstPaintCache holds the blocks a host inlines, each built once per
-// content: app.css and the bootstrap are fixed per process, a bundle is
-// keyed by its component set and their versions.
 type firstPaintCache struct {
-	appOnce sync.Once
-	app     inlineBlock
-	appOK   bool
-	bundles sync.Map // bundleKey → bundleBlock
-	n       atomic.Int32
-	// subsets holds the first-paint subsets of bundles (firstpaint_prune.go).
-	subsets        sync.Map // subsetKey → bundleBlock
-	nSubsets       atomic.Int32
+	config         FirstPaintCacheConfig
+	appOnce        sync.Once
+	app            inlineBlock
+	appOK          bool
+	tokens         map[string]bool
+	storeOnce      sync.Once
+	store          *paintStore
 	behaviorOnce   sync.Once
 	behaviorTokens map[string]struct{}
 }
@@ -194,17 +212,16 @@ type bundleKey struct{ names, version string }
 
 type bundleBlock struct {
 	inlineBlock
-	names []string // the components the block carries, for data-cui-bundle
-	key   bundleKey
-	// droppable lists the fui- classes the bundle's selectors require,
-	// the ones a subset may drop rules for.
-	droppable []string
-	// fullURL is the URL a linked head names for the same sheets.
-	fullURL string
-	// href is set on a subset: fullURL, which the runtime links at boot
-	// (data-cui-bundle-href).
-	href string
-	ok   bool
+	names        []string // the components the block carries, for data-cui-bundle
+	key          bundleKey
+	droppable    []string
+	droppableIdx map[string]int
+	behaviorMask []byte
+	prunePlan    *cssPrunePlan
+	fullURL      string
+	href         string
+	ok           bool
+	fitsHead     bool
 }
 
 var (
@@ -217,6 +234,10 @@ func colorSchemeBlock() (inlineBlock, bool) {
 	schemeBlockOnce.Do(func() {
 		if js, err := runtime.ColorSchemeJS(); err == nil {
 			schemeBlock, schemeBlockOK = newInlineBlock(js)
+			if schemeBlockOK {
+				//gofastr:allow(GOFASTR1805) hashed first-paint script: the CSP carries its sha256
+				schemeBlock.tagHTML = colorSchemeMeta + "<script>" + schemeBlock.body + "</script>"
+			}
 		}
 	})
 	return schemeBlock, schemeBlockOK
@@ -227,73 +248,97 @@ func (ds *UIHost) appCSSBlock() (inlineBlock, bool) {
 	c.appOnce.Do(func() {
 		body, _ := ds.appCSSCached()
 		c.app, c.appOK = newStyleBlock(body)
+		c.tokens = plainTokens(ds.activeTheme(), body)
+		if c.appOK {
+			c.app.prepareStyle(buildAppStyleTag(c.app.body))
+		}
 	})
 	return c.app, c.appOK
 }
 
-// bundleBlockFor builds the inline twin of the comp-bundle.css response
-// for names under the host's theme: the same sheets, in the same order,
-// each followed by the newline the endpoint writes.
+func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
+	app, appOK := ds.appCSSBlock()
+	scheme, schemeOK := colorSchemeBlock()
+	if !appOK || !schemeOK {
+		return false
+	}
+	return scheme.gz+comp.gz+app.gz <= firstPaintBudget ||
+		gzipLen(scheme.body, comp.body, app.body) <= firstPaintBudget
+}
+
 func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
-	theme := ds.activeTheme()
-	th := style.ThemeHash(theme)
 	kept := make([]string, 0, len(names))
 	entries := make([]*registry.Entry, 0, len(names))
-	versions := make([]string, 0, len(names))
 	for _, n := range names {
 		e, ok := registry.Lookup(n)
 		if !ok || !safeComponentName(n) {
 			continue
 		}
-		kept = append(kept, n)
+		kept = append(kept, e.Name)
 		entries = append(entries, e)
+	}
+	theme, th := ds.activeThemeHash()
+	key := subsetKey{bundleKey: bundleKey{names: strings.Join(kept, ","), version: th}}
+	return ds.firstPaint.blocks().get(key, func() bundleBlock {
+		return ds.buildBundleBlock(kept, entries, theme, key.bundleKey)
+	})
+}
+
+func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, theme style.Theme, key bundleKey) bundleBlock {
+	th := key.version
+	versions := make([]string, 0, len(entries))
+	for _, e := range entries {
 		versions = append(versions, e.VersionForHash(theme, th))
 	}
-	key := bundleKey{names: strings.Join(kept, ","), version: hashStrings(versions...)}
-	c := &ds.firstPaint
-	if v, ok := c.bundles.Load(key); ok {
-		return v.(bundleBlock)
-	}
-	b := borrowBuilder()
-	defer returnBuilder(b)
+	key.version = hashStrings(versions...)
+	sheets := make([]string, 0, len(entries))
 	for _, e := range entries {
-		b.WriteString(e.ServedCSSForHash(theme, th))
-		b.WriteByte('\n')
+		sheets = append(sheets, e.ServedCSSForHash(theme, th))
 	}
-	blk, ok := newStyleBlock(b.String())
+	ds.appCSSBlock()
+	blk, ok := newStyleBlock(shortenSheets(sheets, ds.firstPaint.tokens, minify.Enabled()))
+	if !ok {
+		return bundleBlock{}
+	}
 	out := bundleBlock{
-		inlineBlock: blk, names: kept, key: key, ok: ok,
-		droppable: droppableClasses(blk.body),
-		fullURL:   liveSheetURL(names, theme, th),
+		inlineBlock: blk, names: kept, key: key, ok: true,
+		fitsHead: ds.fullInlineHeadFits(blk),
 	}
-	if c.n.Load() < maxCachedBundles {
-		if _, loaded := c.bundles.LoadOrStore(key, out); !loaded {
-			c.n.Add(1)
-		}
+	if out.fitsHead {
+		out.prepareStyle(buildCompStyleTag(kept, "", blk.body))
+		return out
 	}
+	plan := compileCSSPrunePlan(blk.body)
+	if plan == nil || len(plan.droppable) == 0 {
+		return bundleBlock{}
+	}
+	out.prunePlan = plan
+	out.droppable = plan.droppable
+	out.droppableIdx, out.behaviorMask = buildDroppableIndex(plan.droppable, ds.behaviorClassTokens())
+	out.fullURL = liveSheetURL(kept, theme, th)
 	return out
 }
 
-// firstPaintPlan is what one page inlines.
 type firstPaintPlan struct {
-	comp   *bundleBlock // nil when the page renders no component sheet
-	app    inlineBlock
-	scheme inlineBlock
+	comp    *bundleBlock // nil when the page renders no component sheet
+	app     inlineBlock
+	scheme  inlineBlock
+	linkApp bool // keep app.css cached separately when only the subset fits
 }
 
 func (p *firstPaintPlan) styleHashes() []string {
+	var hashes []string
 	if p.comp != nil {
-		return []string{p.comp.hash, p.app.hash}
+		hashes = append(hashes, p.comp.hash)
 	}
-	return []string{p.app.hash}
+	if !p.linkApp {
+		hashes = append(hashes, p.app.hash)
+	}
+	return hashes
 }
 
 func (p *firstPaintPlan) scriptHashes() []string { return []string{p.scheme.hash} }
 
-// planFirstPaint returns the blocks a page with these component sheets
-// inlines, or false when any block cannot be inlined or together they
-// exceed the budget. A page whose whole bundle does not fit inlines the
-// subset its markup can match, when that fits.
 func (ds *UIHost) planFirstPaint(names []string, markup ...string) (*firstPaintPlan, bool) {
 	if ds.App == nil {
 		return nil, false
@@ -307,33 +352,27 @@ func (ds *UIHost) planFirstPaint(names []string, markup ...string) (*firstPaintP
 		return nil, false
 	}
 	p := &firstPaintPlan{app: app, scheme: scheme}
-	total := app.gz + scheme.gz
-	if len(names) > 0 {
-		b := ds.bundleBlockFor(names)
-		if !b.ok {
-			return nil, false
-		}
-		if len(b.names) > 0 {
-			if total+b.gz > firstPaintBudget {
-				if sub, ok := ds.subsetBlockFor(b, markup...); ok {
-					b = sub
-				}
-			}
-			p.comp = &b
-			total += b.gz
-		}
+	if len(names) == 0 {
+		return p, app.gz+scheme.gz <= firstPaintBudget
 	}
-	if total > firstPaintBudget {
+	b := ds.bundleBlockFor(names)
+	if !b.ok {
 		return nil, false
 	}
+	if len(b.names) == 0 {
+		return p, app.gz+scheme.gz <= firstPaintBudget
+	}
+	if !b.fitsHead {
+		b, ok = ds.subsetBlockFor(b, markup...)
+		if !ok {
+			return nil, false
+		}
+		p.linkApp = !b.fitsHead
+	}
+	p.comp = &b
 	return p, true
 }
 
-// allowInlineHashes adds the hashes to every policy on the response and
-// reports whether the enforced ones can all take them. When one cannot,
-// nothing is changed and the page links instead. Report-only policies are
-// patched where they can be, so trying a stricter policy does not report
-// the framework's own blocks.
 func allowInlineHashes(h http.Header, styles, scripts []string) bool {
 	const enforce, report = "Content-Security-Policy", "Content-Security-Policy-Report-Only"
 	enforced := append([]string(nil), h.Values(enforce)...)
@@ -370,31 +409,57 @@ type cspDirective struct {
 	srcs []string
 }
 
-// cspAllowInline returns policy with the style hashes allowed for <style>
-// elements and the script hashes for <script> elements. A header value
-// may hold several comma-separated policies; each is patched. ok is false
-// when a policy refuses the kind outright ('none'), which no hash can
-// lift without loosening it.
-//
-// Each kind is governed by its -src-elem directive, then its -src, then
-// default-src. A policy with none of them already allows inline content
-// of that kind. One whose list allows 'unsafe-inline' with no nonce or
-// hash is left alone: adding a hash would switch 'unsafe-inline' off.
-// When default-src governs, a new -src directive carries default-src's
-// sources plus the hashes, so everything default-src allowed still loads.
+type cspCacheKey struct {
+	policy  string
+	styles  string
+	scripts string
+}
+
+type cspCacheVal struct {
+	out string
+	ok  bool
+}
+
+const maxCSPCacheEntries = 512
+
+var (
+	cspAllowCache  sync.Map
+	cspAllowCacheN atomic.Int32
+)
+
 func cspAllowInline(policy string, styles, scripts []string) (string, bool) {
 	if strings.TrimSpace(policy) == "" {
 		return policy, true
+	}
+	key := cspCacheKey{
+		policy:  policy,
+		styles:  strings.Join(styles, " "),
+		scripts: strings.Join(scripts, " "),
+	}
+	if v, ok := cspAllowCache.Load(key); ok {
+		cv := v.(cspCacheVal)
+		return cv.out, cv.ok
 	}
 	parts := strings.Split(policy, ",")
 	for i, part := range parts {
 		np, ok := patchPolicy(part, styles, scripts)
 		if !ok {
+			storeCSPCache(key, cspCacheVal{ok: false})
 			return "", false
 		}
 		parts[i] = np
 	}
-	return strings.Join(parts, ", "), true
+	res := strings.Join(parts, ", ")
+	storeCSPCache(key, cspCacheVal{out: res, ok: true})
+	return res, true
+}
+
+func storeCSPCache(key cspCacheKey, val cspCacheVal) {
+	if cspAllowCacheN.Load() < maxCSPCacheEntries {
+		if _, loaded := cspAllowCache.LoadOrStore(key, val); !loaded {
+			cspAllowCacheN.Add(1)
+		}
+	}
 }
 
 func patchPolicy(policy string, styles, scripts []string) (string, bool) {

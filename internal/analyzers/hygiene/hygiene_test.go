@@ -18,5 +18,6 @@ func TestClientTimeout(t *testing.T) {
 		"clientctx",   // literal under per-call deadlines
 		"clientbare",  // round-5: sugar helpers and DefaultClient, no credit
 		"clientctxok", // round-5: per-call ctx deadline and file convention
+		"clientdeadline",
 	)
 }

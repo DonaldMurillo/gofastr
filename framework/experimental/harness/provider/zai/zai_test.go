@@ -2,10 +2,6 @@ package zai
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
@@ -13,88 +9,70 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/providertest"
 )
 
-// TestChatRequestShape asserts the outbound request carries the
-// bearer token, the Request.Model on the wire, the system prompt as
-// the first OpenAI message, and the user text block as a user
-// message. Unlike OpenRouter, ZAI must NOT send HTTP-Referer or
-// X-Title.
 func TestChatRequestShape(t *testing.T) {
-	var gotAuth, gotReferer, gotTitle string
-	var body providertest.RequestBody
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		gotReferer = r.Header.Get("HTTP-Referer")
-		gotTitle = r.Header.Get("X-Title")
-		body = providertest.DecodeRequestBody(t, r.Body)
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, providertest.StopUsageSSE(1, 1))
-	}))
-	defer srv.Close()
-
-	p := &Provider{APIKey: "sk-test", BaseURL: srv.URL}
+	url, got := providertest.CaptureChatServer(t, "Authorization", "HTTP-Referer", "X-Title")
+	p := &Provider{APIKey: "sk-test", BaseURL: url}
 	ch, err := p.Chat(context.Background(), &provider.Request{
-		Model:  "m",
-		System: "sys",
-		Messages: []provider.Message{{
-			Role:    provider.RoleUser,
-			Content: []control.ContentBlock{{Type: "text", Text: "hello world"}},
-		}},
+		Model: "m", System: "sys",
+		Messages: []provider.Message{{Role: provider.RoleUser, Content: []control.ContentBlock{{Type: "text", Text: "hello world"}}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range ch {
 	}
-
-	if want := "Bearer sk-test"; gotAuth != want {
-		t.Errorf("Authorization = %q, want %q", gotAuth, want)
+	for k, want := range map[string]string{"Authorization": "Bearer sk-test", "HTTP-Referer": "", "X-Title": ""} {
+		if got.Headers[k] != want {
+			t.Errorf("%s = %q, want %q", k, got.Headers[k], want)
+		}
 	}
-	if gotReferer != "" {
-		t.Errorf("HTTP-Referer = %q; ZAI must not send it", gotReferer)
-	}
-	if gotTitle != "" {
-		t.Errorf("X-Title = %q; ZAI must not send it", gotTitle)
-	}
-	if body.Model != "m" {
-		t.Errorf("body.model = %q, want %q", body.Model, "m")
-	}
-	if !body.Stream {
-		t.Errorf("body.stream = false, want true (streaming request)")
-	}
-	if len(body.Messages) != 2 {
-		t.Fatalf("messages len = %d, want 2: %+v", len(body.Messages), body.Messages)
-	}
-	if body.Messages[0].Role != "system" || body.Messages[0].Content != "sys" {
-		t.Errorf("messages[0] = {role:%q content:%q}, want {system sys}",
-			body.Messages[0].Role, body.Messages[0].Content)
-	}
-	if body.Messages[1].Role != "user" || body.Messages[1].Content != "hello world" {
-		t.Errorf("messages[1] = {role:%q content:%q}, want {user hello world}",
-			body.Messages[1].Role, body.Messages[1].Content)
-	}
+	providertest.AssertChatRequestBody(t, got.Body)
 }
 
-// TestChatStreamingParse drains the event channel and asserts at
-// least one KindTextDelta with the streamed text plus a terminal
-// KindStop and a KindUsage carrying token counts.
 func TestChatStreamingParse(t *testing.T) {
-	providertest.AssertStreamingParse(t, func(baseURL string) provider.Provider {
-		return &Provider{APIKey: "sk-test", BaseURL: baseURL}
-	})
+	providertest.AssertStreamingParse(t, func(baseURL string) provider.Provider { return &Provider{APIKey: "sk-test", BaseURL: baseURL} })
 }
 
-// TestChatHTTPError401 asserts a 401 response surfaces as an error
-// whose message contains "401" (mirrors client_test.go).
 func TestChatHTTPError401(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte("invalid key"))
-	}))
-	defer srv.Close()
+	providertest.AssertChatHTTPError401(t, func(baseURL string) provider.Provider { return &Provider{APIKey: "bad", BaseURL: baseURL} }, "zai")
+}
 
-	p := &Provider{APIKey: "bad", BaseURL: srv.URL}
-	_, err := p.Chat(context.Background(), &provider.Request{Model: "m"})
-	if err == nil || !strings.Contains(err.Error(), "401") {
-		t.Fatalf("err = %v, want error containing 401", err)
+func TestCatalogAndPricesAgree(t *testing.T) {
+	ms, err := (&Provider{}).Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, m := range ms {
+		listed[m.ID] = true
+		if p, ok := provider.PricingForModel("zai", m.ID); !ok || p.InputPerMTok <= 0 || p.OutputPerMTok <= 0 || p != m.Pricing {
+			t.Errorf("%s: catalog=%+v pricing=%+v ok=%v", m.ID, m.Pricing, p, ok)
+		}
+	}
+	for _, m := range provider.ZAIModels() {
+		if _, ok := provider.PricingForModel("zai", m.ID); ok && !listed[m.ID] {
+			t.Errorf("%s missing from catalog", m.ID)
+		}
+	}
+	for _, id := range []string{"glm-z1", "glm-4-plus"} {
+		if _, ok := provider.PricingForModel("zai", id); ok {
+			t.Errorf("%s still priced", id)
+		}
+	}
+}
+
+func TestSweepBaseURLAndCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		p    Provider
+		want string
+	}{
+		{Provider{}, defaultBase}, {Provider{CodingPlan: true}, defaultCodingBase}, {Provider{CodingPlan: true, BaseURL: "http://x"}, "http://x"},
+	} {
+		if got := tc.p.baseURL(); got != tc.want {
+			t.Errorf("%+v baseURL = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+	if ms, _ := (&Provider{}).Models(context.Background()); len(ms) == 0 || ms[0].ID != "glm-5.1" {
+		t.Errorf("first model = %+v", ms)
 	}
 }

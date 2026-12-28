@@ -1,0 +1,90 @@
+primitive: tools.mergegate
+summary: The pre-tool hook that refuses a coding agent's pull request merge until the merge labels allow it and every review thread is resolved, run by scripts/merge-gate.sh in each harness.
+code:
+  - cmd/mergegate/
+on_change:
+  - "gofastr-native carries the same cmd/mergegate and scripts/merge-gate.sh; change both."
+invariants:
+  - id: ready-unblocked-and-resolved
+    rule: Unless the user permitted it, a merge is refused until the pull request has ready-to-merge, none of agent-working, changes-needed and needs-owner, no unresolved review thread, and no commit pushed after ready-to-merge was last added; a stack merge checks every open pull request it lands.
+    enforced_by:
+      - test: cmd/mergegate.TestPullRequestState
+      - test: cmd/mergegate.TestAStackMergeChecksEveryLayer
+  - id: unknown-is-refused
+    rule: A merge command that hides its repository or number, a state that cannot be read, and a pull request merge whose check cannot run are all refused; git merge still works in a checkout that does not build.
+    enforced_by:
+      - test: cmd/mergegate.TestWhatACommandMerges
+      - test: cmd/mergegate.TestAnUnreadableStateIsRefused
+      - test: cmd/mergegate.TestAnAmbiguousEventIsRefused
+      - test: cmd/mergegate.TestScript
+      - test: cmd/mergegate.TestCommand
+    applies:
+      - scripts/merge-gate.sh
+  - id: the-user-can-permit-a-merge
+    rule: A shell merge that quotes the user's permission in MERGE_PERMISSION on that same command skips the label and thread checks, but still has to name its repository and number.
+    enforced_by:
+      - test: cmd/mergegate.TestTheUserCanPermitAMerge
+  - id: t3-merge-tool-is-gated
+    rule: The Claude Code and Codex configs also run scripts/merge-gate.sh before T3 Code's pull_request_merge tool, which is refused without a pull request number or with a stack the gate cannot check.
+    enforced_by:
+      - test: cmd/mergegate.TestTheGateChecksT3Merges
+  - id: an-unfinished-review-is-named
+    rule: When a merge in this repository may go ahead and the GoFastr Agent Review of its commit has not finished, broke off or did not approve it, the hook adds what to do next to the agent's context, for each pull request the merge lands. The harness that takes only a JSON decision gets no advice, and a review state that cannot be read gives none. Advice never holds a merge.
+    enforced_by:
+      - test: cmd/mergegate.TestAdviceNamesAnUnfinishedReview
+      - test: cmd/mergegate.TestScript
+    applies:
+      - scripts/merge-gate.sh
+  - id: advice-is-in-its-own-words
+    rule: The advice never repeats the description of the review's commit status, which anyone who may write commit statuses can set. It names the summary comment instead.
+    enforced_by:
+      - test: cmd/mergegate.TestAdviceNamesAnUnfinishedReview
+  - id: stop-nudges-a-green-pull-request-nobody-handed-over
+    rule: When an agent stops, scripts/review-nudge.sh sends it back once for each pushed commit if its branch's open pull request is at that commit, every check run finished without a failure, the review app has set no check on the commit, and the labels do not hold ready-to-merge, changes-needed or needs-owner; the message gives the command that swaps agent-working for ready-to-merge, which starts the review. In every other case, and when the state cannot be read, it says nothing. The Claude Code, Codex and Antigravity configs run it as a Stop hook.
+    enforced_by:
+      - test: cmd/mergegate.TestStopNudge
+      - test: cmd/mergegate.TestEveryHarnessRunsTheGate
+    applies:
+      - scripts/review-nudge.sh
+  - id: omp-runs-the-stop-nudge
+    rule: The omp extension runs scripts/review-nudge.sh from its session_stop handler when the primitives stop check does not send the agent back, and passes its message on; a reminder that cannot run lets the session end.
+    enforced_by:
+      - test: cmd/primitives.TestOMPExtensionGuards
+  - id: every-harness-runs-it
+    rule: The Claude Code, Codex and Antigravity configs run scripts/merge-gate.sh before shell commands, and the first two before merge tools; the omp extension does the same from its tool_call handler.
+    enforced_by:
+      - test: cmd/mergegate.TestEveryHarnessRunsTheGate
+      - test: cmd/primitives.TestOMPExtensionGuards
+decisions:
+  - id: hook-not-status-check
+    date: 2026-12-22
+    status: accepted
+    decision: The merge labels are enforced by the agents' own pre-tool hooks.
+    rejected:
+      - option: A commit status posted by a pull_request_target workflow.
+        why: GitHub blocks that trigger by default in public repositories, so every run failed to start; the owner chose hooks over allowing it.
+    upholds: [ready-unblocked-and-resolved]
+  - id: the-review-is-advice
+    date: 2026-12-28
+    status: accepted
+    decision: The hook names an unfinished review and lets the merge through, because the owner accepts a review after the merge and asked for a nudge.
+    rejected:
+      - option: Refuse the merge until the review approves the commit.
+        why: Every push would hold its pull request for another review, four to eight minutes each, and a diff over 256 parts could never be merged.
+    upholds: [an-unfinished-review-is-named]
+  - id: permission-is-quoted-by-the-agent
+    date: 2026-12-22
+    status: accepted
+    decision: The user permits a merge by saying so in the conversation; the agent quotes those words in MERGE_PERMISSION on the command.
+    rejected:
+      - option: Read the conversation file and check that the user wrote them.
+        why: Its format is private to each harness and changes without notice, which would refuse merges the user did permit.
+    upholds: [the-user-can-permit-a-merge]
+  - id: a-push-is-dated-by-branch-activity
+    date: 2026-12-22
+    status: accepted
+    decision: A push is dated by GitHub's activity log for the pull request's branch.
+    rejected:
+      - option: The commit's date or its first check suite.
+        why: Both belong to the commit, which can exist and be checked on another branch long before it is pushed to this one, so a stale ready-to-merge would pass.
+    upholds: [ready-unblocked-and-resolved]

@@ -2,21 +2,15 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/internal/searchmode"
 )
-
-// ─── Breadcrumbs ───────────────────────────────────────────────────
-//
-// Renders headless.Breadcrumbs dressed with the fui-breadcrumbs class
-// map: a labelled <nav> whose ordered list walks the hierarchy to the
-// page, the last step marked aria-current="page" and rendered as text.
-// No script, and none needed: the trail is server-rendered and the
-// separators are aria-hidden so assistive tech reads the order alone.
 
 // Crumb is one step in the breadcrumb trail.
 type Crumb struct {
@@ -33,28 +27,25 @@ type BreadcrumbsConfig struct {
 	// Items are the steps, shallowest first.
 	Items []Crumb
 
-	// Label is the nav landmark's accessible name. Defaults to
-	// "Breadcrumb", resolved per request through StringsFor when a
-	// translator is on the context.
+	// Label names the nav landmark; empty is the i18n "Breadcrumb".
 	Label string
-	// CompactMobile shows only the final two steps below md, without
-	// a leading separator. The full trail remains on wide screens.
+	// CompactMobile shows only the last two steps on narrow viewports.
 	CompactMobile bool
 
 	ID    string
 	Class string
-	// ExtraAttrs forwards additional attributes to the <nav> root.
-	// Keys the component owns are dropped: class and id (use Class /
-	// ID) and aria-label (use Label).
+	// ExtraAttrs land on the nav; class, id and aria-label are the component's.
 	ExtraAttrs html.Attrs
 
-	// Ctx resolves the Strings table through the request's translator.
+	// Ctx is the request, for the default label's language.
 	Ctx context.Context
 }
 
-// Breadcrumbs renders the trail. Crumbs may be passed variably or
-// through Items; both land in the same ordered list.
+// Breadcrumbs renders the trail: Items, then the variadic crumbs.
 func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
+	if searchmode.ContentOnly(cfg.Ctx) {
+		return ""
+	}
 	items := make([]headless.Breadcrumb, 0, len(cfg.Items)+len(crumbs))
 	for _, c := range cfg.Items {
 		items = append(items, headless.Breadcrumb{Text: c.Text, Href: c.Href, Current: c.Current})
@@ -63,11 +54,8 @@ func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
 		items = append(items, headless.Breadcrumb{Text: c.Text, Href: c.Href, Current: c.Current})
 	}
 	classes := headless.Classes{
-		headless.PartRoot:                "fui-breadcrumbs",
-		headless.PartBreadcrumbList:      "fui-breadcrumbs__list",
-		headless.PartBreadcrumbItem:      "fui-breadcrumbs__item",
-		headless.PartBreadcrumbLink:      "fui-breadcrumbs__link",
-		headless.PartBreadcrumbSeparator: "fui-breadcrumbs__sep",
+		headless.PartRoot: "fui-breadcrumbs", headless.PartBreadcrumbList: "fui-breadcrumbs__list",
+		headless.PartBreadcrumbItem: "fui-breadcrumbs__item", headless.PartBreadcrumbLink: "fui-breadcrumbs__link",
 	}
 	if cfg.CompactMobile {
 		classes[headless.PartRoot] += " fui-breadcrumbs--compact-mobile"
@@ -76,65 +64,28 @@ func Breadcrumbs(cfg BreadcrumbsConfig, crumbs ...Crumb) render.HTML {
 		classes[headless.PartRoot] += " " + cfg.Class
 	}
 	nav := headless.Breadcrumbs(headless.BreadcrumbsProps{
-		Label:      cfg.Label,
-		Items:      items,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
-		Strings:    StringsFor(cfg.Ctx),
+		Label:           cfg.Label,
+		Items:           items,
+		SeparatorsInCSS: true,
+		ID:              cfg.ID,
+		ExtraAttrs:      headless.Safe(cfg.ExtraAttrs, "class", "id", "aria-label"),
+		Strings:         stringsForReadOnly(cfg.Ctx),
 	}, classes)
 	return breadcrumbsStyle.WrapHTML(nav)
 }
 
-var breadcrumbsStyle = registry.RegisterStyle("ui-breadcrumbs", breadcrumbsCSS)
+var breadcrumbsStyle = registry.LazyStyle{Name: "ui-breadcrumbs", CSS: breadcrumbsCSS}
 
 func breadcrumbsCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm, 4px);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: var(--text-sm, 0.875rem);
-  color: var(--color-text-muted, #52525B);
+	return staticCSS("breadcrumbs.css") + compactBreadcrumbsCSS
 }
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm, 4px);
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__sep {
-  color: var(--color-text-muted, #52525B);
-  opacity: var(--opacity-disabled, 0.5);
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link {
-  color: var(--color-text-muted, #52525B);
-  text-decoration: none;
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link:hover {
-  color: var(--color-primary, #18181B);
-  text-decoration: underline;
-}
-[data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__link[aria-current="page"] {
-  color: var(--color-text, #09090B);
-  font-weight: var(--font-weight-semibold);
-  text-decoration: none;
-}
-@media (max-width: 47.99rem) {
+
+//gofastr:allow(GOFASTR1812) phone compaction uses the viewport so trail text keeps its natural width in a toolbar
+const compactBreadcrumbsCSS = `@media (max-width: 47.99rem) {
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:not(:nth-last-child(-n+2)) { display: none; }
-  [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:nth-last-child(2) .fui-breadcrumbs__sep { display: none; }
-  /* One line on a phone: the crumbs ellipsize instead of stacking the
-     trail over two lines of the toolbar, the parent giving way before
-     the page's own name. The trail narrows only as far as its
-     container lets it (a Shrink cluster in a toolbar). */
+  [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:nth-last-child(2)::before { content: none; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__list { flex-wrap: nowrap; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item { min-inline-size: 0; flex-shrink: 4; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:last-child { flex-shrink: 1; }
-  [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__link {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__link { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }`
-}

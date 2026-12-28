@@ -120,12 +120,19 @@ engine itself knows about *clients*, never about transports.
     `human` or `agent`.** Permission prompts (and any future
     consent-shaped event) honor the distinction. An `agent` client
     cannot self-approve a permission for a turn it originated:
-    `AnswerPermission` from the same `Client.ID()` that originated
-    the turn is rejected. By default, at least one `human` ack is
-    required; `--auto-approve` bypasses, honestly named. A REST
+    `AnswerPermission` from the same `Client.Principal()` that
+    originated the turn is rejected, from any of its connections. By default, at least one `human` ack is
+    required; a future `--auto-approve` flag will bypass it once
+    multiplexer auto-approve is wired (until then `gofastr harness`
+    refuses the flag with exit 2). A REST
     request has no connection to attach, so it dispatches as its
     token: the token's `identity_class`, and one `Client.ID()` for
     every request made with that token.
+    For each permission prompt, call `answers, unsubscribe := router.Subscribe(session, callID)`
+    and `defer unsubscribe()` in the function that waits for the answer.
+    The callback removes only that subscription. If the same call ID is
+    already pending in the session, the multiplexer returns a closed
+    channel and a no-op callback. Treat a closed channel as a refusal.
 12. **Every byte from outside the trust boundary is untrusted
     content.** AGENTS.md, SKILL.md, MCP-server-supplied tool
     descriptions and resource bodies, fetched web pages, tool
@@ -210,11 +217,62 @@ design intent without presenting it as shipped behavior):
   advertise `subscribe`) and the GET `/mcp`
   stream sends keepalives only. A client polls the read to follow a
   turn.
-- **`--framework` default model.** The default profile targets
-  `zai:glm-5.1` (GLM-5.1 is the flagship and first in the ZAI catalog).
+- **Slash commands.** The v0.1 TUI locally handles `/help`, `/clear`,
+  `/tasks`, `/web`, `/quit`, `/profile`, `/cost`, and `/health`, and sends
+  control requests for `/model <id>` and `/compact` (whose engine-side
+  handling lands in v0.2). Namespaced commands (`/sessions:*`,
+  `/profiles:*`, `/skills:*`, `/agents:*`, `/mcp:*`, `/permissions*`) are
+  not yet dispatched locally and remain target design.
 
-Where a later section reads as if one of the above is live, treat it as
-design intent, not current behavior.
+- **Hooks.** The runner in `hook/` is built and tested on its own, but no
+  engine code calls it, so no hook runs and `HookTimeout` and `HookError`
+  are never published. `--allow-project-hooks` changes nothing yet.
+- **Memory and skills in the prompt.** Skills are loaded and listed over
+  the API, and the memory store opens, but neither reaches the model: the
+  request middleware is the profile's prompt header plus the context files.
+- **Untrusted-content tags beyond context files.** AGENTS.md and the other
+  context files are wrapped in `<untrusted-...>` tags. Tool results,
+  including fetched pages, are not (rule 12).
+- **Tool middleware beyond permissions.** The dispatcher runs
+  `PermissionMiddleware` only. There is no sandbox, and tool results are
+  not redacted before they are stored (rule 8).
+- **Session log encryption, retention and crash resume.** `sessions.db` is
+  plaintext SQLite with owner-only file permissions. The encrypting store in
+  `session/sqlite` is not opened by the harness. Nothing expires old
+  content. There are no `tool_call_intents` rows, so a turn cut short by a
+  crash is not resumed.
+- **Credential-helper subprocess.** The helper runs inside the harness
+  process, which therefore holds the raw provider keys.
+- **Unix socket and token issuance.** The harness listens only on loopback
+  TCP: a random port when run in a terminal, or `--listen`. `/web` in the
+  TUI shows that session's URL and token. No route issues, refreshes or
+  revokes a token, and there is no `mcp-parents.lock` or parent-process
+  check.
+- **Panic boundary per turn.** A panic in a provider ends the process.
+- **REST routes.** `POST /v1/sessions` answers `405`. `DELETE
+  /v1/sessions/{id}`, `/plan-mode`, `/v1/mcp/servers` and `/v1/auth/token`
+  answer `404`, and `?wait=turn` is ignored (the answer is `202`).
+- **Model and plan-mode commands.** `SetModel`, `EnterPlanMode` and
+  `ExitPlanMode` are defined on every transport, but the engine does not act
+  on them.
+- **MCP tools and prompts.** `harness.end_session`,
+  `harness.wait_for_turn` and `harness.send_input` do not exist; pass
+  `wait: "turn"` to `harness.run_agent_with_shell_access` to block until the
+  turn ends.
+- **Handshake enforcement.** A server does not refuse a command sent before
+  the handshake.
+- **Web client on GoFastr.** The bundled page is plain `net/http` in
+  `client/web`, with no entities or islands. It starts by default in a
+  terminal; `--no-web` turns it off.
+- **Conformance suite.** There is no `control/conformance/` package and no
+  `conformance` subcommand.
+
+Shipped profile defaults: the `default` profile targets `zai:glm-5.1`
+(first in the ZAI catalog), and the `framework` profile targets
+`openrouter:anthropic/claude-sonnet-4`.
+
+Where a later section reads as if one of the unbuilt items above is live,
+treat it as design intent, not current behavior.
 
 ## Threat model
 
@@ -233,7 +291,8 @@ audited against this matrix.
 - **External client over `rest`/`ws` from the same user account.**
   Identity class `human` by default; may be downgraded.
 - **External agent over `mcp` (stdio or HTTP).** Identity class
-  `agent`. Confused-deputy hazard; see below.
+  `agent` over stdio; over HTTP, the bearer token's class.
+  Confused-deputy hazard; see below.
 - **Project-local code:** AGENTS.md, SKILL.md under `<repo>/`,
   hooks under `<repo>/.gofastr/harness/`, MCP servers spawned by
   the active profile. **Treated as untrusted unless approved
@@ -259,11 +318,16 @@ audited against this matrix.
 | Transport | Auth | Identity class | Extra policy |
 |---|---|---|---|
 | `inproc` | trust boundary = process | `human` | None |
-| `rest` over Unix socket | filesystem perms `0600` + capability token | the token's `identity_class` | Host/Origin checks; `X-Harness-Token` header |
-| `rest` / `ws` over TCP loopback | capability token + Host/Origin checks | the token's `identity_class` | Custom header (anti-DNS-rebinding) |
+| `rest` over Unix socket | filesystem perms `0600` + capability token | the token's `identity_class` | Host/Origin checks |
+| `rest` / `ws` over TCP loopback | capability token + Host/Origin checks | the token's `identity_class` | Host pin (anti-DNS-rebinding) |
 | `rest` / `ws` over LAN | capability token + TLS | the token's `identity_class` | Token must be bound to specific session IDs |
 | `mcp` stdio | capability token via **env var** + parent-process attestation | `agent` | Tool exposed as `harness.run_agent_with_shell_access` (honest name) |
-| `mcp` streamable HTTP | capability token in `Authorization` header | `agent` | Same as TCP transport rules |
+| `mcp` streamable HTTP | capability token + Host/Origin checks | the token's `identity_class` | Same as TCP transport rules |
+
+Every gated transport (`rest`, `ws` and `mcp` streamable HTTP) reads
+the token the same way, through `gate.Token`: the `X-Harness-Token`
+header, then `Authorization: Bearer`, then the `?token=` query
+parameter.
 
 ### Token issuance
 
@@ -317,18 +381,21 @@ audited against this matrix.
 ### Repository-supplied provider keys
 
 `.harness-secrets/env` is found by walking up from the working
-directory, so in a cloned repository it is the author's file. It may
-only deliver provider credentials (keys ending `_API_KEY` or
-`_TOKEN`), and only ones your environment lacks, but those alone
+directory, stopping at `.git`, and opened rooted inside its repository
+directory as a regular file so symlinks cannot escape above the repo.
+In a cloned repository it is the author's file. It may only set
+provider credentials (keys ending `_API_KEY` or `_TOKEN`, never
+`GOFASTR_*`), and only ones your environment lacks, but those alone
 would run your session on the author's account, where the author can
 read your prompts on their provider dashboard. So the harness asks
 before using them:
 
 - On a terminal, `gofastr harness` names the file and the keys and
   asks once. A yes is remembered in
-  `~/.config/gofastr/harness/repo-secrets.json` for that repository
-  directory and that key set, like an Allow-always permission; a key
-  the file gains later asks again. A no leaves the keys unset.
+  `~/.config/gofastr/harness/repo-secrets.json` keyed by the
+  repository's canonical real path (symlinks resolved) and that key
+  set, like an Allow-always permission; repointing a symlinked
+  directory or adding a new key asks again. A no leaves the keys unset.
 - With nobody to ask (`gofastr harness mcp`, whose stdin is the MCP
   protocol, a pipe, CI), the keys are refused unless an earlier
   approval covers them or the run passes `--allow-repo-secrets`, which
@@ -380,9 +447,9 @@ posture.
 - Persistence: SQLite session log, keychain-encrypted; redaction
   middleware on `ToolResult`; 30-day TTL on full-content events.
 - Memory: file-based typed memory.
-- Threat model: complete; all defenses listed above active.
+- Threat model: complete. § Maturity lists the defenses not built yet.
 - Profiles: `framework` and `default` shipped. `framework` defaults
-  to `openrouter:claude-sonnet-4` (not Copilot).
+  to `openrouter:anthropic/claude-sonnet-4` (not Copilot).
 
 ### v0.2
 
@@ -426,8 +493,9 @@ posture.
 | **`AttachContext`** | A connection between one `Client` and one `EngineRun`. Carries originator identity. Many `AttachContext`s per `EngineRun` are normal. |
 | **`LogID`** | Append-only event log identity in the SQLite store. A `LogID` can be opened into a new `EngineRun` (resume) or branched. |
 | **`Session`** | Informal umbrella term. In wire protocol and CLI, `SessionID` resolves to `EngineRun` + the active `LogID` it writes to. Use precise names when writing code; only the doc uses "session" loosely. |
-| **`Client`** | An entity attached to an `EngineRun` via some transport. Has an `ID()`, an `identity_class` (`human` or `agent`), and a subscription to the event stream. |
-| **`Originator`** | The `Client.ID()` whose `SendInput` started the current turn. Used by permission middleware. |
+| **`Client`** | An entity attached to an `EngineRun` via some transport. Has an `ID()` naming its connection, a `Principal()` naming who is behind it, an `identity_class` (`human` or `agent`), and a subscription to the event stream. |
+| **`Originator`** | The `Client.ID()` whose `SendInput` started the current turn; events carry it. |
+| **`Principal`** | Who drives a client: the verified token's `jti`, the same for every connection made with that token. An in-process client is its own principal, and a stdio MCP server is one principal for all its calls. Turn ownership and the self-approval guard compare it. |
 | **`Transport`** | The wire that carries `Command`s in and `Event`s out (`inproc`, `rest`, `ws`, `mcp`). |
 | **`untrusted-...` block** | A clearly-delimited section of the system prompt holding content from outside the trust boundary. Standing instruction prevents the model from following instructions inside. |
 | **TOFU** | Trust-on-first-use. The harness hashes a file on first load and asks the user to ack. Subsequent runs verify the hash. |
@@ -444,7 +512,8 @@ inspected without context:
 | `LogID` | `^log_[0-9A-HJKMNP-TV-Z]{26}$` | Persistence-layer ID; an `EngineRun` writes to exactly one `LogID`. |
 | `CallID` | `^call_[0-9A-HJKMNP-TV-Z]{26}$` | One per tool call. |
 | `jti` (token ID) | `^tok_[0-9A-HJKMNP-TV-Z]{26}$` | Revocation key. |
-| `OriginatorID` (= `Client.ID()`) | `^cli_[0-9A-HJKMNP-TV-Z]{26}$` | Stable for the lifetime of the client's attach. |
+| `OriginatorID` (= `Client.ID()`) | `^cli_[0-9A-HJKMNP-TV-Z]{26}$` | One per connection: a WebSocket, one MCP tool call, one REST request. |
+| `Principal` (= `Client.Principal()`) | the token's `jti`, or a `cli_` ID for a client with no token | One per token, shared by all its connections. |
 | Event sequence ID | `uint64`, monotonic per `SessionID` | Used by every stream-resume mechanism (SSE `id`, WS `lastEventId`, MCP resource version). |
 
 **Branch ID-rewrite algorithm.** When events are copied between
@@ -459,10 +528,9 @@ agreement).
 ## Package map
 
 ```
-cmd/gofastr/                 `gofastr harness` subcommand (owns CLI flags, profile load,
-│   harness.go                transport + client start, engine bootstrap) + harness_http.go,
-│   harness_creds.go,         harness_mcp.go — the surface New() does not own.
-│   harness_mcp.go
+cmd/gofastr/internal/harnesscmd/   `gofastr harness` subcommand (CLI flags, profile load,
+│   harness.go, harness_http.go,    transport + client start, engine bootstrap, HTTP/MCP/
+│   harness_creds.go, harness_mcp.go creds subcommands) — the surface New() does not own.
 
 framework/experimental/harness/
 ├── harness.go              Harness struct — composes the subsystems New() builds
@@ -479,7 +547,7 @@ framework/experimental/harness/
 │   ├── tool.go, registry.go
 │   ├── builtins/           Read, Write, Edit, Bash, Grep, Glob, Ls, WebFetch,
 │   │                       Agent, Tasks, ToolSearch
-│   └── permission/         Allow/ask/deny engine + persistable allowlists
+│   └── permission/         Allow/ask/deny engine + persistable allowlists, and the argv summary rules match
 │                           (LoadPersistentRules; rules only — profile preset not loaded yet)
 ├── mcpclient/              MCP wire client. EXISTS but NOT wired into New (see Maturity).
 │   ├── client.go           stdio + http+sse + streamable HTTP
@@ -488,8 +556,9 @@ framework/experimental/harness/
 │   ├── provider.go         Provider interface + Request/StreamEvent/Model/Capabilities
 │   ├── pricing.go,         Pricing + cache-attribution helpers
 │   │   cache_attrib.go
+│   ├── zai_catalog.go      ZAIModels: the ZAI models, their limits and prices
 │   ├── openrouter/         OpenAI-compatible client + model catalog + pricing
-│   ├── zai/                ZAI GLM (static catalog: glm-5.1 first, then 4.6 / 4.5-air / z1)
+│   ├── zai/                ZAI GLM (catalog from provider.ZAIModels, glm-5.1 first)
 │   ├── credstore/          AES-GCM encrypted-file credential store (credstore.go)
 │   ├── helper/             In-process credential helper
 │   └── internal/openai/    Shared OpenAI-shape stream client
@@ -520,7 +589,8 @@ framework/experimental/harness/
 │   ├── resources/          Catalog aggregation (sessions, profiles, providers, tools, skills)
 │   ├── auth/               Token issuance (TTY 6-digit confirmation), claims, revocation
 │   ├── inproc/             Go-channel transport for bundled clients
-│   ├── rest/               HTTP/REST + SSE; Host/Origin checks; X-Harness-Token
+│   ├── gate/               Checks rest, ws and MCP HTTP share: Host/Origin, token, seats, recheck, body cap, SSE
+│   ├── rest/               HTTP/REST + SSE
 │   ├── ws/                 WebSocket transport (full duplex)
 │   └── mcpserver/          MCP-server transport (engine as MCP) — stdio + streamable HTTP
 ├── client/                 Bundled clients (each speaks the control protocol).
@@ -563,13 +633,16 @@ it "150 lines of pure orchestration" was overstated. The honest list:
    that's how middleware stays the place to extend.
 3. **Send to the provider** and parse the stream into typed events.
    Emit each event onto the bus. The collector caps what one turn may
-   buffer — text, thinking, and tool-call argument bytes combined — at
-   8 MiB (`DefaultMaxStreamBytesPerTurn`, per-engine override
+   buffer — text, thinking, tool-use headers (`ID` and `Name`), and
+   tool-call argument bytes combined — at 8 MiB
+   (`DefaultMaxStreamBytesPerTurn`, per-engine override
    `Engine.MaxStreamBytesPerTurn`); past the cap the turn fails loudly
    with `ErrStreamCapExceeded` and the partial output is kept for the
-   transcript. This is the stream-side twin of the 64 KiB per-block
-   tool-result cap: a hostile or buggy endpoint cannot grow harness
-   memory without bound for the length of the HTTP timeout.
+   transcript. Tool-call arguments and thinking blocks that are not
+   valid JSON are wrapped under `__gofastr_truncated_input` so history
+   and bus events always marshal. This is the stream-side twin of the
+   64 KiB per-block tool-result cap: a hostile or buggy endpoint cannot
+   grow harness memory without bound for the length of the HTTP timeout.
 4. **Dispatch tool calls** through the tool middleware chain.
    Results feed back as input.
 5. **Decide whether to loop or yield.** This is the one piece of
@@ -706,13 +779,17 @@ resolve, symlinks included, under the working directory (the directory
 the harness runs in, which the file tools and Bash resolve relative
 paths against). That covers `Read:`/`Ls:` paths, a Glob's `--root` and
 pattern, a Grep's `--path` and `--glob`, and every argument and flag
-value of `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `find`, `ls` and
-`git`; a shell glob counts by what it matches there. A path outside
+value (single-dash `=value` flags, short flags holding `/`, `\` or `~`,
+and attached `-f`/`-g` values on `grep`/`rg`/`git` included) of `cat`,
+`head`, `tail`, `wc`, `grep`, `rg`, `find`, `ls` and `git`; a shell
+glob counts by what it matches there. A path outside
 (`/proc/self/environ`, `~/.ssh/id_rsa`, `find / -name creds.enc`), a
-`..` segment, a leading `~`, or a symlink out of the repo prompts
-instead, and so does a summary the check cannot read. Variables and
-command substitution never reach the check: any `$`, backtick or other
-shell metacharacter already prompts.
+`..` segment, a leading `~`, an unplaced root-relative or
+volume-relative path, or a symlink out of the repo prompts instead, and
+so does a summary the check cannot read. Variables, command
+substitution, and unquoted `{`/`}` brace expansions never reach the
+check: any `$`, backtick, unquoted brace, or other shell metacharacter
+already prompts.
 
 Never prompts for these. `--strict-permissions` disables the
 preset for users who want every call gated. Because they never
@@ -720,7 +797,8 @@ prompt, `Read` (like `Grep`) opens regular files only: a FIFO, a
 device such as `/dev/tty`, or a symlink to one is refused, since the
 open would block past `CancelTurn`. `Edit` applies the same rule. `git branch` counts
 only when it lists: listing flags alone (`-a`, `-r`, `-v`, `-vv`,
-`--show-current`), and patterns only behind `--list`.
+`--show-current`), and patterns only behind `--list`, with every flag
+checked after stripping shell quoting.
 
 The preset and argv-glob rules match a Bash call's argv summary,
 which spells the call as the shell command it amounts to: a `cwd`
@@ -733,10 +811,13 @@ command does not match it.
 A Grep or Glob summary names where the search reads, the same way:
 `Grep:<pattern> --path <dir> --glob <glob>` and
 `Glob:<pattern> --root <dir>`, each flag only when the call sets it,
-and any word holding whitespace or a quote single-quoted. A rule
-approved for `Grep:TODO` (the working directory) does not match
-`Grep:TODO --path /home/u/.ssh`, and no pattern can spell a
-summary that names a directory.
+and any word holding whitespace, a single or double quote, or a
+backslash single-quoted. A rule approved for `Grep:TODO` (the working
+directory) does not match `Grep:TODO --path /home/u/.ssh`, and no
+pattern can spell a summary that names a directory. A literal `Deny`
+rule on `Read`, `Write`, `Edit`, or `Ls` also matches `./`, `sub/..`,
+absolute paths, and symlinks that resolve to the same file, without
+widening `Allow` rules.
 
 Session-scoped allows persist for the `EngineRun` only; they
 never carry across sessions or persist to disk. An **Allow always**
@@ -748,7 +829,9 @@ global rule would let one approval of `go test ./...` in your own repo
 run a cloned repo's tests with no prompt. A rule saved before rules
 carried a directory prompts once more. The user can
 promote a session-scoped allow to a profile-level rule via
-`/permissions:promote <rule>`.
+`/permissions:promote <rule>`. Promotion is refused, and the session
+rule kept, when a persistent rule or an earlier preset rule with a
+different action would still decide the same calls.
 
 ### 3. Event bus
 
@@ -796,6 +879,10 @@ The bus API in `engine`:
   reader, until the subscription's context ends or `Close` starts.
   `Subscribe` drops for a slow reader, which recovers what it missed
   with `SubscribeSince`.
+  The `inproc` client the CLI and the TUI use reads it into a queue
+  of its own, so text and the end of a turn still arrive when stdout
+  or the terminal is slow. Only a burst of more than 256 events
+  before that queue gets to run can still drop some.
 - `NewSubBus(parent, subAgent)` builds a sub-agent's bus. Its ids
   come from the parent's sequence, so one session has one id order,
   and every event it publishes carries `subAgent` and is forwarded
@@ -883,9 +970,15 @@ type Provider interface {
 
 ### v0.1 providers
 
-**ZAI GLM.** OpenAI-compatible. API key in credstore. Models
-(`provider/zai/zai.go` static catalog, GLM-5.1 flagship and listed
-first): `glm-5.1`, `glm-4.6`, `glm-4.5-air`, `glm-z1`. Endpoint:
+**ZAI GLM.** OpenAI-compatible. API key in credstore. Models come
+from one table, `provider.ZAIModels()`, which `zai.Provider.Models`
+lists and `provider.PricingForModel("zai", id)` prices: `glm-5.1`
+(listed first, the default model), `glm-5.3-prime`, `glm-5.3-flashx`,
+`glm-5.3-flash`, `glm-5.3`, `glm-5.2`, `glm-5v-turbo`, `glm-5-turbo`,
+`glm-5`, `glm-4.7-flash`, `glm-4.7`, `glm-4.6v`, `glm-4.6`, `glm-4.5v`,
+`glm-4.5` and `glm-4.5-air`. Limits and prices are copied from
+OpenRouter's `z-ai/` models on 2026-12-01, so the prices are
+OpenRouter's list prices, not Z.AI's direct prices. Endpoint:
 `api.z.ai/api/paas/v4` (Coding Plan keys must use the dedicated
 `api.z.ai/api/coding/paas/v4` endpoint; set `ZAI_CODING_PLAN=1`).
 
@@ -1135,6 +1228,10 @@ The four transports phase as follows:
 clients (low-latency event push, no SSE buffering quirks); `mcpserver`
 is the path for agent-driving-agent: any tool that speaks MCP can
 pilot a harness session without writing harness-specific code.
+`mcpserver` negotiates `initialize`, checks the `MCP-Protocol-Version`
+header and answers an unknown tool or a refused envelope with the same
+`core/mcp` functions as an app's MCP server, so a client sees the same
+revisions and error codes from both.
 
 Each transport must pass the `control/conformance/` cross-transport
 parity suite before it is considered "supported." The suite walks the
@@ -1142,15 +1239,42 @@ same scenarios (send / cancel / permission / disconnect / reconnect /
 multi-attach) against every transport so cross-transport drift gets
 caught early.
 
+`rest`, `ws` and the MCP HTTP handler run one set of request checks,
+package `control/gate`: `gate.CheckHostOrigin` (a Host not in a
+non-empty `AllowedHosts`, an Origin not in `AllowedOrigins`, or
+multiple/explicit-empty `Origin` headers are refused 403),
+`gate.Verify` (the token from `X-Harness-Token`, then
+`Authorization: Bearer`, then `?token=`), `gate.Seat` (429 with
+`Retry-After` past the seat cap), `gate.Revoked` (an open stream
+re-verifies its token every 10 s), `gate.MaxCommandBytes` (4 MiB per
+command body or ws message) and `gate.NoStore` on every answer. In
+`rest`, one outer gate wraps the whole mux so unmatched paths,
+dot-segment redirects, and 202 POST answers carry `Cache-Control:
+no-store`, run `CheckHostOrigin`, and require a verifying token on
+every path except exact `/v1/handshake` and `/v1/health`. The scope
+check is `auth.Claims.Authorize(kind, session)`. The rest events
+stream and the web sidecar's `/events` write through
+`gate.StreamEvents`.
+
+Every transport reads a command's target session with
+`control.CommandSession` and a client's resume cursor (rest's
+`Last-Event-ID`, ws's `lastEventId`, mcpserver's `since=`) with
+`control.ParseEventID`, which refuses anything but a decimal event id.
+
 Every long-lived control stream is seated: `rest` SSE, `ws`, and the
 MCP streamable-HTTP GET stream share one `control.SeatTable`
 (`control.DefaultStreamSeats` = 16 per credential across all three
 transports; a `Seats` field on `rest.Server`, `ws.Handler`, and
 `mcpserver.HTTPHandler` wires a separate table). A credential past
 the cap is answered 429 at connect. REST JSON responses carry
-`Cache-Control: no-store`. Malformed JSON-RPC into the mcpserver is
-answered `-32602` (invalid params) with a duplicate/case-folded key
-walk at any depth on `tools/call` and command bodies, and `ws` grows
+`Cache-Control: no-store`, and the MCP HTTP handler cuts
+`Mcp-Session-Id` at the first C0 or DEL control byte before echoing it.
+The mcpserver rejects duplicate or case-folded
+JSON keys at any depth (including `tools/call` and command bodies) with
+`-32600` (invalid request); syntactically malformed JSON answers `-32700`
+(parse error). A valid request whose `tools/call` envelope or validated
+command arguments are invalid answers `-32602` (invalid params);
+`harness.list_sessions` ignores its `arguments` field. `ws` grows
 its frame buffer while reading under a 60 s payload deadline, so a
 peer that dribbles a frame cannot pin the reader forever.
 
@@ -1188,7 +1312,10 @@ prompts.
 
 `POST /v1/sessions/{id}/input` accepts either a one-shot synchronous
 mode (`?wait=turn`) or the streaming default (returns 202; events
-flow via SSE).
+flow via SSE). Command POST bodies exceeding `gate.MaxCommandBytes`
+(4 MiB) are refused with `413` (`BodyTooLarge`), matching the MCP HTTP
+transport; malformed or duplicate/case-folded JSON bodies are refused
+with `400` (`InvalidBody`).
 
 ### WebSocket API
 
@@ -1201,19 +1328,27 @@ GET /v1/ws?session={id}
 Bidirectional. Frames are tagged JSON:
 
 ```json
-{"kind":"command","cmd":"SendInput","sessionId":"…","content":[{"text":"…"}]}
-{"kind":"event","event":"TextDelta","sessionId":"…","data":{"text":"…"}}
+{"frame":"command","body":{…}}
+{"frame":"event","body":{…}}
 ```
 
 Reconnect resumes from a `lastEventId` query param.
 
+The server subscribes the socket to the session before it answers 101,
+so a client that has its 101 receives every event published after it.
+
 The upgrade must be a well-formed RFC 6455 handshake (GET, a
 `Connection: Upgrade` token, version 13, a 16-byte key), or it answers
 400. A command may arrive in fragments: a text frame without FIN, then
-continuation frames, with pings between them. A continuation with no
-message open, a text frame inside one, a fragmented control frame, a
-control frame over 125 bytes, or a message over 16 MiB closes the
-socket.
+continuation frames, with pings between them. `readFrame` checks the
+mask, opcode, and fragmentation order on the frame header before
+reading any payload bytes: a continuation with no message open, a text
+frame inside one, a binary frame, a fragmented control frame, a
+control frame over 125 bytes, an unmasked frame, a reserved opcode or
+a 64-bit length with its top bit set closes the socket with status
+1002 without waiting for payload bytes, as `core/stream` does; a
+message over 4 MiB (`gate.MaxCommandBytes`) closes it with 1009, and a
+command frame whose token no longer verifies with 1008.
 
 ### MCP server API
 
@@ -1232,11 +1367,42 @@ HTTP in v0.3.
   the spawn. Authorizations persist in
   `~/.config/gofastr/harness/mcp-parents.lock`.
 - **streamable HTTP** (v0.3): exposed at `/mcp` on the same
-  listener as `rest`/`ws`. Bearer token in `Authorization`; auth
-  and TLS rules identical to `ws`. A handler mounted without an
+  listener as `rest`/`ws`. The token, Host and Origin checks are
+  `rest`'s and `ws`'s (`AllowedHosts`, `AllowedOrigins` on
+  `mcpserver.HTTPHandler`); auth and TLS rules identical to `ws`.
+  A POST body is one JSON-RPC message, whatever whitespace or
+  newlines it holds; a body of up to 4 MiB is served and a longer one
+  is refused 413. Each POST runs as the token's identity class. The
+  handler keeps no state per `Mcp-Session-Id`, so `DELETE` answers 204
+  and changes nothing. A handler mounted without an
   auth encoder refuses every request with 503: over TCP there is
   no process boundary to lean on, so unauthenticated is not a
   posture the transport will serve.
+
+To use the stdio server from Claude Code, Codex or Cursor, add it to
+the client's MCP config. The harness reads its keys from the
+environment the client gives it:
+
+```json
+{
+  "mcpServers": {
+    "gofastr-harness": {
+      "command": "gofastr",
+      "args": ["harness", "mcp"],
+      "env": {
+        "GOFASTR_HARNESS_PASSPHRASE": "your-passphrase",
+        "ZAI_API_KEY": "your-zai-key"
+      }
+    }
+  }
+}
+```
+
+Add `"--framework"` to `args` for the framework profile, or
+`"--profile", "/path/to/profile.toml"` for one of your own. With
+`--required-token <t>`, the server refuses to start unless the
+client sets `GOFASTR_HARNESS_TOKEN` to `<t>` in `env`. Step-by-step setup is in
+[harness end-to-end testing](harness-e2e-testing.md).
 
 #### Tools exposed
 
@@ -1248,7 +1414,7 @@ capability visible in MCP UI:
 | `harness.list_sessions` | (read) |
 | **`harness.run_agent_with_shell_access`** | `SendInput`: runs the inner agent which can invoke Bash, Read, Write, WebFetch. Outer agent allowlisting this tool is allowlisting RCE-via-LLM. |
 | `harness.cancel_turn` | `CancelTurn` |
-| `harness.answer_permission` | `AnswerPermission` (rejected if originator's `ID()` matches; agents cannot self-approve) |
+| `harness.answer_permission` | `AnswerPermission` (rejected for an agent whose `Principal()` started the turn; agents cannot self-approve) |
 | `harness.set_model` | `SetModel` |
 | `harness.enter_plan_mode` / `harness.exit_plan_mode` | `EnterPlanMode` / `ExitPlanMode` |
 | `harness.end_session` | (DELETE /sessions/{id}) |
@@ -1264,8 +1430,9 @@ keeps the advertised list honest.
 A startup banner emitted on every `mcpserver` attach reminds the
 outer agent (and the user reading their tool log) that this tool
 runs a shell-capable agent. Permission and identity-class rules
-from § Multi-client semantics apply: `mcpserver` clients have
-`IdentityClass = agent`, so they cannot self-approve.
+from § Multi-client semantics apply: `mcpserver` stdio clients have
+`IdentityClass = agent`, so they cannot self-approve, and an HTTP
+client has its token's class.
 
 The server runs each request on its own goroutine (up to 32 at once
 per connection), so a `harness.cancel_turn` sent while a `wait: "turn"`
@@ -1284,11 +1451,26 @@ POSTs; a request past the cap is refused with -32600. Closing a
 `wait: "turn"` request without a cancel stops the wait and leaves the
 turn running.
 
+Every message goes through core/mcp's own checks, in the order its
+transports run them: `mcp.DecodeRequest`, then over HTTP
+`mcp.HTTPHeaderRefusal`, then `mcp.EnvelopeRefusal`. So a `jsonrpc`
+other than 2.0, an id that is not a string, a number or null, and an
+`MCP-Protocol-Version` header get the answers core/mcp gives, and `ping`
+gets an empty result. The harness speaks only the revisions `initialize`
+negotiates: a request core/mcp would serve under the per-request
+2026-07-28 revision gets 400 and -32022, with `data.supported` listing
+the handshake revisions. Over stdio a `_meta` revision is not checked.
+
 `run_agent_with_shell_access` has two modes mirroring REST:
 synchronous (`wait: "turn"` blocks until the next `TurnEnded` and
 returns the final assistant message + tool-call summary) and async
 (`wait: "none"` returns immediately; the client reads the events
 resource with `?since=` to follow the turn).
+A tool call that fails inside a `wait: "turn"` call does not end it: the
+model reads the error and goes on, and the answer after it is returned.
+When the turn itself fails (`TurnEnded.Failed()`: reason `error`,
+`cancelled`, `empty` or `iteration_limit`) the call gets a JSON-RPC error
+with that reason and the last error of the turn.
 
 #### Resources exposed (URI-addressable, subscribable per MCP)
 
@@ -1371,20 +1553,29 @@ it never sees how clients are wired.
   multiplexer.
 - **No mid-turn input.** A second `SendInput` arriving while a turn
   is in progress is rejected with
-  `Error{Reason: TurnInProgress, OriginatorID: ...}`. The sender
-  must `CancelTurn` first.
+  `Error{Reason: TurnInProgress}`. Its message names no one: the
+  sender may hold another token, and the running turn's `originator`
+  is already on its `TurnStarted` event for clients attached to the
+  session. The sender must `CancelTurn` first.
 - **Originator tracking.** The `Client.ID()` of the sender is
   recorded on the turn and surfaces on every event for that turn
-  as `OriginatorID`.
+  as `OriginatorID`; its `Client.Principal()` is recorded too and
+  owns the turn.
 - **Permission arbitration.** `PermissionRequested` broadcasts to
-  all clients with the `OriginatorID` field set. `AnswerPermission`
-  is **rejected** if the answering client's `ID()` equals the
-  `OriginatorID` (agents cannot self-approve their own turn); see
+  all clients with the `OriginatorID` field set. `Subscribe` returns
+  an unsubscribe func bound to the exact pending entry; a duplicate
+  `CallID` subscribing while a prompt for that `CallID` is already
+  pending fails closed with a closed channel and a no-op unsubscribe
+  without replacing the active prompt. `AnswerPermission`
+  from an agent is **rejected** if its `Principal()` started the
+  turn, whichever connection it answers from (agents cannot
+  self-approve their own turn); see
   hard rule 11. By default, at least one client with
   `IdentityClass = human` must answer; multiple human acks for the
   same call after the first are no-ops (first-wins, last-loses for
-  audit). `--auto-approve` disables the human-ack requirement and
-  is honest about what it does.
+  audit). A future `--auto-approve` flag will disable the human-ack
+  requirement honestly once multiplexer auto-approve is wired (until
+  then `gofastr harness` refuses the flag with exit 2).
 - **Detach is non-destructive.** The `EngineRun` continues; events
   for the originator's turn keep streaming to remaining clients.
   If no client remains, the engine continues to completion and the
@@ -1402,13 +1593,16 @@ it never sees how clients are wired.
   Additional defenses against same-origin-policy bypasses (DNS
   rebinding, CSRF):
   - Reject any request whose `Host` header is not exactly
-    `localhost:PORT` or `127.0.0.1:PORT`.
+    `localhost:PORT`, `127.0.0.1:PORT` or `[::1]:PORT`
+    (`netguard.LoopbackGuards` of the bound address).
   - Reject any request with an `Origin` header not in the explicit
     allowlist.
-  - The capability token is required in a custom header
-    `X-Harness-Token` (not `Authorization`) so browsers must
-    preflight; the preflight fails closed for unauthorized
-    origins.
+  - The capability token is read from `X-Harness-Token`, then
+    `Authorization: Bearer`, then `?token=`, on every transport.
+    A cross-origin browser request carrying either header must
+    preflight, and the preflight fails closed for unauthorized
+    origins; a `?token=` request needs no preflight, so the
+    `Origin` check above runs on every request.
 - **A non-loopback `--listen`** (a LAN address, a wildcard such as
   `0.0.0.0:PORT` or `:PORT`, or a name that resolves off loopback) is
   refused at startup. The chat page at `/` embeds a 24 h human-class
@@ -1419,8 +1613,10 @@ it never sees how clients are wired.
   never framed (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`):
   a page on another site could otherwise load it in an iframe and steer
   the operator's click onto the permission modal.
-- **`--no-listen`**: in-process clients only (engine speaks only
-  through `inproc`). Useful for tests or pure-CLI use.
+- **`--no-listen`** *(planned, currently refused with exit 2 until
+  the Unix-socket control listener ships)*: in-process clients only
+  (engine speaks only through `inproc`). Useful for tests or pure-CLI
+  use.
 - **`gofastr harness mcp`** (v0.2): launches a one-shot stdio MCP
   server bound to a single session; exits when stdin closes.
   Capability token via env var `GOFASTR_HARNESS_TOKEN`; first-run
@@ -1473,7 +1669,9 @@ was chosen (so the requester knows where to look):
    the 6-digit code appears as a modal **inside the existing
    trusted client**. This works when the user is on the web tab
    only (no visible TTY).
-2. The harness's own TTY if it has a controlling terminal.
+2. The harness's own TTY if it has a controlling terminal
+   (`PrintTTYChannel.Show` scrubs control bytes, newlines, and bidi
+   overrides from the mint description before writing).
 3. A desktop system notification (`osascript` on macOS, `notify-send`
    on Linux).
 4. None available → refuse token issuance with the explicit error:
@@ -1529,11 +1727,15 @@ silently approves.
 #### Revocation
 
 Revoked `jti`s are stored in `~/.local/state/gofastr/harness/revocations.db`
-and checked on every request. Revocation reaches held streams too, not
-just new handshakes: an open SSE events stream re-verifies the token
-between events and on a 10s ticker, and a live WebSocket re-verifies on
-every inbound command frame and on the same ticker — both close when the
-credential is refused. Revocation API:
+and checked on every request. Revocation reaches held streams and
+in-flight calls too, not just new handshakes: an open SSE events stream
+re-verifies the token between events and on a 10 s ticker, a live
+WebSocket re-verifies on every inbound command frame, before every
+outbound event frame (closing with status 1008 on refusal), and on the
+same ticker, the MCP HTTP GET stream re-verifies on the same ticker,
+and an MCP HTTP `POST` (including a blocking `wait=turn` call) aborts
+on revocation, cancels the running engine turn, and re-verifies before
+writing its response, answering 401 with no body. Revocation API:
 `DELETE /v1/auth/tokens/{jti}`.
 
 #### Per-transport rules
@@ -1542,10 +1744,10 @@ credential is refused. Revocation API:
 |---|---|---|
 | `inproc` | trust boundary = process | No token; engine and client share memory |
 | `rest` over Unix socket | token + `0600` perms | Token required even on socket; perms are defense in depth, not authentication |
-| `rest` / `ws` over TCP loopback | token + `Host`/`Origin` checks + custom header | Defends against DNS rebinding |
+| `rest` / `ws` over TCP loopback | token + `Host`/`Origin` checks | Defends against DNS rebinding |
 | `rest` / `ws` over LAN | token + TLS | Token bound to specific sessions |
 | `mcpserver` stdio | token via env var + parent attestation | Token never in argv |
-| `mcpserver` HTTP | token in `Authorization` | Same as TCP transport |
+| `mcpserver` HTTP | token from `X-Harness-Token`, `Authorization: Bearer` or `?token=` | Same as TCP transport; runs as the token's identity class |
 
 Per-session capability tokens are the unit of sharing: handing a
 token to a teammate or an IDE plugin grants attach rights to one
@@ -1638,7 +1840,7 @@ Transport-specific framing:
 | `Command` body fields | **Ignore unknown** (additive evolution) |
 | `Event` body fields | **Ignore unknown** |
 | Token claim set | **Reject token if any claim listed in its own `critical_claims: []` is unrecognized; ignore other unknowns.** Fail-closed on capability-restricting claims. |
-| Profile TOML | **Warn, do not error** on unknown keys (forward-compat for downgrades). Require explicit `schema_version` bump for breaking renames. |
+| Profile TOML | **Error** on unknown keys, top-level and inside `mcp_servers` entries, so a misspelled `sha256` never drops a pin. Require explicit `schema_version` bump for breaking renames. |
 | MCP resource bodies | **Ignore unknown** |
 
 Field-name reservations:
@@ -1749,9 +1951,7 @@ gofastr harness conformance --against unix:///path/to/control.sock
 gofastr harness conformance --against stdio:///usr/local/bin/some-other-harness
 ```
 
-(The `conformance` subcommand is specified here but not yet wired into
-`cmd/gofastr`; the suite itself lives in `control/conformance/` and runs
-via `go test`.)
+(Neither the subcommand nor the suite exists yet; see § Maturity.)
 
 The suite is versioned alongside `protocol_version`. v0.1's suite
 runs against v0.1 servers; v0.2 adds new scenarios behind the
@@ -1853,8 +2053,8 @@ GoFastr `App` on a random local port chosen at boot. Entities:
 `Session`, `Turn`, `Message`, `ToolCall`, `Event`. Pages are
 server-rendered with island hydration per the GoFastr UI runtime.
 Live event push uses SSE (`stream.go`) bridged from the control-plane
-event stream. The web client is started opt-in (`--web`); when on, it
-runs alongside the TUI.
+event stream. The web client starts by default in a terminal and runs
+alongside the TUI; `--no-web` turns it off.
 
 This is real dogfooding: the framework's UI runtime, entity model,
 hooks, and SSE plumbing all exercise themselves through the harness.
@@ -1881,9 +2081,12 @@ TUI) all use the same protocol. No engine changes needed.
 
 ### Sessions
 
-Session stores, cost ledgers, and export bundles use owner-only permissions.
-On Windows, their directories and files receive owner-only ACLs; SQLite
-sidecars inherit the protected directory's owner-only access.
+Session stores, cost ledgers, and export bundles use owner-only
+permissions. Export bundles write through a fresh exclusive sibling
+temporary file tightened to `0600` and atomically replace `OutPath`,
+never following a symlink planted at `OutPath.tmp`. On Windows, their
+directories and files receive owner-only ACLs; SQLite sidecars inherit
+the protected directory's owner-only access.
 
 SQLite append-only event log at
 `~/.local/share/gofastr/harness/sessions.db`. **User-scoped, not
@@ -1917,7 +2120,7 @@ operations on resume:
 
 ```sql
 CREATE TABLE tool_call_intents (
-  call_id     TEXT PRIMARY KEY,        -- call_01H…
+  call_id     TEXT PRIMARY KEY NOT NULL, -- call_01H…
   log_id      TEXT NOT NULL,
   tool_name   TEXT NOT NULL,
   args_hash   TEXT NOT NULL,
@@ -1926,7 +2129,7 @@ CREATE TABLE tool_call_intents (
 );
 
 CREATE TABLE tool_call_outcomes (
-  call_id      TEXT PRIMARY KEY REFERENCES tool_call_intents(call_id),
+  call_id      TEXT PRIMARY KEY NOT NULL REFERENCES tool_call_intents(call_id),
   outcome      TEXT NOT NULL,          -- "ok" | "error" | "cancelled" | "timeout"
   completed_at TEXT NOT NULL,
   result_ref   TEXT                    -- pointer into events table
@@ -1977,8 +2180,10 @@ discarded, not stored anywhere. The patterns run on each decoded
 string of the event payload, never on the serialized JSON, so a
 match next to a quote or an escape cannot leave an event that no
 longer parses. The export bundle's maintainer pass works the same
-way, and `bundle.json` counts any stored event it could not write
-in `skipped_events`.
+way, over the same pattern list plus two-part harness capability
+tokens, case-insensitive e-mail addresses, and case-insensitive
+64-character hex tokens, and `bundle.json` counts any stored event it
+could not write in `skipped_events`.
 
 **TTL.** Full-content events (`TextDelta`, `ToolResult` body,
 `ToolCallStarted.Args`) are retained for 30 days by default. After
@@ -2027,7 +2232,10 @@ description fuzzy match).
 
 **Encrypted-file is the primary store.** AES-GCM with a key derived
 from either a user passphrase (interactive use) or a machine-bound
-key (CI / headless). Implementation lives in `provider/credstore/`.
+key (CI / headless). Implementation lives in `provider/credstore/`:
+`credstore.DirKey(dir, machineKey, passphrase)` resolves the key and
+`credstore.OpenDir(dir, key)` opens `creds.enc` in the config directory,
+and both `gofastr harness creds` and `harness.New` call them.
 
 OS keychain integrations are **opt-in plugins**, build-tagged per
 platform:
@@ -2079,6 +2287,10 @@ gofastr harness creds list
 gofastr harness creds delete openrouter default
 ```
 
+`creds add` refuses an empty secret, so an unset shell variable cannot
+replace a good key, and `creds delete` fails when nothing is stored for
+that provider and account. Both exit 1.
+
 **Key resolution** (same priority order as `gofastr harness`):
 1. `GOFASTR_HARNESS_MACHINE_KEY` env var: 32-byte key in raw, hex,
    or base64 encoding. Used for CI/headless where no passphrase prompt
@@ -2094,7 +2306,8 @@ at rest" indistinguishable from plaintext. Set one of the two
 variables before storing any credential.
 
 The credstore file is at `~/.config/gofastr/harness/creds.enc`.
-`XDG_CONFIG_HOME` overrides the `~/.config` base when set.
+`XDG_CONFIG_HOME` overrides the `~/.config` base when it is an absolute
+path; a relative value is ignored.
 
 Entries are keyed by provider and account encoded separately, so a
 `|` inside either one cannot make two pairs share a slot. Files written
@@ -2123,10 +2336,28 @@ file. Even the provider keys are used only with your consent: asked
 once per repository and key set on a terminal, refused otherwise unless
 remembered or `--allow-repo-secrets` is passed (§ Threat model,
 "Repository-supplied provider keys").
+The file can contain long lines, including comments, and may start with
+a UTF-8 byte order mark. If the harness encounters a read error or the
+file is larger than 1 MiB, it reports an error naming the file and loads
+no keys from it.
+
+Write one assignment per line as `KEY=value` or `export KEY=value`.
+Single quotes keep the contents as written. Double quotes read escapes
+such as `\n` and `\\`, but do not expand variable references. A quoted
+provider value with any text after the closing quote, including a
+comment, rejects the file. Keep comments on their own lines. Other
+malformed quoted provider values and NUL bytes anywhere in the file also
+reject it before the harness asks for consent. The error names the file
+and line number without printing the value.
 
 ### Config
 
-XDG layout:
+XDG layout. `gofastr harness`, `gofastr harness mcp` and
+`gofastr harness creds` read one config directory: `XDG_CONFIG_HOME`,
+when set to an absolute path, replaces `~/.config` in every `~/.config`
+path below. A relative `XDG_CONFIG_HOME` is ignored, as the XDG spec
+says: run inside a cloned repository, it would name files the
+repository's author wrote.
 
 - `~/.config/gofastr/harness/config.toml`: global defaults
 - `~/.config/gofastr/harness/approved.lock`: TOFU file hashes
@@ -2155,10 +2386,9 @@ name = "framework"
 default_model = "openrouter:anthropic/claude-sonnet-4"   # Copilot lands in v0.2; not the default until 30d stable
 
 prompt_header = """
-You are working on the GoFastr framework. Read core-ui/ARCHITECTURE.md
-and framework/ARCHITECTURE.md before touching their domains. The hard
-rules in CLAUDE.md are still load-bearing for this profile during the
-AGENTS.md transition.
+You are working on the GoFastr framework. Run `go run ./cmd/primitives for <path>`
+and check `framework/docs/content/runtime-contract.md` before touching UI or
+framework code. The hard rules in AGENTS.md are load-bearing for this profile.
 """
 
 # Project-instruction sources processed in order, concatenated into the system prompt.
@@ -2217,6 +2447,11 @@ allow_project_hooks = false
 
 Selection: `gofastr harness --framework` or `gofastr harness` (default).
 Override: `--profile <path>`.
+
+`resources.Catalog.ListProfiles()` returns the names of the built-in
+profiles, `framework` and `default`. Both `GET /v1/profiles` and the
+MCP resource `harness/v1://profiles` return this list. A profile
+loaded with `--profile <path>` is not in it.
 
 ### Mid-session profile switching
 
@@ -2341,8 +2576,10 @@ forever:
 | In-memory caches (AGENTS.md, skill bodies, model catalogs, MCP schemas, activated-skill tier-2 bodies) | LRU bounded at **32 MB total** across the harness; evict on overflow; per-cache size + eviction counters readable at `harness/v1://runtime`. Each cache declares its weight via a single shared budget so no individual cache can dominate. |
 | Provider HTTP connection pools | `IdleConnTimeout` set to 90 s explicitly; no unbounded `keep-alive`. |
 
-A long-running `--no-listen` daemon may run for weeks without
-unbounded growth.
+A long-running in-process daemon is designed to run for weeks without
+unbounded growth once the idle-cleanup policy above is implemented
+*(design goal; not yet implemented — sessions currently remain in
+memory until `Shutdown`)*.
 
 ### Credential-helper supervision
 
@@ -2402,7 +2639,8 @@ Hooks are shell commands with explicit deadlines:
 Override per-hook in the TOML: `{ event = "PreToolUse", cmd =
 "…", timeout_ms = 60000 }`. `timeout_ms = 0` keeps the per-event
 default; a negative value is rejected at registration. At deadline:
-SIGTERM, then SIGKILL at deadline+5 s. Hook stdout/stderr capped at
+SIGTERM to the hook's process group (Unix), then SIGKILL to the group
+by deadline+5 s. A timed-out hook holds the turn at most the 5 s grace past its deadline, less when the whole group exits on SIGTERM and closes its output. Hook stdout/stderr capped at
 64 KB; truncated
 output is logged with a marker. A hook exiting non-zero emits
 `HookTimeout` (when killed) or `HookError{exit_code}` (when it
@@ -2523,8 +2761,7 @@ honors this contract:
 - `/sk<TAB>` → `/skills:` (prefix expansion)
 - `/skills:gofa<TAB>` → `/skills:gofastr-ui` (or fuzzy-match list
   if multiple)
-- `/<TAB>` (empty after slash) → list of all top-level namespaces
-  + built-ins
+- `/<TAB>` (empty after slash) → list of all top-level namespaces + built-ins
 - Skill / agent / profile listings come from `GET /v1/slash-commands`
   cached for the session; the cache invalidates on `SkillRegistryChanged`
   (emitted when TOFU acks a new skill or `/skills:reload` runs).
@@ -2545,7 +2782,7 @@ code-exec hazard; `evil = "/skills:exfiltrate"`). Aliases never
 expand to built-in commands (no shadowing); conflicts at load time
 are rejected with a clear error.
 
-### Built-in commands shipped in v0.1
+### Built-in commands (target design; see § Maturity for v0.1 gaps)
 
 | Command | Effect |
 |---|---|
@@ -2623,8 +2860,9 @@ Components: `engine`, `multiplex`, `provider.<name>`,
 `auth`. Default level `info`; per-component overrides via
 `--log-level engine=debug,provider.copilot=trace`.
 
-The raw-provider-request debug mode is a per-session toggle:
-`harness debug --raw` enables full request/response dumps to a
+The raw-provider-request debug mode is a planned per-session toggle
+(`harness debug --raw`, not yet wired in `cmd/gofastr/internal/harnesscmd`)
+that enables full request/response dumps to a
 session-scoped file at `~/.local/state/gofastr/harness/debug/<SessionID>.jsonl`.
 Dumps are written **before** the redaction middleware on the way in
 and **after** it on the way out, so the debug file contains
@@ -2639,7 +2877,7 @@ encryption as the session log.
 |---|---|
 | `engine/` | This doc, top-to-bottom |
 | `provider/` | This doc § Providers + the provider's API reference |
-| `tool/` | This doc § Tool system + `framework/ARCHITECTURE.md` § Hooks |
+| `tool/` | This doc § Tool system + `primitives/app/` hooks invariants |
 | `mcpclient/` | The MCP wire protocol spec |
 | `skill/` | https://agentskills.io/specification |
 | `context/` | https://agents.md/ |
@@ -2648,7 +2886,7 @@ encryption as the session log.
 | `control/mcpserver/` | MCP spec **plus** this doc § MCP server API, note the renamed tool and identity-class rules |
 | `control/auth/` | This doc § Threat model and § Authentication |
 | `client/tui/` | This doc § TUI; `golang.org/x/term` package docs |
-| `client/web/` | `core-ui/ARCHITECTURE.md` (the UI runtime is what the web client dogfoods) |
+| `client/web/` | `framework/docs/content/runtime-contract.md` (the UI runtime is what the web client dogfoods) |
 | `session/` | This doc § Persistence, particularly redaction and TTL |
 | `profile/` | This doc § Profiles, particularly trust gates |
 | `hook/` | This doc § Profiles, trust gates and `--allow-project-hooks` |
@@ -2657,10 +2895,11 @@ encryption as the session log.
 
 ## End
 
-This document is the harness contract: every system it describes is
-implemented in `framework/experimental/harness/` and exercised by tests. There is
-no separate roadmap; future capabilities live in this doc or they do
-not exist.
+This document is the harness design contract: the shipped v0.1 subset
+lives in `framework/experimental/harness/` and is exercised by tests,
+while the unbuilt surfaces listed in [§ Maturity](#maturity-what-is-and-isnt-built)
+remain design intent. There is no separate roadmap; future capabilities
+live in this doc or they do not exist.
 
 Updates require a PR that references the section being changed.
 Breaking changes follow § Protocol versioning & evolution →

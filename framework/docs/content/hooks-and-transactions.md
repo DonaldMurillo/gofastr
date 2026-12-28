@@ -1,181 +1,173 @@
 # Hooks & transactions
 
-Lifecycle hooks run inside the same transaction as the entity write
-they observe. A hook that errors rolls back the parent write. This
-is how the framework keeps audit logs, denormalisations, and side-
-effect SQL atomic with the change that triggered them.
+Entity lifecycle hooks run inside the same database transaction as the write they observe. Returning an error from a `Before*` hook cancels the operation; returning an error from an `After*` hook rolls back the transaction. That keeps audit logs, denormalizations, and side-effect SQL atomic with the write.
 
 ## Hook points
 
-| Constant       | Fires                                              | `data` argument             |
-|----------------|----------------------------------------------------|------------------------------|
-| `BeforeCreate` | Before validation and INSERT                       | `map[string]any` (body)     |
-| `AfterCreate`  | After INSERT, before tx commit                     | `map[string]any` (record)    |
-| `BeforeUpdate` | Before validation and UPDATE                       | `map[string]any` (patch)    |
-| `AfterUpdate`  | After UPDATE, before tx commit                     | `map[string]any` (record)    |
-| `BeforeDelete` | Before DELETE / soft-delete                        | `string` (record id)        |
-| `AfterDelete`  | After DELETE, before tx commit                     | `string` (record id)        |
-| `BeforeList`   | Before SELECT (both data + count queries)          | `*hook.ListPayload`          |
-| `AfterList`    | After SELECT, before response                      | `*hook.ListPayload`          |
-| `BeforeGet`    | Before single-row SELECT (`/api/<entity>/{id}`)    | `*hook.GetPayload`           |
-| `AfterGet`     | After single-row SELECT, before response           | `*hook.GetPayload`           |
+| Constant | Fires | `data` argument |
+|---|---|---|
+| `BeforeCreate` | Before schema validation and `INSERT` | `map[string]any` (mutable body) |
+| `AfterCreate` | After `INSERT`, before tx commit | `map[string]any` (response record) |
+| `BeforeUpdate` | Before schema validation and `UPDATE` | `map[string]any` (mutable patch) |
+| `AfterUpdate` | After `UPDATE`, before tx commit | `map[string]any` (response record) |
+| `BeforeDelete` | Before `DELETE` / soft-delete | `string` (record ID) |
+| `AfterDelete` | After `DELETE`, before tx commit | `string` (record ID) |
+| `BeforeList` | Before `SELECT` (data + count queries) | `*hook.ListPayload` |
+| `AfterList` | After `SELECT`, before response | `*hook.ListPayload` |
+| `BeforeGet` | Before single-row `SELECT` | `*hook.GetPayload` |
+| `AfterGet` | After single-row `SELECT`, before response | `*hook.GetPayload` |
 
-Hooks run in registration order. The first error stops execution and
-returns to the caller. For `Before*` hooks the error cancels the
-operation. For `After*` hooks the error rolls back the transaction.
+- Hooks run in registration order per entity (`app.HookRegistry("posts").RegisterHook(...)`).
+- A `Before*` error refuses the request. Over HTTP a `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks the status: a `*handler.Error` with a 4xx code answers with that code, an error wrapping `crud.ErrForbidden` answers `403`, and any other error answers `400`. In process, `crud.IsHookRefusal(err)` is true and `crud.HookRefusalStatus(err)` is that status.
 
-A Before hook that returns an error refuses the write: the HTTP handlers
-answer 400, and an in-process caller (`CreateOne`, `UpdateOne`,
-`DeleteOne`) gets an error `crud.IsHookRefusal` reports true for.
+  ```go
+  import "github.com/DonaldMurillo/gofastr/core/handler"
 
-A hook that panics has faulted rather than refused. The registry
-recovers it, logs the value and stack, and returns a `*hook.PanicError`;
-the write rolls back and the HTTP handlers answer 500 with the generic
-body, never the panic value, and `crud.IsHookRefusal` reports false.
-Reads hold the same line: a `BeforeList` or `BeforeGet` hook that
-returns an error answers 400 with it, and one that panics answers 500,
-on the entity's own List and Get, on a parent's `?include=` or
-`?rel.field=` that runs it, and on the MCP read tools that call those
-routes.
+  app.HookRegistry("jobs").RegisterHook(framework.BeforeUpdate, func(ctx context.Context, data any) error {
+      if _, ok := data.(map[string]any)["technician_id"]; ok && !isDispatcher(ctx) {
+          return handler.Errorf(http.StatusForbidden, "only a dispatcher may reassign a job")
+      }
+      return nil
+  })
+  ```
 
-**A Before hook only sees a row the caller can write.** `BeforeUpdate`
-and `BeforeDelete` run after the scope check, not before it: on
-`PUT`, `PATCH` and `DELETE /<entity>/{id}`, every item of the batch
-routes, and in process on `UpdateOne`, `DeleteOne`, `BatchUpdateMany`
-and `BatchDeleteMany`, crud first reads the target row under the
-write's own tenant, owner and soft-delete scope, plus any clause a
-`BeforeGet` hook appends (below). Another owner's row, another
-tenant's, a trashed row and a missing id answer 404 there, and the hook
-is never called. That matters because a hook's database work rolls back
-with the write but an email it sent or a file it deleted does not.
-Restore, purge and state moves already read their target before their
-hooks. The check is one keyed `SELECT` inside the write's transaction,
-and runs only when such a hook is registered.
+  A hook that returns a `*crud.ValidationError` or `handler.ValidationError` answers with a `fields` object, so forms show the message beside the field; in a nested write the field carries the child's path (`notes.0.body`). A `_batch` request with a refused item stays `400` and names the item. An error from `BeforeList`, or from `BeforeGet` on a read, is always `400`; from `BeforeGet` before an update or delete it is `404`.
 
-`BeforeCreate` / `BeforeUpdate` run **before** schema validation, so a
-hook that fills in or normalizes a field mutates the body the validator
-then checks; use them to supply server-derived values that must pass
-validation.
+  The client receives a plain error's text. When a hook fails on a query or on a write to another entity, return `&handler.Error{Code: http.StatusConflict, Message: "could not add the invoice", Err: err}`: the message is sent and `Err` is not.
+- A panic is recovered, logged, rolled back, and returned as `*hook.PanicError` (`500` on HTTP).
+- The CSRF form field (`_csrf`) is removed from the top level of a create or update body before any hook runs, unless the entity declares a column of that name.
+- `BeforeCreate`/`BeforeUpdate` run **before** schema validation so you can compute or normalize fields that must pass validation.
+- `BeforeUpdate`/`BeforeDelete` only run after the target row passes tenant, owner, soft-delete, and `BeforeGet` scope checks—missing or out-of-scope rows return `404` before any hook runs.
+- Any `crud.WithElevation` on the outer context is stripped before hooks execute so hooks never inherit elevated privileges.
 
-## Registering hooks
+## Scoping & redacting reads (`BeforeList`/`BeforeGet`, `AfterList`/`AfterGet`)
 
-```go
-app.HookRegistry("posts").RegisterHook(framework.AfterCreate,
-    func(ctx context.Context, data any) error {
-        record := data.(map[string]any)
-        return enqueueIndexing(ctx, record)
-    })
-```
-
-`HookRegistry(entityName)` lazily creates a registry for that entity.
-Each entity has its own registry: hooks do not cross entities.
-
-A hook runs as the caller. When a back office such as battery/admin
-elevates a write or read (`crud.WithElevation`), the hook's `ctx`, and the
-`Request` a List or Get payload carries, arrive with the elevation
-removed: a read or write the hook makes passes only the caller's own
-gates.
-
-## List & Get hooks: scoping reads
-
-`BeforeList` and `BeforeGet` let you inject `WHERE` clauses into the
-read query. The clauses apply to both the data and (for List) the
-count query, so totals match the filtered result. Use this when you
-need per-row scoping the standard `OwnerField` knob doesn't cover,
-e.g. visibility flags, soft-state filters, or role-based redaction.
+Use `BeforeList` and `BeforeGet` to add SQL `WHERE` predicates when `Scope.OwnerField` or `Exposure.ReadScope` isn't enough (e.g., team membership or custom visibility rules). `BeforeList` clauses apply to both the rows query and the `COUNT(*)` query:
 
 ```go
 import "github.com/DonaldMurillo/gofastr/framework/hook"
 
-app.HookRegistry("posts").RegisterHook(framework.BeforeList,
-    func(ctx context.Context, data any) error {
-        p := data.(*hook.ListPayload)
-        // Hide drafts from non-editors.
-        if !isEditor(p.Request) {
-            p.AddWhere("status = $1", "published")
-        }
-        return nil
-    })
+framework.OnBeforeList(app, "posts", func(ctx context.Context, p *hook.ListPayload) error {
+    if !isEditor(p.Request) {
+        p.AddWhere("status = $1", "published")
+    }
+    return nil
+})
 
-app.HookRegistry("posts").RegisterHook(framework.BeforeGet,
-    func(ctx context.Context, data any) error {
-        p := data.(*hook.GetPayload)
-        // p.ID is the id from the URL; scope on team membership.
-        team := teamOf(p.Request)
-        p.AddWhere("team_id = $1", team)
-        return nil
-    })
+framework.OnBeforeGet(app, "posts", func(ctx context.Context, p *hook.GetPayload) error {
+    p.AddWhere("team_id = $1", teamOf(p.Request))
+    return nil
+})
 ```
 
-**A `BeforeGet` scope binds writes too.** A row `GET /posts/{id}`
-answers 404 for is one the record writes answer 404 for, with the same
-body a missing id gets, and leave untouched: `PUT`, `PATCH` and
-`DELETE /posts/{id}`, `POST /posts/{id}/transitions/{key}`, every item
-of `PATCH` and `DELETE /posts/_batch` (the item fails, and the batch
-rolls back, exactly as for a missing id), and the MCP tools that
-dispatch to them. Before the write touches the row, inside its
-transaction, the framework runs the `BeforeGet` chain with the record's
-id and, when the chain appends a clause, one keyed `SELECT` for the row
-under the write's own tenant, owner and soft-delete scope plus those
-clauses. A chain that appends nothing costs nothing. A hook error hides
-the row (a write fails closed; `GET` answers that error with a 400). In
-process the rule is `GetOne`'s: `UpdateOne`, `DeleteOne`,
-`BatchUpdateMany`, `BatchDeleteMany`, `RunTransition`, `RestoreOne`,
-`PurgeOne` and an update under `WithStateOverride` honour the hooks
-only under `crud.WithReadHooks(ctx)`, and answer the not-found error a
-missing id gets. `WithServerWrites` skips the check. `UpsertOne` under
-`WithReadHooks` refuses a key whose existing row the hooks hide with the
-error another owner's row gets: the key is taken, which a create of it
-reveals too, and nothing is written. The hooks run inside the write
-transaction, so a hook that reads the database reaches it through the
-`ctx` it is given (`framework.TxFromContext`, or the in-process API on
-that `ctx`), never a separate pool connection. Only `BeforeGet` decides
-this: a `BeforeList`-only scope narrows lists, not record writes. A
-caller who must still write a row cannot be one the `BeforeGet` chain
-hides it from: gate that caller with `Access` permissions instead, or
-stop hiding the row.
+- **`BeforeGet` scopes bind writes too:** Any row `GET /posts/{id}` hides with `404` via `BeforeGet` is also refused with `404` on `PUT`, `PATCH`, `DELETE`, state transitions, `_batch` updates/deletes, and MCP write tools (checked inside the write transaction). In-process writes honor `BeforeGet` when called with `crud.WithReadHooks(ctx)` (`WithServerWrites` skips it).
+- **`AfterList` / `AfterGet` redaction:** Mutate fields in place using **wire JSON keys** (`camelCase` by default, e.g., `"internalNotes"`, not `"internal_notes"`). Register masks on **both** `AfterGet` and `AfterList` so every surface (List, Get, cursor pages, `?include=`, `_events`, create/update responses) stays consistent, and pair with `NoQuery` so callers can't leak masked values via filters or sorts (or use `Hidden` to exclude columns in SQL).
+- **`AfterList` must preserve row count:** Never drop or add rows in `AfterList` (returns `500` on HTTP / error in process)—filter visibility in `BeforeList`. Because streaming lists (`?stream=true`) don't buffer rows, `?stream=true` returns `400` when any `AfterList` hook is registered (auto-streaming falls back to buffered).
 
-`AfterList` and `AfterGet` see the fetched rows on the payload and
-may mutate them in place; handy for redaction. The rows are keyed by
-the response's wire names, the handler's `JSONCase` (camelCase by
-default) or a field's `WireName`, not by column names: the
-`password_hash` column is `"passwordHash"` here, and deleting
-`"password_hash"` finds no key and ships the value.
+## Scoped reads (`App.Reader`)
+
+`App.Reader(ctx, "issues")` returns a `crud.Reader` that reads the entity
+the way `GET /issues` would for the caller on `ctx`. Every method runs the
+route's gates first: sign-in unless `Exposure.Public`, `Access.Read`, the
+owner and the tenant. Then it reads under `ReadScope`, soft delete, the
+`BeforeList`/`BeforeGet` hooks, the masks and the `AfterList`/`AfterGet`
+hooks. The entity's CRUD routes do not have to be mounted, so an app that
+turns routes off (`Exposure.CRUD: false`) still gets the routes' checks on
+its own screens, once the entity sets `Exposure.Reader`. `CrudHandler.Reader(ctx)`
+builds the same thing from a handler you already hold.
+
+An entity with CRUD off is closed to a Reader until it sets
+`Exposure.Reader: true`. Without it, every method refuses before its query
+with an error wrapping `crud.ErrForbidden`, and `ProjectEvent` answers
+`false`. A CRUD-off entity often has no `Access.Read` rule, owner or tenant
+scope, because nothing was meant to read it over HTTP. Its gates would
+pass any signed-in caller, so the flag is how you say you wrote them for
+callers. An entity with CRUD on needs no flag.
+
+A caller with an API token or an embed grant reads an entity through a
+Reader only when its scopes grant `<table>:read`, as the HTTP route
+requires. Without it every method refuses with an error wrapping
+`crud.ErrForbidden`. A session, a JWT or server code holds no scopes and
+is not affected.
 
 ```go
-app.HookRegistry("users").RegisterHook(framework.AfterList,
-    func(ctx context.Context, data any) error {
-        p := data.(*hook.ListPayload)
-        for _, row := range p.Results {
-            delete(row, "passwordHash")
-        }
-        return nil
-    })
+off := false
+app.Entity("issues", framework.EntityConfig{
+    // ...
+    Exposure: &framework.ExposureConfig{CRUD: &off, Reader: true},
+})
 ```
 
-> **`AfterList` and streaming are mutually exclusive.** The streaming
-> list path (`?stream=true`) writes rows straight to the wire and never
-> materialises the full slice an `AfterList` redactor needs, so running
-> the hook there would be impossible, and silently *skipping* it would
-> leak the very fields the redactor exists to hide. When an entity has
-> any `AfterList` hook registered, an explicit `?stream=true` request is
-> refused with **400**. An auto-streamed request (a very large `limit`)
-> instead falls back to the buffered path so the hook still runs. Net:
-> `AfterList` is never bypassed.
->
-> A stream's status line goes out before the first row, so a failure
-> midway cannot change it. The stream stops instead, without closing
-> the JSON envelope: a client sees a body that does not parse, never a
-> shorter list with a `total` that looks complete.
+```go
+issues, err := app.Reader(r.Context(), "issues")
+if err != nil {
+    return err
+}
+page, err := issues.List(crud.ListOptions{Limit: 50})
+if err != nil {
+    return err
+}
+ids := make([]string, len(page))
+for i, row := range page {
+    ids[i] = fmt.Sprint(row["id"]) // integer keys too
+}
+// One query for the whole page. Only blockers the caller may read count.
+blockedBy, err := issues.CountRelated("blocked_by", ids, crud.ListOptions{})
+```
 
-For the common case of per-user row scoping, use
-`EntityConfig.Scope.OwnerField` instead: it's a single line and covers
-all four read/write operations. See
-[`framework/docs/content/entity-declarations.md`](entity-declarations.md#per-user-scoping-ownerfield).
+- `Get` answers the same not-found error for a missing row and for one the
+  caller may not read (`crud.IsNotFound` reports true for both), so a
+  caller cannot probe ids.
+- `List`, `Count`, `Exists` and `CountRelated` refuse a
+  caller the list route refuses with an error wrapping `crud.ErrForbidden`,
+  on an empty page too.
+- `Count` counts the rows `List` returns, and `Exists` reports whether
+  there is one, stopping at the first. `AfterList` may not add or drop
+  rows, so neither sees a row the list hides.
+- `CountRelated(relation, ids, opts)` counts, for each id, the related rows
+  the caller may read: the target's own gates, scopes and `BeforeList`
+  apply (and `BeforeGet` for a to-one relation, as `?include=` runs it).
+  A many-to-many link row must also pass its join entity's scopes and
+  hooks. A parent the caller may not read counts zero, and every id comes
+  back in the map. `opts` filters the target rows with `Filters`, `Where`
+  and `Search`. The ids run in one grouped query per 400. The query checks
+  each related row's target by its key (a correlated `EXISTS`), so its
+  cost follows the page and its links, not the size of the target table.
+  A many-to-many whose join table is its own target table, in any letter
+  case, is refused.
+- `Count` and `Exists` refuse an include the caller may not read, as `List`
+  does.
+- `Get` and `List` includes, `NestedFilters` and `CountRelated` check that
+  the caller may read the target. They refuse a target, or a many-to-many
+  join entity, with CRUD off unless it sets `Exposure.Reader`.
+- `App.Reader` errors on an entity whose CRUD routes mount through
+  `App.GroupEntity`: the group's `WithAccess` and middleware need a request,
+  so a Reader cannot run them. Put the read rule in `Exposure.Access`, or
+  register the entity with `App.Entity`.
+- `ProjectEvent(ev)` shows a lifecycle event of this entity as `Get` would
+  show its record, mounted or not. It refuses an event of another entity
+  or version, and answers `false` for any other event, custom events
+  included: a Reader speaks only for its entity. `App.ProjectEvent` passes
+  custom events through and keeps refusing entities without routes.
+- A Reader made from a context inside `App.InTx` reads through that
+  transaction, so it sees the transaction's own writes.
 
-## Transactions
+The `CrudHandler` methods (`GetOne`, `ListAll`, `CountAll`) stay the
+trusted internal handle: they skip the route gates and, without
+`crud.WithReadHooks`, the read hooks. Use them for jobs and
+read-modify-write; use a Reader wherever rows reach a user.
 
-Hooks see the active transaction via `framework.TxFromContext`:
+`CrudHandler.TableEmpty(ctx)` reports whether the table holds no row at all.
+It also counts the rows that `ReadScope`, an owner, a tenant or a soft delete
+hides from the reads above, so use it to decide whether to seed a table.
+
+A Reader cannot sort or filter by a relation count before pagination. To
+keep rows that have a matching related row, use `ListOptions.NestedFilters`,
+which the Reader scopes to the related rows the caller may read.
+
+## Transactions & `App.InTx`
+
+Inside a hook, get the active `*sql.Tx` from `framework.TxFromContext(ctx)` so your SQL commits or rolls back atomically with the CRUD write:
 
 ```go
 app.HookRegistry("posts").RegisterHook(framework.AfterCreate,
@@ -191,472 +183,90 @@ app.HookRegistry("posts").RegisterHook(framework.AfterCreate,
     })
 ```
 
-The `*sql.Tx` returned by `TxFromContext` is the same transaction the
-CRUD handler will commit. Any work performed through it is committed
-or rolled back atomically with the parent operation.
-
-## Running your own code in a transaction
-
-`App.InTx` opens a transaction for arbitrary code paths, such as seeders,
-batch jobs, and multi-entity writes, and puts the `*sql.Tx` into the
-context so any nested hook participates:
+To wrap multi-entity writes in one transaction from your own handlers, jobs, or seeders, use `App.InTx`:
 
 ```go
-err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-    p, err := postsRepo.Create(ctx, entities.PostsInput{Title: title})
-    if err != nil { return err }
-    if _, err := tagsRepo.Attach(ctx, p.ID, tags); err != nil { return err }
-    return nil
-})
-```
-
-A non-nil error from `fn` rolls back. A panic from `fn` rolls back
-via the `Recovery` middleware higher up the stack.
-
-`App.InTx` does not open a second transaction when one is already in
-the context. Called from inside a CRUD hook, or inside another
-`App.InTx`, it runs `fn` under a **savepoint** on the ambient
-transaction:
-
-- If `fn` returns an error, its own writes roll back to the savepoint
-  and the error comes back to you. The outer transaction keeps its
-  earlier writes and stays usable, so the outer code can handle the
-  error and still commit. On Postgres this also clears the "current
-  transaction is aborted" state a failed statement leaves behind.
-- If `fn` succeeds, the savepoint is released into the outer
-  transaction. Its writes commit or roll back with the outer owner;
-  nothing commits on its own.
-
-Events from CRUD writes inside the savepoint follow the same rule:
-they publish when the outer transaction commits, and a rollback to the
-savepoint drops them.
-
-```go
-err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-    if _, err := ordersCH.CreateOne(ctx, order); err != nil { return err }
-    // A failed coupon leaves the order in place.
-    if err := app.InTx(ctx, applyCoupon); err != nil {
-        log.Printf("coupon skipped: %v", err)
-    }
-    return nil
-})
-```
-
-A CRUD operation that joins the transaction (`CreateOne`, `UpdateOne`,
-`DeleteOne` and the rest called with the `InTx` context) runs under its
-own savepoint the same way. One that fails, whether on a constraint, a
-validator or a refusing hook, undoes every write it made, its hooks'
-included, so the code around it can handle the error and still commit.
-
-### Isolation level and read-only transactions
-
-Pass options after `fn` to set how the transaction opens:
-
-```go
-err := app.InTx(ctx, transfer, framework.TxIsolation(sql.LevelSerializable))
-err = app.InTx(ctx, report, framework.TxReadOnly())
-```
-
-- `TxIsolation(level)` passes the level to `BeginTx`. Postgres takes
-  `LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead` and
-  `LevelSerializable`, and `InTx` returns an error for the others before
-  `fn` runs. SQLite runs every transaction serializable whatever level is
-  asked, which is at least as strong as any of them.
-- `TxReadOnly()` makes writes inside the transaction fail. The SQLite
-  driver ignores the read-only flag, so on SQLite the framework runs the
-  transaction on a connection of its own with `PRAGMA query_only` set,
-  and clears it before the connection goes back to the pool.
-
-A transaction's settings are fixed once it is open, so a nested
-`App.InTx` given options returns `framework.ErrTxOptionsNested` without
-running `fn`.
-
-### Composing CRUD operations in one transaction
-
-Auto-CRUD writes are individually transactional, and they also **join an
-ambient transaction** when one is in the context. So several CRUD
-operations called inside `App.InTx` commit or roll back as a single unit:
-
-```go
-ordersCH := app.MustCrudHandler("orders") // in-process handler for a registered entity
+ordersCH := app.MustCrudHandler("orders")
 linesCH  := app.MustCrudHandler("order_lines")
 
 err := app.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-    // Both CreateOne calls run on the SAME transaction; if the second
-    // fails, the first is rolled back too.
     if _, err := ordersCH.CreateOne(ctx, order); err != nil { return err }
     if _, err := linesCH.CreateOne(ctx, line); err != nil { return err }
-    return nil // commit
+    return nil
 })
 ```
 
-`App.CrudHandler(name)` (and the panicking `MustCrudHandler`) return a
-fully-wired in-process handler: the same shape the HTTP routes use.
+- **Ambient join & savepoints:** CRUD reads (`GetOne`, `ListAll`, `CountAll`, `TypedQuery`) and writes (`CreateOne`, `UpdateOne`, `DeleteOne`, `softdelete` helpers) automatically join the `InTx` transaction. Calling `App.InTx` (or a CRUD write) inside an existing transaction uses a **savepoint**, so a failed inner operation rolls back cleanly without poisoning the outer Postgres transaction.
+- **Single-statement create fast path:** A single-row create (the `Create` handler or `CreateOne`) on a handler built with `crud.NewCrudHandler` skips opening a transaction when there is no ambient transaction, no `BeforeCreate`/`AfterCreate` hooks (including audit logging), no uploaded files, no cascade writes, no `BelongsTo` reference lookups, no outbox or live change sink, no `OwnerField`/`MultiTenant` stamping, no `ReadScope` filter, and every primary-key column is a UUID the framework generates (not one given to `CreateWithID`). It runs as one auto-committed `INSERT ... RETURNING` statement directly through the statement cache. Once it starts, canceling the request does not stop it for another 5 seconds. If it is stopped after that, the framework looks the row up by its key and answers with it when it was stored, so a canceled create is not reported as failed after its row was stored. When that lookup fails too, the error says the row may be stored. A create hook registered while it runs applies from the next create. An entity registered on a `framework.App` always has a live change sink, so its creates keep the transaction.
+- **Options:** Pass `framework.TxIsolation(sql.LevelSerializable)` or `framework.TxReadOnly()` on the outermost `App.InTx` (passing options on a nested `InTx` returns `framework.ErrTxOptionsNested`).
+- On SQLite, `App.InTx` releases the read-only connection before running after-commit callbacks. A callback can use the database even when the pool has a single connection.
+- **Events on commit:** Lifecycle events emitted inside `App.InTx` are queued and published only after the outer transaction commits. If you manage a `*sql.Tx` manually instead of `App.InTx`, attach a commit queue with `ctx, q := db.WithTxQueue(ctx, tx)` and call `q.RunAfterCommit()` after `tx.Commit()`.
+- **Prepared statements:** CRUD inside a transaction reuses the App's [statement cache](statement-cache.md) through `Tx.StmtContext`, binding each statement once per transaction. A statement first seen inside a transaction runs uncached and is prepared from the commit queue after commit, so a manual `*sql.Tx` without `db.WithTxQueue` runs every statement uncached and never warms the cache.
+- **Validation errors in process:** Check `var ve *crud.ValidationError; errors.As(err, &ve)` and read `ve.Fields()`. `ve.Error()` names each field and its message: `validation failed: name is required`.
+- **What the routes would answer:** `ch.Refusal(ctx, err, body)` turns an error of a write into the status, the text in the caller's language and the messages per field that the entity's own routes send. An unknown error is logged and becomes a generic 500.
+- **A row another database already named:** `ch.CreateWithID(ctx, id, body)` is `CreateOne` with the id given: same hooks, validation and defaults. The key must be a generated UUID or one a create request carries. A taken id is a unique conflict.
+- **The row before an update:** `ch.UpdateTarget(ctx, id)` returns the stored row that `UpdateOne` would write, under the owner, tenant and soft-delete scopes of a write. It also finds a row that `Exposure.ReadScope` hides, because `ReadScope` filters reads only. Its error satisfies `crud.IsNotFound` when `UpdateOne` would find no row.
+- **A nil body:** `CreateOne`, `UpsertOne`, `UpdateOne` and each body passed to `BatchCreateMany` or `BatchUpdateMany` treat a nil map as an empty one. Defaults, required-field checks and hooks still apply.
 
-For a multi-tenant or owner-scoped entity, put the tenant/owner into the
-`ctx` first (the in-process methods require it, just like an HTTP request
-would carry it): `ctx = tenant.SetTenantID(ctx, "acme")` before the calls.
+If an after-commit callback panics, `RunAfterCommit` finishes the remaining
+callbacks in registration order, then propagates the first panic. The
+transaction has already committed.
 
-Pass the `ctx` you receive from `InTx` into the CRUD call: that's what
-carries the transaction (via `TxFromContext`). The query builder is
-transaction-agnostic, so any hand-written `query.QueryBuilder` SQL you run
-on the provided `tx` is part of the same unit. Without an ambient
-transaction (the normal HTTP path), each CRUD write opens and commits its
-own transaction as before.
+## Hook-skip & behavior matrix
 
-Reads join it too: `GetOne`, `ListAll`, `CountAll`, the aggregates,
-`?include=` loads and typed queries called with the `InTx` context run on
-the transaction, so they see rows it wrote and not yet committed. The
-`softdelete` helpers (`SoftDelete`, `Restore`, `ForceDelete`) write on
-the transaction as well, and a rollback undoes them.
+| Operation | Hooks behavior |
+|---|---|
+| `_batch` requests | One transaction; per-item `Before*`/`After*` fire in order; any error rolls back the entire batch; events publish after commit. |
+| `TypedQuery.UpdateAll` / `DeleteAll` | Skips `Before*`/`After*` hooks and lifecycle events (bulk SQL), joins the ambient transaction, and enforces tenant and owner scoping (failing closed when `ctx` has no owner on an `OwnerField` entity unless wrapped with `owner.AllowCrossOwner(ctx)`). |
+| `UpsertOne` | **Refuses entities with any `BeforeUpdate` hook** (prevents TOCTOU—use `CreateOne` or `UpdateOne`). Without `BeforeUpdate`: `BeforeCreate` prepares the body; inserts run `AfterCreate`, conflict updates run `AfterUpdate`, no-op conflicts run no after-hooks. |
+| `CrudHandler.Copy()`: `Get`, `Put`, `Delete` | Skips hooks, validation, permissions, scopes and lifecycle events, and keeps the ids and timestamps it is given. For a second copy of rows that were accepted elsewhere, as [`battery/localfirst`](local-first.md) keeps. Pages on live data still refresh. |
+| `?include=` children | Runs the child entity's `BeforeList`/`AfterList` (and `BeforeGet`/`AfterGet` for to-one relations). |
+| `_events` SSE deliveries | Evaluates each subscriber's `BeforeList`/`BeforeGet` and redacts with `AfterGet` at delivery time. |
+| Create/update HTTP responses | Runs `Exposure.ReadScope`, `BeforeGet`, and `AfterGet` on the returned body after commit (if `ReadScope` or `BeforeGet` hides the written row, or `BeforeGet`/`AfterGet` errors, responds with its primary key ID only without rolling back the write). |
+| In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | Skips read hooks by default so background code and read-modify-write see stored values. Owner-scoped `TypedQuery` calls (`Find`, `First`, `Count`, `Exists`) fail closed when `ctx` carries no owner unless opted in with `owner.AllowCrossOwner(ctx)`. Pass `crud.WithReadHooks(ctx)` whenever rows reach an end user (generated `entityui` screens opt in automatically), or read through `App.Reader`, which also runs the route gates. A hook's own reads are not opted in. In such a call `p.Request` is an empty `GET /` with no headers, cookies or address. Pass `crud.WithRequest(ctx, r)` as well when you make the call for a request `r`, and the hooks get `r`. |
 
-Lifecycle events for writes joined to the ambient transaction are held
-until it resolves and published only on commit; a rollback publishes
-nothing. Inside `App.InTx` this costs nothing extra — the transaction
-owner drains the held emissions right after a successful commit (a
-`db.CommitQueue` carried on the same context as the tx).
-
-If you open a transaction YOURSELF and wrap it with bare `db.WithTx`,
-the framework cannot see your commit, so it learns the outcome by
-polling the live `*sql.Tx` (a `SELECT 1` every few milliseconds until it
-reports done) and then re-checking the row. That poll shares the
-transaction's single connection with your own statements. The wait is
-capped at two minutes, counted from the write, a statement of yours that
-holds the connection included; past that the event is dropped and
-logged. Prefer
-`db.WithTxQueue`, and call `queue.RunAfterCommit()` after your `Commit`
-succeeds — that removes the poll entirely:
-
-```go
-tx, err := dbc.Begin()
-if err != nil {
-    return err
-}
-ctx, queue := db.WithTxQueue(ctx, tx)
-committed := false
-defer func() {
-    if !committed {
-        _ = tx.Rollback() // held events are dropped with the queue
-    }
-}()
-if _, err := ordersCH.CreateOne(ctx, order); err != nil {
-    return err
-}
-if err := tx.Commit(); err != nil {
-    return err
-}
-committed = true
-queue.RunAfterCommit() // events publish now, post-commit
-```
-
-The deferred rollback matters: a panic between `Begin` and `Commit`
-otherwise keeps the pooled connection and any row locks until the
-finalizer. It is the same shape `App.InTx` uses internally.
-
-A handler whose `DB` is your `*sql.Tx` itself (a copy with
-`ch.DB = tx`, the context carrying no transaction) also runs each
-operation under a savepoint, so one that fails, a batch included,
-leaves none of its writes on your transaction. Nothing tells such a
-handler how your transaction ends, so it publishes no live-bus events
-of its own: an event sent before your `Commit` would announce a write
-you might roll back. Pass it the context from `db.WithTxQueue` and call
-`queue.RunAfterCommit()` after `Commit`, as in the example above; the
-events then go out once, on commit, and never on rollback.
-
-The same holds for a write in a `db.WithTx` context whose record carries
-no primary key: the framework cannot check it landed, so it is not
-announced. Each dropped event logs one warning per process.
-
-### Handling validation errors
-
-When an in-process `CreateOne` / `UpdateOne` / `UpsertOne` / batch call
-fails schema validation, the returned error unwraps to
-`*crud.ValidationError`. Use `errors.As` to detect it and read the
-per-field messages:
-
-```go
-import "errors"
-import "github.com/DonaldMurillo/gofastr/framework/crud"
-
-row, err := ch.CreateOne(ctx, body)
-var ve *crud.ValidationError
-if errors.As(err, &ve) {
-    // ve.Fields() → map[string][]string, e.g. {"email": ["is required"}}
-    return ve.Fields()
-}
-```
-
-`ValidationError.Error()` is the generic string `"validation failed"`
-(matching the HTTP 400 wire shape); the actionable detail lives in
-`Fields()`. The returned map is read-only.
-
-## Batch behaviour
-
-In a `_batch` request, every item shares one transaction:
-
-- All `Before*` and `After*` hooks fire per item, in input order.
-- The first per-item hook error rolls back the entire batch.
-- Lifecycle events emit only on a successful commit, never on
-  rollback, one per item in input order. Delivery is asynchronous
-  ([events](events.md)): each subscriber runs on its own goroutine per
-  event, so a subscriber can receive the items in any order.
-
-## Hook-skip matrix
-
-Not every operation fires every hook. The table below captures the
-paths that skip hooks entirely; by design, not accident:
-
-| Operation | Hooks skipped | Why |
-|---|---|---|
-| `TypedQuery.UpdateAll` | all Before/AfterUpdate | Bulk SQL UPDATE; no per-row callback, and no lifecycle event or outbox row. It runs on the transaction the context carries (`App.InTx`, a hook's), so a rollback undoes it |
-| `TypedQuery.DeleteAll` | all Before/AfterDelete | Bulk SQL DELETE/soft-delete; same reason, no event either, and it joins the context's transaction the same way |
-| Upsert (`UpsertOne`) that inserts | BeforeCreate/AfterCreate fire | An upsert-as-insert IS a Create |
-| Upsert (`UpsertOne`) that updates | BeforeUpdate/AfterUpdate **do not fire** | Indistinguishable from create at the DB level; use Create/Update if you need update hooks. The event is `entity.updated`: the upsert probes the key inside its transaction and announces a create only when no row held it. The conflict arm sets only the columns the caller sent (plus the tenant), so an omitted column keeps its stored value rather than its default. A conflict that writes any column re-stamps an auto `updated_at` with the server time, as Update does; `created_at` and the key keep their stored values |
-| Streaming list (`?stream=true`) | AfterList (blocked when any AfterList hook is registered; auto-falls back to buffered path for large `limit`) | Rows stream directly to wire; slice unavailable for redaction |
-| Cursor list (`?cursor=`) | none: AfterList fires over the page | The continue-cursor is derived from the stored keyset values first, so a hook that masks the keyset column cannot corrupt paging |
-| Eager-loaded rows (`?include=`) | none; the **child** entity's hooks fire: its BeforeList scope (plus BeforeGet for to-one relations, with an empty ID because the load is batched) narrows the child query, a nested `?rel.field=` filter honours the same scope, a hook error answers 400 with the same body the child's own route sends, and AfterList always runs over the rows, plus AfterGet for to-one relations | Runs after key conversion, so the hook sees the same keys the child's own endpoint returns. A to-one include serialises as a single object, so it also runs the hook its own `GET /child/{id}` route would. In-place edits and per-row projections both apply. Rows are matched by primary key, so reordering has no effect (the order a client sees comes from the attachment, not the hook's slice) and a reordered projection folds correctly. Changing the row count, dropping a row's id, returning an unknown id, or returning one row more often than the query did all fail the request. |
-| `_events` payloads | none: BeforeList, BeforeGet and AfterGet fire at delivery | Each delivery runs the subscriber's own BeforeList chain and its BeforeGet chain (with the row's id) on the stream's refreshed context, and checks the stored row against their clauses with one keyed `SELECT`: a row either route would hide is not sent. A hard delete leaves no row to check, so it reaches only a subscriber the hooks append no clause for; a soft delete is checked against the row it left. A Before hook error withholds the event. AfterGet then redacts per subscriber, which keeps the hook out of the write transaction and runs it once per delivery. Delete stubs pass AfterGet untouched; an AfterGet error omits the record rather than publishing it raw. |
-| Record writes (`PUT`/`PATCH`/`DELETE /{id}`, transitions, `_batch` update and delete) | none; BeforeGet also fires before the write | Inside the write's transaction, before it touches the row, the route runs the BeforeGet chain GET would, with the record's id. When the chain appends a clause, one keyed `SELECT` under the write's own scope plus those clauses must find the row, or the write answers the 404 a missing id gets and writes nothing; a `_batch` item fails as a missing one does and the batch rolls back. A hook error hides the row. In process (`UpdateOne`, `DeleteOne`, the batch helpers, `RunTransition`, `RestoreOne`, `PurgeOne`, an update under `WithStateOverride`) the check runs only under `WithReadHooks`, and `UpsertOne` there refuses a hidden existing key as it refuses another owner's row. See "A `BeforeGet` scope binds writes too" above. |
-| Create/update/patch responses | none; BeforeGet and AfterGet fire over the body | `RETURNING` yields every visible column, so a partial `PUT` would otherwise echo stored values for fields the caller never sent. After the commit the route also runs the BeforeGet chain GET would, with the written row's id, and answers with the id alone when its clauses exclude the row: a create, or a write that moves its row out of the caller's sight, returns nothing a GET would 404 (a write to a row the chain already hides answers 404 before it runs, the row above). This covers create, update, `_batch` create and update, transitions, and the MCP tools that dispatch to them. Rows a cascade write nests in the body run their own entity's AfterList (plus AfterGet for a to-one relation) at every written level, so a grandchild is masked the same way `?include=` masks it. A nested child the child entity's own BeforeList scope (plus BeforeGet for a to-one relation, as `?include=` picks them) hides comes back as its id alone, and a cascade item or `belongs_to` reference that names an existing row that scope hides answers 404, the same as a row that is not there, without writing it. A 409 or 422 state refusal names the stored state only when the BeforeGet chain admits the row. A hook error here degrades the body to a new row's id: the write has already committed, so answering 500 would make the caller retry and write it twice. In-process writes (`UpdateOne` and the rest) return the stored row, as `GetOne` does without `WithReadHooks`. |
-| In-process reads (`ListAll`, `CountAll`, `GetOne`, `TypedQuery.Find`/`First`/`Count`) | every read hook, unless the caller opts in | Stored values are the right default for a Go API: read-modify-write, seed lookups and aggregates all need them. Pass `crud.WithReadHooks(ctx)` where rows are rendered to an end user: the read then runs the chain the HTTP route runs. `BeforeList` scopes `ListAll`, `CountAll` and the typed query, `BeforeGet` scopes `GetOne`, and AfterList/AfterGet mask the result. A before hook that errors fails the read. |
-| `_batch` requests | none: per-item Before/After* all fire | Each item runs its hooks before the batch tx commits. AfterGet runs over each item body after the commit, and is skipped entirely when the batch rolled back. |
-
-**Upsert and key-deriving hooks.** A `BeforeCreate` hook may derive or
-normalize the primary key that `UpsertOne` conflicts on (a slug from the
-title, a lowercased natural key). The upsert checks ownership, tenant and
-soft-delete against the key as the hooks left it, and the
-`ON CONFLICT DO UPDATE` itself only updates a row whose owner and tenant
-match the caller's and that is not soft-deleted, so a row another session
-commits mid-upsert is refused too. A refusal returns the same errors as a
-direct collision (`upsert: target row belongs to a different owner or
-tenant`, or the soft-delete one) and leaves the row untouched. `UpsertOne`
-also applies the belongs_to write check `CreateOne` and `UpdateOne` apply:
-an FK naming a parent the caller cannot read fails as not found.
-
-**Redaction implication.** A hook that masks a column protects every HTTP
-path that returns the row: List, Get, keyset pages, `?include=` children,
-`_events` deliveries, and create/update response bodies. Register it on
-BOTH `AfterGet` and `AfterList`; each path runs the one that matches the
-shape it serves, exactly as the entity's own routes do, so a mask that
-exists on only one surface has a gap on the paths that use the other. The
-in-process Go API still returns stored values unless the caller passes
-`crud.WithReadHooks(ctx)`; that is what makes read-modify-write, seed
-lookups and aggregates correct, and generated screens opt in.
-The same opt-in applies a `BeforeList`/`BeforeGet` scope, so a row the
-HTTP route hides is hidden from a rendered screen too.
-`TestReadHookParityCrud` (framework/crud) and `TestReadHookParityAdmin`
-(battery/admin) list every surface that serves a row; a new surface adds
-a case there. Generated screens read through entityui's hooked readers
-(`getRow`, `listRows`, …); a deliberate stored-value read lives in a
-function named `*Unhooked`, and the `hookedread` analyzer holds
-entityui and battery/admin to that.
-
-On `?include=`, a child hook may redact in place or by replacing a row
-with a projection; both are folded back into the attached row. Sorting
-`Results` is harmless: the order the client sees comes from the
-attachment the loader built, so a hook that sorts (correct on the
-child's own route) neither changes the include payload nor fails it.
-
-Rows are matched by primary key, so a projection may also reorder; the
-two together fold correctly. Keep the id when projecting: it is what
-identifies which attached row a replacement stands for.
-
-It may not change the row COUNT: the loader has already keyed each row
-to its parent, so a hook that drops rows fails the request rather than
-quietly serving the ones it tried to remove. Filter in the child's own
-`BeforeList` instead, which changes the query itself. Returning a row
-the query never produced, or returning one row more often than the query
-did, fails for the same reason.
-
-`?stream=true` still refuses when an `AfterList` hook is registered
-rather than bypassing it. The durable outbox row stores the unredacted
-record, since it is server-side state used for replay; redaction happens
-on the way out. `webhook.Bridge` POSTs to third-party URLs and has no
-handler to redact through, so pass `webhook.WithBridgeRedactor` if masked
-fields must not leave that way.
-
-If a value must never leave the server in raw form at all, mark it
-`Hidden`: that is enforced in the SQL projection, so no path can return
-it. Reserve `AfterGet`/`AfterList` masking plus `NoQuery` for values that
-may be shown in a reduced form on the paths listed above.
-
-Keep this matrix in mind when writing bulk operations or tests that
-assert side-effect counts.
+`SumAll` and `GroupCountAll` accept a column name or its configured JSON
+name. For example, with default casing, `total_cents` and `totalCents`
+select the same field. With read hooks enabled, aggregating a masked field
+or a collection with an `AfterList` hook returns `crud.ErrAggregateMasked`.
 
 ## Typed hooks
 
-For entities generated with `gofastr generate`, typed hook helpers
-hand you the concrete struct instead of `map[string]any`:
+For generated or custom Go structs, use the typed helpers instead of `map[string]any`:
 
 ```go
-framework.OnAfterCreate[Post](app, "posts",
-    func(ctx context.Context, p *Post) error {
-        log.Printf("created post %q", p.Title)
-        return nil
-    })
+framework.OnAfterCreate[Post](app, "posts", func(ctx context.Context, p *Post) error {
+    log.Printf("created post %q", p.Title)
+    return nil
+})
 ```
 
-Available helpers for write operations:
-
-- `OnBeforeCreate[T]`, `OnAfterCreate[T]`
-- `OnBeforeUpdate[T]`, `OnAfterUpdate[T]`
-- `OnBeforeDelete`, `OnAfterDelete` (ID is a string, no generic needed)
-
-`OnBeforeCreate[T]`/`OnBeforeUpdate[T]` mutations flow into the pending
-INSERT/UPDATE body. `OnAfterCreate[T]`/`OnAfterUpdate[T]` mutations cannot
-change the stored row (Create/Update has already committed it) but DO redact
-the response body: the hook payload is the live record the crud layer
-serialises, so `p.Secret = ""` masks it from the caller just like the untyped
-path. See "Redaction implication" below for the surfaces this covers.
-
-`T` may tag its fields in camelCase (`json:"isAdmin"`, what generated
-models use) or snake_case (`json:"is_admin"`): the payload is offered
-under both spellings, and a change lands back on the payload's own key.
-
-The body `OnBeforeCreate[T]`/`OnBeforeUpdate[T]` decode has already had
-its form values cleaned (entity-declarations.md, "Blank form values"),
-so a form post's `""`, `"2"` and `"true"` fit an `*int64` or `bool`
-field. A value that still does not fit `T` fails the write with a 400
-whose message says a value does not match its field's type. The
-`encoding/json` detail, which names your struct, stays in the Go error
-and never reaches the response.
-
-A JSON number in a `map[string]any` or `any` field of `T` arrives as an
-`int64` when it is an integer and a `float64` otherwise, and merges back
-into the body the same way, so an id above 2^53 survives the hook
-unrounded. Assert `.(int64)` on a nested integer, or switch over both.
-
-### Typed List and Get hooks
-
-`OnBeforeList` and `OnAfterList` work like their untyped counterparts
-but skip the `data.(type)` assertion because the payload is already
-`*hook.ListPayload`:
-
-```go
-import "github.com/DonaldMurillo/gofastr/framework/hook"
-
-// Scope reads to published posts for non-editors.
-framework.OnBeforeList(app, "posts",
-    func(ctx context.Context, p *hook.ListPayload) error {
-        if !isEditor(p.Request) {
-            p.AddWhere("status = $1", "published")
-        }
-        return nil
-    })
-
-// Redact a field after the rows are fetched.
-framework.OnAfterList(app, "posts",
-    func(ctx context.Context, p *hook.ListPayload) error {
-        for _, row := range p.Results {
-            delete(row, "internalNotes") // the internal_notes column
-        }
-        return nil
-    })
-```
-
-`OnBeforeGet` and `OnAfterGet` follow the same pattern with
-`*hook.GetPayload`:
-
-```go
-// Scope a single-row lookup to the caller's team.
-framework.OnBeforeGet(app, "posts",
-    func(ctx context.Context, p *hook.GetPayload) error {
-        team := teamOf(p.Request)
-        p.AddWhere("team_id = $1", team)
-        return nil
-    })
-
-// Redact a field on a single-row response.
-framework.OnAfterGet(app, "posts",
-    func(ctx context.Context, p *hook.GetPayload) error {
-        delete(p.Result, "internalNotes")
-        return nil
-    })
-```
-
-`p.ID` on a `GetPayload` is the id from the URL path. `p.Request` on
-both payload types is the live `*http.Request` so you can inspect
-headers, cookies, or auth context.
-
-Each typed helper wraps the underlying `HookRegistry`; typed and
-untyped hooks can coexist on the same entity in any registration order.
+- Write helpers: `OnBeforeCreate[T]`, `OnAfterCreate[T]`, `OnBeforeUpdate[T]`, `OnAfterUpdate[T]`, `OnBeforeDelete`, `OnAfterDelete`.
+- Read helpers: `OnBeforeList`, `OnAfterList`, `OnBeforeGet`, `OnAfterGet`.
+- `OnBefore*[T]` mutations write to the DB; `OnAfter*[T]` mutations run inside the transaction before commit (errors roll back) and redact the HTTP response body without altering the stored row. Both `camelCase` and `snake_case` `json` struct tags work.
 
 ## Pre-image access (old row before update/delete)
 
-`AfterUpdate` and `AfterDelete` hooks only receive the **new** state (or,
-for delete, just the id). To see what the row looked like *before* the
-change, for diffing, audit logs, or conditional side effects, read the
-pre-image the framework snapshots into `ctx` before the mutating
-statement runs:
+Inside `AfterUpdate` or `AfterDelete`, inspect the row's prior state using the pre-image helpers from `framework/crud`:
+
+- **`crud.AuditPreImageAs[T](ctx) (T, bool)`** (preferred): decodes into your struct with standard `json` tags.
+- **`crud.AuditPreImageSnakeFromContext(ctx) map[string]any`**: map keyed by `snake_case` DB column names.
+- **`crud.AuditPreImageFromContext(ctx) map[string]any`**: raw map keyed by the handler's `JSONCase` (`camelCase` by default—not `snake_case`).
+
+On Postgres the read that takes the pre-image locks the row (`SELECT ... FOR UPDATE`). A second writer of the same row waits there until the first commits, then reads what the first wrote, so its pre-image is never a value another writer already replaced. SQLite runs one writer at a time, so it needs no lock.
 
 ```go
-import "github.com/DonaldMurillo/gofastr/framework/crud"
-
-app.HookRegistry("tickets").RegisterHook(framework.AfterUpdate,
-    func(ctx context.Context, data any) error {
-        pre := crud.AuditPreImageSnakeFromContext(ctx) // snake_case keys
-        if pre != nil && pre["status_id"] != data.(map[string]any)["statusId"] {
-            return notifyStatusChange(ctx, pre["status_id"])
-        }
-        return nil
-    })
+pre := crud.AuditPreImageSnakeFromContext(ctx)
+if pre != nil && pre["status_id"] != data.(map[string]any)["statusId"] {
+    return notifyStatusChange(ctx, pre["status_id"])
+}
 ```
-
-`AuditPreImageFromContext`, `AuditPreImageAs[T]`, and
-`AuditPreImageSnakeFromContext` all return `nil` / zero-value / `false`
-when no pre-image was captured for the current context (e.g. the SELECT
-failed, or the hook fired outside `doUpdate`/`doDelete`); always check
-before indexing.
-
-### Casing contract: read this before using the raw map
-
-`crud.AuditPreImageFromContext(ctx)` keys its `map[string]any` by the
-**handler's configured `JSONCase`**, camelCase by default (`"statusId"`),
-because it's built from the same `scanRow`/`convertKey` pipeline as
-every CRUD response. This is **not** the same casing as the
-`BeforeCreate`/`BeforeUpdate` hook body, which the framework already
-converts back to snake_case (`"status_id"`) before hooks run.
-
-A hook that reads `pre["status_id"]` against a default (camelCase)
-handler gets `nil` back: no panic, no error, just a missing key.
-Casing-identical keys (`"version"`, `"key"`, …) happen to work under
-either casing, which is what makes the mismatch easy to miss in review
-and easy to reintroduce later. Two ways to avoid it entirely:
-
-- **`crud.AuditPreImageAs[T](ctx) (T, bool)`**: decodes the pre-image
-  into a struct with ordinary camelCase `json:"..."` tags, using the
-  same casing translation typed hooks (`framework.OnAfterUpdate[T]`
-  etc.) already use to decode their payload. Prefer this when a
-  generated entity struct is available.
-- **`crud.AuditPreImageSnakeFromContext(ctx) map[string]any`**: returns
-  the pre-image re-keyed to snake_case DB column names, for callers
-  that want plain map access without defining a struct.
-
-Only reach for the raw `crud.AuditPreImageFromContext` when you
-specifically need the handler's configured JSONCase (e.g. re-emitting
-the row shape a client would see, as the built-in audit-log battery
-does).
 
 ## Common mistakes
 
-- **Reading `crud.AuditPreImageFromContext(ctx)` with a snake_case key
-  (`pre["status_id"]`).** The raw map is keyed by the handler's
-  `JSONCase` (camelCase by default), not DB column names; see
-  "Casing contract" above. Use `AuditPreImageAs[T]` or
-  `AuditPreImageSnakeFromContext` instead.
-- **Calling `app.DB.ExecContext` from inside a hook.** That bypasses
-  the transaction. Use `TxFromContext` to get the active tx.
-- **Returning an error from an `AfterDelete` hook expecting the
-  delete to "stand".** It won't: `After*` errors roll back. If you
-  want a side effect that survives hook failure, do it after commit
-  (e.g. subscribe to the event bus from `EventStream`).
-- **Long-running work inside a hook.** Hooks hold the transaction
-  open. Push slow side effects onto a queue and ack quickly.
-- **Mutating `data` in an `AfterCreate`/`AfterUpdate` hook changes the
-  response, not the row.** The post-write record IS the response body, so
-  clearing a field there redacts it from what the caller reads; this is the
-  supported way to mask a create/update response, and it behaves identically
-  for typed hooks (`OnAfterCreate[T]`/`OnAfterUpdate[T]`) and untyped ones.
-  Create/Update have already committed the row, though, so the mutation cannot
-  change what is stored; if you need to alter the stored value, do it in a
-  `BeforeCreate`/`BeforeUpdate` hook before the INSERT/UPDATE runs.
+- **Indexing `crud.AuditPreImageFromContext(ctx)` with `snake_case` keys.** It uses the handler's `JSONCase` (`camelCase` by default). Use `AuditPreImageAs[T]` or `AuditPreImageSnakeFromContext`.
+- **Using `app.DB.ExecContext` inside a hook.** That bypasses the write transaction—use `framework.TxFromContext(ctx)`.
+- **Expecting an `AfterDelete` error to keep the delete.** `After*` errors roll back the transaction; run non-atomic side effects via `EventStream` subscribers after commit.
+- **Doing slow network I/O inside a hook.** Hooks hold the DB transaction open—enqueue slow work onto a background queue.
+- **Expecting `AfterCreate`/`AfterUpdate` mutations to change stored columns.** Those mutations redact the response body only; modify stored values in `BeforeCreate`/`BeforeUpdate`.
+- **Using `AfterList` to filter out rows.** `AfterList` must keep the row count unchanged; put visibility filters in `BeforeList`.

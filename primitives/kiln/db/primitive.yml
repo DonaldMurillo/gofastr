@@ -1,0 +1,75 @@
+primitive: kiln.db
+summary: Ephemeral per-session SQLite lifecycle, additive schema alignment, full table drops, and table rebuilds for Kiln build mode.
+code:
+  - kiln/db/
+invariants:
+  - id: session-db-owner-only
+    rule: EphemeralSQLite seeds the SQLite database file 0600 before sql.Open so session state and WAL sidecars stay owner-only.
+    enforced_by:
+      - test: kiln/db.TestSessionDBOwnerOnly
+  - id: defer-dangling-relations
+    rule: Migrate strips ManyToOne relations pointing at unregistered entities on the transient rebuild registry so forward-referenced edits do not fail live rebuilds.
+    enforced_by:
+      - test: kiln/db.TestMigrateDefersDanglingBelongsTo
+  - id: sql-identifiers-and-defaults-escaped
+    rule: Table and column DDL validates identifiers with query.SafeIdent, quotes them with query.QuoteFolded, and renders column DEFAULT literals through migrate.SQLDefault.
+    enforced_by:
+      - test: kiln/db.TestMigrateValidatesIdentifiers
+      - test: kiln/db.TestAlterTableQuotesHostileIdentifiers
+      - test: kiln/db.TestSQLDefaultRendersOneLiteral
+      - test: kiln/db.TestAlterAddColumnEscapesHostileDefault
+  - id: drop-all-tables-handles-fk-cycles
+    rule: DropAllTables drops every user table on one connection with foreign_keys off so foreign-key cycles drop cleanly, then restores foreign_keys before releasing the connection.
+    enforced_by:
+      - test: kiln/db.TestDropAllTablesDropsACycle
+      - test: kiln/db.TestDropAllTablesReportsFailure
+  - id: rebuild-restores-table-on-failure
+    rule: RebuildTable renames the old table aside under foreign_keys=0 and legacy_alter_table=1, drops explicit indexes, recreates the table, copies shared columns atomically, and restores the original table and indexes wrapping ErrTableRestored on any post-rename failure.
+    enforced_by:
+      - test: kiln/db.TestRebuildRefusalPutsTableBack
+      - test: kiln/live.TestDeleteUniqueFieldRebuildsTable
+  - id: converge-ends-in-a-fresh-migration
+    rule: Converge compares the tables the old and new registries declare and leaves the columns, foreign keys, unique keys and tables a migration of an empty database creates, rows kept, or leaves every table as it was. Two differences wait for the next reload, a field made required and a foreign key added to a table whose rows the rebuilt one refuses.
+    enforced_by:
+      - test: kiln/live.TestEditLeavesTheReloadedDatabase
+      - test: kiln/live.TestCreatesSurviveParentDelete
+      - test: kiln/live.TestLateParentGetsItsForeignKey
+      - test: kiln/live.TestPivotTableGoesWithItsRelation
+      - test: kiln/live.TestRenamedTableKeepsCRUDRows
+      - test: kiln/live.TestRefusedRenameRestoresEveryTable
+  - id: refused-edit-adds-nothing
+    rule: An edit Converge refuses leaves no table it added. A failed rebuild drops every table the new registry declares and the database lacked, keeps the ones that were there, and puts back a table the edit moved another entity's rows into without the columns and indexes the move gave it.
+    enforced_by:
+      - test: kiln/live.TestRefusedEditAddsNothing
+  - id: rows-without-a-required-value-move
+    rule: A table Converge rebuilds leaves a required column nullable while a row it moves has no value for it, and gives every other required column its NOT NULL.
+    enforced_by:
+      - test: kiln/live.TestRowsWithoutARequiredValueLockNoEdit
+  - id: rows-without-a-parent-hold-back-their-key
+    rule: A table Converge rebuilds gets no foreign key for a belongs-to relation while one of its rows names a parent that is not there. The row stays, the table's other keys are added, and the registry keeps the relation, so the next rebuild whose rows fit or a reload adds the key.
+    enforced_by:
+      - test: kiln/db.TestOrphanRowsWaitForTheirForeignKey
+  - id: column-names-compare-without-case
+    rule: Migrate matches a field to its column without regard to ASCII case and refuses an entity with two fields naming one column.
+    enforced_by:
+      - test: kiln/live.TestFieldRepeatedInAnotherCaseIsRefused
+  - id: pragma-restore-discards-unconfirmed-conn
+    rule: DropAllTables and onAlterConn read back restored foreign_keys and legacy_alter_table pragmas and poison the connection with driver.ErrBadConn if restoration cannot be confirmed.
+    judge: Does this change return a pooled SQLite connection after toggling foreign_keys or legacy_alter_table without restoring, reading back, and discarding the connection on mismatch?
+decisions:
+  - id: drop-column-falls-back-to-rebuild
+    date: 2026-12-19
+    status: accepted
+    decision: DropColumns rolls back its transaction and delegates to RebuildTable on the first SQLite DROP COLUMN refusal rather than leaving partial column drops.
+    rejected:
+      - option: Commit earlier drops and return an error on UNIQUE, indexed, or FK columns.
+        why: Partial drops leave the table schema split between old and new world states.
+    upholds: [rebuild-restores-table-on-failure]
+  - id: legacy-alter-table-during-rebuild
+    date: 2026-12-19
+    status: accepted
+    decision: RebuildTable enables legacy_alter_table while renaming the old table aside so foreign-key REFERENCES clauses in other tables keep pointing at the original table name.
+    rejected:
+      - option: Rename the table with default SQLite ALTER TABLE behavior.
+        why: SQLite rewrites referencing tables' REFERENCES clauses to the temporary aside name, breaking them when aside is dropped.
+    upholds: [rebuild-restores-table-on-failure]

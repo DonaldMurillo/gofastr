@@ -1,0 +1,949 @@
+{
+  "scenario": {
+    "name": "collab-docs",
+    "description": "60 list clients with 20 writers at 1/s; 40 document clients on 8 documents, one editor per document saving a snapshot every 250ms, every document client posting its caret every 100ms",
+    "writers": 20,
+    "write_rate": 1,
+    "doc_clients": true,
+    "doc_edit_rate": 4,
+    "cursor_rate": 10
+  },
+  "label": "baseline",
+  "delivery": "baseline",
+  "status": "ok",
+  "warnings": [
+    "other processes on the host used 6.2 of 16 cores on average during the window, so the SUT and the load generator shared the machine"
+  ],
+  "limits": {
+    "gomaxprocs": 2,
+    "gomemlimit": "128MiB",
+    "memory_cap_bytes": 1073741824,
+    "memory_cap_enforced": true,
+    "memory_cap_peak_commit": 84385792
+  },
+  "window_seconds": 29.9964218,
+  "drain_seconds": 1.0044384,
+  "server": {
+    "gomaxprocs": 2,
+    "gomemlimit": 134217728,
+    "cpu_cores_avg": 0.3728481112209519,
+    "cpu_cores_max": 0.5781011244235613,
+    "peak_rss": 58970112,
+    "peak_private": 84385792,
+    "rss_end": 58957824,
+    "heap_end": 11226392,
+    "goroutines_start": 436,
+    "goroutines_end": 430,
+    "alloc_bytes_per_s": 15183158.412581064,
+    "mallocs_per_s": 171126.67751591624,
+    "gc_count": 47,
+    "gc_pause_total_ms": 6.1584,
+    "gc_pause_p50_us": 0.064,
+    "gc_pause_p99_us": 1048.576,
+    "gc_pause_max_us": 1048.576
+  },
+  "db": {
+    "queries": 20591,
+    "execs": 1557,
+    "prepares": 0,
+    "begins": 599,
+    "commits": 599,
+    "rollbacks": 0,
+    "statements_per_s": 738.3547326968179,
+    "statements_per_write": 14.197435897435897,
+    "prepares_per_write": 0
+  },
+  "push": {
+    "events": 13557,
+    "pushes": 60048,
+    "push_bytes": 4949784,
+    "dropped": 0,
+    "audience_queries": 13557,
+    "pushes_per_write": 38.49230769230769
+  },
+  "wire": {
+    "down_bytes": 37362053,
+    "up_bytes": 10824126,
+    "down_bytes_per_s": 1245550.3276060747,
+    "up_bytes_per_s": 360847.2394530737
+  },
+  "latency_ms": {
+    "cursor_post": {
+      "n": 12000,
+      "mean": 1.368,
+      "p50": 1.002,
+      "p95": 4.001,
+      "p99": 9.736,
+      "max": 33.068
+    },
+    "doc_read": {
+      "n": 3840,
+      "mean": 2.91,
+      "p50": 2.002,
+      "p95": 7.913,
+      "p99": 15.303,
+      "max": 52.566
+    },
+    "doc_save": {
+      "n": 960,
+      "mean": 2.087,
+      "p50": 1.559,
+      "p95": 5.002,
+      "p99": 10.581,
+      "max": 19.756
+    },
+    "mutation": {
+      "n": 600,
+      "mean": 1.881,
+      "p50": 1.173,
+      "p95": 4.999,
+      "p99": 9.306,
+      "max": 25.992
+    },
+    "time_to_doc_notice": {
+      "n": 3840,
+      "mean": 2.357,
+      "p50": 1.715,
+      "p95": 6,
+      "p99": 12.427,
+      "max": 20.755
+    },
+    "time_to_visible_cursor": {
+      "n": 50400,
+      "mean": 1.834,
+      "p50": 1.184,
+      "p95": 5,
+      "p99": 10.069,
+      "max": 33.068
+    },
+    "time_to_visible_doc": {
+      "n": 3840,
+      "mean": 5.29,
+      "p50": 4.002,
+      "p95": 14.001,
+      "p99": 25.112,
+      "max": 56.601
+    },
+    "time_to_visible_issue": {
+      "n": 4320,
+      "mean": 2.206,
+      "p50": 1.609,
+      "p95": 5.997,
+      "p99": 10.744,
+      "max": 27.995
+    }
+  },
+  "deliveries": {
+    "expected": 4752,
+    "delivered": 4752,
+    "missed": 0,
+    "missed_in_reconnect_gap": 0,
+    "missed_slow_client": 0,
+    "duplicates": 0,
+    "unauthorized": 0,
+    "misrouted": 0,
+    "dependent_rows": 1552,
+    "doc_expected": 4224,
+    "doc_delivered": 4224,
+    "cursor_expected": 55440,
+    "cursor_delivered": 55440
+  },
+  "mutations": {
+    "attempted": 1560,
+    "ok": 1560,
+    "failed": 0,
+    "conflicts": 0,
+    "skipped_busy": 0,
+    "cursor_failed": 0
+  },
+  "queries": {
+    "attempted": 0,
+    "failed": 0,
+    "rows": 0,
+    "rows_outside_scope": 0,
+    "rows_failing_view_filter": 0,
+    "bytes_avg": 0
+  },
+  "convergence": {
+    "clients": 100,
+    "converged": 100,
+    "not_converged": 0,
+    "not_converged_slow": 0,
+    "mismatched_rows": 0
+  },
+  "loadgen": {
+    "host_cpus": 16,
+    "cpu_cores_avg": 0.12769509011469019,
+    "cpu_cores_max": 0.31228982894512,
+    "peak_rss": 109125632,
+    "schedule_lag_ms": {
+      "n": 14916,
+      "mean": 0.655,
+      "p50": 0.497,
+      "p95": 1.41,
+      "p99": 4.001,
+      "max": 24.56
+    },
+    "saturated": false,
+    "host_busy_cores_avg": 6.651998238632764,
+    "other_processes_cores_avg": 6.151455037297122
+  },
+  "per_second": [
+    {
+      "t": -3.5,
+      "sut": {
+        "cpu_seconds": 0.296875,
+        "rss": 49094656,
+        "peak_rss": 49098752,
+        "private": 77533184
+      },
+      "loadgen": {
+        "cpu_seconds": 9.859375,
+        "rss": 85729280,
+        "peak_rss": 104202240,
+        "private": 125083648
+      },
+      "host": {
+        "busy_seconds": 1870200.171875,
+        "total_seconds": 6300430
+      },
+      "down_bytes": 3902440,
+      "up_bytes": 71068
+    },
+    {
+      "t": -2.499,
+      "sut": {
+        "cpu_seconds": 0.546875,
+        "rss": 53116928,
+        "peak_rss": 53121024,
+        "private": 80621568
+      },
+      "loadgen": {
+        "cpu_seconds": 9.921875,
+        "rss": 49336320,
+        "peak_rss": 104202240,
+        "private": 87662592
+      },
+      "host": {
+        "busy_seconds": 1870210.421875,
+        "total_seconds": 6300445.984375
+      },
+      "down_bytes": 4515188,
+      "up_bytes": 250936
+    },
+    {
+      "t": -1.5,
+      "sut": {
+        "cpu_seconds": 0.953125,
+        "rss": 56094720,
+        "peak_rss": 56098816,
+        "private": 82800640
+      },
+      "loadgen": {
+        "cpu_seconds": 9.953125,
+        "rss": 50610176,
+        "peak_rss": 104202240,
+        "private": 89169920
+      },
+      "host": {
+        "busy_seconds": 1870219.296875,
+        "total_seconds": 6300462
+      },
+      "down_bytes": 5742435,
+      "up_bytes": 611015
+    },
+    {
+      "t": -0.499,
+      "sut": {
+        "cpu_seconds": 1.375,
+        "rss": 57368576,
+        "peak_rss": 57372672,
+        "private": 83853312
+      },
+      "loadgen": {
+        "cpu_seconds": 10.015625,
+        "rss": 51376128,
+        "peak_rss": 104202240,
+        "private": 89956352
+      },
+      "host": {
+        "busy_seconds": 1870229.171875,
+        "total_seconds": 6300478
+      },
+      "down_bytes": 6977791,
+      "up_bytes": 971602
+    },
+    {
+      "t": 0.5,
+      "sut": {
+        "cpu_seconds": 1.703125,
+        "rss": 57618432,
+        "peak_rss": 57622528,
+        "private": 83861504
+      },
+      "loadgen": {
+        "cpu_seconds": 10.125,
+        "rss": 53268480,
+        "peak_rss": 104202240,
+        "private": 91873280
+      },
+      "host": {
+        "busy_seconds": 1870238.21875,
+        "total_seconds": 6300494
+      },
+      "down_bytes": 8230197,
+      "up_bytes": 1332203
+    },
+    {
+      "t": 1.501,
+      "sut": {
+        "cpu_seconds": 2.03125,
+        "rss": 57856000,
+        "peak_rss": 58306560,
+        "private": 83927040
+      },
+      "loadgen": {
+        "cpu_seconds": 10.21875,
+        "rss": 55451648,
+        "peak_rss": 104202240,
+        "private": 94208000
+      },
+      "host": {
+        "busy_seconds": 1870247.25,
+        "total_seconds": 6300510
+      },
+      "down_bytes": 9475945,
+      "up_bytes": 1692824
+    },
+    {
+      "t": 2.501,
+      "sut": {
+        "cpu_seconds": 2.5625,
+        "rss": 57864192,
+        "peak_rss": 58306560,
+        "private": 83861504
+      },
+      "loadgen": {
+        "cpu_seconds": 10.34375,
+        "rss": 56614912,
+        "peak_rss": 104202240,
+        "private": 95395840
+      },
+      "host": {
+        "busy_seconds": 1870259,
+        "total_seconds": 6300526
+      },
+      "down_bytes": 10728655,
+      "up_bytes": 2058446
+    },
+    {
+      "t": 3.5,
+      "sut": {
+        "cpu_seconds": 2.953125,
+        "rss": 57929728,
+        "peak_rss": 58306560,
+        "private": 83861504
+      },
+      "loadgen": {
+        "cpu_seconds": 10.421875,
+        "rss": 59781120,
+        "peak_rss": 104202240,
+        "private": 98451456
+      },
+      "host": {
+        "busy_seconds": 1870268.765625,
+        "total_seconds": 6300542
+      },
+      "down_bytes": 11974367,
+      "up_bytes": 2414036
+    },
+    {
+      "t": 4.501,
+      "sut": {
+        "cpu_seconds": 3.4375,
+        "rss": 57978880,
+        "peak_rss": 58306560,
+        "private": 83861504
+      },
+      "loadgen": {
+        "cpu_seconds": 10.578125,
+        "rss": 60502016,
+        "peak_rss": 104202240,
+        "private": 99262464
+      },
+      "host": {
+        "busy_seconds": 1870279.734375,
+        "total_seconds": 6300558
+      },
+      "down_bytes": 13203944,
+      "up_bytes": 2774637
+    },
+    {
+      "t": 5.501,
+      "sut": {
+        "cpu_seconds": 3.96875,
+        "rss": 58052608,
+        "peak_rss": 58306560,
+        "private": 83910656
+      },
+      "loadgen": {
+        "cpu_seconds": 10.75,
+        "rss": 64266240,
+        "peak_rss": 104202240,
+        "private": 103161856
+      },
+      "host": {
+        "busy_seconds": 1870289.4375,
+        "total_seconds": 6300574
+      },
+      "down_bytes": 14434013,
+      "up_bytes": 3144412
+    },
+    {
+      "t": 6.501,
+      "sut": {
+        "cpu_seconds": 4.375,
+        "rss": 58118144,
+        "peak_rss": 58306560,
+        "private": 83910656
+      },
+      "loadgen": {
+        "cpu_seconds": 10.890625,
+        "rss": 65114112,
+        "peak_rss": 104202240,
+        "private": 103890944
+      },
+      "host": {
+        "busy_seconds": 1870294.4375,
+        "total_seconds": 6300590
+      },
+      "down_bytes": 15687339,
+      "up_bytes": 3495899
+    },
+    {
+      "t": 7.501,
+      "sut": {
+        "cpu_seconds": 4.71875,
+        "rss": 58216448,
+        "peak_rss": 58306560,
+        "private": 83910656
+      },
+      "loadgen": {
+        "cpu_seconds": 11.109375,
+        "rss": 67342336,
+        "peak_rss": 104202240,
+        "private": 106143744
+      },
+      "host": {
+        "busy_seconds": 1870300.171875,
+        "total_seconds": 6300606
+      },
+      "down_bytes": 16934591,
+      "up_bytes": 3856760
+    },
+    {
+      "t": 8.501,
+      "sut": {
+        "cpu_seconds": 5.265625,
+        "rss": 58667008,
+        "peak_rss": 58671104,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 11.34375,
+        "rss": 67989504,
+        "peak_rss": 104202240,
+        "private": 106717184
+      },
+      "host": {
+        "busy_seconds": 1870312.6875,
+        "total_seconds": 6300621.953125
+      },
+      "down_bytes": 18189013,
+      "up_bytes": 4217781
+    },
+    {
+      "t": 9.501,
+      "sut": {
+        "cpu_seconds": 5.84375,
+        "rss": 58695680,
+        "peak_rss": 58699776,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 11.46875,
+        "rss": 71237632,
+        "peak_rss": 104202240,
+        "private": 110018560
+      },
+      "host": {
+        "busy_seconds": 1870323.984375,
+        "total_seconds": 6300638
+      },
+      "down_bytes": 19436843,
+      "up_bytes": 4578822
+    },
+    {
+      "t": 10.503,
+      "sut": {
+        "cpu_seconds": 6.203125,
+        "rss": 58703872,
+        "peak_rss": 58707968,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 11.546875,
+        "rss": 71516160,
+        "peak_rss": 104202240,
+        "private": 110231552
+      },
+      "host": {
+        "busy_seconds": 1870333,
+        "total_seconds": 6300654.203125
+      },
+      "down_bytes": 20667344,
+      "up_bytes": 4939873
+    },
+    {
+      "t": 11.502,
+      "sut": {
+        "cpu_seconds": 6.625,
+        "rss": 58707968,
+        "peak_rss": 58712064,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 11.65625,
+        "rss": 74821632,
+        "peak_rss": 104202240,
+        "private": 113590272
+      },
+      "host": {
+        "busy_seconds": 1870346.859375,
+        "total_seconds": 6300670.109375
+      },
+      "down_bytes": 21902829,
+      "up_bytes": 5301014
+    },
+    {
+      "t": 12.501,
+      "sut": {
+        "cpu_seconds": 7.015625,
+        "rss": 58716160,
+        "peak_rss": 58720256,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 11.6875,
+        "rss": 75001856,
+        "peak_rss": 104202240,
+        "private": 113778688
+      },
+      "host": {
+        "busy_seconds": 1870357.75,
+        "total_seconds": 6300686
+      },
+      "down_bytes": 23159231,
+      "up_bytes": 5662425
+    },
+    {
+      "t": 13.5,
+      "sut": {
+        "cpu_seconds": 7.4375,
+        "rss": 58720256,
+        "peak_rss": 58724352,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 11.84375,
+        "rss": 77459456,
+        "peak_rss": 104202240,
+        "private": 116121600
+      },
+      "host": {
+        "busy_seconds": 1870368.46875,
+        "total_seconds": 6300702
+      },
+      "down_bytes": 24409003,
+      "up_bytes": 6023866
+    },
+    {
+      "t": 14.501,
+      "sut": {
+        "cpu_seconds": 7.703125,
+        "rss": 58740736,
+        "peak_rss": 58744832,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 12.15625,
+        "rss": 79675392,
+        "peak_rss": 104202240,
+        "private": 118390784
+      },
+      "host": {
+        "busy_seconds": 1870373.3125,
+        "total_seconds": 6300717.9375
+      },
+      "down_bytes": 25665931,
+      "up_bytes": 6385307
+    },
+    {
+      "t": 15.5,
+      "sut": {
+        "cpu_seconds": 7.953125,
+        "rss": 58765312,
+        "peak_rss": 58769408,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 12.28125,
+        "rss": 79798272,
+        "peak_rss": 104202240,
+        "private": 118472704
+      },
+      "host": {
+        "busy_seconds": 1870375.953125,
+        "total_seconds": 6300734
+      },
+      "down_bytes": 26915866,
+      "up_bytes": 6746728
+    },
+    {
+      "t": 16.501,
+      "sut": {
+        "cpu_seconds": 8.203125,
+        "rss": 58793984,
+        "peak_rss": 58798080,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 12.484375,
+        "rss": 83755008,
+        "peak_rss": 104202240,
+        "private": 122380288
+      },
+      "host": {
+        "busy_seconds": 1870381.546875,
+        "total_seconds": 6300750
+      },
+      "down_bytes": 28149587,
+      "up_bytes": 7117734
+    },
+    {
+      "t": 17.501,
+      "sut": {
+        "cpu_seconds": 8.59375,
+        "rss": 58798080,
+        "peak_rss": 58802176,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 12.609375,
+        "rss": 83845120,
+        "peak_rss": 104202240,
+        "private": 122478592
+      },
+      "host": {
+        "busy_seconds": 1870389.53125,
+        "total_seconds": 6300766
+      },
+      "down_bytes": 29383554,
+      "up_bytes": 7469610
+    },
+    {
+      "t": 18.501,
+      "sut": {
+        "cpu_seconds": 8.859375,
+        "rss": 58802176,
+        "peak_rss": 58806272,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 12.703125,
+        "rss": 85135360,
+        "peak_rss": 104202240,
+        "private": 123707392
+      },
+      "host": {
+        "busy_seconds": 1870392.453125,
+        "total_seconds": 6300782
+      },
+      "down_bytes": 30640622,
+      "up_bytes": 7831051
+    },
+    {
+      "t": 19.501,
+      "sut": {
+        "cpu_seconds": 9.234375,
+        "rss": 58830848,
+        "peak_rss": 58834944,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 12.796875,
+        "rss": 90001408,
+        "peak_rss": 104202240,
+        "private": 128827392
+      },
+      "host": {
+        "busy_seconds": 1870395.09375,
+        "total_seconds": 6300798
+      },
+      "down_bytes": 31890499,
+      "up_bytes": 8192462
+    },
+    {
+      "t": 20.5,
+      "sut": {
+        "cpu_seconds": 9.4375,
+        "rss": 58847232,
+        "peak_rss": 58851328,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13,
+        "rss": 90034176,
+        "peak_rss": 104202240,
+        "private": 128843776
+      },
+      "host": {
+        "busy_seconds": 1870397.34375,
+        "total_seconds": 6300813.953125
+      },
+      "down_bytes": 33146761,
+      "up_bytes": 8553873
+    },
+    {
+      "t": 21.501,
+      "sut": {
+        "cpu_seconds": 9.796875,
+        "rss": 58859520,
+        "peak_rss": 58863616,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.125,
+        "rss": 90103808,
+        "peak_rss": 104202240,
+        "private": 128843776
+      },
+      "host": {
+        "busy_seconds": 1870399.5,
+        "total_seconds": 6300829.96875
+      },
+      "down_bytes": 34396509,
+      "up_bytes": 8915314
+    },
+    {
+      "t": 22.501,
+      "sut": {
+        "cpu_seconds": 10.140625,
+        "rss": 58867712,
+        "peak_rss": 58871808,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.234375,
+        "rss": 95600640,
+        "peak_rss": 104202240,
+        "private": 134688768
+      },
+      "host": {
+        "busy_seconds": 1870403.734375,
+        "total_seconds": 6300845.90625
+      },
+      "down_bytes": 35630718,
+      "up_bytes": 9276725
+    },
+    {
+      "t": 23.501,
+      "sut": {
+        "cpu_seconds": 10.5,
+        "rss": 58875904,
+        "peak_rss": 58880000,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.328125,
+        "rss": 96149504,
+        "peak_rss": 104202240,
+        "private": 135204864
+      },
+      "host": {
+        "busy_seconds": 1870409.046875,
+        "total_seconds": 6300862
+      },
+      "down_bytes": 36864845,
+      "up_bytes": 9638124
+    },
+    {
+      "t": 24.501,
+      "sut": {
+        "cpu_seconds": 10.78125,
+        "rss": 58888192,
+        "peak_rss": 58892288,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.390625,
+        "rss": 96305152,
+        "peak_rss": 104202240,
+        "private": 135204864
+      },
+      "host": {
+        "busy_seconds": 1870413.59375,
+        "total_seconds": 6300878
+      },
+      "down_bytes": 38121629,
+      "up_bytes": 9999513
+    },
+    {
+      "t": 25.501,
+      "sut": {
+        "cpu_seconds": 11.03125,
+        "rss": 58904576,
+        "peak_rss": 58908672,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.5,
+        "rss": 100540416,
+        "peak_rss": 104202240,
+        "private": 139235328
+      },
+      "host": {
+        "busy_seconds": 1870417.84375,
+        "total_seconds": 6300893.9375
+      },
+      "down_bytes": 39371678,
+      "up_bytes": 10360922
+    },
+    {
+      "t": 26.5,
+      "sut": {
+        "cpu_seconds": 11.453125,
+        "rss": 58916864,
+        "peak_rss": 58920960,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.59375,
+        "rss": 101924864,
+        "peak_rss": 104202240,
+        "private": 140644352
+      },
+      "host": {
+        "busy_seconds": 1870420.25,
+        "total_seconds": 6300910
+      },
+      "down_bytes": 40630066,
+      "up_bytes": 10722331
+    },
+    {
+      "t": 27.501,
+      "sut": {
+        "cpu_seconds": 11.859375,
+        "rss": 58945536,
+        "peak_rss": 58949632,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.65625,
+        "rss": 102010880,
+        "peak_rss": 104202240,
+        "private": 140718080
+      },
+      "host": {
+        "busy_seconds": 1870423.046875,
+        "total_seconds": 6300925.921875
+      },
+      "down_bytes": 41880079,
+      "up_bytes": 11083710
+    },
+    {
+      "t": 28.501,
+      "sut": {
+        "cpu_seconds": 12.21875,
+        "rss": 58957824,
+        "peak_rss": 58961920,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.75,
+        "rss": 102612992,
+        "peak_rss": 104202240,
+        "private": 141242368
+      },
+      "host": {
+        "busy_seconds": 1870427.15625,
+        "total_seconds": 6300941.984375
+      },
+      "down_bytes": 43113796,
+      "up_bytes": 11445099
+    },
+    {
+      "t": 29.5,
+      "sut": {
+        "cpu_seconds": 12.515625,
+        "rss": 58957824,
+        "peak_rss": 58961920,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.828125,
+        "rss": 108806144,
+        "peak_rss": 108810240,
+        "private": 147525632
+      },
+      "host": {
+        "busy_seconds": 1870431.125,
+        "total_seconds": 6300958
+      },
+      "down_bytes": 44347841,
+      "up_bytes": 11806518
+    },
+    {
+      "t": 30.5,
+      "sut": {
+        "cpu_seconds": 12.640625,
+        "rss": 58966016,
+        "peak_rss": 58970112,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.953125,
+        "rss": 109117440,
+        "peak_rss": 109121536,
+        "private": 147927040
+      },
+      "host": {
+        "busy_seconds": 1870433.8125,
+        "total_seconds": 6300973.875
+      },
+      "down_bytes": 44965041,
+      "up_bytes": 11987249
+    },
+    {
+      "t": 31.007,
+      "sut": {
+        "cpu_seconds": 12.640625,
+        "rss": 58966016,
+        "peak_rss": 58970112,
+        "private": 84385792
+      },
+      "loadgen": {
+        "cpu_seconds": 13.953125,
+        "rss": 109121536,
+        "peak_rss": 109125632,
+        "private": 147927040
+      },
+      "host": {
+        "busy_seconds": 1870434.625,
+        "total_seconds": 6300982
+      },
+      "down_bytes": 44965041,
+      "up_bytes": 11987249
+    }
+  ]
+}

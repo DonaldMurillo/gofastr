@@ -10,6 +10,7 @@ app:
   static_dir: public
   locale_prefixes: true
   llm_md: true
+  entity_llm_md: true
   pwa:
     enabled: true
     short_name: Union
@@ -71,6 +72,8 @@ entities:
   # Relations, cursors, indices, MCP and a public read.
   - name: authors
     crud: true
+    access:
+      read: authors:read
     fields:
       - name: email
         type: string
@@ -126,7 +129,6 @@ entities:
         entity: posts
         foreign_key: post_id
 
-  # A composite key of two foreign keys, owned per user.
   - name: students
     crud: true
     primary_key: [code]
@@ -147,10 +149,12 @@ entities:
       - name: title
         type: string
         required: true
+  # A composite key of the owner and two foreign keys: each user's
+  # enrollments are their own rows, so two users enroll the same pair.
   - name: enrollments
     crud: true
     owner_field: user_id
-    primary_key: [student_id, course_id]
+    primary_key: [user_id, student_id, course_id]
     fields:
       - name: student_id
         type: string
@@ -176,10 +180,11 @@ entities:
   # A composite key whose values need escaping. It sorts first among the
   # entities with a create screen, so the generated e2e test runs its
   # create-read-update-delete pass on it, creating with the first enum
-  # value: the comma must survive reading the record's id back.
+  # value: the comma must survive reading the record's id back. It is
+  # not owner-scoped: an owner-scoped key must hold the owner, and the
+  # edit-screen probe keys bookings on these two columns.
   - name: bookings
     crud: true
-    owner_field: user_id
     primary_key: [student_id, course_id]
     fields:
       - name: student_id
@@ -192,9 +197,7 @@ entities:
       - name: grade
         type: string
         required: true
-      - name: contact_email
-        type: string
-      - name: user_id
+      - name: contact_note
         type: string
 
   # A state machine with a stamp and a system move, display views and
@@ -253,6 +256,8 @@ entities:
         order: 1
       columns: [number, amount, status, due_on]
       views:
+        - key: mine
+          label: Mine
         - key: open
           label: Open
           where: 'status = "open"'
@@ -319,12 +324,14 @@ entities:
   # /api/blog_post, and the generated CLI and SDK must call that route.
   - name: BlogPost
     crud: true
+    strict_input: true
     fields:
       - name: title
         type: string
 
   # Per-verb roles on an owned entity.
   - name: notes
+    # The SDK's Go target also emits NotesRepo and its Local/Remote adapters.
     crud: true
     owner_field: user_id
     access:
@@ -454,6 +461,25 @@ entities:
         type: int
       - name: label
         type: string
+  # Headless: no CRUD routes, read in process through a crud.Reader.
+  - name: audit_entries
+    exposure:
+      crud: false
+      reader: true
+    fields:
+      - name: action
+        type: string
+        required: true
+  # A file named after either would be a Windows-only file and a test; the
+  # seed below fails the boot when one is not in the app.
+  - name: maintenance_windows
+    fields:
+      - name: title
+        type: string
+  - name: load_test
+    fields:
+      - name: title
+        type: string
 
 screens:
   # Plain blocks, node blocks, an island, a widget with a client action,
@@ -533,6 +559,7 @@ screens:
               cta_href: /signup
               secondary_text: Pricing
               secondary_href: /pricing
+              image: https://example.com/union-hero.png
           - kind: section
             props:
               heading: What it covers
@@ -548,6 +575,37 @@ screens:
                   text: Moves with stamps.
           - kind: markdown
             text: "## Union\n\nA **markdown** block with a list:\n\n- one\n- two"
+          - kind: divider
+          - kind: callout
+            props:
+              title: Heads up
+            text: The callout block draws a ui.Callout.
+  # Catalog kinds spelled `type:` read as `kind:`. `type: section` is the
+  # exception: with children it is the node renderer's plain <section>.
+  - name: type_spelled
+    route: /type-spelled
+    title: Type spelled
+    body:
+      - type: page_header
+        props:
+          title: Type spelled
+      - type: card
+        props:
+          heading: A card
+        children:
+          - type: paragraph
+            text: Inside the card.
+      - type: section
+        children:
+          - type: paragraph
+            text: Inside the section.
+      # Text-only bare tags: type: section draws a plain <section>, and
+      # every other tag (header here) a div; pack keeps both.
+      - type: section
+        class: lead
+        text: A plain section with text.
+      - type: header
+        text: A header drawn as a div.
   # Control blocks: a form with every input kind, tables, a list, a
   # button and a link group.
   - name: contact
@@ -556,7 +614,9 @@ screens:
     body:
       - kind: custom_form
         props:
+          # A screen answers GET only: a POST here would always 405.
           action: /contact
+          method: get
           submit: Send
         children:
           - kind: text_field
@@ -647,9 +707,10 @@ screens:
       - kind: login_form
         text: Sign in to Union
         props:
-          action: /auth/login
+          action: /account/login
           next: /app
           register_href: /signup
+          forgot_href: /forgot-password
   - name: signup
     route: /signup
     layout: marketing
@@ -658,7 +719,7 @@ screens:
       - kind: signup_form
         text: Create your Union account
         props:
-          action: /auth/register
+          action: /account/register
           next: /app
           login_href: /login
 
@@ -691,17 +752,64 @@ screens:
                 entity: invoices
                 agg: count
                 filter: status=open
+          - kind: stat_card
+            props:
+              label: Large unpaid
+              source:
+                entity: invoices
+                agg: count
+                filter: 'status in ["draft", "open"] and amount >= 1000'
+          # created_at is a column entity.Define adds, not a spec field:
+          # the load and the boot check both see it (the stat check
+          # probe's TestFrameworkColumnStatBoots).
+          - kind: stat_card
+            props:
+              label: Since 2026
+              source:
+                entity: invoices
+                agg: count
+                filter: 'created_at >= "2026-01-01T00:00:00Z"'
+      # stat_grid keeps its min and gap through pack; a static card keeps
+      # its value.
+      - kind: stat_grid
+        props:
+          min: 14rem
+          gap: lg
+        children:
+          - kind: stat_card
+            props:
+              label: Uptime
+              value: "99.9%"
       - kind: bar_chart
         props:
           title: Invoices by status
           source:
             entity: invoices
             group_by: status
+      # A card whose first child is a chart stays a card through pack,
+      # its text and its other children kept.
+      - kind: card
+        props:
+          heading: Billing
+          text: Where invoices stand.
+        children:
+          - kind: pie_chart
+            props:
+              source:
+                entity: invoices
+                group_by: status
+          - kind: card
+            props:
+              heading: Note
+              text: Counts refresh on every load.
       - kind: entity_list
         entity: invoices
         text: Recent invoices
         fields: [number, amount, status, due_on]
         limit: 8
+        # A pinned filter: this list shows open invoices only, whatever
+        # the stat cards above it count.
+        filter: status=open
         empty_text: No invoices yet.
   - name: invoices
     route: /app/invoices
@@ -744,9 +852,11 @@ screens:
     route: /products
     title: Products
     body:
+      # launchedOn is launched_on by its JSON spelling: the list takes
+      # either and draws the declared column.
       - kind: entity_list
         entity: products
-        fields: [name, price, stock, active]
+        fields: [name, price, stock, active, launchedOn]
         mode: table
   # A standalone create form for an entity with a relation.
   - name: product_new
@@ -764,7 +874,7 @@ screens:
     body:
       - kind: entity_form
         entity: customers
-        fields: [name, slug, cost, reference, logo, contract]
+        fields: [name, slug, logo, contract]
   - name: cards
     route: /cards
     title: Cards
@@ -772,6 +882,19 @@ screens:
       - kind: entity_list
         entity: cards
         fields: [label, number]
+      # Charts grouped on SQL-keyword columns; each is checked when the
+      # screen mounts (the chart check probe drops "group").
+      - kind: pie_chart
+        props:
+          title: Cards by group
+          source:
+            entity: cards
+            group_by: group
+      - kind: line_chart
+        props:
+          source:
+            entity: cards
+            group_by: order
 
   # Record screens at one path segment per key column.
   - name: bookings
@@ -845,6 +968,9 @@ endpoints:
     path: "{id}/cache"
     handler: entities/posts_endpoints.go#ClearCache
     mcp: true
+    hints:
+      title: "Clear a post's cache"
+      destructive: false
 
 hooks:
   - id: products-before-create
@@ -883,7 +1009,16 @@ seed:
         price: 30
         active: false
         specs: [oak, pine]
+  # count:/weights: is the seed recipe. The generated stubs.go carries it
+  # beside the rows (Count, Authored, Weights on seedEntity) so `gofastr
+  # pack` reads it back instead of flattening the entry to explicit rows.
   - entity: invoices
+    count: 6
+    weights:
+      status:
+        draft: 1
+        open: 3
+        paid: 2
     rows:
       - number: INV-1
         amount: "120"
@@ -898,3 +1033,13 @@ seed:
         status: published
       - title: Draft lesson
         status: draft
+  - entity: maintenance_windows
+    rows:
+      - title: Nightly
+  # TestUnionApp soft-deletes this row, which must not seed it again.
+  - entity: documents
+    rows:
+      - title: Handbook
+  - entity: load_test
+    rows:
+      - title: Ramp up

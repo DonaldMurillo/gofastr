@@ -6,7 +6,8 @@ calendar versions (`YYYY-MM-DD` per substantive release until the API
 stabilises). Breaking changes are clearly marked with **BREAKING**.
 
 Older releases live in [`changelog/`](changelog/), ten minor versions per
-file: [v0.80–v0.89](changelog/v0.80-v0.89.md),
+file: [v0.90–v0.99](changelog/v0.90-v0.99.md),
+[v0.80–v0.89](changelog/v0.80-v0.89.md),
 [v0.70–v0.79](changelog/v0.70-v0.79.md),
 [v0.60–v0.69](changelog/v0.60-v0.69.md),
 [v0.50–v0.59](changelog/v0.50-v0.59.md),
@@ -24,9084 +25,3739 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
-### Added
-- **[Public page SEO audit](framework/docs/content/seo.md#browser-audit).**
-  In an app directory, `gofastr verify` runs Go tests and checks anonymous
-  pages in Chrome using an existing dev server or a temporary app,
-  including light and dark axe scans. Set `SitemapConfig.AutoCanonical`
-  for per-page canonical URLs. The audit checks search metadata,
-  including canonical links, sitemap coverage and crawler directives.
-  Public pages also fail for lab LCP over 2,500 ms, CLS over 0.1,
-  keyboard INP over 200 ms or missing measurements.
-  **BREAKING** The production contract gate requires current browser
-  evidence for detected screen apps. Set `GOFASTR_SEO_URL` to refresh it.
-- **[Production checklist](framework/docs/content/contracts.md#deferring-work-until-production).**
-  Record a specific test gap or SEO decision with `gofastr defer` and a reason.
-  Review it with `gofastr verify --deferred`. Unresolved entries in
-  `contracts.defer` block `gofastr build`, even with `--no-contracts`.
-- **Windows desktop signing and auto-update** ([#651](https://github.com/DonaldMurillo/gofastr/issues/651)).
-  `gofastr desktop build --sign=<thumbprint|subject>` signs the `.exe`
-  with signtool, timestamped through `--timestamp-url`, and `--zip`
-  writes the `windows-amd64` update archive that `gofastr desktop feed`
-  now signs. The updater installs on Windows: it swaps the executable
-  and `WebView2Loader.dll` as a set, checks Authenticode so an update
-  never drops or changes the running build's publisher, and the
-  relaunched copy waits for the old process to exit. See `desktop.md`,
-  "Windows code signing" and "Auto-update".
-- **`App.Serve(net.Listener)`**. Runs the same lifecycle as `Start` on a
-  listener the host supplies, instead of binding a TCP address: an
-  in-process listener for a mobile WebView, or one a supervisor holds.
-  Isolation never remaps it, and every return closes it once. An
-  in-process listener (network `memory` or `pipe`) counts as
-  local-only, so `Shutdown` skips the production readiness drain. A
-  unix socket, or any other network that is not TCP, keeps the drain
-  and turns the dev MCP and livereload off. For a listener that is not TCP the startup banner prints
-  paths, not `http://memory/...` URLs. See
-  [Plugins](framework/docs/content/plugins.md#init-lifecycle).
-- **`framework/localapp`.** `localapp.Open(dir)` opens a one-person app's
-  data directory: its SQLite `app.db`, the session secret and the
-  installation's identity, created owner-only and minted on first run.
-  The local identity and its fallback owner extractor moved here from
-  `internal/localuser`, so a host outside this module (a mobile shell)
-  shares them with battery/desktop and battery/service instead of
-  copying them. battery/service opens its `app.db` through it, so that
-  file is now created owner-only too. A secret file that is not the
-  32-byte base64url value it mints (empty, truncated, stray whitespace)
-  is now refused instead of used, a secret other users can read is
-  tightened to 0600, and a symlinked one is refused. First-boot files are published atomically, so a
-  process racing the first boot never reads an empty one. See
-  [Local apps](framework/docs/content/local-apps.md).
-- **Host transport slot for native WebViews.** Every request the runtime
-  and the kit's scripts make goes through `window.__gofastr.fetch`, which
-  calls `window.__gofastr_transport` when a host installed one, so a
-  phone shell whose interception drops bodies or redirects carries them
-  over its own channel. A script of your own that should reach the app
-  through the host calls `window.__gofastr.fetch`. Server action bodies
-  no longer carry the `session` field, which was always empty. See
-  [Runtime contract](framework/docs/content/runtime-contract.md#host-transport-windowgofastr_transport).
-- **`access.WithReconcileInterval`.** A `GrantStore` with a fanout
-  reloads every role from the database every 5 minutes by default, so a
-  replica that missed a refresh signal stops honouring a revoked
-  permission within one interval. A full reload also covers a role whose
-  last grant was revoked (only tombstones left), which it used to skip.
-  Zero or negative turns it off. See
-  [access control](framework/docs/content/access-control.md#cross-replica-grant-propagation).
-- **`Relation.Hidden` keeps a relation out of reads.** A has-many or
-  has-one whose foreign key is Hidden on the target (users has_many notes
-  through a Hidden `notes.owner_ref`) stays includable by default, since
-  that is usually a caller's own rows. Setting `Hidden: true` on the
-  relation (`hidden: true` in `gofastr.yml`) refuses it on `?include=`
-  and nested filters the way an unknown relation is refused, and leaves
-  it out of `/openapi.json` and llm.md (`entity.HidesRelation`).
-- **Thirty-odd new static rules from the 2026-11 bug bashes.** One per
-  bug shape that recurred across PRs #642–#646 and round 2: vet
-  analyzers (`optzero`, `bareduration`, `iounderlock`, `poisonedconn`,
-  `deferreset`, `recoverwrite`, `statusrange`, `doublewrite`,
-  `listheader`, `textbind`, `sanitizefix`, `authpresence`,
-  `multipartparse`, `ratelimitkey`, `fanoutreq`, `rsakeysize`,
-  `siblingresult`, `silentskip`, `growmap`, `nullarray`, `hookedread`), new arms on
-  `intwrap`, `recovercallback`, `settlectx`, `wrapwriter`, `nostore`,
-  `controlbytes`, `errleak`, `discardeddecode`, `mapwriter`, `embedskip`,
-  `laxcoerce`, `compositekey`, `unrechecked` and `rawtext`, contracts
-  rules GOFASTR1416 `ddlconstraint`, GOFASTR1417 `settlestamp` and
-  GOFASTR1826 `flexreverse` (GOFASTR1415 tightened), and the runtime JS
-  lints `dateutcyear`, `keyguard` and `clipboardawait`. They run in
-  `make analyze` and in an app's `gofastr verify`; a deliberate site
-  carries `//gofastr:allow(<rule>) <why>`. Two new markers:
-  `//gofastr:mustuse <result>` on a function's doc and
-  `//gofastr:required-array` on a slice field.
-- **`ui.DatePicker`** ([issue 610](https://github.com/DonaldMurillo/gofastr/issues/610)).
-  A calendar that stays on the page beside the native date input it
-  fills, for a range in one control, refused days, or notes on days. The
-  native input is the value and posts without script; the
-  `headless-datepicker` module owns the date-grid keyboard, and a month
-  change is an island the page serves with `ui.DatePickerMonth`. An
-  ordinary date stays `ui.DateField`. Built on `headless.DatePicker`;
-  `core/i18n` gains `DateYearMonthLong`, `WeekdayName`, `WeekdayAbbr` and
-  `FirstWeekday` for it. See `form-module.md`, "When the native picker is
-  not enough".
-- **Untrusted process modules can be hosted by an app** ([#608](https://github.com/DonaldMurillo/gofastr/issues/608)).
-  `RegisterProcessModule` now builds the sandbox runner itself for a
-  `TrustUntrusted` descriptor, probing the backend once per App; before,
-  no app could pass one and every untrusted registration failed.
-  `WithSandboxBackend` overrides the host's built-in backend,
-  `App.ProcessModuleSandbox()` lets a host check before it registers, and
-  `SandboxConformanceError` carries the report. The probe child is the
-  app's own binary, answered by the framework's package `init`: there is
-  no hook to add to `main`, and `GOFASTR_SANDBOX_PROBE` is now reserved.
-  `ProbeResult.Reported` says whether a probe child ran the probe body.
-  `examples/processmodule-demo/host` hosts the demo module untrusted. See
-  [Process modules](framework/docs/content/process-modules.md#hosting-an-untrusted-module).
-- **The Linux sandbox passes every conformance probe**, so untrusted
-  process modules now run on Linux with bubblewrap and util-linux
-  `prlimit`. The child runs as uid 65534 in its own user namespace, sees no
-  `/etc` beyond the loader cache and timezone, has a read-only root and no
-  `/tmp` (it writes to its working directory), and runs under fd, process
-  and memory rlimits (default 1024 / 256 / 1 GiB). On a root host bwrap
-  itself starts as uid 65534. `prlimit` is now required on Linux. The P6
-  memory probe maps memory directly and asks for 256 MiB (was 64 MiB, below
-  what a cgo-linked Go binary needs to start). See
-  [What the Linux sandbox gives a module](framework/docs/content/process-modules.md#what-the-linux-sandbox-gives-a-module).
-- **Bracket filter keys.** `?field[op]=value` names the operator by word
-  (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `like`, `in`), and the text
-  before the brackets is always the whole field or wire name, so fields
-  `check` and `check_in` are both reachable (`?check_in[eq]=`,
-  `?check[in]=`). It works at the top level, in `?rel.field[op]=` and in
-  `include=rel(field[op]=…)`. New in `framework/filter`: `ReadKey`,
-  `BracketKey`, `SuffixKey`, `IsBracketKey`, `IsAmbiguousKey`,
-  `KeySpeller` / `SpellerFor`, `BracketOps`, `ParsedFilter.Key()` and
-  `RepeatedFilterError`.
-- **`store.Slice.Value(ctx)`** returns a slice's value for this request
-  (the seed, else the default), and `ui.SignalToggleConfig.Ctx`.
-- **`core/handler.JSONErrorDetail`, `BodyReadDetail` and
-  `JSONTrailingData`** phrase a JSON decode error for your own decode
-  sites.
-- **`schema.DecimalColumn`, `schema.DecimalColumnType`,
-  `schema.MaxDecimalExponent` and `schema.DecimalExponentFits`.**
-- **`headless.CounterProps.Seeded`**, and the `headless-copy` behaviour
-  module (the copy control, split out of `headless-feedback`).
-- **`embedskip` analyzer.** `gofastr verify` and `make analyze` report a
-  struct field walk (`NumField()` or the `Fields()` iterator) that maps
-  fields to keys by their tags and never handles an embedded struct, so
-  fields `encoding/json` would promote are silently skipped. A walk that
-  checks `f.Anonymous`, or descends into every struct-kind field, is
-  quiet; a deliberate top-level walk carries
-  `//gofastr:allow(embedskip) <why>`.
-- **`quoteident` analyzer.** Reports `query.QuoteIdent` outside
-  `core/query`. AutoMigrate writes its DDL unquoted, so Postgres folds a
-  declared `Widgets` to `widgets`, and a raw-SQL site that keeps the case
-  names a table that does not exist. Use `query.QuoteFolded`; a name read
-  back from the database catalog carries
-  `//gofastr:allow(quoteident) <why>`.
-- **`floatnum` analyzer.** Reports `json.Unmarshal`, `Decoder.Decode`
-  or `handler.UnmarshalStrict` into a value that holds an empty
-  interface (`any`, `map[string]any`, `[]any`, or a struct field of one)
-  with no `UseNumber`. `encoding/json` stores every number under an
-  interface as a float64, so 9007199254740993 reads back as
-  9007199254740992. A decode whose numbers are never read carries
-  `//gofastr:allow(floatnum) <why>`.
-- **`query.QuoteIndexName`, `query.IndexOn`, `query.SQLitePragma` and
-  `query.RefuseCaseKeptTables`.**
-  `QuoteIndexName` quotes the folded last part of a name, for an index
-  or trigger named after a possibly qualified table. `IndexOn` renders
-  the `<index> ON <table>` of a `CREATE INDEX` with the table's schema
-  where each engine takes it, and `SQLitePragma` puts a table's schema
-  on the pragma. `RefuseCaseKeptTables`
-  probes Postgres for a table an older build created with its case kept
-  and returns an error holding the `ALTER TABLE ... RENAME` that moves it.
-- **Seven analyzers from the 2026-10-27 bug bash.** `make analyze` and
-  CI's vet step now report:
-  - `keytrim`: `strings.TrimSpace` on an id, tenant or actor value that
-    is then kept, so `" x "` acts on row `x`;
-  - `tightenshared`: `os.MkdirAll` followed by an owner-only chmod of a
-    directory the caller named, which rewrites a directory someone else
-    owns;
-  - `settlectx`: an ack, settle or record write on the cancellable
-    context the work ran under, so a shutdown drops the outcome;
-  - `resolvedial`: an SSRF guard that resolves and checks a host, then
-    lets the transport resolve it again to dial;
-  - `wrapwriter`: a ResponseWriter wrapper with no `Unwrap`, and a
-    header change after the next handler ran;
-  - `unrechecked`: a long-lived stream that never re-checks the
-    principal, authz or tenant it resolved at connect;
-  - `nowritedeadline`: a client write in a stream's park loop with no
-    write deadline, and a `ResponseController` deadline a parked stream
-    arms and never clears.
+### Changed
 
-  `worldreadable`, `mapwriter`, `rawtext`'s `ctxless` arm, `intwrap`,
-  `nowaitdelay`, `credfetch`, `rootwrite`, `rootread`, `emitident`,
-  `unboundedbody` and `unboundedresp` cover more spellings of their
-  shapes. The rules are listed in [CLAUDE.md](CLAUDE.md).
-- **`GOFASTR1415 erasecover`.** `gofastr verify` reports DDL in `core`,
-  `framework` or `battery` for a user-keyed table that no
-  `datexport.DataEraser` and `DataExporter` cover. The catalog holds 81
-  rules.
-- **`core-ui/check.LintNumberFill` and the runtime's
-  `NS.formatNumber`.** A `{{n}}` phrase filled with `String(n)` fails
-  the runtime lint; `NS.formatNumber` formats the number in the page's
-  `<html lang>`, so counters and slider outputs read `1.234` on a German
-  page.
-- **More erasure surface.** `datexport.DataEraser.Where` (a list of
-  `datexport.Equals`) narrows an eraser's match, and
-  `datexport.EraseRemoveMember` takes the erased id out of a JSON-array
-  column and keeps the row. `datexport.ScopedName(base, table)` names a
-  registration after its table, so two stores on two tables both stay
-  registered. Stores tag per-user rows for erasure through
-  `search.Document.Owner`, `semantic.Document.Owner` (copied to
-  `Chunk.Owner`, and to the hybrid keyword copy through
-  `semantic.OwnedKeywordBackend`), `webhook.Manager.PublishFor`,
-  `webhook.IngestConfig.Owner`
-  and `outbox.Outbox.AppendFor`. `webhook.Bridge` queues each CRUD event
-  for the owner it names under the new `event.DataKeyOwnerID`. The
-  battery-plane table in
-  [data export](framework/docs/content/data-export.md) lists every store
-  and how it is erased.
-- **Linux desktop: several shell lifetimes, window effects and drag
-  regions (#605).** A process can run the GTK shell again after `Run`
-  returns. Every lifetime runs on one toolkit thread, because WebKit
-  aborts on a second one. `Transparent` windows work under a
-  compositing manager, materials get a theme tint and blur under KWin
-  on X11, and `data-cui-window-drag` moves the window. CI now drives
-  the real GTK file choosers, including the overwrite confirmation.
-  See [desktop](framework/docs/content/desktop.md#host-support).
-- **Gaps from building on v0.95.0 (#635).**
-  `service.Config.OpenPrefixes` and `desktop.Config.OpenPrefixes` skip
-  the browser sign-in on the paths they name, for a client with no
-  browser; the app's own auth (an API key, a bearer token) protects
-  them;
-  `service.Config.BindAddress` serves beyond loopback
-  ([service](framework/docs/content/service.md#callers-with-no-browser-openprefixes)).
-  `webhook.Subscriber.Auth` sends a bearer, API key or basic credential
-  (over `https://` only, unless `Options.AllowPlaintextAuth`), and each
-  delivery records `ResponseStatus` and `ResponseBody`
-  ([webhooks](framework/docs/content/webhooks.md#authenticating-to-the-receiver)).
-  `openapi.DocsHandlerWith` chooses the spec and page paths and lists
-  the operations; `Spec.SetDescription` sets `info.description`.
-  `CORSConfig.AllowAnyHeader`/`AllowAnyMethod`, `handler.RefuseCrossSite`,
-  `desktop.LaunchArgs` with `gofastr desktop build --launch-args` and
-  `--ldflags`, and the `gofastr_nodesktop` build tag for a static server
-  image. The CLI warns when `go.mod` requires another GoFastr release
-  (`GOFASTR_NO_VERSION_CHECK=1` silences it).
+- **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
+  tests in a trusted app directory and checks public pages in Chrome for
+  accessibility, SEO and Core Web Vitals. Missing route, role, permission
+  and entity coverage in a manifest and unguarded mutations fail by default.
+  Run `gofastr verify` before building a screen app. Production builds
+  block unresolved entries in `contracts.defer` even with `--no-contracts`.
+
+## [0.105.0] - 2026-12-28
+
+### Added
+
+- **A registry rule can name a test in TypeScript, JavaScript or Python.**
+  `enforced_by` takes `test_file: <file>` or `<file>::<test name>`, and
+  lint refuses a name the file does not run, such as a skipped test. The
+  new `owned_source` setting requires an owner for every source file of
+  any language the registry reads. See
+  [the registry format](primitives/README.md#tests-in-other-languages).
+
+## [0.104.0] - 2026-12-28
+
+### Added
+
+- **People can approve an agent to act for them.** `auth.AgentPlugin` serves
+  `/auth/agent/*`: a registered client asks for one HTTPS resource, such as an
+  MCP endpoint, the person signs in and allows or denies it, and the client
+  gets a token for that resource alone. It takes an authorization code with
+  PKCE or a device code. The answer reaches a client on another origin under
+  the default security headers, and a required passkey still applies. See
+  [Delegated agent access](framework/docs/content/auth.md#delegated-agent-access).
+
+- **`battery/agentpermissions` lets a person choose what their agent may do.**
+  You list the actions, a company policy narrows them, and the owner ticks the
+  ones to delegate on a permissions page. `Check` allows an action only when
+  the policy, the owner's own authority and the owner's consent all do. The
+  pages ask for the second sign-in step first, a required passkey included.
+  `AuthManager.TwoFactorEnabled` reports whether an account has one. See
+  [Agent permissions](framework/docs/content/agent-permissions.md).
+
+- **Strict input for CRUD routes.** `framework.WithStrictInput()`, or
+  `StrictInput: true` on one entity (`strict_input: true` in a declaration),
+  answers 400 to a write with an unknown key and to a malformed `?page=`,
+  `?limit=`, `?per_page=` or `?offset=`. Without it both are ignored as before.
+  See [Strict input mode](framework/docs/content/entity-declarations.md#strict-input-mode-strictinput).
+
+- **`gofastr audit ui` checks a running app in headless Chrome.** It finds sideways
+  scrolling, layout shifts after a form submit, sidebars that scroll away, stacked
+  filter rows, clipped text and broken images at four screen sizes. Add your own
+  rules under `ui_audit:` in `gofastr.settings.yml`, and accept today's findings
+  with `--write-baseline`. It exits 1 on a blocking defect and lists every check it
+  could not run. See [UI audit](framework/docs/content/audit-ui.md).
+
+- **`gofastr audit code` points out hand-written code the framework already
+  covers**, such as sessions, uploads, webhooks and HTML pages. These notes do not
+  fail the run; blocking errors exit 1. `gofastr verify --audit` runs it with the
+  contracts, and `gofastr audit code recipes` prints the packages to use. New apps
+  run it after each agent edit.
+
+- **`gofastr verify` has 11 new rules.** `GOFASTR1905` is an error (see Changed).
+  `GOFASTR1906` (sensitive GET with no guard) and `GOFASTR1907` (webhook with no
+  signature check) warn. `GOFASTR1111` and `GOFASTR2007` to `GOFASTR2013` are notes.
+
+- **`CrudHandler.TableEmpty` reports whether a table holds no row**, counting
+  the rows the caller cannot read: soft-deleted ones, and those a `read_scope`
+  or an owner field hides. A generated app's seed uses it. See
+  [Hooks and transactions](framework/docs/content/hooks-and-transactions.md).
+
+- **`embed.Surface.Components` names extra components whose actions a frame
+  gets.** See Changed, and
+  [Embeddable surfaces](framework/docs/content/embed.md).
+
+- **Contributors: `scripts/required-checks-live.sh` names each release check
+  that `main`'s branch protection does not require.** Run it before a release.
+
+- **Require a passkey for the accounts you name.** `PasskeyConfig.RequiredFor`
+  leaves a password, magic link, emailed code or OAuth sign-in of those accounts
+  pending at `TwoFactorURL` until a passkey finishes it. The first one is added
+  there, the last one cannot be removed, and a password reset keeps them. Magic
+  links and emailed codes now add `?next=` when they send a sign-in to
+  `TwoFactorURL`, the authenticator-app page included. See
+  [Requiring a passkey](framework/docs/content/auth.md#requiring-a-passkey).
+
+- **Choose how the admin shows times.** The account page has a time zone
+  (this browser, UTC or the app's) and a 12- or 24-hour clock, kept in that
+  browser. `admin.Config.Time` and `telemetryui.Config.Time` set the default.
+  `i18n.WithHourCycle` and `browserzone.With` do the same for your own pages.
+  See [Customizing the admin](framework/docs/content/admin.md#customizing-the-admin).
+
+- **`gofastr audit a11y --url` reports a second skip link.** Every page already
+  starts with a link to the main content, so one in your layout makes keyboard
+  users tab through two. The audit names yours as `duplicate-skip-link` and exits 1.
+  Remove it, and set the words with `App.WithSkipLabel`.
+
+- **Desktop notifications can open a page.** Set `Path` on `desktop.Notification`, or pass
+  `path` to `notifications.show`, and a click shows the main window, hidden or minimised,
+  and opens that path. `Config.OnNotificationClick` lets the app decide instead. In tests,
+  `desktoptest` can click a notification and the Dock icon. See
+  [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
+
+- **`gofastr primitives plan <task>` writes a work plan before an edit.** It
+  finds the paths, primitives and symbols the task names in the repository and
+  stops on a declared import ban. `gofastr primitives compile-rule` turns a
+  rule written in English into the YAML of a `check:`, which `lint`,
+  `check --staged` and `stop` then run. A repository with no `go.mod` can keep
+  a registry too, with a `primitives.yml` at its root. See
+  [Building with agents](framework/docs/content/building-with-agents.md).
 
 ### Changed
-- **BREAKING** Unguarded mutations (`GOFASTR1902`) now fail by default.
-  With a semantic coverage manifest, missing route, permission, entity or
-  role coverage (`GOFASTR1101`–`1103`, `1109`) also fails by default.
-  Run the tests before verification. The repository pre-push hook now
-  runs strict contract verification.
-- **`gofastr init .` refuses a symlinked `.env` or settings file, even
-  one inside the project.** The two files it writes a generated secret
-  into, `.env` (`JWT_SECRET`, `DATABASE_URL`) and
-  `gofastr.settings.yml`, must be regular files. A link that stayed in
-  the project used to be followed, so in a cloned repo with
-  `.env -> static/robots.txt`, `init . --force` wrote the signing key
-  into a committed, statically served file (a dangling link created it
-  there). Any link at either file is now refused before anything is
-  written, whatever it points at; a link on the way (a linked directory
-  inside the project) is still followed. Replace the link with the file
-  itself. `projectfs.ReplaceOwnerOnly` holds the same rule.
-- **BREAKING: every route answers errors in one envelope** ([#652](https://github.com/DonaldMurillo/gofastr/issues/652)).
-  `core/handler.WriteError` nested its refusal,
-  `{"error": {"code", "reason", "message", "fields"}, "success": false}`,
-  while the crud routes wrote it flat, so a client parsed two shapes and
-  the generated JS client read a gate's 401 as `api: 401: [object
-  Object]` with no `reason`. `WriteError` now writes the crud shape:
-  `{"error": "<message>", "code", "reason", "fields", "field_reasons",
-  "success": false}`. That covers a declared endpoint's auth gate (401)
-  and cross-site refusal (403), `RequirePermission`'s 403, the auth
-  battery's session and bearer middleware, every typed handler's error
-  (`handler.Fail`, `Errorf`, `ValidationError`) and its bind 400 and
-  body-cap 413. The message is still the request's translation of an
-  `i18n.Phrase`, with its code in `reason`. `success: false` stays: both
-  old shapes sent it and clients branch on it. In `/openapi.json` the
-  gate's 401 and 403 reference the shared `Error` schema. The
-  runtime's form-error and error-toast readers and `ui.SortableList`'s
-  versioned-409 reader read only the flat `error`; a move handler that
-  hand-wrote `{"error": {"message": …}}` for its 409, as the docs used to
-  say, answers through `handler.WriteError(w, r, handler.Errorf(409, …))`
-  or writes `{"error": "…"}`. An unmatched path under the API prefix
-  still answers an RFC 9457 problem document, and the JSON-RPC (MCP, A2A,
-  ACP), desktop-bridge and service-control envelopes are protocols and
-  keep their own shapes. See
-  [i18n → The error contract](framework/docs/content/i18n.md#the-error-contract).
-- **BREAKING: `core/yaml` resolves plain scalars by the YAML 1.2 core
-  schema.** It read Go's spellings instead: a hex float (`0x1.8p1`) as
-  3, any casing of `true`/`false`/`null` (`tRuE`), and `1_000.5` as a
-  number; `1e999` as a string; and a local tag (`!foo bar`) as the
-  string `!foo bar`. Now only `true`/`True`/`TRUE` (and the `false` and
-  `null` spellings) resolve, hex floats and underscores stay strings, an
-  out-of-range float is an error, and every `!` tag is refused. App
-  specs, kiln, pack and codegen read through it. No file in this repo
-  used the old spellings. See
-  [app spec](framework/docs/content/app-spec.md#yaml-subset).
-- **BREAKING: `.env` `${NAME}` reads the value that is applied.**
-  `dotenv.Load` (and so `NewApp`'s auto-load) now resolves `${NAME}`
-  from `os.Environ` first, then an earlier (higher-precedence) file's
-  value, then the same file's earlier keys: the order `Apply` keeps
-  values in. v0.95.0 expanded each file against its own keys only, so
-  the docs' own `PATH_TPL="${HOME}/bin"` loaded as `/bin`, a `.env`
-  `DATABASE_URL="postgres://${DB_HOST}/app"` kept the `.env` host while
-  `.env.local`'s `DB_HOST` was the one applied, and with `DB_HOST=prod`
-  in the environment the URL still used the dotfile's host. A value
-  that relied on the empty result or on the file's spelling beating the
-  environment now reads the applied value. `dotenv.Parse` alone still
-  reads no environment. See
-  [dotenv](framework/docs/content/dotenv.md#variable-expansion-var).
-- **BREAKING: `BeforeUpdate` and `BeforeDelete` hooks no longer run for
-  an id the caller cannot write.** Update, delete and their batch items
-  check the target under the write's tenant, owner and soft-delete scope
-  (and any `BeforeGet` clause) first; another owner's row, another
-  tenant's, a trashed row or a missing id answers 404 before the hook,
-  so a hook's email or file delete never fires for it. A hook that
-  created the row it was asked to update must do that before the call.
-  One keyed `SELECT` per write, only when such a hook is registered.
-  See `hooks-and-transactions.md`.
-- **BREAKING (SQLite): a `decimal` SQLite would round is refused.** A
-  value with a fraction and more than 15 significant digits
-  (`"999999999999999.1234"` read back `999999999999999.1`) answers 400
-  `decimal_significant_digits` on SQLite instead of storing it rounded.
-  Postgres keeps every digit of `DECIMAL(19,4)` and still takes it. A
-  `RawType: "TEXT"` field is stored as sent. See
-  `entity-declarations.md`; `schema.DecimalExactOnSQLite` is the check.
-- **`core/static` redirects `/dir` to `/dir/`.** A request without the
-  trailing slash for a directory that has an `IndexFile` used to get the
-  index at `/dir`, so its relative links resolved against the parent.
-  It now answers `301` to `./dir/` (query kept), like `net/http`'s
-  `FileServer`; the relative `Location` keeps the prefix and cannot
-  name another host.
-- **BREAKING: `core/static`'s SPA fallback answers only client routes.**
-  With `SPA: true`, a missing path whose last segment ends in a
-  well-known asset extension (`.js` `.mjs` `.css` `.map`, `.png` `.jpg`
-  `.jpeg` `.gif` `.svg` `.webp` `.avif` `.ico`, `.woff` `.woff2` `.ttf`,
-  `.json` `.wasm` `.txt` `.xml`, any case) now gets `404` instead of the
-  index: the browser ran the HTML as a script or a stylesheet, and a
-  CDN could store it under the asset's URL. Every other miss is a client
-  route and still gets the index, a dot in its last segment included
-  (`/u/jane.doe`, `/blog/v1.2`). A client route ending in one of those
-  extensions (`/feeds/latest.json`) now 404s and needs a server route.
-  See [core packages](framework/docs/content/core-packages.md#static).
-- **BREAKING: `/readyz` drains before shutdown.** `App.Shutdown` now
-  turns `/readyz` to `503` (`{"status":"draining"}`) at once and keeps
-  serving for a grace period, so a load balancer stops routing here
-  before the listener closes; `/healthz` stays `200` until exit. The
-  grace is 5s by default, set with `framework.WithReadinessDrain` (`0`
-  skips it), and `0` in a Go test binary, under `gofastr dev`, for a
-  `battery/service` run and for an app bound to loopback only (every
-  desktop app). The grace counts against `Shutdown`'s context and takes
-  at most half of what it has left, so the HTTP drain, batteries and
-  `OnStop` hooks keep the rest: a caller that passes its own deadline
-  (`app.Shutdown(ctx)` with a 5s timeout) now gives requests still in
-  flight and the stop hooks half of it, not all of it. An earlier build
-  of this release let the grace spend the whole deadline. A stop now
-  takes up to the grace longer: the default SIGTERM handler's deadline
-  is `ShutdownTimeout` plus the grace. See
-  [Health and readiness](framework/docs/content/health-checks.md#draining-on-shutdown).
-- **The gofastr CLI's status lines print arguments inert.** `✓`, `✗`,
-  `→` and `⚠` lines (`cli.Success`, `Fail`, `Info`, `Warn`) remove
-  terminal control characters from every value they print: C0 but tab
-  and newline, DEL, C1, escape sequences, bidi overrides and zero-width
-  characters. A cloned repo whose directory name carried an OSC 52
-  clipboard write drove the terminal of whoever ran `gofastr validate`,
-  `migrate generate` or `agents sync` on it; each command scrubbed, or
-  forgot to, on its own. The mark keeps its colour. The generated app
-  CLI's `-o table` now also drops bidi overrides and zero-width
-  characters, from its headers as well as its cells.
-- **BREAKING for custom A2A stores: retention counts per tier.**
-  `a2a.Config.TerminalTaskRetention` and `PausedTaskRetention` now bound
-  one owner's tasks per tier (`a2a.RetentionTier`: the tenant and scope
-  set a task was made under), not per owner. A narrow token's tasks, or
-  the same user's tasks in another tenant, pushed the user's other tasks
-  past the bound, deleting results and canceling paused work that tier
-  could not even read. `RetentionTrimmer.TrimTerminalTasks` gains a tier
-  argument: `TrimTerminalTasks(ctx, owner, tier, keep)`. A custom store
-  implementing the old signature no longer satisfies `RetentionTrimmer`
-  and is silently not trimmed; update the method to filter by
-  `tier.Tenant` and `tier.Scope`. An owner now retains up to 64 terminal
-  and 64 paused tasks per tenant and scope set.
-- **`gofastr verify` and `make analyze` read more spellings of the shapes
-  they already refuse.** A 2026-11-02 pass wrote small variations of each
-  analyzer's own bug shape and widened every rule that missed one:
-  - `fixedtmp`: `"/tmp/app-" + pid`, `filepath.Join("/tmp/app", name)`,
-    `path.Join`, `fmt.Sprintf("/tmp/app-%d", pid)` and an
-    `exec.Cmd{Dir: …, Path: …}` literal;
-  - `timestampid`: an id bound in `Session{ID: …}`, `var token = …` or
-    a multi-value assignment, built with `fmt.Sprint`, or made from
-    `time.Now().Format(…)` / `.String()`. A `make([]byte, 16)` rand
-    buffer now silences it as a `[16]byte` array always did. A trailing
-    `key` counts only behind a credential word (`apiKey`, `signingKey`):
-    a date-bucketed storage `Key` or `cacheKey` names a place, not a
-    capability, and stays quiet;
-  - `errleak`: `fmt.Sprintf("query failed: %v", err)` and
-    `fmt.Sprint(err)` on a 5xx;
-  - `discardeddecode`: a discarded `handler.UnmarshalStrict`,
-    `handler.DecodeStrict`, `jsonexact.Unmarshal` or yaml `Decode`;
-  - `recoverlog` and `controlbytes`: `log.Fatal*` / `log.Panic*` (they
-    print the message before exiting), and for `recoverlog`
-    `os.Stderr.WriteString`;
-  - `worldreadable`: a mode that is constant but not a bare literal —
-    `os.FileMode(0o644)`, a named const, `fs.ModePerm`, `0o600|0o044`;
-  - `unboundedbody` and `unboundedresp`: `ioutil.ReadAll`,
-    `io.CopyBuffer`, `buf.ReadFrom(body)`, a body read through
-    `bufio.NewReader` or a `body := r.Body` alias, and for responses
-    `io.Copy` / `ReadFrom` into a writer that keeps the bytes
-    (`bytes.Buffer`, `strings.Builder`, a `[]byte` writer). A streaming
-    copy into a `ResponseWriter`, a file or an `io.Writer` stays quiet;
-  - `GOFASTR1413`: `Header().Del("Vary")`, which drops the earlier
-    entries as `Set` does (the `h["Vary"] = …` map write is the
-    BREAKING entry below). A map write under a non-canonical key
-    (`h["vary"]`) is a second header line, not a clobber, and stays
-    quiet;
-  - `secretcompare`: `bytes.Equal` on a credential pair, a
-    `bytes.Compare` / `strings.Compare` tested `== 0` / `!= 0` (one that
-    sorts stays quiet), a `switch token { case stored: }`, a
-    `string(sig)` conversion, and a `~string` type parameter;
-  - `credfetch`: `req.SetBasicAuth`, which writes `Authorization`;
-  - `keytrim`: `strings.Trim` / `TrimLeft` / `TrimRight` / `TrimFunc`
-    and `bytes.TrimSpace` on an id, and a request read that reaches the
-    trim through a local.
 
-  Code that passed verify can fail it on upgrade. Fix the finding, or
-  mark a site that is the shape on purpose with
-  `//gofastr:allow(<analyzer>) <why>`.
-- **`make analyze` and CI vet the windows and darwin files too.** The
-  repo analyzers ran on linux only, so no `_windows.go` or `_darwin.go`
-  file was ever vetted. Both now run the vettool again with
-  `GOOS=windows` and `GOOS=darwin` over the affected packages, listed
-  for that OS. The first run found three things: `discardederr` now
-  ignores `(*syscall.LazyProc).Call` and `(*syscall.Proc).Call` (and
-  the `golang.org/x/sys/windows` twins), whose error is always non-nil;
-  the Windows `EvalAsync` result slot is numbered by a counter, not the
-  clock; and `gofastr desktop build` writes its cached WebView2 SDK
-  package with `fileperm.WriteOwnerOnly`.
-- **BREAKING for generated clients: `/openapi.json` documents what
-  `?include=` returns.** An entity's
-  schema component is its read view: a relation field's property is
-  `anyOf` its key, the related record or null, since an include replaces
-  the key with the record, and each other relation is an optional
-  property (a record or null, or an array of records). Request bodies
-  still take the key. A generated client reads the field as a union, so
-  code that used a relation field as a string stops compiling once the
-  client is regenerated; narrow the union where you read it (see
-  `includes.md`).
-- **Local run registry registers local runs only (#635).** A server
-  bound to every interface or a LAN address, with no `gofastr dev` and
-  no `battery/service`, writes no record. Set `GOFASTR_RUNS=on` to keep
-  registering it; `GOFASTR_RUNS_DIR` only says where the registry is.
-- **API docs page (#635).** `/api/docs/` lists the operations, ships no
-  inline CSS, and answers 404 under its mount except at the page and
-  spec paths. The webhook SQL tables gain `auth`, `response_status`
-  and `response_body`, added when the store opens.
-- **Search docs list what each backend counts as the same word.**
-  `search.md` gains a table of matches that differ by backend: SQLite
-  FTS5 folds diacritics (`cafe` finds `café`) and Memory and Postgres do
-  not; Postgres finds no `½`, `v1.2` or email address; doubled hyphens
-  match differently on each. Nothing changed in the backends; normalize
-  text yourself if every backend must agree.
-- **BREAKING: `gofastr verify` reports two more spellings.** GOFASTR1601
-  (write result discarded) now fires on a bare `db.Exec(...)` or
-  `ExecContext(...)` statement, plain, deferred or in a goroutine, not
-  only on `_, _ = db.Exec(...)`. GOFASTR1413 (Vary overwritten) now fires
-  on `w.Header()["Vary"] = …`; an append to the existing entry stays
-  quiet. A CI gate on `gofastr verify` can newly fail: check the error,
-  or mark a deliberate site `// best-effort: <why>`. The blog, spa and
-  backoffice examples' seeds now check every insert.
-- **`gofastr export` checks that the app exported.** An exit 0 reported
-  "Exported to <dir>" even when `main` returned before `App.Start` and
-  the directory was empty or stale. The CLI now passes a run id in
-  `GOFASTR_EXPORT_RUN`, `App.Start` writes it back in
-  `<dir>/.gofastr-export.json` (`framework.ExportReceiptFile`) after the
-  export, and the CLI checks and deletes it. A missing receipt fails the
-  export for an app on v0.96.0 or later; an older pin or a `replace`
-  directive gets a warning. See `static-export.md`.
+- **BREAKING: `gofastr verify` fails on incomplete multi-tenant setup**
+  (`GOFASTR1905`). It reports an exposed entity with a `tenant_id`, `org_id` or
+  `workspace_id` field and no `Scope.MultiTenant`, and a multi-tenant entity in an
+  app that mounts no tenant middleware. Set the scope and mount
+  `tenant.ResolveMiddleware`, or write why not with
+  `//gofastr:allow(GOFASTR1905) <why>`.
 
-- **Audit change lists ask the app's read hooks about the real record.**
-  `entityui.UI.Changes`, behind the admin's audit page and dashboard
-  activity, ran the entity's `AfterGet` hooks over a made-up row with no
-  id, once per entry. A hook that looks the record up by id refused it,
-  and the common "mask unless the caller owns the row" hook masked it, so
-  the fail-closed probe hid every field and the audit log showed no
-  changes. It now reads the record the entry names (stored, and through
-  the caller's read hooks, as the record screen does), leaves out what
-  differs, and probes only the fields empty on that row, with the real
-  id. A deleted record falls back to the old probe. The new
-  `entityui.WithChangeCache(ctx)` makes the hooks run once per record per
-  page; the admin installs it. Masking calls `AfterGet` hooks with the
-  caller's context, so they must be side-effect free: see `Changes` in
-  [entityui](framework/docs/content/entityui.md).
-- **A `data-cui-rpc` POST form sends one request at a time (D-09).**
-  A re-submit of a form whose method is POST waits while its own POST
-  is in flight. One that sends the same fields as the request in flight
-  is ignored, so a double click plus Ctrl+S no longer creates three
-  rows. One that sends different fields (save A, edit to B, save again)
-  is held, the latest only, and goes out when the first answers; the
-  first answer then changes nothing on the page, the newer one does. A
-  POST that has not answered in 30 seconds stops holding the form, and
-  a held save goes out then. PUT and PATCH forms, input-triggered forms,
-  buttons and controls still send every dispatch, the newest winning.
-- **FilterToolbar Reset follows the submit (D-37).** Without
-  `ClientNavigation`, Reset carries `data-cui-nav="off"` and loads the
-  whole document, as the native GET submit does, so a kept layout that
-  renders query-dependent content clears too. `ui.LinkButton` and
-  `headless.Button` links accept `data-cui-nav="off"`. The `layoutfunc`
-  lint also flags `app.QueryFromContext` in a layout build, and a
-  `Key.Get` there whose same-package resolver reads the query or the
-  request, outside a `RouteArea`.
-- **SDK `manifest.json` has no generation time by default (D-18).**
-  `gofastr generate` and `gofastr generate sdk` rerun over an unchanged
-  schema rewrite every file byte for byte. `gofastr generate sdk
-  --stamp-time` writes `generatedAt` as before, and `sdkdocs` shows the
-  date only then. `sdk.Manifest.GeneratedAt` is omitted when zero.
-- **An app spec with auth and no login form gets a `/login` screen
-  (D-35).** With `app.auth.enabled: true` and no `login_form` screen,
-  the generator adds `/login` (a `login_form` in `ui.AuthCard`, no CSS),
-  so gated screens, the Sign in button and a failed form login no
-  longer land on a 404 (ecommerce did). The app shell now offers Sign
-  in. `gofastr pack` drops the added screen.
+- **An embedded frame's script carries only the actions of the screens it
+  shows.** `/__gofastr/embed-runtime.js` used to carry every compiled action in
+  the app, an admin screen's included. A component that a surface's screen
+  builds inside `Render` is no longer among them, so its buttons do nothing in
+  the frame until you name its `CompileActions` id in `Surface.Components`. The
+  host logs each compiled component no surface reaches or names.
 
-- **BREAKING: `config.Load` promotes embedded struct fields.** In
-  `type Cfg struct{ Base }`, Base's `config:"PORT"` field now reads
-  `PORT`, the way `encoding/json` promotes it; it read `BASE_PORT`
-  before, and that key is no longer read. When a source still holds the
-  old `BASE_PORT` spelling and no field reads it, `Load` logs one
-  warning per key through `slog` naming the key it reads now. A promoted
-  field an outer field shadows (`Base.Port` under the outer `Port`) is
-  never read from a source and takes its own `default:` tag, so a method
-  on `Base` reads its default rather than zero. Pointer embeds and unexported
-  embedded types promote too (an unexported one was skipped). A field on
-  the outer struct wins over a promoted one with the same key; two
-  embedded structs promoting one key at the same depth, or a `config:`
-  tag on an embedded struct, now fail `Load`. Rename `<TYPE>_<KEY>`
-  env and file keys to `<KEY>`, or name the field (`Base Base`) to keep
-  the prefix. Named struct fields (`DB DBConfig` reads `DB_HOST`) are
-  unchanged. See [core-packages.md](framework/docs/content/core-packages.md#config).
-- **BREAKING for multi-tenant apps: feature-flag user allow lists name
-  a tenant's user.** A `Flag.Users` entry `acme:42` matches user `42` of
-  tenant `acme` only; a bare `42` matches only when the evaluation has
-  no tenant. It used to turn the flag on for user `42` of every tenant.
-  The tenant is `EvalContext.TenantID`, or the request's resolved tenant
-  (`handler.GetTenantID`) when that is empty. Ids may hold `:`: the
-  entry splits at its first `:` and the tenant part percent-escapes `:`
-  and `%`; build entries with `featureflag.UserEntry`, read them with
-  `featureflag.ParseUserEntry`, and both stores refuse malformed ones.
-  A tenant's user is bucketed for `Rollout` on the pair, so partial
-  rollouts in a multi-tenant app reshuffle once. `EraseUserData` removes
-  the user's entries through the new
-  `datexport.DataEraser.MemberSeparator`: with a tenant (the new
-  `framework.WithEraseTenant`, or the request's resolved tenant) the bare
-  entries and that tenant's `tenant:user` only, so another tenant's user
-  with the same id keeps theirs; with no tenant, every tenant's spelling.
-  An entry equal to the whole erased id (a pre-upgrade bare `google:42`)
-  always goes. Rewrite bare entries as
-  `tenant:user`. See [feature-flags.md](framework/docs/content/feature-flags.md#user-entries).
+- **An anonymous rtc peer cannot take over a `PeerID` that is in use.** A join
+  with an empty `User` and a `PeerID` another socket holds closes with 4409,
+  where it used to replace that socket. A guest whose connection drops without
+  a close frame stays out until the server notices the dead socket. Return a
+  `User` with a fixed `PeerID`, or leave `PeerID` empty for anonymous joins. See
+  [rtc](framework/docs/content/rtc.md).
 
+- **Postgres search splits words at a hyphen.** `INV-1042` is indexed as `inv`
+  and `1042`, so a search for `1042` finds it, as it does on SQLite and in
+  memory. The first start after the upgrade writes the vectors of existing
+  rows again, in batches, so old documents are found the same way.
 
-### Fixed
-- **Generated app CLI bug bash (2026-11-02).** `gofastr generate cli`
-  (entity mode); regenerate the CLI to pick these up. Details in
-  [app-cli.md](framework/docs/content/app-cli.md):
-  - `--help` on a verb that takes a record key or a path value
-    (`get`, `update`, `patch`, `delete`, a move, an endpoint) prints its
-    flag reference and exits 0 without the key. It printed one usage
-    line and exited 2.
-  - A verb refuses an argument left after its flags with exit 2 before
-    any request. `patch 42 --published false --views 3` stopped parsing
-    at `false`, sent `published: true`, dropped `--views` and exited 0.
-  - `list -o` other than `json` or `table` exits 2 before the request.
-    A typo printed JSON and exited 0.
-  - A server URL that is not an absolute `http(s)` URL exits 2, from
-    `login --url`, `--url`, `<BINARY>_URL` or the stored config. `login
-    --url 127.0.0.1:8080` stored it, and every later call failed on a
-    URL parse error with the stored token withheld.
-  - `list -o table` prints a json field's object or array as JSON and a
-    tab or line break as a space. It printed Go's `map[a:[1 2]]`, glued
-    `line1\nline2` into `line1line2`, and a tab opened a phantom column.
-  - `login --url` replaces a corrupt config file, and `logout` writes an
-    empty one over it. Both refused it, though the refusal told the
-    reader to run `login` again.
-  - `list` prints the envelope the server sent. A keyset page printed
-    `"total": 0`, `"page": 0` and `"totalPages": 0` it never sent, and a
-    key the CLI did not know was dropped.
-  - A 2xx response past the generated client's 1 MiB cap fails with
-    `response body exceeds 1048576 bytes` (`entities/client` and the Go
-    SDK). The truncated decode said `unexpected EOF`.
-- **`gofastr generate cli --from-openapi` bug bash (2026-11-02).** Details
-  in [app-cli.md](framework/docs/content/app-cli.md):
-  - **BREAKING: an acronym is one word in command and flag names.**
-    `getUserByID` is `get-user-by-id` and `HTTPCode` `--http-code`, where
-    every capital started a word (`get-user-by-i-d`). Scripts calling the
-    old spelling need the new one.
-  - A JSON body property named `url`, `token`, `file` or `json`, one whose
-    flag a parameter holds, or one that is no flag name (`@type`) goes by
-    `--json`; it failed generation of the whole document.
-  - An `allOf` wrapping one scalar schema (FastAPI's enum parameter with
-    a default) is that scalar; it failed generation as non-scalar.
-  - A binary body's schema may be a `$ref`; it failed generation. A
-    multipart or form-urlencoded body with a `format: binary` schema now
-    fails generation; it sent the file raw under `multipart/form-data`
-    with no boundary.
-  - An array header parameter is sent as one line, `X-Tags: a,b`; each
-    item went on its own line, and a server reading the header's value
-    saw the first item only.
-  - A path naming a parameter twice (`/users/{id}/files/{id}`) fills
-    both; the second went out as a literal `%7Bid%7D`.
-  - A Swagger 2.0 document, and a parameter whose `in` is not path,
-    query, header or cookie, fail generation. Both generated a CLI that
-    dropped the parameter (`in: body`, `in: querry`), required or not.
-  - An apiKey scheme whose `name` is not an HTTP header name (`X-Key(1)`)
-    fails generation; the CLI built and then failed every request with
-    `invalid header field name`.
-- **A live SQLite export in WAL mode is one snapshot.** `ExportData` read
-  SQLite table by table, so a comment written while the export ran could
-  land in the archive without its post, and the restore failed on the
-  foreign key. In WAL mode every table is read in one read-only deferred
-  transaction now, as Postgres already was; writers are not blocked. A
-  rollback-journal database still reads table by table: stop writes during
-  its export. See [data export](framework/docs/content/data-export.md#operational-notes).
-- **`App.EraseUserData` reaches `search.Memory`.** The in-memory search
-  index kept every document indexed for an erased user. `NewMemory`
-  registers a store eraser now, the new `Memory.Close` removes it, and
-  `search.Battery` closes its backend on stop. Close an index built for a
-  test. See [search](framework/docs/content/search.md#the-in-memory-backend).
-- **Docs: `CachedResolver.Invalidate` is process-local.** It clears the
-  calling replica's cache only; other replicas serve a user's old roles
-  for up to the TTL (30 seconds by default). Said beside `Invalidate` and
-  in [access control](framework/docs/content/access-control.md).
-- **A restore keeps the modules an operator turned off turned off.**
-  `ExportData` left out `gofastr_modules` and the process-module
-  desired-state table, so a restored app booted every disabled module
-  back on and a process module got back the grants an operator had
-  revoked. Both tables are in the archive now; the heartbeat table stays
-  out. See [data export](framework/docs/content/data-export.md).
-- **`gofastr pack` keeps an app spec fragment a fragment.** A spec with
-  no `app:` section was written back with `app: {api_prefix: ""}`, so the
-  next decode read it as a whole app mounting its CRUD API at the root and
-  ran the checks a fragment skips. Packing a value that holds a byte that
-  is not UTF-8 now fails and names the field: YAML cannot carry the byte,
-  and the `\xff` escape it used to write decodes, per YAML 1.2, as `ÿ`.
-  `gofastr generate cli` holds the same line for the
-  `gofastr.settings.yml` entry it prints after a run: a `--out`,
-  binary, prefix or entity name that is not UTF-8 prints a note
-  instead of an entry that would name a different path.
-- **The relay drops vendor headers that set policy for the app's
-  origin.** A relayed response is served on the app's origin, so a
-  vendor's `NEL` with `Report-To` had the browser report requests to
-  every app URL to the vendor for up to a year, outside the page's CSP.
-  `NEL`, `Report-To`, `Reporting-Endpoints`, `Alt-Svc`, `Accept-CH`,
-  `Critical-CH`, `Strict-Transport-Security` and `Set-Login` from the
-  upstream no longer reach the browser; values the host set stay. See
-  [relay](framework/docs/content/relay.md).
-- **The relay sends the vendor the page's origin, not its URL, as
-  `Referer`.** A relayed request is same-origin, so the browser sends
-  the full page URL as `Referer`, and a reset or magic-link page that
-  loaded a vendor script through the relay handed its token to the
-  vendor; a request straight to the vendor would have carried the origin
-  alone. The relay now cuts `Referer` to `scheme://host/` and drops one
-  that is not an absolute http(s) URL.
-- **The relay's `Link` strip reads a target the way the browser does.**
-  It looked for `://` and `<//` only, so `<\\vendor.example/x>`,
-  `</\vendor.example/x>` and a tab between the slashes, which a browser
-  parses as `//vendor.example/x`, reached it as a preload or preconnect
-  to the vendor. A target with a scheme or an authority after tab and
-  newline removal and `\` to `/` now drops the value. See
-  [relay](framework/docs/content/relay.md).
-- **`RedisCache` stores nothing for a negative TTL.** The `Cache`
-  contract says a negative `ttl` stores nothing and drops what the key
-  held, and `MemoryCache` does that. `RedisCache.Set` handed the
-  negative duration to the client, and a go-redis adapter sends any
-  non-positive expiry other than 0 as a SET with no expiry (and -1 as
-  KEEPTTL), so a lifetime already in the past made an entry that never
-  expired, over the old one, and `GetOrSet` with a negative `ttl`
-  returned it. `RedisCache.Set` now deletes the key instead, for a
-  negative `WithTTL` default too. See [cache](framework/docs/content/cache.md).
-- **A large file on disk gets its ETag after a HEAD, a 304 or a short
-  range.** `core/static` hashes a file over 16 MiB in the background,
-  and the goroutine opened it through the request's `*os.Root`, which
-  the handler closes when the response is done. A quick answer closed it
-  first, so a file only revalidated or range-read never got an ETag. The
-  file is now opened on the request and only read in the background. See
-  [core packages](framework/docs/content/core-packages.md#static).
-- **`core/yaml` decodes double-quoted escapes by the YAML rules.** It
-  ran them through Go's `strconv.Unquote`, so `"caf\xe9"` came back as
-  invalid UTF-8 instead of `café`, Go's octal `"\101"` read as `A`, and
-  YAML's own `\/`, `\e`, `\N`, `\_`, `\L`, `\P` and `\ ` failed with
-  "invalid syntax". App specs, `gofastr.settings.yml` and the other
-  files read through it get the YAML value; an escape YAML does not
-  define is an error. See [app spec](framework/docs/content/app-spec.md#yaml-subset).
-- **`textsafe.IsUnsafe` covers U+2028 and U+2029.** The set had NEL
-  (U+0085) because it breaks a line, and not the Unicode line and
-  paragraph separators, which Python's `splitlines` and JavaScript's line
-  terminators split on the same way. `ScrubControlBytes` now
-  percent-encodes them in text log lines, and every `StripUnsafe` /
-  `ContainsUnsafe` sink (display names, notification and email text,
-  page titles) strips or refuses them. New `textsafe.IsLineSeparator`.
-- **An `EmitAsync` subscriber no longer joins the emitter's
-  transaction.** The subscriber's context kept every emitter value,
-  the open `*sql.Tx` included, so a subscriber that wrote through
-  `App.InTx` or a CRUD call for an event emitted inside a transaction
-  joined it from another goroutine: after the commit its write failed
-  with "transaction has already been committed" and was lost, and before
-  it the write shared the request's connection and its fate. The
-  subscriber's context drops the transaction and keeps the other values.
-- **Typed hooks see fields tagged in snake_case.** `OnBeforeCreate[T]`
-  and the other typed write hooks decoded the payload with camelCase
-  keys only, so a `T` field tagged `json:"is_admin"` read its zero value.
-  A Before hook forcing `IsAdmin = false` compared equal to that zero and
-  was skipped, so the client's `true` was written; an After hook clearing
-  an `api_key` field left it in the response. The payload is now offered
-  under its own, camelCase and snake_case spellings.
-- **A panicking Before hook answers 500, not 400 with its panic value.**
-  The hook registry turned a panic into `hook panic: <value>`, and the
-  CRUD routes answered every Before hook error with 400 and its text, so
-  whatever the hook held when it faulted (a DSN, a query) reached the
-  client and the fault read as the caller's mistake. A recovered panic is
-  now a `*hook.PanicError`, logged with its stack; create, update, delete
-  and batch items answer it with the generic 500 body, and
-  `crud.IsHookRefusal` reports false for it. A panicking `BeforeList` or
-  `BeforeGet` does the same on List and Get (and the MCP read tools that
-  call them), and on a parent's `?include=` or `?rel.field=` that runs a
-  child's hook; each answered 400 with the panic value.
-- **OAuth protected-resource metadata is served at the path-inserted URL.**
-  RFC 9728 §3.1 puts the metadata of `https://api.example.com/mcp` at
-  `/.well-known/oauth-protected-resource/mcp`, and §3.3 has a client refuse a
-  document whose `resource` does not match the identifier it built the URL
-  from. `WithOAuthProtectedResource` served only the bare prefix, so a
-  compliant client of a path-scoped resource found nothing. Both URLs answer
-  now.
-- **`/readyz` no longer races a check that returns at the deadline,
-  and keeps an unnamed check's result.** On timeout the handler read and
-  copied the result rows while a check that ignored `ctx`, or returned in
-  that moment, could still write its own row, a data race `go test
-  -race` reports; and a row counted as reported only when it carried a
-  name, so a passing check registered with `RegisterReadiness("", …)`
-  was reported as a timeout and the app as not ready. Each check now
-  hands its row over a channel to the one goroutine that builds the
-  response, and a late row is dropped.
-- **Rotating a secret that ends in a newline keeps sessions.**
-  `GOFASTR_SECRET` is used as set, so a value read from a file (a
-  Kubernetes secret made with `--from-file`) signs with its trailing
-  newline. `GOFASTR_SECRET_PREVIOUS` trimmed its entries, so moving that
-  same value there on rotation derived a different verify key and every
-  session and embed grant the old secret signed stopped verifying. An
-  entry ending in a line break is now also accepted as written, and a
-  value alone in the variable is also accepted exactly as written, so
-  one with a leading or trailing space or tab verifies too.
-- **`ImportData` refuses a source the manifest lists twice.** The file
-  was restored once per listing: a keyed table failed on its key, but a
-  keyless one took every row twice and committed.
-- **`ExportData` reads one snapshot on Postgres.** Each table was read on
-  its own, so an export of an app taking writes held comments whose post
-  committed after the posts were read: the archive named parents it did
-  not hold and its restore tripped the foreign key. Keyset paging could
-  also chase rows inserted ahead of its cursor for as long as the writes
-  kept coming. Every table is read in one read-only `REPEATABLE READ`
-  transaction now. SQLite still reads table by table.
-- **`/metrics` carries the `db_pool` and `outbox` series with no battery.**
-  Start mounted the bare metrics store, and the framework-owned
-  collectors attach only inside `app.Metrics()`, so an app with `WithDB`
-  + `WithMetrics` (+ `WithOutbox`) whose batteries never took the handle
-  served neither the pool gauges nor `outbox_pending`/dead-letter counts,
-  and an alert on them had no series to fire on. Start mounts the
-  endpoint through `app.Metrics()` now.
-- **The `gofastr dev` hold page keeps its build output from a rebound
-  page.** On a loopback bind the hold answered any `Host`, so a page on
-  another site whose name a rebinding DNS server pointed at 127.0.0.1
-  read the failed build's absolute paths and quoted source as
-  same-origin. A request whose `Host` is not a loopback name for the
-  address gets the page without the output, as an exposed bind does.
-- **`gofastr verify` finds GOFASTR1403 and GOFASTR1404 however the code
-  spells them.** GOFASTR1404 keyed on the identifier `http`, so a cookie
-  built as `nethttp.Cookie{...}` under an import alias passed.
-  GOFASTR1403 was a one-line pattern for `render.HTML(... + ...)`, so
-  `render.HTML(fmt.Sprintf("<p>%s</p>", name))`, a concatenation split
-  over lines, and `render.HTML(esc(a) + b)` put the same unescaped value
-  into markup unreported. Both rules read the syntax tree now; a build
-  from constants alone stays quiet. GOFASTR1403 also reads a Sprintf
-  whose format is a variable, a `strings.Join`, and a local the function
-  assigned such a build (`s := "<p>" + name + "</p>"; render.HTML(s)`).
-  The escaped builds in the kit (the sparkline among them) carry
-  `//gofastr:allow(GOFASTR1403)`.
-- **`gofastr migrate down` takes one count.** With two counts the last
-  one won, so `migrate down 1 3` ran three Down sections (three
-  `DROP TABLE`s) where one was asked for. A second count is refused
-  before anything rolls back, the way `migrate force` refuses a second
-  version.
-- **`/openapi.json` lists only a view's read routes.** `App.View`
-  mounts its entity read-only, and `llm.md` says so, but the spec
-  documented create, update, delete and the `_batch` family on every
-  view, each a 405. It now lists List, Get and `_events`
-  (`openapi.Options.ReadOnlyMounted`, which `App.OpenAPISpec` sets).
-- **A factory built from `app.Registry` runs the app's hooks.**
-  `factory.New(app.Registry, …)` built a bare CRUD handler, so a row
-  seeded through it skipped every `BeforeCreate`/`AfterCreate` hook and
-  event the app registered, though the docs promised the production
-  pipeline, and came back camelCase under a `snake_case` app. The
-  registry now hands out the app's own handler through the new
-  `Registry.CrudHandlerFor`.
-- **Generated lists no longer link every row to a 404.** An app spec
-  `entity_list` of an entity with no `entity_detail` screen linked each
-  row, and its row menu's View, to `<list>/<id>`, a page no screen
-  serves (every Categories and Reviews row in the ecommerce example).
-  Such a list without `create: true` now renders with `.NoLinks()`,
-  and `gofastr pack` reads that call back as part of the spec, so a
-  packed app regenerates it.
-- **A skipped navigation transition no longer logs a page error.** A
-  view transition the runtime skipped before it was ready (the next
-  navigation committing over it, or a click during the animation)
-  rejected its `ready` promise with nothing to catch it, so rapid
-  clicking filled the console and any error tracker with "Transition
-  was skipped" unhandled rejections.
-- **Tracker example: a crumb keeps a multi-byte first letter whole.**
-  The crumb trail upper-cased a path segment's first byte, so `/étude`
-  read "�©tude" and the page carried invalid UTF-8.
-- **Tracker example: the issue list follows the URL's filter.** The
-  project layer drew the list from `?filter=` while the router keeps
-  that layer across a project's pages, so Reset, or the sidebar's
-  project link from a filtered issue, left the filtered list and its
-  filter text under an unfiltered URL. The list is the layer's `issues`
-  route area now. An unsubmitted filter draft no longer survives
-  opening an issue.
-- **MMR diversity no longer depends on the embedder's vector length.**
-  The stores normalize what they keep, but `Query` passed the query
-  vector to MMR as the embedder returned it, so an embedder that does
-  not normalize (a query vector ten units long) made relevance swamp the
-  redundancy penalty and `MMRLambda` picked near-duplicates. The query
-  vector is normalized for MMR now.
-- **A semantic index refuses an empty vector.** With an embedder whose
-  `Dim()` is 0 until first use, an empty vector fixed no dimension and
-  was stored; the next real vector set one, and every query after
-  panicked in the dot product, the snapshot carrying the chunk into each
-  restart. `Index.Add` (before the WAL logs the write, so it cannot
-  leave a half-applied write that blocks later ones), `FlatStore.Add`
-  and `LoadSnapshot` now refuse it. See
-  [semantic search](framework/docs/content/semantic-search.md).
-- **A backup keeps the RBAC grants and revokes.** `App.ExportData` left
-  out the `access.GrantStore` tables, so a restore lost every runtime
-  grant, and the code seed brought back every permission an admin had
-  revoked. `EnsureSchema` now registers both tables with the export;
-  restart after an import so `LoadInto` reads them.
-- **`access.Can(nil, …)` returns false.** It read the context without
-  the nil check `GetPermissions`, `CanResource` and `CanResourceExact`
-  already hold, and panicked.
-- **A strict replica applies a revoke after a capability it does not
-  know.** In a rolling deploy, a newer replica granted a role a
-  capability the older strict replica had not registered, and every
-  fanout reload of that role on the older replica failed, so a revoke
-  issued afterwards never reached it and it kept the permission. A
-  reload now leaves out, with a warning, a grant the policy refuses and
-  applies the rest. `LoadInto` still refuses at boot.
-- **A directory key is not found on the local storage backends.** `Get`
-  of a prefix such as `uploads/posts` opened the directory, so
-  `upload.ServeHandler` answered 500 for it, and `Exists` reported it as
-  a stored object; `Delete` removed an empty prefix and failed on a
-  full one. Both local backends now return `ErrNotFound` (404) and
-  false, and `Delete` leaves the directory and reports it not found
-  (`core/upload` wraps `os.ErrNotExist`, `battery/storage` returns nil,
-  as for a missing file). See [storage](framework/docs/content/storage.md).
-- **`file.StripMetadata` cuts PNG and WebP trailers.** Bytes after a PNG's
-  IEND chunk or past a WebP's RIFF size were stored whenever the image had
-  no metadata chunk to strip, while a JPEG's post-EOI trailer was always
-  dropped. Readers ignore those bytes and tools park data there, so the
-  stored original now ends at the format's end marker. See
-  [uploads](framework/docs/content/uploads.md).
-- **A refused print request no longer holds a PDF render slot.** The
-  `/pdf` route took one of the `MaxConcurrentRenders` slots before it ran
-  the document's access policy, so a signed-in caller asking for other
-  people's documents kept the slots busy while `RequireOwner`'s callback
-  looked them up, and the owners' own PDFs answered `503`. The policy now
-  runs first; a refused caller gets its `401` or `403` even when every
-  slot is busy. See [print](framework/docs/content/print.md).
-- **Image decode refuses a JPEG with more than 64 scans.** The pixel cap
-  bounded the frame but not how often the decoder walks it: a
-  progressive scan of one end-of-band run costs about ten bytes and
-  revisits every block, so a 10 KB upload of 100 scans held a core for
-  four seconds at 64 MP, through `framework/image` decode, the image
-  field pipeline and `file.StripMetadata`'s orientation bake. Past
-  `Config.MaxJPEGScans` (default `DefaultMaxJPEGScans`, 64) decode returns
-  `ErrDecompressionBomb` before any pixel is decoded. The count walks
-  the marker segments to the first EOI, so a motion photo (a one-scan
-  JPEG with a video clip after EOI) and a large APPn payload are not
-  read as scans; see [image](framework/docs/content/image.md).
-- **`email.SMTPSender` refuses a `Headers` key that is not one field
-  name, or that names a field the `Email` carries.** A key went out as
-  the field name with only a CR/LF check: `"X-A: b"` or `"X A"` wrote a
-  line that reads as another field, a leading space folded it into the
-  header above, and `To`, `Cc`, `From` or `Subject` gave the message two
-  of that field, so a reader showed one recipient list while the envelope
-  used the other. `Bcc` (and `Resent-Bcc`) published the blind list the
-  sender never writes, and two keys differing only in case (`Date` and
-  `DATE`) wrote one field twice.
-  These now fail with `ErrSendFailed`; see [email](framework/docs/content/email.md).
-- **Local storage no longer lists a directory to serve one file.** The
-  fold check behind both local backends (`upload.RefuseFoldedKey`) read
-  the whole parent directory, with an lstat per entry, on every Get,
-  Exists, Delete and overwriting Save. Upload directories are flat, so
-  with 50,000 objects in one field each GET of `/uploads/...` spent about
-  85ms in syscalls, and Save held the process-wide commit lock through
-  it. The check now lists only where the filesystem can fold the name;
-  see [storage](framework/docs/content/storage.md).
-- **A `data-cui-rpc` form says when its fetch never answers.** Offline
-  or on a dropped connection the submit did nothing at all unless the
-  form set `data-cui-rpc-error-toast`. It now always toasts ("Request
-  failed", or that attribute's title) and reports `gofastr:formresult`
-  `{ok: false}`. A save the server answered is never reported this way,
-  even when its 2xx body does not parse. See
-  [Runtime contract](framework/docs/content/runtime-contract.md).
-- **A programmatic navigation no longer forces the focus ring.**
-  `__gofastr.navigate()` (an RPC form's `data-cui-rpc-navigate`, a
-  widget, app code) focused the swapped region with `focusVisible: true`,
-  so a form submitted with the mouse landed on a page ringed in a focus
-  outline. The browser's `:focus-visible` heuristic decides now, as the
-  runtime contract already said.
-- **`ui.DataTable` draws its phone header while it holds focus.** In
-  `ResponsiveCards` and `ResponsiveRows` mode the header row is clipped
-  on a phone but its sort links and select-all box stayed in the tab
-  order, so Tab moved through controls nobody could see. The row is
-  drawn while one of them has focus.
-- **A long `ui.StatCard` value wraps inside its card.** A figure such as
-  `$1,000,000,001,193.00` ran out of the card: past a phone's edge into
-  a horizontal page scroll, and over the neighbouring cell's label in a
-  `ui.StatStrip`.
-- **BREAKING: the app generator refuses names its app could not boot
-  with.** A table, field or index name SQL cannot carry (`first-name`,
-  `last name`, a name over 63 bytes), two entities on one table, and an
-  entity on a battery's table (`auth_users`, `auth_sessions`,
-  `audit_log`, …, bare or as `public.` / `main.`) used to generate an
-  app that compiled and then failed at boot, 500ed on every request,
-  shared one Postgres table between two entities, or served the accounts
-  table through CRUD. `gofastr validate` and `generate` now name each
-  one. An SQL keyword (`order`, `group`, `user`, `desc`, `select`, …) is
-  an ordinary name: AutoMigrate and the CRUD statements both quote it.
-  See
-  [app spec validation](framework/docs/content/app-spec.md#validation).
-- **The app generator refuses screen routes no browser can reach.** A
-  route without a leading `/` (`café`), with `?`, `#`, an empty or `..`
-  segment (`//evil.com`, `/x/../admin`) or a repeated parameter
-  generated a screen that never rendered, a route on an entity's CRUD
-  mount (`/api/posts`) stopped the boot with a panic, and a route under
-  it (`/api/posts/{id}`) was answered by the CRUD API instead. See
-  [app spec validation](framework/docs/content/app-spec.md#validation).
-- **BREAKING: generated clients send the JSON key the server reads for
-  every field.** The server keys a column `Title` as `Title` and `_note` as
-  `Note`; the generated model, typed repo shapes, typed client, Go and JS
-  SDKs and CLI lowered the first letter (`title`, `note`), so those
-  fields were dropped on write and read as empty. The typed repo's
-  in-process write keeps them too: `CreateOne`, `UpdateOne` and
-  `UpsertOne` map the key `framework.MarshalEntity` derives (`title`,
-  `note`, `h_t_t_p_code`) back to its column, and a cascade relation's
-  the same way. App specs refuse two field names that become one Go
-  field or one Postgres column (`Title` and `title`).
-- **The embed boot check and `check-embed` read ClientJS the same way.**
-  The boot walk matched the bytes `G.serverAction(` anywhere, so a
-  mention in a comment, a string or template text passed `gofastr
-  build` and then panicked at `Mount`, and `G.serverAction /* … */ (`
-  failed the build but passed boot. `check-embed` lost its place at a
-  quote inside a regular expression (`s.replace(/"/g, '')`) and missed a
-  real call after it. Both now call one scanner that skips comments,
-  strings, template text and regex literals, and reads `${…}` as code.
-- **Bugs the 2026-11 rules found on the tree.** Each has a test that
-  failed before its fix.
-  - A zero or negative option no longer means "expire at once" or a
-    panic: `lifecycle.WithTimeout`/`SetShutdownTimeout`,
-    `WithSQLIdempotencyTTL`/`WithSQLIdempotencyInFlightTTL` (a retry ran
-    the handler twice), `WithBrokerHandleTTL`, and `queue.WithWorkers(-1)`
-    (`Start` panicked).
-  - A `math.MaxInt64` cap no longer wraps: `image.Config.MaxSourceBytes`
-    and semantic's `MaxFileSize` read every source as empty,
-    `upload.Config.MaxSize` refused every upload. A huge webbotauth
-    `max-age` caches for 24h instead of 1 minute; a huge harness Bash
-    `timeout_ms` takes the 10-minute ceiling instead of killing the
-    command.
-  - A panicking host component no longer crashes the process: the
-    battery/log webhook `HTTPClient`, `RedisQueue.Reclaim`'s client, a
-    harness session log during `SubscribeSince`.
-  - entityui: an in-request bulk run's summary audit survives a client
-    hang-up, and a queued run's lease hand-back is bounded at 10s.
-    `EntitySessionStore`'s expiry sweep no longer holds its mutex across
-    the DELETE.
-  - The metrics, tracing and CORS middleware and the battery/log, webmcp
-    and theme-preview writers forward `ReadFrom` (sendfile survives) and
-    record the status the client got after a `Flush`; metrics and
-    tracing record a `WriteHeader(0)` panic as 500.
-  - battery/log's recovery and kiln's `recover` middleware (now core
-    Recovery) cut a started response instead of appending a 500 to it.
-  - `i18n.HTTPError` sends a status outside 400–599 as 500; uihost
-    ignores a `ScreenStatusCode` outside 100–999, and a blocked page's
-    markdown twin answers with the HTML page's status.
-  - WebSocket upgrades (core/stream, battery/rtc), Compress
-    (Accept-Encoding, `immutable`), the cache's `Vary: *` and the
-    webbotauth directory TTL read every field line of the header.
-  - RateLimit's default and proxy-aware keys and webbotauth's
-    `RateLimitKey(nil)` group an IPv6 client by its /64.
-  - OIDC JWKS RSA keys over 8192 bits are refused.
-  - A record id, auth unlink/token path value, admin queue-replay id or
-    semantic `DELETE /doc` id that is not storable text (invalid UTF-8,
-    NUL) is refused instead of reaching Postgres as a 500.
-  - acp decode errors no longer echo encoding/json text naming Go types;
-    the dev hold page strips ANSI escapes to a fixpoint.
-  - Refusals that walked a map now name the same key every time: MCP
-    tool arguments, a restored export row, kiln seed rows and page
-    props, `gofastr` CLI `--verbs`, entity form items. The harness MCP
-    server answers an unencodable result with -32603 instead of an empty
-    line.
-  - `core/config.Load` binds `encoding.TextUnmarshaler` fields
-    (`time.Time`, `slog.Level`, `netip.Addr`, validated enums).
-  - Option pairs that break an invariant together: `NewDBQueue` refuses
-    a `WithDBHandlerTimeout` no shorter than the claim lease (a handler
-    inside its budget was re-claimed and run twice); webhook `New` raises
-    a `LeasePeriod` no longer than the HTTP client timeout to twice that
-    timeout (a second Manager re-sent a slow delivery); a `RequestTimeout`
-    raised past the write deadline raises an unset `WriteTimeout`, and an
-    explicit conflicting pair fails `Start` (slow buffered responses were
-    lost at the write deadline).
-  - admin: the Audit log and dashboard activity no longer print the
-    title or changed values of a record a `BeforeGet`/`BeforeList` hook
-    hides from the admin; they show its id only.
-  - Browser: a Date field in localentity keeps years 0–99;
-    `data-cui-submit-on-enter` and the tag field ignore Safari's
-    IME-confirming Enter (keyCode 229); Tree and Lightbox arrows swap in
-    right-to-left.
-- **MCP `initialize` negotiates the protocol version.** It answered
-  `2025-06-18` whatever the client asked for. Per the 2025-06-18
-  Lifecycle spec it now echoes a requested version the server supports
-  (`2025-06-18`, `2025-03-26`) and otherwise answers the newest.
-  `mcp.LatestProtocolVersion` and `mcp.SupportedProtocolVersions()` are
-  new exports.
-- **The MCP notification stream's `endpoint` event names its mount
-  path.** `ServeSSE(path)` opened every GET stream with
-  `event: endpoint` / `data: /sse` whatever `path` was, so a client that
-  follows the event posted to a path nothing serves (the framework
-  mounts `/mcp`). It now carries `path`.
-- **MCP `tools/call` always answers a `content` array.** A handler
-  returning a nil `[]mcp.Content`, or an `mcp.ToolResult` flagging
-  `IsError` with no blocks, put `"content": null` on the wire; the MCP
-  schema requires an array and validating clients rejected the reply.
-  It is now `[]`. `prompts/get` likewise answers `"messages": []` for a
-  prompt handler that returns no messages.
-- **A2A: a panicking `Store` or push client no longer crashes the
-  process.** A run's finalize (the store read and write after the
-  handler returns, the publish, the retention trim) and each push
-  delivery through `PushOptions.Client` ran on the server's own
-  goroutines with no recover, so one panic there took down every
-  owner's runs and streams. The run now ends with an
-  `a2a: run finalize panicked` log line and is released; the delivery
-  fails with `a2a: push delivery panicked` and the drain carries on.
-- **An MCP response that cannot encode is still answered.** The MCP
-  transports dropped the JSON encode error, so a result holding a NaN
-  where the dispatch does not marshal it first (a content block's or a
-  prompt message's `_meta`) answered HTTP with an empty 200 body, an SSE
-  event with empty data, and stdio with no line at all, leaving the
-  client waiting forever. Every transport now answers an internal error
-  carrying the request's id and logs the encode error.
-- **An MCP gate's own `*RPCError` keeps its code on every gate.**
-  `WithToolGate` and the server-wide gate (`SetGate`, and
-  `CallToolFor`'s run of it) wrapped a gate's `*RPCError` in a second
-  invalid-params error reading `RPC error -32001: ...`, while `Gated`,
-  `WithResourceGate` and `WithPromptGate` passed it through. All five now
-  pass it through.
-- **MCP `resources/unsubscribe` releases only the caller's own
-  subscription.** The per-`uri` count was shared by every caller, so
-  any caller past the server gate could unsubscribe a `uri` it never
-  subscribed to and switch `notifications/resources/updated` off for
-  everyone who had. Each subscribe is now recorded under its caller
-  (the resolved user, else the TCP peer's host); delivery is unchanged.
-  That record is capped at 4096 caller/`uri` subscriptions across all
-  callers, beside the existing 1024 distinct uris: an anonymous caller
-  is its peer host, so without the cap a client with many addresses
-  grew it without end. A subscribe that would add one past the cap
-  fails.
-- **An idle MCP notification stream re-checks its caller.** The GET
-  stream `ServeSSE` holds re-checked the caller only before a
-  notification, and notifications are rare, so a revoked session's
-  stream kept its seat, goroutine and buffer for as long as the server
-  stayed quiet, and a half-open connection was never written to and
-  never freed. The stream now re-checks the caller every 15 seconds and
-  writes an SSE comment line (`: keep-alive`) that clients ignore.
-- **A queued admin bulk run over a CRUD-off entity finishes.** The admin
-  bound `Config.BulkJobs` to `Config.UI`, which sees no write routes for
-  a named entity with CRUD off, so every run the admin's bulk route
-  queued over one stopped before its first record. The bound UI now
-  counts the admin's routes for the entities it exposes and the app's
-  for the rest. New `entityui.UI.WritePath(e)` reports a UI's write
-  base.
-- **`gofastr upgrade` scans files that import `"C"`.** The go command
-  compiles cgo's rewrite of such a file from the build cache, so the
-  imports, fields and strings matchers dropped every hit in it and the
-  report called it "not compiled"; under `CGO_ENABLED=0` no load
-  reached it at all. Hits now land on the file as written, and a
-  cgo-off scan loads it with cgo on. Only cgo's copy is renamed back:
-  a goyacc-style file whose `//line` directive names its `.y` grammar
-  keeps its own name and its hits.
-- **`gofastr upgrade` lists a `gofastr.yml` it could not parse.** The
-  config matchers skipped the file silently, so every `config:` note
-  read "Nothing found" over a spec nobody had read. It now sits in the
-  report's "could not be scanned" NOTE with the parse error.
-- **`gofastr upgrade` handles vendored apps and release candidates.**
-  `--apply` runs `go mod vendor` after `go mod tidy` when the app has
-  `vendor/modules.txt`; its `go build` used to fail on inconsistent
-  vendoring. Resolving the newest release without `--to` no longer
-  fails inside a vendored module ("offline?") and picks the newest
-  release over a newer prerelease, the way `go get …@latest` does. A
-  prerelease `--to v0.96.0-rc.1` shows v0.96.0's notes instead of none,
-  and `--to v0.95.0+meta` on a v0.95.0 app is the same release, not a
-  downgrade.
-- **`gofastr upgrade` stops telling a ported app to edit correct lines.**
-  Thirteen `hits: edit` notes named a symbol that survives its release
-  with a new shape (`app.ScreenLLMMD`, `pagination.NewCursorPage`,
-  `admin.AuthPrincipal`, `ui.WorkbenchConfig.RailWidth` and ten more),
-  so every ported call stayed under "Edit these". They now name the old
-  shape under `shapes`, a value condition, only the removed member
-  (`crud.EventOutbox.Append`, not the interface), or `hits: review`
-  (`semantic.NewPgVector`, whose signature did not change). The v0.66.0
-  queue note never found a `MemoryQueue.Nack` call: its regex spelled
-  the first parameter `_` where v0.65.0 named it `ctx`. Two registry
-  gates in `evals/upgrade-fixtures` now refuse both shapes of mistake
-  (`TestRegistryShapesMatchTheirRelease`, and the edit arm of
-  `TestRegistrySymbolsExistedAtPriorTag`).
-- **Cron jobs run once across a daylight-saving change.** The in-process
-  `framework.Scheduler` and `battery/queue`'s in-memory `Scheduler`
-  matched each tick's wall clock with no DST handling: on a fall-back
-  night `"30 1 * * *"` ran at both 01:30s, and leader election did not
-  stop it (the tick claim is per UTC minute); on a spring-forward day
-  `"30 2 * * *"` did not run at all. Both now follow vixie cron, as the
-  durable scheduler already did: a fixed-time job runs once in a repeated
-  hour and once right after a skipped one, and a job with a wildcard
-  minute or hour keeps real elapsed time. The rule is the new
-  `cron.Schedule.FiresAt`, which all three schedulers share. Hosts in UTC
-  see no change.
-- **A DBQueue built `WithTable` is exported and erased.** The queue
-  registered only the default `queue_jobs` table, so a queue on
-  `billing_jobs` sat outside `App.ExportData` and `App.EraseUserData`: an
-  erasure left that user's jobs, payloads included. `NewDBQueue` now
-  registers its own table under `datexport.ScopedName("queue_jobs",
-  table)`, as the outbox and the durable scheduler do. A host that
-  registered the renamed table by hand can drop that registration, or
-  the table is exported twice.
-- **A DBQueue job claimed as shutdown lands is handed back unstarted.**
-  The worker ran its handler on the already-cancelled context, the
-  handler failed at once, and the job spent an attempt on a run that
-  never happened; a `MaxAttempts: 1` job was dead-lettered. The worker
-  now returns it to pending with the attempt refunded, as the outbox
-  relay does with the rest of a batch.
-- **A DBQueue that cannot claim jobs says so.** The worker loop read every
-  claim error as an empty queue, so a lost database, a renamed table or a
-  row the claim cannot decode stopped every job with no log line. The
-  onset is now logged once at ERROR and the recovery once at INFO, as the
-  outbox relay already did.
-- **The outbox no longer drops an event for a consumer whose delivery
-  was not created yet.** Each consumer's deliveries are expanded in their
-  own batch, so with two relays, or a backlog older than the handler
-  grace (any outage past 15 minutes), a parent could hold consumer `a`'s
-  delivery and not yet `b`'s. Dispatching `a` completed the parent, and
-  expansion only visits pending parents, so `b` never received the event
-  and no dead letter recorded it: two relays over a 300-event backlog
-  lost up to five of 600 deliveries. A parent now completes only once
-  every consumer the relay declares for its type has a delivery.
-- **`queue.WithHandlerTimeout(0)` keeps the MemoryQueue's 30s budget.** A
-  zero budget failed every job the moment it started ("exceeded its 0s
-  budget"), retried it and dead-lettered it, though its handler may have
-  run each time. `WithDBHandlerTimeout(0)` means no timeout, so the same
-  value meant opposite things on the two queues.
-- **A skipped durable schedule no longer spins `DurableScheduler.Start`.**
-  A schedule the pass skips (a corrupted row, a stored interval under the
-  floor, a cron spec that no longer parses) keeps its past `next_run`,
-  and the loop woke for it every 10ms: a hundred passes a second, each
-  writing the lease row and logging the skip at ERROR. It now waits for
-  the next schedule that is not yet due, or the heartbeat.
-- **A DBQueue job dead-lettered by lease expiry says so.** The sweep that
-  fails a final-attempt claim whose worker died wrote only the status: the
-  job listed with its claim's `updated_at` and an earlier attempt's
-  `last_error`, or none. It now records the sweep time and a `last_error`
-  naming the lease expiry.
-- **An erasure drops the job a `MemoryQueue` worker is running.** A job a
-  `Start` worker had taken off the heap sat in no store the erasure read,
-  so it was not counted, and when its handler failed the worker put the
-  user's payload back on the heap or the dead list after an erasure that
-  had reported success. The erasure now counts it, and the worker drops
-  it when the handler returns, as a `DBQueue` or `RedisQueue` settle
-  already did.
-- **A gated DBQueue job survives a shutdown during its hand-back.** A
-  worker that claimed a job and then found its type gated released it on
-  the worker's context; a shutdown at that moment left the row claimed
-  with an attempt spent, and on a last attempt the dead-letter sweep
-  failed a job that never ran. The release now settles on a detached
-  context, as Ack and Nack do.
-- **Outbox options keep their defaults for zero or less.**
-  `outbox.WithPollInterval(0)` crashed the process when the relay
-  started (`time.NewTicker` panics on its goroutine); `WithBatchSize(0)`
-  delivered nothing, and a negative size was unlimited on SQLite but an
-  error on every Postgres pump; `WithMaxAttempts(0)` dead-lettered a
-  delivery on its first failure.
-- **`queue.WithLeaseTimeout(0)` keeps the five-minute lease.** A zero or
-  negative lease made every claim count as abandoned the moment it was
-  written: the next poll ran a live job a second time, and on a job's
-  last attempt the dead-letter sweep failed it while it was still
-  running. `WithLeaseTimeout` and `SetLeaseTimeout` now ignore
-  `d <= 0`, as the durable scheduler's `LeaseDuration` already did, and
-  so does `RedisQueue.SetVisibilityTimeout`, whose zero window made
-  `Reclaim` re-deliver a job its worker had just claimed.
-- **The in-memory `queue.Scheduler` refuses an interval below one
-  millisecond.** `Every(5)` (five nanoseconds) made the scheduler's
-  timer loop enqueue a job per iteration, over 12,000 in 20ms. `Register`
-  now returns an error for a negative interval or a positive one under
-  1ms, the floor `DurableScheduler` already had; `Every(0)` still
-  registers.
-- **An outbox handler budget longer than the claim lease no longer runs
-  twice.** The relay's lease is a fixed five minutes, but
-  `outbox.WithHandlerTimeout` took any budget: a handler allowed ten
-  minutes was re-claimed by another relay at minute five and ran
-  concurrently, and its own success was then fenced out. The lease is
-  now twice the handler budget plus the settle window when that is
-  longer than five minutes.
-- **Docs search excerpts hold the match in whole characters.**
-  `framework_docs_search` and `gofastr docs --grep` cut a long line at
-  byte offsets, splitting an em dash or accented letter, and located the
-  match in the lowercased line, which is longer or shorter than the line
-  itself when it holds a character such as `İ`, so the excerpt could miss
-  the match.
-- **`gofastr pack` prints no terminal escapes.** A string from the app's
-  source with an ESC, a C1 control, a bidi override or a zero-width
-  space went into the YAML bare, so `gofastr pack` in a cloned repo
-  could drive the terminal (an OSC 52 sequence writes the clipboard).
-  Such a value is now double-quoted with the character escaped and reads
-  back unchanged; a map key holding one is refused, and the check's
-  notes percent-encode them in file names.
-- **`gofastr agents` writes only inside the project.** `agents skill`,
-  `agents init`, `agents sync` and `init --reinit` followed a symlink
-  anywhere: a cloned repo carrying
-  `.claude/skills/gofastr-host/SKILL.md -> ~/.bashrc` had `agents skill`
-  overwrite `~/.bashrc` with the skill, and a `.agents` link sent the
-  detail files to another directory; `init --reinit --force` did the same
-  to a linked `AGENTS.md` or `CLAUDE.md`, and created a dangling
-  `DESIGN.md` link's target. Writes now go through an `os.Root` on the
-  project; a link inside it is still followed, one out of it is refused.
-- **The onboarding writers follow an in-project link the way the kernel
-  does, and respect the umask.** A relative link target was resolved
-  against the link's lexical directory, so with `docs -> real/sub`,
-  `docs/AGENTS.md -> ../target.md` read and replaced `target.md` at the
-  project root instead of `real/target.md`. A new file was forced to
-  0644 whatever the umask said; it is now created the way `os.WriteFile`
-  creates one.
-- **`gofastr init .`, `new handler` and `theme init|edit` write only
-  inside the project.** The plain `init .` path still wrote through
-  links: a cloned repo with `.gitignore -> ~/.bashrc` had `gen/`, `.env`
-  and the rest appended to `~/.bashrc`, a `static/` or `migrations/` link
-  took the `.gitkeep` elsewhere, a dangling `go.mod` link had `go mod
-  init` create its target, and with `--force` `main.go`, `screens.go`,
-  the onboarding files, `.env` (with a fresh `JWT_SECRET`) and
-  `gofastr.settings.yml` were written over the link targets. `new
-  handler --overwrite` did the same to a linked `<name>_handler.go`, and
-  `theme init` / the theme editor's Write to a linked `theme/` or
-  `theme.go`. All of them now read and write through an `os.Root` on the
-  project; a link inside it is still followed. A linked `static/`,
-  `entities/` or `migrations/` is refused before any file is written.
-  `init .` also refuses a `go.mod` or `.git` linked out of the project
-  before writing anything, since `go mod edit` rewrote the file the link
-  named and `git init` reinitialised the repository a linked `.git`
-  named. `theme init --out` and `theme edit --out` treat an absolute path
-  under the working directory (`$PWD/theme/theme.go`) as a path inside
-  the project, however the working directory is spelled (through a link
-  to it, or macOS's `/var` for `/private/var`), and `theme edit` refuses
-  a linked destination at startup.
-- **A slow module answer no longer kills the module.** A `moduleproto`
-  peer remembered the last 1,024 calls it gave up on, answered or not,
-  so 1,024 timed-out calls answered in time pushed out a slow call still
-  owed, and its answer faulted the peer as unsolicited; the supervisor
-  then killed the module and every request in flight. The window now
-  counts only ids still owed an answer.
-- **`log_filter historical=true` skips a log line past 1 MiB.** The
-  file tail used `bufio.Scanner`, which stops the scan on such a line,
-  and the error was swallowed, so the historical read returned nothing
-  while one large entry sat in its window. The line is now skipped.
-- **The cache keeps large integers exact under an interface.**
-  `MemoryCache`, `RedisCache` and `GetOrSet` decoded with
-  `json.Unmarshal`, so a value read into `map[string]any` or `*any` had
-  every number as float64 and a cached id `9007199254740993` came back
-  as `9007199254740992`. A number whose magnitude is 2^53 or more now
-  reads back as a `json.Number`, even one a float64 holds exactly
-  (`1e20`, a `UnixNano` timestamp); every smaller number is still a
-  float64.
-- **`cache.GetOrSet` returns a loaded value whose entry was already
-  evicted.** Every waiter read its value back from the cache after the
-  fill, so an entry an LRU bound or Redis `maxmemory` evicted (or a short
-  TTL expired) in between made a successful load return `ErrCacheMiss`.
-  The waiters now get the loader's value; a negative `ttl` still
-  surfaces the miss.
-- **`check-embed` reads a template literal's `${…}` as code.** It skipped
-  the whole template as a string, so a ClientJS like
-  ``G.toast(`saved ${G.serverAction("save")}`)``, which the action
-  compiler rewrites into a live server action, passed `gofastr build`'s
-  gate and was refused only at boot.
-- **`static.Mount` works under a prefix.** It registered both
-  `/static/` and `/static/{path...}`, which the router reads as one
-  pattern, so `Mount` with any `Prefix` but the root panicked at boot
-  with a route conflict (the spelling `porting.md` shows). A trailing
-  slash (`/static/`) is now accepted too. The handler also strips
-  `Prefix` on a segment boundary only: `/staticsecret.txt` served
-  `secret.txt`. A path holding a NUL byte (`/a%00b`) answers 404 (or
-  the SPA index) instead of 500.
-- **`static.Builder.Watch` no longer rebuilds forever.** It polled
-  every file under the watched dirs, `OutDir` included when it sat under
-  one (watch `.`, write `./dist`), and every rebuild rewrites the
-  export, so one source edit started a loop that never settled. `OutDir`
-  is left out of the poll.
-- **The SPA fallback is `no-cache`.** `core/static` answered a URL that
-  names no file with the index under `Config.MaxAge`, so a long
-  `MaxAge` meant for fingerprinted assets stored the app shell, as
-  `text/html`, under a client route or under a new asset's name that a
-  newer replica linked mid-deploy, for that long. The fallback now
-  revalidates every time (its ETag makes that a 304); files that exist
-  keep `MaxAge`.
-- **The analyzer wiring test checks every analyzer, not every
-  package.** `TestEveryAnalyzerIsWiredOrExplained` read one variable
-  named `Analyzer` in `<pkg>/<pkg>.go` and counted any mention of the
-  package name in a `suite.go` comment as the reason it was held back.
-  So `hygiene` (whose two analyzers are not named `Analyzer`) was
-  skipped, `unseated`'s two arms in `arms.go` were never looked at, and
-  `rawtext` was "explained" by the comment above its own registration.
-  Deleting those four registrations, with their marker names, passed
-  every test while `make analyze` and CI stopped running them. The test
-  now reads every exported `&analysis.Analyzer{}` in every file of each
-  package, and only a `<name> — <reason>` line holds one back.
-- **An analyzer marker needs a reason in words.**
-  `//gofastr:allow(<analyzer>) --` silenced the vettool and the
-  `core-ui/check` lints while `gofastr verify` reported the same marker as
-  having no reason. Separator punctuation alone (`--`, `—`, `:`) no
-  longer counts as a reason anywhere.
-- **An analyzer change selects the generated-code vet gates.** The gates
-  that vet emitted code with the repo vettool (`TestUnionApp`, the
-  generated-CLI and styles gates in `appgen` and `generatecmd`) build
-  `./cmd/vettool` in a subprocess, which no import edge shows, so
-  `cmd/affected` never selected them for a change under
-  `internal/analyzers/`: a widened rule that fired on emitted code passed
-  the pull request and failed main. Each now declares
-  `//gofastr:test-reads internal/analyzers/ cmd/vettool/`, and
-  `TestRepoVettoolCallersDeclareTheirReads` holds every future caller of
-  `clitest.RepoVettool` to the same directive.
-- **`core-ui/check.LintNumberFill` reads every spelling of the `{{n}}`
-  pattern.** It matched only a quoted `'{{n}}'` and a regex with escaped
-  braces, so `.replace(` + "`{{n}}`" + `, String(n))` (a template
-  literal) and `.replace(/{{n}}/g, String(n))` (unescaped braces, the
-  same regex to JavaScript) filled the count with ASCII digits unseen.
-- **`core-ui/check.LintRuntimeProse` reads every reader-facing sink.**
-  `alert` / `confirm` / `prompt`, a literal passed to `append`,
-  `prepend`, `replaceChildren`, `before`, `after` or `replaceWith`
-  (each makes a text node), `nodeValue`, and the ARIA text attributes
-  and properties beyond `aria-label` (`aria-valuetext`,
-  `aria-roledescription`, `aria-placeholder`, `ariaDescription`, …)
-  all put English in front of a reader with the lint silent. An
-  `append(name, value)` whose first literal is a bare field name
-  (`Headers`, `FormData`, `URLSearchParams`) adds no text node and stays
-  quiet. The shipped JavaScript stays clean under the wider rule.
-- **`AppConfig.JSONCase: crud.CaseSnake` reaches the entity routes
-  again.** Since v0.94.0 every `App.Entity`, `App.GroupEntity` and
-  `App.View` route answered camelCase keys in a snake_case app: the
-  handler built its wire keys before the app set the case. They are
-  snake_case again, as `entity-declarations.md` says; clients written
-  against the camelCase keys need the column names back. A handler whose
-  `JSONCase` field is assigned after `NewCrudHandler` (generated typed
-  handlers do this) rekeys on its next request.
-- **`/openapi.json` names a snake_case app's fields by their column
-  names.** It camelCased every property, required entry and record-key
-  path parameter whatever `AppConfig.JSONCase` said. The new
-  `openapi.EntityOpenAPIFor(registry, openapi.Options{…, JSONCase})`
-  takes the case; `EntityOpenAPI` and `EntityOpenAPIWithBulk` keep
-  camelCase.
-- **kiln's live studio documents the routes it serves.** Its
-  `/openapi.json` and API browser camelCased every field and left out
-  the `api_prefix`, so a `json_case: snake` world's document named keys
-  and paths its routes do not answer. It now serves the new
-  `App.OpenAPISpec(title)`, the document `App.Start` serves, built from
-  the app's `APIPrefix`, `JSONCase` and mounted routes.
-- **`/openapi.json` names no relation behind a Hidden field.** The
-  `?include=` read view published a Hidden relation field (or a
-  `belongs_to` whose foreign key is Hidden) as a property under its wire
-  key, and the `include` parameter listed it among the relations.
-- **`/openapi.json` types a relation field by the key it names.** Every
-  relation was a `uuid` string, so a column pointing at an AutoIncrement
-  table, which the route answers as a JSON number, failed a strict
-  client on every row. A foreign key to an `int` key is an `integer`
-  property and filter now, as crud stores, answers and parses it; a key
-  to a text slug or other non-uuid key takes that key's type and drops
-  the `uuid` format no value of it met.
-- **`/openapi.json` lists the refusals the routes answer, and the
-  entity's page size.** The CRUD writes gain 409 (a unique value or a
-  client-supplied key taken, a missing or still-referencing record), 413
-  and 415; a declared endpoint gains its gate's 401 and its cross-site
-  403, typed by the shared `Error` schema (one envelope since #652). The
-  SDK docs' errors page names 409 and 415. The `limit`
-  parameter said "default 20, max 100" whatever `Pagination.MaxListLimit`
-  set, and `llm.md` said default 20 under a smaller cap; both now state
-  the numbers the list applies (new `crud.ListLimits`).
-- **`gofastr generate cli --from-openapi` keeps spec bytes off the
-  terminal.** A binary body's content type reached the generated
-  `--file` help raw, so a spec could write ESC or C1 sequences to
-  whoever ran `<cli> <op> --help`; it must now be a media type with no
-  control byte. A refused spec's error encodes control bytes instead of
-  printing them, and `--dry-run --json` errors are valid JSON (they were
-  spelled with Go's `%q`, whose `\x1b` no JSON parser reads).
-- **The generated Go and JS clients bound their SSE feed.** `Watch` /
-  `watch` joined an event's `data:` lines until a blank line, and the JS
-  client buffered a line until a newline, with no limit, so a feed that
-  never ended one grew the subscriber's heap. Both now stop at the
-  1 MiB body cap, counted in UTF-8 bytes, with an error. Regenerate the SDK or client
-  (`gofastr build`) to pick it up.
-- **battery/auth bug bash (2026-11-01).** Details in
-  [auth.md](framework/docs/content/auth.md):
-  - **BREAKING: token management needs the second factor.** On a 2FA
-    account `POST/GET/DELETE /auth/tokens` need the cookie session that
-    passed it; a session from before enrollment answers 403 and a bare
-    bearer JWT 401. Either minted a permanent `*:*` token before.
-  - **BREAKING: the 2FA challenge replaces the session.** A passing code
-    deletes the pending session and sets a new cookie, so a planted
-    pending token never becomes a verified one.
-  - **BREAKING: CSRF skips only `Authorization: Bearer` and `X-API-Key`.**
-    Basic, Negotiate and NTLM, which the browser attaches by itself, no
-    longer skip the check (`middleware.SkipBearerAuth`).
-  - **BREAKING: OAuth.** Provider keys must be 1-64 letters, digits, `-`
-    or `_` (a dotted key never completed a flow). An identity with no
-    email and no existing link answers 400 `auth.oauth_no_email` (two
-    such identities merged into one account). OIDC `email_verified`
-    counts only when the same claim set's `email` is the kept address,
-    so a remapped `EmailClaim` no longer auto-links on another
-    address's flag.
-  - **BREAKING: a password form login of a 2FA account reaches the
-    challenge.** It redirected to its `next` page, which refuses the
-    pending session. Next to a 2FA plugin, `Init` now requires
-    `NewCorePlugin().WithTwoFactorURL(path)`.
-  - **BREAKING: OAuth sign-in of a 2FA account reaches the challenge.**
-    It redirected to `/`, which refuses the pending session. Next to a
-    2FA plugin, `Init` now requires `OAuth2Config.TwoFactorURL`, as
-    passkey and magic link do.
-  - **OAuth sends PKCE.** The OIDC, Google and GitHub providers send an
-    S256 `code_challenge` and the `code_verifier`, so a stolen
-    authorization code no longer redeems in an attacker's own flow
-    (authorization-code injection, RFC 9700). `DisablePKCE` on each
-    provider turns it off; custom providers opt in through
-    `auth.OAuth2PKCEProvider`.
-  - **OAuth refresh is serialized across replicas.** `SQLOAuthTokenStore`
-    leases a grant (`auth.OAuthTokenLeaser`, new `refresh_lease_ms`
-    column) before its refresh token is spent; a replica that finds
-    another's lease waits for that refresh and never spends the token,
-    failing with `auth.ErrOAuthRefreshInProgress` if it does not land.
-  - OAuth: an account claim deletes the squatter's stored provider
-    tokens; callbacks without a code no longer fill the replay table
-    and lock every login out; concurrent refreshes spend a refresh token
-    once; tokens with no `expires_in` stay usable; the `/link` flow
-    stores tokens and refuses a binding it lost to another account; a
-    JWKS or discovery outage no longer refetches under a lock on every
-    login. New `(*OAuth2Plugin).ValidOAuthToken` and
-    `RefreshOAuthToken` read the row under the registry key.
-  - `ttl_seconds` past the `time.Duration` range answers 400 (a wrapped
-    negative minted a permanent token); an unreadable SQLite
-    `revoked_at`/`expires_at` reads as revoked/expired; token display
-    prefixes keep 7 random chars after a long brand.
-  - Passkey RSA keys are capped at 8192 bits (a 4-Mbit key cost a minute
-    of CPU per anonymous sign-in attempt).
-  - At most 8 distinct session cookies are looked up per request (2999
-    copies drove 2999 queries).
-  - `RequireAuth(mgr.JWT())` works when wired before `Init`;
-    `RequireAuth(nil)` panics at wiring; a negative `JWTExpiry` fails
-    `Init`.
-  - Audit rows survive a client that hangs up after the change, and an
-    actor-less SQL audit row stores `email_hash`, not the address.
-  - `EntitySessionStore` indexes `token` (unique) and `user_id` whoever
-    created the table; `EraseUserData` reaches the in-memory auth stores.
-  - `AuthManager` reports its `BasePath` to the embed host.
-  - **Per-IP limits key IPv6 by its /64** (`ratelimit.IPKey`,
-    `(*Limiter).ClientKey`): one client could rotate source addresses
-    inside its own /64 past every per-IP limit. `Middleware()`, the auth
-    battery's per-IP limiters and `framework.AgentRateLimitKey` use it.
-  - Every `AuditSink`, a host's own included, gets the request's context
-    minus its cancellation, with a 5-second deadline: a sink doing slow
-    remote work is cut off there.
-  - `middleware.CSRF` puts the verified token on the context for a
-    mutating request too (`TokenFromContext`), and `auth.CSRFToken`
-    reads `__Host-auth_csrf` before `auth_csrf`.
-  - `auth.CheckPassword` knows only the two built-in formats again; the
-    battery's sign-in asks a custom `DefaultHasher` first.
-  - Passwords: the 8-character floor counts characters, so a short CJK
-    password that passed on bytes is refused; placeholders for
-    passwordless accounts are made by `DefaultHasher`.
-- **BREAKING: a magic-link sign-in of a 2FA account reaches the
-  challenge.** The confirm POST always redirected to `OnSuccessURL`,
-  which refuses the pending session it had just minted. It now goes to
-  the new `MagicLinkConfig.TwoFactorURL`, and `Init` refuses to start
-  when a 2FA plugin is registered and that field is empty, as the
-  passkey plugin does. Set it to the page that posts the code to
-  `/2fa/challenge`.
-- **Magic-link send and forgot-password limit each address.** One mail
-  per address every two minutes (`AddressRateLimit`), however many IPs
-  ask; within the cooldown the request gets the same 200 and nothing is
-  minted or mailed. A cooldown rather than an hourly budget, so a
-  stranger cannot stop the owner's links.
-- **Password hashing follows `auth.DefaultHasher`.** Passwordless and
-  cleared accounts store a placeholder made by it, so login timing no
-  longer tells them from unknown addresses under argon2id; a custom
-  hasher's `Verify` is called; `Argon2Hasher.Hash` refuses parameters
-  its verifier refuses; the 8-character floor counts characters, not
-  bytes. See [auth.md](framework/docs/content/auth.md#password-hashing).
-- **Multipart login and register forms work.** Only `ParseForm` ran,
-  which never reads a multipart body, so every one answered 400. A
-  file part or a repeated `email`/`password` field answers 400.
-- **A list on a bare filter key is no longer sent as an IN.** The
-  server reads `?status=a,b` as equality with the literal `a,b`, so a
-  list there matched nothing it was meant to. The generated JS SDK sent
-  an array on any filter key that way; it now throws on an array whose
-  key does not end in `_in`, or whose key is a column of its own (a
-  `check_in` column with no `check` column), naming the `<key>_in` to
-  use (`sort`, `fields` and `include` arrays still go comma-joined). The generated
-  CLI's bare `--<field>` flag claimed "comma list = IN" and sent the
-  same query; it is equality only now, and a new `--<field>-in` flag
-  sends `<field>_in`.
-- **`gofastr generate cli` refuses a `custom.go` from the other mode.**
-  The generator never rewrites `custom.go`, so moving between the entity
-  and `--from-openapi` modes kept a file importing the other mode's client,
-  and the CLI stopped building. The run now names the import and stops;
-  `--force` moves the file to `custom.go.bak` and writes a fresh one. See
-  [App CLI](framework/docs/content/app-cli.md).
-- **BREAKING: `client.d.ts` types nullable fields `T | null`.** The
-  server returns SQL `NULL` as `null` for any optional column, but the
-  generated types said `T`, so strict TypeScript compiled code that read
-  `null` as a string or number. A field that is not required, generated or
-  part of the key is now `T | null` on the entity interface and its Input
-  (where `null` clears it). See [SDK](framework/docs/content/sdk.md).
-- **BREAKING: the JS SDK keeps integers past 2^53.** `client.js` parsed
-  with `JSON.parse`, so a big id or counter lost digits. It now hands such
-  an integer over as its exact decimal string, and `client.d.ts` types
-  every integer field, and an integer `id`, `number | string`. TypeScript
-  code that does arithmetic on one narrows it first. See
-  [SDK](framework/docs/content/sdk.md).
-- **The harness MCP server cancels a request from another POST.** Over
-  Streamable HTTP each POST had its own in-flight table, so the
-  `notifications/cancelled` an MCP client sends as a separate POST found
-  nothing and the turn ran on. POSTs now share one table, owned by the
-  token principal plus `Mcp-Session-Id`, so another caller's cancel finds
-  nothing. The duplicate-id check and the 32-request cap count per owner
-  across POSTs.
-- **BREAKING: a presence topic named in the URL needs `AuthorizeTopic`.**
-  With no hook, any `?presence=` topic joined, so anyone who could guess a
-  topic read its roster, emails included. A screen now declares its topics
-  with `PresenceTopics(ctx)` (`uihost.PresenceScreen`); the host signs the
-  list into the page's stream URL for that viewer, and those topics join
-  with no hook. A `?presence=` topic is refused unless a hook admits it, and
-  an installed hook now answers for declared topics too.
-  `island.Manager.ServeSSEWithPresence` takes an `island.PresenceTopics`
-  (`Declared`, `Requested`) in place of a `[]string`. See
-  [Live presence](framework/docs/content/presence.md).
-- **A desktop window on Windows can no longer open a second, unguarded
-  window.** WebView2 answered `window.open` and `target="_blank"` with a
-  new web view that had no navigation policy, so a page could open a
-  foreign site in a window that looked like the app's. The Windows shell
-  now marks every new-window request handled, so nothing opens, as on
-  macOS and Linux.
-- **A static export's `llm.md` carries the page's SEO front matter.** The
-  live `/llm.md` opens with the screen's description, canonical and
-  other head metadata; the exported file was the bare doc. Both now go
-  through the new `UIHost.LLMMDWithSEO`, so an exported doc matches the
-  served one byte for byte.
-- **One A2A caller can no longer take every push-delivery slot.** The 16
-  in-flight deliveries and the 16-event backlog were shared by every
-  owner, so a caller whose receiver hung held them all and every other
-  owner's notifications were dropped. One owner now holds at most 4 of
-  each.
-- **A page whose cache entry was dropped keeps its own signals on Back
-  and Forward.** When an RPC write invalidated the page's entry, leaving
-  it captured only its `route.*` signals, so a replay showed the page's
-  markup with the previous page's values (a cart quantity, a selected
-  tab). The envelope navigator now tracks the page's whole page-scoped
-  seed, and a deferred part's seed adds to it instead of replacing it.
-- **BREAKING: auth's own screens draw with the design system.** The
-  magic-link confirmation and the same-site hop (the page a cross-site
-  OAuth link callback or webmail verification click lands on) were
-  hand-written HTML. The new `AuthConfig.Pages` draws both, and
-  `authui.Pages(host)` (`battery/auth/authui`) renders them as a
-  `ui.AuthCard` through the app's UIHost. `MagicLinkConfig.ConfirmPage`
-  is removed: implement `auth.Pages` instead, whose `ConfirmPageData`
-  now carries the screen's words in the caller's locale. The hop now
-  reloads through a `Refresh` header, so a page drawn through a UIHost
-  (which drops a meta refresh from a screen's head) still continues. With
-  `Pages` nil the plain documents stay.
-- **BREAKING: a blank write in a declared `Access` block is refused.**
-  Declaring `Access{Read: "posts:read"}` to gate reads left Create, Update
-  and Delete open to every caller, anonymous ones included. Once an
-  `Access` block names any permission, a blank `Create`, `Update` or
-  `Delete` now answers **403** for every caller, a wildcard role included,
-  and its MCP tool is refused too; server code under `crud.WithElevation`
-  still writes. The new `framework.Anyone` (`anyone` in an app spec or
-  entity declaration) opens an operation on purpose. A blank `Read` still
-  leaves reads open.
-- **A reboot no longer undoes a process-module revoke.** The next boot
-  compared the descriptor with the stored row, read the revoked grant as a
-  grant change, wrote it back and disabled the module. The store now
-  records revokes (`DesiredState.RevokedGrants`, a `revoked_grants` column
-  `EnsureSchema` adds to an existing table), the boot subtracts them from
-  the descriptor, and only a grant the row does not hold disables the
-  module. A descriptor that only drops grants reports the new
-  `InstallGrantsNarrowed` outcome and keeps the module enabled.
-- **A revoked process-module grant stops working when the drain starts.**
-  A revoke or disable drains the child for up to `DrainPerModule` (30 s by
-  default), and the broker kept answering its `host.*` reverse calls under
-  the old grant until the child exited. Those drains now refuse reverse
-  calls at once; an upgrade that takes no grant away and the shutdown drain
-  keep them open. `moduleproto.WithServeGate` is the new peer option behind
-  it.
-- **BREAKING: an rtc join with no user is refused unless the app opts
-  in.** Every caller whose `Join.User` was empty shared one seat bucket,
-  so one anonymous caller opening sockets displaced every other anonymous
-  caller across all rooms. `Authorize` returning an empty `User` now gets
-  a 403 (`rtc.user_required`) before the upgrade. An app whose callers
-  are anonymous sets `Config.AnonymousSeats: rtc.AnonymousPerSocket`:
-  each such socket holds its own seat and is never displaced by another.
-  `examples/rtc-call` opts in.
-- **BREAKING: webhook signatures cover the event name and delivery id.**
-  `v1` signed `<ts>.<body>`, so a delivery captured inside the tolerance
-  window could be re-sent with another `X-GoFastr-Event` or
-  `X-GoFastr-Delivery-ID` and still verify. It now signs
-  `<ts>\n<event>\n<delivery id>\n<body>`. `SignWithTimestamp` and
-  `VerifyTimestamped` take the event and id; `TimestampedVerifier` reads
-  them from the request. Every receiver must update its verifier.
-  ([webhooks](framework/docs/content/webhooks.md))
-- **A password reset removes every OAuth link.** On a verified account
-  the links survived, so an IdP identity linked from a stolen session
-  signed the attacker back in after the owner's reset. The reset now
-  unlinks every provider and deletes its stored tokens (an account claim
-  deletes them too), then mails a notice naming the unlinked providers
-  (`PasswordResetConfig.NoticeTemplate`). ([auth](framework/docs/content/auth.md))
-- **BREAKING: `access.Can`, `CanResource` and `CanResourceExact` check
-  token scopes.** A scoped API token passed them on its owner's roles, so
-  an `orders:update` token an admin minted could run an `orders:approve`
-  transition or the state override. They now also require a scope
-  granting the permission, as `RequirePermission` does, and a Decider's
-  Allow does not lift it.
-  ([access control](framework/docs/content/access-control.md))
-- **BREAKING: `auth.RequireRole` and `auth.MCPRole` need a role scope on
-  an API token.** A token carries its owner's roles, so a `customers:read`
-  token an admin minted passed `RequireRole("admin")`. A scoped token now
-  counts a role only when it holds `role:<name>` (`role:*`, `*:*`), as
-  `framework.MCPRequireRole` already required. Sessions and JWTs are
-  unaffected. ([auth](framework/docs/content/auth.md))
-- **BREAKING: WebSocket text writes must be valid UTF-8.** `Write`,
-  `WriteString` and `Hub.Broadcast` sent any bytes as a TEXT frame, and
-  a browser then dropped the connection with 1007. They now return
-  `stream.ErrInvalidUTF8` and send nothing; `Hub.Broadcast` and
-  `BroadcastWait` return `error` for it. New `WriteBinary`,
-  `BroadcastBinary` and `BroadcastBinaryWait` send BINARY frames, in
-  order with text, through `Close`'s drain too. A `StateChannel`
-  snapshot that is not valid UTF-8 closes the connection; such an event
-  is dropped for that role.
-- **BREAKING: an empty query or header value is treated as absent.**
-  `?page=` answered 400 on a number field, and `?q=` bound `""` to a
-  string. Every kind now leaves the field unset, as if the parameter
-  were missing. A `,empty` tag option (`query:"q,empty"`) keeps an
-  explicit empty: `""`, a zero, or a non-nil pointer to one, so a
-  handler can tell `?q=` from no `q`. A generated endpoint's optional
-  `*string` query field now gets nil for `?q=` unless the input tags
-  it `query:"q,empty"`, which the endpoint generator now accepts. An
-  unknown tag option is refused.
-- **Tag binding honours `encoding.TextUnmarshaler`.** A query, path,
-  header or tool parameter whose type implements it is filled through
-  `UnmarshalText`, and its error is a 400. `?status=bogus` used to get
-  past a type that validates in `UnmarshalText`; `time.Time` and UUID
-  types now bind from a query.
-- **A tool call refuses case-folded twin keys across the whole params
-  object.** `{"q":"safe","Q":"danger"}` bound `danger` to a `query:"q"`
-  field while `params["q"]` read `safe`.
-- **`middleware.Tracing` joins a trace from the configured propagator.**
-  It injected with the global otel propagator but always extracted W3C,
-  so an app on B3 or Jaeger started a new trace per request. It now
-  extracts with the global propagator and falls back to W3C
-  `traceparent` when that finds no upstream span; with no global
-  configured, nothing changes.
-- **The SQL idempotency store refuses a NUL principal on Postgres.** It
-  can't be stored as text, and escaping it could match another user's
-  id. That keyed write answers 503 (or runs unkeyed under `FailOpen`);
-  every other principal is stored as is.
-- **A Group's `NotFound` and `MethodNotAllowed` answer misses under its
-  prefix.** They ran only when the group itself was served, and every
-  app serves the root, so a group's custom 404 was silently ignored. A
-  miss now runs the handler of the longest-prefix group that set one
-  (`{name}` segments and host groups match), else the root's.
-  `WrapNotFound` on a group wraps the handler it would inherit.
-- **BREAKING: a top-level `Group` prefix starts with `/` or names a
-  host.** `Group("v1")` registered routes for Host `v1`, so `/v1/x`
-  answered 404 with no error. It now panics with the fix (`"/v1"`). A
-  host group needs a dot or `localhost`, and no port, since the mux
-  matches the request host without its port and `Group("localhost:8080")`
-  could never match. Nested groups are not checked.
-- **The SQL idempotency store runs on Postgres.** Its table declared
-  `body BLOB`, which Postgres has no type for, and its key joins its
-  parts with NUL bytes, which Postgres text refuses, so
-  `NewSQLIdempotencyStore` failed on Postgres and could never store a
-  key. The body is `BYTEA` there and the key is escaped on Postgres
-  only; SQLite keys are unchanged. See `idempotency.md`.
-- **A panic no longer corrupts a response that already started.**
-  `Recovery` and `handler.HandlerAdapter` cut the connection instead of
-  writing a 500 after a status, a flush or body bytes went out; before,
-  the client got a 200 with error text appended. Recovery's 500 drops
-  the handler's representation headers (`Content-Encoding`, `ETag`, …)
-  and is sent `Cache-Control: no-store`. The panic stack in the log
-  names the handler, not `Timeout`. Metrics and tracing count a
-  panicked request as a 500 (or the status already sent) and mark its
-  span Error. See `security.md` and `observability.md`.
-- **Middleware status and claim bookkeeping.** An idempotency claim is
-  released when the handler panics, so a retry no longer gets 409 until
-  the in-flight TTL. A failed `Hijack` under `Timeout` keeps the writer
-  buffered and the deadline armed. The logging, metrics and tracing
-  wrappers record the status the client got (1xx passes through, a
-  first write or flush latches 200). `Compress` maps its `-gzip` ETag
-  back for `If-Match` too. A body cap of `math.MaxInt64` no longer reads
-  an empty body. `WarnIfCSRFUnconfigured` accepts a nil `*slog.Logger`.
-  An `Idempotency-Key` outside printable ASCII answers 400; on Postgres
-  it reached the store and answered 503.
-- **`core/handler`.** A pointer input (`Handler[*T, O]`,
-  `ToolAdapter[*T]`) gets the struct rules: duplicate, case-folded and
-  unknown keys are refused and query, path and header tags bind. A body
-  over the cap answers 413, not 400. A `Handler[I, *Out]` returning
-  `(nil, nil)` answers 204; a nil slice or map is still a 200.
-  `WriteError` sends a nil `*Error` or a code outside 400–599 as 500.
-  Numbers under an unexported embedded struct settle to `float64`.
-- **`core/stream`.** WebSocket `Close` writes the messages `Write`
-  already accepted before its Close frame, bounded by `WriteTimeout`,
-  which also cuts a frame stalled on a peer that stopped reading; a
-  close the peer started replies at once. A malformed frame closes with
-  1002 and a message past `ReadLimit` with 1009, instead of an empty
-  status. The upgrade refuses
-  HTTP/1.0 and reads `Connection` and `Sec-WebSocket-Protocol` across
-  every header line. A negative `SendBuffer` means the default instead
-  of panicking after the hijack. `Hub` and `StateChannel` stop a
-  registration's close watcher on `Unregister`. An SSE id made only of
-  control bytes writes no empty `id:` line, and a subscriber's `?event=`
-  filter applies before its buffer, so ignored events no longer evict
-  wanted ones.
-- **`router.Handle` names an unclean pattern** (`Group("/api/")` builds
-  `/api//x`) as an invalid route, not a conflict with a registration
-  that does not exist.
-- **Headless accessibility decisions.** `headless.RangeSliderProps` /
-  `ui.RangeSliderConfig` `ValueLow`/`ValueHigh` are `*int` (BREAKING): nil
-  is the unset end and a set `0..0` pair round-trips. `headless.Rating`
-  renders its stars in reading order, so arrow keys move the way the stars
-  read (flipped in RTL); `ui.RatingInput` fills them with `:has()`. The
-  password reveal is a toggle button with one name and word ("Show
-  password", "Show") and `aria-pressed` as its state (BREAKING:
-  `Strings.HidePassword`/`RevealHide`, `i18nui.PasswordInputHide`/
-  `PasswordRevealHide` and the `data-hui-show/hide-*` hooks are removed);
-  `ui.PasswordInput` shades the pressed button, and its typed text uses
-  `--color-text` (a revealed password was black on the dark surface). A
-  `ToggleAction`'s accessible name is its `IdleLabel` in both states. An
-  unlabelled sidebar drawer trigger is named by the new
-  `Strings.SidebarOpenDrawer` ("Open navigation").
-- **Decimal writes are checked against their column.** A `decimal`
-  field refuses, with a 400 naming the field, an exponent past ±1000
-  (`decimal_exponent`), more integer digits than the column holds
-  (`decimal_integer_digits`, 15 for the default `DECIMAL(19,4)`) or more
-  fraction digits than its scale (`decimal_fraction_digits`, 4). Postgres
-  refused the first two with a 500 and rounded the third while SQLite
-  stored all three. A `RawType` of `DECIMAL(p,s)`/`NUMERIC(p,s)` sets the
-  limit.
-- **Malformed JSON bodies answer in the client's terms.** The message names
-  the JSON path and type (`invalid JSON: ids[0]: expected a string, got a
-  number`), the byte of a syntax error, or an empty or cut-off body,
-  instead of `encoding/json`'s text naming the server's Go types. Every
-  part is a phrase; `reason` codes are unchanged. `?where=`, `?cursor=`
-  and `_batch` envelope refusals follow, and MCP `invalid params`
-  messages use the same wording.
-- **A screen answers GET and HEAD only.** POST, PUT, PATCH or DELETE to a
-  screen path no route takes answers 405 with `Allow: GET, HEAD` (problem
-  JSON for a machine Accept) instead of rendering the page, running its
-  policy and `Load` and minting a session. OPTIONS answers 204. A route
-  registered at the path still wins its method.
-- **Slice-backed `ui.Counter`, `ui.Tabs` and `ui.SignalToggle` paint the
-  request's seed**, not the slice's default: a counter seeded to 7
-  rendered 0 while its first + made 8.
-- **Headless.** A pane drawer releases its scroll lock when an island swap
-  removes it; a bare `headless.Counter` steps from its own `Value`; when
-  overlapping SortableList saves fail the list returns to the last order
-  the server confirmed; a tab strip whose signal holds no tab of the strip
-  writes the tab it paints back into the signal. Rating builds its radio
-  ids from `ID` when set.
-- **`ui.Repeater` and `ui.FormRepeater` controls are kit buttons** (ghost
-  or danger Remove, secondary Add) instead of browser buttons or the
-  form repeater's own button CSS; their lists drop bullets and indent.
-- **A repeated scalar nested filter key** (`?author.age_lt=100&author.age_lt=5`)
-  is a 400 `filter.repeated_filter`, as at the top level.
-- **A disabled menu link row renders no `href`.** `aria-disabled` and
-  `pointer-events` stopped a mouse, but a keyboard Enter or an
-  assistive-tech activation still followed the link, as `headless.Button`
-  already prevented.
-- **`?q=` refuses text Postgres cannot bind.** A search term holding
-  invalid UTF-8 or a NUL byte answers 400 naming `q` on both dialects
-  (Postgres answered 500, SQLite an empty 200). BREAKING for direct
-  callers: `filter.SearchConditions` returns `([]Condition, error)`. The
-  search case contract now says that Unicode lowering also folds
-  compatibility look-alikes (the Kelvin sign finds `k`), on purpose.
-- **Query input (`framework/filter`, `framework/dsl`, `framework/pagination`).**
-  Two `_in` keys on one column (its name and its `WireName`) are two
-  ANDed IN lists, at the top level and inside `include=rel(...)`, not one
-  union; new `filter.ParsedFilter.InList` / `SameINList` carry the key.
-  A scalar filter key repeated in one query string is a 400
-  (`filter.repeated_filter`), `LenientFilters` included: before, the
-  first value ran and the rest were dropped. `?where=` decodes strictly
-  (duplicate, case-folded and unknown members, a `value` the op does not
-  read, an empty group: 400). Values Postgres cannot bind are 400s on
-  both dialects: invalid UTF-8 or a NUL (nested `_like` included), a
-  Decimal exponent past ±1000, a year-0 Timestamp or Date. DSL: every
-  `where()` operator follows `filter.OpSuitsType`, `in` is capped at
-  1000 values and `order()` at 16, unbalanced unquoted brackets are
-  refused, `include("x")` keeps the bare name, `ASC`/`DESC` match ASCII
-  only, and `after()` emits one `ORDER BY <cursor> ASC` and refuses an
-  `order()` on another column or `DESC`. `query.Cursor` adds no second
-  ORDER BY key for a column already ordered. `pagination.NewCursorPage`
-  returns `ErrCursorKeyNull` / `ErrCursorKeyMissing` instead of minting a
-  `"null"` cursor or `HasMore` with an empty one.
-- **CRUD.** A `?page=` or `?offset=` whose skip overflows int, or too long
-  to parse, is 400 `offset_too_large` instead of page 1. POST, batch
-  create, `CreateOne` and `UpsertOne` refuse `""` in a one-column
-  caller-chosen key. A batch update item with no key answers
-  `reason: "missing_key"` with a phrase. Batch key-fold and multipart
-  duplicate-key refusals are deterministic and phrased (`keys_fold`,
-  `duplicate_form_key`, `duplicate_file_part`, `malformed_multipart`).
-  llm.md no longer documents a cursor `total`.
-- **UI host.** A `SetStaticFS` directory no longer shadows a screen of the
-  same name (it answered a 301 into a 404). `RenderScreen`'s navigation
-  answer carries the `#gofastr-signals-partial` seed. Navigating to an
-  untitled screen, or a `RenderAlt` alt with no title, titles the tab
-  with the app name instead of keeping the previous page's.
-- **Headless markup.** Enter in a `StepWizard` field submits Next, not
-  Back (a hidden twin of Next, part `default-action`, is the form's first
-  submit); Enter in a `Repeater` field no longer submits row 0's Remove,
-  and `Repeater.Action` is where add/remove post. The Carousel speaks its
-  slide through a live region, off while it rotates. A named `Counter`
-  binds its input's value. Gallery deeplinks survive `&`, `=` and `+`.
-  A `Textarea` value that starts with a line break keeps it. A huge
-  Pagination `Window` keeps the current page. Menu refuses duplicate ids
-  under an id-less submenu and disables a Disabled form row's submit.
-  Combobox Meta is its own part (`combobox-meta`). MultiSelect,
-  NumberInput, Slider, RangeSlider, Rating and TagInput take `Ctx` and
-  get unique ids per page. TagInput's label names its field and Help
-  describes it. A disabled link Button drops its Action wiring. Only the
-  last Href-less breadcrumb is current. JSONTree truncates on character
-  boundaries. Alert names its dismiss from Text without a Title. Tree row
-  links leave the tab order. Carousel and PaneHost words go through
-  Strings (`CarouselRole`, `CarouselSlideRole`, `PaneSecondary`,
-  `PaneTertiary`).
-- **Headless behaviours.** Navigating away from an open phone-width pane
-  drawer no longer leaves the next page scroll-locked. A link click
-  closes only popups (Dismiss, Trap, menus) and only when followed, so a
-  tab or pager inside an accordion no longer collapses it. One Escape
-  closes one level, and Escape outside every disclosure closes popups,
-  never accordion sections. Combobox ignores the Safari IME Enter
-  (keyCode 229). Carousel ignores caret keys in a field and modifier
-  chords, and keeps rotating in kept chrome after a navigation. The
-  animated counter lets a live update stand; the number stepper lands on
-  the step base. The copy button says "Copied" only when the clipboard
-  write succeeds and announces `ui.copy.failed` otherwise. Conditional
-  fields follow a form reset; the leave guard counts `form=` controls.
-  SortableList flips cross-column arrows in RTL, cancels a grab when
-  focus leaves, and a slow failed save no longer reverts a later one.
-  Theme radios flip in RTL. Wizard and repeater focus return survives an
-  unrelated insertion. The selection count uses the page's digits. Menu
-  and tree type-ahead cycle on a repeated letter.
-- **Layout primitives (`framework/ui`).** A bottom-edge `ui.Sticky` with
-  an `Offset` takes it from the bottom instead of also pinning to the top,
-  and a top Sticky draws its hairline only while stuck (browsers that
-  report `scroll-state`), not at rest mid-page. `AspectRatio`, `Sticky`
-  `Edge`/`Offset`, `Box` `Pad` and `Center` `MinHeight` panic on an
-  unknown value, as `ZIndexTier` already did: an empty Ratio collapsed
-  its media to 0px, and a spaced value added classes. A side-only
-  `FormFrame` takes the full width. `Container{Start: true}` on the page
-  measure keeps the band's measure. A nested layer's `.layout-content`
-  inside a has-nav `ContentRow` is not padded a second time. The Sidebar
-  marks `MatchPath: "/"` current on the root page only, compares a
-  trailing-slash `MatchPath` in its bare form the way the runtime does,
-  keeps `RaisedCurrent` on `SidebarBody`, the drawer and the NativeMobile
-  body, and mirrors the compact guide line and the closed section chevron
-  in right-to-left pages. New `HeroSplitConfig.HeadingID` names the hero
-  through its h1 (`aria-labelledby`).
-- **Slugs keep every script's letters.** `ui.Section` anchors and the
-  headless Section, Table and Fieldset ids keep Unicode letters and
-  digits, so a Japanese or Cyrillic heading keeps its anchor and two
-  different ones no longer share `section--title`.
-- **`axetest.Scan` fails when an axe rule crashes.** A rule that throws
-  checks no node, and axe files it as incomplete, which the scan never
-  read. The docs site's header had a `color-mix()` that serialised to
-  `oklch(L C none)`; axe could not parse it, so `color-contrast` checked
-  nothing on any page. Allowlisting the rule still skips it.
-- **`ui.StepRail` links and meta line meet 4.5:1.** They used
-  `--color-text-subtle` on the rail's `--color-surface-soft` (4.39:1 in
-  the default light theme) and now use `--color-text-muted`.
-- **`ui.CodeBlock` word marks keep token colors readable.** The mark
-  tint drops from 28% to 12% of `--color-warning` and gains a
-  warning-colored underline. In dark, 28% put function names at 3.91:1
-  and comments at 2.96:1.
-- **BREAKING: `desktopui.Theme()` is removed (#607).** It returned the
-  macOS theme on every OS. Call `desktopui.ThemeFor(runtime.GOOS)`, or
-  `ThemeFor("darwin")` for the old result. The primary color stays
-  `#0071E3`: macOS's `#007AFF` fails WCAG AA for 13px button labels on
-  white, and `TestPrimaryStaysAAUnderWhite` holds that line.
-- **A queued desktop permission call gives up with its request.** While
-  one permission alert was on screen, a second first-time call waited
-  behind it even after its page aborted the fetch, then read the grant
-  store on a dead context. It now returns `cancelled` as soon as its
-  request ends.
-- **Linux notifications name the current shell.** libnotify keeps the
-  app name from its first `notify_init`, so a second shell lifetime
-  with another title showed the first one's name. `Show` now sets the
-  name every time.
-- **A deep link can no longer carry a path separator or control byte
-  past the navigate grammar.** The grammar decoded each segment but
-  refused only `.` and `..`, so `gofastr-notes://files/..%2f..%2fsecret`
-  reached a `GET /files/{name}` route with `PathValue("name")` set to
-  `../../secret`, and `%00` arrived as a NUL byte. A segment that
-  decodes to `/`, `\` or a control character is now refused, and the
-  link is dropped with a Warn.
-- **A deep link that arrives while the window comes up is no longer
-  lost, and links keep their arrival order.** The battery checked for
-  the window and wrote its pre-window queue under different locks, so a
-  link could land in the queue after its one flush had run. On Windows
-  and macOS each URL also got its own goroutine, so a later URL could
-  reach the battery first. The check, the queue write and the flush now
-  share one lock, and both shells hand URLs to the battery from one
-  goroutine, at most 16 waiting.
-- **On Windows, a second launch's deep link reaches the running app
-  when a Settings window or widget is in front.** Every window the app
-  opens shares one window class, and the second instance forwards to
-  the first match in Z-order, but only the main window accepted the
-  URL. The second instance reported "running app refused the URL" and
-  the link was lost. Any of the app's windows now accepts it, and the
-  main window comes forward and navigates.
-- **`gofastr desktop feed` no longer signs archives the updater
-  refuses.** The feed writer extracts the archive with the updater's
-  own extractor before signing. A stray top-level file (`README.txt`,
-  `.DS_Store`), a missing directory entry for the bundle root or a
-  symlink now fails at release time, not on every client after it
-  ships.
-- **A retried update install no longer deletes the only copy of the
-  app.** When moving the new bundle into place failed and moving the
-  old one back failed too, `<Name>.app.old` was all that remained, and
-  the next install removed it before swapping. An install now refuses
-  when the running bundle is missing, and the log says to rename
-  `<Name>.app.old` back.
-- **Updater log lines no longer carry filesystem paths.** Failed
-  renames, removals, moves and staging-directory creation logged OS
-  errors with absolute paths under the user's home directory, and
-  codesign output named the staging path. They now log the operation
-  and the OS error (`rename: permission denied`), and command output
-  names files relative to the bundle, as the desktop docs already said.
-- **A typed Before hook takes a form post.** `OnBeforeCreate[T]` and
-  `OnBeforeUpdate[T]` decoded the body before the blank and number
-  cleanup, so a blank optional int, a `"2"` or a checkbox's `"true"`
-  failed with a 400 naming the Go struct. The cleanup now runs before
-  the hooks too, an Int column takes decimal text as the integer, and a
-  body that still does not fit `T` gets a plain phrase instead of the
-  `encoding/json` detail.
-- **Shutdown closes connections accepted while it ends streams.** A
-  connection that arrived during the WebSocket close wait (up to 2s)
-  sat idle and held `Server.Shutdown` for five seconds. The close now
-  runs as a shutdown hook, after the listener stops accepting.
-- **Core UI runtime bug bash (lazy loading, CSS/HTML/JS chunking).**
-  - Asset serving: `/__gofastr/runtime/<name>.js` and `/__gofastr/compute/*`
-    cache `immutable` only when `?v=` names the served bytes (otherwise
-    `no-cache` with an `ETag`), so a rolling deploy cannot pin one
-    build's code under another build's URL. A refused behaviour graph
-    answers 500 on every request instead of serving an empty
-    `manifest.js` after the first, and a `framework.App` refuses to boot
-    on one. Static exports write registered compute workers and WASM.
-    `RegisterBehavior` after the registry froze panics, as
-    `RegisterStyle` does.
-  - Component CSS: an unregistered `data-cui-comp` marker no longer
-    turns the page's bundle into a 404; lazily loaded sheets land before
-    `app.css` (now `id="cui-app-css"`) so host overrides keep winning; a
-    failed sheet or bundle is retried; markup from any insertion path
-    loads its sheets; an embed frame paints its content styled.
-  - Navigation: a repeat click on a loading link, a link to the current
-    page and a click a listener already prevented no longer reload or
-    navigate; an untitled screen's partial carries the app name as its
-    title; Back across a `#hash` jump and to an earlier visit of the
-    same path restores the right scroll; prefetches under a
-    percent-encoded layer key are used; a forced refresh is never
-    answered by a stale cache replay.
-  - RPC and widgets: field errors from typed handlers
-    (`handler.ValidationError`) reach the form; a per-row widget opened
-    from another row remounts with that row's context; a confirm dialog
-    inside a modal widget gets Tab and Escape; a submit cancels a
-    pending debounced input request; RPC clicks inside server-inlined
-    widget chrome work before the catalog mounts it; signals named like
-    `toString` seed; a computed signal keeps an untrusted input
-    untrusted; a re-inserted poll region polls again.
-  - The JS minifier no longer hangs on `x = {} / 2` followed by a newline,
-    and keeps ASI newlines, regex flags, empty statements, CR/U+2028
-    line ends and class fields named `const` intact.
-  - `data-action-mount` fires for markup inserted outside a navigation
-    (an intercepted route's overlay, an island swap, widget chrome), once
-    per element, and the component's compiled action script loads for it.
-    Static exports stop preloading `rpc.js`, which their runtime never
-    loads.
-  - `reveal` leaves content already on screen at load visible instead
-    of blinking it; the theme toggles work with site storage blocked.
-- **Images.** `StripMetadata` keeps the Adobe colour marker, so a
-  stripped CMYK JPEG still decodes. Image-field renditions and
-  placeholders follow the upload's EXIF orientation. A long upload name
-  no longer fails when renditions are stored: rendition names are cut
-  from the front and keep the random token (`image.MaxVariantNameBytes`,
-  and `CheckVariantNames` refuses a suffix that leaves the base fewer
-  than `image.MinVariantBaseBytes`). EXIF orientation is read past 0xFF
-  fill bytes.
-- **An upsert that updates an existing row refreshes `updated_at`.** One
-  that sends only the key leaves it alone, on owner- and tenant-scoped
-  entities too.
-- **WebMCP tools registered with `Handle` on a grouped router advertise
-  the prefixed path**, so in-browser agent calls reach the route.
-- **Process modules.** An over-cap request answer no longer blocks the
-  read loop; a peer that stops reading faults with `ErrStalled`. A
-  proxied request whose base64 frame would pass `Limits.FrameBytes` gets
-  413 instead of a retryable 503. A cancelled MCP tool call sends
-  `module.cancel` to the module.
-- **YAML quotes.** `name: O'Reilly # note` drops the comment, and
-  `[O'Reilly, Jane]` parses as a list.
-- **Kiln keeps integers past 2^53 exactly** in tool calls through the
-  agent loop, MCP and ACP.
-- **Sub-millisecond theme durations emit valid CSS** (`0.5ms`, `2.5ms`).
-- **The notify email channel accepts what the SMTP sender accepts**
-  (`o'brien@example.com`, `App <noreply@example.com>`) and refuses a
-  comma list. New `email.ValidateAddress`.
-- **Contracts rules.** GOFASTR1410 catches `os.WriteFile` and `os.Root`
-  writes and storage types declared in another file, and an unrelated
-  Fold-named call no longer silences it. GOFASTR1409 no longer accepts
-  `IS NOT NULL` or a token clear as a fence, checks the whole package,
-  and accepts reversed lease bounds and cancelled or expired statuses.
-  GOFASTR1408 catches counters written through `CAST`, `COALESCE`,
-  `LEAST`, `::int` or a quoted column. GOFASTR1411 and GOFASTR1413 match
-  header names in any case. GOFASTR1412 catches single-quoted URL
-  attributes and an escaped value held in a variable. GOFASTR1414 counts
-  a literal as SQL only when a statement verb starts it, and reads an
-  `UPDATE` with a table alias or `ONLY`. GOFASTR1415
-  reads field-assigned eraser tables and `ALTER TABLE … ADD COLUMN`.
-- **A panel opened just before a navigation no longer opens, or writes
-  its deep link, on the next page.**
-- **Signal attributes.** A signal bound to `disabled`, `hidden`,
-  `checked`, `open` or `selected` removes the attribute on false
-  (`disabled="false"` disabled the control), and `checked`, `selected`
-  and `value` keep following the signal after the user edits the field.
-  `store.Slice.BindAttr` leaves a false boolean out of the server render
-  too, so the control no longer arrives disabled or hidden. A named bool
-  type and the string `"false"` count as false there.
-- **Escape closes a popover opened inside a modal before the modal.**
-- **Removing the last live island closes the SSE stream.**
-- **A percent-encoded fragment finds its target** (`#caf%C3%A9` →
-  `id="café"`).
-- **Client navigation honours `:int`, `:uuid`, `:alpha` and `:alnum`
-  route constraints**, so it judges the document boundary on the route
-  the server serves. It decodes each segment first, as the server does,
-  so `/orders/%31` is the `:int` route on both sides.
-- **A corner or unanchored popover, and a `FloatingPanel`, render their
-  panel surface.** New `widget.Builder.Surface()`.
-- **Toasts.** The timer runs only while the row is neither hovered nor
-  holding focus, and a row keeps one timer at most.
-- **Combobox, SearchInput and `data-cui-clear-on-esc` leave IME
-  composition keys alone.**
-- **Lightbox arrow keys step the gallery only while the lightbox is the
-  top modal.** Alt, Ctrl, Meta or Shift with an arrow stays the
-  browser's (history, word jumps, selection), including while the
-  lightbox module is still loading.
-- **MultiSelect keeps focus after a chip is removed** (next chip,
-  previous chip, or the trigger).
-- **SearchInput, FileDropzone, autogrow textareas, dropdowns, the form
-  helpers (`data-cui-clear-on-esc`, `-persist-storage`, `-tick-elapsed`
-  and the rest) and local forms wire up when a swap hands over the marked
-  element itself.**
-- **Rail re-resolves a swapped region, targets or links** on the next
-  arrival.
-- **TagInput applies its maxlength in code points, before the duplicate
-  check.**
-- **The mobile sidebar drawer is announced as "Navigation"**
-  (`ui.sidebar.drawer`).
-- **Desktop.** Linux apps start after a crash left the cookie database's
-  rollback journal behind, and a persistent profile relaunches after
-  WebKit caches a body of 16 KiB or more: the cache hard-links it inside
-  the profile, and startup refused every hard link. A double-clicked Install no longer runs two
-  updates at once. Closing a secondary macOS window frees its web view,
-  and a call on a closed window reports it closed. On Windows, a
-  forwarded deep link keeps a maximized window maximized, and window
-  titles longer than 1023 UTF-16 units read back whole.
-- **BREAKING: a desktop menu `Key` needs cmd, ctrl or alt.** A bare or
-  shift-only key (`n`, `shift+n`) took that keystroke from every text
-  field; `New` now refuses it.
-- **CLI.** `gofastr verify --sarif --json` (any valued flag followed by
-  a flag) errors instead of writing a file named `--json`. The removed
-  `gofastr migrate diff` exits non-zero. `gofastr semantic clear`
-  refuses while `index` or `watch` holds the index, and keeps the lock
-  file.
-- **Kiln.** A `delete_entity` that SQLite refuses leaves the CRUD rows
-  in place. Generated seed ids are journaled, so a restart, reset or
-  undo rebuilds them with the same ids; journals written before this
-  still get fresh ids.
-- **Repo tooling.** `make bench` and the tier targets fail when a
-  benchmark fails, and the pre-commit hook builds vettool in a private
-  temp dir.
-- **An offset with no limit runs on SQLite.** `query.Build` wrote
-  `OFFSET $n` alone, which SQLite refuses, so `TypedQuery.Offset`
-  without `Limit` failed there and ran on Postgres. An offset alone now
-  carries the largest `LIMIT` both dialects accept.
-- **WHERE conditions with comments or `ESCAPE'\'` bind the right
-  arguments.** The `core/query` builders renumber each condition's `$N`
-  placeholders, and three spellings broke that. A quote right after a
-  word ending in E (`ESCAPE'\'`, `LIKE'x\'`) was read as a Postgres
-  `E'…'` string, so the placeholders after it kept their numbers and
-  bound the wrong arguments; only an E that starts a token opens one
-  now. A condition ending in a `--` comment swallowed the closing paren
-  and every clause after it, so the statement did not parse; the
-  builder now ends the line first. A block comment holding `/*` (a glob
-  like `/api/*`) left the placeholders after it unrenumbered, though
-  SQLite ends the comment at the first `*/` and runs them; when the
-  comment would otherwise never close, it now closes there.
-- **`kiln agent` starts when ports 8765–8774 are all busy.** The
-  fallback handed serve port 0 while the panel URL said `localhost:0`,
-  so the readiness check timed out and killed a healthy server. The
-  fallback now asks the kernel for a free loopback port and uses it.
-- **BREAKING: `freeze.FreezeAndGenerate` takes a context.** A generator
-  that exited while a child it started still held the output pipe hung
-  the call until that child exited. It now runs under the caller's
-  context and collects output for at most two seconds after the
-  generator exits. Pass the context first:
-  `freeze.FreezeAndGenerate(ctx, w, dir, out)`.
-- **An ICE URL with no port is accepted, and one with a path is
-  refused.** `stun:stun.example.net` and `turn:[2001:db8::1]` were
-  refused, though RFC 7064/7065 make the port optional, while a host
-  carrying `/path` passed. A host is now a DNS name, an IPv4 literal or
-  a bracketed IPv6 literal (brackets around anything else are refused),
-  and a path, userinfo or fragment is refused in the `stun://host` form
-  too.
-- **`gofastr desktop build` on macOS refuses a GOARCH other than arm64.**
-  The build set arm64 whatever `GOARCH` asked for, and an Intel Mac got
-  a bundle reported written that could not launch. The desktop shell is
-  arm64-only, so another `GOARCH` is an error, and an Intel host gets a
-  warning that the bundle will not run there.
-- **Kiln's `min` and `max` compare integers exactly.** Integers were
-  compared as float64, so past 2^53 two neighbours looked equal and
-  `min(9007199254740992, 9007199254740993)` returned the larger.
-- **A span's `error.type` sees through an error with several `%w`
-  verbs.** `fmt.Errorf("begin: %w (attempt %w)", err, ctxErr)` reported
-  `*fmt.wrapErrors`; it now reports the first wrapped error's type.
-- **The cache battery stops `MemoryCache`'s cleanup goroutine.**
-  `OnStop` looked for `io.Closer`, but `MemoryCache.Close` returns
-  nothing, so the goroutine outlived the app.
-- **`gofastr test` runs the packages it is given and refuses unknown
-  flags.** It dropped every argument it did not know and ran `./...`,
-  so `gofastr test ./pkg` or `--run TestFoo` (the space form) ran the
-  whole suite and could exit 0. Package patterns are passed through,
-  `--run`, `--bench` and `--timeout` take their value either way, and
-  another flag is an error.
-- **A language refused with `q=0` stays refused when a longer tag
-  falls back to it.** `Accept-Language: en;q=0, en-GB;q=0.9, fr;q=0.8`
-  served `en`, reached by trimming `en-GB`, ahead of the accepted `fr`.
-- **`store.Computed` validates its dependency names.** A dep holding a
-  comma split into two signals on the client, and an empty or reserved
-  name shipped a binding that never fired. Deps follow the slice-name
-  rules, and `route.*` signals stay readable.
-- **BREAKING: `ui.SparklineConfig.Color` takes a theme preset only.**
-  The doc said a raw CSS color passed through, but every value other
-  than `success`, `warning`, `danger` and `info` drew the default, and
-  a value with a space added classes to the chart. The field is now a
-  `ui.SparklineColor` (`SparklinePrimary`, `SparklineSuccess`,
-  `SparklineWarning`, `SparklineDanger`, `SparklineInfo`): a quoted
-  preset still compiles, a `string` variable needs the conversion, and
-  any other value panics.
-- **desktop-focus completes a session paused at 00:00.** The pause
-  stored no time left and a paused tick never completes, so the timer
-  froze and no break started.
-- **Entities on tables that differ only by case get the column-conflict
-  check.** `Widgets` and `widgets` are one table once AutoMigrate's
-  unquoted DDL folds them, but the registry compared names exactly, so a
-  second entity's wider `String.Max` reused the first one's
-  `VARCHAR(10)`. The names are folded and the conflict panics at
-  registration.
-- **An include that names a relation twice returns each row once.**
-  `?include=comments(status=draft),comments(body=x)` loads both filters
-  into one list, and a comment matching both came back twice, at the top
-  level and one hop down.
-- **The log webhook sink refuses a write that races Close.** A write
-  that passed the closed check while Close ran could append behind the
-  final drain, an entry never sent and never counted in `Dropped()`. It
-  returns `ErrSinkClosed`.
-- **`cmd/mutate` no longer scores a slow build as a caught mutant.** A
-  mutant run past its deadline counted as caught, though with a cold
-  cache the deadline usually went on the build and no test ran. It is
-  caught only when the test binary hit its own `-timeout`, otherwise the
-  run stops with a harness error, and mutant runs get the baseline's
-  five-minute build allowance.
-- **webmcp-remote-assist answers 410 for a command on a session swept
-  mid-command.** The command looked the session up and wrote to it under
-  two separate locks, so a sweep in between dropped it and the caller
-  still got 200.
-- **The character counter and elapsed ticker follow the reader's
-  locale.** `data-cui-charcount-source` wrote `1234 chars` and
-  `data-cui-tick-elapsed` wrote `2.4s` on every locale. Both say their
-  words through the `runtime.charcount`, `runtime.elapsed_ms` and
-  `runtime.elapsed_s` phrases, with the number in the page's language.
-  `core-ui/check.LintRuntimeProse` now also refuses a word glued to a
-  value with `+`, the shape both sites used.
-- **The elapsed ticker stops when no ticker is left.** After a client
-  navigation removed every `[data-cui-tick-elapsed]` node, the interval
-  kept querying the document five times a second. It clears itself, and
-  the next ticker the scan finds starts it again.
-- **A widget poll never stops on a stale or partial snapshot.** The
-  `/state` handler read the signals and asked `Builder.PollTerminal`
-  afterwards, so a job that finished in between stopped the poll on a
-  value still saying "running". It asks first now, and sends no
-  `X-Gofastr-Poll-Stop` on a response missing a signal whose read or
-  JSON encoding failed.
-- **`cache.GetOrSet` callers leave at their own deadline.** A stalled
-  loader held every caller of the key past its deadline, after the
-  timeout middleware had already answered. Each caller now returns
-  `ctx.Err()` at its deadline while the fill runs on for the others,
-  and the loader's context is cancelled once no caller waits. A fill no
-  caller waits for stores nothing, so it cannot overwrite a value a
-  later caller filled, and it never writes the destination of a caller
-  that left. A cache with value receivers fills alone for each caller,
-  who still leaves at the deadline. A loader panic comes back as an
-  error instead of a re-panic.
-- **A rolled-back update that only set a column to NULL publishes no
-  event.** The ambient-transaction confirm query skipped NULL values, so
-  such an update was confirmed on its key alone. NULLs are matched with
-  `IS NULL`.
-- **`migrate` group mode works with a tracking table in an ATTACHed
-  SQLite database.** A name like `aux._migrations` made the column and
-  key probes miss the table and the key upgrade build an invalid temp
-  name, so every `Up` failed once a group was registered.
-- **The desktop window closes when the app server stops under it.** A
-  listener failure or a `Shutdown` from elsewhere after the window
-  opened left it on a dead app until the user closed it. `Run` now quits
-  the window and returns.
-- **The OpenAPI write bodies match what the server reads.** The create
-  body listed the owner and `MultiTenant` tenant columns, required when
-  declared required, though the server stamps both. And the PUT body
-  kept the entity's required list, though PUT runs the same sparse
-  update as PATCH. No write body lists the scope columns now, and
-  neither update body requires a field.
-- **`PgVectorStore` ranks a zero-vector document at score 0.** The query
-  ordered by raw distance, where pgvector's NaN sorts last, so the
-  document ranked below negative matches and a small `topK` dropped it.
-- **A closed `semantic.Index` refuses writes.** `Add` and `Remove` after
-  `Close` returned nil for a change that was gone on reopen; they and
-  `Snapshot` return `semantic.ErrClosed` now. A second `Close` returns
-  nil instead of snapshotting stale state over the next writer's
-  directory.
-- **kiln's Claude Code adapter limits the agent to Bash.** It passed
-  `--allowedTools Bash`, which only skips Bash's permission prompt, next
-  to `--dangerously-skip-permissions`, so the agent kept Read, Write,
-  Edit and the rest. It passes `--tools Bash` now. Bash still reaches
-  the disk: this is no sandbox.
-- **An rtc status change from another replica reaches local peers once,
-  and only from the peer's current replica.** A remote status was applied
-  to whichever replica's copy of the member it named, then dropped if it
-  repeated, so a roster beat that repaired a missed status sent nothing,
-  and a status from a replica the peer had left was announced over the
-  newer one. Status now goes through the merged remote view, as joins
-  and leaves do.
-- **The SQLite legacy-timestamp normalizer keeps a lease taken while it
-  runs.** The queue and outbox rewrote each row's times from a read made
-  before the write, so a `claimed_at` a worker set in between went back
-  to the old value. Each column's write now checks it still holds the
-  text that was read. The queue also stopped rewriting rows that were
-  already in the canonical layout, which it did on every boot.
-- **`TryEntity` refuses routes that overlap an existing route.** Its
-  preflight compared patterns for equality, so `GET /{kind}/_events`
-  next to an entity's `GET /posts/{id}` passed it and the mux panicked
-  after half the routes were registered. The preflight asks the same
-  question the mux does, for the CRUD routes and the declaration's
-  endpoints, before anything is registered.
-- **A local-entity form keeps an untouched timestamp's seconds.** The
-  `datetime-local` control shows minutes, and saving wrote what it
-  showed, so editing any other field cut `14:30:45.123Z` to `14:30`. A
-  control the user did not change saves the stored value.
-- **Semantic coverage keeps every package's records when test binaries
-  finish together.** Each `Flush` read the manifest, merged and renamed
-  over it, so the later of two writers dropped the earlier one's routes.
-  The merge now runs under an OS file lock, as the axe-coverage manifest
-  already did.
-- **A desktop `Quit` on Windows before the main window exists is
-  kept.** A `Quit` after `Run` started but before the window was created
-  had no window to post to and was dropped, so the window opened on an
-  app that had been told to quit. `Run` checks again once the window is
-  up.
-- **A handler that sends 103 Early Hints keeps its real status.**
-  Idempotency, metrics, tracing, timeout, the access log, the cache, the
-  dev live-reload injector and the test-binary render writer each took
-  the 103 as the response, dropped the handler's own status, and the
-  client got 200. The idempotency store also never saved the response,
-  so a retry ran the handler again. Each wrapper now forwards an
-  informational status and waits for the final one; the buffering
-  wrappers (timeout, cache) drop the hint. The WebMCP observer reported
-  such a tool call as status 103, and the dev retired-markup scan read
-  the body kind from the header as it stood at the hint.
-- **Kiln's `set_theme` no longer undoes an app config edit that landed
-  while it ran.** It wrote back the whole config it had read, so a
-  rename in between was lost. A config edit built from a config the
-  world no longer holds now answers `conflict` (the journal returns
-  `journal.ErrAppConfigChanged`); replaying an older log still applies it.
-- **A double click on an RPC span or link sends one request.** Only
-  buttons and inputs were disabled while in flight, and two clicks
-  before the rpc module loaded both dispatched. A trigger that carries
-  no value and no response signal now ignores a click while its request
-  is in flight; forms, controls and signal-targeted triggers still let
-  the newest dispatch win.
-- **A webhook claim with no lease recorded is delivered.** A host store
-  that claims rows itself leaves the lease unset, and the worker read
-  that as expired, so it handed every claim back and sent nothing.
-- **A WebSocket server that accepts and closes at once is not redialed
-  every second.** The backoff reset on every open, so a 4503 "not now"
-  close came back after one second forever. `attempts` now resets only
-  after a socket stays open 10 seconds.
-- **A `%` in the page title no longer breaks client navigation.** A
-  screen with no title sends no `X-Gofastr-Title`, and the runtime
-  decoded `document.title` in its place; an app named "50% Off Co."
-  threw on every such navigation and showed the connection error. Only
-  the header is decoded now. The `decodeuriraw` lint fires on a header
-  or `document.title` decoded outside `try`.
-- **Escape leaves a popover open under a modal that refuses Escape.**
-  The key fell through to the popover stack and closed a popover beneath
-  the scrim. A popover opened after the modal still closes.
-- **Back keeps the scroll anchor of a page visited recently.** The
-  50-page anchor store evicted paths in alphabetical order, so a busy
-  `/orders` lost its anchor to a page seen once. It evicts the least
-  recently recorded now.
-- **A hover or visible prefetch keeps the link's query.** It fetched the
-  bare path, so the click on `/detail?page=2` missed the entry and
-  fetched again.
-- **`gofastr dev`, `desktop run|build|types` and `new` refuse an unknown
-  flag.** A typo kept the defaults, and a flag with no value took the
-  next flag as one: `--addr --no-a11y` set the address to `--no-a11y`
-  and kept the a11y gate on. `new handler --method POST` (the space form
-  its usage shows) scaffolded GET. `dev` refuses `--addr` with `-p`.
-- **`gofastr migrate` refuses a flag its subcommand does not read.**
-  `migrate down --db-ur=<url>` or `--db-url <url>` rolled back the
-  database `DATABASE_URL` names.
-- **CLI rewrites of existing files are atomic.** `init . --force`,
-  `init`'s `.gitignore`, `AGENTS.md` and `CLAUDE.md` merges, `agents
-  sync`, `theme init --force`, `pack -o` and the unmount/remount import
-  rewire truncated each file and wrote it in place, so a crash or a full
-  disk left it empty or half written. Each now writes a temporary file
-  beside it and renames it over, keeping the file's mode, writing
-  through a symlink, and refusing a read-only file as before. An emptied
-  `.agents/` detail file used to block the next sync as hand-written.
-  The `worldreadable` vet check reads the new `atomicfile.Rewrite` as
-  it reads `os.WriteFile`, so the switch hid no mode from it.
-- **An rtc room spanning replicas stays within `MaxPeers`.** Two joins
-  on different replicas could each pass the cap before their roster
-  beats met, leaving a room capped at 1 with two members on both. Each
-  replica now ranks the merged room by join order and closes its own
-  peers past the cap with `4409` room full.
-- **A WebSocket client cannot flood Ping or Pong frames.** The read pump
-  answers each Ping itself, so rtc's `MaxFramesPerSecond` never counted
-  them and a raw client could send them without limit. The new
-  `WSConfig.MaxControlFramesPerSecond` (default 32 a second, burst twice
-  that, negative disables) closes the connection with 1008 past it.
-- **`core/yaml` skips a leading byte order mark and reads `#` after a
-  tab as a comment.** A `gofastr.yml` saved with a BOM reported an
-  unknown key naming an invisible character, and `port: 8080<TAB># note`
-  kept the comment in the value.
-- **`di.Provide` refuses a constructor with parameters, and a second
-  Provide for a type that already has a value.** The first passed and
-  then panicked in reflect on every request that injected it; the second
-  returned nil while the first value went on being served.
-- **The queue's admin job list reads a NULL payload as none**, as the
-  dequeue path does. One such row (restore tooling, an external write)
-  failed the whole list.
-- **`AuthManager.Init` refuses a negative `SessionTTL`.** It used to
-  become the 7-day default, against auth.md; zero still means seven
-  days.
-- **BREAKING: `TwoFAConfig.Digits` is removed, and the enrolment URL
-  carries `TwoFAConfig.Period`.** The URL always said `period=30` while
-  verification used the configured period, so with `Period: 60` every
-  code was refused. `Digits` was never read: codes are six digits.
-  Delete the field from your config.
-- **`ui.NetworkRetryBanner` refuses an unsafe `HealthEndpoint`.** It
-  went into the retry link's `href` with no URL policy; a value
-  `urlsafe.CleanAnchor` refuses now panics, as an empty one does.
-- **Web Bot Auth refuses a key whose `use`, `alg` or `kid` is not a
-  string.** `"use":[]` or `"alg":false` read as absent, so the key
-  passed both restriction checks.
-- **BREAKING: passkey `MaxPerUser` holds when registrations race.**
-  The plugin counted and then stored, so two registrations with one slot
-  left both stored. `PasskeyStore.AddPasskey` now takes the cap and
-  refuses past it with `auth.ErrPasskeyLimit`, counting and inserting as
-  one step; a custom store adds the parameter. On Postgres the step is
-  READ COMMITTED whatever the server default, behind an advisory lock on
-  the table's resolved oid, so two spellings of one table share it.
-- **`kiln acp --agent X` no longer runs the agent on a refused ACP
-  prompt.** The ACP session journals the prompt and answers `refusal`,
-  and the chat watcher picked the journaled message up and ran a turn on
-  it anyway. The watcher now skips messages an ACP session wrote.
-- **A Bool field refuses a number that only rounds to 0 or 1, and stores
-  a text default as the boolean.** `1.0000000000000001` was stored as
-  true and `1e-400` as false. A `Default: "true"` was bound as text, which
-  `?field=true` never matched on SQLite.
-- **A batch write keeps a JSON field's numbers the way a single write
-  does.** The `_batch` envelope decoded item numbers as float64, so a
-  `json` field's `1e400` failed the whole batch as invalid JSON.
-- **`access.CachedResolver` at a zero TTL shares one lookup with its
-  waiters.** The result expired as it landed, so each waiting call ran
-  its own lookup in turn, in place of the single flight `WithTTL`
-  documents.
-- **The relay aborts an upstream response that runs past
-  `MaxBodyBytes`.** The cap ended the body with a clean EOF, so a chunked
-  response arrived as a whole 200 that was cut short, and `CacheOK` could
-  keep it. It is now a read error, which aborts the stream.
-- **`mcp.Server.ServeStdio` returns when its context ends on silent
-  input.** It checked the context only between lines, so `kiln mcp` with
-  an idle client ignored SIGTERM until the supervisor's SIGKILL. Kiln's
-  stdio modes now exit 0 on the signal.
-- **`App.Shutdown` cancels A2A runs and waits for them.** A run is
-  detached from its request, so nothing stopped it: Shutdown returned
-  while skills ran, and they died with the process. The new
-  `a2a.Server.Shutdown(ctx)` refuses new runs, cancels the live ones and
-  waits for each to store its final state.
-- **Kiln refuses a symlinked adapter work directory.** A co-user could
-  plant `/tmp/kiln-<adapter>` as a link to a directory this user owns;
-  the chmod followed it, tightened that directory to 0700 and ran the
-  turn inside it. The directory is opened without following a link and
-  chmodded through the handle, so a name swapped for a link between the
-  check and the chmod is refused too.
-- **OIDC follows the provider's token endpoint auth method.** The secret
-  always went in the form body, so a provider accepting only
-  `client_secret_basic` could not log anyone in. A provider whose
-  discovery lists Basic and not post now gets an `Authorization` header;
-  `OIDCConfig.TokenAuthMethod` overrides discovery.
-- **BREAKING: the admin reserves `/account` and `/shortcuts`, and audits
-  a profile-name change.** An app `Page` at either path silently replaced
-  the built-in screen; boot now fails. The name change wrote no audit row.
-- **Strict JSON decoding folds nested keys the way the decoder does.**
-  The nested-key check folded with `strings.ToLower`, which keeps `ſ`
-  (U+017F) apart from `s`, while `encoding/json` binds `ſource` to the
-  `source` field, so `{"source":"a","ſource":"b"}` passed and decoded
-  as `"b"`. The new `handler.FoldJSONKey` matches `bytes.EqualFold`;
-  `UnmarshalStrict` and every `CheckObjectKeys`/`CheckTopLevelKeys`
-  caller in the repo (MCP, A2A, ACP, module protocol, cursors, crud
-  numbers, the harness) use it.
-- **A 2FA re-enrolment no longer takes a pending verify's write.** A
-  disable plus re-enrol between `/2fa/verify`'s read and its update
-  re-created the row at version 0 with the same empty codes and flags,
-  so the swap marked the new pending enrolment verified with the old
-  secret. `EntityTwoFAStore` starts a new row at a random version.
-- **`ui.StatStrip` no longer marks its cells `data-cui-internal`.** A
-  cell holds the caller's content, so an owned style sheet could not
-  reach what the app placed there.
-- **Kiln's semantic context fences each chunk with a run longer than
-  any backtick run in it.** A chunk holding its own ```` ``` ```` line
-  closed the fixed fence and left the rest as bare system-prompt text.
-- **BREAKING: `handler.SSEStream` is removed.** It ranged over its
-  channel with no request context and ignored write errors, so a quiet
-  channel kept the handler parked after the client left, and it took no
-  stream seat. Nothing in the repo called it. Server push goes through
-  the one `/__gofastr/sse` bus, or `core/stream`'s `SSEBroker`, which
-  admits through the seat policy and bounds each write. `handler.SSE`, the one-event
-  response, stays and now reports a failed write.
-- **CRUD log lines percent-encode control bytes.** A driver error
-  quotes the request's value back (Postgres names the invalid `uuid` it
-  was handed), so `GET /legacy/%1B%5B2J%0AFORGED` forged a log line
-  through `CrudHandler.Get`. Every log line in `framework/crud` is
-  scrubbed now.
-- **The search results count follows the reader's locale.** The status
-  line wrote 1234 as `1234` on every locale; it now reads `1 234` in
-  French, as the chart numbers do.
-- Custom not-found screens retain their context-aware title provider.
-  `uihost.NotFoundTitler` can choose a title from the request path; empty
-  titles use the standard screen title or generic not-found title.
-  Navigation partials carry the effective 404 title instead of retaining
-  the previous page title or borrowing the failed route's title, and an
-  app with no default layout puts it on its bare 404 page.
-  Unmatched routes retain their path when a root layout outlet also has
-  a not-found fallback.
-- **The admin's Needs attention panel reads clear under every locale.**
-  It skipped an empty watched view only when the formatted count was
-  `"0"`, so under `ar-EG` (`٠`) or `fa` (`۰`) each empty view drew an
-  empty preview instead of the all-clear line. It compares the number.
-- **Email verification links opened from webmail work.** A click in
-  Gmail or Outlook on the web is a cross-site navigation, so the browser
-  withheld the `SameSite=Strict` session cookie and `GET
-  /auth/verify-email` always answered 401. That click now gets a page
-  from this origin that opens the link again with the cookie, the hop
-  OAuth linking already uses. See [auth](framework/docs/content/auth.md).
-- **An `EmitAsync` subscriber no longer runs on a cancelled request
-  context.** CRUD emits on the request's context, and the handler
-  returned before the subscriber ran, so the webhook bridge's subscriber
-  query failed with `context canceled` and a committed write lost its
-  webhook. Subscribers and the fanout tap keep the context's values
-  without its cancel, each bounded by the new `event.AsyncHandlerTimeout`
-  (one minute). See [events](framework/docs/content/events.md).
-- **Bulk "Every match" and CSV export on a keyed list stay in its view.**
-  The every-match read rebuilt the list without its key, so it looked
-  for `view` instead of `<key>_view`. On `List(e).Key("inv").View("open")`
-  a delete of every match removed rows outside the open view, and the
-  export held them too.
-- **BREAKING: `RecordBuilder.Steps` takes the list the drawer opens
-  from.** `Steps()` rebuilt a bare list, so a keyed list's params were
-  read under the wrong names and its `View` and `Where` pins were
-  dropped. Previous and next could land on a record the list did not
-  show. Call `Steps(list)` with the same `ListBuilder` the list screen
-  renders; the admin battery does.
-- **BREAKING: CRUD events carry their record's owner into the outbox.**
-  `crud.EventOutbox` declares `AppendFor(ctx, ex, owner, eventType,
-  data)` in place of `Append`, and the outbox table gains an `owner`
-  column, so `App.EraseUserData` sets an erased user's staged event
-  payloads to JSON `null`. A custom `EventOutbox` renames its method and
-  takes the owner. The outbox adds the column on boot; a host that passes
-  `WithoutEnsureTable` adds `owner TEXT NOT NULL DEFAULT ''` itself.
-- **User data erasure reaches every store table.** `App.EraseUserData`
-  and `App.ExportData` missed tables that held one user's data. These
-  stores now register from their constructors: admin saved views, auth
-  OAuth and API tokens (an API token owned by a service account with the
-  same id survives), A2A tasks and push configs, entityui bulk jobs (the
-  creator is anonymized), feature-flag user lists (the id is removed,
-  the flag kept), the SQL idempotency store (a new `principal` column,
-  added on boot), the outbox, outbound webhook deliveries, inbound
-  webhook envelopes, search documents and pgvector chunks. The audit
-  table is now exported too. Fanout spill rows expire on a purge ticker
-  instead of waiting for a later large publish. `FlatStore`'s snapshot
-  and WAL, and Redis queue persistence, are not reached by erasure.
-- **BREAKING: configured store tables fold their case on Postgres.** A
-  store that creates its own table quoted a configured name whole, so
-  `Jobs` made a table `"Jobs"` that a host's raw SQL on `jobs` never
-  found, and `app.Jobs` made one table named `app.Jobs` in the default
-  schema. The queue (and its scheduler tables), outbox, fanout, A2A
-  store, access grants, the auth OAuth-token, API-token,
-  service-account and rate-limit stores, the audit table, the embed
-  burn table, search, pgvector and the migrate tracking table now fold
-  the name and quote each dotted part, the way AutoMigrate's tables
-  are named. Index and trigger names follow their table: on Postgres
-  the index name is bare and the table carries the schema, on SQLite
-  the schema goes on the index name and on `PRAGMA table_info`, so a
-  store configured as `main.jobs` or on an attached schema builds its
-  indexes there too. The same holds for the auth user, OAuth-link,
-  session and passkey stores and kiln's column read. On boot each
-  store checks for a table an older build made with the case kept and
-  refuses to start with the rename to run, instead of creating an empty
-  table beside it (or, for the tracking table, re-running every
-  migration). Lowercase names are unaffected.
-- **Integers past 2^53 keep their digits.** These paths decoded JSON
-  numbers under an `any` as float64, so 9007199254740993 came back as
-  9007199254740992:
-  - `handler.Bind` request bodies (a `map[string]any` field), and
-    payloads that aren't maps reaching a typed hook;
-  - events bridged across replicas (`event.AttachFanout`), outbox
-    deliveries, and process-module events on the host bus;
-  - a process module's tool input schema in MCP `tools/list`;
-  - the record Activity tab, the admin audit log and the dashboard
-    activity feed;
-  - `headless.JSONTree`, and `EntityDeclaration` field defaults and
-    properties decoded from JSON;
-  - A2A message metadata, part data and task metadata, through
-    `SendMessage` params, task copies and SQL-stored tasks;
-  - the log MCP tools `log_recent` and `log_filter`, including history
-    read from the log file;
-  - Postgres full-text search result fields, pgvector chunk metadata,
-    and `gofastr semantic query` against a remote app;
-  - desktop `appstate.Get` and the capability manifest's schemas;
-  - codegen `json_file` and `json_dir` sources;
-  - Kiln tool calls (field defaults, entity properties, page props, hook
-    and route params, seed rows), in the live world, after a restart,
-    in the chat timeline and the panel's edit preview, and in the rows
-    seeded into the database.
+- **BREAKING: the query builders refuse a malformed table or column name.**
+  `query.Select`, `Insert`, `Update`, `Delete`, `Count`, joins, `Order` and
+  `Cursor` used to remove the bad characters and run with the rest, so
+  `Delete("po-sts")` deleted from `posts`. The statement now fails with a
+  database syntax error. If you pass an expression such as `COUNT(*)` or
+  `lower(name)` as a name, write that query in SQL. See
+  [names the builders accept](framework/docs/content/query-dsl.md#table-column-sort-and-cursor-names).
 
-  Numbers that fit in a float64 decode as before. Only a value that
-  would round now arrives as a `json.Number`, which marshals back with
-  the same digits.
-- **`sdk.SchemaHash` sees a field default that changes past 2^53.** Two
-  such defaults hashed alike, so the SDK drift check missed the change.
-  An app with one sees its hash change once.
-- **Process-module entity filters send plain decimals.** A filter number
-  of 1e6 or more went to the CRUD query as `1.234567e+06`, which an
-  integer filter refused, and one past 2^53 went rounded.
-- **A number default past 2^53 renders as a number in DDL.** An `int64`
-  default, or one decoded from a JSON declaration, was written quoted
-  (`DEFAULT '9007199254740993'`).
-- **Kiln handles integers past 2^53 after a decode.** Freeze wrote one
-  in a seed row or default to `gofastr.yml` as a quoted string; it now
-  writes a number. A `respond_json` status that large answered 200; it
-  is now refused like any out-of-range status. A hook expression reading
-  one failed with "requires numbers"; it now does exact integer
-  arithmetic, equality and ordering (`<`, `>`, `<=`, `>=`).
-- **A process module's crash is recorded before it can respawn twice.**
-  The exit watcher cleared the child, unlocked, logged, and only then
-  marked the slot crashed. In between, the slot read as a childless
-  Ready, which the supervise loop takes for a lease drain and respawns;
-  the watcher then marked that replacement crashed, and crash handling
-  spawned another child without draining it. The crash is now recorded
-  with the child cleared.
-- **A Redis cache whose prefix holds `[`, `]` or `\` clears its keys.**
-  `RedisCache.Clear` passed the prefix to `KeyScanner.Keys` unescaped,
-  and Redis read it as a glob, so `WithPrefix("a[b]c")` matched none of
-  its own keys and `Clear` returned nil with every entry still stored.
-  The prefix is now escaped in the scan pattern.
-- **`AssertJSON` tells big integers apart.** The test harness compared
-  both sides after decoding numbers as float64, so a response holding
-  9007199254740992 passed an assertion that expected 9007199254740993.
-  Integers past 2^53 now compare by their digits.
-- **An MCP tool keeps an integer past 2^53.** `handler.ToolAdapter`
-  decoded tool params as float64, so 9007199254740993 under a
-  `map[string]any` field reached the handler as 9007199254740992, where
-  the same body through the route's `Bind` kept its digits. The tool path
-  now decodes the way `Bind` does.
-- **BREAKING: `WithResourceGate` hides the resource from callers it
-  refuses.** A refused caller still saw the resource's URI, name and
-  description in `resources/list`, and was told by
-  `notifications/resources/list_changed` that it appeared. Both now pass
-  the gate, the rule tools, prompts and resource templates already
-  follow, and pagination walks the filtered set. A resource that clients
-  must discover before they pass the gate drops `WithResourceGate` and
-  checks the caller inside its contents func. Its
-  `notifications/resources/updated` then reaches every subscriber too,
-  so keep the gate when even update timing is private. See
+- **Admin and telemetry pages write times in the reader's browser zone**
+  instead of UTC. To keep UTC as the default, set
+  `Time: browserzone.Display{Zone: time.UTC}`; a reader can still choose
+  another zone. The audit log's From and To are still UTC days.
+
+- **BREAKING:** the phrase `i18nui.TelemetryUTC` is gone. Translate
+  `i18nui.TelemetryZoned`, `{{time}} {{zone}}`, instead, and write
+  `{{zone}}` for UTC in your translation of `ui.telemetry.chartPeak`.
+
+- **BREAKING:** `TypedQuery` (`Find`, `First`, `Count`, `Exists`, `UpdateAll`,
+  `DeleteAll`) on owner-scoped entities (`Scope.OwnerField`) now fails closed
+  with an error when `ctx` carries no owner instead of reading or mutating
+  across all owners. Wrap `ctx` with `owner.AllowCrossOwner(ctx)` in background
+  jobs or admin Go callers when cross-owner access is intended. See
+  [Row-level filtering, OpenAPI & in-process reads](framework/docs/content/access-control.md#row-level-filtering-openapi-in-process-reads)
+  (PR #1279).
+
+- **BREAKING:** An API token that holds only `admin:access` no longer reads or
+  writes, through the admin, an entity that declares `Access`. Give the token
+  the permissions those entities name in `Access` too, such as `posts:read`. A
+  create, update or delete the entity leaves blank needs `<table>:write`.
+  Browser sessions are unaffected.
+  See [Admin](framework/docs/content/admin.md) (PR #1279).
+
+- **Tools wrapped with `mcp.Gated` no longer show their name to callers they
+  refuse.** `tools/list` and `list_changed` leave them out, as they already did
+  for `mcp.WithToolGate`. To show the name on purpose, check permission inside
+  the tool's handler instead of gating it. See
   [MCP](framework/docs/content/mcp.md).
-- **Tags on an embedded struct bind.** `handler.Bind` and the MCP
-  `ToolAdapter` ignored `header`, `query` and `path` tags on fields of an
-  embedded struct, so an input that embedded a shared `Pagination` got
-  zero values. They now bind like fields of the outer struct, allocating
-  a nil embedded pointer only when one of its values arrives.
-- **DI fills fields of an embedded struct.** `di.Container.Inject` skipped
-  `inject:""` fields promoted from an embedded struct, so a screen that
-  embedded shared services rendered with nil ones, and a value component
-  asking for DI only through an embed was not refused. `Inject` now
-  descends (allocating a nil embedded pointer that holds inject tags,
-  and refusing one it cannot set), and the new `di.InjectTagCount`
-  counts promoted tags for the value-component check.
-- **A JWT ends when the password does.** A JWT kept working after a
-  password reset, a password change, or a mailbox claim of the account,
-  so a squatter's token or a stolen one outlived the event meant to end
-  it. A JWT from `JWTAuth` with a user store now carries a tag derived
-  from the password hash it was issued against and answers 401 once the
-  hash changes. A claim writes a fresh unusable hash, so it ends the
-  JWTs of an account that never had a password too. Each JWT request
-  does one more indexed lookup, JWTs
-  issued before the upgrade answer 401 once, and `GenerateToken` errors
-  for a user the store cannot resolve by email to the same id.
-- **A login overtaken by a password reset leaves no session.** A login
-  whose password check passed just before a reset purged the user's
-  sessions minted one afterwards, and so did a magic link redeemed just
-  before one. Both re-read the credential after minting and, if it
-  changed, delete the session and answer 401.
-- **BREAKING: backup-code regeneration no longer writes over a
-  concurrent 2FA change.** Regenerating codes wrote back the state it
-  read first, so a TOTP code used in between could be used again, and a
-  disable in between was undone. It now swaps against the fresh row
-  through `TwoFAStateSwapper` and answers 409 when the factor was
-  disabled, removed or re-keyed. `TwoFACompareAndSetter` and
-  `MemoryTwoFAStore.CompareAndSetTwoFA`, which only this path used, are
-  removed.
-- **OAuth account linking works from a real browser.** The provider's
-  redirect back is cross-site, so the browser withheld the
-  `SameSite=Strict` session cookie and every link answered 401. A
-  cross-site callback with a valid link state and no session now answers
-  a page that reloads the callback from this site, where the cookie
-  rides. New phrases: `auth.oauth_hop_title`, `auth.oauth_hop_continue`.
-- **An app with a process module boots more than once.** The second
-  boot against a persistent database, and every second replica sharing
-  one, panicked in `RegisterProcessModule` with "module already
-  installed". Registering now compares the descriptor with the stored
-  row through the new `ProcessModuleStore.InstallOrUpdate`. The same
-  descriptor keeps its state, and a new artifact bumps the generation and
-  stays enabled. A grant change disables the module until an operator
-  re-enables it, and logs a Warn. `RegisterResult` reports the
-  `Outcome` and `PreviousGrants`.
-- **A storage failure during a CRUD upload answers a fixed 500.** A
-  multipart create or update whose storage `Save` failed answered 400
-  with the backend's error text, so a backend that does not scrub its
-  errors (S3, a custom one) put its paths or bucket in the client's
-  response. It answers 500 with the standard phrase and logs the detail.
-- **An A2A stream always ends on a terminal event.** A `CancelTask`
-  landing between a resumed stream's claim and its subscription left the
-  stream at WORKING with no end. The stream falls back to polling the
-  store, as `SubscribeToTask` does, so it ends on CANCELED.
-- **Local storage reads refuse a case-folded key.** `Save` and `Delete`
-  refused `tenanta/report.txt` when `TenantA/report.txt` was stored, but
-  `Get`, `GetRange` and `Exists` read the other tenant's file through it
-  on a case-insensitive filesystem. They refuse it too, in
-  `battery/storage` and in `upload.NewLocalStorage`.
-- **The relay keeps the base path's trailing slash.** A request for the
-  route itself, with no tail, went upstream as `/cdn/api/events` when
-  the base was `/cdn/api/events/`.
-- **BREAKING: `FileField.URL` is escaped.** A file name holding `#` or `%` gave a
-  URL that cut at the fragment or failed to parse. `URL` escapes each
-  segment, and CRUD uploads store `StorageRef`, the literal key, in the
-  column, as host code should.
-- **`upload.UniqueFilename` stays within 255 bytes.** A long original
-  name produced a stored name the filesystem refused. The stem is cut on
-  a rune boundary and the extension kept.
-- **The idempotency fingerprint uses the escaped path.** `/items/a%2Fb`
-  and `/items/a/b` shared one fingerprint, so a key reused across them
-  replayed the first response. The second now answers 422.
-- **A 404 or 405 `Allow` header names every method a path answers.**
-  The router probed only the most specific pattern, so `GET /foo/{x}`
-  beside `POST /foo/bar` answered `Allow: POST` for `/foo/bar`, and a
-  gated route hid the methods of the wildcard behind it.
-- **An IPv4-mapped IPv6 embed origin is refused at boot.** It normalized
-  to `https://[127.0.0.1]`, which never matched a request and put an
-  invalid host-source in `frame-ancestors`.
-- **BREAKING: `WithLocaleResolver` takes an `i18n.LocaleResolver`.**
-  A locale chosen by a cookie reached the response with no `Vary` on
-  the cookie, so a CDN or the cache battery replayed one reader's
-  language to the next. `i18n.LocaleResolver{Resolve, Vary}` names the
-  headers a resolver reads, and the middleware adds them to `Vary`.
-  `i18n.CookieLocale` returns one with `Vary: Cookie`, so
-  `WithLocaleResolver(i18n.CookieLocale("locale"))` compiles unchanged;
-  a custom func becomes `i18n.LocaleResolver{Resolve: f, Vary: …}`.
-- **A region tag finds a script catalog.** `zh-Hant-HK` fell back
-  straight to `zh` and then the fallback locale, never trying
-  `zh-Hant`. Fallback now drops one subtag at a time, for negotiation,
-  `Translate` and `i18n.Match`.
-- **A plural with no form for a count no longer renders empty.** A
-  plural message with neither the selected form nor `other` rendered
-  `""`. It falls back like a missing key, to the next locale candidate,
-  the fallback locale, then the phrase's English, and
-  `i18n.CheckCatalog` reports the missing `other`.
-- **Notification `HTMLBody` values are escaped for where they sit.**
-  `battery/notify` escaped every value as element text, so a value in
-  an unquoted attribute added attributes (`x onerror=…`) and one in
-  `href` kept a `javascript:` URL. `HTMLBody` renders through
-  `html/template`, as the email battery does. Once a value is filled,
-  template comments are dropped, and a placeholder where no value can
-  go is a Render error.
-- **A rebuilt static export removes pages it no longer writes.** A page
-  that became gated, or a route that was dropped, kept its old file in
-  the output directory, and the static host went on serving it with a
-  200. The export records its pages in `OutDir/.gofastr-pages` and
-  removes listed files the next build does not write; files it never
-  listed stay.
-- **The PWA offline page carries the export's CSP.** Every exported page
-  had the CSP meta tag except the offline page.
-- **Static export and the sitemap keep a page ID's `?` and `#`.** The
-  synthetic request for a static page, its `llm.md` and the sitemap
-  check was built from the raw path, so an ID holding `?` or `#` was cut
-  there. It is built from the escaped path. An exported `llm.md` also
-  renders under that request, where a screen that read it panicked, and
-  an ID mixing non-ASCII and `%` stays in the sitemap with the trailing
-  slash its links carry.
-- **The exported llm.md index links only docs the export wrote.** It
-  linked `/products/:slug/llm.md` and docs of pages the export skipped.
-  A dynamic route now lists a link per exported page, and a page with no
-  doc is listed unlinked. `app.WithExportedDocs` carries the written
-  docs to the index.
-- **The sitemap expands `StaticPaths` per locale.** Every locale listed
-  the default locale's slugs (`/es/p/about` where the Spanish page is
-  `/es/p/acerca`). Each locale runs its own expansion, and alternates
-  appear only where that locale lists the path.
-- **An encoded locale prefix is not prefixed again.** A link to
-  `/%65s/about` became `/es/%65s/about`; the prefix check now decodes
-  the first segment, as the router does.
-- **Typed hooks merge fields promoted from an embedded struct.** A
-  typed hook on `type Row struct { Fields; … }` that cleared
-  `v.Secret` left the original secret in the body: the merge treated
-  `Fields` as one field (or skipped it, when its type was unexported),
-  while JSON promotes its fields. The merge now walks an embedded
-  struct whose tag names no key (`json:",omitempty"` included), so a
-  redacting After hook redacts and a Before hook overrides the promoted
-  column. A hook that sets an embedded pointer to nil clears the fields
-  it promoted. The merge follows JSON's field set: an embedded field an
-  outer one of the same name shadows, or two embedded fields tied at one
-  depth, never reach the body. An unexported embedded struct with a tag
-  name merges under that key, and a tag name JSON rejects (`bad\name`)
-  falls back to the Go field name, as in JSON.
-- **`EmitAsync` runs each subscriber on its own goroutine.** It ran
-  them one after another on one goroutine, so a subscriber blocked on a
-  slow service held back every later one, the SSE listener included,
-  though the events doc promised otherwise. A payload whose
-  `MarshalJSON` panicked also crashed the process from the fanout tap;
-  the tap now skips the fanout for that event and local subscribers
-  still get it.
-- **Cron ticks no longer drift past a minute.** The scheduler rearmed
-  one minute after a tick finished, so a slow leader-election `Acquire`
-  pushed each tick later until a whole minute, and the jobs scheduled
-  in it, was skipped. Every tick now fires on the next minute boundary.
-- **The OpenAPI batch update item requires only the key.** Each item of
-  `PATCH /{table}/_batch` carried the entity's `required` list, so a
-  sparse item such as `{"id":"p1","views":7}`, which the server accepts,
-  failed validation in any client generated from the document. Items
-  now require only their key columns, as a single `PATCH` does.
-- **Back to the first page restores its signals.** Back or Forward to
-  the page the browser loaded first kept the page-scoped signal values
-  the next page left, and a navigation that swapped in a whole document
-  never applied that document's seed. The host now lists a page's
-  page-scoped names in a `#gofastr-signals-page` head block, and the
-  runtime resets those names on both paths while keeping app-global
-  values the user changed.
-- **An invalidated prefetch no longer comes back.** A prefetch still in
-  flight when a mutation's `X-Gofastr-Invalidate` named its path was
-  cached when it landed, so the next click painted the pre-mutation page.
-  A matching in-flight response is now dropped.
-- **Back and Forward compare every query value.** A move between
-  `?tag=a&tag=b` and `?tag=a&tag=c`, or between `?tag=` and no `tag` at
-  all, compared only the first value and kept the wrong page. All values
-  of each key are compared.
-- **RPC forms send the clicked submit button.** A `data-cui-rpc` form
-  with several named submit buttons sent none of them, so a handler
-  reading `intent=publish` saw nothing. The clicked button's name and
-  value are in the payload, as on a native submit.
-- **`?include=` and nested filters apply the child's read scope.** A
-  child entity's `BeforeList` scope (and `BeforeGet`, for to-one
-  relations) narrowed its own routes but not an `?include=` of it or a
-  `?rel.field=` filter through it, so `GET /projects/p1?include=notes`
-  returned notes the caller's team could not list. Both now run the
-  scope; a hook that needs a record ID sees an empty one there and
-  should refuse. A refusal answers 400 with the body the child's own
-  route sends.
-- **A many-to-many join entity's read gate covers includes.** A
-  registered pivot entity whose permission or token scope the caller
-  lacked still disclosed its associations through `?include=` and
-  `?rel.id=` filters. Its gate now applies on both, and a pivot with CRUD
-  turned off refuses them, as a CRUD-off target does.
-- **A many-to-many join entity's `BeforeList` hooks scope includes and
-  nested filters.** `?include=` and `?rel.field=` through a registered
-  pivot ran the target's `BeforeList` but not the pivot's, so a link
-  `GET /<pivot>` hid from the caller still served the related row
-  behind it and matched a nested filter. The pivot's `BeforeList`
-  clauses now narrow the link rows on both paths, and a hook that
-  refuses or panics refuses the read the way a target hook does.
-- **`access.CachedResolver` caches roles per tenant.** It keyed cached
-  roles by user alone, so a user who was admin in tenant A got A's roles
-  on a request in tenant B within the TTL. The tenant is part of the key,
-  and `Invalidate(userID)` clears every tenant. `handler.SetTenantID` and
-  `handler.GetTenantID` are the new core slot `tenant.SetTenantID` and
-  `tenant.GetTenantID` write and read.
-- **CRUD events go to the record's owner, not the writer.** A write
-  under `owner.AllowCrossOwner` (or `tenant.AllowCrossTenant`) stamped
-  its `_events` update with the actor's owner and tenant, so Alice's
-  stream received Bob's booking after server code promoted it from her
-  request. The stamps come from the record's columns.
-- **A2A entity skills run the MCP gate.** `WithMCPGate` refused a
-  caller on `/mcp` while the same caller's A2A skill ran the tool, and
-  the public agent card listed every entity skill, naming entities and
-  fields the gate withholds. Skill calls go through the new
-  `mcp.Server.CallToolFor`, which applies the server-wide gate, and the
-  card lists only what an anonymous `tools/list` shows.
-- **An exposed dev bind withdraws the introspection tools.** The `app_*`
-  introspection tools and `contracts_verify` that `gofastr dev` turns on
-  stayed registered on a non-loopback listener, unlike the control
-  tools. They are withdrawn unless `GOFASTR_DEV_MCP_EXPOSE=1`; an
-  explicit `WithMCPIntrospection()` keeps them.
-- **Process modules have one enable switch.** `app.Modules().Enable`
-  and the `app_module_*` tools toggled a flag the supervisor never read,
-  while `app.ProcessModules().Enable` toggled the supervisor's row, so a
-  module could be listed as enabled and never start, and a never-enabled
-  module answered 503 instead of 404. Every path now drives the
-  supervisor's state and takes effect before it returns. Enabling after
-  `App.Start` spawns the child, a lease-expiry drain no longer counts
-  toward the crash circuit (and the drained child's late exit no longer
-  marks its replacement crashed), a request body over the limit answers 413
-  instead of reaching the child truncated, and the runner removes the
-  scratch directory it made for each child.
-- **A full disk no longer leaves a semantic index that cannot reopen.**
-  A WAL append that failed partway stayed in the file, later appends
-  landed after it, and every restart failed to decode the WAL. A failed
-  append is cut back off and the next write snapshots first. `POST
-  /index` answers 400 for a document with no id or one the chunker
-  refuses, where it answered 500.
-- **Export and restore keep every account.** The auth battery exported
-  only the canonical `auth_users`, `auth_sessions` and `auth_passkeys`
-  tables, so an app wired with the documented
-  `NewEntityUserStore(db, "users")` exported no users or sessions, and a
-  restore brought back no accounts. Every app also lost 2FA enrolments
-  (2FA accounts fell back to password-only), OAuth links (OAuth-only
-  accounts were locked out), and each user's name and verified flag.
-  Exporters now follow the configured stores' tables and cover 2FA
-  enrolments and OAuth links. When the user table is also an app entity,
-  the entity's export carries the columns auth adds to it, so names
-  survive there too. Magic-link and reset tokens stay out on purpose.
-- **Development email logs redact links in HTML bodies.** An HTML
-  template writes `&token=` in an `href` as `&amp;token=`, which
-  `LogSender` and `RedactBody` did not recognise, so a live reset or
-  magic-link token reached the log.
-- **A print document whose component panics answers 500.** The panic
-  fallback, with its message, was served as the page or printed into
-  the PDF with a 200.
-- **The cache battery honours every privacy signal.** It stored a
-  response that middleware outside it had marked `Cache-Control:
-  no-store` or `private` or given a `Set-Cookie`, and replayed it to
-  other callers. It also read only the first `Cache-Control` line, so
-  `max-age=60` followed by `no-store` was stored; every line counts now,
-  on the request too.
-- **Redis cache prefixes can no longer collide.** Doubling `:` in a
-  prefix was not enough: `WithPrefix("u")` with key `:alice:x` and
-  `WithPrefix("u:alice")` with key `x` named one Redis key, and
-  `Clear` on `u` deleted the other namespace's entries. A prefix's `%`
-  and `:` are now percent-encoded. Entries under a prefix holding `:`
-  are cold after the upgrade.
-- **The site search page says when the index is unavailable.** A
-  failed index build drew a query as zero matches, while the query
-  endpoint answered 503. The page now shows a "search index
-  unavailable" notice.
-- **`service install` refuses a data directory with a line break.**
-  `GOFASTR_SERVICE_DATA_DIR` is written into the systemd unit's
-  `ExecStart` line, and a newline in it could add a directive to the
-  unit. A value holding a control character is now refused.
-- **A control keeps a selected value its options don't list.** A
-  `FilterToolbar` select or pills facet whose URL value no option
-  listed drew nothing chosen, and Apply dropped the filter;
-  `headless.Select` (and the `FilterRows` field and operator selects)
-  let the browser pick the first option. Both now draw the value as its
-  own chosen option, labelled with the value. `ui.SegmentedControl`
-  given such a value checks no segment instead of the first, so the
-  group no longer submits a value nobody chose. An empty `Selected`
-  still starts on the first segment. The `FilterToolbar` sort control
-  keeps an unlisted sort the same way.
-- **Generated forms accept decimal and float numbers.** An app spec
-  `entity_form` drew every number field with the browser's default step
-  of 1, so a price of 9.99 failed native validation. `decimal` fields
-  now step by 0.0001, `float` by `any`, and `int` by 1.
-- **A stalled ACP client parks one goroutine per session.** Each
-  `session/prompt` sent to a client that had stopped reading parked a
-  goroutine waiting to write its response, without bound. The next
-  prompt on a session now waits until the previous turn's response is
-  written.
-- **`gofastr verify` reads `%%s` in SQL as a literal.** GOFASTR1401
-  took SQLite's `strftime('%%s', 'now')` inside a `fmt.Sprintf` for a
-  value interpolated into quotes and failed the build. `'%s'` still
-  fires.
-- **Migrations handle schema-qualified tables.** With
-  `Table: "x.widgets"`, the column, key and existence probes read the
-  search path's `widgets` (Postgres) or failed on the dot (SQLite), so
-  a new column was never added; default index and primary-key names
-  carried the dot and failed to create, and an index replace dropped
-  nothing. Probes now split the schema on both engines, default names
-  use the table's base name (`idx_widgets_title`), and drops name the
-  schema. `ReadLiveColumns`, `ReadLiveColumnsBulk` and
-  `TableExistsBulk` resolve `schema.table`. On SQLite a key-change
-  rebuild renamed to `main.widgets` and wrote `REFERENCES aux.parents`,
-  both syntax errors, and the owner-key repair found nothing on a
-  qualified table; both now work on `main.` and attached tables, with
-  indexes, triggers and the AUTOINCREMENT counter kept in the table's
-  schema, and the foreign-key check covers every attached schema. A
-  `REFERENCES app.a` in a generated migration was read as a reference
-  onto `app`, so `migrate down` dropped the parent first and Postgres
-  refused it.
-- **A quoted mixed-case Postgres column is not taken for the entity's.**
-  A legacy `"Title"` was read as the entity's `title`, so the column was
-  never added and every insert failed. Only folded columns count now;
-  the framework adds `title` beside `"Title"` and never drops it.
-- **SQLite table lookups ignore case.** `TableExistsBulk` reported an
-  existing `tasks` as absent for `Tasks`, and the owner-key repair
-  could not find it.
-- **`SaveSnapshot` replaces the file atomically.** It rewrote the file
-  in place, so a crash mid-write left a torn snapshot. It now writes a
-  temp file beside it and renames it over, keeping an existing file's
-  mode and writing through a symlink.
-- **BREAKING: `ui.DateTimeFieldConfig.Step` is a `float64`.** The
-  step is in seconds, so `0.001` lets a datetime field show and keep
-  milliseconds; an `int` step could not. An untyped constant still
-  compiles; an `int` variable converts with `float64(n)`.
-- **A belongs-to cascade through a key the write cannot set is
-  refused.** With the foreign key `ReadOnly`, `Hidden`, or the owner
-  column on an update, the nested child was still written and handed
-  back as attached while the parent kept its old reference: a PATCH
-  could edit an unrelated draft note and return its body, and a POST
-  left an orphan. It now answers 400
-  `validation.cascade_key_not_writable` before any child is written,
-  and the child read-back goes through the child's read scope.
-- **BREAKING: an upsert onto an existing key announces
-  `entity.updated`.** Both arms emitted and staged `entity.created`, so
-  a rolled-back upsert onto an existing row still announced a create.
-  The upsert now probes the key inside its transaction. AfterCreate
-  hooks still fire on both arms.
-- **An upsert onto an existing row keeps the columns it was not sent.**
-  The conflict arm set every column, filling an omitted one with its
-  default, so `{"title":"edited"}` reset `status` to `draft`.
-- **Cascade child events wait for the operation inside a caller's
-  transaction.** Under `App.InTx` or a handler bound to a `*sql.Tx`,
-  each child announced as it was written, so a cascade that failed
-  later announced rows that never committed.
-- **Batch writes send `Cache-Control: no-store` and audit the
-  request.** The three `_batch` routes cached per-caller bodies and
-  wrote audit rows with no client IP or user agent.
-- **`WithMCPGate` holds whatever the option order.** It set the gate on
-  the server present when it ran, so `WithMCPGate(...)` followed by
-  `WithMCPServer(s)` served `s` with no gate: every tool, resource and
-  prompt open to anonymous callers. `NewApp` now installs the gate on
-  the final server after all options run.
-- **MCP JSON-RPC envelopes follow JSON-RPC 2.0 on every transport.** A
-  body that is not JSON answers `-32700` (new `mcp.ErrParse`); a wrong
-  `jsonrpc` version, a repeated or case-folded envelope key, or an `id`
-  that is not a string, number or null answers `-32600` (new
-  `mcp.ErrInvalidRequest`), all of which answered `-32602` before, and a
-  `true` or object id was echoed back. A valid request with no `id`
-  member is a notification whatever its method: HTTP and SSE answer
-  `202` with no body and stdio writes nothing, where HTTP used to answer
-  every message and stdio went by the `notifications/` prefix. `"id":
-  null` is a request and gets an answer, and so does an id-less `{}` or
-  wrong version, with `-32600` and a null id.
-- **An MCP enum holding objects or arrays compares their numbers by
-  value.** `reflect.DeepEqual` compared a decoded `float64` or
-  `json.Number` with the declared `int`, so `{"n":1,"tags":["a",2]}` was
-  refused by an enum listing it.
-- **`prompts/get` refuses a `null` argument.** It reached the handler as
-  `""` and passed the required-argument check.
-- **`resources/read` carries the resource's `_meta`.** An MCP App's
-  `_meta.ui` (csp, permissions) reached `resources/list` only, so a host
-  reading the widget's contents saw no CSP.
-- **The MCP App widget client completes the spec handshake.**
-  `ui/initialize` sent only `appCapabilities`; it now sends `appInfo`
-  (from a new optional third `connect` argument, defaulting to
-  `gofastr-mcp-app` `0.0.0`) and `protocolVersion: "2026-01-26"`, which
-  spec hosts require. A failing `ui/resource-teardown` handler answers
-  with code `-32603`, not the string `"E_HANDLER"`.
-- **rtc: a graceful `Close` clears this replica's peers from the others.**
-  `Close` emptied its room list before reading it, and the empty
-  roster it meant to publish carried no node id, which every receiver
-  drops. Other replicas kept the closed replica's peers until the
-  remote TTL (45s), counted them against `MaxPeers`, and routed signals
-  to them. The empty rosters now go out and land at once.
-- **BREAKING: llm.md documents and server actions honor region guards.**
-  An outlet, area or fill guard that redirects moves the whole page, but
-  the `/llm-pages.md` index, `ScreenLLMMDHandler`, the pattern llm.md
-  doc and server action calls ran only the screen's policy chain: the
-  index listed a guarded page's title and description, the docs served
-  its full content, and its actions ran for a visitor the page sent to
-  sign-in. They now run the region guards through the new
-  `(*App).PatternPolicy`. A dynamic route under a guarded layout is
-  withheld from pattern-level documents, since a guard decides per URL;
-  its per-URL llm.md still serves. An action naming its page runs that
-  page's full policy phase, eager resolvers included, and a failed
-  resolver refuses it with the page's status. A region guard's failed
-  resolver read answers the page's error everywhere: a deferred part
-  request (`X-Gofastr-Part`) served its fill while the page answered
-  404, and now resets; the page render no longer runs `Load` first.
-  `ScreenLLMMDHandler` now takes the app: `ScreenLLMMDHandler(a, screen)`.
-- **The sitemap judges each locale on its own.** It ran a page's policy
-  once with no locale and listed every prefixed variant, so a page a
-  policy blocks under `/es/` stayed listed and named as an alternate.
-  Each locale is now checked in the context its prefixed request
-  carries, and only readable variants and alternates are listed.
-- **A SQLite migrate or seed lease can no longer be clobbered by its
-  last holder.** Renewal and release matched the lock row by id alone,
-  so a holder whose lease had expired and been taken extended or deleted
-  the new holder's row, and two processes migrated at once. They now
-  match the expiry the holder last wrote; the stale holder logs "lock
-  lease lost" and its run stops before the next migration.
-- **A SQLite migrate run on a one-connection pool keeps its lease.** The
-  lease was taken and renewed through the pool while the runner held
-  the only connection, so the heartbeat starved and another process
-  took the lease mid-run. It is now taken, renewed before each
-  migration and released on the runner's pinned connection.
-- **An encoded `Precache` entry no longer slips past the PWA deny
-  list.** The filter compared the raw spelling, so `/a%70i/me?v=1` was
-  kept while the router served it as `/api/me`: the worker fetched it
-  with the installing user's cookies and later answered from that
-  cache. Entries are decoded and cleaned before the check; a malformed
-  escape is dropped.
-- **Export, restore and erasure reach schema-qualified Postgres tables.**
-  An entity declared with `Table: "app.widgets"` was skipped as absent:
-  the presence probe compared the whole dotted name to `table_name`, and
-  the quoting made one identifier of it. Each part is now matched and
-  quoted on its own.
-- **A table declared in two spellings exports once.** Two entities, or
-  an entity and an exporter, whose tables differ only in case were two
-  archive sources for one table; the second was skipped as absent and
-  its columns were lost. They are now one source, named after the
-  entity that sorts first. An archive that holds both entries fails
-  import with "not a live entity or registered exporter".
-- **Import refuses a source whose table is missing**, naming the source
-  and the table, before any row is written.
-- **Index drops run before column changes in a generated migration.** A
-  unique index moved to a new column, or an indexed column dropped with
-  its index, failed because the column change ran first. Changed indexes
-  are now dropped first and created last.
-- **A `Unique` field added to an existing table gets its index.** The
-  `ADD COLUMN` carried no uniqueness; it is now followed by
-  `<table>_<column>_key`.
-- **SQLite table rebuilds keep views, triggers and routines.** The
-  rename now runs under `PRAGMA legacy_alter_table`, so a view or
-  another table's trigger that names the table survives, and every
-  routine's `Up` re-runs after the rebuild.
-- **Postgres view changes handle kind switches and dependents.** Turning
-  a plain view materialized, or back, failed on the live object of the
-  other kind; it is dropped first, at boot and in the generated file.
-  A changed materialized view's declared dependents are dropped and
-  recreated with it.
-- **A Postgres text-to-integer retype with a default applies.** The old
-  text default could not be cast; it is dropped before the retype and
-  the declared default set after.
-- **Defaults render as the value they hold.** A float default wrote
-  `0.000000` for `1e-07` and lost precision elsewhere; it now uses the
-  shortest exact form. A scalar default on a JSON field is JSON-encoded.
-- **Boot reads only the folded spelling of a Postgres entity table.**
-  `ReadLiveColumnsBulk` and `TableExistsBulk` matched without case, so a
-  hand-made quoted `"Widgets"` beside the entity's `widgets` could stand
-  in for it.
-- **Includes, scopes, filters and self-joins work on schema-qualified
-  tables.** Scoped and owner-scoped many-to-many includes, pivot scopes,
-  nested relation filters and self-joins quoted `app.widgets` as one
-  identifier and failed.
-- **Constraint errors on a schema-qualified table name the field.** A
-  unique, foreign-key or not-null refusal on `app.widgets` came back as
-  a generic error instead of naming the column.
-- **Upserts work on a table named `excluded`.** CRUD upsert, the webhook
-  `SQLStore` subscriber upsert, `PostgresSearch.Index` and
-  `PgVectorStore` inserts alias their target now. Postgres refused the
-  statement as ambiguous, and SQLite resolved `excluded.col` to the
-  table and silently kept the old values.
-- **A webhook store without leases dead-letters at `MaxAttempts`.** The
-  fallback path for a store that does not implement `LeasedStore` never
-  counted attempts, so a failing endpoint was retried forever.
-- **Webhook and outbox workers hand back what their lease cannot
-  cover.** A worker kept sending a claimed batch after the lease ran
-  short, so another replica could claim the same delivery and both sent
-  it. The webhook worker now releases a delivery, attempt refunded, when
-  less lease is left than the HTTP client's timeout (capped at half the
-  lease); the outbox relay releases the rest of a batch when one handler
-  run plus its settle would pass the lease.
-- **SQLite webhook claims no longer race.** Two workers could claim the
-  same delivery; the claim now runs in a `BEGIN IMMEDIATE` transaction
-  on one connection.
-- **A replayed durable-schedule job still blocks an overlapping tick.**
-  Occurrence retention pruned the row of a failed job, so replaying it
-  let the next tick run beside it. Only occurrences of done jobs are
-  pruned now.
-- **A late `Nack` leaves a finished DBQueue job alone.** A `Nack` that
-  arrived after `Ack`, a dead-letter or a replay put the job back in the
-  queue.
-- **BREAKING: a blank optional field clears on update.** An update
-  dropped `""` for a number, date, enum, uuid, relation or JSON field,
-  so emptying the control kept the stored value while the save reported
-  success. It now writes null; on create the default still applies. A
-  blank `Image` or `File` on update still keeps the stored file. A JSON
-  client sending `""` for a field it means to leave alone now clears it:
-  omit the key instead.
-- **The entity UI can save a record untouched.** An optional Int drew
-  `0` for null and saved it; an optional enum had no way back to empty;
-  a relation a read hook masked sat in the form as a blank value that
-  every save cleared; a required enum holding a value the field no
-  longer lists saved its first listed value instead; an optional bool
-  stored NULL saved `false`; a color the picker cannot hold (`brand-red`,
-  `#A1B2C3`, empty) saved as the picker's lowercase or black. The Int is
-  now a number field that may be blank, the enum has an empty choice, a
-  required enum with an unlisted value asks for a listed one, a NULL
-  optional bool draws Not set / Yes / No, a color draws the picker only
-  for a stored lowercase `#rrggbb` and a text input otherwise, and the
-  masked relation changes through its own Replace button. New `ui.PickerConfig.Form` and
-  `headless.ComboboxPick.Form` name the form a picker's value submits
-  with.
-- **A form's datetime-local value saves.** crud refused
-  `2026-10-27T10:00` with `not_timestamp`; it now reads that spelling,
-  with optional seconds and fraction, as UTC, as the filter does. The
-  entity UI drew a stored instant in its own zone without seconds, so an
-  untouched save on a Postgres session in another zone moved it, and it
-  cut seconds and fractions. It now draws UTC with seconds or
-  milliseconds when present.
-- **A generated create form's checkbox saves its answer.** An
-  `entity_form` bool posted `on`, which a bool field refused, and an
-  unticked box sent nothing. It now posts `true` or `false` and starts
-  at its declared default.
-- **`gofastr migrate down` refuses a count it cannot read.** `down all`
-  rolled back one migration and `down 3x` rolled back three, each
-  reporting success. A count that is not a positive integer now exits 1
-  before anything is rolled back.
-- **`gofastr migrate up --create-db` checks its arguments first.** With
-  no `migrations/` directory or no database URL, it created the
-  Postgres database and then exited 1, leaving an empty database.
-- **A record with a JSON field can be edited.** The entity UI drew a
-  stored document as Go text (`map[plan:pro]`) in the edit form, the
-  record view and list cells. The browser's JSON check then refused the
-  form, so no edit of the record could be saved. It now shows the
-  document as JSON.
-- **A stored decimal saves untouched.** A `Decimal` input stepped by
-  0.01, so a stored `19.995` failed the browser's step check and blocked
-  Save. It now steps by the column's four fraction digits, or finer
-  when the stored value has more. The `money` input keeps its cent step
-  and widens it the same way for a finer stored value.
-- **BREAKING: generated clients and CLIs keep big integers.** The Go
-  entity client, the Go SDK, the entity CLI and the `--from-openapi`
-  CLI decoded numbers inside an `any` (json fields, batch data,
-  `--json` bodies, json-field flags, printed responses) as float64, so
-  `9007199254740993` was read, printed and sent back as `…992`. They now
-  decode as `json.Number`; code asserting `float64` on such a value
-  calls `Int64()` or `Float64()` instead.
-- **A generated CLI's table output drops control bytes.** `-o table`
-  printed record text, the next-cursor line and API error bodies raw,
-  so a stored `\x1b[2J` cleared the screen of whoever listed it. C0
-  (but tab), DEL and C1 are now dropped from those lines; JSON output
-  was already escaped.
-- **`gofastr pack` refuses a field it cannot represent.** A
-  `schema.Field` with a `WireName`, `RawType` or other key the spec has
-  no field for, a type with no spec name, a computed `Max` or `Min`, or
-  an unknown `AutoGenerate` was dropped from the packed spec without a
-  word. Pack now fails naming the field and key.
-- **`gofastr generate` refuses a field named like a generated method.**
-  A field whose Go name matched a method the generator writes on the
-  same type, such as `UnmarshalJSON`, generated code that did not
-  compile. It is now refused with the clash named.
-- **`--from-openapi` CLIs follow a query array's style.** `style: form,
-  explode: false` was sent as repeated parameters; it now sends
-  `tags=a,b`. A style the CLI cannot send (`spaceDelimited`,
-  `pipeDelimited`, `deepObject`, a non-`simple` path or header
-  parameter) is refused at generate time.
-- **A typed timestamp condition matches the stored row.** A timestamp
-  column's `Eq`, `Gt`, `Gte`, `Lt` and `Lte` bound a `time.Time` or
-  RFC 3339 text as given. SQLite compares the column as text, so
-  `…10:00:00Z` missed the row stored as `…10:00:00.000000Z` and ranges
-  compared spellings. They now bind in the layout crud stores.
-- **`EagerLoad` with a registry decodes its rows.** It returned a Date
-  as a timestamp, a JSON field as text and, on SQLite, a decimal as a
-  number. It now decodes rows as `?include=` does.
-- **Included rows keep a JSON field's stored keys.** `?include=`
-  deep-converted a related row's JSON document to the entity's key
-  case, so `{"user_id":1}` came back as `{"userId":1}`.
-- **A mixed-case include target reads right on Postgres.** Included
-  rows from a target with mixed-case column names came back keyed by
-  the folded column name, so Date, JSON and decimal decoding missed
-  them. They now carry declared field names and decoded values.
-- **A number past float64 range is a field error.** `1e400` in a
-  non-JSON field answered `invalid_json` for the whole body. It now
-  answers a validation 400 naming the field (`not_finite`, or
-  `not_integer` on an int), and a JSON field stores the number as
-  written.
-- **Retrying a failed OAuth unlink drops the stored provider token.**
-  When the token delete failed, the link was already gone, so the retry
-  answered 404 before reaching the token and the refresh token stayed
-  stored for good. An unlink of an unlinked provider now drops its
-  tokens first.
-- **Two magic links for one new address both sign in.** Redeemed at
-  once, both missed the lookup and both created the account; the loser
-  spent its single-use token on a 500. It now signs in to the account
-  the other one made.
-- **Cross-replica presence heartbeats run.** `SetFanout` never set the
-  15-second heartbeat interval, so the loop exited at once: a dropped
-  announcement never healed, an idle remote member fell out of
-  `PresenceRoster` after 45 seconds, and a crashed replica's members
-  never fired `SetOnPresenceChange`. Detaching the fanout now also
-  fires it for each topic that lost remote members.
-- **A slow WebSocket write no longer closes a healthy peer.** The pong
-  clock started before the Ping waited for the write lock, so a data
-  write longer than `PongTimeout` left the peer no time to answer. It
-  starts when the Ping is written.
-- **A Kiln seed the database refuses no longer wipes the live data.**
-  A failed `add_seed` rebuilt the runtime database from the journal,
-  dropping every row written through the CRUD API. A seed now inserts in
-  one transaction, so a refused one lands no rows and nothing is
-  rebuilt, and a row key that is not a field of the entity is refused up
-  front as a validation error.
-- **Deleting a Kiln field removes it from the entity's seeds.** The
-  column stayed in the seed rows, so the next rebuild or freeze failed
-  on a column the table no longer had. `delete_field` and an
-  `update_entity` that drops a field now strip it, and `undo` restores
-  it.
-- **Kiln freezes two seeds for one entity into one block.** The frozen
-  spec held two `seed:` blocks for the entity, which `gofastr generate`
-  refuses. They merge now; two seeds that weight one column differently
-  are refused at freeze.
-- **Semantic search's HTTP routes keep large integers exact.** `/index`
-  and `/query` decoded numbers as float64, so a document indexed with
-  tenant `2^53+1` matched a `meta_match` on `2^53`. They decode with the
-  new `handler.UseNumber()` option to `UnmarshalStrict`, and the WAL and
-  snapshot carry the `json.Number` values.
-- **A crash in the middle of a semantic replace no longer loses the
-  document.** The remove and the add were two WAL records, so a crash
-  between them replayed only the remove. A replace is one record now.
-- **A zero-vector document no longer breaks pgvector queries.** Its
-  cosine distance is NaN, which failed JSON encoding and answered an
-  empty 200. It scores 0, as on the in-memory store, and a response the
-  route cannot encode answers 500.
-- **Filtered hybrid queries keep in-scope keyword matches.** The keyword
-  leg cut its candidates before applying the filter, so out-of-scope
-  matches ranked above could push every in-scope one out. The window
-  now widens until the filter is met.
-- **A restarted semantic `Watcher` drops files deleted while it was
-  down.** Its first scan removes its own documents under its roots
-  whose files are gone.
-- **Semantic keyword terms keep subscript and other Unicode digits.**
-  `H₂O` split into `h` and `o` in the in-memory keyword index, and the
-  64-term query cap could cut a term at `H₂`.
-- **A password change or reset spends the user's outstanding magic
-  links.** A link mailed before the change, the one someone with access
-  to the mailbox may hold, still signed in afterwards. Both now purge
-  the links by the canonical address and emit `magiclink_tokens.purged`;
-  a reset whose purge fails answers 500 and asks for a new link, and a
-  change logs the failure and stands. The OAuth unlink guard also took
-  its row lock only when a per-request dialect probe succeeded; the
-  auth stores now detect the dialect once per store.
-- **BREAKING: an MCP App widget carries its client inline.** The chat
-  host renders a widget in a frame on its own origin, so the client's
-  `<script src="/__gofastr/mcp/app/widgetclient.js">` loaded from the
-  host, not the app, and the widget never initialized. A test with the
-  host and the MCP server on one origin hid it. `mcp.WidgetDocument` now
-  inlines the client, and `mcp.WidgetClientScriptURL`,
-  `mcp.WidgetClientHandler` and the route are removed. Hand-written HTML
-  inlines `mcp.WidgetClientJS()`. The script guard reports the right
-  offset after a non-ASCII rune and also checks the inlined client.
-- **An MCP integer argument is judged on its text.** `9007199254740993e0`
-  and `…993.0` were refused as fractions, while `1.0000000000000001` and
-  `1e-999999999` rounded to whole floats and passed an integer schema.
-- **An empty MCP resource keeps its `text` or `blob` key.**
-  `resources/read` and an embedded resource dropped an empty `text` or
-  `blob`, which left the content item matching neither union member.
-- **BREAKING: `app.ScreenLLMMD` and `ScreenLLMMDWithMeta` take a
-  context.** A pattern document's `llm.md` (`/p/:id/llm.md`), the
-  fallbacks `ScreenLLMMDForPath` serves when a resolver or Load fails,
-  and `ScreenLLMMDHandler` linked unprefixed pages under `/es/`. They
-  now carry the localized canonical, hreflangs and prefixed links.
-- **Static export writes `llm.md` for every locale.** The page documents
-  and `llm-pages.md` were written once, for the default locale; each
-  locale tree now gets its own, and links to copied static files stay
-  unprefixed as the pages' do.
-- **The exported PWA worker installs when a page path holds `?` or `#`.**
-  The precache list named pages and `llm.md` files in their decoded
-  form, so `/items/a?b/` was fetched as `/items/a` with a query, and the
-  404 failed the whole install. Paths are escaped now, and a link to an
-  escaped page gets its trailing slash.
-- **A Postgres unique index named like a field no longer names that
-  field in a 409.** The conflict mapper read an index name as a MySQL key
-  alias, so `CREATE UNIQUE INDEX Email ON acct(token)` reported a
-  conflict on `Email`. Only MySQL reads key names now.
-- **Export keeps binary columns binary.** A BLOB or `bytea` value was
-  exported as text and came back as U+FFFD runs in a text column. Binary
-  values are written as `{"$bytes":"<base64>"}` in archive format
-  `gofastr-data-v2`; `v1` archives still import, and any other JSON
-  object or array in a column value is refused.
-- **Restore advances a battery table's Postgres sequence.** A raw table
-  registered for export with a SERIAL key kept its sequence at 1 after
-  import, so the next insert failed on a duplicate key.
-- **Two anonymizers on one table both apply.** Erasure ran each battery
-  anonymizer as its own UPDATE, so once the first had scrubbed the
-  column the second matched on, the second changed nothing; a delete
-  after an anonymizer missed the same way. Every eraser's rows are now
-  read first, deletes run before anonymizers, and the anonymizers on a
-  table run as one UPDATE. `RowsAffected` is the rows each matched.
-- **Rows a battery eraser removes lose their audit diffs and files.**
-  Erasure scrubbed the audit log and deleted stored objects only for the
-  entity rows it erased itself. Entity rows a battery deletes or
-  anonymizes are now scrubbed too, and lose every file for a delete or
-  the scrubbed file columns for an anonymizer.
-- **Erasure locks the rows it reads stored-object keys from.** On
-  Postgres a concurrent update could swap a file in between the read
-  and the delete, and the new file survived. The read is `FOR UPDATE`.
-- **Storage keys have one spelling.** The local backends
-  (`battery/storage` and `upload.NewLocalStorage`) accepted `a//b.png`,
-  `a/./b.png`, `/a/b.png` and, on a case-insensitive disk, `A/b.png` for
-  `a/b.png`, so erasing a row that named the alias deleted another
-  user's file. A key that is not in its clean form, a leading `/` and
-  `.` are refused with `ErrInvalidKey` on every operation (the upload
-  serve handler answers 400), and Delete refuses a folded spelling as
-  Save does. Keys the framework mints were already clean.
-- **An A2A run stops when another replica settles and trims its task.**
-  A task cancelled on another replica and removed by retention before
-  this replica's poll saw it kept its handler running. The run now ends
-  when the task is gone.
-- **An A2A task past its timeout cannot complete.** A handler that
-  called `Complete` after `TaskTimeout` marked the task completed; it now
-  ends failed with "task timed out", and every task mutation after the
-  deadline returns an error wrapping `context.DeadlineExceeded`.
-- **A2A push notifications arrive in order per config.** Deliveries ran
-  in parallel, so an appended artifact chunk could reach the receiver
-  before the one it extends. Each config now gets its events one at a
-  time, in order. An event that reaches the queue after a newer one for
-  the same config (a `WORKING` publish overtaken by `CancelTask`) is
-  dropped, so a terminal state is always the last thing a receiver sees.
-- **ACP `session/new` refuses a session ID the connection holds.** An
-  agent that returned an ID already live or draining replaced that
-  session's state; the call now answers an internal error and keeps it.
-  `session/load` does the same when the loader returns a session whose
-  ID differs from the one requested.
-- **An ACP client used after the connection closes writes nothing.**
-  `Update` and `RequestPermission` blocked on an output nobody read;
-  they return "acp: connection closed", and so does a call that was
-  queued behind a stalled write when the connection closed.
-  `RequestPermission` also returns when its `ctx` ends, whether it is
-  queued behind a stalled write or its own request is the write stuck on
-  a client that stopped reading. See [ACP](framework/docs/content/acp.md).
-- **Kiln's ACP `session/load` replays only that session's chat.**
-  Loading a session replayed every message in the journal, other
-  sessions' prompts included. Messages an ACP turn writes carry
-  `acp_session`, and a load replays its own. The replay is written
-  after the journal lock is released, so a client that stops reading
-  no longer blocks every edit.
-- **A cancelled Kiln ACP prompt stops.** Once the model's stream had
-  returned, the turn journaled its text and ran every tool call despite
-  the cancel; it now checks after the stream and before each call.
-- **A site-search page built with no sections is found by its title.**
-  `sitesearch.Build` indexed the title only alongside the first
-  section, so a page passed with a title and no sections matched
-  nothing. It now gets an empty lead section, as extraction gives
-  every page.
-- **`gofastr generate app --out=` with no value is refused.** The empty
-  value wrote into the module root, as `--out=.` does. It is an error
-  now that names `--out=.` for the module root.
-- **`gofastr build --help` lists `--no-generate` and `--no-contracts`.**
-  Both flags worked but were missing from the help text, which also
-  left out the contract gate.
-- **A page served in place of a guarded screen keeps the screen's
-  metadata to itself.** A policy's `RenderAlt` rendered the alternate
-  under the guarded screen's title, description and article flag, in
-  the full page, the nav partial's head and `X-Gofastr-Title`, and the
-  static export. The alternate now carries only its own. A component's
-  `HeadHTML` is read from the loaded instance, not the registered one.
-- **The PWA worker denies sensitive paths behind a locale prefix.**
-  `/es/api/me` routes to `/api/me`, but the deny list and the precache
-  filter knew only the unprefixed form, so a credentialed response
-  could enter the shared cache. Each denied path is now also denied
-  under every locale tag, the default included.
-- **The sitemap runs a page's policy the way a request does.** It ran
-  the policy chain without the page's resolvers, so a policy reading
-  resolver state left a public page out. The new `(*App).PagePolicy`
-  installs the route match and resolver state, runs the eager
-  resolvers and the policy chain, and applies region-guard redirects;
-  the sitemap lists a page on Allow, or on RenderAlt with no error. A
-  resolver that fails when a region guard reads it fails the page here
+
+- **Contributors: this repository's git hooks run no tests.** Pre-commit takes
+  seconds. Pre-push runs vet, the analyzers and the contracts on what you
+  changed, in about half a minute. CI runs the tests. The three-run model
+  review, its skill and the `GOFASTR_SKIP_COMMIT_*` and `GOFASTR_SKIP_PUSH_TESTS`
+  variables are gone.
+
+- **`gofastr build` writes a stripped binary.** It runs
+  `go build -trimpath -ldflags="-s -w"`, as `gofastr deploy` and
+  `gofastr release` already did. The file has no symbol table and no debug
+  information, so a debugger such as Delve cannot read it: build with
+  `go build` when you need one. `--ldflags` adds your own linker flags, and an
+  `-ldflags` in `GOFLAGS` is kept. See [CLI](framework/docs/content/cli.md).
+
+- **Apps are smaller.** A stripped linux/amd64 build of the minimal benchmark
+  app went from 32.3 to 13.3 MiB, the CRUD one from 36.1 to 20.1 MiB and the
+  docs site from 42.5 to 26.7 MiB. The framework's embedded files are
+  compressed and read on first use, and the parts an app does not turn on stay
+  out of its binary. Nothing to change.
+
+- **Outside dev mode, an app runs with a smaller heap.** `NewApp` sets the GC
+  percent to 50 instead of Go's 100 and, on Linux, a memory limit of 80% of the
+  container's cgroup limit. Both are left alone when `GOGC` or `GOMEMLIMIT` is
+  set, or when the app set them before `NewApp`. In the comparison benchmark
+  the same app idles at 16.9 MiB and peaks at 37.4, where the run of
+  2026-12-11 measured 31.6 and 67.2. Set `GOGC=100` and `GOMEMLIMIT=off` for
+  Go's own settings. See
+  [Memory limits and garbage collection](framework/docs/content/deploy.md#memory-limits-and-garbage-collection).
+
+- **MCP and rtc refuse a browser request that names another site.** A request
+  with `Sec-Fetch-Site: cross-site` or `same-site` gets 403. On an MCP server,
+  pass the page's origin to `SetAllowedOrigins` to let it in. An rtc signaler
+  with its own `WS.CheckOrigin` is unchanged. Requests with no `Sec-Fetch-Site`
+  header, such as those from a CLI or an agent, pass as before.
+
+- **A create through a handler you build with `crud.NewCrudHandler` can run as
+  one statement with no transaction.** That holds for one row on an entity
+  with no create hooks, uploads, cascade writes, relations to check, owner or
+  tenant field or `ReadScope`. An entity registered on a `framework.App` keeps
+  its transaction. See
+  [Hooks and transactions](framework/docs/content/hooks-and-transactions.md).
+
+- **A request signed in with a JWT reads its user in one query instead of
+  two** when the user store is `EntityUserStore`.
+
+### Fixed
+
+- **Security fixes in sign-in and the admin** (#1279):
+  - The admin's permissions page refuses a change to a role the caller could
+    not assign, with 403 `grant-refused` and an audit record. A sub-admin could
+    grant permissions to a role that had none and then take that role, or
+    change the grants of a role above their own.
+  - A person who proves an email address takes over the unverified account
+    made with it. The authenticator app an earlier holder set up on that
+    account is now removed, as their sessions already were.
+  - `/auth/tokens` answers 401 to a bearer JWT that comes without a session
+    cookie. It took one on an account with no second sign-in step.
+  - Finishing the second sign-in step gives the browser a new session. A
+    cookie copied before that step stops working.
+  - `/auth/send-verification` and `/auth/verify-email` wait for the second
+    sign-in step on an account that has one.
+  - An API token cannot queue a background bulk job in the admin. It gets 403.
+  - The MCP tools that take a record id refuse `.`, `..`, `_events`, `_batch`
+    and `llm.md`, which reached the route beside the record, and report a
+    redirect as an error.
+  - On SQLite, `SQLOAuthTokenStore` binds its parameters in the right order
+    when it refreshes a token, and its table set-up no longer hangs on a pool
+    of one connection.
+
+- **Security fixes in webhooks, Web Bot Auth, queues and migrations** (#1280):
+  - Matching an event name against a webhook's pattern takes time in line with
+    their lengths. A pattern with many wildcards could take exponential time.
+  - Web Bot Auth checks a signature's length and form before it looks up the
+    agent's key directory, and looks the directory's host up only when it has
+    to fetch. A refused request gets one fixed body; internal host names, IP
+    addresses and network errors go to the server log only.
+  - A `RedisQueue` job past its `MaxAge`, or out of attempts, goes to the
+    dead-letter queue when it is reclaimed from a worker that died. A dequeue
+    that fails puts the job back as it was.
+  - On Postgres, changing a column's type writes a `USING` cast from text to a
+    boolean, number, date, JSON or UUID column and between integer and
+    boolean, and rolling the change back restores the column's old default.
+  - On Postgres, a migration drops a unique constraint whose name is over 63
+    bytes by the name Postgres cut it to.
+  - A search word over 2047 bytes is left out of a `PgVectorStore` keyword
+    query instead of failing it.
+  - On Windows, an upload path under a drive or share root no longer loops
+    forever while the store resolves it.
+
+- **Fixes in the browser runtime and static export** (#1281):
+  - `WithHeadHTML` keeps `<meta>`, `<link>` and `<title>` tags and drops the
+    rest. An unclosed `<script>`, a `</script x>` and an `http-equiv` written
+    with character references got past the old filter.
+  - In a static export, a link to a redirected path goes to the target without
+    fetching the redirect's stub page first. The targets in the exported route
+    list carry the base path and the trailing slash of the exported pages.
+  - A page scrolls again after an open dialog or fullscreen element is removed
+    from it. The scroll lock used to stay.
+  - A prefetched page that names a slot the current page lacks is loaded in
+    full. Its content used to be dropped.
+  - A signal named like a method of `Object`, such as `toString`, is seeded
+    and read like any other.
+  - A plain form whose request fails on the network shows the error toast, and
+    a screen reader announces the fallback error toast at once.
+
+- **A store that keeps its rows in SQL stops at its start when the database
+  does not answer.** The database queue, the outbox, the webhook stores, the
+  admin's saved views, the A2A store, the SQL idempotency and feature-flag
+  stores and `access.EnsureSchema` asked once whether the database was
+  Postgres. A first query that failed was read as "not Postgres" and kept, so
+  every later statement was written for SQLite. They now try three times and
+  return the error. `query.ProbePostgresStrict` makes the same check for your
+  own code. See [Migrations](framework/docs/content/migrations.md).
+
+- **`framework.TestHandler` serves the routes an app adds when it starts**,
+  such as `/healthz`, `/readyz`, `/openapi.json` and `/.well-known/*`. They
+  answered 404 in a test. See [Testkit](framework/docs/content/testkit.md).
+
+- **On SQLite, `gofastr migrate generate` no longer writes a rebuild that
+  empties or unlinks a child table it has no record of.** A table that a new
+  entity points at, created in the same migration, was treated as empty. If it
+  already existed with rows (made by an earlier boot or by hand), rebuilding
+  its parent deleted those rows under `ON DELETE CASCADE` or cleared their keys
+  under `SET NULL`. The migration now stops before the rebuild when the child
+  holds rows, and names the table. It also stops when a table the
+  migrations did not make, one written by hand, by a battery or for an
+  `Unmanaged` entity, holds such a key. If
+  you ran a v0.103.0 migration that rebuilt a parent table, check
+  its child tables against a backup. See
+  [Migrations](framework/docs/content/migrations.md).
+
+- **A SQLite table rebuild keeps an index you made by hand.** `ApplySchemaDiff`
+  dropped it with the old table, a unique one included, and said nothing. An
+  index over an expression or with a `WHERE` that no longer fits the rebuilt
+  table is left out with a warning.
+
+- **`battery/localfirst` refuses an entity whose table name has a schema**
+  (`main.memos`) at registration, whether or not it is in `Entities`. The server used to start, and the browser
+  copy then failed on its first boot with "The app stopped".
+
+- **Web Bot Auth no longer verifies against lapsed keys while its resolver is
+  busy.** When a directory's cache time had run out and every fetch slot was
+  taken, the old keys still verified the request, so slow origins filling the
+  slots could keep a removed key working. That signature is now unverified and
+  retryable (`503` with `Retry-After: 1` in Require mode, unless another
+  signature on the request verifies or is invalid). The same holds when the
+  caller leaves before a slot frees up. A refetch that ran and failed still
+  keeps the held keys.
+
+- **One busy moment no longer makes Web Bot Auth refuse an agent's rotated key
+  for five minutes.** A key lookup that found the resolver busy was remembered
+  as a failed one.
+
+- **A form with a leave guard notices an added or removed tag.** `ui.TagInput`
+  now counts as changed when a tag is added or removed with ×, so leaving the
+  page asks first and the tag is not lost.
+
+- **`ui.RecordSummary` and `ui.ListDetail` fill the row in a `Stack` with
+  `AlignStart` or in a `Cluster`.** The record summary shrank to a strip there
+  and the list-detail to zero width. `ui.CommentThread`, `ui.Waterfall`,
+  `ui.FilterRows` and `ui.FilterToolbar` had the same fault and fill the row
   too.
-- **A cascade write honors the child's read scope.** A nested HasOne,
-  HasMany or many-to-many child came back in the response whole, so an
-  anonymous POST read a draft child its own GET would hide. A hidden
-  child now comes back as its key only, as a direct write does; the
-  parent's AfterCreate and AfterUpdate hooks see it that way too.
-- **A cascade child keyed by a `WireName` links.** The child's key was
-  read with the parent's wire names, so a child whose key had a
-  `WireName` left the foreign key NULL or failed the insert. A
-  many-to-many link by id now answers with the child's wire key.
-- **An upsert that changes nothing returns the row's id under a read
-  scope.** The DO NOTHING arm's read-back applied the read scope and
-  failed with `sql: no rows in result set`; it answers the id alone, as
-  the DO UPDATE arm does.
-- **A streamed list that fails midway stays invalid JSON.** A row scan
-  or cursor error closed the envelope with a `total`, so a truncated
-  stream parsed as a complete, shorter list. The stream now stops
-  without closing it.
-- **A queue's memory Replay keeps a job that failed again.** Replay
-  deleted the dead record by job ID once the job was back on the queue,
-  so a job that died a second time before Replay finished lost its new
-  record. Each dead record now carries a generation, and Replay deletes
-  only the one it read.
-- **A stale Redis Nack or Reclaim no longer pushes a second copy.** A
-  worker whose claim had moved on pushed the job back and then lost
-  the delete race, so two workers ran it. A client that implements the
-  new optional `CompareAndMover` capability (`MoveIfEqual`, one Lua
-  script) checks, pushes and deletes atomically; others narrow the
-  window with push-then-conditional-delete. See `gofastr docs queue`.
-- **An inbound webhook keeps its dedupe key.** The ingest handler wrote
-  the key after the enqueue through `UpdateEnvelope`, and a worker
-  that settled first wrote back the keyless snapshot it had loaded,
-  so the sender's redelivery ran twice. The shipped stores implement
-  the optional `RegisterDedupeKey`, which writes only the key, and an
-  `UpdateEnvelope` with an empty key keeps the stored one. Clearing a
-  key goes through `RegisterDedupeKey(id, "")`.
-- **A failed inbound envelope's retry is recorded.** The settle and
-  processing fences treated `failed` as terminal, so the queue's retry
-  of a failed envelope ran without counting its attempt or recording
-  its result. Only `processed` is fenced now.
-- **A stale webhook retry no longer replaces a live lease.** A worker
-  that overran its lease wrote its backoff over the lease the next
-  claimant held, and a third worker claimed the delivery while the
-  second still sent it. A retry or `dead` settle from a claimed
-  delivery now lands only while the row holds that claim's lease, so a
-  stale give-up no longer dead-letters a delivery an operator replayed.
-  A stale `dead` settle no longer overwrites a delivered row, and a
-  stale success still lands: the receiver has the payload.
-- **The memory webhook stores no longer recreate a reaped row.**
-  `UpdateDelivery` on a missing delivery and `UpdateEnvelope` on a
-  missing inbound envelope inserted it; both are no-ops now, as the
-  SQL stores' UPDATEs always were.
-- **An outbox replay restarts the handler grace.** `Replay` and
-  `ReplayConsumer` kept the delivery's original `created_at`, so on a
-  replica without the consumer's handler a replay past the grace was
-  abandoned on its first pump. The reset now stamps `created_at` too.
-- **Cron catch-up after long downtime keeps the newest ticks.** The
-  bounded search counted forward from the last run, so after more than
-  five years down it kept the oldest ticks and skipped every newer one,
-  the current tick included. It now counts back from now.
-- **Outbox retention keeps a replayed delivery.** Under Postgres READ
-  COMMITTED a parent could complete over the delivery a concurrent
-  Replay had just reset, and retention then deleted the pending child
-  the relay was about to send. Retention now keeps any parent with a
-  delivery that is not dispatched.
-- **An Int field refuses an inexact fraction.** `1.0000000000000001`
-  rounds to the float `1`, and crud stored it as `1`. Integrality is
-  now checked on the number's text; `1.0`, `1e3` and `-2.50e1` still
-  pass.
-- **A Date field reads back as a date.** Reads returned
-  `2026-10-27T00:00:00Z`, which a resave then refused. Get, list,
-  cursor, stream, `?include=`, group counts and typed reads return
-  `2026-10-27`; a typed `time.Time` field still decodes it. Hooks see
-  the date string too. An in-process write takes a `time.Time` or
-  RFC 3339 text at exact midnight for a Date field, so a typed read
-  saved back through the repository keeps its date.
-- **A JSON field holding a string reads back as JSON.** A document whose
-  top-level value was `"123"` read back as `123`, and a resave changed
-  its type.
-- **A typed create keeps a column with a digit.** `MarshalEntity` named
-  `Line2` `line2`, which matched no column, so `line_2` was dropped.
-  In-process writes (`CreateOne`, `UpdateOne`, `UpsertOne` and the
-  batch calls) now resolve a key through the wire name and the camel
-  form of each column, and two keys that name one column are refused,
-  as the HTTP body path refuses them.
-- **An export no longer drops rows after a NULL key.** SQLite lets a
-  non-`INTEGER` primary key hold NULL; a page that ended on one asked
-  for `id > NULL` next, matched nothing, and the export finished with a
-  valid checksum and the rest of the table missing. The export now
-  fails naming the table.
-- **A table named after a client member is refused.** The JS SDK binds
-  each resource on the `Client`, so a table whose property was `token`,
-  `baseURL`, `do` or an `Object.prototype` name replaced that member: a
-  `token` table sent `Bearer [object Object]` on every request. The
-  generator now refuses such a table, and refuses Go endpoint names that
-  declare a method beside `Client.Token`, `Client.HTTP` or
-  `Client.BaseURL`.
-- **A nested repo update reaches a child with its own key.** The nested
-  patch struct always carried `ID json:"id"`, so updating a child keyed
-  on another column fell into the server's create branch. It carries the
-  child's key field now.
-- **An optional OpenAPI request body is optional in the generated CLI.**
-  The CLI demanded `--file`, and the body schema's required fields, even
-  when the operation's `requestBody` is not `required`. A `required` that
-  is not a boolean, or a `content` that is not an object, fails the
-  generate instead of reading as absent.
-- **The OpenAPI CLI sends the token the document's `security` names.**
-  It took the first supported scheme by name and ignored `security`. It
-  now follows the top-level requirement, and an operation whose own
-  `security` names another scheme sends the token under that scheme's
-  header.
-- **The generated Go client decodes `?include=` responses.** An
-  included relation arrives as a record in the key's place, and decoding
-  it into the string field failed. The field still holds the key, and
-  the record lands in the entity's `Included` map.
-- **`gofastr generate sdk --only=` clears the settings list.** An empty
-  `--only=`, `--exclude=` or value flag fell back to the `gofastr.yml`
-  entry instead of overriding it.
-- **The OpenAPI CLI picks a binary body's media type the same way every
-  run.** It took whichever type map iteration gave first; it prefers
-  `application/octet-stream`, then the first type by name.
-- **The A2A SQL store honors an offset with no limit.** `ListTasks`
-  with `ListQuery{Offset: 1}` and no `Limit` returned every task, since
-  `OFFSET` was written only beside a `LIMIT`. It skips the offset now,
-  as the memory store does.
-- **CRUD reads inside `App.InTx` see the transaction's own writes.**
-  `GetOne`, `ListAll`, `CountAll`, the aggregates, `?include=` loads
-  and typed queries ran on the pool, so a row created earlier in the
-  same transaction read as missing, and on a one-connection pool
-  (SQLite in memory) the read waited on the transaction until its
-  deadline. Reads now run on the transaction the context carries.
-- **`softdelete.SoftDelete`, `Restore` and `ForceDelete` join the
-  ambient transaction.** They wrote on the pool, so the change
-  committed on its own even when the caller rolled back.
-- **An upsert with an empty body inserts a row of defaults.** On an
-  entity whose only required column is an auto-increment key,
-  `UpsertOne` with nothing to write rendered `INSERT INTO t () VALUES
-  ()`, a syntax error on both dialects. It renders `DEFAULT VALUES`
-  now.
-- **A request path can no longer add links to a page's `Link` header.**
-  The `rel="alternate"` markdown link was built from the decoded path,
-  so a path holding `>, <https://evil.test/mcp>; rel="service"` closed
-  the URI and advertised the attacker's MCP endpoint. The escaped path
-  is used now.
-- **The PWA offline page's navigation links are no longer precached.**
-  Every root-relative `href` on the offline page joined the precache,
-  `<a href="/dashboard">` included: the install stored the signed-in
-  user's page, and the worker served it to the next user offline. Only
-  assets are precached now, and an asset URL is read from its HTML
-  spelling (`&amp;` was requested literally, failing the install).
-- **The PWA cache version follows the static file actually served.** A
-  file present in both the static dir and the embedded FS is served from
-  the dir, but its fingerprint was read from the embedded copy, so a
-  redeploy that changed only the dir's file kept the old offline cache.
-- **`/es/llm-pages.md` links the Spanish pages.** The index served
-  under a locale prefix linked `/about/llm.md`, the default-language
-  doc. Its links now carry the prefix. A page's own `/es/…/llm.md`,
-  and the markdown an `Accept: text/markdown` request negotiates, now
-  carry the Spanish canonical, the hreflang alternates and prefixed
-  body links, as the HTML head does.
-- **A sitemap key holding `/` stays one segment.** `StaticPaths`
-  returning `{"id":"a/b"}` was listed as `/orders/a/b`, a page nobody
-  serves, and a space went out unescaped. It is now `/orders/a%2Fb`.
-  The static export renders that page with the key `a/b` and writes it
-  where a static host serves `/orders/a%2Fb`; it substituted the value
-  raw, and a catch-all's components the same way.
-- **An ACP prompt error no longer reaches the client.** A
-  `Session.Prompt` that returned an error answered
-  `session/prompt: <error text>`, so paths and driver text crossed the
-  wire. It now answers `session/prompt: internal error`, as
-  `session/new` and `session/load` do.
-- **An A2A subscribe follows the task's current run.** A
-  `SubscribeToTask` that arrived as a run paused, with a resume starting
-  the next run before the snapshot was read, forwarded the paused run's
-  events: the stream ended on a `WORKING` snapshot and the completion
-  never arrived. The subscribe now re-reads until the run holds still.
-  On the replica whose run asked for input, a subscribe made after
-  another replica resumed the task attached to the local run and closed
-  when that run's handler returned, or waited on it while the handler
-  was still unwinding; it now follows the store to the task's end.
-- **A2A task retention keeps the task `ListTasks` shows first.** On a
-  status-timestamp tie the SQL stores deleted by id ascending while
-  `ListTasks` and the memory store ordered by update time and id
-  descending, so the task listed as newest could be the one deleted.
-- **A `bool` field sent as `"true"` is stored as a boolean.** Validation
-  accepts `"true"`, `"false"`, `"1"` and `"0"`, but the value reached the
-  database as the string, and SQLite kept `"true"` as text that
-  `?enabled=true` never matched. Every accepted spelling now binds as
-  `true` or `false`.
-- **Two screens whose names differ only in case no longer share phrase
-  keys.** `PostsList` and `postslist` generate distinct types and files
-  but both wrote `<app>.screens.postslist.*` keys, so the same slug with
-  different English made `i18n.Define` panic when the app started. The
-  later screen in the spec now gets `postslist_2`; other keys are
-  unchanged.
-- **`gofastr pack` refuses a bad output flag.** `-o` with no file name,
-  or a misspelled flag such as `--output`, was ignored: the YAML went to
-  stdout and the command exited 0. Both now fail with exit code 1.
-- **A `--from-openapi` CLI no longer follows a redirect with its
-  credentials.** Its HTTP client followed 3xx answers and re-sent the
-  bearer token or API-key header to whatever host the redirect named.
-  It now answers with the 3xx response instead of following it.
-- **A pgvector document replace is one transaction.** Re-indexing a
-  document deleted its old chunks and then inserted the new ones, so an
-  insert that failed (metadata holding NaN, a NUL byte in the text) left
-  the document with no chunks at all, and two replicas replacing the same
-  document at once could leave chunks of both versions. The new chunks
-  are now checked first, and the delete and insert commit together under
-  a per-document advisory lock. The keyword index changes only after the
-  commit.
-- **Long Postgres table names keep their search indexes.** A search or
-  pgvector table whose name is 63 bytes long got no GIN or `doc_id`
-  index: the index name, cut at 63 bytes, was the table's own, so
-  `CREATE INDEX IF NOT EXISTS` skipped it. Such a name now ends in a
-  hash of the table name. Shorter names keep the index name they had.
-- **Two Kiln page patches at once no longer lose one.** Each
-  `update_page_element` read the page, patched a copy and stored the
-  whole page, so two patches built from the same version both answered
-  OK and the second erased the first's edit. The second is now refused
-  with `kind: "conflict"` and the refetch hint. A session journal that
-  already recorded such a pair still loads, the later patch winning.
-- **Deleting a seeded Kiln entity deletes its seeds.** The seeds stayed
-  behind, and `freeze` refused the world for seeding an entity it does
-  not have. `undo` brings the entity and its seed rows back.
-- **Kiln answers `conflict` for a path the app already serves.** A route
-  that overlaps another (`/x/{id}` beside `/{name}/y`), a page on an
-  entity's CRUD mount (`/api/posts`), and an entity, or a table rename,
-  whose mount is a page's path failed the rebuild with
-  `kind: "internal"`. Each is refused with `kind: "conflict"` naming the
-  other path.
-- **A SQLite key change no longer strands the tables that reference it.**
-  Moving an entity's primary key (from `id` to `code`) rebuilt its table
-  on boot or in a generated migration, while a child's
-  `REFERENCES parent(id)` and a many-to-many pivot's foreign key kept
-  naming the old column, and every later write to them failed with
-  "foreign key mismatch". Boot and `migrate generate` now refuse the
-  change and name those tables; a reference onto a column that stays
-  unique is kept.
-- **Dropped tables go in dependency order when DDL holds a literal.** A
-  string literal that read like `REFERENCES t(id)`, in a `CHECK` or a
-  default, counted as a foreign key when a generated migration ordered
-  its `DROP TABLE`s, so a parent could be dropped before the table that
-  references it.
-- **A batch item reads its numbers as a single create does.**
-  `{"items":[{"enabled":1}]}` was refused as not a boolean, and a number
-  sent for a string field was stored as its text.
-- **A multipart Float field takes only the canonical decimal spelling.**
-  `0x1p4` and `1_000` were stored as `16` and `1000`; the same text in a
-  JSON body is refused.
-- **An A2A skill can no longer store a part with no content.**
-  `DataPart(nil)` or `Part{}` passed to `Working`, `Artifact`,
-  `Complete` or a pause was stored, and every later `GetTask`,
-  `ListTasks` and stream of that task failed to decode it. The call now
-  returns an error and the task is unchanged. A data part whose value
-  encodes as `null` (a nil map, slice or pointer, or a raw `null`) counts
-  as no content too.
-- **Paused A2A tasks are bounded per owner.** A skill that asks for
-  input or auth on every send kept one row per send forever, outside
-  `TerminalTaskRetention`. Past `Config.PausedTaskRetention` (default
-  64, negative disables) the oldest paused tasks are canceled, and
-  terminal retention trims them.
-- **ACP keeps required fields when they are empty.** An empty text
-  block, a resource link with no name, a diff that clears a file
-  (`newText: ""`) and a terminal item were sent without the field the
-  schema requires.
-- **An entity MCP tool refuses an integer it would store rounded.** An
-  `int` argument past 2^53 spelled with a point or an exponent
-  (`9007199254740993e0`) reached the route as `9007199254740992` and was
-  stored, where the route itself refuses that body. Tool handlers now get
-  such a number as the `json.Number` the caller sent.
-- **Entity MCP tools take a `decimal` field as text.** The tool schema
-  asked for a JSON number, which the route refuses for a decimal, so a
-  required decimal could not be written through MCP at all. It now asks
-  for the string the route stores (`"12.34"`).
-- **A JSON field keeps an integer past 2^53 exactly.**
-  `{"n":9007199254740993}` was stored exactly and read back as
-  `9007199254740992`; an integer past int64, or one spelled with an
-  exponent (`9007199254740993e0`), was rounded before it was stored.
-  Such an integer now reads as `int64`, or as the `json.Number` it was
-  written as when `int64` cannot hold it; every other number still reads
-  as `float64`. A Before-hook sees that `json.Number` too, and a typed
-  hook that edits another key in the field writes it back unchanged.
-  `TypedQuery` reads it the same way into an `any` field, so reading a
-  row and saving it back no longer rounds the number.
-- **A CRUD body with a second JSON value after the object is refused.**
-  `{"name":"first"}{"name":"second"}` wrote the first object and dropped
-  the rest; it is now a `400`.
-- **A `bool` field takes `1` and `0`.** The integer `1` was refused with
-  `must be a boolean` while `1.0` and `"1"` were accepted.
-- **SQLite `FieldEquals` no longer matches an array or object field** by
-  its JSON text.
-- **Concurrent semantic writes of one document cannot mix two
-  versions.** Two `Add` or `Remove` calls for the same document could
-  interleave and leave chunks of both.
-- **Semantic metadata holding a nested map or slice survives a
-  restart.** The write-ahead log could not encode it, and the old
-  document was already gone. Metadata the log cannot encode now fails
-  `Add` and leaves the old document in place.
-- **Semantic WAL replay refuses entries from another embedder.** Add
-  entries record the embedder's name, so replaying a log under a
-  different model fails instead of mixing vectors from two models.
-  Entries written before this release carry no name and replay as
-  before.
-- **pgvector hybrid search compares large integer metadata exactly.**
-  Keyword hits are filtered in SQL, as vector hits are, instead of
-  through a `float64` recheck that let tenant `2^53+1` match `2^53`.
-- **A reranker can change the top result.** Without MMR it saw only the
-  K candidates already chosen; it now sees up to `max(4K, 50)` and K is
-  applied after it.
-- **Site search skips content inside a hidden or ignored ancestor** when
-  it picks a page's main content.
-- **A site search call waiting on an index build returns when its
-  context ends.**
-- **An A2A file part with no bytes keeps its task readable.**
-  `{"raw":""}` was accepted, then stored as `{}`, a part with no content
-  field: on a SQL store every later `GetTask` and `ListTasks` that held
-  the task failed. An empty file now encodes as `{"raw":""}`.
-- **ACP `RequestPermission` works from every handler.** A permission
-  request made during `session/load`, or through a `Client` kept from a
-  load and used inside another request, waited forever: the handler ran
-  on the connection's reader, the goroutine that delivers the client's
-  answer, and the connection stopped answering. Handlers now run beside
-  the reader, and frames that arrive meanwhile are answered in order
-  after it. At most 256 frames or 16 MiB wait; past that a request is
-  refused with an internal error. A `session/cancel` still stops a
-  running turn at once. Input EOF cancels the waiting handler and drops
-  the frames still waiting behind it, since nobody is left to answer.
-- **An ACP tool-call patch can clear a field.** `ToolCallUpdateFrame`
-  dropped a title set to `""`, an empty content list and empty
-  `rawInput`/`rawOutput` maps, and the client kept the old values because
-  an absent field means "unchanged". Fields set to empty are now sent.
-- **An MCP notification stream closes when its session is revoked.**
-  Delivery checked the user the stream connected with, and the MCP
-  transport dropped the re-check the auth middleware installs, so a
-  stream kept receiving after its session was deleted or its token
-  revoked. Each delivery now re-establishes the caller through
-  `handler.RecheckPrincipal` and closes the stream when that fails, as
-  the entity event stream does. Tool handlers now see that check too.
-- **The anonymous MCP stream cap counts per host.** The seat key kept
-  the source port, so each HTTP/1.1 stream had a bucket of its own and
-  one host could hold any number. Behind a proxy all anonymous streams
-  now share one cap.
-- **A duplicate key after an out-of-range number is refused.**
-  `handler.CheckObjectKeys` read numbers as `float64` and stopped at
-  `1e309`, so `{"arguments":{"x":1e309},"name":"safe","name":"danger"}`
-  passed and MCP `tools/call` ran `danger`.
-- **An MCP tool's `[]string` type union is enforced.** A schema written
-  `"type": []string{"string", "null"}` skipped type validation and
-  accepted any value; it is now checked like the `[]any` spelling.
-- **`app_routines` no longer probes the database dialect per call.** The
-  probe ignored the caller's context, so on an exhausted pool a canceled
-  call held for about 15 seconds. The tool reads the dialect the boot
-  probed.
-- **An erasure dry run reports what the erasure would do.** It counted
-  each eraser on its own, so a row two of them reach counted twice, and
-  it passed where the real run failed on a constraint. It now runs the
-  real erasure in a transaction it rolls back, holding the same row
-  locks while it runs, and reads no stored keys and deletes no files.
-- **Erasure works across tables that reference each other.** Two tables
-  that reference each other, and a table with an `ON DELETE RESTRICT`
-  reference to itself, made the erasure fail. References between rows
-  being erased are now emptied before the deletes; a `NOT NULL` one
-  fails the erasure and names the relation, and so does one that runs
-  through the primary key, which the delete matches on.
-- **Erasing a SQLite row with a NULL primary key is refused.** Staging
-  never finished on such a row; the erasure, dry run included, now
-  returns an error naming the table.
-- **Erasure keeps a stored file another row names with `\u` escapes.**
-  On SQLite a variants JSON that spells the key with `\u` escapes missed
-  the shared-key check, so the file was deleted under the other row.
-- **A raw table with no primary key exports every row.** Export paged it
-  by an `id` column it does not have: SQLite exported one row and
-  Postgres failed. It is read in one statement, and its manifest
-  `primary_key` is `""`. A registered raw exporter with an empty
-  `PrimaryKey` takes the same path instead of a guessed `id`, which on
-  SQLite stopped after the first page under a valid checksum, and a
-  comma-joined `PrimaryKey` is a composite key rather than a panic.
-- **A Postgres import of ids below the sequence minimum succeeds.** A
-  table whose restored ids were all 0 or negative failed the sequence
-  reset; the sequence now restarts at its minimum.
-- **A2A: a `CancelTask` served by another replica stops the task.** With
-  a shared store the cancel only wrote the store, so the replica running
-  the task kept its handler going until its next write or `TaskTimeout`,
-  and that replica's streams ended without `TASK_STATE_CANCELED`. The
-  running replica now polls the store while the handler runs, cuts the
-  handler's context when it finds a terminal state it did not write, and
-  sends that state to its subscribers. When both replicas cancel at once
-  and the other one's write wins, the losing cancel sends it.
-- **A2A refuses a JSON-RPC id that is not a string or a number.** An id
-  of `true`, `{}` or `[]` was dispatched and echoed back; it now gets
-  -32600 with a null id.
-- **ACP `Serve` returns when its context ends while input is idle.** The
-  read loop checked the context only after a line arrived, so an agent on
-  a quiet stdin did not stop on shutdown.
-- **ACP `PlanUpdate(nil)` sends `"entries": []`.** An empty plan omitted
-  the required field, so the client kept showing the old plan.
-- **BREAKING: the auth stores share a mixed-case users table with the
-  entity layer on Postgres.** `EntityUserStore`, `EntitySessionStore`,
-  `EntityTwoFAStore`, role updates, the `<users>_oauth_links` table and
-  the passkey and magic-link token stores quoted a declared name such as
-  `Members` as written. AutoMigrate's DDL is unquoted and Postgres folds
-  it, so the store and the entity layer used two tables: accounts the
-  admin listed were not the ones that could log in. The stores now fold
-  the name the way AutoMigrate does, and a dotted name means
-  `schema.table` as it does for AutoMigrate. When `EnsureSchema` finds a
-  case-kept table or case-kept mapped columns from an older version, or
-  a dotted name an older version created as one literal table, it stops
-  with an error listing the quoted `ALTER TABLE` statements to run,
-  rather than boot on an empty table. After the rename, the old
-  case-kept index names are left beside the new ones and can be dropped.
-- **Mixed-case tables work with transitions, aggregates, soft delete and
-  setup on Postgres.** A state transition, `SUM`/`AVG`, the ambient
-  transaction's event confirmation, `softdelete.SoftDelete`/`Restore` and
-  the setup battery's admin step quoted the declared spelling of a table
-  or column, which names nothing on Postgres when AutoMigrate stored it
-  folded. `SoftDelete` also failed on SQLite, which has no `NOW()`.
-- **The admin audit page reads a mixed-case `AuditTable` on Postgres.**
-  `EnsureAuditTable` creates the table quoted with its case kept; the
-  page's count and list queries named it unquoted, so Postgres looked for
-  the folded name.
-- **Erasure scrubs a mixed-case custom audit table on Postgres.** With
-  `WithEraseAuditTable("AuditTrail")`, erasure folded the name and failed
-  with `relation "audittrail" does not exist`, though `EnsureAuditTable`
-  had created `"AuditTrail"`.
-- **A 409 names the field on a mixed-case Postgres table.** Postgres
-  reports a folded table's constraints, columns and relation in lower
-  case (`members_email_key`, `"teamid"`), and the mapper compared them
-  with the declared spelling, so the response named no field.
-- **A rolled-back update in a caller's transaction is not announced
-  under camel wire keys.** The confirm query that tells a committed
-  update from its rollback checks the announced values, but it mapped
-  the record's keys back by snake-casing them, so a mixed-case column or
-  a `WireName` field dropped out. With every column dropped, the row's
-  existence alone confirmed the update and a rolled-back write emitted
-  `EntityUpdated`.
-- **A WebSocket whose app stops reading is reclaimed.** With the read
-  buffer full, the pump could not read the peer's Pongs or Close, and the
-  keepalive skipped its checks, so a stalled connection stayed open for
-  ever. After `ReadIdleTimeout+PongTimeout` an app that has called `Read`
-  has its connection closed. An app that never calls `Read` (push-only)
-  has incoming data dropped, so pings and Close keep working. A stall
-  shorter than that bound no longer closes the connection as it ends:
-  the pong clock restarts, since the peer's Pong waited behind frames
-  the pump could not read.
-- **WebSocket `Read` returns the last message before the error.** A
-  message the pump handed off just before it stopped could lose a random
-  `select` to the terminal error and vanish.
-- **WebSockets follow RFC 6455 on malformed input.**
-  - A text message that is not valid UTF-8 closes with 1007.
-  - A Close reason that is not UTF-8 is echoed as 1002.
-  - A payload length in a longer form than it needs closes with 1002.
-  - Nothing is written after our own Close frame: a write queued behind
-    Close gets `ErrClosed`, and a Ping answered after Close gets no Pong.
-- **A reconnecting StateChannel client hydrates.** A snapshot carried
-  the source's version, which could equal the sequence of an event the
-  client had already applied, so the reconnect's snapshot was rejected
-  and the page stayed stale. A snapshot now sorts above every sequence
-  the channel sent. The reducer from `createSequencedReducer` takes the
-  message's generation as a second argument (`reduce(env,
-  info.generation)`); the first snapshot of a newer generation always
-  applies, so a restarted server or another replica cannot strand the
-  page, and a late message from an older generation is refused.
-- **An evicted SSE stream frees its handler.** Evict-oldest and
-  same-id replacement closed the old stream's channel, but a handler
-  blocked writing to a client that stopped reading never saw it and
-  stayed resident with no seat. The evicted response's write is now
-  cut with a past deadline.
-- **Presence reports a departure from another replica's TTL.** The
-  sweep compared rosters that both left out expired members, so a
-  member whose replica stopped refreshing never fired
-  `OnPresenceChange`. Cap eviction of an expired roster had the same
-  gap, and so did a replica's empty announcement that removed its own
-  expired roster before the sweep reached it.
-- **`fanout.PostgresFanout.Close` stops its fallback-row read.** The
-  SELECT for a payload too large for NOTIFY ran with no context, and the
-  dispatcher outlived Close holding a pool connection. Close now cancels
-  the read and waits for the dispatcher to return.
-- **MCP CRUD callers no longer share one rate-limit bucket.** A CRUD
-  tool call reached the entity route from httptest's placeholder address,
-  so a per-IP limiter put every MCP caller in one bucket and one caller
-  could spend everyone's budget. The route now sees the `/mcp` caller's
-  address and its `X-Forwarded-For` and `X-Real-IP` headers, which a
-  trusted-proxy limiter reads only when that address is a trusted proxy.
-- **`app_routines` reads the ledger under the call's context and says
-  when it could not.** The read ran on a background context, so a call
-  whose client had gone kept a connection waiting on a locked ledger. A
-  failed read reported every routine `missing`, as if none had been
-  applied; it now reports `unknown`. A ledger table that does not exist
-  yet still reads as `missing`.
-- **MCP integer enums compare exactly.** A tool argument above 2^53 was
-  checked against the schema's `enum` through float64, so its neighbour
-  matched a declared value and the declared value itself, which arrives
-  as a `json.Number`, matched nothing. An in-process `CallTool` argument
-  of any Go numeric type (`int32`, `uint64`, `float32`) compares by value
-  too. Numbers compare by exact decimal value in any spelling (`1e2`
-  equals `100`) from their text, so an argument like `1e999999` costs no
-  more than its length.
-- **A gated prompt's registration is not announced to callers its gate
-  refuses.** `RegisterPrompt` sent `notifications/prompts/list_changed`
-  to every stream; it now carries the prompt's gate, as tool and
-  resource-template registration do.
-- **Erasing one user's data no longer deletes every row of a table named
-  `d`.** The erasure delete correlated each table with its staging table
-  under the alias `d`, so in an owner-scoped table actually named `d` the
-  subquery compared the staged keys with themselves and every user's rows
-  matched. The delete now aliases the target table and names it inside
-  the subquery.
-- **Export, import and erasure find mixed-case entities on Postgres.**
-  AutoMigrate creates tables and columns with unquoted names, so Postgres
-  stores `Widgets.UserName` as `widgets.username`; the export, import and
-  erasure quoted the declared spelling and failed with "relation does not
-  exist". They quote with the new `query.QuoteFolded`, which lowercases
-  each part of the name and then quotes it. A battery table is found
-  as its battery created it: its own spelling first (battery/queue's
-  quoted `"Jobs"`), then the folded one, never another case variant.
-  On SQLite the table probe ignores case too, so erasure no longer
-  skips a table whose declared name differs in case from the one
-  SQLite stored.
-- **Erasure scrubs the audit copy of a row whose key holds control
-  bytes.** The audit log stores record ids with control bytes stripped,
-  and the erasure matched the raw id, so an admin's audit entry for that
-  row kept its diff. The id is now matched in its stored spelling, raw
-  and as its `sha256:` digest.
-- **An import restores rows that reference each other.** Two rows of a
-  self-referencing table that name each other have no insert order that
-  satisfies the foreign key, and the import failed. The row that closes
-  the cycle is now inserted with that reference empty and updated once
-  the table's rows are in. Two tables that reference each other restore
-  the same way: the reference into the table written later is set once
-  every table is in. Two such references sharing a column (a tenant)
-  each keep it, a row with a NULL key that holds one is refused, and an
-  update that sets no row fails the import.
-- **Erasure handles a raw table with no primary key.** A `migrate.Table`
-  with no key and a foreign key into an owned table made the erasure
-  fail while staging it. Its rows are now matched through the foreign
-  key, counted in the dry run, and deleted before every other table, so
-  an `ON DELETE SET NULL` reference cleared by an earlier delete no
-  longer leaves the row behind while the report counts it.
-- **Erasure staging tables never reuse an app table's name.** A staging
-  table named `gofastr_erase_0` hid an app table of that name for the
-  rest of the transaction; staging names now skip every table in the
-  graph.
-- **A webhook client with a plain custom transport checks the address it
-  dials.** An `Options.HTTPClient` whose transport was an
-  `*http.Transport` with no proxy and no dialer of its own (set for TLS
-  or pool settings) got the resolve-then-deliver wrapper, which resolved
-  the target once to check it and let the transport resolve again to
-  connect, so a name that rebound between the two reached an internal
-  address. Such a transport is cloned with the dial-time guard, as
-  `core/a2a` push delivery now does, and still speaks HTTP/2 when it
-  would have on its own; `netguard.GuardPlainTransport` is the shared
-  helper.
-- **The Web Bot Auth rate-limit docs no longer promise a cap on one
-  sender.** `AgentRateLimitKey` keys by a URL the signer chooses, so a
-  sender with a domain and a key gets a fresh budget per path, query or
-  subdomain. The docs said verification never widened what a caller
-  could do; they now say the agent limiter splits a shared egress, and
-  the example keeps an IP-keyed ceiling in front of it.
-- **BREAKING: MCP tool results keep big integers exact.** The CRUD
-  tools decoded the route's response with every number as a float64, so
-  an id or count above 2^53 reached the agent rounded, and a module's
-  reverse call through the broker got the same rounding. Results carry
-  each number as the route wrote it; `crud.Redispatch` returns
-  `json.Number` where it returned float64.
-- **MCP write tools take what the HTTP route takes.** The create tool
-  required the owner and tenant columns the server stamps, so an agent
-  could not create a row the route accepted; a `json` field only took an
-  object; and an optional field refused `null`, so an update could not
-  clear it. The owner and tenant columns are no longer required, a
-  `json` field takes any JSON value, and an optional field takes `null`.
-- **MCP echoes a numeric request id exactly and answers no
-  notification over HTTP.** The JSON-RPC envelope read an id into a
-  float64, so an id above 2^53 came back rounded and the client could
-  not match the reply. `ServeHTTP` and the `ServeSSE` POST answered a
-  notification with a JSON-RPC reply; they answer `202 Accepted` with no
-  body, as stdio already sent nothing.
-- **BREAKING: typed hooks keep JSON integers exact.** A typed hook's
-  value decoded the request body with every number as a float64, so an
-  integer above 2^53 in a `map[string]any` or `any` field (an external
-  id, a counter) was rounded, and the hook's merge wrote the rounded
-  number back to the row. Integers in such fields now arrive as int64,
-  other numbers as float64, and they merge back the same way, matching
-  the untyped body. A hook that asserted `.(float64)` on a nested
-  integer gets an int64.
-- **Typed query bulk writes join the caller's transaction.**
-  `UpdateAll`, `DeleteAll` and the soft-delete spelling of `DeleteAll`,
-  plus `Count` and `All` on a typed query, ran on the pool even inside
-  `App.InTx` or a hook's transaction, so a rollback kept their writes
-  and on SQLite they waited behind the transaction's own lock. They run
-  on the transaction the context carries.
-- **A many-to-many link that breaks a constraint answers 409.** A
-  cascade write swallowed any unique violation on the pivot insert, so
-  a link refused by a constraint beyond the link's own key reported
-  success on SQLite with the parent committed and no link, and on
-  Postgres the aborted transaction answered 500. The insert runs under
-  a savepoint; a violation is accepted only when a recheck finds the
-  link (a concurrent request wrote the same pair), and any other is a
-  409 that rolls the write back.
-- **The many-to-many existence check reads the pivot's scope.** A
-  registered pivot's tenant, owner and soft-delete filters now apply
-  when a cascade write checks whether a link exists. Read unscoped,
-  another tenant's row stood in for the caller's, the caller's link was
-  never written, and a soft-deleted link counted as present. Re-linking
-  a pair whose row is soft-deleted now answers 409 instead of reporting
-  a link nobody can see.
-- **`softdelete.SoftDelete` works on SQLite.** It set `deleted_at =
-  NOW()`, which SQLite does not have, so every call failed there; the
-  time is now bound as a parameter in UTC.
-- **A2A streams and push notifications no longer leak work.**
-  - A streaming send refused for its seat cap, or one whose client left
-    before the first event, left the task SUBMITTED with its run claimed
-    and never started, costing the owner one run slot each time. The
-    seat is admitted before anything is created, and a claimed run
-    always starts.
-  - A CancelTask that arrived before the run started was lost and the
-    handler ran anyway; the task now settles CANCELED without calling
-    it. A stream whose first event was still being written when the
-    cancel landed ends on the CANCELED event instead of closing after
-    SUBMITTED.
-  - Resubscribing could repeat an artifact append the snapshot already
-    held, doubling its parts on the client. Events carry the task
-    version their write produced, and a stream skips those its snapshot
-    reflects.
-  - Resubscribe's snapshot and poll reads ignored the client leaving, so
-    a hung store read pinned the handler and its seat; they run under
-    the request context.
-  - Push deliveries to a hung receiver queued without limit. A delivery
-    with no free slot is dropped with a Warn line.
-  - A plain `*http.Transport` on the push client is cloned with the
-    guarded dialer, so a name that resolves again between the check and
-    the dial cannot reach an internal address. Proxies and custom
-    dialers keep the per-request check. HTTP/2 receivers still get
-    HTTP/2.
-  - Retention trimming left the trimmed tasks' push configs behind;
-    they are deleted with the task, and the next trim deletes a config
-    registered while its task was being trimmed, once it is ten minutes
-    old (a younger one may belong to a send still creating its task).
-  - `MemoryStore.UpdateTask` handed back slices and maps it shared with
-    the stored record, so a caller's edit changed stored state.
-- **ACP refuses what it used to let through.** `session/load` on a
-  session with a prompt turn in flight answers -32600: replacing the
-  session let a second prompt run beside the first and cut
-  `session/cancel` off from it. The same holds for a session
-  `SessionOverflowEvictOldest` evicted whose canceled turn has not
-  returned yet. A prompt still running when `Serve`'s
-  input closes is canceled. A frame with a method but no `jsonrpc:
-  "2.0"`, or an id that is not a string, number or null, gets -32600
-  with a null id before dispatch. An answer to a permission request
-  without `jsonrpc: "2.0"` settles that request as an error, never as
-  an approval.
-- **`gofastr init .` scaffolds in place without replacing a project.**
-  It named the module `local/.`, which `go mod init` refuses, so every
-  in-place init failed after writing its files; the project is now named
-  after its directory. It also overwrote `main.go`, `entities.go`, `.env`
-  (with a new signing key) and the rest in a directory that already held
-  them. It now refuses, writing nothing, and names the files; `--force`
-  overwrites them. An existing `.gitignore` is kept and gains the
-  entries it lacks. `init <name> --reinit` no longer stops at the
-  existing directory it is meant to refresh, and an unknown flag such as
-  `--noentty` is an error (exit 2) instead of a default scaffold.
-- **BREAKING: `/api/llm.md` links the page index only when the app
-  serves one.** The index's Pages section always linked `/llm-pages.md`,
-  which only a UI host built with `uihost.WithPublicLLMMD` serves, so an
-  API-only app (or a host without the opt-in) published a link that
-  answered 404. The app now passes the path its route table holds, and
-  the section is left out when there is none.
-  `crud.RegistryLLMMD` and `crud.RegistryLLMMDHandler` take a trailing
-  `pagesIndex string` for that path; pass `""` from a hand-rolled mount
-  with no page index.
-- **The cache battery no longer serves one language to every reader.**
-  `i18n.Middleware` (what `WithI18n` installs) now sends
-  `Vary: Accept-Language, X-Locale` when the locale came from the
-  headers, and `CacheMiddleware` reads `Vary` set by middleware outside
-  it as well as the handler's. Before, the first reader's language was
-  stored and replayed to everyone, and a CDN in front of the app did
-  the same. Under `WithLocalePrefixes` the router strips `/es` before
-  middleware runs, so `/es/pricing` and `/pricing` shared one entry;
-  the key now carries the URL's locale. A locale resolver adds the
-  headers it reads too, `Cookie` for `i18n.CookieLocale`.
-- **BREAKING: the magic-link, password-reset and email-verification
-  plugins refuse their in-memory token store in production.** Each
-  plugin minted its own `MemoryMagicLinkTokenStore` when `TokenStore`
-  was unset, so a link emailed from one replica answered "invalid or
-  expired" on the next, and a restart dropped every pending link. In
-  production mode (`DevMode: false`) `Init` now refuses that default,
-  as the session and 2FA stores already do. Set each plugin's
-  `TokenStore` (`auth.NewSQLMagicLinkTokenStore(db)`), or set
-  `AuthConfig.AllowInMemoryStores: true` on a single node.
-- **Typed after hooks redact multi-word fields.** An `OnAfterCreate` or
-  `OnAfterUpdate` hook that cleared `CardNumber` wrote `""` under a new
-  `card_number` key, while the response kept `cardNumber` with the
-  original value. A typed hook's change now lands on the key the payload
-  already uses, which also fixes a Before hook's change to a digit
-  column such as `line_2` being dropped.
-- **JSON and `data-cui-spa` forms pass CSRF and show refusals.** An
-  `enctype="application/json"` form behind `middleware.CSRF` always got
-  403: the runtime sent a JSON body with no token the middleware reads.
-  Intercepted forms now send the page's token as `X-CSRF-Token`. A
-  refused submit used to leave the page unchanged; it now puts the
-  server's field errors in place, or toasts the status, as a
-  `data-cui-rpc` form does, and a 2xx answer delivers its toast and
-  screen-cache invalidation headers.
-- **Client navigation keeps non-ASCII paths and layers.** A redirect
-  answered to a client navigation sent its target raw in
-  `X-Gofastr-Location`, so `/new/café` reached the router as
-  `/new/cafÃ©`; it is now percent-encoded like the full page's
-  `Location`. A `{param}` screen group re-rendered its layer on every
-  click inside a project whose name the browser encodes (`my proj`),
-  because the origin in `X-Gofastr-From` was compared un-decoded; it is
-  now read in routing form. `X-Gofastr-Swap` percent-encodes a layer key
-  holding non-ASCII or `%`, and the runtime decodes it, so such a
-  navigation swaps below the kept layer instead of reloading the page.
-- **Toasts keep their accents.** `ui.AddToast` wrote raw UTF-8 into the
-  `X-Gofastr-Toast` header, which the browser's Fetch API reads as
-  ISO-8859-1, so a Spanish "Creación guardada" toast rendered as
-  "CreaciÃ³n guardada". The header now carries non-ASCII as JSON `\u`
-  escapes, which the runtime's `JSON.parse` already reads, and
-  `ui.InvalidateScreens` does the same for `X-Gofastr-Invalidate`.
-- **Cursor pages with `?include=` on a key relation reach every row.**
-  On an entity keyed on `(team_id, position)`, `?include=team_id`
-  replaced the stored `team_id` with the related row before the cursor
-  was encoded, so the next page started from an object: SQLite skipped
-  the rest and Postgres failed. Includes now run after the cursor is
-  taken.
-- **A belongs-to cascade works on a parent keyed on several columns.**
-  Creating a post keyed on `(author_id, slug)` with a nested `author`
-  answered 500: the dependent-relation pass asked for the parent's
-  single key column before checking the relation type.
-- **A blank value in a composite key column is refused.** A create or
-  upsert storing `""` in one column of a multi-column key succeeded, and
-  the row could then never be fetched, updated or deleted, since a
-  record path refuses an empty part. It now answers 400 naming the
-  column.
-- **A reopened widget fires its action once.** Closing a server-rendered
-  widget and opening it again left the first mount's click and submit
-  listeners on the reused root, so one click on its button sent the RPC
-  twice and the second answer removed the widget. Each mount's listeners
-  now go when it is dismissed.
-- **Accept-Language honours `*` and refuses a bad `q`.** `en;q=0, *`
-  served English, the one language the reader refused, because `*`
-  matched nothing and negotiation fell back; it now picks a catalog
-  locale the header did not refuse. An entry with a `q` outside 0 to 1
-  (`q=garbage`, `q=NaN`, `q=2`) kept the default `q=1` and outranked
-  every well-formed entry; it is now skipped.
-- **A failed CRUD write inside `app.InTx` leaves nothing behind.** A
-  `CreateOne` refused by its `AfterCreate` hook kept its row, so a caller
-  that handled the error and committed stored the row it was told had
-  failed; on Postgres any failed statement aborted the whole
-  transaction. A CRUD operation that joins a transaction now runs under
-  a savepoint, like a nested `app.InTx`.
-- **rtc rooms across replicas announce each peer once.** A roster beat
-  that listed a peer before its own join mirror arrived made the local
-  sockets hear two joins, and `rtc.js` rebuilt the connection it had
-  just made. A replica's expiry or an old seat's leave mirror announced
-  a leave for a peer that had reconnected on another replica with the
-  same id. Local sockets now hear only what changed in the merged view,
-  and when replicas disagree on an id the latest seat stands for it. A
-  peer that moves to another replica also frees its seat here, so it no
-  longer counts against `MaxSocketsPerUser`.
-- **rtc signals are never dropped in silence.** A burst of ICE frames
-  past the room's 64-event queue lost signals while every socket stayed
-  open, so a call could wait for ever on an answer that never came.
-  `stream.StateChannel.CloseOnOverflow(true)` now also deepens the queue
-  to 4096 events and closes every connection an event past that would
-  have reached, so the clients reconnect and renegotiate. The
-  webmcp-remote-assist example turns it on for its signaling channel.
-- **BREAKING: a static export ships the app's own
-  Content-Security-Policy.** `App.ExportStatic` wrote a fixed policy
-  whatever `framework.WithSecurityHeaders` set, so a font or image host
-  the live app allowed was blocked on the static site. The export now
-  carries the configured policy in each page's `<meta>` (one per
-  comma-separated policy, without `frame-ancestors`, `report-uri` and
-  `sandbox`, which a meta ignores) and in full in `_headers`. The build
-  refuses a policy holding a `'nonce-…'` source, which a file would give
-  every visitor, or a control byte, quote or angle bracket.
-- **Static exports keep redirects.** An `app.Redirect` route left no
-  file, so an old link answered 404. Each exact redirect now gets a page
-  at its old path that refreshes to the target, in every locale tree,
-  plus a `_redirects` rule (308) for Netlify and Cloudflare Pages. In a
-  locale tree the target follows the rule links follow: a static file,
-  or a target that already names a locale, keeps its path, and a page
-  takes the tree's prefix. A pattern redirect is skipped with a warning.
-- **The exported sitemap lists only exported pages.** A page the export
-  skipped (an excluded route, a page answering a status other than 200)
-  stayed in `sitemap.xml` and sent crawlers to 404.html. When a
-  screen's `StaticPaths` lists its pages in a different order on each
-  call, the sitemap is kept whole with a warning, instead of keeping one
-  page's entry by another page's verdict.
-- **A rebuild picks up a changed `ExtraDirs` file.** `Builder.Watch`
-  rebuilds into the same directory, and the previous build's copy of an
-  extra file kept the new one out. Which file wins is now decided by the
-  build and the static source, never by what the output directory held.
-  An extra file can no longer replace the `_headers` or `_redirects` the
-  build writes: `_headers` carries `frame-ancestors`, which a page's
-  `<meta>` cannot.
-- **A static dir's `index.html` files are exported.** Every `index.html`
-  in the static source was dropped; only one at the path of a page the
-  build rendered is now refused, and the build log names it.
-- **Locale trees link static files at their real path.** With
-  `WithLocalePrefixes`, a Spanish page's `<a href="/files/report.pdf">`
-  was rewritten to `/es/files/report.pdf`, but static files are exported
-  once, to the root, so the link answered 404. A link to a copied file,
-  or to a path no route takes, keeps its root path. An escaped link to a
-  route whose path is not ASCII (`/caf%C3%A9` for `/café`) is a page
-  link, and takes the prefix.
-- **A nested `ui.Tabs` shows its own panel.** The outer strip's active
-  index also picked the inner strip's panel and tab with the same index,
-  so choosing the outer second tab showed two inner panels at once.
-- **`ui.Select` selects an option whose value is empty.** "All" (value
-  `""`) marked `Selected` rendered unselected, so the form submitted the
-  first option instead. `headless.Select` with an empty `Selected` and
-  no placeholder now selects the empty-value option.
-- **Combobox and Carousel ids stay their own.** Both wrote the ids they
-  derived into the caller's options or slides, so a second component
-  built from the same slice repeated the first one's ids.
-- **`ui.FilterToolbar` refuses a hidden `sort` beside its sort control.**
-  The collision check missed the defaulted `SortName`, so a carried
-  `sort=old` submitted beside the control's value and the server read
-  the stale one.
-- **The sidebar's default nav name is translated.** With no `NavLabel`
-  the landmark read "Primary" in every language; it now uses the
-  `ui.nav.primary` phrase.
-- **Every theme toggle on a page shows the same choice.** Choosing Dark
-  in one pill group left the others marking the old scheme.
-- **A `cascade_write` link writes a registered pivot through the
-  pivot's own create.** The link row skipped the pivot entity's access
-  permission, its `CRUD: false` and its tenant and owner stamps, so a
-  caller the pivot route refused could add the row through the parent,
-  and a multi-tenant pivot row landed with no tenant and read back as
-  no link.
-- **A client navigation to a `RenderScreen` recovery screen sets its
-  title and head.** The partial arm sent no `X-Gofastr-Title` and no
-  head carrier, so the previous page's tab title, language and meta
-  stayed on the screen.
-- **Negotiated markdown answers a refused page with the HTML's
-  status.** `Accept: text/markdown` on a page whose policy blocks
-  answered 200 with the withheld doc, and on one whose policy redirects
-  answered 200 where the HTML answers 303. The block's status and the
-  redirect now apply to both. `app.ScreenLLMMDResult` gained `Decision`.
-- **The plain navigator drops its screen cache on a session change.**
-  A navigation answer carrying `X-Gofastr-Session` left the cached pages
-  of the previous identity replayable on Back; the envelope navigator
-  already cleared them.
-- **An error page is never cached.** A navigation across layout chains
-  that fetched a 500 page cached it, so Back replayed the error after
-  the server recovered.
-- **A prefetched layout-less page leaves the layout shell.** A
-  prefetched page with no layouts was swapped into the `<main>` of a
-  page inside a layout, keeping the old page's chrome around it.
-- **An intercepted overlay applies its signal seed.** The pane kept the
-  answer's seed script inert, so its page signals read undefined.
-- **`WithIdempotency` warns when its in-memory store runs beside
-  `WithFanout`.** The default store keeps keys per process, so on
-  several replicas a retry that reaches another one runs again. Set
-  `IdempotencyConfig.Store` to a shared store.
-- **BREAKING: loading content speaks the reader's language.** The route
-  graph in `manifest.js` rendered each route's `Loading.Show` once, so a
-  Spanish reader saw the default language's "Loading…". With a
-  translator, the UI host now builds one `manifest.js` body and route
-  graph per catalog locale, a page links its own locale's body by `?v=`
-  hash, and the PWA worker precaches each one, listing the locales of the
-  translator its request carries rather than the process default. The cache is keyed by the
-  new `i18n.CatalogLocale(ctx)`, which only answers locales the catalog
-  holds, so a forged `X-Locale` cannot grow it.
-  `app.LoadingManifest.HTML` is now a method, `HTML(ctx) string`, that
-  renders `Show` under ctx; it was a string field.
-- **Kiln `undo` reverts the last world edit.** It cut one journal entry,
-  which after an HTTP tool call was the `tool_result` envelope, so the
-  edit stayed. It now cuts back to the edit, with its envelope. A failed
-  apply restores the world from the journal. Seed rows go into the
-  entity's table (`blogPosts` → `blog_posts`), not one named after the
-  entity. A delete refused because its target is gone no longer spends
-  the plan. Every world edit, `undo` and `reset_session` now refreshes
-  the build-mode page, not only some edits; a theme or app-config edit,
-  a nav edit, an undo of either, and a reset load the page again, since
-  they change its stylesheet and sidebar. A page that reconnects after
-  losing the event stream loads again too, so a shell edit made while it
-  was away shows, and so does a page whose first connection finds a
-  newer world than the one it was rendered from. `world_get` masks
-  `jwt_secret`, `seed_password` and a credentialed `db_url` as
-  `[redacted]`, as `GET /kiln/world` already did.
-- **BREAKING: Kiln refuses hooks, routes and pages it would never run.**
-  A hook with an unknown `when`, a hook action of `respond_json`, a hook
-  with no entity, a route action other than `noop` or `respond_json`, or
-  a page path without a leading `/` was stored and did nothing. Each is
-  now refused with `kind: "validation"`. A session journal that already
-  holds one still loads. A route pattern `net/http` cannot parse
-  (`/x/{oops`), a page path with a parameter (`/users/{id}`), and an
-  element edit that adds an unsupported action failed the rebuild with
-  `kind: "internal"`; they are refused the same way.
-- **Postgres prefix search finds every prefix.** The English config
-  stems the query as well as the document, so `"pagina"` found nothing
-  while `"pagin"` found "pagination". The last term now also matches an
-  unstemmed `tsv_prefix` column, which `EnsureSchema` adds and fills on a
-  table created before it. SQLite gets the same through an unstemmed
-  FTS5 companion table, matched with FTS5's own prefix scan, so every
-  word the prefix starts counts (reopening the index under a case variant
-  of its table name finds the companion and does not fill it twice); a
-  row both legs match sums their
-  scores, as Postgres sums `ts_rank`. Query text splits into terms the way documents do, so `"won't"`,
-  `"load-balance"` and `"H₂O"` no longer fail to match. On Postgres the column is
-  filled in committed batches, so searches on other replicas keep running
-  while an upgraded table is backfilled. A trigger computes the column
-  on every insert and on every update of the text or fields, so a
-  replica still running the previous release keeps it current during a
-  rolling upgrade; it needs CREATE FUNCTION and CREATE TRIGGER on the
-  table's schema.
-- **Semantic search's keyword leg survives a restart.** `Open` with
-  `Options.Keyword` (or a `PgVectorStore`) now rebuilds the keyword
-  index from the stored chunks, so hybrid queries in a fresh process or
-  a second replica no longer lose their keyword half; a store that cannot
-  be read fails `Open` rather than leave the keyword index empty. A batch naming one
-  `ID` twice keeps the last document instead of indexing both.
-  `Filter.MetaMatch` compares values as JSON on every store: `5` equals
-  `5.0` (a `json.Number` too), a named string type equals the plain
-  string, `[]` matches only an empty array, and `null` matches a stored
-  null, not a missing key.
-- **Site search ignores a sitewide `noindex`.** A staging deploy's
-  `uihost.WithRobotsMeta("noindex")` left the site's own search empty.
-  Only a page's own robots directive now drops it from the index, and one
-  inside a `data-search-ignore` element does not.
-- **Migrations compare foreign keys.** `DiffSchema` adds a missing
-  foreign key, re-adds one whose columns, target or `ON DELETE` changed,
-  and drops one no relation declares (a destructive change that
-  `ApplySchemaDiff` holds behind `AllowDestructive`). SQLite rebuilds the
-  table. Changing a Postgres primary key that other tables' foreign keys
-  reference now drops and re-adds those keys around the change, and a
-  table rebuild that moves the key onto a new column keeps its rows. A
-  foreign key onto the old key that no relation declares is not dropped
-  on the way: boot and a generated migration refuse the change and name
-  it, and `DiffSchema` reports its drop as destructive. A key's target
-  carries its schema, so a key onto `x.parents` is not taken for one
-  onto the search path's `parents`, and a schema-qualified child keeps
-  its key through a parent's key change.
-  Views drop before the table changes they depend on and are created
-  after, in `DependsOn` order, and a materialized view's dependent views
-  are recreated around it on boot.
-- **Every setup step runs, and every replica leaves setup.** A step
-  after the one that made `Complete` true (`HealthStep` after
-  `AdminStep`) never ran, because the wizard swapped to the app as soon
-  as `Complete` flipped. On several replicas, the ones that did not run
-  the wizard answered 503 for ever. They now re-check `Complete` at most
-  once a second and swap, answering the request that heals them with a
-  307 to the same path. `AdminStep` and an app spec's `seed_email` store
-  the address in the auth battery's canonical form, so
-  `Ops@Example.com` can sign in.
-- **Email clients show one body, and a sent mail is not sent twice.** A
-  message with text and HTML bodies was `multipart/mixed`, so clients
-  showed both; it is now `multipart/alternative` (inside `mixed` when
-  there are attachments). A failed `QUIT` after the relay accepted the
-  message returned an error, and a retrying queue delivered it again.
-  A template file saved with CRLF line endings no longer leaves `\r` in
-  the subject.
-- **PDFs past 1.5 MB render, and `BaseURL` brings the app's tokens.**
-  `chromepdf` navigated to a `data:` URL of the whole document, which
-  Chrome caps at 2 MiB. It now sets the document as the content of
-  `about:blank` and waits for its load event. The app.css that
-  `print.Config.BaseURL` makes absolute was always blocked by the
-  document's CSP; its origin is now added to `style-src`. Name that host
-  in chromepdf `Options.AllowedHosts` for the PDF to fetch it.
-- **BREAKING: erasure follows foreign keys.** `EraseUserData` deleted
-  the user's owner-scoped rows only, so a row in another table that
-  referenced one (another user's comment on the user's post, a list's
-  items, a pivot row) either blocked the delete or was left pointing at
-  nothing. Such rows are now erased too, children first, and reported in
-  `EraseReport.Cascaded`. A relation declared `ON DELETE SET NULL` is
-  not followed. One declared `RESTRICT` or `NO ACTION` refuses the
-  erasure, dry runs included, while a row the erasure does not remove
-  still references a row it would. The audit trail's `diff` of the
-  user's rows, and of rows the erasure removed, becomes
-  `{"erased":true}`. Keys are staged in temporary tables, so a user with
-  a million rows binds no million parameters.
-- **A data import restores what it exported.** Sources are now written
-  parents first, a pivot after both its ends and a self-referencing
-  table parent row first, so foreign keys no longer refuse the restore;
-  many_to_many pivot tables are exported at all. Integers past 2^53
-  restore exactly instead of as the nearest `float64`. On Postgres an
-  auto-increment column's sequence moves past the restored ids, and the
-  battery-table presence check reads the current schema only.
-- **BREAKING: generated clients type an integer id as a number.** An
-  entity that declares `{name: id, type: int}` got `ID string` in the Go
-  client and `id: string` in `client.d.ts`, but the server answers a JSON
-  number, so every decode failed after the row was saved. It is now
-  `int` (record methods and `BatchDelete` take `int`) and `number`.
-  Generated repos, typed `Exists`, cascade children and
-  `On<Entity>Deleted` callbacks take an `int` id too; they took a
-  string, so `repo.Get(row.ID)` did not compile.
-  A `json` field was `map[string]any`, which failed the whole list when
-  one row held an array; it is now `any` (`unknown` in TypeScript).
-- **BREAKING: an OpenAPI CLI takes a bare origin.** `servers[0].url`'s
-  path (or a relative URL such as `/api/v3`) now becomes the API prefix
-  every request carries, and its origin the default server, so `--url
-  http://localhost:8080` reaches `/api/v3/...`. Pass `--api-prefix` (now
-  accepted with `--from-openapi`) to replace it. A parameter's
-  `description` becomes its flag's help text, and an operation's
-  parameter overrides a path-level one with the same `name` and `in`.
-  An explicit `--from-openapi` naming the spec a settings entry names
-  takes that entry's `api_prefix`, and a stored server URL that already
-  ends in the prefix does not get it twice.
-- **A generated CLI sends the stored token only to its own server.**
-  `--url` or `<APP>_URL` naming another origin sent the token `login`
-  stored to that host. The stored token now goes only to the origin it
-  was stored with, and stderr says why it was withheld; `<APP>_TOKEN`
-  still goes wherever the call does. A host spelled with non-ASCII
-  letters gets no stored token, since case folding could map it onto
-  another host; give its `xn--` form. `--cursor ""` now fetches the first
-  keyset page instead of dropping the flag.
-- **`service install` and `restart` wait out a slow start.** The daemon
-  binds its control socket before it builds the app and answers once
-  the app is ready, so on launchd and Task Scheduler the first status
-  probe timed out, and an app that took more than 5 s to boot was
-  reported as not coming up while it served fine. A probe that times
-  out now counts as starting, up to the documented 15 s. On Windows,
-  `stop` waits the same 15 s for a starting daemon to answer before
-  ending its task, instead of killing it mid-migration. `service logs
-  -f` follows a log that was deleted and written anew, instead of
-  re-printing the deleted one.
-- **BREAKING: `columns` is a reserved transition key.** A move keyed
-  `columns` overwrote the JS resource's upload column map.
-- **A timestamp keyset walk ends on SQLite.** A `time.Time` cursor value
-  was written in a different spelling from the stored text, so on SQLite
-  a walk over `created_at` could serve the same page forever. Cursor
-  times are now written in the layout crud stores (UTC, six fraction
-  digits), and crud stores every Timestamp it writes in that layout, a
-  client's `…00Z` or `…+02:00`, an upsert's auto-generated column and
-  a `time.Time` a BeforeCreate hook sets included, so a keyset on a client-written
-  Timestamp no longer repeats its first page on SQLite. A Date keyset
-  token carries the date, which the next request's check accepts. A
-  Timestamp filter binds its value in that same layout
-  (`filter.TimestampLayout`, `filter.FormatTimestamp`), so
-  `?created_at=…Z` and `?created_at=…+02:00` match the row they name
-  on SQLite. A filter value with no zone, and a bare date, read as UTC,
-  the zone every stored Timestamp is in; on a Postgres session whose
-  `TimeZone` is not UTC they used to mean session-local time.
-- **BREAKING: a cursor field must not hold NULL.** `entity.Define`
-  panics, and the app spec refuses, a cursor field that is not a key
-  column, not `Required` and not framework-written: keyset paging skipped
-  its NULL rows, and the dialects sort NULLs at opposite ends. A NULL
-  that still reaches the last row of a page answers 500 instead of a
-  cursor that returns empty pages.
-- **Offset pages break ties on the key.** The list endpoint,
-  `?stream=true`, `ListAll` and a typed query's `Offset` now order by the
-  `?sort=` columns and then the primary key, so `?sort=status&page=N` no
-  longer serves some rows twice and others never on Postgres. With no
-  `?sort=`, an entity with timestamps lists oldest first (`created_at`,
-  then the key) and one without lists in key order.
-- **The same filter query builds the same SQL.** Filter keys were walked
-  in map order, and `?score=5&score_gt=3` kept or dropped the equality
-  depending on that order. Both predicates are now kept, and flat and
-  relation filters walk keys sorted.
-- **BREAKING: a filter value must be of its field's type.** `?n=abc` on
-  an Int answered 500 on Postgres and an empty 200 on SQLite; every
-  filter surface (flat filters, `?where=`, the DSL, `?rel.field=`,
-  `?include=rel(...)`, `ListOptions.Filters` and a cursor token) now
-  answers 400 naming the field and type, `LenientFilters` included. A
-  Bool takes exactly what `strconv.ParseBool` accepts, so `yes`, `on`
-  and `maybe` are refused. A JSON value must be JSON, and a Relation
-  column holding an integer key is checked as an Int. The table of
-  accepted values is in entity-declarations.md.
-- **BREAKING: `_like` and DSL `contains` ignore case on both dialects.**
-  They compile to `LOWER(col) LIKE`, the `?q=` shape, at every depth;
-  before, Postgres matched case and SQLite did not. SQLite folds ASCII
-  letters only. `contains` on a non-text field is now refused.
-- **Overlapping saves under folding keys no longer overwrite each
-  other.** On a case-insensitive filesystem, a save of `Report.txt`
-  still copying while `report.txt` was saved passed the folded-key check
-  and its rename then overwrote the other object. Both local backends
-  now repeat the check at the rename, under one lock.
-- **A canceled request still rolls back its uploads.** A client that
-  disconnected during a create or update's hooks or insert canceled the
-  context the compensating delete ran under, the local backends refuse
-  a canceled Delete, and the saved files stayed with no row referencing
-  them. The same held for an image whose renditions failed. Both
-  cleanups now run detached from the request, bounded at 30 s.
-- **Deleting a missing local upload reports `os.ErrNotExist`.** The
-  scrubbed error dropped it, so a repeated `DeleteFileField` or an
-  erasure whose rendition was already gone failed instead of counting
-  the object as deleted.
-- **A slow outbox handler's outcome is recorded.** The 10 s window for
-  the settle writes opened before the handler ran, so a handler that
-  took longer settled under an expired context, stayed pending and was
-  delivered again until it dead-lettered. The window now opens when the
-  handler returns.
-- **A stale outbox settle no longer clears a newer claim.** A relay whose
-  lease expired and was re-claimed still wrote its outcome, clearing the
-  re-claimant's lease so a third relay could claim the delivery while
-  the second ran it. Every settle now matches on the `claimed_until` its
-  own claim wrote; the current claimant's outcome decides the row.
-- **A cron tick fires once across replicas.** `PostgresAdvisoryLease`
-  released its lock as soon as the tick's jobs finished, so a replica
-  whose timer fired a moment later ran the same minute again. It now
-  records the claimed minute in a `gofastr_cron_ticks` table (created on
-  first use) and a replica that finds it claimed skips the tick. A
-  custom lease gets the same guarantee by implementing the new
-  `cron.TickLeaderElection`. The guarantee is at most once.
-- **A webhook delivery past its attempt budget is not sent again.** A
-  worker that died between claim and settle left the row to be
-  re-claimed, and the budget was only checked after a failed send, so a
-  `MaxAttempts: 1` delivery was POSTed once per crash. A claim already
-  past the budget is now marked `dead` without a request. That
-  dead-letter never replaces a `success` the outrun worker recorded.
-- **A durable cron schedule fires each repeated wall minute once.** When
-  clocks went back, `"0,30 1 * * *"` in New York fired 01:00 and 01:30
-  again on the EST side, because the walk remembered only the last fire.
-  A repeat is now read from the zone data, however heartbeats split the
-  night.
-- **`MemoryQueue` and `RedisQueue` hold a job until its `ScheduledAt`.**
-  Both handed a delayed job out at once. Memory workers now sleep until
-  the earliest held job is due, and `Close` drops jobs not yet due with
-  a WARN naming the count. Redis keeps them on a `<queue>:delayed` list
-  that `Dequeue` promotes from; it is read whole on each call, so it
-  suits hundreds of delayed jobs, not millions. A due job is pushed onto
-  the main list before it leaves the delayed one, so a worker that dies
-  mid-move leaves a duplicate, not a lost job.
-- **`CORS` answers only real preflights.** Every `OPTIONS` was treated
-  as one, so behind an allow-list a plain `OPTIONS` with no `Origin` got
-  a 403 and with "*" a 204, and the app's own `OPTIONS` handler never
-  ran. A preflight now needs `Origin` and `Access-Control-Request-Method`.
-- **`CORS` sends `Vary: Origin` on every allow-list response.** Only
-  matched origins got it, so a shared cache could store the no-ACAO
-  response and replay it to an allowed origin.
-- **The log battery's panic recovery re-raises `http.ErrAbortHandler`.**
-  It reported net/http's abort signal as a panic and wrote a 500 over a
-  half-sent body; it now lets the server drop the connection, as
-  `core/middleware.Recovery` does.
-- **Fields whose names end in an operator suffix filter.** `?opt_in=`
-  and `?members.check_in=` were cut into a field `opt` or `check` and
-  refused; a suffix now counts only when the name before it is a field.
-- **Long-lived streams end when their caller loses access.** The
-  principal was resolved once at connect, so a revoked session or an
-  expired token kept receiving until the client left. The rtc room
-  socket, the SSE broker, island streams (which also re-run the topic
-  gate), A2A task streams, the CRUD event stream's tenant filter and the
-  harness MCP GET stream now re-check on each delivery or heartbeat and
-  close when the check fails.
-- **Stream writes have a write deadline.** A client that stopped reading
-  parked the handler for the life of the connection on kiln's live SSE,
-  dev livereload, the harness web, REST and WebSocket streams, island
-  streams and the CRUD event stream. Each write now runs under a fresh
-  deadline, cleared once the write is flushed. Kiln's live SSE also cuts
-  an event name at its first CR, LF or NUL, so a name can no longer
-  write its own `data:` line.
-- **32-bit builds compile.** `GOARCH=386` failed on constants past a
-  32-bit int or uint in core/i18n plural operands, core/schema and crud
-  unsigned bounds, the headless counter, the entityui number-input bound
-  and bench-resources. CI now cross-builds linux/386.
-- **HTTP/2 streams survive an idle gap.** `stream.SSEWriter`, A2A task
-  streams, the core/mcp notification stream and the harness MCP GET
-  stream left each write's 10 s deadline armed. On HTTP/2 that deadline
-  is a stream timer that resets the stream when it fires, write pending
-  or not, so a stream quiet for 10 s died before its next heartbeat. The
-  deadline is now cleared after each flush.
-- **Outcomes are recorded after a shutdown starts.** The queue's ack and
-  nack, the inbound webhook envelope's outcome, the migrate seed ledger
-  and entityui bulk chunk results were written on the context the work
-  ran under, so a shutdown landing as the work finished dropped the
-  record and the work ran again. They now settle on a detached, bounded
-  context. The outbound webhook's delivery state write and claim release
-  were detached but unbounded, so a store blocked on a dead database
-  held the worker past `Stop`; they are now bounded too.
-- **The harness web fetch checks the address it connects to.** It
-  checked a separate DNS lookup, so a rebinding host passed as public
-  and was dialed at an internal address. The SSRF check now runs on the
-  connected IP. Webhook and A2A push clients built on a clone of
-  `http.DefaultTransport` now get the same dial-time guard, which used
-  to skip them because the clone carries the environment proxy; the
-  guarded clone drops that proxy, as `netguard.GuardedTransport` does.
-  A transport with a `net.Dialer` of its own keeps it and gets the
-  resolve-and-check guard instead.
-- **Response wrappers expose the connection.** The cache middleware's
-  recorder, the theme editor, the webmcp observer, the idempotency
-  middleware and the timeout middleware gained `Unwrap`, so
-  `http.ResponseController` reaches flush, hijack and deadlines through
-  them. The cache and idempotency middleware no longer store a response
-  that was flushed or hijacked. Tracing sets its response headers before
-  the handler runs, since a later change never reached the client.
-- **Owner-only directories no longer rewrite shared parents.** The log
-  file sink, the desktop data dir, semantic persistence, the harness
-  SQLite store and `App.ExportData`'s directory tightened an existing
-  directory such as `/var/log` to 0700 after `MkdirAll`. Only a
-  directory the call created is tightened now; the export directory is
-  still tightened, and a symlink there is refused. A pre-existing
-  semantic WAL with looser permissions is now made owner-only.
-- **Huge field bounds no longer turn negative.** A String field's `Max`
-  or `Min` past the int range went through `int(...)`, which is
-  implementation-defined, so OpenAPI and JSON Schema published a
-  negative or nonsense `maxLength`. `schema.LengthBound` now clamps it to
-  [0, MaxInt32], and migrate and kiln's migrate write `TEXT` instead of a
-  `VARCHAR(n)` wider than Postgres accepts (10485760). The entityui
-  record form clamps a number field's bounds to ±2^53, where a huge
-  `Max` had landed below `Min` and refused every value.
-- **Ids are used exactly.** The RBAC admin and entityui bulk actions
-  trimmed spaces from ids, so `" u1 "` edited `u1`.
-- **SQLite search works on a table in an attached database.**
-  `SQLiteFTSConfig{Table: "aux.docs"}` created its table but every query
-  failed, because FTS5 read `"aux"."docs" MATCH` as a column. The bare
-  name now sits where FTS5 takes the table, and the boot-time probes
-  read the attached schema's catalog.
-- **`html.Classes` renders in sorted order,** so the `class` attribute is
-  the same bytes on every render.
-- **`ui.CodeTabs` and `ui.Markdown` take a `Ctx`,** so their code blocks'
-  accessible names, line counts and copy controls follow the request's
-  language.
-- **The static builder writes through `os.Root`.** A symlink planted in
-  the output tree failed no check and redirected the write outside it.
-- **The log webhook sink refuses redirects.** A 307 or 308 replayed the
-  batch and every configured header, such as an `X-API-Key`, to whatever
-  host the redirect named.
-- **The harness bash tool's timeout kills the process group.** A
-  backgrounded child holding the output pipe kept the call waiting for
-  its whole life.
-- **The audit scrub catches camelCase and kebab-case keys.** `resetToken`
-  and `reset-token` were stored in the clear while `reset_token` was
-  dropped. Keys now fold to snake case before the sensitive-suffix match.
-- **The email dev log redacts more secrets.** A token, code, key, secret
-  or password query parameter was kept when the keyword sat inside the
-  name (`?auth_token_v2=`), when the `&` was HTML-escaped, or when the
-  URL had no scheme. From, To, CC, Subject and headers are scrubbed of
-  control bytes, and header values are redacted like the body.
-- **Charts skip readings that are NaN or infinite.** `LineChart`,
-  `Sparkline`, `BarChart` and `PieChart` wrote `NaN` into SVG
-  coordinates, or scaled every bar to one infinite value. A non-finite
-  reading is treated as one that never arrived, as `Gauge`, `Heatmap` and
-  `Scatter` already did. `LineChart` labels now sit over the points of
-  the longest series.
-- **`TypedQuery.UpdateAll` writes a field whose column has a digit
-  segment.** `MarshalEntity` spells a `Line2` field `line2`, which
-  `UpdateAll` matched to no column; the `updated_at` restamp then counted
-  as a write, so the call reported the rows it touched having changed
-  only the timestamp. It now names columns as `CreateOne` and `UpdateOne`
-  do, leaves the caller's map alone, and returns "no fields to update"
-  for a body that sets nothing.
-- **A grant refresh that keeps failing waits between tries and lets the
-  app stop.** With the database down, a replica's refresh of a role
-  another replica changed retried at once, forever, and the fanout stop
-  waited on it, so shutdown hung. Each wake now reloads the roles it
-  found once and leaves a failure for the next try 5 seconds later. See
-  [scaling](framework/docs/content/scaling.md).
-- **An update that keeps a `belongs_to` reference saves when the caller
-  can no longer read its target.** Once an invoice's customer was
-  archived out of the caller's read scope, the edit form, which re-sends
-  every field, answered 404 on any change to the invoice until someone
-  re-picked the customer. A reference the update leaves as stored, every
-  column of it, is no longer checked; one that changes in any column
-  still is. See [security](framework/docs/content/security.md).
-- **A SQLite restore keeps timestamps filterable.** The export wrote every
-  time the driver parsed in RFC 3339 with trailing zeros trimmed, so
-  crud's `...05.120000Z` came back `...05.12Z` and a date came back
-  `...T00:00:00Z`. SQLite compares the text, so after a restore an
-  equality filter missed those rows and same-second rows reordered under
-  a cursor. A battery's `DATETIME` changed spelling too. The export now
-  reads a SQLite time column as stored and writes a Postgres instant in
-  the layout crud uses; an import rewrites an older archive's declared
-  `Timestamp` and `Date` columns in it. See
-  [data export](framework/docs/content/data-export.md).
-- **A blank Bool on a multipart form is not false.** The multipart parse
-  read an empty value as false, so saving a record through a form with an
-  upload field wrote false into every unset optional Bool (the entity form
-  draws a stored NULL as a select whose empty choice submits ""), and a
-  required Bool left blank passed. A blank now means "not provided", as on
-  the JSON path: an update stores NULL, a create applies the default, and a
-  required field answers 400. See [uploads](framework/docs/content/uploads.md).
-- **A re-granted wildcard holds on every replica.** `Revoke("teams:*")`
-  tombstones the wildcard and its expansion, and `Grant("teams:*")` lifted
-  only the expansion, so peers and restarts expanded the surviving
-  `teams:*` tombstone and denied what the origin allowed. Grant now lifts
-  the same tombstones Revoke writes. A grant inside a wildcard revocation
-  it does not lift (`Grant("teams:read")` after that revoke) returns
-  `access.ErrRevokedByWildcard` and writes nothing, where it used to hold
-  on the origin until its next reload. `GrantStore.CheckGrant` runs the
-  same checks without writing; the admin RBAC page uses it and answers
-  409. See [access control](framework/docs/content/access-control.md).
-- **A cascade child's keys are named like its parent's.** In process, a
-  nested child built with `MarshalEntity` lost every field whose derived
-  key is not its column (`line2` for `line_2`), since the children were
-  read by the HTTP rule while the parent was not. Over HTTP, two child keys
-  naming one column (`bodyText` and `body_text`) were settled by map order;
-  they now answer 400 `validation.keys_fold`, as the parent's keys and
-  batch items do. See
-  [entity declarations](framework/docs/content/entity-declarations.md).
-- The experimental harness web client's `Server.Stop` closes an open
-  `/events` stream once its context ends. `http.Server.Shutdown` never
-  closes an active connection, so Stop returned at the deadline and left
-  the stream's handler, seat and bus subscription running. Stop still
-  returns the context's error when it had to close connections.
-- A kiln journal append that fails part way (a full disk, a failed
-  fsync) no longer corrupts the journal. The fragment stayed in the
-  file, the next append completed it into a line of invalid JSON, and
-  the next boot refused to replay the session. The failed append's bytes
-  are now cut back off; if that fails too, appends are refused until
-  restart. See [kiln](framework/docs/content/kiln.md).
-- `world_get` with path `_plans` returns a copy of the plans. It
-  returned the session's own map, encoded after the read lock was
-  released, so a concurrent `propose_plan` or `approve_plan` could crash
-  kiln with a concurrent map write.
-- `gofastr migrate force` takes exactly one version, parsed whole.
-  `force 3x` read 3 and marked migration 3 applied without running its
-  SQL, and with two versions the last one won. See
-  [migrations](framework/docs/content/migrations.md).
-- **BREAKING: `gofastr sdk` refuses an entity whose `client.d.ts` type
-  name is already declared.** The name can be taken by the runtime
-  (`Resource`, `Client`, `CursorPage`, and the other runtime types) or
-  by another entity (`order_input` beside `order`'s `OrderInput`). The
-  second declaration used to ship beside the first, so the client failed
-  to compile or TypeScript merged the two interfaces. Rename the entity.
-  See [SDK](framework/docs/content/sdk.md).
-- `App.Shutdown` tears down once. A second call found the server
-  already detached and stopped every battery again; called concurrently
-  (a signal handler plus a deferred Shutdown), it closed batteries under
-  requests the first call was still draining. A later or concurrent call
-  now waits for the first to finish, or for its own context to end. See
-  [deploy](framework/docs/content/deploy.md).
-- `App.Shutdown` no longer restarts the process modules it drains. The
-  supervise loops kept running and read each drained exit as a crash,
-  so they started a new child during or after shutdown. The drain now
-  closes the supervisor first, and runs before batteries stop rather than
-  after, so a child's in-flight reverse calls still reach them. A child
-  still starting when the supervisor closes is killed instead of
-  installed. See
-  [process modules](framework/docs/content/process-modules.md).
-- An entity, view or routine declared from a module's or battery's
-  `Init` is migrated and seeded. Start ran its only migrate-and-seed pass
-  before `Init`, so the table never existed: Start succeeded and the
-  module failed at its first query. Start now migrates and seeds again
-  once `Init` has declared something new. A host binary's `migrate
-  generate` verb calls `app.InitPlugins()` before `app.MigrationPlan()`
-  to include them. See [modules](framework/docs/content/modules.md).
-- A process module that stops reading stdin no longer hangs shutdown,
-  or a disable or upgrade drain. The drain wrote `module.drain` before
-  it closed stdin or started the kill timer, and that write blocked on a
-  full pipe whatever its context said; a stuck runtime drain kept the
-  module in Draining for good. The budget now runs from the drain call
-  and the kill ends the write. The call waits at most half the budget
-  for an answer, so a child that never answers still has time to exit
-  at EOF. `moduleproto.Peer.Call` also returns once its context ends,
-  the peer closes or the peer faults, even while its request write is
-  blocked; the write keeps the call's inflight slot until it returns.
-  See
-  [process modules](framework/docs/content/process-modules.md).
-- A process module whose host peer faulted now restarts. A malformed,
-  over-cap or unsolicited frame left the child running in `Ready` while
-  every call to it failed, because nothing watched the peer's fault. The
-  supervisor now kills the child on a fault and counts it as a crash, so
-  the module backs off, restarts, and opens its circuit if it keeps
-  faulting. See
-  [process modules](framework/docs/content/process-modules.md).
-- **Signal controls work inside a modal, drawer or popover.** The
-  runtime's signal delegate skipped widget roots, and the widget's own
-  listener handles only `data-cui-rpc` and close, so
-  `data-cui-signal-set`, `-inc` and `-toggle` did nothing there:
-  `ui.Tabs` in a drawer never switched and a `headless.Button` with a
-  signal action was dead. On a node that also carries `data-cui-rpc`,
-  the signal mutation wins inside a widget as it does outside one. See
-  [reactivity](framework/docs/content/reactivity.md).
-- **A superseded navigation no longer destroys a loading region's
-  original content.** When a second click replaced a navigation whose
-  `data-cui-loading` content was showing, the first navigation dropped
-  the hidden nodes it had parked, so a second navigation that then failed
-  or was aborted left the region on the skeleton, and its input values,
-  listeners and island state were gone. The newer navigation now takes
-  the parked nodes over, and a region no apply replaced gets them back.
-  See [layouts](framework/docs/content/layouts.md).
-- **A second click no longer clears the first click's busy marks off
-  the regions both navigations change.** The superseded navigation's
-  cleanup removed `aria-busy` from every region it had marked, so the
-  outlets and slot the winner had marked read as idle while its request
-  was still in flight. Each mark now records the navigation that set it,
-  and only that navigation clears it.
-- **A state field with no `Default` starts at its first `Initial` value.**
-  A create or upsert that left the state out stored NULL, a state no move
-  starts from, so the record could never move, and a Required state field
-  failed every entityui and admin create, since the form never sends the
-  state. Define now sets the field's `Default` to that value. See
-  [states](framework/docs/content/states.md).
-- **An in-process include filter is read as written.** `TypedQuery.Include`,
-  `GetOne` and `ListAll` pasted the include names into a URL unescaped, so a
-  filter value with a space (`comments(body=hello world)`) panicked, a `+`
-  matched a space and a `#` cut the rest of the filter off.
-- **A redelivered inbound webhook job for a processed envelope does not
-  run the handler again.** A crash before the queue's ack, or a lease
-  expiry under a slow first run, redelivered the job, and `ProcessInbound`
-  called the business function a second time. BREAKING:
-  `MarkEnvelopeProcessing` on both bundled inbound stores returns
-  `(bool, error)`, false when it marked nothing. See
-  [webhooks](framework/docs/content/webhooks.md).
-- **A DI constructor can resolve the services it needs.** The container
-  held its lock while a constructor ran, so a factory that called
-  `Resolve` or `Inject` blocked every container call for good. A
-  constructor now runs outside the lock, still once per type: a second
-  caller waits for the first and shares its value, and a constructor
-  that panics releases the waiters with an error. A constructor that
-  needs its own type still waits on itself.
-- **The documented notify wiring sends without an error.** The examples
-  in the notifications guide, the package doc and the agent recipe set a
-  template for one channel while registering another, so every `Send`
-  returned `no template for ("order.shipped", "log")`, after the email
-  had already gone out. Each now sets a template per channel, and the
-  guide says a `Send` error can follow other channels' delivery. See
-  [notifications](framework/docs/content/notifications.md).
-- **A static export keeps the app's `_headers` and `_redirects`.** The
-  build refused a static-dir (or static FS) `_headers`, and a
-  `_redirects` when the app had redirects, as if each were a rendered
-  page, so the app's caching headers and legacy redirects never reached
-  the host. The app's file is now appended after the generated rules,
-  which stay first. A `Builder.ExtraDirs` copy is still refused. See
-  [static export](framework/docs/content/static-export.md).
-- **BREAKING: a process module's artifact upgrade waits for its own
-  migrations.** The upgrade kept the previous artifact's
-  `MigrationsAppliedAt`, so a new version that added tables reached Ready
-  against the old schema. A new artifact digest now clears the stamp;
-  the supervisor drains the module and holds it in `InstalledDisabled`
-  until the migration coordinator runs for the new artifact, and `Apply`
-  refuses to stamp a row that has moved to another artifact. Run the
-  coordinator as part of every module deploy. See
-  [process modules](framework/docs/content/process-modules.md).
-- **A panicking presence hook no longer ends the process.** The
-  heartbeat's expiry sweep called the `SetOnPresenceChange` callback
-  with no recover, so an app hook that panicked on a departed remote
-  roster crashed the replica. The remote-roster merge and the fanout
-  `stop` called it bare too, so one panic skipped the topics after it.
-  Every path now recovers and logs per topic, as the local join and
-  leave paths already did. `recovercallback` now follows a callback
-  read through a package-local accessor, the spelling that hid the
-  heartbeat site. See [presence](framework/docs/content/presence.md).
-- **`ExportData` streams each table instead of holding it in memory.**
-  The export collected every page of a table into one slice, then built
-  the whole `.ndjson` file in a buffer before writing it, so
-  `WithExportPageSize` bounded nothing and a large table could exhaust
-  memory. Each page now reaches the file, hashed on the way, before the
-  next is read. The archive format is unchanged. See
-  [data export](framework/docs/content/data-export.md).
-- **Back and Forward through a layout with outlets restore the page's
-  own signals.** The envelope navigator seeded its cache entries with
-  the `route.*` keys alone, so Back to the first page kept the quantity
-  the page you left had set, a page re-captured on leave lost the seed
-  its own answer carried, and a fetched whole document (a cross-chain
-  swap or a static host's answer) applied its route keys at most.
-  It now reads the `#gofastr-signals-page` names as the plain navigator
-  does, and a re-captured page keeps the seed it arrived with. Globals
-  keep the value the user gave them. See
-  [signal store](framework/docs/content/signal-store.md).
-- **A navigation answered 200 with a body that is not HTML no longer
-  blanks the page.** The navigators refused a non-HTML body only on an
-  error status, so a 200 `text/markdown` or JSON answer swapped an
-  empty `<main>` in, or left the address bar on the link. Any answer
-  not typed `text/html` now toasts naming its status, the URL goes back
-  and the page stays, an untyped 200 included. On the site, the docs
-  pages' links to sibling pages (`a2a.md` → `/docs/a2a`) and to repo
-  files (`../../../battery/admin/` → the GitHub source) are rewritten,
-  so they no longer land on the raw-markdown route or a 404. See
-  [core-ui/ARCHITECTURE.md](core-ui/ARCHITECTURE.md).
-- **Back to a visit's first page keeps a shared nested layout.** On a
-  page with no outlets, `/group/a` → `/group/b` → Back replayed the
-  first page's cache entry, keyed at `<main>`, over the group layout:
-  its DOM was rebuilt and lost its listeners and typed input. The
-  replay now applies only the entry's cell for the deepest layer both
-  pages share, with the entry's page metadata and page signals. See
-  [core-ui/ARCHITECTURE.md](core-ui/ARCHITECTURE.md).
-- **Email headers that are not ASCII are encoded.** The SMTP sender
-  wrote a localized `Subject` (`¡Confirma tu correo!`), a display name
-  in `From`, `To` or `Cc`, and an attachment filename as raw UTF-8,
-  which a relay without SMTPUTF8 may reject or mangle. They now go out
-  as RFC 2047 encoded words and RFC 2231 `name*=` / `filename*=`
-  parameters; ASCII values keep their bytes. See
-  [email](framework/docs/content/email.md).
-- **`Unique` set or cleared on an existing column reaches the schema.**
-  Only `CREATE TABLE` and `ADD COLUMN` wrote a field's uniqueness, so a
-  column made `Unique` later kept accepting duplicates, and clearing it
-  left the constraint. Boot now creates `<table>_<column>_key` when no
-  single-column unique index covers the column; rows that already repeat
-  a value fail the boot with an error naming the column. `migrate
-  generate` records each table's unique columns in the snapshot
-  (`unique_columns`) and creates or drops the index; on SQLite a clear
-  rebuilds the table. See
-  [migrations](framework/docs/content/migrations.md).
-- **`scripts/pr-review-findings.sh --gate` reads every review thread.**
-  Its GraphQL query fetched the first 100 threads with no cursor, so an
-  open thread past them passed the gate. It now pages through all of
-  them and counts one line per open thread.
-- **Writing a table's default schema into `Table` no longer drops it.**
-  After `widgets` became `main.widgets` (SQLite) or `public.widgets`
-  (Postgres), `migrate generate` read the table as new and the recorded
-  one as removed, and wrote a `CREATE TABLE IF NOT EXISTS` (a no-op)
-  followed by `DROP TABLE widgets`, which took the rows. The two
-  spellings are now one table, and the change generates nothing. See
-  [migrations](framework/docs/content/migrations.md).
-- **`migrate generate` finds the children of a schema-qualified SQLite
-  table.** A SQLite foreign key names its parent without a schema, and
-  generate compared that bare name with the parent's qualified `Table`,
-  so it saw no child. Dropping `main.ap` and its child together dropped
-  the parent first, and the migration failed with `FOREIGN KEY
-  constraint failed` while the child held rows. The rebuild guards that
-  read the same references missed them too, and a bare reference in
-  `aux.b` was read as one onto `main.a`. A bare parent now resolves into
-  the child's schema.
-- **A generated app stops when auth fails to start.** The app generator
-  emitted `authMgr.Init(fwApp)` and dropped its error, so a production
-  app with `JWT_SECRET` unset served its screens with no `/auth/login`.
-  The generated `app.go` now exits with Init's error. Regenerate, or
-  wrap the call yourself in an app you own. See
-  [app specs](framework/docs/content/app-spec.md).
-- **A generated `entity_form` posts to the entity's table and offers its
-  related records by key.** The form submitted to `<api_prefix>/<entity>`
-  while the routes mount at the table, so an entity with `table:` set
-  answered 404, and the generated e2e test called the same wrong path.
-  A relation select fetched its target by entity name and gave each
-  option the row's `id`; a target with `primary_key: [currency_code]`
-  has no `id`, so every option posted `undefined`. The select now reads
-  the target's key column from its table's route. Regenerate to pick it
-  up. See [app specs](framework/docs/content/app-spec.md).
-- **A generated app's Sign out, login and signup forms follow
-  `app.auth.base_path`.** The battery mounted its routes at `base_path`,
-  but the generated Sign out button posted to `/auth/logout`, so signing
-  out failed and the session stayed. The `login_form` and `signup_form`
-  defaults and the generated e2e test's login named `/auth` too. They now
-  post under `base_path`. BREAKING for app specs: `base_path` must be an
-  absolute path with no trailing slash, such as `/account`, and
-  `gofastr generate` refuses `/auth/`, `auth`, `//host`, `/a//b` and
-  `/..`. See [app specs](framework/docs/content/app-spec.md).
-- **A strict OpenAPI validator accepts list responses.** The list
-  route's 200 is `oneOf` `ListResponse` and `CursorPage`, which had no
-  required keys, so every list body matched both and `oneOf` refused it.
-  `ListResponse` now requires `data`, `total`, `page`, `perPage` and
-  `totalPages`, and `CursorPage` requires `data`, `cursor` and
-  `hasMore`. The generated `client.d.ts` typed `CursorPage.total` as
-  always present; cursor mode never sends it, so it is optional now. With
-  `strictNullChecks`, code that read it as a number now gets a type
-  error instead of `undefined` at run time.
-  See [cursor pagination](framework/docs/content/cursor-pagination.md).
-- **The OpenAPI spec lets an optional field be `null`.** The route takes
-  `null` for an optional field and stores it, so reads return it, but
-  the spec typed the field `string` (or `integer`, and so on), and a
-  strict validator refused the write and every read of the row after
-  it. An optional field's type is now `[T, "null"]` and its enum lists
-  `null`; a required field, a generated value and a key column stay
-  non-null. The create schema's state field under enforced states stays
-  non-null, as the route refuses a null state there; the MCP create
-  tool offered one and no longer does. `gofastr generate cli
-  --from-openapi` reads a `[T, "null"]` type as `T`; it made such a
-  field a string flag. See [core packages](framework/docs/content/core-packages.md).
-- **`migrate down` refuses a migration that has no Down.** It ran the
-  empty Down, which succeeds, and deleted the tracking row, so the
-  version read as pending while its Up's changes stayed and the next
-  `up` ran it again. `Down` now returns `ErrNoDown` naming the version
-  before it rolls back anything. See [migrations](framework/docs/content/migrations.md).
-- **A SQLite table rebuild keeps the table's triggers.**
-  `ApplySchemaDiffWithOptions` rebuilds a SQLite table for a retype or a
-  key change, and boot does for a key change. The `DROP TABLE` took the
-  table's triggers with it: the live apply put none back, and boot put
-  back only the declared routines, so an audit trigger stopped firing
-  with no error. Both now recreate the table's triggers right after the
-  rebuild, in the order they were made, with any column rename earlier
-  in the change set kept in their bodies. See
-  [migrations](framework/docs/content/migrations.md).
-- **A refreshed or shared pane link opens the pane with its content.**
-  Back and Forward re-clicked the keyed trigger, so its RPC filled the
-  pane, but a page load only opened the pane on its generic content. A
-  load now replays the trigger the same way, without a history entry.
-  Both match the trigger by key and pane: one key could label a
-  record's view and its edit trigger, and the first one in the page
-  opened. See [pane host](framework/docs/content/pane-host.md).
-- **A cancelled harness turn no longer cancels every turn after it.**
-  `CancelTurn` cancelled the engine's root context, which every turn
-  starts from, so after one cancel (even one sent while idle) each new
-  turn began already cancelled. It now ends the running turn alone. A
-  turn cancelled mid-stream or while connecting ends with reason
-  `cancelled`, not `error`. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **A harness session export holds every event.** The export read the
-  log in one `EventsSince` call, which the SQLite store caps at 10,000
-  rows, so a longer session exported a bundle missing its tail with no
-  error. It now pages through the log until a page comes back empty.
-- **A heavy-JS plugin mounts after a client-side navigation.** The
-  plugin host broker scanned for `data-fui-plugin` markers only at boot
-  and tore down every instance on `gofastr:navigate`, so a page reached
-  by navigation or an island swap showed the fallback forever, and a
-  plugin in a retained layout region was destroyed. The broker now
-  mounts markers as they arrive and tears down only the instances whose
-  marker left the DOM.
-- **A `ShowWhen` field draws on an entity with no States.** The record
-  form compared the condition's field with the States field before
-  checking the entity had States, so any `ShowWhen` on such an entity
-  panicked and the create and edit forms showed "Couldn't load this
-  section".
-- **A create form sets a required key the caller assigns.** entityui
-  and the admin treated every one-column primary key as server-owned and
-  left it off the create form, so an entity keyed on a required `code`
-  with no generator failed validation on every create. A `Required`
-  one-column key with no `AutoGenerate` now draws as an input on create,
-  read-only after, and blank on a Duplicate, the way a composite key's
-  columns do. See [entityui](framework/docs/content/entityui.md).
-- **Removing a filter chip keeps the other terms' meaning.** The list
-  rebuilt the filter from the kept chips without parentheses, so
-  removing `active = true` from `(status = "open" or status = "paid")
-  and amount > 100 and active = true` left `status = "open" or
-  status = "paid" and amount > 100`, which matches every open row, and
-  "Every match" bulk actions acted on that wider set. A top-level `or`
-  also split into chips that were rejoined with `and`. Groups now keep
-  their parentheses in chips, in the query box and in nested terms,
-  and an `or` filter is one chip.
-- **Widgets open and poll on embedded screens.** The embed middleware
-  listed `/__gofastr/widget` as a runtime path, but widgets serve their
-  style, state and chrome from `/core-ui/widget/<name>/`, so it answered
-  403 to every one of them before the widget's own gate ran. Those three
-  routes now pass for a widget offered on the grant's surface page and
-  stay refused for a widget scoped elsewhere, whatever session gate it
-  carries. New `(*embed.Host).SetWidgetReach` takes the check;
-  framework/uihost installs it from the widget registry.
-- **A custom 404 screen built on `component.ContextOnly` renders its
-  body.** The `WithNotFoundScreen` adapter called `Render`, which
-  `ContextOnly` answers with "", so the page body was empty; it now
-  dispatches `RenderNotFound`, then `RenderCtx`, then `Render`. An app
-  with no root layout ignored the configured screen and served the
-  built-in body; it now renders the screen in the bare `<main>`, falling
-  back to the built-in body when the screen panics.
-- **macOS deep links reach the app.** The darwin shell registered its
-  GetURL handler for the Apple Event code `'GURT'` instead of `'GURL'`,
-  so a URL on the app's scheme opened from a browser or `open` never
-  reached `Config.DeepLink`.
-- **The `window` capability acts on the calling window.** `title`,
-  `setTitle` and `snapshot` always used the main window, so a Settings
-  page that mirrors `document.title` through `setTitle` renamed the main
-  window, and a secondary window's `snapshot` returned the main window's
-  pixels. A call from a window that has closed now answers `not_found`.
-- **A file picker keeps the user's choice however long they take.**
-  The macOS open, save and folder panels gave up after 10 seconds while
-  still on screen, and on every platform the app's 30-second request
-  timeout and 60-second write timeout cut a bridge call short, so a
-  path picked after that was never granted or never reached the page.
-  The call route now has an 11-minute budget, and the macOS panels wait
-  10 minutes like the permission alert.
-- **BREAKING: pgvector replicas share one keyword leg.** `Open` filled a
-  `MemoryKeyword` from the table once, so a document written through one
-  replica never reached another replica's hybrid keyword leg until that
-  replica restarted. `PgVectorStore.Keyword()` answers the keyword leg
-  with Postgres full-text search over the same table, and `Open` refuses
-  `MemoryKeyword` with a `PgVectorStore`. Replace
-  `Keyword: semantic.NewMemoryKeyword()` with `Keyword: store.Keyword()`;
-  [semantic-search.md](framework/docs/content/semantic-search.md) has the
-  matching rules and the GIN index for a large table.
-- **BREAKING: a pgvector table refuses a second embedding model.** A
-  pgvector column fixes the dimension only, so an index opened with a new
-  model of the same dimension ranked old and new vectors as one space;
-  the file-backed store already refused that. `EnsureSchema` now creates
-  `semantic_models`, `Open` records the table's model and dimension and
-  returns `*ModelMismatchError` for another while the table holds rows,
-  and each write checks the record in its own transaction. An emptied
-  table takes the new model. `Open` before `EnsureSchema` fails with an
-  error naming it.
-- **`webhook.Bridge` queues one delivery per event across replicas.** With
-  a fanout attached, every replica re-emits the events of the others, and
-  each replica's bridge queued its own delivery under a fresh id, so an
-  endpoint behind N replicas received N copies of each change. The bridge
-  now skips events that arrived from another replica (`event.IsRemote`);
-  the emitting replica queues them into the shared store.
-- **SMTP login works against relays without CRAM-MD5.** `SMTPSender`
-  tried CRAM-MD5 first and fell back to PLAIN on the same connection, but
-  `net/smtp` closes the connection when a relay refuses a mechanism, so
-  relays offering only PLAIN and LOGIN (SES, Gmail) never authenticated
-  and every send failed. The sender now picks one advertised mechanism
-  (CRAM-MD5, then PLAIN, then LOGIN, which Office 365 offers alone) and
-  makes one attempt. LOGIN runs only over TLS or to localhost, as PLAIN
-  does.
-- **A node-tree `textarea` shows its value.** `core-ui/noderender` built
-  the element with no content and passed `value` through as an attribute,
-  which a textarea ignores, so an edit form drawn from a node tree (Kiln,
-  an app spec's raw `textarea` block) showed an empty box and saving it
-  blanked the field. `value` (or `text`, then `content`) is now the
-  element's text.
-- **`kiln agent` exits cleanly when its serve fails to start.** A serve that
-  died before answering (an unopenable journal, a bad flag) made the launcher
-  sit until the 10-second readiness poll ran out and then abort with Go's
-  "all goroutines are asleep - deadlock!" and a goroutine dump. It now prints
-  the serve's error and exits 1 at once.
-- **A Kiln seed row without an id gets one.** `add_seed` inserted only the
-  row's own keys, so a row with no `id` stored a NULL primary key (SQLite
-  allows NULL in a `TEXT PRIMARY KEY`) and the row could not be fetched,
-  edited, deleted or referenced; `created_at` and `updated_at` stayed NULL
-  too. Seeds now fill an omitted or null UUID id and timestamps the way a
-  CRUD create does, and keep any value the row gives.
-- **Kiln's `reset_session` and `undo` drop tables linked by foreign keys.**
-  The rebuild dropped tables in name order with foreign keys on, so a parent
-  table with linked rows (`authors` under `books`) refused the drop; the
-  failure was logged, the reset answered OK, and re-adding the entities
-  served the old rows. The drops now run with foreign keys off on one
-  connection that is set back before it returns to the pool, and a rebuild
-  that still fails is reported by `reset_session`, `undo` and boot.
-- **Kiln's ACP agent remembers earlier prompts in a session.** Each prompt
-  sent the provider only its own text, so a follow-up such as "now add a
-  title field" reached a model that had never seen the request before it.
-  A session now keeps its conversation, tool calls and results included,
-  and runs one prompt at a time even when a second connection loads it. A
-  tool call that a cancelled prompt never ran gets a `cancelled` result,
-  so the next request never carries a call without its result.
-- **Kiln's `delete_field` and `update_entity` change the live table.**
-  Kiln migrated additively, so a deleted required field kept its
-  `NOT NULL` column and every later create failed. A dropped field's
-  column now leaves the table. A field that is made optional or no longer
-  unique, or a column SQLite cannot drop in place, rebuilds the table
-  with its rows. Rows the rebuilt table refuses refuse the edit and
-  leave the table as it was.
-- **A Redis worker that dies inside `Dequeue` no longer loses the job,
-  with a client that implements the new `queue.PopRecorder`.** `Dequeue`
-  popped the job and wrote the processing entry in two round trips, and a
-  worker killed between them left the job on no list. `RPopHSet` (a
-  four-line Lua script, in [queue](framework/docs/content/queue.md#optional-poprecorder))
-  records the job as it pops it, and `Reclaim` puts back a record older
-  than the visibility timeout. A client without it behaves as before.
-- **A cron schedule that never fires no longer enqueues on every tick.**
-  For a spec like `0 0 30 2 *` (February 30), the next run was the zero
-  time, which is always due. `Register` on both schedulers now refuses a
-  spec with no firing in the next five years, and an in-memory schedule
-  whose next firing lies past that search stops and logs a warning.
-- **An event-bus unsubscribe releases the handler, and cron catch-up holds
-  only the ticks it keeps.** Cancelling a `Subscribe` left the handler in
-  the slice's backing array and kept an emptied event type in the map, so
-  a long-lived bus kept every cancelled SSE closure alive. A durable cron
-  schedule waking after an outage collected every missed tick before
-  trimming to `MaxCatchUpOccurrences`; it now keeps a ring of that size.
-- **Sent email carries `Date` and `Message-ID`, and the dev log scrubs
-  every line.** `SMTPSender` wrote neither header, which direct delivery,
-  threading and dedupe need. Each message now gets a `Date` and a random
-  `Message-ID` on the sender's domain; a `Headers` entry of either name
-  replaces it. `LogSender` printed bodies and attachment names raw, so an
-  escape sequence in a template reached the terminal.
-- **Removing a routine with no `Down` is refused instead of writing an
-  empty migration.** `GeneratePlan` wrote a migration of only `;` and
-  advanced the snapshot, while the routine stayed in the database. It
-  now returns an error naming the routine. Declaring it again with a
-  `Down` and generating records the drop, and the removal then carries
+
+- **`LineChart.Reference` is drawn when it lies above or below the data.** The
+  chart's range now takes the reference value in.
+
+- **A kept trace has the steps that finished under a span still open when the
+  request ended**, their SQL and their error with them. After a request
+  timeout the trace held the request's span alone, and its error was the bare
+  "Gateway Timeout". Requests that continue one trace each keep their own
+  steps.
+
+- **A generated app no longer seeds a table again when `read_scope`, a soft
+  delete or an owner field hides its rows.** A later start added the seed rows
+  a second time, or stopped on a unique column.
+
+- **`gofastr validate` refuses two seed references the app would fail on:** one
+  to a row the target's `read_scope` hides, and one that names a generated
+  `id`, which the app replaces.
+
+- **`gofastr verify` counts a guard added with `Use`** for the routes and groups
+  under it, so `GOFASTR1902` no longer reports them. A `Use` written after a
+  route counts only when no `return` lies between the two.
+
+- **Contributors: the merge gate checks T3 Code's `pull_request_merge` tool**,
+  and the CI package shard script fails when its partition step fails or drops
+  a package.
+
+- **`gofastr pack` and `--add` stop on any entity setting they cannot read**
+  instead of leaving it out. `MultiTenant`, `TenantField`, `SoftDelete`,
+  `OwnerField` or `CrossOwnerRead` held in a constant or variable came back
+  unset, so an app generated from that spec showed every tenant's or owner's
+  rows. `Hidden`, state move permissions and every other setting had the same
+  gap. The error names the entity, the setting, and the file, line and column:
+  write the value inline. Entity files from before settings were grouped
+  (`OwnerField` directly on `EntityConfig`) are refused too. If you packed an
+  app that holds settings in constants, check that spec against the app. See
+  [`gofastr pack`](framework/docs/content/cli.md).
+
+- **`gofastr pack` stops on a screen role or other access limit it cannot
+  read.** `authPolicy("/login", bossRole)` packed without the role, and a screen
+  with any other policy, such as `WithPolicy(membersOnly)`, packed as public. A
+  nav item's `Roles` and the admin's `AdminRole` in a constant came back unset.
+  Pack also stops on `Authorize`, `Entities`, `InviteOnly` and `DefaultRoles`,
+  which the app spec cannot hold, and on `WithPublicOpenAPI()` under an `if`. The
+  error gives the file, line and column. If you packed an app that uses any of
+  these, check that spec against the app. See
+  [`gofastr pack`](framework/docs/content/cli.md).
+
+- **A Mac desktop app with updates turned on no longer opens ten seconds
+  late.** With `Config.Update` set, the window waited out a ten-second timeout
+  on every launch, and the version an update replaced stayed beside the app as
+  `<Name>.app.old`. The window now opens at once and the next launch removes
+  that copy. Rebuild your app to get this.
+
+- **A click pressed while a page was still animating in is no longer lost.** With
+  view transitions on, pressing the mouse during the animation and letting go
+  after it did nothing. The click now reaches what is under the pointer.
+
+- **Discard after Back always leaves the page.** If the reader answered the
+  unsaved-changes dialog before the browser had put the page back, usually on a
+  slow device, Discard dropped the edits but stayed where it was.
+
+- **A refused reorder no longer leaves a wrong order on screen.** If a
+  `SortableList` save failed, or a conflict refreshed the rows, while the
+  keyboard held another row, the list went back to the refused order. It now
+  shows the order the server has. After a failed save you still hold the row.
+
+- **`ShowFolder` works on an `.app` on macOS.** It answered `internal`
+  instead of opening the folder in Finder.
+
+- **Seven component fixes from manual testing** (#1217):
+  - `ui.DetailList` wraps long values such as URLs instead of running past its box.
+  - `ui.Tag` keeps one height on touch screens, dismissible or not. The × still takes
+    a 44px tap, and that area no longer changes the chip's size.
+  - `ui.Gauge` keeps its reading clear of the arc. A reading too long to fit goes
+    below the dial.
+  - `ui.Lightbox` has a close button, and a click anywhere beside the image, caption
+    or toolbar closes it. The caption is white, so it reads on the backdrop in light
+    mode; `--ui-lightbox-caption-fg` changes it.
+  - `ui.Gallery` overlay captions let a click on the empty part of the bar open the
+    image. The words stay selectable.
+  - `ui.CommentThread` keeps its indent and thread line visible on phones.
+  - `ui.DrawerBar` puts its close button after its other controls, before `Actions`.
+
+  `headless.Gallery` now wraps each caption's text in a `<span>`, and
+  `headless.LightboxViewerProps` gains `Close` and `CloseIcon`.
+
+- **Component fixes from a second round of manual testing** (#1200):
+  - `ui.TagInput` splits typed and pasted commas into tags, on phone keyboards too.
+  - `ui.FileUpload` and `ui.FileDropzone` refuse a file outside `Accept`, picked or
+    dropped. If you list only MIME types, add the extensions (`.csv,text/csv`):
+    Windows can report a CSV as a spreadsheet. A file the browser cannot name a
+    type for passes a MIME type, so the server must still check files.
+    The message is a new phrase, `ui.fileUpload.wrongType`: add it to your own
+    translations.
+  - Choosing another file clears the error the server left on the field. The message
+    about a refused file now stays on a form the server has refused before.
+  - Going back to a page left in fullscreen shows it closed and lets it scroll.
+    `ui.Workbench` scrolls by touch in fullscreen, and a `ui.PaneHost` drawer no
+    longer covers the exit button.
+  - `ui.BackToTop` keeps working after Back and Forward.
+  - `ui.Resizable` marks only the preset you chose when several hit the same limit.
+  - The Selection and DataTable guides use `ui.ButtonSecondary` in the floating bar.
+    Do the same in yours: a primary button there can have the bar's own colour.
+  - `ui.TabNav` no longer shows a stray scrollbar.
+
+- **A generated app's tests no longer fail when another program takes their
+  port.** The server in `e2e_test.go` and `axe_test.go` now picks its own. Your
+  copies are yours to keep: `gofastr generate app gofastr.yml --force` rewrites
+  them along with the rest of the scaffold, so commit first.
+
+- **`gofastr verify` gives advice that compiles, and misses less.** Its rule
+  texts named functions that do not exist, such as `auth.BFF` and `ui.Toast`.
+  An app that wires auth with `auth.WithBFFPosture` is no longer told that auth
+  is not wired. `GOFASTR2002` now recognises the svix SDK and the `/v2` and later
+  versions of the modules it knows. Importing `battery/email` turns off only
+  the HTML page check (`GOFASTR2007`) in that file, so a file that also handles
+  sessions or uploads by hand can report new findings.
+
+- **A metric band of five or six items on a phone has no border on its outer
+  edge.**
+
+- **Two copies of one inbound webhook that arrive together run once, not twice.**
+  This needs a `Queue`, a `DedupeKeyFunc` and `SQLInboundStore` or
+  `MemoryInboundStore`. A delivery for which `DedupeKeyFunc` returns an empty
+  key is not checked for copies. A second delivery that arrives while the first is still
+  being queued now gets a 503 with `Retry-After`, and so does a first delivery
+  whose dedupe claim could not be committed. Senders that retry on 5xx need no
+  change. A custom `InboundStore` works as before, so two copies that arrive
+  together can still both run. Older replicas do not know these claims, so
+  replace them all in one deploy. Before a downgrade, pause the sender, let open
+  requests finish, and let the newer workers empty the inbound queue. After one,
+  do not replay inbound jobs that failed on the newer version. The older version
+  can run a delivery that a retry already replaced.
+
+- **A Postgres queue in a named schema keeps its scheduler tables on upgrade.**
+  Long `schema.table` names were cut differently before. Existing schedules,
+  occurrences, leases and indexes stay under the names they have. A new install
+  uses the new names, so rolling it back to an older release starts that
+  release's scheduler on empty tables.
+
+- On macOS, a click on the Dock icon shows a desktop app's hidden main window or restores a
+  minimised one. It did nothing while the window was hidden, which is where
+  `Tray.CloseHidesWindow` puts it.
+
+- On macOS, a desktop app's first notification waits up to ten minutes while the person
+  answers the system's permission question. It was lost after ten seconds. Cancel the context
+  you pass to `Notify` to stop waiting sooner.
+
+- On macOS, commands that make the same lock file at the same moment no longer fail with "no
+  such file or directory". It affected restart requests to `gofastr dev`, writers of
+  `gofastr.settings.yml`, the screen generator and the semantic index.
+
+- **A save that comes back to its own page no longer jumps to the top.** A
+  `data-cui-spa` form (`ui.Form` with `SPA: true`) whose redirect names the
+  page it is on, under any query, leaves the reader where they were. A
+  redirect to another page still starts at its top. Nothing to change. See
+  [Server redirects](framework/docs/content/runtime-contract.md#server-redirects-after-intercept).
+
+- A nav link with `data-cui-match-prefix="true"` now stays current on the pages under
+  its href, the same as with an empty value. The runtime read `true` as the path to
+  match, so a Blog link lit up on `/blog` but on no post under it.
+
+- An agent that calls the harness over MCP with `wait: "turn"` gets the answer that
+  follows a failed tool call. The call used to end at the first error while the turn
+  went on. A turn that fails, is cancelled or loses its session now answers with an
+  error and the reason; it could come back as a finished answer with half the text.
+
+- A `ui.Themed` section inside `ui.ColorScheme(ui.SchemeLight, ...)` paints its light
+  colours on a dark page. It took the dark ones from any dark ancestor, even with a
+  light one nearer. The rule uses CSS `@scope`; a browser without it paints as before.
+
+- `@media (--dark)` rules in an owned style (`*.style.css`) stop at a
+  `ui.ColorScheme(ui.SchemeLight, ...)` section on a dark page. They applied inside it.
+  The app's style now also applies them in a dark section on a light page, as a layout's,
+  screen's or component's style did for owners inside one. For a dark section within an
+  owner's own markup, see "Dark mode" in [Theming](framework/docs/content/theming.md).
+
+- `gofastr validate` refuses a string or text field whose `pattern` is not a Go regular
+  expression, such as one with a look-ahead, and names the field. The app used to start
+  and then refuse every value of that field.
+
+- A sub-agent in the harness follows the `system` instructions that the calling model
+  gives it. OpenRouter and ZAI models were never sent them.
+
+- An answer that a model cuts off at its token limit ends its turn in the harness as
+  `length`. It was logged and shown as `complete`.
+
+- `gofastr harness --prompt` prints all of a long answer when something reads its output
+  slowly, such as a pager. Parts were missing with exit code 0, or the command never
+  ended.
+
+- A page with an HTML comment written `<!-->` or `<!--->`, or one that ends in `--!>`,
+  loads the stylesheets of all its components. Next to a `<template>`, such a comment
+  could leave some out.
+
+- An app that imports `framework/experimental/webmcp` from a published version now
+  compiles. The published module left out the package's polyfill file.
+
+- `gofastr remount` and `gofastr unmount` stop and name the file when a Go file that
+  imports the package does not parse. Remount used to delete the copy such a file still
+  imported.
+
+- `gofastr audit a11y --url` lists a page that answers a 4xx or 5xx as unreachable and
+  exits 1. It used to scan the error page and report it as clean.
+
+- `gofastr verify --fix` changes a cookie's `HttpOnly: false` or `Secure: false` to true
+  in place. It used to write the field a second time, which does not compile, and
+  reported success. It now runs `go vet` again after a fix, and exits 1 and names the
+  files when that fails.
+
+- An app with a many-to-many relation to an `Unmanaged` entity starts a second time
+  when that entity's table is named with its schema, or is longer than 63 bytes on
+  Postgres. `DiffSchema` no longer offers to drop and add foreign keys to such tables,
+  or to a table that two entities name in two ways, with and without its schema.
+
+- `gofastr generate screen --from-a11y` gives two tables with similar captions, such as
+  `Users` and `Users!`, different ids, and two options with one label different values.
+
+- Kiln names what to change, with a hint, in the cases that still answered "internal
+  error": an index named like a table, a many-to-many relation with a wrong target or
+  table, text ids under an `int` id, and a file field whose name storage cannot hold.
+  It also refuses a relation without an entity, an index without columns and a
+  `pattern` that is no regular expression; it took these without a word.
+
+- The `log_filter` tool says when it skipped a line over 1 MiB in the log file. A request
+  whose record was that long looked as if it had never been logged.
+
+- Kiln: an edit that is refused because of the rows leaves nothing behind in the
+  preview. The join table of a new relation, or the columns of an entity moving
+  into another table, stayed there until the next reload.
+
+- The refusal of a rename hint whose old name is in use again says that you can
+  remove the hint once the rename has run.
+
+- `gofastr validate` refuses a button link such as `/ /host`. The page that drew
+  it panicked. `ui.CheckLinkButtonHref` gives the reason a link is refused.
+
+- `gofastr validate` judges demo data as the app stores it. It refuses a whole
+  number in quotes below `min`, `..` in an image address and `"1.0"` beside `1`
+  in a unique decimal column. The first start on an empty database stopped at
+  each of these.
+
+- `kiln freeze --diff` lists every kind of edit. It called the world empty when
+  only the navigation, the theme or the middleware had changed. It also names
+  the JSON names the app really serves (camelCase) and prints no control codes
+  from the journal.
+
+- `kiln serve`, `mcp`, `acp` and `freeze` stop with exit code 2 at an argument
+  they do not know. `kiln freeze myapp` wrote to `build/` without a word, and
+  flags after such an argument were not read.
+
+- Kiln says what is wrong with an entity or a field it refuses, such as an enum
+  without values, a relation without a target or a `search_fields` entry that
+  names no field. It answered only "internal error" before.
+
+- An app logs a warning at its start for each foreign key you declared that the
+  database lacks, or holds with another target or `OnDelete`. A start adds none
+  to a table that is already there, and nothing said so.
+
+- `list -o table` of a generated CLI no longer ends the last page of a
+  `--cursor` list with "page 0/0, 0 total". With `--fields`, the table draws
+  only the columns the server answered with, `created_at` included, and no
+  blank ones.
+
+- `kiln freeze` writes `driver: postgres` for a database address in the form
+  `host=... dbname=...`. The generated app opened a SQLite file instead, or
+  `gofastr generate app` refused the spec that freeze had just written.
+
+- `gofastr validate` and `gofastr generate` warn about an endpoint whose handler
+  file has a name that Go builds on one system only, such as
+  `entities/refund_windows.go`. The app then failed to build elsewhere with
+  "undefined" for a handler that was there.
+
+- A program that ends well and leaves another one running no longer counts as
+  failed when it is a CLI plugin asked for its manifest, a command extension of
+  the code generator, a tool the service battery runs, or the generate step of
+  `kiln freeze`.
+
+- `gofastr migrate` says so when `DATABASE_URL` or `--db-url` holds a Postgres
+  URL with quotes or spaces around it. It took the address for a SQLite file and
+  answered "unable to open database file".
+
+- `gofastr validate` names the columns of a unique index that leaves out the
+  entity's owner when the index has no name. It said `field "" is unique`.
+
+- `kiln serve`, `kiln mcp` and `kiln acp` refuse an `--addr` that is not
+  `host:port` with exit code 2. With `--addr 8765`, `kiln mcp` ran without its
+  HTTP server and panel, and an empty address listened on a random port of every
+  network interface.
+
+- Kiln's chat no longer ends a turn with "-2 tools" when the agent reset the
+  session during it. The line counts the tools of that turn only.
+
+- `gofastr validate` refuses demo data whose relation names a row that is not
+  there, such as `plan_id: "@plans.name=Taem"`, and says which row, field and
+  value. It used to pass, and the generated app then stopped at its first start
+  with a foreign key error. The docs now describe how a
+  [seed row names another row](framework/docs/content/app-spec.md#seed-data-seed).
+
+- A CLI made with `gofastr generate cli --from-openapi` can
+  [download a file of any size](framework/docs/content/app-cli.md). It stopped
+  with an error at 1 MiB. The OpenAPI document must declare the answer's media
+  type, such as `text/csv`. Generate your CLI again to get this.
+
+- A generated `client.js` no longer calls another address for an id of `".."`,
+  `"."` or `""`. Deleting the member `".."` of an org sent
+  `DELETE /orgs/a/`. Such a call now
+  [throws a `TypeError`](framework/docs/content/sdk.md#common-mistakes) and
+  nothing is sent. Generate your SDK again to get this.
+
+- A CLI made with `gofastr generate cli --from-openapi` no longer sends your
+  token to the address of a webhook. On an operation whose body has a `url`
+  field, `--url https://example.com/hook` was taken as the server, and the call
+  went there. It is now refused, as is a call without a required body field that
+  has no flag of its own; the
+  [command's help](framework/docs/content/app-cli.md) lists those fields.
+  Generate your CLI again to get this.
+
+- A generated app on SQLite finds the right rows when it compares a `date`
+  field with a `time.Time`. `Eq` and `Gte` missed the rows of that day and `Lt`
+  returned them. Generate the app again: a date field's typed column is now made
+  with [`framework.NewDateColumn`](framework/docs/content/entity-declarations.md),
+  which compares by day. On Postgres too, a time now stands for the day its own
+  clock shows, not the day in UTC.
+
+- When a page or the app settings changed under an edit, Kiln tells the agent to
+  call `world_get` with the page's path. It named a URL that an agent on
+  `kiln mcp --no-http` does not have.
+
+- `kiln freeze` carries a callout's text, a card's title and description and a
+  hero's buttons into the app, whichever name the page used for them. It dropped
+  them without a word. It now prints a warning for each part of a block that
+  `gofastr.yml` cannot hold, such as a
+  [card's link](framework/docs/content/kiln.md#graduating-to-owned-go).
+
+- On Postgres, a migration that changes a table's key while another table
+  renames columns in a chain (`b` to `c` and `d` to `b`) keeps the foreign key on
+  the right column. It landed on `c` without an error.
+
+- A column that is both a `schema.Relation` field and an `entity.BelongsTo` gets
+  one index statement in a generated migration instead of two, and `DiffSchema`
+  can rename it: SQLite refused with "index already exists", and on Postgres the
+  change could not be undone.
+
+- A generated app adds an entity's demo data in one step. When a row failed on
+  the first start, the rows before it stayed, and every later start saw a table
+  with data and left out the rest.
+
+- `kiln serve` exits with an error when its port is taken. It said "Kiln runtime
+  ready" with no server behind it, and an `--agent` could end up editing the app
+  of the Kiln that held the port. `kiln mcp` and `kiln acp` still work over
+  stdio then, say that the HTTP server and the panel are off, and
+  [start no agent](framework/docs/content/kiln.md).
+
+- `gofastr validate` and `gofastr generate` warn when a screen's name makes Go
+  leave its file out of the app, as with `smoke_test`. Its page answers 404.
+
+- An entity whose name ends in an operating system, a CPU type or `test`, such
+  as `user_windows`, is now part of the generated app. Go left its file out, so
+  there was no table and no route, without a message. In an app that still has
+  the old file, `gofastr generate --add` asks you to
+  [rename it](framework/docs/content/app-spec.md#additive-generation---add).
+
+- Two Kilns can no longer write one journal, which could leave a file neither
+  could open. The second is refused and told to use its own `--journal`.
+
+- The e2e test of a generated app no longer fails when the app's name holds an
+  ampersand, an apostrophe or a quote.
+
+- `gofastr validate` refuses a field whose `min` and `max` no value fits, such
+  as a negative `max` on a string. The app used to start and then refuse every
+  value sent for that field.
+
+- A `null` in a decimal column of a seed row no longer stops a generated app
+  from starting.
+
+- A database address that cannot be read, for example because of a `#` in its
+  password, no longer puts the password in the error that `gofastr migrate` or
+  a starting app prints or logs. The message says what to change in the
+  address.
+
+- `gofastr validate` refuses seed rows that belong to a user (`owner_field`)
+  when the app creates no admin to own them, and names the missing settings.
+  Before, such an app stopped at every start.
+
+- `gofastr validate` refuses seed rows the app's first start would refuse,
+  naming the entity, row and field: a required field left out, a unique value
+  used twice, a date or decimal that is none. A seed's `count:` now makes
+  values that fit the field's `min`, `max` and `unique`.
+
+- A command that worked is no longer reported as failed when it leaves a
+  program running, such as a dev server started with `&`: in the harness
+  Bash tool and hooks, in CLI plugins and in Kiln's agent turns. A command
+  that ended in time is also no longer called timed out because of that
+  program.
+
+- Kiln says which field is wrong when its type does not exist or its name
+  cannot be a column, and what is allowed, instead of "internal error". New:
+  `entity.FieldTypeNames()` lists the field types a declaration takes.
+
+- Kiln tells its agent where to read the ids of page elements, and no longer
+  says that `undo` and `reset_session` need an approved plan.
+
+- Kiln answers a field or entity name that already exists in another case
+  with a conflict that names it, instead of "internal error".
+
+- A coding tool connected to Kiln over ACP gets tool results as JSON. Before,
+  what `world_get` returned held Go memory addresses.
+
+- `gofastr.yml` refuses a number written in quotes or in words, for `min`,
+  `max`, `max_list_limit`, `limit` and `level`, and names the line. Before,
+  it was read as 0, so `max: "200"` made an app that refused every value.
+
+- A Kiln page with a card, callout or link button the design system refuses
+  now shows its other blocks. Before, one such block made the whole page
+  answer 500, although `add_page` had said ok.
+
+- `primitives stop` no longer leaves things behind. In a module with a single
+  program, its build wrote that program into the folder as a new file. And
+  when its tests ran past five minutes, the test programs kept running for up
+  to ten more, with their temporary files left on disk.
+
+- Two views with the same name, in any letter case, but different definitions
+  now stop the start of the app and `gofastr migrate generate` with an error
+  that names them. Before, one of the two was silently left out. The same view
+  declared twice is still created once.
+
+- A view whose `DependsOn` names another view with the default schema
+  (`public.v`, or `main.v` on SQLite) is now created after that view and
+  dropped before it. Before, the app could fail to start on Postgres.
+
+- The Kiln preview's database now follows every entity edit at once and keeps
+  the rows: deleting an entity, removing a relation, renaming a table, and
+  changing a field's type, default or the case of its name. Before, it stayed
+  wrong until a restart, and creating a record could answer 500. An edit the
+  rows do not allow now says which column to change. **BREAKING** if you call
+  `kiln/db.DropTable` yourself: it is gone, use `db.Converge`.
+
+- Kiln keeps a field's seed values when `update_entity` renames it only by
+  case, such as `title` to `Title`. Before, the next restart lost them.
+
+- A `gofastr.yml` with a `postgres://` `app.db.url` and no `app.db.driver` now
+  generates a Postgres app. Before, the app opened the URL as a SQLite file
+  while `gofastr migrate generate` wrote Postgres SQL. An address written as
+  `host=... dbname=...` with no driver is now refused.
+
+- An app whose many-to-many link column has a name over 63 bytes now starts
+  again on Postgres. Before, the first start created the tables and every
+  later one was refused, because Postgres had cut the name.
+
+- On Postgres, a primary key can now change between text and a number while
+  other tables reference it, both in files from `gofastr migrate generate` and
+  in `DiffSchema`. Before, the whole migration failed with a foreign key
+  error.
+
+- An index you change under the same name, by making it unique or moving it to
+  other columns, is now replaced by `DiffSchema`. When the new index lets rows
+  repeat that the old one refused, that needs `AllowDestructive`. Before, boot and
+  `DiffSchema` both left the old index in place without a message, so the
+  table went on taking rows the new index should refuse. Boot still drops
+  nothing, and now logs a warning for each unique index you declared that the
+  database does not enforce.
+
+- `gofastr migrate` refuses a `host=... dbname=...` database address when no
+  driver is named, instead of creating a SQLite file of that name and
+  reporting success. Write it as `postgres://...` or add `--driver=postgres`;
+  an app spec with such an `app.db.url` needs `app.db.driver`.
+
+- A view's `DependsOn` now matches the other view's name in any case, so on
+  Postgres boot and generated migrations create the two in the right order.
+
+- Renaming a column with `DiffSchema` now renames the indexes named after it
+  too, so a new column that takes the old name gets its own index. Before, a
+  unique one was left out without a message and duplicates got in.
+
+- On Postgres, a generated migration that changes a table's primary key, or
+  drops a unique index on it, no longer fails with "other objects depend on
+  it" or leaves the old foreign key behind when a table that stays references
   it.
-- **A view on a SQLite table no longer fails boot's key-change rebuild.**
-  The rebuild's final `RENAME` re-parsed every view and failed with
-  `error in view …: no such table`. Boot now runs it under
-  `PRAGMA legacy_alter_table`, as the live apply and generated files do,
-  and turns the pragma back off afterwards.
-- **Declared renames run in order of the old name.** Map order picked
-  the order of the `RENAME COLUMN` statements and of an app spec's rename
-  errors, so the same declaration could generate a different migration or
-  error text on each run.
-- **Two versions booting at once no longer leave a table without the
-  newer one's columns.** Auto-migrate reads the live schema before it
-  takes the migrate lock. When both boots saw a table missing and the
-  older version created it first, the newer boot's `CREATE TABLE IF NOT
-  EXISTS` did nothing and its new columns never landed. A table read as
-  missing is now read again under the lock and converged like any
-  existing table.
-- **A response JSON cannot encode is an error, not an empty success.**
-  `handler.Respond` wrote `200` and then dropped the encode error, so a
-  NaN or a channel in a handler's result answered an empty 200. It now
-  encodes first and answers the generic 500. An MCP tool whose result,
-  or whose `structuredContent`, cannot be encoded gets the "internal tool
-  error" reply instead of a successful call with empty text.
-- **MCP echoes a numeric id past float64's range.** An id such as `1e400`
-  failed the strict decode before the id was rebuilt from its literal, so
-  the client got an invalid-request reply with a null id. The envelope now
-  decodes numbers as their literal from the start.
-- **A 405 `Allow` header names `HEAD` on a GET route.** The mux answers
-  HEAD on every GET pattern, but `Allow` listed GET alone. A gated GET
-  drops its HEAD with it.
-- **Two image variants that name the same file are refused.** Variants
-  with the same `Suffix` (or a `Suffix` equal to another's width) and the
-  same `Format` saved over each other while the variants column listed
-  both, so a srcset served the wrong bytes. `VariantSet.Process`,
-  `ProcessTo` and `imagefield.New` now return an error naming both
-  indices, and `image.CheckVariantNames` runs the same check.
-- **A resize target past `MaxPixels` is an error, not a runtime panic.**
-  `Resize`, `Placeholder` and `NewGradient` allocated whatever size they
-  were asked for, and the aspect arithmetic could overflow. A target
-  whose area exceeds the image's `MaxPixels` (`DefaultMaxPixels` for
-  `FromImage`) now returns `image.ErrTargetTooLarge` from
-  `VariantSet.Process`, `ProcessTo`, `Placeholder` and `NewGradient`.
-  `Resize` panics with an error wrapping it. An image decoded with a
-  small `MaxPixels` can no longer be upscaled past that cap.
-- **A lazy `Tree` branch set `Expanded` starts collapsed.** It rendered
-  an open, empty group that nothing loaded until the reader closed and
-  reopened it. With no `Children`, `Expanded` is now ignored, so the
-  first toggle opens the group and loads it.
-- **An app installed from a locale page launches in that locale.** Every
-  page linked one `/manifest.webmanifest` whose `start_url` had no
-  locale prefix, so a reader who installed from `/es/` landed on `/`. A
-  locale page now links `/es/manifest.webmanifest`, whose `start_url`
-  carries the prefix; `id` and `scope` are unchanged, so it is still one
-  app. The worker precaches each locale's manifest and the static export
-  writes one per locale tree. BREAKING: `UIHost.PWAManifestJSON` takes a
-  `context.Context` first.
-- **A computed-signal cycle no longer freezes the page.** With `a`
-  reading `b` and `b` reading `a`, every write ping-ponged until the
-  stack overflowed, re-running each reducer over a thousand times.
-  `store.Computed` now panics on a declaration that closes a cycle and
-  names the path, and the runtime never re-runs a node inside its own
-  recompute, which stops a cycle written by hand in the attributes.
-- **SMTP bodies go out quoted-printable.** The text and HTML bodies were
-  written as given, so a template saved with Unix line endings put bare
-  LFs under CRLF headers and a minified one-line HTML body passed SMTP's
-  998-octet line limit. Each body part now carries
-  `Content-Transfer-Encoding: quoted-printable`, with every line ending
-  made CRLF, and a single-part message declares `MIME-Version`. The
-  boundary check reads the encoded body and refuses a line that starts
-  with a delimiter. `Email.Headers` can no longer set `Content-Type`,
-  `Content-Transfer-Encoding` or `MIME-Version` (the send fails with
-  `ErrSendFailed`), and notify's `Extra["headers"]` refuses
-  `Content-Transfer-Encoding` as it already refused the other two.
-- **The batch docs no longer promise event delivery in input order.**
-  A `_batch` emits its lifecycle events in input order, but `EmitAsync`
-  starts every subscriber on a new goroutine per event, so a subscriber
-  can receive them in any order. `hooks-and-transactions.md`, `events.md`
-  and the `BatchCreateMany` doc comment now say so.
-- **A generated `e2e_test.go` fails when sign-in leaves no session.** It
-  signed in as the seeded admin and then accepted any 200 from each gated
-  screen, following redirects, so with no session the login page passed
-  for every screen. The signed-in client now stops at a redirect to the
-  login screen's route and the screen check reports the 303. Meridian's
-  own e2e test had the same gap and gets the same client.
-- **A widget RPC declared `PATCH` is registered as `PATCH`.** BREAKING.
-  `widget.Mount` had no `PATCH` case and registered every method it did
-  not know as `POST`, so the runtime's `PATCH` got 405 and a `POST`
-  reached the handler. `Mount` now registers `PATCH`, and panics before
-  registering any route on a method other than `GET`, `POST`, `PUT`,
-  `PATCH`, `DELETE` or `""` (which still means `POST`), lower-case
-  spellings included.
-- **A widget mounted on a router group publishes the URLs it is served
-  at.** The `/__gofastr/widgets` catalog listed the declared style,
-  state and chrome paths without the group prefix, so a widget mounted
-  on `root.Group("/v2")` was fetched at URLs with no route. The catalog
-  now publishes the prefixed URLs, which `Definition.StyleURL`,
-  `StateURL` and `ChromeURL` also return. `gofastr static` writes each
-  widget's files at those URLs, and prefixes them for a base path
-  whatever they are, a custom `StylePath` outside `/core-ui/widget/`
-  included.
-- **An embed grant reaches a `RequireSession` widget's RPCs on its own
-  surface.** The session check uihost installs read the widget's name out
-  of a `/core-ui/widget/<name>/` URL. An RPC path (or a custom or
-  group-prefixed state path) names no widget, so a grant was refused there
-  even with the path in the surface's `Reach`. Each widget gate now hands
-  the check its own definition, which `widget.GatedWidget(r)` returns, and
-  the grant passes when that widget is offered on the grant's surface, the
-  rule its state and chrome already followed.
-- **`cmd/affected` selects what still imports a package the change
-  deleted.** A package whose last file was deleted is no longer in the
-  `go list` set, so nothing owned the change and a test still importing
-  the package was not selected. Each changed file's directory now counts
-  by its import path, which the remaining importers still list.
-- **A failed navigation goes back to the page still shown.** Starting a
-  navigation while another was loading, then having the second one
-  fail, left the address bar and the router on the first one's
-  destination, a page that never rendered. Both navigators now roll
-  back to the page the DOM shows.
-- **Back to the first page of a visit shows that page.** When the first
-  page had no outlet and a later navigation brought one in, the module
-  that caches outlet pages loaded one navigation late and filed the page
-  then on screen under the first page's URL, so Back to the first page
-  replayed the wrong one. It now caches nothing until its own first
-  navigation answers.
-- **A macOS window snapshot after a cancelled one shows the page now.**
-  A snapshot whose context was cancelled, or that timed out, still
-  finished later, and the next snapshot of any window returned that
-  stale image. Every snapshot after it then ran one capture behind. The
-  next snapshot now waits for the abandoned capture to finish and
-  discards it.
-- **Replicas naming one pgvector table two ways share its document
-  locks.** The per-document replace lock hashed the configured table
-  name, so a replica set to `embed_chunks` and one set to
-  `public.embed_chunks` took different locks, and two replaces of one
-  document could keep chunks of both versions. The lock now hashes the
-  table's OID, resolved in each replace's transaction.
-- **A generated migration that changes a view and drops a column the old
-  view reads applies.** `migrate generate` replaced a changed view only
-  after the table changes, so the column drop ran while the old view
-  still read it, and both Postgres and SQLite refused it. A changed view
-  and the declared views that read it are now dropped before the table
-  changes and created again after them. On Postgres a changed view is no
-  longer replaced in place: grants on it go with the drop, and a view
-  outside the plan that reads it makes the drop fail.
-- **A toast swapped in by an island no longer stops the stack's other
-  toasts from closing.** The arm pass ran on the swapped region alone and
-  cancelled the timer of every toast outside it, so the stack's toasts
-  stayed up for good. A timer is now dropped only when its row has left
-  the page, and a row that replaces one under the same id arms its own
-  timer.
-- **Two list rows with the same title open their own row menus.** A row
-  menu's id was a hash of its label ("Actions for {{title}}") and items,
-  so two rows titled alike shared trigger and panel ids, and the second
-  row's trigger opened the first row's menu. Each row menu is now keyed
-  by its row, the way its copy-link span already was.
-- **A number field's − and + step their own input when another field on
-  the page shares its name.** The input's id defaults to the field name,
-  and the buttons found it with a page-wide `getElementById`, so the
-  second of two forms with a "replicas" field stepped the first form's
-  input. The buttons now look for the input in their own row.
-- **A multiselect chip's × unchecks its own option when another
-  multiselect on the page is for the same field.** Option ids derive from
-  the field name by default, and the × found its checkbox page-wide, so
-  removing a chip in an advanced filter form unchecked the quick filter's
-  option while the form still submitted the value. The × now looks inside
-  its own multiselect.
-- **A disabled tab can no longer be chosen with the mouse.**
-  `headless.Tab{Disabled: true}` kept the tab out of the arrow keys but
-  still wrote its signal and moved the selection on a click, showing its
-  panel. A disabled tab now renders without its signal write or its href,
-  and the tabs module ignores clicks on it.
-- **Removing a tag that holds "×" announces the tag as written.** The tag
-  input read the removed chip's text and stripped the first "×", which
-  was the tag's own, so "3×5" was announced as "35× removed". The
-  announcement now reads the chip's hidden value. The submitted value
-  was always right.
-- **An embed's new-tab link no longer reports an error.** A
-  `target="_blank"` link inside an embed opened its tab, then also
-  showed "This panel cannot open links." and sent
-  `link-navigation-blocked` to the customer's `onError`. The frame
-  read `window.open`'s null return as a refused popup, but with
-  `noopener` it is always null. The link now opens its tab and
-  reports nothing.
-- **A destroyed embed no longer reports that it never loaded.** The
-  loader's 20-second no-load watchdog outlived `handle.destroy()`, so
-  a single-page host that unmounted an embed before it loaded got
-  `onError({code: 'no-ready'})` and a console warning for a frame it
-  had already removed. `destroy()` now stops the watchdog.
-  `embed.md` documents the handle `mount` returns.
-- **`?sort=` takes a comma-separated list.** `sort=title,-created_at`
-  sorts by both fields. The generated CLI's `--sort` and process-module
-  sort arrays already sent that form, and every such request got a 400
-  naming `title,-created_at` as an unknown field. The 16-field limit
-  counts the fields across every `sort` value.
-- **The MCP list tool sends each filter in the shape the route reads.**
-  A JSON field's argument was sent as its first array element
-  (`{"payload": [1, 2]}` filtered on `1`) or as Go's `map[x:1]` for an
-  object; it is now sent as JSON. An empty `_in` array dropped the
-  filter and listed every row; it is now refused. An `_in` element
-  holding a comma (`["Doe, Jane"]`) was split by the route into `Doe`
-  and ` Jane`; it is now refused. The tool schema gives `_in` arrays
-  `minItems: 1`.
-- **The generated JS client refuses a filter list element holding a
-  comma.** It joined a filter array with commas, so
-  `title_in: ["Doe, Jane"]` reached the server as `Doe` and ` Jane`.
-  The client now throws before sending such a list.
-- **The entityui filter rows keep the query box's meaning on Apply.**
-  The box was put in parentheses beside the rows only when it held
-  ` or ` with spaces, so a row `status != "open"` and the box
-  `name = "zeta"or(name = "alpha")` listed the open alpha order. The
-  box is now always grouped beside rows. A term whose value a row
-  would trim or drop (`name = ""`, `name = " x "`, a value over 200
-  characters) now stays in the box instead of becoming a row, so
-  applying the page unchanged keeps the filter.
-- **A `where()` value holding an operator word parses.** The fluent
-  DSL searched each operator across the whole term, ` in ` and
-  ` contains ` first, so `title="Drive in Cinema"` split inside the
-  quotes and was refused. A term now splits at its leftmost operator.
-- **SQLite search accepts every `FieldEquals` key the other backends
-  match.** `SQLiteFTS` refused any key outside `^[A-Za-z0-9_]+$`, so a
-  `tenant-id` scope that worked on Memory and Postgres errored on every
-  SQLite search. The key is now a bound parameter matched through
-  `json_each`, like the value.
-- **Memory search matches whole words, like the SQL backends.** It
-  split the query on whitespace and counted substrings, so `error`
-  found `xerror` and `foo,bar` missed "foo bar"; an app built on the
-  Memory default gained and lost matches on Postgres or SQLite. It now
-  splits words the way they do and matches the last term as a prefix.
-  It still does not stem.
-- **The site search page says when a query is too long.** A `q` over
-  256 bytes was dropped and the page drew the empty state, as if
-  nothing had been typed, while the query endpoint answered 414 for the
-  same text. The page now shows a "query too long" notice.
-- **A batch item reports the refusal the single write sends.** An item
-  refused for a state change it may not make, a unique or foreign-key
-  conflict, a NOT NULL field, a transition, a reentrant move or a
-  missing tenant came back as `internal server error`, while
-  `POST`/`PATCH` on one row said what was wrong. Both now share one
-  error classifier, so the item's `error`, `reason`, `fields` and
-  `field_reasons` match the single write's body.
-- **A failed batch on a handler bound to a `*sql.Tx` undoes its own
-  writes.** With `ch.DB` set to a caller's transaction, a batch ran its
-  items straight on it, so the items before the one that failed stayed
-  written for a caller that handled the error and committed. Each
-  operation now runs under a savepoint there, as it does inside
-  `App.InTx`. Such a handler still publishes its events before the
-  caller commits; `hooks-and-transactions.md` says so and points at
-  `db.WithTxQueue`.
-- **MCP write tools work behind CSRF.** With CSRF on every route, a
-  cookie-authenticated `_create`, `_update`, `_delete` or transition
-  tool always got a 403: the `/mcp` request passed the check, and the
-  internal request the tool re-dispatched carried the CSRF cookie but
-  not the token. `CSRF` now records the token a request passed with
-  (`middleware.VerifiedCSRFSubmission`), and the tool presents it under
-  the configured header, where the inner check compares it with the
-  cookie again.
-- **SQLite webhook leases and due times compare in UTC.** SQLite stores
-  a timestamp as text with its offset, and the claim compared that
-  text. When two workers' clocks carried different zones, or a lease
-  spanned a DST change, a live lease read as expired and the same
-  delivery went out twice, or a due retry waited out the offset. The
-  webhook SQL stores now bind every timestamp in UTC, and opening a
-  `SQLStore` on SQLite rewrites the due times of pending rows an
-  earlier release stored in the writer's zone.
-- **The read-hook redaction examples delete wire keys.** The
-  `AfterList` and `AfterGet` examples in the hooks guide deleted
-  `"password_hash"` and `"internal_notes"`, but read-hook rows are keyed
-  by wire names, camelCase by default, so the delete found nothing and
-  the value shipped. The examples now delete `"passwordHash"` and
-  `"internalNotes"`, and the guide says which keys the rows carry. A
-  hook copied from the old examples needs the same change.
-- **GOFASTR1808 reads a function fallback as one argument.** The
-  fallback scan counted `(` but not a nested function token, so the
-  inner commas of `var(--spacing-lg, var(--spacing-md, 8px))` or
-  `clamp(4px, 2vw, 8px)` split the fallback, and the check reported
-  drift against the last piece and `gofastr gen styles` refused to
-  write the sheet. A fallback that is a function is not judged.
-- **BREAKING: owned sheets refuse statement at-rules (GOFASTR1825).**
-  `@import`, `@charset` and `@namespace` in a `*.style.css` compiled
-  into app.css after the kit's rules, where the browser ignores them,
-  and no check said so. GOFASTR1825 now reports them and
-  `gofastr gen styles` stops on the sheet. Delete the line; load a web
-  font with `style.FontFaceCSS`. `@layer` statements are allowed. The
-  contract catalog holds 82 rules.
-- **Registering a theme copies its extensions.**
-  `style.RegisterThemeOverride` and `uihost.RegisterThemeVariant`
-  copied the theme's four maps but kept the caller's `Extensions`
-  token sets, so writing one after registering changed the served CSS
-  under the hash already issued for it. `AllThemeOverrides` handed out
-  the same shared sets. All three now store or return a copy from the
-  new `Theme.Clone`, which copies the maps and every extension.
-- **Docs search says when it cut the list, refuses a short term, and
-  skips code comments as headings.** `gofastr docs --grep` printed
-  its 50-hit cap as the match total; it now prints "More than 50
-  matches" when there were more. A term under three characters
-  returned zero hits as success, from the CLI and from
-  `framework_docs_search`, so "too short" read as "not found";
-  `docs.Search` and `docs.SearchWithLimit` now return
-  `docs.ErrSearchTermTooShort`, the CLI exits 1 and the MCP tool
-  answers a tool error. A `#` line inside a fenced code block (a shell
-  or YAML comment) was taken as a heading, named as the heading of the
-  hits after it and counted toward heading relevance; it is now an
-  ordinary line, and a topic's title skips fences too.
-- **rtc recovers from a failed `ws` module load and keeps its own
-  status across a reconnect.** The module cached the first
-  `loadModule('ws')` promise, so one transient load failure left every
-  later `connectRoom` on the page at `closed:error` until a full page
-  load; it now asks the loader each time, and the loader already drops
-  a failed load. After a signalling reconnect `room.self.status` was
-  empty while peers saw the resent document; the module puts it back
-  on the new `self` before `onSnapshot` runs.
-- **BREAKING: `__gofastr.desktop.available` is a boolean.** It was the
-  checking function itself, so `if (desktop.available)` passed in a
-  plain browser and the page went on to call the bridge. It is now a
-  getter that reads the host marker, as the generated d.ts and the
-  desktop docs already said. `desktop.available()` now throws a
-  TypeError: read it as a property.
-- **Test-selection gates fail instead of passing quietly.** CI's
-  browser-suite scope step tested `[ -n "$(go run ./cmd/affected …)" ]`,
-  which drops the selector's exit status, so a selector error skipped
-  the suite with a notice; it assigns the output first now, and
-  `cmd/repolint`'s new `selector-status-discarded` rule refuses the old
-  spelling in workflows and build scripts. An edit to the coverage-floor
-  table in `scripts/coverage-floors.sh` widens `cmd/affected` to every
-  package, where it used to check no floor at all. `scripts/dupl.sh`
-  refuses a baseline that is not one non-negative integer; `-gt` errored
-  on it inside `if` and the gate printed its success line.
-- **A graceful shutdown mid-batch no longer spends the outbox's attempt
-  budget on deliveries that never ran.** The claim counts an attempt on
-  every row of a batch; on shutdown the relay left the unstarted rest
-  leased, and once the lease ran out the budget sweep could dead-letter
-  them (with `WithMaxAttempts(1)`, after one shutdown). The relay now
-  hands them back with the attempt refunded, as it already did when its
-  lease ran short.
-- **`email.SMTPConfig` takes an IPv6 host.** `Host: "::1"` dialled
-  `::1:587`, which Go's dialer refuses; the address is built with
-  `net.JoinHostPort`. A host written in brackets (`[::1]`) reaches the
-  TLS server name and the PLAIN/LOGIN host check without them.
-- **A durable cron schedule registered in a fixed-offset zone no longer
-  skips its first run.** A zone the `tz` column cannot store
-  (`time.FixedZone`, `time.Local`) evaluates in UTC, but the first
-  watermark came from the registration zone, so `0 2 * * *` registered at
-  03:00 -05:00 waited for 07:00 UTC, which is no firing in UTC, and the
-  catch-up moved the first run to the next day. The first watermark is
-  now taken in the zone that persists.
-- **A long Postgres queue table name gets scheduler tables of its own.**
-  `<table>_scheduler_schedules` and its siblings were cut at Postgres's
-  63-byte limit; from a 52-byte table name the three tables shared one
-  name (from 63 bytes, the queue table's), and from 40 bytes an
-  occurrence index was skipped as an existing name. A
-  name whose cut collides now ends in a hash of the table name, as the
-  queue's own indexes do; a cut that collides with nothing keeps the
-  name earlier releases created.
-- **`queue_dead_letter_total` counts dead-lettered jobs.** The collector
-  read a `dead` status no backend writes; every backend files a job that
-  spent its attempts under `failed`, so the metric stayed 0.
-- **`Scheduler`'s `Job` keeps a payload's encoding error.** A payload
-  `json.Marshal` refuses (a `NaN`, a channel) registered fine and every
-  run received `null`; `Register` now returns the error and registers
-  nothing, as `DurableScheduler`'s builder already did.
-- **`If-None-Match` lists revalidate everywhere.** The UI host's
-  `/__gofastr/*` assets and the webmcp script, manifest and
-  instructions compared the header to the ETag as one string, so a
-  client sending a list or a `W/` tag got the whole body again, and
-  the SDK download matched a substring and ignored `*`. They now share
-  the new `static.IfNoneMatch`, the RFC 9110 comparison `core/static`
-  already used.
-- **A sitemap past 50,000 URLs becomes a sitemap index.** `SitemapXML`
-  wrote every page into one URL set, which a search engine rejects
-  whole past 50,000 URLs or 50 MiB. Past either limit `/sitemap.xml`
-  now names parts at `/sitemap/1.xml`, `/sitemap/2.xml`, …, and the
-  static export writes them as `sitemap/<n>.xml`. The new
-  `UIHost.SitemapFiles` returns every file. The live server also kept
-  no render, so each anonymous GET ran every `StaticPaths` and the
-  page policy for every path; it now keeps one render for a minute
-  (none under `gofastr dev`).
-- **The static export's sitemap lists only pages it wrote.** It
-  rendered the sitemap twice and paired the entries to find skipped
-  pages; when a `StaticPaths` answered in a different order or count
-  the second time, it warned and kept the whole document, so
-  `ExcludeRoutes` pages, redirected paths and pages it never wrote were
-  listed. `SitemapFiles` now takes a `keep` filter the export fills
-  from the pages it wrote, asked about each page by its routing path,
-  and a hreflang alternate naming a skipped page goes as well.
-- **The HTTP cache middleware evicts a URL's stored `GET` after an
-  unsafe request to it.** Every method but `GET` passed straight
-  through, so after a `DELETE` or `PUT` the anonymous `GET` of the same
-  URL answered `HIT` with the old body until the TTL, while the docs
-  called the middleware RFC 9111-compliant (§4.4 requires the
-  invalidation). Any method but `GET`, `HEAD`, `OPTIONS` and `TRACE`
-  now evicts that URL's entry on every locale once its handler ran.
-  Lists that showed the record are not evicted.
-- **Back after an entityui delete fetches the record page again.** The
-  delete navigated away with `data-cui-rpc-navigate`, which refreshes
-  only the destination, so Back replayed the deleted record from the
-  runtime's screen cache. A successful RPC whose method is not `GET`
-  now evicts the page it ran on before it navigates.
-- **The blog example's search drops deleted posts.** `/posts/search`
-  answered from an index the seed filled once with fixed documents, so
-  a soft-deleted post stayed searchable, and came back after a restart.
-  The index is now built from the live rows at start and kept by
-  `AfterCreate`, `AfterUpdate` and `AfterDelete` hooks that run once
-  the write commits.
-- **Web bot auth keeps an IPv6 literal's brackets in `@authority`
-  when it drops a default port.** `Host: [2001:db8::1]:443` produced
-  `2001:db8::1`, so a signature over the compliant `[2001:db8::1]`
-  never verified. Brackets were restored only when a non-default port
-  stayed.
-- **The auth form-error redirect keeps an escaped `?` or `#` in the
-  Referer's path escaped.** It returned the decoded path, so a Referer
-  of `/login%3Fnext=/admin` came back as `/login?next=/admin`, a query
-  the redirect then extended with `&error=…`, though the Referer's
-  query is meant to be dropped. The redirect now uses the escaped path;
-  the protocol-relative refusal still reads it decoded.
-- **A webhook worker stopped mid-batch hands back the deliveries it
-  had not started, attempt refunded.** On a `LeasedStore` they stayed
-  claimed with an attempt spent until the lease ran out, so a restart
-  waited out the lease, and a delivery at `MaxAttempts` 1 was
-  dead-lettered without a send.
-- **A replica's presence and rtc goodbye is its last message on the
-  fanout.** Island presence `stop` and the rtc `Signaler`'s detach
-  published the empty roster before stopping the heartbeat and the
-  publish queue, and the queue's stop did not wait for a publish in
-  flight, so an older roster could land after the goodbye and restore
-  the departed members on every peer until the TTL.
-  `fanout.PublishQueue`'s `stop` now waits for the publish in flight
-  (at most the 5-second publish deadline on a stalled backend) and
-  starts none after it returns; both callers stop the heartbeat and
-  the queue before the goodbye.
-- **A keyset list page honours and validates `?fields=`.** With
-  `?cursor=` present the list returned every visible column and
-  answered 200 to an unknown field the offset list refuses with 400. A
-  cursor column the projection leaves out is still read to build the
-  next cursor and is dropped from the rows.
-- **An entityui list's `cols` param and saved-view columns stay within
-  the columns the list offers.** A list built with `Columns("name")`
-  rendered `?cols=internal_notes` because the check only asked for a
-  visible field. A `cols` param naming a column the list does not
-  offer is now ignored whole, and a saved view opened on a narrower
-  list shows only the columns that list offers. The offered set is
-  the menu's: `Columns(...)`, else `Display.Columns`, else the default,
-  which leaves out system fields such as `created_at`, JSON fields and
-  `Where`-pinned ones, so a typed `?cols=` naming one of those no
-  longer shows it.
-- **A user erasure deletes the per-account login limiter's rows.**
-  With `LoginRateLimitPerAccount` on a `SQLRateLimitStore`, the attempt
-  and block rows are keyed by the limiter's scope, `account:` and the
-  email, and `EraseUserData` left them until the window sweep.
-  `AuthManager.Init` now registers both tables by email
-  (`IdentityEmail`), following the limiter's `Scope`; other limiters'
-  rows on the same store stay.
-- **A user erasure overwrites the embed grants `SQLBurnStore` keeps
-  for that user.** A burn row keeps the grant it issued, and the
-  grant's claims name the subject, so `EraseUserData` left a signed
-  credential naming the erased user until `Prune`. The row now records
-  the subject in a `subject` column (added on open to a table an older
-  build created; its existing rows keep an empty subject until they
-  are pruned), and the erasure overwrites the grant and the subject
-  while keeping the row, so the nonce stays spent and its replay is
-  refused.
-- **A replica on an old build no longer runs it under a newer
-  artifact's generation.** When one replica registers a new artifact,
-  the row's digest moves and the generation bumps with the module still
-  enabled. A replica whose descriptor still named the old executable
-  respawned it after the upgrade drain. It now drains its child and
-  holds the module in `InstalledDisabled` (routes answer 503) until its
-  own deploy registers the matching artifact.
-- **A generation bump re-arms a `Failed` process module.** The docs
-  name the bump as the way out of `Failed`, but the supervisor reset
-  the restart circuit and left the slot `Failed`. `BumpGeneration`, a
-  grant revoke or an artifact change now respawns it, and the new
-  child goes through the same digest checks.
-- **`migrate generate` carries `required` and `default` changes on an
-  existing column.** The snapshot diff compared column types only, so
-  a field made optional kept its `NOT NULL` and a changed default
-  never reached the table. Generate now compares each column with the
-  `CREATE TABLE` the snapshot recorded: Postgres gets `SET`/`DROP NOT
-  NULL` and `SET`/`DROP DEFAULT` with their inverses as the `Down`;
-  SQLite rebuilds the table, under the same refusal as any rebuild
-  when a `CASCADE` or `SET NULL` foreign key references it. A snapshot
-  holding a default in an older rendering (`0.000000` for `1e-07`)
-  converges on the declared one. Boot does not compare either.
-- **`gofastr semantic query` and `stats` no longer truncate a running
-  `watch`'s WAL.** Both opened the same directory as a second writer,
-  and `Close` snapshotted and truncated the log the watcher was still
-  appending to. An index opened with `Options.Path` now takes an
-  exclusive lock on the directory (a `lock` file) until `Close`, and a
-  second writer, in this process or another, gets `ErrIndexLocked`.
-  The new `Options.ReadOnly` loads the snapshot and every whole WAL
-  record without a lock and writes nothing (`Add`, `Remove` and
-  `Snapshot` return `ErrReadOnly`); `query` and `stats` open that way.
-- **A semantic write that failed after its WAL record no longer loses
-  the document at the next snapshot.** A keyword delete refused
-  mid-replace left the store without the document, and the next
-  snapshot wrote that store and truncated the record that would have
-  restored it. The record now applies again before the next write and
-  before any snapshot; while it still fails, writes, `Snapshot` and
-  `Close` return the error and the WAL keeps it for replay.
-- **The remote `gofastr semantic query` and `stats` send a token.**
-  With `GOFASTR_URL` set they sent no `Authorization` header, so a
-  mount with `WithAuthToken` answered 401. Set
-  `GOFASTR_SEMANTIC_TOKEN`; it is sent as a bearer token to the
-  `GOFASTR_URL` server only, and a redirect is refused.
-- **A cancelled semantic write on `PgVectorStore` stops waiting.** The
-  replace dropped cancellation before its transaction, so a caller
-  that gave up kept waiting on another replica's document lock while
-  every other write on the replica queued behind it. The transaction
-  gets the caller's context; a cancel rolls it back.
-- **The semantic watcher retries a failed removal.** It forgot a
-  deleted file before `Remove` returned, so a failed removal left the
-  document in the index for good.
-- **`FlatStore` deep-copies chunk metadata.** A nested map or slice
-  was shared with the caller and with returned hits, so writing into
-  either changed what the store filters and snapshots on.
-- **A whole-number `decimal` bound written as a short decimal is that
-  decimal.** `Min: 1e30` was read as its binary expansion,
-  1000000000000000019884624838656, so `"1e30"` failed its own minimum.
-  A bound of up to 15 significant digits is now read as written; a
-  whole-number bound that needs more (2^60) keeps its exact binary
-  value.
-- **An upsert accepts a blank optional field as create and update do.**
-  `{"id":"k1","qty":""}` with an optional `Int` answered 422 "must be an
-  integer" on upsert and succeeded on create. A blank non-text value now
-  reads
-  as not provided when the upsert inserts, and clears the column when
-  it updates an existing row; a blank `Image` or `File` keeps the stored
-  file, and a blank in a key column is never dropped (an `Int` key part
-  still refuses it).
-- **A screen a plugin registers in `Init` gets its server actions.**
-  The UI host compiled actions only at `Mount`, which runs before
-  `App.Start` calls plugin `Init`, so a screen registered there
-  rendered its `data-action` buttons and every click answered 404.
-  `ValidateBoot` now compiles them after every `Init`, and the
-  action-id collision and embed server-action refusals cover those
-  screens too, so a late screen that trips either stops the boot.
-- **A widget's `/state` omits a signal with no JSON form.** A
-  `SignalSource` returning NaN or Inf failed the whole encode after
-  the headers went, so `/state` answered an empty 200 and every
-  signal kept its server-rendered value. Each signal now encodes on
-  its own; one that fails is logged and left out, as a signal whose
-  `Read` fails already was.
-- **`widget.Mount` no longer claims to be idempotent.** A second
-  `Mount` of one widget on one router registers its routes again and
-  the router panics on the conflict; the doc now says to mount a
-  widget once per router.
-- **A cron spec rarer than five years has a next firing.**
-  `cron.Schedule.Next` searched five years of minutes, so
-  `"0 0 29 2 */7"` (February 29 on a Sunday, next in 2032) read as
-  never firing, and both queue schedulers refused it. `Next` now skips
-  the dates the day fields refuse and searches 401 years, one full
-  Gregorian cycle; a spec that names no date (`"0 0 30 2 *"`) is
-  answered from its fields at once. The schedule gains `MatchesDay`,
-  `SkipDay`, `Satisfiable`, `FixedTime` and `cron.HorizonYears`, and
-  the refusal reads "never fires".
-- **A wildcard durable cron runs through a DST change, as vixie cron
-  does.** Every spec skipped the repeated hour when clocks went back,
-  so `"*/5 * * * *"` in New York stopped from 01:00 to 01:59 EST. The
-  once-only rules now apply to fixed-time specs alone, those whose
-  minute and hour fields both name values. A spec whose minute or hour
-  begins with `*` fires through both copies of the repeated hour, and
-  no longer fires at a spring-forward transition for a minute the jump
-  skipped.
-- **A durable `Every` below one millisecond is refused.** Ticks closer
-  than a microsecond collapse to one Postgres timestamp, and the
-  occurrence insert broke the tick's unique constraint, which ended
-  every scheduler pass before the schedules after it. `Register`
-  refuses the interval, and a stored row with one is logged and
-  skipped while the rest fire.
-- **The harness websocket assembles fragmented messages.** It ignored
-  the FIN bit, so a client library that split a command ran the first
-  half as a command of its own and closed on the continuation. A text
-  frame without FIN now opens a message that continuation frames
-  extend, with control frames allowed between them. A stray
-  continuation, a text frame inside a message, a fragmented control
-  frame, a control frame over 125 bytes, or a message over 16 MiB
-  closes the socket.
-- **`featureflag.Bool` on a request context reads that request's App.**
-  `Flags` and `SetFlagStore` install the App's evaluator as the
-  process-wide default, so with two Apps in one process a handler in
-  the first read the second's store. The default middleware now puts
-  each App's evaluator on the request context
-  (`featureflag.WithEvaluator`, read back with `EvaluatorFrom`), and
-  `Bool` prefers it to `Default()`. An app without the default chain
-  adds `App.FlagContextMiddleware()`.
-- **Kiln's `delete_entity` removes the entity's hooks.** It dropped
-  the entity and its seeds and kept its hooks, so a frozen world named
-  a hook on an entity it no longer had, and the app spec generator
-  refused the spec. The hooks now go in the same edit, and `undo`
-  brings them back.
-- **A Kiln seed row can set a `json` field to an object or array.**
-  `add_seed` bound the decoded value as-is, database/sql refused the
-  map or slice, and the seed failed with an internal error where a CRUD
-  create of the same row succeeds. The value is now stored as its JSON
-  text, as CRUD stores it, and reads back as the value seeded.
-- **A Kiln page patch read before a delete and re-add no longer
-  replaces the new page.** A re-added page restarts at version 1, so a
-  patch read from the old page matched it and swapped the old tree in.
-  Each `add_page` now gives the page a `gen`, and a patch built from
-  another one answers `kind: "conflict"`.
-- **Kiln's freeze gives every unnamed page its own screen name.** A
-  page without a name took one from its path and the root was `home`,
-  so `/` and `/home` both froze to `home` and the generator refused
-  the spec. A derived name that a named page or an earlier path holds
-  now gains a suffix (`home_2`).
-- **An embed frame reloaded after the nonce's minute gets its grant
-  back.** The loader re-sends the same nonce on every `ready`, and the
-  exchange checked the nonce's expiry before the burn store, so a
-  reload after the first minute of a 15-minute grant answered 401. A
-  nonce whose only fault is its age now passes every other check and
-  looks up the grant its first exchange stored, while that grant
-  lives. It never mints one: a nonce that was never exchanged still
-  answers expired.
-- **BREAKING: a JSON field takes no filter.** SQLite compared the stored
-  JSON text and Postgres compared JSONB values, so one filter matched
-  different rows on each engine. Every filter surface now answers 400 on
-  a JSON field (`?field=`, `_ne`, `_in`, `?where=`, the DSL, relation and
-  include filters, the MCP list tool), and OpenAPI, the generated CLI and
-  the SDK readmes stop offering one.
-- **BREAKING: a list cursor falls back to the anchor row's key when its
-  sort values pass the cap.** A long Text sort value minted a next cursor
-  over the 16 KiB decode cap, so the following page answered 400. The
-  cursor carries the sort values and the key when they fit, and the key
-  alone when they do not; the server then reads the sort values back from
-  that row. A single `CursorField` pages on that field plus the key, so
-  rows tied on it are no longer skipped. A key-only cursor whose anchor
-  row is gone answers 400 with reason `cursor_anchor_gone`; a key too
-  long for the cap answers 500 with `cursor_key_too_long`. Define refuses
-  a Hidden or NoQuery key behind a `CursorField`, and a `CursorFields`
-  list naming one column twice. A cursor minted before
-  the upgrade on a single `CursorField` other than the key is refused
-  once. See
-  [cursor pagination](framework/docs/content/cursor-pagination.md).
-- **BREAKING: `pagination.NewCursorPage` returns `(CursorPage, error)`.**
-  It refuses, with `pagination.ErrCursorTooLong`, a row whose cursor
-  would pass the decode cap, instead of handing out a token the next
-  request refuses.
-- **BREAKING: the SDK schema hash includes the ordered primary key.**
-  Swapping a composite key's columns reversed the generated client's
-  positional key arguments while `sdkdocs` still reported it in sync.
-  Every app's hash changes once; run `gofastr generate sdk` after
-  upgrading.
-- **An `Int` field is `BIGINT` on Postgres.** Validation accepted any
-  int64 and Postgres stored a 32-bit `INTEGER`, so `2147483648` saved on
-  SQLite and failed on Postgres. An `INTEGER` column an older build made
-  stays and reports in sync; the upgrade note has the `ALTER` for wider
-  values.
-- **Integer foreign keys are `INTEGER` on SQLite.** They were `TEXT`, so
-  `?parent_id_gt=2` left out 10 and a sort put 10 before 2. Any integer
-  spelling of the parent key (`INT`, `int8`, `SMALLSERIAL`, …) counts.
-- **Long index and constraint names stay distinct on Postgres.** Names
-  past 63 bytes were truncated by Postgres, so two indexes sharing a long
-  prefix got one name and `CREATE UNIQUE INDEX IF NOT EXISTS` skipped the
-  second, leaving a table with no uniqueness check. Long default index
-  names and `<table>_<col>_key` names now end in a hash of their parts;
-  shorter names are unchanged. A name already taken by another table's
-  index fails boot with the column and index named. Clearing Unique on
-  Postgres drops the constraint the catalog holds on that exact column.
-- **A `NoTransaction` migration runs each statement on its own.**
-  Postgres ran a multi-statement body as one implicit transaction, so
-  two `CREATE INDEX CONCURRENTLY` statements failed.
-- **Data import refuses an archive with no key.** An archive missing a
-  primary-key column, or with a null key, wrote rows nothing could reach.
-- **Data export finds `main.`-qualified SQLite tables and writes an
-  aliased table once.** A schema-qualified table on SQLite was skipped as
-  absent, and `users` beside an exporter's `public.users` exported one
-  table twice, so the restore failed on duplicate keys.
-- **BREAKING: a CRUD handler bound to your own `*sql.Tx` announces events
-  after commit only.** Its events went out before the caller's Commit,
-  and even after a Rollback, and a failed batch item left earlier ones
-  written. Run the write with `db.WithTxQueue(ctx, tx)` and call
-  `RunAfterCommit` after Commit; with no queue the event is dropped with a
-  warning.
-- **The ambient-transaction probe keeps its two-minute limit.** A
-  statement holding the transaction's connection blocked the probe, and
-  its commit check, past the limit and past shutdown.
-- **Erasure reaches rows a database cascade removes, and stores outside
-  SQL.** A profile row deleted by `ON DELETE CASCADE` from a battery-owned
-  user kept its uploaded files and audit diffs. Battery delete erasers now
-  seed the same cascade plan, matched to entity tables by catalog
-  identity on both dialects. The new `datexport.StoreEraser` runs after
-  the SQL commits: the semantic index's snapshot and WAL are rewritten
-  without the user's chunks, and `RedisQueue`, `MemoryQueue` and the
-  in-memory `Scheduler` drop the user's jobs and schedules. Results land
-  in `EraseReport.Stores`; a store that fails is reported, never counted
-  as erased. `DurableScheduleBuilder.UserID` and `ScheduleBuilder.UserID`
-  stamp the jobs a schedule fires. See
-  [data export](framework/docs/content/data-export.md).
-- **BREAKING: Redis erasure needs `queue.ScriptRunner`.** The erasure is
-  one Lua script over the queue's five keys, and each move a worker makes
-  between keys is a script that checks its source still holds the job, so
-  a running worker cannot write an erased job back. A client without
-  `Eval` fails the erasure. On Redis Cluster give the queue a hash-tagged
+
+- Two tables that use the same index name in one schema are now refused when
+  only one of them names the schema, as with `main.orders` and `invoices` on
+  SQLite. Before, the second table's index was left out without a message, so
+  a unique one let duplicates in.
+
+- **Renaming a `Unique` column in a generated migration renames its index too.**
+  The index kept the old column's name, so a new `Unique` column given that
+  name got none and accepted duplicates, and clearing `Unique` on the renamed
+  column could do nothing on Postgres. A database that already renamed such a
+  column keeps the old index name: check it before you reuse the old column
   name.
-- **`Harness.Shutdown` writes queued session events before it closes the
-  store.** It cancelled the writes and returned nil with events missing.
-  It now drains within 10 s and returns the store's errors.
-  **BREAKING:** `Harness.CreateSession` returns `(ids.SessionID, error)`
-  and refuses with `ErrShutdown` once Shutdown has begun.
-- **An rtc signal lost on the way to another replica closes the sender.**
-  A failed or dropped cross-replica publish left both sockets open and
-  the call waiting for an answer that never came. `core/fanout` gains
-  `PublishQueueReporting`.
-- **`gofastr generate cli --from-openapi` reports an `allOf`
-  self-reference.** It overflowed the stack instead of returning the
-  "$ref cycle" error.
-- **App spec generation refuses two items with one Go name.** A helper
-  named `register_generated` redeclared `RegisterGenerated` and the app
-  failed to compile after a successful generate. The check covers the
-  whole package and import names.
-- **Generated UI configs pass the request context.** Pricing cards,
-  forms, text areas, sidebars, content rows, action buttons, data tables
-  and sections said their built-in words in English on every locale.
-- **`App.Shutdown` ends open streams when the drain starts.** An SSE
-  response, a `core/stream` WebSocket (closed with 1001) or a hijacked
-  connection held Shutdown to its deadline. A stream is known by its
-  response, not its `Accept` header. `stream.WithUpgradeHook` is new. A
-  WebSocket whose connection dies during the close handshake ends at
-  once instead of waiting out `CloseTimeout`.
-- **`gofastr dev` lets the app shut down.** It killed the app 100 ms
-  after SIGTERM on every save; it now waits up to 5 s and returns as soon
-  as the app exits. A signal during a build kills the build's process
-  tree. The watcher skips dot-directories, and `dist`, `gen` and `tmp` at
-  the project root unless the build imports from them.
-- **Kiln ends options before the chat message.** A message starting with
-  `-` reached omp, claude-code or a custom agent as a flag.
-- **A recycled pid no longer reads as a live daemon or run.** `service
-  stop`, `service uninstall` and `localrun.List` pair the pid with the
-  process start time; the daemon reports its own.
-- **`PageHandler` takes colon-style paths.** Given `/thing/:id` it set
-  `id=":id"` on every request.
-- **The static export writes a `StaticPaths` key holding `/`, and refuses
-  two pages that write one file.** The key is checked after it is encoded
-  for disk; `..`, `.`, `\` and NUL are still refused. Two files that
-  differ only in case, or only in Unicode normalization (`café`
-  precomposed or with a combining accent), count as one file: a redirect's page, a
-  static-source or `ExtraDirs` copy (`_HEADERS` included), a contributor
-  file and a rail script are checked the same way. A build that writes
-  any two such spellings, an asset and a rail script or a contributor
-  file and the generated `_headers` among them, or two directories on
-  their paths, fails and names both. A static file replaces a generated
-  one only when spelled the same. A static-source, static-dir or
-  `ExtraDirs` name holding `\`, and an `ExtraDirs` mount holding one, is
-  refused, and so is a contributor's `_headers` or `_redirects`. A
-  rebuild after a case-only rename keeps the page, and every file and
-  directory the build writes is renamed to its spelling when an earlier
-  build left it in another case. One behind a symlink in the output
-  directory is not renamed; the build fails and names it, as it does
-  for a symlink whose target names a directory in an old spelling.
-- **A rebuilt static export writes the same PWA worker.** The worker's
-  tree hash read a locale tree's `manifest.webmanifest` only once an
-  earlier build had written it, so a second build over unchanged
-  content rotated the worker's cache and every installed client
-  re-downloaded the site. The hash leaves out the files the PWA surface
-  writes, under their exact names, after renaming a leftover in another
-  case that is the same file, and any symlink or hard link to one the
-  build generates (an alias of a static-dir manifest stays). On a
-  case-sensitive disk a file such as `MANIFEST.webmanifest` is a file
-  of its own and stays in the hash.
-- **BREAKING: `registry.RegisterStyle` checks its name.** A name holding
-  `"` added attributes to every instance. It now takes
-  `^[a-z][a-z0-9-]{0,63}$`, as `RegisterBehavior` does.
-- **A dismissed `ui.Banner` with no `DismissID` stays dismissed.** Its
-  identity came from a process-wide counter, so the next render, an
-  island refresh or a page navigation, showed it again. It is now named
-  by its message.
-- **A theme missing a breakpoint fails at boot, not on a request.**
-  `app.WithTheme` compiles every owned style sheet against the theme and
-  names the one that fails; at serve time a sheet that does not compile
-  is logged and served empty.
-- **`SectionMenu`'s default label is translated.** It said "Menu" on
-  every locale.
-- **Pane-host keys act on the focused host, and an open drawer takes
-  focus.** Escape and the Tab trap went to the first overlay host on the
-  page. A drawer rendered open on a phone-width load now moves focus
-  inside, unless a modal holds it, and Tab from outside goes into it.
-- **A backslash in a filter value keeps the filter.** `C:\reports` made
-  the rebuilt DSL unparseable and the list showed unfiltered. `dsl.Quote`
-  is the one serializer.
-- **A cleared saved-view filter stays cleared.** The next sort, page or
-  columns click brought it back.
-- **Related-list counts match the list.** The badge counted without the
-  child list's default view and filters.
-- **Auto-derived ids are unique on a page.** Two same-titled sections,
-  tabs or carousels emitted the same `id`, so `aria-labelledby` and
-  `#features` hit the first. Repeats get `features-2`, a component's
-  derived ids are reserved with it, and an explicit id always wins. Slots
-  that render at once settle in slot order. An island renders under its
-  own id, so a section in island `cart` is `cart--features` in both the
-  page and the RPC answer, and one in a deferred outlet takes the
-  outlet's address, marked so no island name reaches it
-  (`_l-shell-aside--features`); a link to an auto-derived id inside
-  either needs the prefix. A namespace keeps letters, digits
-  and single inner hyphens and escapes any other byte as `_` and hex
-  (island `cart.v2` gives `cart_2ev2--features`), so two namespaces never
-  share ids and an island id with a quote never reaches an attribute.
-  `ui.Carousel`, `ui.Repeater` and `ui.Counter` with no `ID` take their
-  id from the same scope, and HTML seeded into a signal carries the
-  settled ids. See core-ui/ARCHITECTURE.md.
-- **Local-entity number fields read the page's language.** `3,5` on a
-  Spanish page and `12,34,567.8` on an Indian English one were refused.
-- **The API docs' mobile drawer lists entities registered after `Mount`.**
-  `interactive.SectionMenuDrawerFunc` builds a drawer's items per render.
-- **examples/site's status pill keeps its wording through hydration.**
 
-- **A directory app spec keeps every file's hooks and merges `app:` key
-  by key.** Hooks in a second file were dropped, and a later file's
-  `app:` replaced the earlier one whole, so a theme-only file turned
-  auth off. A key that two files both set is now an error naming both
-  files.
-- **The generated CLI, SDKs and typed client call the path the app
-  mounts.** An entity named `BlogPost` or `Blog-Post` was called at
-  `/api/BlogPost` and answered 404; every client now uses the table name
-  (`/api/blog_post`). The generated CLI command for a CamelCase entity
-  is now `blog-post`, not `blogpost`.
-- **Cron leader election releases the minute's lease after the claim.**
-  The lease was held until every job in flight on the leader finished,
-  so one long job skipped every tick of every job on every replica.
-- **Following a link with a pane drawer open on a phone leaves the next
-  page scrollable.** The drawer's scroll lock outlived the navigation.
-- **Process modules.** `Peer.Close` after a protocol fault cancels the
-  inbound handlers still running. Notifications to a child that stopped
-  reading are capped at `Limits.Inflight`; past the cap `Notify` returns
-  `ErrInflightCap` instead of parking another goroutine. A module that exits inside the drain deadline takes its
-  descendants with it.
-- **Single-key shortcuts stay out of editors.** `/` (GlobalSearch) and
-  `?` (the shortcut sheet) fired inside a `contenteditable` region. A
-  shortcut bound to `k` no longer fires on Shift+K.
-- **Traditional Chinese readers get the Traditional catalog.** zh-TW and
-  zh-HK fell back to Simplified Chinese or English. `EnvLocale` keeps a
-  POSIX `@latin`/`@cyrillic` modifier.
-- **Contracts and lint gates.** A `"*/*"` string no longer blinds the
-  comment stripper to the code after it. GOFASTR1810 catches a kit class
-  reached through `[class~=…]`, `[class^="fui-"]` or a CSS escape. The
-  inline-script and inline-style gates catch a tag built by
-  concatenation. The `runtimeprose` and `layerprefix` allow markers are
-  comment-anchored like every other marker, and
-  `//check-novar:ignore-file` must start a comment. GOFASTR1802 and
-  GOFASTR1803 read an app's `.js` files, and 1802 fires on any
-  `location… =` assignment. check-csp and GOFASTR1805 treat an inline
-  `<script type="importmap">` as a script, since CSP applies to it. GOFASTR1407 counts
-  `jsonexact.Unmarshal` and `Decode` as raw-JSON sinks. `LintNumberFill`
-  reads `say()` fill params, and the intercept layer-limit toast formats
-  its count in the page's language.
-- **Cursor paging.** A key-only cursor's anchor lookup applies only the
-  access scopes, so a row that left the `?q=` or `?where=` search no
-  longer answers `cursor_anchor_gone`. The DSL's `after()` refuses a
-  `CursorField` that is neither the only key nor unique
-  (`dsl.after_not_unique`): it skipped rows tied on the sort value.
-- **Erasure.** The in-memory queue erases a job held back by a disabled
-  module's gate; it ran later. An in-memory `Scheduler` feeding a
-  `DBQueue` can no longer re-insert the erased user's job after the SQL
-  delete. `GrantStore.Grant` and `Revoke` each run in one transaction.
-- **Includes and filters.** Repeating a scoped include whose filter set
-  already had its own node keeps both nodes. A Timestamp or Date filter
-  of year 0000 is refused instead of failing on Postgres.
-- **Dotenv expands each value once.** A single-quoted literal or a `\$`
-  escape stopped being literal when another line referenced it.
-- **Markdown leaves intraword underscores alone.** `XDG_DATA_HOME`
-  rendered `XDG<em>DATA</em>HOME`, and an underscore in a URL could
-  break the link.
-- **YAML.** A trailing comma in a flow list no longer adds an empty item
-  (in an app-spec enum it became an allowed value). A compact nested
-  sequence (`- - a`) parses as a nested list.
-- **The migration statement splitter keeps a multi-action `CREATE RULE …
-  DO INSTEAD (a; b)` whole.**
-- **Headless and kit components.** Escape on an open combobox closes
-  only the combobox, not the modal or intercept overlay around it
-  (`data-hui-combobox-inline` marks a combobox that lives inside its
-  owner, as CommandPalette's does). A keyboard-grabbed sortable item
-  that loses focus is dropped back, and a cancelled drag no longer POSTs
-  the reorder. Lightbox zoom and pan reset on Prev and Next. Six kit
-  components and the Avatar status dot speak the page's language
-  (`AvatarConfig.Ctx`). `preset.BottomSheet`'s doc drops the ~50vh claim;
-  it caps at 75vh.
-- **Runtime.** A refused optimistic commit restores the displaced member
-  only when nothing committed since. A component action script that
-  failed to load retries on the next use. Reveal sections show after
-  Back restores a page from the cache. A failed widgets.js load at boot
-  stops the catalog timer and keeps the catalog, so a later open
-  finds its widget. `data-cui-window-drag` starts a window drag
-  only on a primary-button press outside a control, and
-  `data-cui-window-no-drag` marks a region inside it that never drags. A
-  keyed view transition plays into a layout chain the current page does
-  not declare. A deferred part that fails after commit retries once,
-  then sets `data-cui-loadstate="error"`. A `data-cui-intercept-page`
-  link no longer leaves the closed pane's URLs in history.
-- **Declarative redirects keep the query string**, on full loads and
-  client navigation. The error partial no longer carries the failed
-  route's title in `X-Gofastr-Title`. Per-caller markdown (content
-  negotiation, `/llm.md`) is sent `no-store` with `Vary: Cookie`. Strict
-  boot checks pages whose route has a constraint (`/notes/:id:int`).
-  Site search skips pages whose robots meta says `none`.
-- **App spec and CLI.** `theme init --out=<path>` writes the package
-  of the Go files already in the directory, else the directory's name. `gofastr init .` over an existing `go.mod` uses
-  its module path and refuses a `--module` that disagrees. Re-init
-  advises `gofastr init <dir> --reinit --force`, which now overwrites an
-  AGENTS.md whose markers are missing; it named an `agents init` flag
-  that does not exist. Two screens whose routes differ only in param name
-  (`/posts/{id}`, `/posts/:slug`) are refused; the second was
-  unreachable. `gofastr pack` keeps negative numbers and a card's children.
-- **Generated apps.** The generated e2e test expects 403 from a screen
-  that needs a role the seeded admin lacks. `--from-openapi` refuses two
-  operationIds that fold to one Go name instead of emitting a CLI that
-  does not compile. client.d.ts declares `NoBlob`, and an entity
-  named `no_blob` is refused.
-- **Kiln.** `kiln freeze` reads the journal read-only, so it can no
-  longer truncate an entry `kiln serve` just wrote, and writes an empty
-  object in a form core/yaml accepts. `agent.Loop.Run` stops dispatching
-  a turn's tool calls once its context is cancelled. SIGTERM to `kiln
-  serve` waits for the agent's process group to be killed.
-- **Harness.** Context files (`AGENTS.md` and the like) are read inside
-  the repo with `os.OpenRoot`, regular files only, capped at 256 KiB: a
-  symlink to `~/.ssh/id_ed25519` went to the provider. The secret redactor and export's redaction keep the
-  event valid JSON; events were dropped from export silently. Grep honours
-  cancellation and skips FIFOs and devices. Quiet mode refuses `find`'s
-  `-fprint0`, `-exec` and `-delete` in any spelling or quoting. The TUI tracks each pending
-  permission prompt on its own. Stream resume (`lastEventId`,
-  `Last-Event-ID`) replays the events since the given id over SSE, the WebSocket and MCP
-  (`resources/read` of `harness/v1://session/{id}/events?since=N`). The stdio MCP server handles requests concurrently, so
-  `harness.cancel_turn` reaches a `wait=turn` call. Sub-agent tool calls
-  are persisted on the parent's log, tagged with the sub-agent. The
-  session log's bus subscription waits for the store instead of
-  dropping, so a burst past 256 queued events no longer leaves holes in
-  the log that resume and export read. The MCP server's `initialize`
-  no longer advertises `resources.subscribe`, which it never handled.
-- **Service.** On macOS a stop whose drain overruns, or a battery
-  `OnStop` error, no longer exits 1, so launchd does not restart the
-  daemon `service stop` reported stopped. `service uninstall` and macOS
-  `service stop` wait up to 15 s for a daemon that is still starting,
-  then go ahead; on macOS that stop boots the job out of launchd, which
-  would otherwise restart it.
-- **Web Bot Auth.** Directory fetches hold one slot per registrable
-  domain, so hanging `jwks_uri` hosts cannot pin every slot, and a full
-  fetcher answers `ErrResolverBusy`. A failed refresh keeps serving the
-  stale entry for a back-off instead of refetching on every request.
-- **StripMetadata keeps every frame of an animated PNG** that carries a
-  tEXt or eXIf chunk.
-- **MCP tool refusals reach the agent.** `contracts_fix`,
-  `contracts_explain`, `contracts_list` and the CRUD list/get argument
-  refusals answered "internal tool error" and logged at Error; they now
-  answer invalid params with the reason.
-- **A webhook POST that `Stop` cancels is refunded**, not counted as a
-  failed attempt, so a delivery on its last attempt is no longer
-  dead-lettered.
-- **A panicking `Fanout.Publish` no longer kills the process.** The
-  publish queue lost its panic guard in the last round; the payload is
-  dropped and reported as a failed publish.
-- **The cache middleware treats `X-API-Key` as a credential**, so a GET
-  it authenticates is never cached under the shared key. It checks every
-  value of each credential header, not only the first.
-- **The relay refuses upstream protocol switches.** It strips the
-  inbound `Connection` and `Upgrade` headers, and a vendor 101 closes
-  the upstream socket and answers 502; the socket was left open.
-- **rtc notices a signal the receiving replica dropped.** Each sender
-  numbers its signals per target, and a gap closes the target's socket
-  with `signal_lost`, as the publish side already did.
-- **Log battery.** The webhook sink no longer retries 3xx and 4xx
-  responses. Attrs added after `WithGroup` nest under the group, and
-  nested groups nest, the way `slog`'s JSON handler writes them.
-- **A cancelled SMTP send stops.** Cancelling after the connection was
-  up left the send waiting on the relay, and it could still deliver and
-  return success.
-- **entityui.** List cards draw a `Display.Card` field that is not a
-  shown column, and draw the card's subtitle, which the custom header
-  hid. CSV export writes a negative number in a numeric column
-  as a number; a non-number there is still quoted. Decimal and Float
-  values show the column's scale (the `s` of `NUMERIC(p,s)`), four
-  places by default, as entityui.md says; they showed two. The Activity
-  tab starts after a reused key's earlier purge or hard delete, so it no
-  longer shows the purged record's history.
-- **Local-entity forms keep machine values dot-decimal.** On a
-  comma-decimal page, range, select, radio and hidden values were parsed
-  with the page's decimal mark and written back with it; only text,
-  search and textarea controls use it now.
-- **`gofastr dev` and `gofastr desktop`.** On Windows, shutdown waits
-  for the app to exit before removing its binary directory, so nothing
-  is left in %TEMP%. A save that adds the first import of a root `gen/`
-  or `vendor/` package restarts the app once, not twice.
-- **The Windows and macOS file dialogs validate like Linux**
-  (`desktop.CheckFileDialog`), and Windows returns its conversion and setter
-  errors. Every shell now refuses an extension containing `;` and a
-  default name containing `\`. On Windows a `*` extension matches
-  everything, and so does a filter with no extensions.
-- **BREAKING: `gofastr migrate` and `gofastr validate` refuse extra
-  arguments.** `migrate up 3` applied every pending migration, `migrate
-  status x` and `migrate generate a b` dropped the extras, and `validate
-  a.yml b.yml` checked only `a.yml`. Each is now a usage error, exit 2,
-  before anything opens. `migrate` with a `postgres://` or
-  `postgresql://` database URL and no `--db` uses the Postgres driver
-  instead of failing with a SQLite error. See `migrations.md`.
+- **`migrate generate` handles a rename hint whose old name is in use again.**
+  A hint in `Renames` stays in the code after its rename has run. When a new
+  column took the old name, every later file repeated the rename and failed to
+  apply; the hint now does nothing once both columns exist. Renaming a column
+  and declaring a new one under its old name in the same step used to leave
+  the new column out for good. That is now refused, with the columns named,
+  and so are a swap, a merge and a chain the renames cannot run in order.
 
-- **BREAKING: two indexes that share a name are refused.** Index names
-  belong to the schema on both engines and every index is created with
-  `IF NOT EXISTS`, so the second table's index was skipped and a
-  `Unique` one let that table take duplicates. A default name collides
-  too (table `a_b` on `c` and table `a` on `b_c` are both `idx_a_b_c`).
-  Boot, `DiffSchema` and `migrate generate` now name both tables; give
-  one index its own `Name`.
-- **A `String` whose `Max` changed migrates on Postgres.** Neither
-  `DiffSchema` nor `migrate generate` compared the `VARCHAR` width, so
-  a `Max` raised from 50 to 200 left `VARCHAR(50)` in place, validation
-  passed a 150-character value and the insert failed. Both now emit
-  `ALTER COLUMN … TYPE VARCHAR(n)` (a destructive change, like every
-  retype); the live Postgres column read carries the width. SQLite
-  ignores widths and is unchanged.
-- **`tenant.WithMultiTenant` adds the tenant column.** It runs after
-  `entity.Define`, which is where a multi-tenant entity's column is
-  injected, so it set `MultiTenant` and `TenantField` on an entity with
-  no such field: auto-migrate created no tenant column and the first
-  create failed on the column CRUD writes. It now adds the column, and
-  renames the `tenant_id` that `Define` injected to a custom `Field`.
-- **BREAKING: a misspelled `-- +migrate` directive is refused.** The
-  parser skipped a directive it did not know and kept the section above
-  it open, so `-- +migrate down` under `Up` put the Down statements into
-  `Up`: the rollback ran as part of the apply (a `DELETE` or `DROP` with
-  it) and the version was recorded applied. An unknown directive, and a
-  comment that reads as one with its spacing or case off
-  (`--+migrate Down`, `-- +Migrate Down`), now fail the parse; so does a
-  prose comment such as `-- +migrated from v1`. `migrate generate`
-  refuses a SQL body holding any such line through the parser's own
-  test, the new `migrate.IsDirectiveLine` (`core/migrate`), so it no
-  longer writes a file the runner refuses to load.
-- **Tables and columns named past 63 bytes migrate on Postgres.**
-  Postgres cuts such a name to 63 bytes and the catalog holds the cut
-  one, which the migrator compared with the whole name. A long table
-  read as absent on every boot and never gained a column; a long column
-  read as missing, so the next boot with a column to add failed on a
-  duplicate `ADD COLUMN`, `DiffSchema` proposed dropping it, and a long
-  key column read as a key change. A foreign key onto a long table, or on
-  a long column on either side, diffed as a destructive drop plus an add
-  on every run. The catalog is now read by the cut name.
-- **BREAKING: `migrate generate` refuses a SQLite rebuild of a table
-  another table references.** SQLite empties a table before dropping it,
-  and with foreign keys on, a child row still pointing at it fails the
-  `DROP`. The generated file applied on a database whose child was empty
-  and failed with `FOREIGN KEY constraint failed` wherever it held rows.
-  It was refused only for `CASCADE` and `SET NULL` keys; every key the
-  snapshot records now counts. Write the rebuild by hand, or apply it with
-  `ApplySchemaDiffWithOptions`.
-- **A Postgres view whose columns changed boots.** Boot applies a plain
-  view with `CREATE OR REPLACE VIEW`, which refuses a body that drops,
-  renames or retypes a column, so such a view failed every boot from
-  then on while SQLite booted. Boot now drops the view, and the plan's
-  views that read it, and creates them again when Postgres refuses the
-  replace. A view outside the plan that reads it still stops the boot.
-- **A failed unlock no longer leaves the Postgres migration lock held.**
-  The unlock's error was dropped and the connection went back to the
-  pool still holding the session lock, so after a `NoTransaction`
-  migration failed inside its own `BEGIN` (an aborted session refuses
-  the unlock) every other replica waited on the lock for the life of
-  the process. Such a connection is now retired, which ends its session
-  and releases the lock. `cron.NewPostgresAdvisoryLease` had the same
-  release and gets the same fix: a failed unlock no longer keeps every
-  other replica from leading.
-- **Keyword table, column and index names migrate.** The migrator wrote
-  every name bare, so a field named `order`,
-  `group` or `limit` failed `CREATE TABLE` on both engines, and one
-  named `user`, `end`, `desc`, `to`, `offset` or `do` booted on SQLite
-  and failed on Postgres. A name that is a keyword on either engine is
-  now written quoted and folded (`"order"`) in every statement the
-  migrator writes, and the recorded DDL a snapshot holds is read back
-  either way. Other names stay bare, so existing DDL and snapshots are
-  byte-identical, and a snapshot that holds a keyword name bare diffs
-  as unchanged.
-- **CRUD quotes keyword column and table names.** The migrator created a
-  column named `order`, `group`, `user`, `end`, `desc` or `limit`, but
-  every CRUD statement named it bare, so the first insert failed
-  (`near "order": syntax error` on both engines, `user`, `end`, `desc`
-  and the rest on Postgres), and on Postgres a bare `user` in an owner
-  scope read the session user, so an entity with `OwnerField: "user"`
-  found none of its rows. The keyword set moved to `core/query`
-  (`query.IsKeyword`, `query.QuoteKeyword`, `query.QuoteKeywords`), the
-  migrator reads it there, and every statement the framework writes
-  quotes a keyword name with it the way the DDL does: the builders'
-  table and column slots (`Insert`, `Update`, `Delete`, `Count`,
-  `Select`, `Returning`, `Order`, `Cursor`, `Join`'s table), the CRUD
-  key, owner, tenant and state conditions, filters, sorts, `?where=`,
-  `?q=` search, keyset cursors, upserts (columns, `ON CONFLICT` target,
-  `EXCLUDED` sets), includes and nested filters across a relation keyed
-  on a keyword column, belongs-to and many-to-many reference checks,
-  the typed query columns (`entity.StringColumn` and the rest) and the
-  query DSL. Names that are not keywords are written bare as before, so
-  the SQL of a schema without them is byte-identical. See
-  [query DSL](framework/docs/content/query-dsl.md) and
-  [entity declarations](framework/docs/content/entity-declarations.md#column-naming).
+- **On Postgres, a generated migration can drop a table and change the key of
+  a table it referenced.** The old key could not go while the dropped table's
+  foreign key still depended on it. The same holds for a unique index whose
+  name moves to another table in that file.
 
-### Security
-- **The harness's repository-key prompt can no longer be overwritten.**
-  `gofastr harness` printed the key names, the file path and the
-  directory from a cloned repo's `.harness-secrets/env` raw in the
-  prompt that asks before using the author's provider keys. A key
-  named `ESC[2K CR ESC]52;…ZAI_API_KEY` passed the `_API_KEY` check,
-  erased the warning and wrote the operator's clipboard before they
-  answered. A file with a key that is not an environment variable name
-  (`^[A-Z][A-Z0-9_]*$`) is now refused whole before anything is asked,
-  `--allow-repo-secrets` included, and every value in the prompt, the
-  refusal and the error line is scrubbed.
-- **No gofastr CLI output carries a repo's terminal escapes.** The
-  status helpers already scrubbed their arguments; ~170 other prints
-  (lists of written files, next steps, `--json` output, stderr errors,
-  `theme init` and `theme edit` refusals, `gofastr test` lines, `docs
-  --grep` excerpts, the a11y and `.ui.go` sandbox gate reports `build`
-  and `dev` print) went through a raw `fmt.Printf`. They now use
-  `cli.Printf`, `Print`, `Println`, `Fprintf` and `Fprintln`, which
-  scrub every argument, and `TestNoRawRepoTextReachesTheTerminal` fails
-  on a raw fmt print to stdout or stderr whose arguments are neither
-  constants nor scrubbed. `cli.ScrubTerminalOutput` also drops bytes
-  that are not valid UTF-8 (a bare 0x9b is CSI to a terminal not in
-  UTF-8 mode), and a projectfs refusal quotes the link it names, so a
-  directory name taken from a link's target cannot reach the terminal
-  raw through the error.
-- **`core/textsafe` treats Unicode tag characters and Hangul fillers as
-  invisible.** Tag characters (U+E0000–U+E007F) spell ASCII nobody sees,
-  the way instructions are hidden in a prompt, and a Hangul filler
-  (U+115F, U+1160, U+3164, U+FFA0) draws a blank that passes for an
-  empty name. Every strip and gate built on textsafe now removes or
-  refuses them: `auth.CleanName` refuses them in a display name and
-  `auth.CanonicalEmail` strips them. The string helpers keep a
-  subdivision flag (Scotland's black flag and tag letters) whole. See
-  [core packages](framework/docs/content/core-packages.md#textsafe).
-- **Web Bot Auth caps a signature's validity window at 5 minutes.** A
-  signature was accepted until its own `expires`, however far out, so a
-  captured one replayed for as long as the signer chose. One whose
-  `expires - created` exceeds the cap is now invalid. Raise it with
-  `WebBotAuthVerifyConfig.MaxValidity` or `webbotauth.WithMaxValidity`.
-  See [Web Bot Auth](framework/docs/content/web-bot-auth.md#what-a-signature-must-satisfy).
-- **BREAKING: `battery/relay` relays script, style, image, font, JSON
-  and `text/plain` only.** A relayed response answers on the app's
-  origin, so a vendor HTML page echoing the query string was reflected
-  XSS. Any other type is now a `502`; a route serving a vendor iframe
-  page opts in with `Route.ContentTypes: []string{"text/html"}`. SVG
-  passes under `Content-Security-Policy: sandbox`, and a body with no
-  `Content-Type` goes out as `application/octet-stream`. A response
-  that forwards no body (a `204` or `304`, an empty `200`, chunked or
-  `Content-Length: 0`) passes whatever its type, so a vendor beacon
-  answering `204` under `text/html` is not turned into a `502`. See
-  [relay](framework/docs/content/relay.md#threat-model).
-- **`core/static` contains a root directory created after the handler.**
-  The symlink containment binds the `os.DirFS` root when `Handler` is
-  built. A directory that did not exist yet (a build step or a watcher
-  that creates it after the server starts) bound nothing, and every
-  later request opened through the bare `os.DirFS`, which follows a
-  symlink anywhere on disk. An unbound root is now retried on each
-  request until it binds. See [core packages](framework/docs/content/core-packages.md#static).
-- **`core/static` refuses dotfiles and config files under their Windows
-  spellings.** On Windows every disk-backed request opens through
-  `*os.Root`, which reads `\` as a separator and drops trailing dots,
-  spaces and an `::$DATA` suffix, while the refusals split the path on
-  `/` alone. `GET /assets%5C..%5C.env` served `.env`, and
-  `/web.config.` served `web.config`. The handler and `static.Refuses`
-  (the UI host's static dir and the static export) now judge the name
-  Windows opens, on every OS: a backslash separates segments, so on
-  Linux too a name like `a\.env` or `x\web.config` is refused, while
-  `a\b.txt` is still served. See [core packages](framework/docs/content/core-packages.md#static).
-- **A harness "Allow always" rule covers the working directory it was
-  granted in.** The rule file is one per user and an argv summary leaves
-  the working directory implicit, so approving `go test ./...` forever in
-  your own repo also ran `go test ./...`, and with it a cloned repo's
-  test code, in every other checkout with no prompt; `Grep:TODO` saved in
-  one checkout covered all of them. A persistent rule now records
-  `Rule.Dir` (`permission.Engine.WorkingDir`, the process working
-  directory) and applies only there. Rules saved earlier name no
-  directory and prompt once more. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **The harness session log redacts the credstore's key material and
-  secrets passed in a Bash call's `env`.** The `NAME=value` pattern
-  knew `_API_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD` and `_ACCESS_KEY`,
-  so `GOFASTR_HARNESS_PASSPHRASE` and `GOFASTR_HARNESS_MACHINE_KEY`
-  (which every Bash child inherits, and a quiet-mode
-  `cat /proc/self/environ` prints with no prompt) were stored, and
-  exported, verbatim. And the patterns ran on each JSON string apart, so
-  `"env": {"ZAI_API_KEY": "<v>"}` in a `ToolCallStarted` never matched.
-  Both names now count, and a JSON member whose name is a secret name
-  loses its value (`sqlite.MemberRedactor`, which `DefaultRedactor`
-  implements). Events already stored keep what they had. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **BREAKING: `apiversions.ApplyToEntityConfig` panics on a projection
-  naming an undeclared field.** An `Exclude` entry that matched no field (a typo,
-  or the column's camelCase wire key instead of its field name) was
-  ignored, so the column a version meant to hide stayed on its wire
-  output. A name in `Include`, `Exclude` or a `Rename` key that the base
-  config does not declare, and that `entity.Define` does not inject
-  either, now panics at startup, like `Version` does on a bad prefix.
-  The columns `Define` injects (`id`, the timestamps, the scope columns)
-  count as declared, so `Include: {"id", "title"}` works as it did, and
-  `Exclude` and `Rename` reach an injected column: `Exclude:
-  {"updated_at"}` hides it, where it used to do nothing, so a version
-  that listed it now drops the column from its responses.
-  `EntityConfig.WithSystemFields` returns a
-  config with those columns already in `Fields`. See
-  [API versioning](framework/docs/content/api-versioning.md).
-- **The harness `Read` and `Edit` tools refuse a path that is not a
-  regular file.** `Grep` already skipped FIFOs and devices; `Read` opened
-  any path, and opening a FIFO blocks until a writer appears with no
-  regard for the turn's context. A quiet-mode `Read` of one (no prompt)
-  wedged the turn past `CancelTurn`, and the session with it; `/dev/tty`
-  never ends, and `Edit` read `/dev/zero` without bound. Both now refuse
-  a FIFO, device, socket, directory or symlink to one with an error
-  result. See [harness architecture](framework/docs/content/harness-architecture.md).
-- **The `gofastr harness` chat page refuses to be framed.** It holds a
-  24 h human-class token and the permission modal, and it sent no
-  framing policy, so a page on any site could load it in an iframe and
-  overlay its own content to steer the operator's click onto "Allow for
-  session". It now sends `X-Frame-Options: DENY` and
-  `Content-Security-Policy: frame-ancestors 'none'`. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **`gofastr harness` no longer loads its built-in profile from the
-  working directory.** It preferred a
-  `framework/experimental/harness/profile/<name>.toml` relative to the
-  working directory over the copy in the binary, so a cloned repo
-  carrying that path replaced the trusted profile: its `prompt_header`
-  became the system prompt outside the untrusted-content tags, and its
-  `default_model` and `tool_packs` chose the provider and the tools. The
-  built-in profiles now always come from the binary; pass
-  `--profile <path>` to run an edited one. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **A harness sub-agent can no longer call `TaskList` or `Agent`.** The
-  sub-agent's catalog left both out, but its dispatcher ran any tool in
-  the shared registry, so a tool_use naming one (a page the sub-agent
-  fetched asking for it) rewrote the parent's task list or spawned
-  another agent. The sub-agent's dispatcher now refuses them with an
-  error result. See [harness architecture](framework/docs/content/harness-architecture.md).
-- **A harness Grep or Glob approval covers only the directory it was
-  approved for.** The permission engine decides a call from its argv
-  summary, and the Grep and Glob summaries named the pattern only, so
-  approving `Grep:TODO` at argv scope also allowed the same pattern over
-  `~/.ssh` (Grep's `path` and `glob`, Glob's `root`). The summary now
-  carries them, `Grep:TODO --path /home/u/.ssh`, and quotes any word
-  holding whitespace or a quote so no pattern spells another call's
-  summary. A saved rule for a pattern with a space or a quote prompts
-  once more. See [harness architecture](framework/docs/content/harness-architecture.md).
-- **A relation behind a Hidden field is no longer includable.**
-  `?include=` on a Hidden relation field, or on a `belongs_to` whose
-  foreign key is Hidden, attached the related record under the
-  relation's name, so the hidden key and its record reached any caller
-  who could read the row; a nested filter across it (`?owner_ref.email=`)
-  tested the record's values. Both now answer the same 400 a name that
-  is no relation gets (`unknown_include`, `nested_unknown_relation`) on
-  every include path, the in-process `GetOne`, `ListAll` and
-  `TypedQuery.Include` included, no near-miss hint names one, and llm.md
-  leaves it out. The rule is the new `entity.Entity.HidesRelation`,
-  which `/openapi.json` shares. See [includes.md](framework/docs/content/includes.md).
-- **The trash view's Restore and Delete permanently routes honor read
-  hooks.** `entityui.RestoreHandler` and `PurgeHandler` wrote any
-  trashed row the caller's scope reached by id, including one a
-  `BeforeList` hook hides from the trash view itself; the bulk restore
-  already dropped such a row. Both now read the row with
-  `crud.WithReadHooks` first and answer 404 for a hidden one (#645).
-- **A record's Activity tab no longer prints a value a read hook
-  masks.** The change list drew each audit row's stored before and
-  after values for every field but `NoQuery` ones, so a field an
-  `AfterGet` hook rewrites (`****` on the record and in the JSON API)
-  showed its written values to anyone who could open the record. A
-  field the hook rewrites on that record is now left out, locked fields
-  included (`framework/entityui`). The hook is also run once over a
-  probe copy of the row with every empty field filled, so a hook that
-  masks only a non-empty value is caught while the record's own value
-  is empty; a hook that fails on the probe keeps the probed fields out.
-  The admin's Audit log page and the dashboard's recent activity
-  (`UI.Changes`) leave out the fields the hooks mask on a probe row too:
-  they printed the stored values the admin's own record screen masks.
-- **The log file sink tightens an existing file to `FileMode`.** The
-  `0600` default applied only when the sink created the file, so a
-  `server.log` an older build, a `touch` or a provisioning step left
-  `0644` stayed world-readable, while every file the sink rotated in
-  was `0600`. Opening now clears the bits `FileMode` lacks (it never
-  adds any) on a file this process owns. A file another user owns (a
-  provisioned `0664 root:app` log the app appends to through its group)
-  keeps its mode, and a chmod the OS refuses is one stderr warning, not
-  a failed open; Windows skips the tighten. Set
-  `FileOpts.FileMode: 0o640` if a shipper reads the file through its
-  group.
-- **Slow-query lines mask SQL string literals.** `slowquery.TrimSQL`
-  (the `sql` attr of every `slow query` line) printed a statement
-  verbatim, so a value spelled inline (`ALTER ROLE … PASSWORD '…'`,
-  `SET app.key = '…'`, a hand-built `WHERE token = '…'`) reached every
-  log sink. The line now uses the masker behind tracing's
-  `db.query.text` (shared in `internal/sqlredact`): string and number
-  literals print as `?` and comments are dropped; placeholders and
-  identifiers stay. `slowquery.WithDialect("postgres" | "sqlite3" |
-  "mysql")` picks the engine's quoting rules; without it the line masks
-  under all of them, so a SQLite `"double-quoted"` string, a MySQL
-  `'a\'b'` escape or `#` comment, and a PostgreSQL nested `/* /* */ */`
-  comment no longer leak, at the cost of PostgreSQL quoted identifiers
-  printing as `?`. Tracing's `db.query.text` now nests PostgreSQL
-  comments, reads MySQL `#` comments and `$é$` dollar tags, and masks
-  under every engine's rules for a `db.system.name` it does not know.
-  The 240-byte cut also no longer splits a UTF-8 rune.
-- **The log console sink escapes control and bidi runes in the message
-  and keys.** Only attr values were escaped; the message, attr keys,
-  the time and level fields, and an entry that was not JSON were
-  written raw, and slog escapes C0 only, so a C1 CSI or a right-to-left
-  override in a message built from request data reached the terminal
-  live. A quote in a message also printed as `\"`.
-- **The log webhook sink no longer writes its URL to stderr.** When a
-  batch was given up on a transport error, the warning quoted net/http's
-  error, which carries the full URL, so a Slack incoming-webhook secret
-  or a `?token=` query landed in journald and the container log. The
-  warning (and `HTTPErrorReporter`, which shares the sink) now names
-  only `scheme://host`.
-- **A static export no longer publishes a symlink out of the static
-  dir.** The UI host reads the static dir through `os.Root` and answers
-  404 for `static/config.json -> ../config/prod.json`, but the export
-  copied it with `os.Open`, so the target's bytes went out with the
-  site. Both the static dir and a disk-backed static FS now skip such a
-  link (and any entry that is not a regular file) and log it; an
-  in-tree symlink still ships. A symlinked directory that stays in the
-  tree (`static/images -> img`) is walked under its own name, as the
-  live host serves it; one that leaves the tree is skipped, and so is a
-  link back to a directory the walk is in (`loop -> .`). A symlinked
-  directory used to fail the build halfway with an empty file left
-  behind.
-- **A caller's `/openapi.json` view no longer names entities they cannot
-  read through a relation.** The view drops such an entity's schema and
-  paths, but a readable entity's relation field still carried
-  `x-relation: <name>`. It now names a target only when the view
-  includes it; the full document is unchanged.
-- **A junk-key flood no longer resets an exhausted rate-limit key.**
-  With the default `RefillBy`, eviction at `MaxKeys` shed the exhausted
-  bucket first, so a per-username login throttle came back with a full
-  budget after a burst of made-up usernames. The buckets with the most
-  tokens left go first now.
-- **`router.Param` refuses an empty catch-all segment.** A `{name...}`
-  value with a leading or doubled `/` only arrives as `%2F`, and
-  `/files/%2Fetc/passwd` handed the handler the absolute path
-  `/etc/passwd`. The value is cut there, as a smuggled `..` already is.
-- **A scope added after an `OrWhere` covers the whole WHERE.**
-  `query.Select` wrote its connectors flat, so
-  `Where(a).OrWhere(b).Where(tenant)` built `(a) OR (b) AND (tenant)`,
-  which SQL reads as `a OR (b AND tenant)`. A tenant, owner or
-  soft-delete scope, or a `Cursor`, added to a host-built query after an
-  `OrWhere` bound only to the last condition, and rows matching `a` came
-  back from every tenant. An AND after an OR now wraps everything before
-  it: `((a) OR (b)) AND (tenant)`. A chain with no `OrWhere` before a
-  `Where` builds the same SQL as before.
-- **A `BeforeGet` read scope binds record writes.** A row
-  `GET /<entity>/{id}` answered 404 for, because the caller's own
-  BeforeGet hooks excluded it, could still be changed with PUT, PATCH,
-  DELETE, a transition or a `_batch` item. Those writes now answer the
-  404 a missing id gets, before anything is written; restore, purge and
-  the in-process helpers under `crud.WithReadHooks` follow, and
-  `UpsertOne` refuses a hidden existing key as it refuses another owner's
-  row.
-- **`RedirectPattern` no longer opens an off-origin redirect through a
-  tab, CR or LF in a catch-all value.** `GET /old/%09/evil.example`
-  against `/{rest...}` answered `Location: /\t/evil.example`, which
-  browsers read as `//evil.example`. A resolved target holding any
-  control byte is no redirect, the 308 is gated by
-  `handler.IsSafeRelativePath`, and every Location the UI host writes
-  percent-encodes tab.
-- **The `WithHeadHTML` / `SEOScreen.HeadHTML` scrub runs to a fixpoint**,
-  so removing an inner match can no longer splice a `<script>`, a
-  meta-refresh or an event handler back together. Head HTML still
-  changing after 8 passes is dropped and logged once.
-- **Page markdown is `no-store` with `Vary: Cookie`** (the
-  `Accept: text/markdown` twin, `/<page>/llm.md`, `/llm-pages.md`), like
-  its HTML page: a shared cache could replay a signed-in reader's page.
-- **`WithExtraScripts` holds the `RegisterExternalScript` rules**: an
-  off-origin, protocol-relative or malformed src is dropped with a
-  warning.
-- **BeforeList/BeforeGet read-scope hooks now cover every read surface.**
-  `_events` no longer delivers rows they hide (or hidden rows' delete
-  ids); cascade writes no longer link, update or echo child rows the
-  child's hooks hide, and a hidden child or belongs_to target answers
-  404 like a missing one (closing an existence oracle); a 409/422 state
-  refusal no longer names a hidden row's stored state.
-- **Headless RPC sinks are same-origin.** `MenuItem.RPC`, `RPCAttrs`
-  `data-cui-rpc` (including `/\host`), `TreeNode.LazyPath`, SortableList
-  `RPCPath`/`ConflictRPC` and a static Combobox `NoScriptAction`
-  (`javascript:` shipped) are refused unless same-origin.
-- **sdkdocs no longer serves SDK downloads that cover gated entities.**
-  `gofastr generate sdk` covers every entity unless `--only` or
-  `--exclude` narrows it, while the docs site documents only `Public` entities by default.
-  The `/sdk/` routes served the artifacts whole, so an anonymous caller
-  read a gated entity's table, fields and transitions from
-  `client.d.ts` while its reference page answered 404. The four
-  download routes now answer 404 unless every entity the manifest names
-  is one the site documents. The same applies when the manifest is
-  missing. A file must also match the SHA-256 the manifest records for
-  it, so a `sdk-go.zip` left in dist by an earlier run with more targets
-  no longer serves beside a narrower manifest. The overview page says the downloads are withheld and shows
-  the `--only` command. Generate for the documented entities, or widen
-  `Config.Entities` or set `IncludeGated`.
-- **A scoped API token no longer passes a permission or role gate on its
-  owner's roles.** `RequirePermission` now also needs a scope granting
-  the permission, so a `customers:read` token minted by an admin no
-  longer passes `RequirePermission("posts:write")`. `MCPRequireRole`
-  (the control and log tools) and the default `/.debug` check need
-  `role:<role>` in the token's scopes; `access.RoleScope("admin")`
-  spells it. With `WithDebugAuthorize` installed, a token also needs
-  `role:admin` before the custom check runs. A Decider still sees every
-  role the caller holds. See `access-control.md`.
-- **A password reset or account claim whose passkey, session,
-  magic-link, token, OAuth unlink or password purge fails still runs the
-  other purges** before
-  it fails, so one failing store no longer leaves old sessions or tokens
-  working. A failed claim leaves the account unverified, so the next
-  proof retries it.
-- **print's built-in gates refuse an API token without `print:read`**
-  (`print.Scope`).
-- **An OAuth link that lands during an account claim, reset or password
-  change is taken back.** The link callback re-checks the session and
-  password hash after the upsert and unlinks with a 401 if either
-  moved, and `claimAccount` purges sessions before and after its
-  unlink. A password change that a reset overtakes deletes the
-  changer's fresh session.
-- **Presence: another replica can no longer push live topics out of the
-  cross-replica roster.** A full topic table takes a new topic only in
-  place of one whose every entry has expired. A member's leave is
-  queued under the same lock as the roster it reads, so an older
-  heartbeat can no longer resurrect them.
-- **Process modules: a revoke or upgrade cancels a spawn still starting
-  under the old grants.** That child is killed instead of installed
-  beside the new one, and its late failure no longer marks the new one
-  failed.
-- **Sandbox probes test what they claim.** P3 identifies the planted fd
-  by device and inode, so the child's own descriptors no longer read as
-  a breach on Linux. P4 proves each refusal against listeners the runner
-  reached itself, and reports unreachable with none. P6 counts only
-  `EAGAIN` and `EMFILE` as a cap, holds every child alive, and reports a
-  timeout or a missing binary as unreachable. P3 and P6 have not run on
-  Linux CI yet.
-- **An abandoned or failed process-module spawn closes every fd it
-  opened**, including both ends of the stdio pipes and the artifact.
-- **Linear-time markdown for unclosed `[` and `](`.** Input with many
-  unclosed brackets took quadratic time to render.
-- **`Accept-Language` entries over 35 characters, or with characters
-  outside a-z, 0-9 and `-`, are skipped.** A huge header no longer
-  allocates megabytes per request.
-- **`.env` expansion stops at its budget while it builds the value.** A
-  line with many `${VAR}` references used to allocate the whole value
-  first.
-- **A `sensitive` config value is redacted in its escaped spellings
-  too**: `%q`, `%+q`, JSON and URL encodings, up to two layers deep.
-- **Email headers are folded.** No header line passes 998 octets, and
-  long subject words and attachment names are encoded so they split
-  cleanly.
-- **`gofastr desktop keygen` refuses to write through a symlink** at the
-  key or `.pub` path, and never leaves half a pair. An existing `.pub`
-  is now refused instead of overwritten. New
-  `fileperm.WriteNewOwnerOnly`.
-- **The desktop updater refuses a mislabelled bundle.** `install`
-  refuses an archive whose Info.plist version differs from the feed's
-  or whose bundle identifier is another app's, and `gofastr desktop
-  feed` refuses a `--version` that doesn't match the bundle.
-- **`gofastr desktop build` on macOS refuses a `--version` that is not
-  major.minor.patch** (new `desktop.ValidateAppVersion`). A bundle whose
-  own version does not parse reports that, instead of "the update feed
-  is invalid", and its scheduled update checks stop.
-- **An exported static redirect page refuses unsafe schemes.** Its
-  meta refresh, canonical link and anchor carried a `javascript:` or
-  `data:` target live; a refused target becomes `#`.
-- **The OpenAPI docs page link refuses unsafe schemes.** A base path of
-  `javascript:` or `data:` produced a live `href`; it now falls back to
-  `/openapi.json`.
-- **CI's secret scan catches `key: "value"`** (YAML, struct literals),
-  not only `key = "value"`.
-- **Uploads refuse HTML or SVG markup saved as UTF-16 or UTF-32**, which
-  the content check missed because the markup is NUL-interleaved and an
-  XML parser decodes and renders it.
-- **An ACP server with `AuthMethods` refuses `session/new`,
-  `session/load` and `session/prompt` until `authenticate` succeeds.**
-- **The blog example hides draft posts, and comments on them, from
-  anonymous auto-CRUD reads**; callers holding `posts:write` still see
-  them.
-- **Deleting a record, or replacing its file, deletes the stored
-  object.** A hard delete, a purge, `TypedQuery.DeleteAll`, and an update
-  or upsert that replaced an `Image`/`File` value left the old object
-  (and its renditions) in storage, still served at `/uploads/<key>` to
-  anyone holding the link. They are now deleted after the write commits,
-  unless another row of the table still names the key; a soft delete
-  keeps them for a restore. See
-  [uploads](framework/docs/content/uploads.md#when-stored-objects-are-deleted).
-- **CRUD multipart writes refuse a cross-site sender; `_batch` and
-  transitions take JSON only.** The write gate took
-  `multipart/form-data` as a JSON stand-in, and a browser sends that type
-  cross-site with no preflight, so a page on a sibling subdomain could
-  create records, run `_batch` (which reads the body as JSON whatever the
-  label) and fire transitions as the signed-in user. A multipart create
-  or update now passes `handler.IsCrossSiteRequest` or answers 403, and
-  `_batch` and transitions answer 415 to anything but
-  `application/json`. See [uploads](framework/docs/content/uploads.md).
-- **The admin's permission checks ask the Decider.** The
-  `modules:manage` levers and the grant and revoke checks read the
-  caller's permissions from `Config.Policy` alone, so an
-  `access.Decider` that denied an admin one of them was never asked. Its
-  deny now refuses; its allow still admits nothing the policy does not.
-  See [admin](framework/docs/content/admin.md#process-modules).
-- **The cross-site guard refuses a same-site request with a `null`
-  Origin.** `handler.IsCrossSiteRequest` took `Sec-Fetch-Site:
-  same-site` plus an absent or `null` Origin as safe, and a page on a
-  sibling subdomain sending `Referrer-Policy: no-referrer` posts exactly
-  that, so it passed every guard built on it: auth's form guards
-  (login CSRF included), the admin and entity UI restore, purge and
-  views posts, and Kiln's reset. A same-site request now needs an Origin
-  naming the request's own host. See
-  [security](framework/docs/content/security.md).
-- **A cross-owner update or delete reaches the row owner's `_events`
-  stream, not the writer's.** With the owner column Hidden (the default
-  for an injected `OwnerField`), an update's record left it out, and a
-  delete's payload is the key alone, so the event and its outbox row
-  took the owner and tenant from the writer's context: Alice's
-  `AllowCrossOwner` edit of Bob's row went to Alice's stream, Bob's
-  missed it, and the outbox named Alice for erasure. The write now
-  reads the row's owner and tenant before changing it, on update,
-  delete, batch, transition, restore and purge. See
-  [entity declarations](framework/docs/content/entity-declarations.md).
-- **The `_events` read-scope filter compares values by column type.**
-  It compared text, while List and Get bind the scope value typed, so a
-  `neq` scope written `"1"` on a Bool column delivered every `true` row
-  the list hides, and a Decimal `neq "1.50"` delivered Postgres's
-  `"1.5000"`. Bool, Int, Float, Decimal and Timestamp values now compare
-  as the SQL side reads them. See [events](framework/docs/content/events.md#read-scope).
-- **A write's response runs the `BeforeGet` scope GET applies.** An app
-  that scopes reads with a `BeforeGet` hook and grants writes more
-  widely handed the writer every column of a row GET answers 404 for: a
-  no-op `PATCH` of another team's row read it. Create, update, `_batch`
-  create and update, and transition responses now run the chain after
-  the commit and answer with the row's id when its clauses exclude the
-  row or the hook errors; the write itself stands. A `BeforeGet` hook
-  therefore also runs on those writes. See
-  [hooks](framework/docs/content/hooks-and-transactions.md).
-- **An entity endpoint's MCP twin asks for the API token scope its
-  route does.** `auth.RequireAPIScopes` holds the HTTP route to
-  `<table>:<verb>`, but the `MCPHandler` twin is registered straight on
-  the MCP server, so an editor's `customers:read` token called a `posts`
-  endpoint twin its route refused. The twin now needs `<table>:read`
-  (GET, HEAD) or `<table>:write` (any other method) from a token caller
-  before it runs or shows in `tools/list`, under `MCPGate` and `Public`
-  too; sessions are not narrowed. See
-  [entity declarations](framework/docs/content/entity-declarations.md).
-- **`tenant.ResolveMiddleware` re-resolves the tenant on a held
-  stream.** The CRUD event stream closed when a re-check placed the
-  caller in another tenant, but a host middleware that called
-  `SetTenantID` once replayed the connect-time tenant on every re-check,
-  so a member removed from a tenant kept its create, update and delete
-  feed until disconnect. `tenant.ResolveMiddleware(resolve)` sets the
-  tenant from a server-side lookup and runs it again on each
-  `handler.RecheckPrincipal`, so the stream closes at the next check.
-  See [multi-tenant](framework/docs/content/multi-tenant.md).
-- **A TURN refresh re-checks each RTC peer before minting its
-  credential.** A joined socket re-checks its principal on every frame
-  and every 30 seconds when idle, but a TURN refresh landing in that
-  window still sent a revoked peer a fresh credential. The refresh now
-  re-checks every peer first and closes the ones that no longer hold.
-  See [rtc](framework/docs/content/rtc.md).
-- **`App.CrudHandlerForEntity` is wired like `App.CrudHandler`.** It
-  left out child hooks, the image pipeline and
-  `WithStripUploadMetadata`, so the entity UI and `/admin/entities`,
-  which build their handlers through it, cascaded writes past child hooks, saved
-  images with no renditions and kept their EXIF metadata, GPS included.
-  Both now build through one constructor.
-- **A nested include runs its rows' read hooks when a `WireName` is in
-  the way.** The child read hooks looked up every level's rows with the
-  root entity's wire keys, while each level's rows sit under the key its
-  parent entity's wire map gives the relation. A `WireName` on either
-  entity, for a field sharing the nested relation's name, hid the rows
-  from the lookup, and `?include=author.card` served the cards' stored
-  values past their `AfterList` and `AfterGet` masks.
-- **A list serves every field under its `WireName`.** Since v0.85.0 a
-  list that selected every visible column took a cached key list built
-  without `WireName`, so `GET /cards` served `card_number` where
-  `GET /cards/{id}` and `?fields=` served `pan`. An `AfterList` hook
-  deleting the documented key removed nothing and the value shipped, an
-  aliased JSON column went out as a string, and a field renamed with an
-  API version's `Rename` kept its old name on the list.
-- **A schema-qualified `Through` no longer skips its join entity's
-  gates.** The join entity was found by an exact table-name match, so
-  `Through: "public.memberships"` against a `Table` of `memberships`
-  found none, and includes and nested filters joined the table with no
-  owner, tenant, soft-delete or read predicate on the links. Boot and
-  every read now refuse a `Through` and a join entity's `Table` that
-  differ only in naming a schema; spell them the same. See
-  [entity declarations](framework/docs/content/entity-declarations.md).
-- **A `has_one` or `has_many` cascade create refuses a child link it
-  cannot write.** The child's create skips a `ReadOnly` or `Hidden`
-  field, or one it does not declare, so a post created with nested notes
-  whose `post_id` was hidden stored the notes with no parent while the
-  response showed them attached. The nested create now answers 400
-  `validation.cascade_key_not_writable` and rolls the parent back, as
-  the `belongs_to` arm already did.
-- **A cascade write's response masks grandchildren.** The body ran the
-  read hooks of the children it nested but not of the rows nested under
-  them, so a field the grandchild's entity masks in `AfterList` or
-  `AfterGet` came back raw from a `POST` or `PATCH` that wrote two
-  levels. Every written level now runs its own entity's read hooks. See
-  [hooks and transactions](framework/docs/content/hooks-and-transactions.md).
-- **An evicted `_events` stream leaves at once.** Under
-  `SeatOverflowEvictOldest` an evicted stream parked in a write to a
-  client that stopped reading held its handler until the 10-second write
-  deadline fired, so a caller reconnecting in a loop kept more handlers
-  than its seat cap. Eviction now cuts the parked write with a past
-  deadline, as the SSE broker does. See [events](framework/docs/content/events.md).
-- **Entity UI screens read a related entity only where `?include=`
-  could.** The relation picker, relation labels, facets and headings
-  checked the related entity's session, owner, tenant and RBAC gates but
-  not its exposure, so any posts writer could list every user's id and
-  name through `_pick?field=author_id` while users had CRUD off, and a
-  `posts:write` token read them without `users:read`. They now go
-  through the new `crud.CanReadRelatedScoped`, which also refuses an
-  entity with `Exposure.CRUD` false and a token without `<table>:read`.
-  Labels, facets and a named CSV export (`_export.csv?_id=`) also leave
-  out a row a resource-aware Decider refuses by id. See
-  [entity UI](framework/docs/content/entityui.md#the-read-gates).
-- **A narrow API token no longer reads the A2A tasks a stronger credential
-  ran.** Tasks were keyed by the owner id alone, so a `customers:read`
-  token listed its user's session tasks with their artifacts, and could
-  resume, cancel and subscribe to them. A task records its creator's
-  scopes (`TaskRecord.Scope`), and a scoped caller reaches only the tasks
-  made under the same scopes. `WithA2A` wires it; a hand-built server sets
-  `a2a.Config.Scopes`. The SQL store adds a `scope` column on open. A
-  custom store that filters `ListTasks` by `ListQuery.Scoped` declares
-  `a2a.ScopeFilter`; one that does not is walked, so a scoped list's
-  `totalSize` and page token count only the caller's tasks. See
-  [A2A](framework/docs/content/a2a.md#auth-and-owner-scoping).
-- **An access decider binds a generated screen's role gate.** The
-  `authPolicy` the app spec writes into `app.go` read the user's roles
-  itself, so an `access.DeciderMiddleware` deny never reached a screen with
-  `access: { role: ... }`, and a scoped API token passed on its owner's
-  roles. It composes `auth.SessionPolicy` and `auth.RolePolicy` now; an app
-  generated earlier replaces the function by hand. Meridian carries the
-  same function. See [app spec](framework/docs/content/app-spec.md).
-- **A session-scoped harness token lists only its own sessions.**
-  `GET /v1/sessions` (live and `?past=true`), the MCP
-  `harness.list_sessions` tool and the `harness/v1://sessions` resource
-  listed every session, past ones with the first 80 bytes of their
-  first prompt. Each now keeps the sessions the token's claims allow.
-  See [harness architecture](framework/docs/content/harness-architecture.md#rest-api).
-- **An OAuth sign-in no longer survives an account claim that overtakes
-  it.** A returning sign-in refreshed its link's profile with an
-  upsert, so a claim that removed the link between the lookup and the
-  refresh had the squatter's link put back, and the session minted
-  afterwards outlived the claim's purge. The refresh is UPDATE-only
-  through the new `OAuthProfileRefresher` (implemented by
-  `EntityUserStore`; a custom store without it keeps the link-time
-  profile), and the callback resolves the link again after minting and
-  answers 401 when it no longer names the account. See
-  [auth](framework/docs/content/auth.md#proving-the-mailbox-claims-an-unverified-account).
-- **An API token or passkey created across a reset no longer survives
-  it.** `POST /auth/tokens` and `POST /auth/passkey/register` read the
-  caller before the body, and a reset revokes tokens and passkeys once.
-  A request held open with its body withheld until the reset finished
-  stored a lasting credential after that purge. Both now read the
-  password hash before the body and, when it moved or the request's
-  session is gone, undo what they stored and answer 401. The undo runs
-  detached from the request, so a client that hangs up after the insert
-  cannot cancel it. See [auth](framework/docs/content/auth.md).
-- **A stale password change no longer overwrites a completed reset.** A
-  change verified the current password, computed the new hash, then wrote
-  it keyed on the user id alone, so a reset that landed in between was
-  replaced by the stale request's password and the change handed out a
-  fresh session. The write now needs the verified hash to still be stored
-  (new optional `PasswordSwapper`, implemented by `EntityUserStore`), and
-  a change that loses answers 422 like a wrong current password. See
-  [auth](framework/docs/content/auth.md).
-- **OIDC no longer borrows `email_verified` for a different address.** An
-  id_token with an email but no `email_verified` took the flag from
-  userinfo even when userinfo named another address, so the id_token's
-  email came out verified and the callback could auto-link that
-  address's account. The userinfo flag now counts only when its email is
-  the one kept. See [auth](framework/docs/content/auth.md).
-- **A password reset overtaking a passkey sign-in leaves no session, and
-  a failed session purge is no longer reported as success.** A passkey
-  sign-in that recorded its use just before a reset minted its session
-  afterwards, for a key the reset had removed. It now re-reads the key
-  after minting, and the reset removes passkeys before it revokes
-  sessions. A reset or password change whose session purge failed
-  answered `{"updated": true}` while the old sessions kept working; the
-  reset answers 500 `auth.reset_incomplete` and the change 500
-  `auth.change_incomplete`. See [auth](framework/docs/content/auth.md).
-- **A sibling subdomain can no longer plant the OAuth state cookie.** The
-  browser-binding cookie was `gofastr_oauth_state` even over Secure, so a
-  page on another subdomain could set it for the parent domain with its own
-  flow's state and sign a victim into the attacker's account at the
-  callback. With `SessionSecure` on it is now `__Host-gofastr_oauth_state`;
-  DevMode keeps the plain name. A flow started before the upgrade and
-  finished after it fails once and is retried. See
-  [auth](framework/docs/content/auth.md).
-- **A soft-deleted user no longer signs in.** With `Scope.SoftDelete` on
-  the users entity, `EntityUserStore` looked accounts up by id or email
-  alone, so a trashed account kept its password login and every session,
-  API token and JWT. The store now skips a row with `deleted_at` set, and
-  `GET /auth/me` answers 401 for a session whose account is gone. See
-  [auth](framework/docs/content/auth.md).
-- **BREAKING: the MCP control tools and the log MCP tools need the
-  `admin` role.** `app_module_enable`/`app_module_disable`
-  (`WithMCPControl`) and battery/log's `log_*` tools asked only for a
-  signed-in caller, so on an app with open sign-up any account could turn
-  a module off for everyone or read every caller's paths and IPs. They now
-  run behind the new `framework.MCPRequireRole("admin")`;
-  `framework.WithMCPControlGate` and `log.Config.MCPGate` replace it.
-  `MCPRequireUser`, `MCPRequireRole` and `/.debug` now honour an access
-  `Decider`'s deny. `auth.RoleGateCapability` moved to
-  `access.RoleGateCapability`. See
-  [agent-ready](framework/docs/content/agent-ready.md) and
-  [log](framework/docs/content/log.md).
-- **The bodyless 2FA routes refuse a cross-site POST.** `/2fa/disable`,
-  `/2fa/backup-codes` and `/2fa/enroll` read no body, so another site's
-  hidden form could submit them with a stepped-up session cookie and turn
-  the user's second factor off or burn their backup codes. They now run
-  the cross-site guard login and logout use. See
-  [auth](framework/docs/content/auth.md).
-- **BREAKING: an API token reaches the admin only with `admin.AdminScope`.**
-  The gate read the token's owner and its roles, never the token's
-  scopes, so a `customers:read` token an admin minted could read the
-  audit log and toggle process modules. A token now needs
-  `"admin:access"` (or `"admin:*"` or `"*:*"`); sessions are unaffected.
-  See [admin](framework/docs/content/admin.md).
-- **BREAKING: the admin's platform pages refuse a tenant-scoped caller.**
-  Queue jobs, auth accounts, role grants and process modules carry no
-  tenant, so a tenant's admin could list, replay, grant, assign roles to
-  and toggle modules for every tenant. The Jobs, User roles, Roles and
-  Modules pages and their posts now answer 403 to a caller with a tenant,
-  and the sidebar, palette and dashboard leave them out. See
-  [admin](framework/docs/content/admin.md).
-- **The admin's audit page and activity respect owner scope.** On an
-  entity with an `OwnerField`, they named another owner's record from
-  its stored copy and listed its old and new values, though the record
-  screen refuses it. Such a record now shows by its id alone. See
-  [admin](framework/docs/content/admin.md).
-- **A lower admin tier can no longer strip or self-assign roles above
-  it.** User roles checked only the roles a save sent, so a support-tier
-  admin could clear a superadmin's roles, and a role the policy grants
-  nothing (one checked by name with `auth.RequireRole`) passed the tier
-  check for anyone. The check now covers every role a save adds or takes
-  away, and a permissionless role needs the caller to hold it or the
-  wildcard. See [admin](framework/docs/content/admin.md).
-- **BREAKING: `RevokeGrants` removes the grants it names.** It replaced
-  the module's grant set with them, so the admin's Revoke on
-  `invoices:write` left a read-and-write module write-only. It now keeps
-  the rest, refuses an empty list (which used to revoke everything), and
-  writes through the new `ProcessModuleStore.RemoveEffectiveGrants`, a
-  compare-and-swap so concurrent revokes both stick. See
-  [process modules](framework/docs/content/process-modules.md).
-- **The relay keeps the app's headers and the vendor's hints apart.**
-  It forwarded `X-Gofastr-Embed`, the embed grant an embed frame sends
-  on every fetch, to the vendor; every `X-Gofastr-*` header is now
-  stripped inbound. An upstream `103 Early Hints` is no longer
-  forwarded, so its unfiltered `Link` preload stays out of the browser,
-  and the security headers the app set before the relay ran survive
-  it (ReverseProxy cleared them). `Service-Worker-Allowed` is stripped
-  outbound, so vendor script cannot scope a worker over the whole app.
-  See [relay](framework/docs/content/relay.md).
-- **BREAKING: a process module's response headers are allow-listed.**
-  The proxy copied every header the child sent, so an untrusted module
-  could label a `text` body `text/html` and run script on the host
-  origin, set host cookies, or replace the host's Content-Security-Policy.
-  Only cache and language headers cross now, `Vary` adds to the host's,
-  `Content-Type` is always the body kind's with `nosniff`, and a status
-  outside 200–599 answers 503 instead of panicking. See
-  [process modules](framework/docs/content/process-modules.md).
-- **`golang.org/x/net` is v0.62.0.** v0.59.0 carries an advisory in
-  `html.Parse`, which `battery/sitesearch` calls to extract page text.
-  The bump brings the other `golang.org/x` modules to their current
-  releases, in the root module and in `battery/print/chromepdf`.
-- **`middleware.RateLimit` keeps an exhausted key denied.** Its idle
-  reap and its `MaxKeys` shed both read the refill clock, which a denied
-  request does not move, so any traffic from other keys dropped a key
-  that had spent a `1`-per-hour budget and its next request got a full
-  bucket. An hourly login limit became a five-minute one. The reap now
-  drops only buckets that have refilled to capacity, and the shed goes
-  nearest-to-full first. See
-  [security](framework/docs/content/security.md).
-- **A process module that stops reading cannot pile up host goroutines.**
-  A served reverse call released its serve slot when the handler
-  returned and then waited on the write, so a child that sent paced
-  calls and never read stdin parked one host goroutine per call with no
-  bound. At most `Limits.Inflight` answers now wait behind a blocked
-  write; the next one faults the peer with `moduleproto.ErrStalled`, and
-  a faulted peer starts no handler for a frame it reads after the fault.
-  An answer leaves the count when its write starts, before the child can
-  read it, so a child with `Limits.Inflight` calls open is never taken
-  for one that stopped reading. See
-  [process modules](framework/docs/content/process-modules.md).
-- **BREAKING: a custom CSRF cookie name gets the `__Host-` prefix on
-  HTTPS.** `middleware.CSRF` prefixed only its default name unless the
-  host set `HostPrefixWhenSecure`, so the documented production config
-  (`CookieName: "fui_csrf"`) sent a plain cookie. The token is not tied
-  to a session, so a sibling subdomain could fetch one, plant it as a
-  `Domain` cookie and post it with the victim's credentials.
-  `HostPrefixWhenSecure` is removed: every name, `auth.WithCSRFCookieName`
-  included, becomes `__Host-<name>` on a secure request, and
-  `NoHostPrefix` opts out. `CSRF` panics on a `CookiePath` other than
-  `/` unless `NoHostPrefix` is set, since the browser drops a `__Host-`
-  cookie with any other path. See
-  [security](framework/docs/content/security.md).
-- **A quoted local part cannot rewrite the SMTP envelope.** The SMTP
-  sender wrote `net/mail`'s unquoted local part into `RCPT TO:<…>`, so
-  `"attacker@evil.test> ORCPT=rfc822;x"@company.test` closed the path
-  early: a DSN-capable relay reads `attacker@evil.test` as the recipient
-  and the rest as an `ORCPT` parameter. The envelope
-  now quotes a local part that needs it, and refuses one holding `<`, `>`
-  or `@`. See [email](framework/docs/content/email.md).
-- **An idempotency `Principal` that returns `""` caches nothing.** Every
-  such request shared one namespace, so a second caller who sent the
-  same key and body got the first caller's stored response. The
-  documented `WithIdempotency` example returned `""` for every request,
-  since its `auth.SessionFrom` lookup runs before the app's auth; the
-  example now keeps the default, which keys on the request's
-  credential. Return a constant such as `"anon"` to share a namespace on
-  purpose. See [idempotency](framework/docs/content/idempotency.md).
-- **A generated MCP tool runs against the host the caller reached.** The
-  tool re-dispatched its CRUD request with `httptest`'s `example.com` as
-  `Host`, so host middleware (a site or tenant chosen by host, a host
-  allowlist) served it as some other site. See
-  [mcp](framework/docs/content/mcp.md).
-- **Web Bot Auth signs the path as sent.** `@path`, `@request-target`
-  and `@target-uri` read the percent-decoded path, so a signature over
-  `/a/b` also verified on `/a%2Fb`, a different route, and a bot that
-  signed `/docs/a%20b` as RFC 9421 says failed to verify. They now carry
-  the path before decoding. See
+- **A generated migration can change a trigger or function together with a
+  column it reads.** Rolling back a rename failed, because the old body came
+  back before the column had its old name, and dropping a column failed while
+  the old trigger still read it.
+
+- **The admin's Related tab shows no "Couldn't load this section" box for an
+  entity that points at the record only through a `Hidden` or `NoQuery`
+  column.** An entity that also holds a visible key is listed by that one:
+  `ForeignKeyTo` returns a hidden key only when there is no other.
+
+- **Rolling back a generated migration that dropped a table and renamed its
+  parent's key works on Postgres.** The rollback created the dropped table
+  again before the key had its old name back, so it failed and changed
+  nothing.
+
+- **`gofastr migrate generate` keeps an index whose name moves to another
+  table.** The generated file created it while the old table still held the
+  name, which was skipped without an error, so the new table could end up with
+  no index, a unique one included.
+
+- **A record's Related tab lists only entities that hold a key to it.** With
+  `HasMany` and `BelongsTo` declared on both sides, the admin gave each child
+  record a section that could not load, and opened the parent's New form over
+  it. `entity.ForeignKeyTo` answers which columns an entity holds for another.
+
+- **A chart grouped by a relation shows names, not ids.** The label is the
+  related record's title, or its id when the caller cannot read that record.
+  A number keeps its minus sign, and a date or yes/no value reads as it does
+  in the list.
+
+- **A decimal input follows its column's scale.** Every one stepped by
+  0.0001, so the browser refused fine values a `NUMERIC(20,8)` column holds
+  and took ones a `NUMERIC(10,2)` column refuses. Lists round to that scale
+  too, so `NUMERIC(30,18)` shows all its digits.
+
+- **Duplicating a record with an image leaves out the image's previews.** The
+  copy got the original's variants, blurhash and placeholder without its
+  image, so saving it answered 400. `crud.DerivedColumns` names those columns.
+
+- **Duplicating a record asks for its uploaded image or file again.** The
+  form showed the original's, but saving the copy answered 400, or stored it
+  without the file when the field was optional.
+
+- **Duplicating a record keeps its empty text fields empty.** The copy's form
+  filled them with the field's default, so saving it stored a value the
+  original never had.
+
+- **A bulk action works on more than 1,000 selected records.** It answered
+  500, and a list page of more than 1,000 rows showed none of its related
+  records' names. Both read every id in one query, past the list limit.
+
+- **A list filter with more than ten terms survives Apply.** The query box
+  drew a row for every term but read back only ten, so pressing Apply
+  without a change dropped the rest and the excluded rows came back.
+
+- **The record drawer steps in the order its list shows.** With
+  `ColumnsMenu`, a list ignores a sort on a column the reader hid, but the
+  drawer's previous and next kept using it.
+
+- **The Replace form of a masked Decimal or Float field takes fractions.**
+  The record screen drew the input without a step, so the browser accepted
+  whole numbers only and refused `12.50`.
+
+## [0.103.0] - 2026-12-24
+
+### Added
+
+- **Experimental: hooks, pages, routes and jobs that list what they may
+  touch.** With `framework/experimental/needs`, a function's second parameter
+  names the queries it runs, the columns it writes, the jobs it queues and the
+  messages it sends, and the compiler refuses anything else. The app does not
+  start when the list breaks a rule, such as a route that writes past its
+  caller or a job that sends mail inside a transaction. `Sites` and the
+  `app_needs` MCP tool list what each function can reach and what that sets
+  off; the tool needs `WithMCPIntrospection`. No existing API changes. See
+  [Handlers that list what they need](framework/docs/content/needs.md).
+
+- **`core/hostenv` reads `GOFASTR_SECRET`, `GOFASTR_SETUP` and
+  `GOFASTR_WASM_HOST`.** The framework and the batteries that need these
+  settings now call it, so they always agree on what a value means. What each
+  value does has not changed. See
+  [Core packages](framework/docs/content/core-packages.md).
+
+- **`gofastr devtools` writes a browser extension for GoFastr apps.** It adds
+  a GoFastr tab to DevTools in Chrome, Edge and other Chromium browsers, with
+  the page's islands, polls, signals, requests, events and server pushes.
+  Under `gofastr dev` it also follows the server's log and shows the page's
+  Go type and source file and the app's pages. It reads only the tab whose
+  DevTools are open. The access log of `battery/log` leaves out the panel's
+  reads of the log under `gofastr dev`. Each release carries the extension as
+  `gofastr-devtools.zip`, and `gofastr devtools --zip=<file>` makes one.
+  See [Browser DevTools panel](framework/docs/content/devtools.md).
+
+- **A desktop app can show a file in Finder, Explorer or the Linux file
+  manager.** `d.Shell().FileManager()` has `Reveal(ctx, path)`, which
+  selects the file in its folder, and `ShowFolder(ctx, path)`. A page calls
+  `fs.reveal` and `fs.showFolder` on paths the user picked. **BREAKING** if
+  you wrote your own `desktop.Shell`: add `FileManager()`. Not tested on a
+  real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209))
+  or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210))
+  yet. See
+  [Desktop apps](framework/docs/content/desktop.md#showing-a-file-in-finder-explorer-or-the-linux-file-manager).
+
+- **A desktop app can ship files and helper programs.** `gofastr desktop
+  build --resources=<dir>` packages the folder, and `desktop.ResourceDir()`
+  finds it at run time. Helpers are signed with the app, and updates,
+  install and uninstall account for every file. On Windows and Linux, an app
+  already released cannot update to its first build with the folder: release
+  one version built with this GoFastr and no `--resources` first. Not tested
+  on a real Mac ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209))
+  or Windows computer ([#1210](https://github.com/DonaldMurillo/gofastr/issues/1210))
+  yet. See
+  [Shipping files and helper programs](framework/docs/content/desktop.md#shipping-files-and-helper-programs-with-the-app).
+
+- **People can install a Linux desktop app without a terminal.** `gofastr
+  desktop build --format=deb --maintainer="Name <email>"` writes a package
+  that Debian, Ubuntu and systems built on them open in their software
+  installer. An app installed this way does not update itself. On macOS,
+  `--zip` now writes `<Name>.zip` without notarizing; that is not tested on
+  a real Mac yet ([#1209](https://github.com/DonaldMurillo/gofastr/issues/1209)).
+  See
+  [Files a person can install](framework/docs/content/desktop.md#files-a-person-can-install-without-a-terminal).
+
+- **`gofastr dev` swaps edits into open tabs.** After a rebuild, a tab
+  changes only the HTML and CSS that differ. Typed text, focus, scroll and
+  open dialogs stay. A changed script or route, an edit to a part the page
+  has changed since it loaded, or any other change the tab cannot apply
+  safely is still a full reload, and the browser console says why. A
+  build error now shows in a panel over the page instead of replacing it.
+  In dev the tab requests each page and its files again after it loads, so
+  a screen's `Load` runs two or three times per visit. Set
+  `GOFASTR_DEV_SWAP=0` for a full reload every time. See
+  [Dev livereload](framework/docs/content/dev-livereload.md#hot-swap).
+
+- **`gofastr dev` shows a coding agent what the terminal shows, by
+  default.** The MCP tool `dev_status` reports the build state, compiler
+  error or crash. `dev_output` returns recent build and app output, panics
+  included. `gofastr dev mcp`, which new apps except barebones list in
+  `.mcp.json`, keeps Claude Code connected while the app is down. In any
+  other app, add [that entry](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+  Turn it off with `gofastr dev --no-mcp` or `GOFASTR_DEV_MCP=0`. With it
+  on, the app's stdout and stderr are pipes, and recent output is kept in
+  `.gofastr/dev/`, ignored by Git.
+
+- **A coding agent can use the app `gofastr dev` runs.** `gofastr dev mcp`
+  gives it a headless browser (`browser_open`, `browser_act`,
+  `browser_screenshot`, `browser_page`, `browser_eval`, `browser_audit`),
+  requests with their SQL, panic and output (`dev_request`, `dev_requests`),
+  the database read-only (`dev_db_schema`, `dev_db_query`), the app's
+  accounts to act as (`dev_users`, `dev_user_create`), cron jobs
+  (`dev_cron`), a restart (`dev_restart`), and the code behind a URL
+  (`app_find_route`, `app_pages`, `app_entities`). To see SQL in an app you
+  already have, open its database with `tracing.OpenDB`. Do not point the
+  dev app at a database that a deployed app uses. See
+  [the tools, who can call them and what to know first](framework/docs/content/dev-livereload.md#dev-loop-and-agents).
+
+- **Add your own tools to `gofastr dev mcp`.** `app.AddDevTool` gives the
+  agent a tool for a step your project repeats, or replaces one of GoFastr's.
+  It does nothing outside `gofastr dev`. See
+  [Add your own tools](framework/docs/content/dev-livereload.md#add-your-own-tools).
+
+- `print.Config.Refuse` answers a refused or missing print document with the
+  app's own page. `Battery.File` renders a document as one HTML page that opens
+  without the app, for a download or a mail.
+
+- New in the packages under those tools: `tracing.WithStatements`,
+  `middleware.Observe`, `Router.Match`, `cron.Scheduler.Jobs` and `RunJob`,
+  `App.SetDevPeople` and `App.DevPeople`.
+
+- `ui.SearchInputConfig.SubmitLabel` adds a submit button beside the field, and
+  `Autofocus` puts the cursor in an empty one when its page opens, after a
+  client navigation too. `ui.OneTimeCodeConfig.Autofocus` does the same for a code.
+- A refusal that names no field scrolls into view as the form's last line. It
+  used to be a toast over the button the reader had to press again. An element
+  marked `data-cui-clear-on-refusal` (a "Saved" notice) goes when a form is refused.
+- `data-cui-live-say` in a live region speaks its words to a screen reader when
+  a swap changes them, and `data-cui-live-held` shows words of yours, taken from
+  the new content, while an edit keeps that content waiting ([live data](framework/docs/content/live-data.md)).
+- `data-cui-live-lost` on a hidden element shows it while the viewer may follow
+  none of the page's live channels, so a page left open after signing out can
+  say why it is empty ([live data](framework/docs/content/live-data.md)).
+- `ui.FileUpload` and `ui.FileDropzone` refuse a file over `MaxSizeMB` as it is
+  chosen, beside the picker, and gain a button that takes the chosen files
+  back. `headless.FileUploadProps` has `MaxMB` and `Clearable`.
+- `--size-widget-bottom` sets how far the toasts and other bottom-corner
+  widgets sit from the edge, to clear a bar fixed to the bottom.
+- `core-ui/browserzone` tells a page the browser's time zone:
+  `browserzone.Detect(zone)` marks a page that shows times and
+  `browserzone.From(ctx)` reads the zone on the next render
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- `auth.EmailCodePlugin.SentTo` is the address the browser asked a code for,
+  for the page that takes it ([auth](framework/docs/content/auth.md)).
+- `auth.EmailCodeConfig.OnFailureURL` names the page that holds the code
+  form, so a wrong code returns there with its reason
+  ([auth](framework/docs/content/auth.md)).
+- `ui.FormConfig.SubmitVariant` gives a form that is not the page's main
+  action a quieter submit button.
+- `ui.MarkdownConfig.TopLevel` sets the level a `#` heading renders at, so
+  a text inside a page does not add a second h1.
+- `interactive.Confirm.Cancel` (`data-cui-confirm-cancel`) labels the button
+  that declines a confirm dialog, and `ui.FormConfig.LeaveGuardCancel` the
+  one that keeps the reader on a form with unsaved edits.
+- `interactive.Confirm.If` (`data-cui-confirm-if`) asks a confirm question only
+  while a field its selector matches holds words
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- The open tabs of one viewer share one event stream over a `BroadcastChannel`,
+  so many tabs no longer use up the browser's connections. A live channel's
+  `Join` must decide from the user, the tenant and the sign-in session alone,
+  since its answer now holds for every tab that shares; code that signs a user in
+  itself names the session with `handler.SetCredential` to take part
+  ([live data](framework/docs/content/live-data.md)).
+- `auth.MagicLinkConfig.OnFailureURL` sends a used or expired magic link to a
+  page of the app, with the reason in `?error=`, instead of answering JSON
+  ([auth](framework/docs/content/auth.md)).
+- `auth.AuthConfig.InviteOnly` stops every sign-in flow from creating
+  accounts. Register is not mounted, and mailed sign-ins answer a stranger
+  and a member alike. `MagicLinkPlugin.CreateLink` mints a sign-in link for
+  your own invitation mail, with its own lifetime and landing page. An
+  emailed-code form now honours `next`, and keeps it after a wrong code.
+  See [Invite-only apps](framework/docs/content/auth.md#invite-only-apps).
+- `auth.EntityUserStore.CreateUserNoPasswordTx` creates an account in the
+  caller's transaction, so it commits with the app's own row for the person.
+  It, `CreateUserNoPassword` and `ChangeEmailTx` store the canonical form of
+  the address and refuse an empty one.
+- `auth.EntityUserStore.DeleteUserTx` ends an account in the caller's
+  transaction and leaves the audit log as it is.
+- `auth.EntityUserStore.ChangeEmailTx` moves an account to another proven
+  address in the caller's transaction and keeps its id and sessions.
+- `auth.AuthManager.WithdrawMailedSignIns` ends the codes, sign-in links and
+  password-reset links already mailed to an account's address, for after an account is deleted or its address changes.
+- `queue.DBQueue.EnqueueTx` inserts a job in the caller's transaction, so the
+  job commits or rolls back with the write it is about. See
+  [Enqueue with a write](framework/docs/content/queue.md#enqueue-with-a-write).
+- `axetest.NewBrowserContextWith` starts the audit browser with chromedp
+  allocator options of your own.
+- Experimental and not supported yet: `gofastr build --target=browser` writes
+  static files that run the whole app, its server and SQLite included, in the
+  visitor's browser, and `--target=cloudflare` writes a Cloudflare Worker that
+  runs it in a Durable Object. Both name the packages that cannot work there;
+  `--check` runs only that check. Open the database through `sqlite/stdlib`. A
+  handler of a browser build passes a request on to a server with
+  `X-Gofastr-Answer: network`. See
+  [WebAssembly builds](framework/docs/content/wasm.md).
+- Experimental: `battery/localfirst` keeps a copy of the app and of the
+  signed-in person's rows in their browser, so pages open and edits save
+  without a connection, and syncs it with your server. The copy is the same
+  app built with `gofastr build --target=browser`. `CrudHandler.Copy`,
+  `CrudHandler.CreateWithID`, `CrudHandler.Refusal`, `auth.SessionManager`,
+  `auth.BrowserCSRFPrefix`, `(*auth.TwoFAPlugin).SetStore`,
+  `middleware.CSRFConfig.Carries`, `sqlite/guard` and
+  `framework.SchemaPreparer`, for a battery that rearranges its tables before
+  they are migrated, are new. In a browser build `auth.CSRF` puts `gofastr_`
+  in front of its cookie's name and keeps one key per browser. See
+  [Local-first apps](framework/docs/content/local-first.md).
+- `gofastr migrate generate` and `./app migrate generate` take
+  `--by-hand=<table>` once you wrote a refused change as a migration of your
+  own. The snapshot then records that table as declared. Before, every later run
+  stopped at the same table. See
+  [Migrations](framework/docs/content/migrations.md#changes-you-write-by-hand).
+- `app.Modules().EntityEnabled(ent)` reports whether the module that registered
+  an entity is enabled. A module's `EntityCount` now includes its views and the
+  entities it registers in a route group.
+- `battery/consent` shows a cookie notice (`NoticeOnly`) or an opt-in
+  banner (`Consent`), keeps the choice in a first-party cookie, and loads
+  gated scripts only for granted categories. `ui.ConsentBanner`,
+  `ui.ConsentSettings` and `uihost.IsStaticExport` are new. gofastr.dev
+  lists what it stores on a new `/cookies` page. See
+  [Cookie consent](framework/docs/content/consent.md).
+- `framework/experimental/canvas` draws on an HTML canvas from Go.
+  `canvas.Render` records typed 2D calls on the server, and a runtime
+  module draws them at the screen's pixel ratio and in the page's theme.
+  `FillCircles` and `Polyline` send points in about 5 bytes each,
+  `Transition` moves marks between updates, `Link` puts links on a
+  drawing, and `Select` sends the area a reader marks to a handler.
+  `canvaspng` draws the same `Config` as a PNG without a browser.
+  gofastr.dev has a live page at `/examples/canvas`. Experimental: it can
+  change in any release. See [Canvas](framework/docs/content/canvas.md).
+- `framework/experimental/canvas/board` shows nodes joined by wires on a
+  board the reader pans and zooms. `Move` and `Connect` send a node the
+  reader moved and a wire they drew to your handler, and a node holds any
+  HTML. gofastr.dev has a workflow editor made with it at
+  `/examples/workflow`. Experimental. See
+  [A board of nodes and wires](framework/docs/content/canvas.md#a-board-of-nodes-and-wires).
+- `uihost.WithFirstPaintCache` lets applications choose fixed, adaptive,
+  compact or uncached component CSS builds, with byte and idle limits.
+  The new adaptive default caches recurring styles. Every mode now keeps
+  at most about 16 MiB of prepared CSS per host; set `MaxBytes` to change
+  it. Select `uihost.FirstPaintCacheFixed` for first-use admission. Cached
+  styles no longer retain pages through component names. See [first-paint CSS caching](framework/docs/content/runtime-contract.md#first-paint-css-caching).
+- `ui.StatusPillConfig.Slice` binds a status pill's label to a client
+  signal or a `store.Computed` slice. The server paints the slice's value
+  and the runtime updates the label in place. See
+  [the signal store](framework/docs/content/signal-store.md).
+- `app.NoScreenCache()` and `Screen.WithNoScreenCache()` (plus
+  `admin.Page.NoCache`) opt live operational screens out of the client
+  router's per-tab screen cache and preloader (`noCache: true` in the
+  route manifest), and `data-cui-poll` swaps now send `X-Gofastr-Poll: 1`
+  and evict the currently displayed route from the screen cache. See
+  [runtime contract](framework/docs/content/runtime-contract.md).
+- `battery/telemetry` adds pseudonymous visitor tracking (per-minute
+  HyperLogLog sketches, a 2-generation 256 KiB sliding `visitors.bloom`
+  filter, and opt-in `VisitorCookie` off by default), issue triage
+  (`Resolve`, `Mute`, `Reopen`, automatic `Regressed` detection), a
+  redesigned observability UI (`Overview`, `Requests`, `Issues`, `Logs`,
+  plus `telemetryadmin.DashboardCard`), and chart extensions
+  (`ui.HeatmapConfig.CellHref`, `ui.ChartMarker`, `ui.WaterfallInfo`,
+  and container-query responsive `ui.ListDetail` / `ui.RecordSummary`).
+  See [telemetry](framework/docs/content/telemetry.md).
+- `middleware.SecurityHeadersConfig.MediaSources` adds origins to the
+  default policy's `media-src`, in served pages and in static exports.
+  Setting it beside `ContentSecurityPolicy` panics, since the default
+  policy is not used then. See [security](framework/docs/content/security.md).
+
+- **gofastr.dev has changelog, roadmap, security, license, contributing
+  and FAQ pages.** The first five render this repo's `CHANGELOG.md`,
+  `ROADMAP.md`, `SECURITY.md`, `LICENSE` and `CONTRIBUTING.md`, which a
+  new root package embeds as `gofastr.ProjectDocs`. Links between those
+  files and the docs now land on site pages. The footer links them, the
+  header's Docs button opens `/docs/`, and `/examples` lists the apps
+  built with GoFastr.
+
+- **`gofastr verify --report` asks why.** It prints what a project uses from
+  GoFastr, what it writes by hand that GoFastr already has, which
+  protections are off, and the reasons already in the code. It passes or
+  fails as `gofastr verify` does. Five new rules back it, all `info`, so
+  only a build with `fail_on: info` can start failing: `GOFASTR1007` (a
+  second router), `GOFASTR1419` (a protection turned off), `GOFASTR2004` (an
+  entity's write routes by hand), `GOFASTR2005` (a kit component by hand)
+  and `GOFASTR2006` (JavaScript the runtime does not manage). See
+  [Contracts](framework/docs/content/contracts.md#ask-why).
+
+- `crud.HookRefusalStatus(err)` is the HTTP status a hook's refusal
+  answers with, for code that writes in process. `uihost.SetObserver`
+  reports the screen each page request matched, for test tooling.
+
+- **`gofastr primitives judge` takes paths.** `judge <path>...` lists the
+  review questions for the files you name, without comparing branches.
+- **`core-ui/seo`, `framework/uihost`, `core-ui/html`, `core/middleware` and
+  `framework` additions:** typed Schema.org `BlogPosting`, `Service`,
+  `ProfessionalService`, `SoftwareApplication`, `CollectionPage`, `AboutPage`,
+  `ContactPage` and richer `Person` fields (`JobTitle`, `Email`, `Description`,
+  `Image`, `SameAs`); `uihost.OG.SiteName`, `Locale` and `Article`
+  (`OGArticle`) for `og:site_name`, `og:locale` and `article:*` tags;
+  `html.ButtonHTML` for composite buttons with accessible-name validation;
+  `middleware.SecurityHeadersConfig.ConnectSources` and `ConnectSrcDirective`
+  (live and static export); `framework.WithAPICatalog` for custom RFC 9727
+  entries at `/.well-known/api-catalog`; `framework.TestHandler` and
+  `(*TestApp).Handler()` for `httptest` suites with battery lifecycles; and
+  `gofastr init --no-git`.
+
+### Changed
+
+- **`gofastr init` inside an existing Git repository creates neither a nested
+  `.git` repository nor a local pre-commit hook.** Run
+  `gofastr primitives install-hooks` inside the module to print the command to
+  add to the parent repository's pre-commit hook, or pass `--no-git` to opt out
+  explicitly.
+- **Explicit `role` in `ExtraAttrs` now wins on `html.Nav`, `NavNode`,
+  `Section` and `Aside`.** Passing a non-empty `role` (such as `role="menu"`)
+  is preserved instead of overwritten by the default landmark role.
+- **A page's `article:*` tags replace the site's.** `ScreenSEO` and page
+  `HeadHTML` override host-level `article:*` tags (matching `og:*` and
+  `twitter:*`), and `seo.BlogPosting` suppresses the duplicate auto-generated
+  `Article` JSON-LD block.
+- **Contract checks tightened for false positives:** `GOFASTR1821` compares
+  `(light, dark)` colour pairs against the default light+dark palette so tokens
+  with distinct dark overrides pass; `GOFASTR1822` exempts full-viewport fills
+  (`100vh`, `100svh`, `100dvh`); `GOFASTR1202` accepts `html.Button` with
+  `AriaLabel`; and `GOFASTR2006` skips Node.js CLI scripts carrying a
+  `#!/usr/bin/env node` or `#!/usr/bin/node` shebang.
+- **BREAKING: a subscriber of an entity's live events no longer gets the marks
+  that the writing code put on its context**: `crud.WithServerWrites`,
+  `crud.WithElevation`, `crud.WithStateOverride`, `crud.WithReadHooks`,
+  `owner.AllowCrossOwner`, `tenant.AllowCrossTenant` and the rest. Its own calls
+  had the writer's rights and, with `crud.WithReadHooks`, its masks. A subscriber
+  that needs a mark puts it on its context itself. Check those that read or
+  write owned or tenant rows after a write by a job with no user: such a call now
+  fails, and the bus does not report a subscriber's error. See
+  [Events](framework/docs/content/events.md).
+- **Pages inline less component CSS.** The copy a page carries no longer
+  repeats the layer wrapper per component, or most fallbacks of a `var()` whose
+  token the theme sets. Meridian's heaviest page ships about 700 bytes less
+  gzipped CSS. Sheets served on their own are unchanged. A test that looks for
+  `var(--token,fallback)` in a page's inline CSS needs the shorter form.
+- `ui.DiffViewer` is one Tab stop that scrolls sideways as a whole, named
+  "Code changes" or by the new `Label`. Every line used to be its own scroller
+  and its own Tab stop.
+- **A `BeforeCreate`, `BeforeUpdate` or `BeforeDelete` hook picks its HTTP
+  status.** Returning
+  `handler.Errorf(http.StatusForbidden, ...)` or an error wrapping
+  `crud.ErrForbidden` now answers that status; it answered 400 before. A
+  client that checks for the 400 needs the new code. A hook's
+  `ValidationError` now answers with its `fields`, and any other error is
+  still 400. A trash restore or purge and a live mutation answer the same
+  status; they answered 500 before. See
+  [hooks](framework/docs/content/hooks-and-transactions.md#hook-points)
+  ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)).
+- **`battery/rtc` is listed as Experimental.** `stability.md` and the
+  stability manifest left it out, though its guide already said so. The
+  package is unchanged.
+- **`make bench-pg` needs `TEST_POSTGRES_DSN`** and runs only the Postgres
+  half of the benchmarks.
+- **`kiln serve` warns on a public bind.** Its tool API has no sign-in, and
+  `--addr 0.0.0.0:...` used to say nothing about it.
+
+- **Deployed apps no longer carry the contract analyzers.** Only the dev
+  loop runs them, so `framework` links them behind the `gofastr_dev` build
+  tag, which `gofastr dev` and `gofastr desktop` set. A small app's binary
+  is about 3 MB smaller and boots about a fifth faster. An app started
+  with `GOFASTR_DEV=1 go run .` has no `contracts_verify` or
+  `contracts_fix` until you add `-tags gofastr_dev`, and neither has one
+  started by a `gofastr` CLI older than the app's framework, which does
+  not set the tag. See
+  [contracts](framework/docs/content/contracts.md#dev-loop--mcp-integration).
+
+- **Pages built with `app.NewNodeLayout` cost less CPU and memory.** Such
+  a page, when it has one layout and no outlets, settles its ids in the
+  render buffer instead of in page-sized strings. `render.RegionBatch`
+  gains `SettleBuf` and `ReserveRenderedBytes` for this. On every page the
+  host also skips the template and social-tag parsing when the page holds
+  neither.
+
+- **An open live connection holds less memory.** A streaming or hijacked
+  response gives its page buffer back when it starts, instead of when the
+  connection closes. The compression, idempotency and response cache
+  wrappers also drop what they buffered once a response streams, and the
+  locale prefix wrapper does for any response that is not an HTML page.
+
+- **The Acme Tracker example is gone.** `/examples/tracker` and
+  its pages no longer exist on the docs site. `examples/meridian` carries
+  the app shell and marketing layouts the
+  [composition recipes](framework/docs/content/ui-composition-recipes.md)
+  describe. Branch protection that requires the `browser e2e · tracker`
+  check must drop it.
+- The docs site's wizard demo at `/forms/wizard` renders through the
+  host's document pipeline, as an island with a no-script POST fallback,
+  instead of writing its own HTML documents.
+- **Sign in with ChatGPT is tested on macOS.** The ticket desk example
+  (`examples/ai-desktop`) ran its smoke test with a real ChatGPT plan on
+  macOS arm64. Its [README](examples/ai-desktop/README.md) lists what passed
+  and what is still unchecked. Windows and Linux are still untested with a real account. After
+  it connects, the example now says it is connected instead of asking for
+  a model it has already picked.
+
+- **`html.ListItem` writes a plain `<li>`.** It no longer adds
+  `role="listitem"`, which an `<li>` already has. The list keeps
+  `role="list"`. Pages with long menus get smaller: the docs rail sheds
+  380 of them.
+
+- **The docs site lives at [gofastr.dev](https://gofastr.dev/) only.**
+  Releases no longer deploy a copy to GitHub Pages. The README, the docs
+  index, the component guide and every contract rule's doc link point at
+  gofastr.dev, and the site's canonicals, sitemap and share card use it
+  when no origin is stamped at build time.
+
+### Fixed
+
+- When a replica's rtc fanout is stopped while the app keeps running, its own clients are
+  now told that the people on the other replicas left. They used to stay listed for good.
+- On SQLite, a hand-written `NoTransaction` migration that fails inside its own `BEGIN`
+  no longer holds the migration lock for a minute, or leaves the database locked with
+  foreign keys off. The open transaction is rolled back and the settings are put back.
+- A route resolver that reads its own key, or two that read each other, answers an
+  error that names the keys. The page used to load for good.
+- The markdown of a page (`llm.md`) keeps the texts of neighbouring blocks on separate
+  lines: a legend and a label came out as `ShippingStreet`. Items of a nested list have
+  their own marker and indentation, table captions are kept, an icon or picture no
+  longer splits its sentence, and a card link is one line.
+- A hybrid search over `PgVectorStore` returns an error when Postgres fails while its
+  word matches are read. It answered from the vector search alone, or with nothing, as
+  if no document held the words.
+- The `log_filter` tool searches the log file itself, up to 32 MiB back, and says when
+  older entries were left out. It read only the last few hundred lines, so a request
+  ID from earlier was not found. `log_filter` and `log_recent` also keep entries with a
+  level of your own, such as `ERROR+4`.
+- `gofastr semantic clear <path>` stops with exit code 2. It ignored the path and
+  deleted the index of the current folder. `semantic stats <path>` stops too, and
+  `stats` works when `GOFASTR_URL` ends in a slash.
+- `gofastr harness --prompt` exits 1 when the model request fails, the model answers
+  nothing or the turn reaches its limit of rounds; it exited 0. With piped input, the
+  prompt after a failed one prints its answer again.
+- `gofastr harness` prints the answer a model gives after a tool call that failed; with
+  `--prompt` it stopped at the failure.
+- `gofastr harness creds add` refuses an empty secret, which replaced a good key when a
+  shell variable was not set. `creds delete` fails for a credential that is not stored.
+- `gofastr harness`, `harness mcp` and `harness creds` stop with exit code 2 at an
+  argument they do not know, and no longer ignore it.
+- The log battery's console escapes control and invisible characters inside groups,
+  lists, maps and raw JSON too. It did so for plain text values only, so text from
+  a request could change what your terminal shows.
+- Search on Postgres finds email addresses, host names, file names, paths,
+  version numbers and decimals, as the memory and SQLite backends do. Index
+  your existing documents once more to make them findable this way; until then
+  they are found by the same words as before.
+- `/llm-pages.md` links `/api/llm.md` only when the app serves it. A static
+  export and an app without entities linked a page that is not there.
+- A static export under a base path keeps a video's poster and a button's
+  `formaction` on that path.
+- Going back plays the mirrored slide, for the `slide` preset and for a typed
+  `app.Slide`. The browser never matched the rule for it, so the page slid in
+  the same direction as going forward.
+- Entities whose relations point at each other can be created on Postgres.
+  Boot stopped with `relation "..." does not exist`. Auto-migrate,
+  `DiffSchema` and `migrate generate` now create the tables first and add the
+  foreign keys between them afterwards. Removing all of them at once also
+  generates SQL that Postgres runs. See
+  [Migrations](framework/docs/content/migrations.md#tables-that-reference-each-other).
+- `DiffSchema` returns the foreign key onto a table together with the primary
+  key that table lacked. It took a second run.
+- `gofastr migrate generate` writes the foreign key when you add, remove or
+  change a relation of a table that already exists. It left the foreign keys as
+  they were and recorded the change as done. A file generated before this release
+  is not corrected: `DiffSchema` shows what a database is missing. A
+  many-to-many relation that would point its generated join table at another
+  table is now refused, as it already was at start. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- `gofastr migrate generate` refuses to rebuild a SQLite table that references
+  itself, for a column's new type for example, unless the same file removes that
+  relation and it is not `ON DELETE RESTRICT`. The file it wrote failed once rows
+  referenced each other.
+- Two entities on one table get one list of foreign keys and one of indexes, from
+  the relations and indexes of both. Which ones the table had depended on the
+  entities' names, and `DiffSchema` and `gofastr migrate generate` dropped the
+  others. See
+  [Migrations](framework/docs/content/migrations.md#declarative-migration-generation).
+- A SQLite app starts after the primary key of an empty table changed when that
+  table references itself or is in a circle of relations. It stopped with
+  `foreign key mismatch` or `no such table`.
+- On Postgres, a changed primary key no longer fails on a table that references
+  it and has a name over 63 bytes, or that references itself through a column
+  renamed with it. `DiffSchema`'s changes no longer fail when a relation is
+  removed or moved and the primary key it referenced changes with it, and a generated
+  file no longer fails when it also drops a table that references the key. Its
+  `Down` no longer fails when that key's column was renamed instead.
+- A link from another site keeps a signed-in person signed in when a service
+  worker passes the visit to the server. It used to open the sign-in page,
+  because `battery/auth` took the visit for a script's request.
+- **The log tools of `battery/log` keep a record's own `time`, `level` and
+  `msg`** when an attribute has the same name, and give the attribute as
+  `attr.time`, `attr.level` or `attr.msg`. Before, the attribute replaced the
+  field, so a filter by time or level could leave the line out.
+- **`ui.TabNav` no longer shows a vertical scrollbar** in browsers whose
+  scrollbars take up space.
+
+- An RPC that sets the page's address (`X-Gofastr-Push-State` or
+  `data-cui-push-state`) writes it once its whole answer is read, so an
+  answer that breaks off no longer leaves a new address on the old page.
+  A reader who clicks a link, or opens or closes a pane, before the answer
+  keeps the address of what they went to. When the browser refuses the write, a
+  toast says so (`runtime.address_failed`).
+- A modal that an RPC opens (`data-cui-rpc-open`) from an intercepted pane
+  closes with that pane, as one that a `data-cui-open` button opens does. It
+  stayed open when the button had lost the focus while it was disabled.
+- Closing an intercepted pane no longer goes back one entry too far when the
+  browser refused a change of its address after it opened.
+- Back in an intercepted pane shows that entry's content, also when the reader
+  opened another pane before it came. The first pane kept the content it had.
+- A live region with a form no longer syncs as changed each time its channel
+  is bumped. The form's CSRF token, masked anew in every render, counted as
+  new content, so a reader who was typing saw "this changed" for nothing.
+- A form with a live region inside it goes on to its answer. A booking whose
+  region was read again while it was being sent stayed on the form, and said
+  that the time it had just booked was taken.
+- Without a connection, a `data-cui-spa` form, a confirm and the leave guard
+  still answer when none of them was used before it dropped. A press did
+  nothing, or left for the browser's error page. The toast says that nothing
+  was sent, in the new phrase `runtime.submit_offline`.
+- A form does not go out while a file that was too large is still named beside
+  its picker. It used to go without the file.
+- A form with `data-cui-confirm-if` and no words to ask about submits when the
+  confirm module is already in. The press did nothing.
+- The toast that says no answer came to a submit leaves when a later submit is
+  answered, instead of staying after the connection is back.
+- A server's refusal of a `ui.FileUpload` is dressed as an error, and an error
+  of several lines keeps its lines.
+
+- A live region's swap no longer moves what the reader is looking at, and a
+  form that emptied itself after its save lets the region's new content in.
+- The second press of a double click no longer sends a form its first press
+  has just emptied.
+- A form that got no answer says so until the message is closed, and to check
+  whether it went through before sending it again.
+- A server's refusal of a file reads beside `ui.FileUpload` and
+  `ui.FileDropzone`, not under the form's button.
+- Back to an earlier search shows that search's words in `ui.SearchInput`.
+- **`gofastr primitives stop`, `check` and `judge` list only what your
+  branch changed.** They compared with the tip of `origin/main`, so files
+  changed on `main` after you branched were listed as yours. `stop` also no
+  longer leaves a compiled program in a module whose only package is `main`.
+- `gofastr upgrade --apply` no longer leaves a compiled program in an app
+  whose only package is `main`. Delete the file named after your module if
+  it left one.
+- Under `gofastr dev mcp`, `dev_output` shows only the current build's output
+  when the app's last line had no line end, and two `dev_restart` calls at the
+  same moment both report the restart. One of them said it had not begun.
+- A [local entity](framework/docs/content/local-entities.md) refuses a `Pattern`
+  that JavaScript cannot compile, such as `^[\w-.]+$`, and says how to write it.
+  The app used to start, and the browser then refused every value.
+- The [image guide](framework/docs/content/image.md)'s first example makes an
+  upright thumbnail with the photo's own proportions. It said `Decode` turns a
+  photo and `Resize` keeps its proportions, which neither does by itself.
+- A JSON body or an MCP tool param can no longer set a field that only a
+  `header`, `query` or `path` tag names. An input made only of embedded structs,
+  such as `struct { PathID; UpdateBody }`, let the body replace the id from the
+  path. Nested structs, maps, lists at the top and keys in another case were
+  open too. Such a key is a 400, as it already was
+  [elsewhere](framework/docs/content/core-packages.md).
+- A JSON field answers 400 naming the field for a value Postgres `jsonb` cannot
+  store: a number with more than 131072 digits before the decimal point or
+  16383 after it, or half of a surrogate pair (`\ud800`) in JSON sent as text.
+  Postgres answered 500, and SQLite, which stored such values, now refuses them
+  too.
+- WebRTC rooms: two peers that join a busy server at the same moment no longer
+  wait for each other for good. A peer could be told of another that could not
+  receive yet, and its first offer was lost.
+- `gofastr generate --no-clean`, and a run whose write fails halfway, no
+  longer lose track of generated files, so the next clean run removes the
+  ones whose generator is gone. A list of files (`.codegen-manifest.json`)
+  that cannot be read now stops a `--no-clean` run instead of being replaced.
+- `gofastr migrate up --create-db` accepts every way a Postgres address can
+  name its database: a quoted or spaced `dbname`, and `?dbname=` in a URL.
+  An address that names two now creates the one the driver connects to.
+- Markdown bold text that ends in italic text, such as `**a *b***`, and the
+  reverse, no longer shows its asterisks. An escaped `\*` or `\_` inside
+  emphasis no longer ends it.
+- The OpenAPI document now lists the `multipart/form-data` body that creating
+  and updating an entity with `File` or `Image` fields accepts, the relations a
+  list can filter through (`?author.name=`), and the query keys an app allows
+  with `AllowedFilterParams`. It no longer offers `?include=` for a relation
+  the route always refuses.
+  `gofastr generate cli --from-openapi` now gives each allowed key a flag, and
+  refuses the document if the CLI already uses that name, such as `url`:
+  rename the key, or delete that parameter from the document you saved.
+- A line that holds only an HTML comment is no longer dropped from a code
+  block inside a Markdown list item.
+- In a linked git worktree, an in-memory SQLite database written as
+  `file::memory:` or with `mode=memory` or options stays in memory, instead of
+  becoming a file that kept the last run's rows. Two ports or
+  `isolation.services` are never given the same isolated port. A SQLite
+  address without `file:` and with a slash in its options, such as
+  `app.db?_timezone=America/New_York`, keeps its file name and options, so
+  such a worktree starts on a new `app.db`.
+- **Markdown links and images may have a title.** `[a](/x "title")` put the
+  title into the address, so the link was broken. It is now the `title`
+  attribute.
+- **Markdown list items may start with a code block, heading, quote, table or
+  nested list.** A code block there came out as plain text followed by an
+  empty box, and the others kept their markers.
+- **The ACP server's answer to a line it cannot parse has an `id`.** JSON-RPC
+  requires one, `null` when the request's own could not be read, and it was
+  missing.
+- **The webhook management routes answer `400` when a request body breaks
+  off.** They answered `413`, as if the body were too large.
+- **A process module that answers and exits right away has its answer
+  delivered.** The host sometimes reported the exit instead and answered `503`
+  with `Retry-After`, which asked the client to repeat a write already made.
+- **`gofastr migrate` no longer crashes on some non-English comments while it
+  repairs owner keys on SQLite.** It panicked when a hand-written table had a
+  letter such as the Turkish `ı` before `REFERENCES`, and refused a table with
+  `ɐ` there.
+- **A move label or entity name that starts with an accented letter reads
+  correctly in the API docs.** `éditer` showed as two replacement characters
+  and `diter`.
+- **The page cache drops a page when the write that changed it panics.** A
+  handler that saved its change and then panicked left the old page cached
+  until it expired.
+- **`/openapi.json` lists the refusals and read parameters its routes have.**
+  It left out the `400` of a refused delete or move, the `401` of the bulk,
+  export and pick routes, the `429` and `503` of `_events`, the `403` of a
+  public entity's reads and form posts, the error body of a refused `_batch`,
+  `?where=` on lists and `?trashed=` on a single read.
+- **`CacheMiddleware` sends `Age` on a cache hit.** Without it, a browser
+  counted `max-age` from the hit and could keep a page almost twice as long
+  as the handler allowed.
+- **`CacheMiddleware` does not store a page that was read before a write
+  evicted it.** A slow `GET` that finished after the write put the old page
+  back, and anonymous visitors got it until it expired.
+- **`gofastr migrate generate` counts hand-written files such as `0007.sql`
+  and `0007-backfill.sql`.** It gave their number out again, and
+  `gofastr migrate up` then refused the directory.
+- **`gofastr migrate force` works on a tracking table an older build left
+  half upgraded.** The table had the group column but still a key on the
+  version alone, so a dirty migration could not be cleared.
+- **Including a relation works for any number of rows.** `ListAll` without a
+  limit, or `EagerLoad` with a long id list, failed with "too many SQL
+  variables" past 32,766 rows on SQLite (65,535 on Postgres).
+- **An upload still being received when `LocalStorage`'s base folder is moved
+  or replaced is stored in the folder now at that path.** It went into the old
+  folder, and `Save` reported it stored.
+- **Web Bot Auth accepts a signature over a header such as `Content-Type:
+  application/json` covered with `;sf` or `;key`.** It refused a token holding
+  `/` or `:` or starting with `*`, a dictionary member with parameters and no
+  value, and a list of inner lists, so a correct signature was answered as
+  invalid.
+- **A nested child sent with an id its key cannot hold answers 404,** such as
+  text for an integer key. It answered 500 on Postgres, and an object or a
+  list as the id answered 500 on SQLite too.
+- **Subscribing a webhook again under the same ID keeps its first creation
+  date on the memory store too.** `Subscribe` now answers the creation date
+  and creator the store holds, on every store.
+- **Site search waits 30 seconds before it rebuilds after a page source
+  panics,** as it already did after one returned an error. It rendered the
+  whole site again on every query.
+- **`gofastr migrate up --create-db` accepts an existing database named like
+  `my-app`.** It refused the name before checking that the database was
+  there. `EnsureDatabase` still refuses to create such a name.
+- **A nested many-to-many child sent with an empty id is created**, as the
+  other relation types already did. The whole write answered 404, or 500 on
+  Postgres with an integer id. `null` works too.
+- **`CreateMigrationsTable` leaves an older tracking table usable.** Called
+  from a runner with migration groups, it added the group column without its
+  key, so `Force` from a runner without groups failed.
+- **App specs and settings files report block text and text after a list.**
+  `key: |` or `key: >-` with nothing under it was stored as the text `|` or
+  `>-`, and `[a] [b]` read as one item. Both are now errors with the line and
+  column.
+- **Web Bot Auth skips a directory key it cannot use, such as X25519.** One
+  such key made the agent's whole key directory unusable, so every signed
+  request from it was refused in require mode.
+- **An entity served at several versions can have two relations that name the
+  same column.** Posts whose comments and likes both use `post_id`, or a tree
+  with children and a parent, failed at boot with "declared with incompatible
+  definitions across versions" although the versions were identical.
+- **An entity served at several versions keeps its `BelongsTo` foreign key.**
+  When a `HasMany` named the same column and came first, the new table got no
+  foreign key or index, and on Postgres a text column beside an integer id.
+- **A missing S3 object answers 404 whatever error your `S3Client` returns.**
+  `S3Storage.Get` passed the client's own error through, so
+  `upload.ServeHandler` answered 500. It now asks `HeadObject` when
+  `GetObject` fails.
+- **`LocalStorage` follows its base folder when it is replaced while the app
+  runs.** After a move, new files went into the old folder. After a delete,
+  every save failed until a restart. A missing folder is created again.
+- **A webhook subscriber stored before an upgrade is guarded against stale
+  writes.** Saving a copy read before its secret was rotated brought the old
+  secret back. It answers `ErrConflict` now. `NewSQLStore` moves such rows
+  to revision 1.
+- **`UpsertOne` finds its row by a float id when the body has a masked value
+  or a file key.** Such an id, at a million or more, was refused as another
+  owner's row when a `BeforeGet` hook checked ids. On Postgres a
+  `json.Number` like `3e6` gave a driver error.
+- **Nested and batch updates find a row whose integer id arrives as a
+  float.** An id of a million or more, from `json.Unmarshal` or written `3e6`,
+  answered not found for a row that exists.
+- **A many-to-many child sent with an id like `1.0000000000000001` is
+  refused.** The id was rounded, so the write linked or updated row 1.
+- **Web Bot Auth verifies `@target-uri` behind a proxy that ends TLS.** With
+  the proxy in `AppConfig.TrustedProxies`, the signed address was still
+  checked as `http`, so a correct `https` signature got a 403. An address
+  ending in a bare `?` failed too.
+- **Local file storage answers 404 for a path under a stored file**, such as
+  `/photo.jpg/x`, as memory storage does. It answered 500.
+- **`gofastr primitives check` reports a weakened import ban.** Removing an
+  `imports` entry from a `primitive.yml`, or a package from its `from` list,
+  did not appear among the rule edits, so a change could drop the ban it broke
+  without the reviewer seeing it. The agent stop hook reports it too.
+- **Web Bot Auth no longer refuses a signed request because another one hung
+  up.** Requests from one agent share a fetch of its key directory. When the
+  first of them left early, the others got its error and a 403.
+- **A harness WebSocket client gets every event sent after it connects.**
+  The server answered the upgrade before it subscribed the socket to the
+  session, so an event published right after the 101 was lost.
+- **A failed queue job on Postgres is retried whatever its error says.** An
+  error quoting invalid UTF-8 made Postgres refuse the update, so the job
+  stayed claimed until its lease ran out. A NUL in a stored job error now
+  reads as `U+FFFD`, not `%00`.
+- **The A2A server refuses a message that names one conversation's task and
+  another's `contextId`.** It used to add the message to the task and run
+  it. It now answers `-32602` and the task stays paused; leaving
+  `contextId` out still works. See [A2A](framework/docs/content/a2a.md).
+- **A failed inbound webhook on Postgres is marked failed whatever its
+  error says.** An error quoting a NUL byte or invalid UTF-8 made Postgres
+  refuse the whole update, so the event stayed `processing` or `received`.
+  The new `textsafe.StorableText` rewrites such text for the outbox,
+  inbound events and stored delivery responses. A NUL in a stored delivery
+  response now reads as `U+FFFD`, not `%00`.
+- **Web Bot Auth matches a signed query parameter by its encoded name.**
+  RFC 9421 has an agent sign `?a%20b=x` as `name="a%20b"`. Such requests
+  were refused, and a captured signature could be replayed on a query
+  where that parameter had another value. A signature that gives the name
+  unencoded is now refused. See
   [Web Bot Auth](framework/docs/content/web-bot-auth.md).
-- **A harness REST call runs as its token's identity class.** The REST
-  transport stamped every request `human` with a fresh client id, so an
-  `agent` token could answer a permission prompt that needs a human.
-  It now dispatches as the verified token: its `identity_class`, and
-  one client id for every request made with it, so a turn's originator
-  names the token that started it. WebSocket already used the token's
-  class. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **Harness quiet mode prompts for a Bash call that sets `env` or
-  `cwd`.** Quiet mode and argv-glob rules matched the command string
-  alone, so `{"cmd":"git diff","env":{"GIT_EXTERNAL_DIFF":"sh -c …"}}`
-  ran its program with no prompt. A Bash call's argv summary now spells
-  the `cwd` and `env` in front of the command, which no quiet-listed
-  prefix or bare-command rule matches. `git branch` is quiet only when
-  it lists, so `git branch -D main` prompts. See
-  [harness architecture](framework/docs/content/harness-architecture.md).
-- **BREAKING: `gofastr harness --listen` binds loopback only.** The
-  chat page at `/` embeds a 24 h human-class token and takes no auth,
-  and its `Host` check does not stop a direct peer, so
-  `--listen 0.0.0.0:PORT` or a LAN address handed the token to anyone
-  on the network who sent `Host: localhost`. A bind whose address is
-  not loopback now fails at startup; forward the port over SSH to reach
-  it from another machine. The docs described a LAN mode gated on TLS
-  and `--auth-token-file`; neither flag existed, and that text is gone.
-- **A server action on a dynamic screen runs its `Requires` resolvers.**
-  An action POST that named no page, or a page of another screen, was
-  judged by `(*App).PatternPolicy`, which ran the screen chain and the
-  region-guard check but skipped the eager resolvers. A screen like
-  `/projects/:id` whose access comes from a `Requires(project)` resolver
-  refusing with `ErrNotFound` ran its actions for any caller holding a
-  self-minted session. `PatternPolicy` now answers Block for a dynamic
-  pattern that requires a resolver, as it does for one under a region
-  guard, so such an action must name a page of its screen, and the
-  llm.md index and pattern doc withhold that screen's metadata.
-- **A static export leaves out gated widgets' chrome.** The export wrote
-  every registered widget's chrome HTML to
-  `/core-ui/widget/<name>/chrome`, including widgets with
-  `RequireSession` or `RequireAuthenticated` whose live endpoint refuses
-  an anonymous caller, so their slot HTML was public on the static host.
-  Such a widget now gets its style sheet (ungated live too) and no chrome
-  file.
-- **`fs.writeText` stays inside its grant.** The fs allow-list checked a
-  path's cleaned form, then resolved the raw path and passed whenever
-  that resolution failed, which it always does for a file that does not
-  exist yet. A save target spelled `dir/link/../name`, which cleans to
-  the grant while the OS follows the link, or one whose missing parent
-  became a symlink after the grant, was written outside the granted
-  directory. A path must now arrive in the exact clean form the dialog
-  returned (the dialogs return that form), and a missing file resolves
-  through its deepest existing parent.
-- **Desktop events and deep links reach only the app's own pages.** The
-  battery evaluated every event, posted window message, menu navigation
-  and deep-link navigation in whatever page a window showed. A window
-  that had followed an external link to another site handed that site
-  each of them, an OAuth callback's code included, once the page
-  defined `window.__gofastr.desktop._dispatch` or
-  `window.__gofastr.navigate`. Each script now runs inside
-  `if (location.origin === "<app origin>") { ... }`, checked in the
-  page when the script runs.
-- **Cancelling a Kiln agent turn kills what the adapter started.** The turn
-  ran in its own process group, but cancelling it killed only the adapter's
-  own pid, so a shell it had backgrounded kept running and could keep
-  calling Kiln's tools and changing the world. Cancel, supersede and the end
-  of a turn now kill the whole group on Unix.
-- **The desktop updater holds redirects to its https rule, and deep links
-  keep their escaped path.** A feed, signature or archive URL that
-  redirects to plain http off 127.0.0.1 now fails before the target is
-  asked. The default deep-link mapping keeps the path escaped, so
-  `%3F` and `%23` no longer start a query or fragment, and the navigate
-  grammar refuses percent-encoded dot segments (`%2e%2e`) for every
-  caller. A deep link that reaches an app with no `DeepLink` config is
-  dropped instead of panicking, and a capability named `available`,
-  `call`, `on`, `off` or `manifest` is refused at `Register`, since the
-  bridge would overwrite the runtime's own `NS.desktop` member.
-- **An A2A unknown-skill refusal lists no skill ids.** A message naming
-  a skill the server does not have, or naming none with several
-  registered, was rejected with `available:` and every registered id,
-  entity skills the MCP gate withholds from the caller included. The
-  refusal now names only the skill asked for (`no skill named "x"`), or
-  says `the message names no skill`; the agent card lists the callable
-  skills.
-- **Name and extension comparisons fold ASCII only.** Go's
-  `strings.ToLower` maps U+212A KELVIN SIGN onto `k` and U+0130 onto
-  `i`, and several comparisons folded both sides with it. A reference
-  URL such as `/docs/api/entities/%E2%84%AAiosk` served the `kiosk`
-  page, and a `sdkdocs.Config.Entities` name matched the same way.
-  `upload.ValidateExt` let `photo.gİf` through an allow list of
-  `gif`. A migration dropping two tables whose names folded alike left
-  one of them out of the drop plan. The generated
-  CLI's entity selection and the GOFASTR1808 fallback comparison
-  folded the same way. All of them now fold A–Z only, and an
-  upper-case ASCII spelling still matches.
-- **An MCP notification stream closes when its caller changes tenant.**
-  The stream re-checked the caller before each delivery and ran the
-  gates on the result, but a gate that does not read the tenant kept
-  sending the connect-time tenant's resource URIs and `list_changed`
-  notices to a member removed from it. The stream now closes when the
-  re-check (`tenant.ResolveMiddleware` installs one) returns another
-  tenant, as a tenant-scoped CRUD event stream already did.
-- **BREAKING: `admin.AuthPrincipal(am, member)` checks that a bulk
-  job's creator still belongs to its tenant.** The principal re-read the
-  creator's roles before every chunk but stamped the confirm-time tenant
-  unchecked, so a queued bulk delete or update kept writing tenant A's
-  rows after its creator left A. It now asks `member`
-  (`admin.TenantMember`) first and stops the run on false or an error.
-  A tenant run with a nil `member` is refused; `admin.AnyTenant` admits
-  every run, for an app whose users never leave a tenant.
-- **The UI host and the static export no longer publish dotfiles.**
-  `uihost.WithStaticDir` and `SetStaticFS` served every file under
-  them, `.env`, `.git/config` and `web.config` included, and the
-  static export copied the same files, and every `Builder.ExtraDirs`
-  file, into the public tree. Both now refuse what `core/static`
-  refuses: a path with a dot segment, or a server config file name
-  (`web.config`, `global.asax` and their kin, any case). A refused
-  request falls through to page rendering, and the export logs each
-  file it skips. Files under a leading `.well-known/` stay public
-  (RFC 8615) unless they are dotfiles themselves, and the export keeps
-  a root `.nojekyll`. An export that needs another dotfile, such as an
-  Apache `.htaccess`, copies it into the output after the build. The
-  new `static.Refuses` exposes the check.
-- **An embed origin with a Unicode host is refused instead of folded
-  onto an ASCII one.** `NormalizeOrigin` lowercased the host with
-  `strings.ToLower` before the check that refuses non-ASCII bytes, and
-  Go folds U+0130 to `i` and the Kelvin sign to `k`, so an allowlist
-  entry `https://İ.example` was accepted as `https://i.example`. The
-  fold is ASCII-only now, and such an entry fails at boot like any
-  other Unicode host.
-- **A CONNECT request no longer confirms a disabled module's
-  methodless or CONNECT route.** For CONNECT, net/http names the
-  trailing-slash redirect by its bare path, which matched no gate key,
-  so `CONNECT /admin/panel` answered 307 to `/admin/panel/` where every
-  other request gets a 404. The router now gates that redirect on the
-  route's methodless and CONNECT keys. Routes registered with
-  `Get`/`Post` and the other method helpers were not affected.
-- **A module's migrations run under the module role alone.** The
-  coordinator built the role's DSN from the admin DSN with the role's
-  login in place, and kept the rest of the query. lib/pq sorts its
-  key=value pairs, so an admin `user` or `password` in the query could
-  outrank the role's login, and any key it does not know, such as
-  `options` or `search_path`, went to the server as a startup setting
-  that overrode the role's. The role DSN now keeps only the keys that
-  say where the server is and how to reach it (`host`, `port`,
-  `dbname`, the `ssl*` settings and a few more, listed in
-  process-modules.md) and drops the rest.
-- **The signed-in `/openapi.json` and `/api/llm.md` follow a scoped
-  token's scopes.** A token holding `customers:read` got the schema and
-  paths of every entity that declares no read permission, while
-  `RequireAPIScopes` refused the reads. Both now keep only the entities
-  whose `<table>:read` scope the token or embed grant holds. Sessions
-  are unaffected.
-- **A `RequireAuthenticated` widget refuses a scoped API token.**
-  `TokenMiddleware` loads the token's owner as the user, which satisfied
-  the gate, so a leaked token read the widget's state, chrome and RPC
-  whatever its scopes. The gate now refuses a token as it refuses an
-  embed grant, and as `auth.RequireSession` does.
-- **A `many: true` relation field's id follows the target's scopes on
-  write.** Define derives no relation for a Many field, so the
-  belongs-to scope check never read its column, and a create or
-  update stored another owner's id there. The id is now checked as a
-  belongs-to's is: a target the caller cannot read answers 404, and an
-  update that keeps the stored id passes.
-- **The harness websocket refuses a malformed handshake.** `/v1/ws`
-  answered 101 to any request with an Upgrade header and a non-empty
-  key, POST included: the upgrade-desync shape `core/stream` already
-  refused, where a proxy that does not see an upgrade waits for an
-  ordinary response and reads the frames as one. It now answers 400
-  unless the request is GET with a `Connection: Upgrade` token,
-  version 13 and a 16-byte key.
-  `core/stream` exports the check as `CheckUpgradeRequest`, which
-  `Upgrade` runs too.
-- **BREAKING: the print battery refuses a root `PathPrefix`.** `"/"` trimmed to
-  `""`, so the routes mounted at the root while the embed reservation
-  still named `/print`, and the embed gate did not refuse a grant on
-  the PDF route, which starts headless Chrome. `RegisterRoutes` (and
-  so `Init`) now fails on a prefix that is not a path below the root,
-  `"/"` or one with no leading slash, so the reservation always names
-  what is mounted.
-- **BREAKING: a desktop window stays on the app's origin.** The
-  runtime let an external link navigate the window in place, and no
-  shell had a navigation policy, so a foreign page ran in the app's
-  window and looked like the app. Each shell now asks the battery
-  before a main-frame navigation commits (macOS
-  `decidePolicyForNavigationAction`, Windows `NavigationStarting`,
-  Linux the main-frame response in `decide-policy`), and the battery
-  allows only its loopback origin and `about:blank`. An external link
-  does nothing. `Config.DangerouslyAllowForeignNavigation` restores the
-  old behaviour, for an in-window OAuth flow say. A custom `Shell`
-  enforces the new `WindowConfig.AllowNavigation`;
-  `desktoptest.Harness.AllowsNavigation` checks it in a test. On Linux
-  the refused request still reaches the other host; nothing it returns
-  renders. The Windows hook has no test runner yet.
-- **BREAKING: one client can no longer hold every island stream.** A
-  session costs one same-origin POST and the caps counted streams per
-  session and per replica, so 256 minted sessions of 16 streams took all
-  4096 default slots and every other visitor's stream answered 429. A
-  per-client cap now counts the signed-in user, or an anonymous caller's
-  address (IPv6 by /64), across its sessions: 256 by default,
-  `island.WithPeerStreamCap` to change it. Behind a reverse proxy, list
-  it with `uihost.WithTrustedProxies` (`island.WithTrustedProxies`), or
-  every anonymous visitor shares the proxy address's 256 streams; the
-  first such refusal logs a warning. `Manager.ConnectSession` takes the
-  client key as a second argument (`Manager.ClientKey`; `""` for a
-  server-side subscription).
+- **An MCP client that reconnects its `subscriptions/listen` stream keeps
+  getting resource updates.** If the old stream finished closing after the
+  new one opened on the same URI, the new stream silently stopped
+  receiving `notifications/resources/updated`.
+- **An inbound webhook whose sender hangs up is still recorded.** When the
+  sender closed the connection just as its event was queued,
+  `webhook.IngestHandler` lost the event's dedupe key with
+  `SQLInboundStore`, so the resend ran the event twice. An event the queue
+  refused stayed `received` instead of `failed`.
+- **Fixes from three timed first-app runs** ([#1121](https://github.com/DonaldMurillo/gofastr/issues/1121)):
+  - Hooks no longer receive the `_csrf` form field.
+  - An in-process write or a hook may set a Timestamp to a `time.Time`.
+    `ValidationError.Error()` names each field and its message, and a
+    generated app's failed seed row prints that text once.
+  - `gofastr verify` counts a screen a `TestHarness` test requested as
+    reached (`GOFASTR1101`), and a handler wrapped in
+    `framework.RequirePermission` or `auth.RequireSession` as guarded
+    (`GOFASTR1902`). The rule's example now compiles.
+  - An entity named in both `Related` and `RelatedAt` is listed once.
+  - The docs cover `Extensions.FilesURL`, `RelatedAt`, and the names MCP
+    tools use for arguments and answers.
+  - The admin's audit page, dashboard and Activity tab show the name
+    `UI.WithActorName` gives when no account matches the actor. They
+    showed the raw id. An account's email still comes first
+    ([Admin](framework/docs/content/admin.md#what-it-mounts)).
+- **An optional text field with a `Pattern` or `Min` can be left empty in a
+  form.** The form posts `""`, and the server refused it as not matching. It
+  now counts as no value: the `Default` or `NULL` on create, `NULL` on
+  update. JSON writes, `CreateOne` and `UpdateOne` follow the same rule. A
+  required field still refuses it.
+- `gofastr init` writes `screens_auth.go` the way `gofmt` does.
+- The docs show how to write an `Exposure.ReadScope`, name the `"record"`
+  and `"table"` keys of a CRUD event, and say that a transition request
+  needs a JSON content type, that rows deleted by a database cascade keep
+  their stored files, and that a route group guarding a form's `POST` also
+  answers the page at that path.
+- A checkbox or radio that posts on click goes back when the server
+  refuses the choice or does not answer, or the reader declines its
+  `data-cui-confirm` question. The page showed a choice the server did not
+  have ([#1170](https://github.com/DonaldMurillo/gofastr/issues/1170)).
+  - The put-back fires `input` and `change`, so a `ui.ConditionalField`
+    follows it.
+  - Clicking a control twice while its question loads no longer changes what
+    the answer sends.
+- A checkbox or radio in a `headless.Disclosure` summary can be changed. A
+  click on it used to fold or unfold the section and undo the choice.
+- A live page no longer keeps showing old data when a change arrives while a
+  region that holds other live regions, fields or feeds is being read again.
+  The change was forgotten when the region's older content came in; now the
+  page reads that content again.
+- `EntityUserStore.CreateUser` and `CreateUserNoPassword` store an empty,
+  non-nil role list as no roles. They stored `["user"]` and returned a user
+  without roles. Nil still means `["user"]`.
 
-- **BREAKING: idempotency replays are keyed on the tenant and the held
-  scopes.** A credential that switched its server-side tenant and resent
-  the same key, path and body got tenant A's response, and tenant B's
-  write never ran. `WithIdempotency` now runs inside the app's middleware,
-  after tenant resolution, and keys a replay on the resolved user, tenant
-  and sorted scopes (`IdempotencyConfig.Scope`), so a narrower token gets
-  its own replays. Responses cached before the upgrade miss once.
-- **BREAKING: A2A tasks are bound to the tenant they ran in.** A user
-  who left a tenant could still read that tenant's task results. Tasks
-  record the creator's tenant, list, get, push-config and stream calls
-  check it (`a2a.Config.Tenant`), and the store reads on the request
-  context. A custom `a2a.Store` must persist the tenant.
-- **BREAKING: `RequireAPIScopes` reads the resource from the route's entity.** With
-  a table named `v1`, a record id was checked as the scope resource, and
-  `/api/v1/_batch` asked for `_batch:write`. Every route an entity
-  registers (CRUD and its subroutes, `Endpoints`, EntityUI's
-  `_bulk`/`_export.csv`/`_pick`, the admin entity API) now requires
-  `<table>:<verb>` wherever it is mounted, through the new
-  `router.ResourceGroup`, `router.RouteResource` and `crud.EntityRouter`.
-  A custom mount whose path differs from its table (`/people` on
-  `persons`) now needs the table's scope.
-- **The `_events` stream re-checks read scope at delivery.** The first
-  private row emitted after an `Unrestricted` role was removed still
-  reached the subscriber.
-- **The sdkdocs drawer follows `Config.Policy`.** An anonymous caller
-  under a denying policy got the drawer's list of every documented
-  entity.
-- **Embed framing keeps every CSP policy.** A second
-  `Content-Security-Policy` field was dropped and a comma-joined second
-  policy was rewritten as part of `frame-ancestors`. Each policy now keeps
-  its own directives.
-- **The semantic watcher stays inside its root.** A symlink to
-  `~/.ssh/id_ed25519` was indexed and searchable, and one to `/dev/zero`
-  read without bound. The watcher opens regular files through `os.Root`,
-  never blocks on a FIFO, and stops at `MaxFileSize`.
-- **The duplicate-registration notice goes through a bounded queue.** A
-  stalled mail provider piled up one goroutine per duplicate signup. The
-  notice and password reset share a queue with a 30 s deadline per send,
-  stopped by the new `CorePlugin.OnStop`.
-- **`gofastr dev` on a non-loopback bind hides build output and
-  livereload.** A LAN peer read the hold page's build log (absolute paths,
-  quoted source) and could open unlimited `/__livereload` streams.
-  `GOFASTR_DEV_LIVERELOAD_EXPOSE=1` keeps livereload on.
-- **webmcp-remote-assist closes an expired credential's sockets and
-  limits incoming frames.**
+- The leave guard no longer asks about an edit that was taken back: it
+  compares each control with what the page rendered or last saved.
+- Saving one form no longer discards, or asks about, what another guarded form
+  on the same page holds: the redraw puts it back in the same record's form,
+  or shows it when that form is gone. Mark a hidden input `data-hui-carry` when
+  it names the version the edit began from, and `data-hui-carry="new"` when its
+  value differs on every page, which a live region then takes for no change. A form whose action names its record sets
+  `ui.FormConfig.LeaveGuardAnyQuery`, so a notice in the query does not matter
+  ([runtime contract](framework/docs/content/runtime-contract.md)).
+- A live region swapped under a focused control that has no id or other name no
+  longer throws, which held back the regions after it.
+- A refusal that names no field stays as the form's last line until the next
+  answer. It used to leave with its toast after six seconds.
+- A form still sending after a moment shows it on its submit button.
+- A failed navigation says "Could not load this page" instead of naming its
+  path, stays up for eight seconds and clears a bar fixed to the bottom.
+- A form inside a live region follows the redirect of its save even when the
+  region redraws before the answer. The page used to stay as it was.
+- A live or polled region no longer redraws while a control in it waits for
+  its confirm dialog, which made the answer submit nothing.
+- A confirm dialog asks about a form that has a control named
+  `setAttribute` or `removeAttribute`, and a second ask no longer lets the
+  first one's form redraw behind its dialog.
+- A form error goes once the reader changes the field it is about, and a
+  refusal shown in the form is no longer toasted as well while it is in view.
+- An autogrowing `ui.TextArea` stops at 60vh and scrolls, so a long paste no
+  longer pushes the send button screens away.
+- `ui.FileUpload` and `ui.FileDropzone` name a chosen file once.
+- Their prompt says "Choose a file, or drop it here", which is also true on a
+  touch screen. It used to ask for a drop or a click.
+- The leave guard shows what a reader had typed when the form for it is gone
+  after another form's save redraws the page.
+- A field that takes focus scrolls into view with its label.
+- A printed page uses the theme's body font for its text. Only its headings did.
+- `ui.CodeBlock` counts one line as `1 line`.
+- With `--size-widget-bottom` set, a focused control stops above the bar fixed
+  to the bottom instead of under it.
+- A live region that redraws keeps an open `<details>` without an id, such as
+  `ui.Collapsible`, open. It used to shut under the reader.
+- A mailed link or code survives a sign-in the database failed to look up.
+- `__gofastr.refresh()` on a page where nothing holds focus moves none. It
+  used to focus the main landmark, and browsers drew a ring round the page.
+- `ui.OneTimeCode` keeps its cells on one line in a narrow column, and a
+  `ui.SearchInput` with a `size` stops at the width of its container.
+- An auto-growing `ui.TextArea` no longer widens the page when its container
+  is narrower than 20 characters, and inline code in `ui.Markdown` wraps
+  instead of widening a narrow column.
+- **Concurrent Redis replays queue a failed job once.** Over a client
+  without `queue.ScriptRunner`, two `ReplayJob` calls for one job could both
+  queue it and both report true. Now only the caller whose `LRem` removed the
+  job queues it. If the process dies in between, `Reclaim` puts the job back
+  on the dead-letter list. Your adapter's `LRem` must return the number of
+  entries it removed. See [Queues](framework/docs/content/queue.md#optional-scriptrunner).
+- **The docs match the code.** The guides, the README and the site were
+  checked claim by claim, and 66 guides changed. Quickstarts that did
+  not run now do (the AppSpec tutorial's owned files, `battery/service`,
+  `battery/telemetry`), and
+  [the harness design](framework/docs/content/harness-architecture.md#maturity-what-is-and-isnt-built)
+  lists everything it describes that is not built. Tests now fail when a
+  quoted default, the core runtime's size, the experimental battery list or
+  the auth event list stops matching the code.
+- **`app.AddQueue` accepts a `queue.Scheduler`.** `Scheduler.Start` blocks,
+  so the app hung in boot and never answered. A queue whose `StartBlocks()`
+  returns true now starts on its own goroutine, and shutdown waits for it.
+  See [Queues](framework/docs/content/queue.md).
+- **`gofastr verify` reports route reads in a layout's static chrome.** The
+  `layoutfunc` analyzer only ever fired in this repository, not in apps.
+  An app with such a read now fails verify: read the state inside
+  `l.RouteArea`, or bind a `route.*` signal. For a read that never reaches
+  the markup, add `//gofastr:allow(layoutfunc) <reason>` to its line. See
+  [Layouts](framework/docs/content/layouts.md).
+- **A page left for another keeps its event stream closed.** A DOM change
+  still being scanned when the page was hidden could reopen the stream, so
+  a page in the back/forward cache held one of the browser's connections.
+- **An idle `/{table}/_events` stream sends a heartbeat comment** each time
+  the caller's access is checked again, so proxies no longer drop a quiet
+  connection.
+- **Three discovery endpoints send `X-Content-Type-Options: nosniff`** as
+  documented: `/auth.md`, `/.well-known/agent-card.json` and
+  `/.well-known/jwks.json`.
+- **`gofastr verify` reads `CRUD: &noCRUD`.** The spelling the docs teach
+  was read as CRUD on, so an entity with no routes got `GOFASTR1901` and
+  `GOFASTR1703` findings, and `MCP: true` beside it got no `GOFASTR1701`.
+  A variable that only ever holds one literal value now counts. If you
+  waived one of those findings, `GOFASTR0002` asks you to delete the
+  waiver. When the setting cannot be read, `GOFASTR1901` still reports and
+  says so, and `GOFASTR1703` no longer does. See
+  [Contracts](framework/docs/content/contracts.md).
+- **A radio or checkbox that posts on click keeps the new choice.** The
+  runtime cancelled the click before sending the request, and the browser
+  then put the old choice back. `ui.SegmentedControl` with `RPCPath` sent
+  the right value once and then looked stuck on its first option (#1170).
+- `ui.CopyButton` keeps its width while it shows "Copied", so it no longer
+  jumps to another line and back in a narrow row (#1170).
+- The help and error text of a lone `ui.Checkbox`, `ui.Radio` or
+  `ui.Switch` lines up with its label (#1170).
+- Telemetry pages no longer leave out a whole day when they are read in the
+  moment that day's file is being compressed.
+- **Tabs under `gofastr dev` and Kiln notice a restarted server sooner.**
+  They ask again every 150 ms. Before, the browser waited about three
+  seconds.
+- **iMessage shows link cards.** Apple's preview creates its own
+  Trusted Types policy, which the default CSP's named list refused, so
+  it showed no card. A request whose User-Agent names
+  `facebookexternalhit/` or `Twitterbot/` now gets `trusted-types *
+  'allow-duplicates'`, and that response varies on User-Agent. Browsers
+  keep the named list. See
+  [Security](framework/docs/content/security.md#trusted-types).
+- **Shared links unfurl with the page's own title and description.** On a
+  site with `og:` or `twitter:` tags, each page, error pages included,
+  now shares its `<title>` and its own meta description, unless it sets
+  its own share tags. Values from `WithOpenGraph`, `WithTwitterCard` and
+  `og:` or `twitter:` tags in `WithHeadHTML` are defaults: a page's own
+  title, description or `og:image` also replaces the site's `twitter:`
+  one, and a page titled only with the app name keeps the site's title.
+  Before, every link showed the site-wide title, and Discord showed no
+  text. See [SEO](framework/docs/content/seo.md).
+- `ScreenDescription` and `ScreenSEO` can read a route resolver with
+  `Key.Get(ctx)`, for the page and for its `llm.md`; it answered
+  `ErrNoResolver` there before.
+- **The section menu sheet's title bar holds still.** A `BottomSheet`
+  slot root marked `.cui-slot-scroll` becomes the sheet's scroller.
+  `SectionMenuDrawer` uses it, so its title, close button and filter no
+  longer slide up to the sheet's edge as the list scrolls. See
+  [Widgets](framework/docs/content/widgets.md).
+- A command palette closed and opened again by a click opened with its
+  list hidden. Pressing the palette's shortcut while it was open also
+  hid the list.
+- Picking a command palette or combobox row with the keyboard left a
+  page with unsaved edits in a `data-hui-leave-guard` form without
+  asking. It now asks first, as a link click does.
+- A click inside a command palette but outside its search field and
+  list, such as on its footer, hid the list.
+- **A refused hijack no longer makes an idempotent write run twice.** When
+  a handler tried to take over the connection and could not, as on every
+  HTTP/2 request, `middleware.Idempotency` did not store the answer the
+  handler then wrote, so a retry with the same key ran the handler again.
+- A handler behind `cache.CacheMiddleware` can flush from one goroutine
+  while another writes. Before, the client could lose part of the
+  response, or the request could panic.
+- A handler behind `middleware.Idempotency` can write from several
+  goroutines. Before, a retry could get the bytes in another order than
+  the first client did.
+- `__gofastr.connectRoom` replaces a peer connection that cannot be
+  negotiated. Before, two peers never connected when Chrome handed out
+  a broken connection, and a reconnect of the signaling socket could
+  end a call that had a data channel and video. A change of network
+  while both sides added video could also end the call or lose a video.
+  See [WebRTC](framework/docs/content/rtc.md).
+- An app that stops while a process module is still starting waits for that
+  module and stops it. An app whose port was taken could exit first and leave
+  the module's `gofastr-module-*` directory in the temp folder.
 
+## [0.102.0] - 2026-12-20
 
-- **`framework/image` budgets JPEG scans by pixels.** At the flat
-  64-scan cap a 6.5 KB progressive file over a 64 MP frame still cost
-  ~2.8 s of CPU. A JPEG is now also refused with `ErrDecompressionBomb`
-  when scans × width × height exceed `Config.MaxJPEGScanPixels`
-  (default ten times `MaxPixels`): ten scans at 64 MP, the full 64 up to
-  10 MP. `file.StripMetadata`'s orientation bake applies the same
-  budget. See [image](framework/docs/content/image.md).
-- **`framework/image` caps a progressive JPEG's coefficient memory.** Go's
-  decoder keeps 256 bytes per block of every component for a progressive
-  frame, so a few-hundred-byte 3-component 8192×8192 file allocated ~1 GB
-  inside the pixel cap. Decode now reads the frame header and refuses with
-  `ErrDecompressionBomb` past `Config.MaxProgressiveJPEGBytes` (default
-  512 MiB: a progressive 64 MP 4:4:4 color frame is refused, grayscale and
-  4:2:0 pass). `file.StripMetadata`'s orientation bake applies the same
-  cap. See [image](framework/docs/content/image.md).
-- **The local storage fold check lists the directory on Windows and for
-  names holding `~`.** Its case-swap probe cannot see an NTFS 8.3 short
-  name (`PHOTO~1.PNG` for `photo-original.png`), a second spelling of a
-  different long name, so a save under one could overwrite the other.
-  Windows now always lists; elsewhere a `~` in a name does. See
-  [uploads](framework/docs/content/uploads.md).
-- BREAKING: **`battery/storage` S3 keys and `DefaultKeyValidator` refuse
-  absolute, control-byte and unclean keys; presigning refuses a
-  non-positive expiry.** `DefaultKeyValidator` passed `/etc/passwd` and a
-  NUL byte despite its doc, and `S3Storage` refused only `..`: `a//b`,
-  `./a` and a leading `/` reached the bucket as objects distinct from the
-  key they spell. Both now refuse those with `upload.ErrInvalidKey`, and
-  `PresignedGetURL` / `PresignedPutURL` refuse `expires <= 0`. A host
-  that stored such keys renames them (`path.Clean`, no leading `/`). See
-  [storage](framework/docs/content/storage.md).
-- BREAKING: **`core/static` refuses Windows 8.3 short names.** On a
-  Windows volume that generates them, `GET /WEB~1.CON` served
-  `web.config` and `/ENV~1` served `.env` past the config and dotfile
-  refusals. A path segment holding `~` followed by a digit now answers
-  404 on every OS, in the handler and `static.Refuses` (the UI host's
-  static dir and the static export), as the backslash split already
-  does. A file served under such a name (`photo~1.png`) needs renaming.
-  See [core packages](framework/docs/content/core-packages.md#static).
-- **Harness quiet mode reads only under the working directory.** The
-  preset was documented as reads "under the repo" but allowed any path,
-  so `Read:/proc/self/environ`, `~/.ssh/id_rsa`, `cat
-  /proc/self/environ`, `grep -r . ~/.config/gofastr` and `find / -name
-  creds.enc` ran with no prompt. Read, Glob, Ls, Grep and the quiet Bash
-  readers now auto-allow only paths that resolve, symlinks included,
-  under the working directory; `..`, `~`, an outside path or a symlink
-  out of the repo prompts. See `harness-architecture.md`.
-- **Harness asks before using a repository's provider keys.** A cloned
-  repo's `.harness-secrets/env` supplied provider keys whenever you had
-  none, so the session ran on the repo author's account. `gofastr
-  harness` now names the keys and asks once per repository and key set
-  on a terminal, remembered in `~/.config/gofastr/harness/repo-secrets.json`;
-  with nobody to ask (`harness mcp`, CI) the keys are refused unless
-  approved earlier or `--allow-repo-secrets` is passed. Keys your
-  environment sets are untouched. The threat model now notes that
-  `GOFASTR_HARNESS_PASSPHRASE` and `GOFASTR_HARNESS_MACHINE_KEY` are
-  readable by other processes of the same user.
-
-## [0.95.0] - 2026-10-26
+GoFastr 0.102 adds live data, scoped reads and HTTPS deployment with
+custom domains. The docs site now plays [GoFastr FM](https://media.gofastr.dev/)
+as you browse.
 
 ### Added
-- **An icon catalog sourced from Feather and Lucide (#599).**
-  `framework/ui/icons` holds 291 outline drawings and 13 aliases on the
-  24-unit grid, each with a PascalCase constant (`icons.Search`,
-  `icons.ArrowLeft`) and a category. `sources.json` pins every file to
-  its upstream URL, retrieval time and SHA-256, and
-  `THIRD_PARTY_NOTICES.md` plus `LICENSE.feather` and `LICENSE.lucide`
-  carry the licenses. `ui.Icon` reads the catalog, so the hand-drawn
-  framework icons are replaced by their upstream drawings, and every
-  existing name still resolves. `ui.RegisterIcon` overrides only the
-  exact name it is given: overriding `check` leaves the `success`
-  alias on the catalog drawing. `go generate ./framework/ui/icons`
-  rebuilds the catalog offline from the checked-in SVGs and fails on a
-  checksum mismatch.
-- **A searchable icon browser.** `gallery.RenderIconCatalog` renders
-  the catalog with a search box and category filter that live in the
-  URL query, and each tile copies the icon's name. The gallery shows
-  it at `/components/icon`. Two kit options came with it:
-  `CopyButtonConfig.Tile` draws a whole-tile copy control with the
-  glyph above the label, and `FilterToolbarConfig.ClientNavigation`
-  submits the toolbar's GET form through the client navigator instead
-  of a full page load. Leave `ClientNavigation` off when a shared
-  layout also renders content that depends on the query, because the
-  client navigator keeps the layout.
-- **An experimental Linux desktop shell (#561).** `battery/desktop/linux`
-  runs the app in GTK 3 and WebKitGTK 4.1 on linux/amd64 and
-  linux/arm64, built with `CGO_ENABLED=0`. It supports native menus,
-  file and folder pickers, permission dialogs, clipboard text,
-  secondary windows and PNG snapshots. `gofastr desktop build` on Linux
-  writes a plain ELF executable to `dist/<Name>`. Tray icons, deep-link
-  registration, custom title bars and transparent windows are not
-  supported yet; a configured tray returns an error. See
-  `framework/docs/content/desktop.md` for the runtime packages.
+
+- **GoFastr FM.** Open the radio in the header on [gofastr.dev](https://gofastr.dev/)
+  to play 21 AI-generated songs from GoFastr Media. The player stays open
+  as you navigate. [Static exports](framework/docs/content/static-export.md)
+  include three short demo tracks for offline listening by default.
+  Set `GOFASTR_RADIO_BASE_URL` to export audio from a configured upstream.
+- **HTTPS deployment.** Repeat [`gofastr deploy --domain`](framework/docs/content/deploy.md)
+  to serve multiple names with automatic certificates.
+- **Browser compute.** [Module workers and read-only filesystems](framework/docs/content/compute.md)
+  let a worker load model files and WASM assets from the same origin.
+- **Project rules.** [`gofastr init`](framework/docs/content/cli.md)
+  includes a project registry, starter tests and hooks. After cloning a
+  generated project, run `gofastr primitives install-hooks`.
+
+- **Live data.** `framework/live` regions, fields and values update as the
+  viewer after a committed write. Register them on `App.Live()`; each App
+  has its own registry. A page joins permission-checked channels
+  (`Live.Channel(pattern, join)`) on its `/__gofastr/sse` stream, and the
+  join function decides each viewer's audience. The bus carries bumps with
+  opaque record tags and no row data; the page reads fresh HTML through a
+  stateless `POST /__gofastr/live`. `Region.ForRecord` limits a region to
+  one record's bumps. `Channel.Recheck` and `Live.Recheck` rerun joins
+  after a permission change, and a refused address is cleared at once.
+  `Channel.Notify`, `NotifyTo`, `Send` and `live.Feed` push values to a
+  channel's audiences. A mutation, which `Field.Mutation` binds to one
+  field, posts to `/__gofastr/live/m/<name>`, answering 200 with the
+  committed and current versions or 409 for `live.ErrConflict`, and the
+  writer gets its own changes in the `X-Gofastr-Live-Changes` header. CRUD
+  writes stage their change themselves; app SQL calls
+  `App.Live().Changed`. With `WithFanout`, each committed write's bumps
+  cross replicas on the `gofastr.live` fanout topic, so every replica must
+  run the same live registration. `framework.WithLiveWindow` sets the
+  batch window. `App.Live().VersionColumn` versions an entity by an
+  integer column, and `App.Live().Version(entity, row)` reads a version.
+  Pages served behind `middleware.CSRF` carry a masked `csrf-token` meta.
+  When the server cannot answer a check of the viewer's access, or a sync
+  fails, the page keeps what it shows and marks it stale: the region gets
+  `data-cui-live-stale`, `window.__gofastr.liveStatus` names what is
+  stale, and `gofastr:live-status` fires. The runtime draws nothing, and
+  the page refreshes on its own once the server answers. A refusal that
+  comes back just after the check's 2 second deadline still clears, and
+  while a check waits, later changes reach the page without their data.
+  The browser splits a failed sync on HTTP 500 so one unanswered access
+  check cannot keep another item's confirmed refusal from clearing it.
+  Stale status follows pending checks and items still on the page.
+  See [Live data](framework/docs/content/live-data.md).
+- **Scoped reads for headless entities.** `App.Reader(ctx, entity)` and
+  `CrudHandler.Reader(ctx)` return a `crud.Reader` whose `Get`, `List`,
+  `Count`, `Exists`, `CountRelated` and `ProjectEvent`
+  run every gate a GET runs for the caller on `ctx`, whether or not the
+  entity's CRUD routes are mounted. `CountRelated` counts a page's related
+  rows in one grouped query and never counts a row the caller cannot read.
+  A Reader reads an entity with CRUD off, directly or through a relation,
+  only when that entity sets `Exposure.Reader` (`exposure.reader` in
+  `gofastr.yml`); without it every method refuses. A caller with an API
+  token or embed grant reads only entities its scopes grant `<table>:read`,
+  and every Reader refusal, an include or nested filter's too, wraps
+  `crud.ErrForbidden`. `App.Reader` refuses an entity whose routes mount through
+  `App.GroupEntity`.
+  See [Scoped reads](framework/docs/content/hooks-and-transactions.md#scoped-reads-appreader).
+- A prepared statement cache for CRUD, typed queries and `?include=` loads, on by default for SQLite (128 statements) and off for Postgres. `WithStatementCache(n)` sets the size and `WithStatementCache(0)` turns it off; `App.StatementCache()` reads its counters and resets it after your own DDL. Each App owns its cache. See [Statement cache](framework/docs/content/statement-cache.md).
+- `SortableListConfig.InteractiveItems` (and `headless.SortableListProps.InteractiveItems`) for rows that hold links, buttons or fields. The list keeps plain `<ol>`/`<li>` semantics and each row's grip is a named button, the only control that grabs or drags the row (Space or Enter, with `aria-pressed` true while it holds the row), so a card's own controls keep their tab stops and keys. Set it on the `SortableListItems` your `ConflictRPC` returns too. See [interactive patterns](framework/docs/content/interactive-patterns.md#rows-that-hold-links-buttons-or-fields).
+- **`gofastr init --template=<fullstack|ui|minimal|barebones>`** lets new projects pick the full-stack starter (default, showcasing progressive hydration, shared layouts, auth, owner-scoped CRUD, and MCP), UI-only, minimal (`--no-entity`), or barebones (`core/` only, alias `core`). See `framework/docs/content/cli.md`.
+- **Owned-Go `migrate generate <name>` inside `framework.Main` / `framework.MainFunc`:** apps now run `go run . migrate generate <name>` (or `./app migrate generate <name>`) directly from their Go entity declarations with no `gofastr.yml`. It stops on SIGINT or SIGTERM, runs the `OnStop` hooks after the step in flight returns, and writes no migration once stopped. See `framework/docs/content/migrations.md`.
 
 ### Changed
-- **Editing a release note no longer re-runs most of the test suite.**
-  The retired-markup check that test binaries and `gofastr dev` run
-  over rendered pages loaded the whole migration registry, so `framework`
-  and `framework/uihost` embedded every `internal/upgrade/releases/*.yml`
-  file, and a change to any of them selected 104 packages and 10 browser
-  CI jobs. The check now reads `internal/retired/retired_table.gen.go`,
-  a table of the retired kit class and attribute names generated from
-  the registry by `go generate ./internal/retired`. A release-note edit
-  now selects 14 packages and 2 browser jobs, `gofastr-cli` and
-  `meridian` (both build the `gofastr` CLI, which ships the registry for
-  `gofastr upgrade`). `TestTableIsCurrent` fails with the regenerate
-  command when the table is out of date: a breaking note added or
-  dropped a kit name, the change text of a note that retires one was
-  edited, or a release file holding one was renamed. Regenerating it
-  then runs every package that renders through the check. The check
-  flags exactly the names it flagged before. The version checks the CLI
-  shares with the registry moved to `internal/semver`.
-- **`cmd/gofastr` is a package per subcommand (#589).** It was one
-  `package main` with 1,413 tests, so a change to any subcommand, or to
-  any of the 224 packages its tests reached, reran all of them: 640s of
-  a CI run. `main.go` now parses the command line and calls
-  `cmd/gofastr/internal/<name>cmd` (`initcmd`, `generatecmd`, `devcmd`,
-  `verifycmd`, …). The app spec parser is `internal/appspec`, the app
-  generator `internal/appgen`, and the helpers their tests share
-  `internal/clitest`. Each test moved with the code it covers, so a
-  change to one subcommand runs that package's tests, the cross-command
-  tests left in `cmd/gofastr`, and the packages that run the built
-  binary. The commands, their flags and `-ldflags "-X main.version=…"`
-  are unchanged.
-- **`cmd/check-embed/embedcheck` type-checks its fixtures once per run
-  (#589).** The tests share one load of the fixture module, plus one
-  load of the mutated fixtures, instead of loading it in every test: the
-  package runs in about 3s, down from about 40s. The fixture module
-  moved out of the package to `cmd/check-embed/testdata`, so editing a
-  fixture no longer selects `cmd/gofastr` and the other packages that
-  import `embedcheck`.
-- **`internal/upgrade`'s tests are split by what they read (#589).**
-  The parser tests and the release-recipe gates stay in
-  `internal/upgrade`. The `examples/` check is
-  `internal/upgrade/examplescan`, one scan shared by the v0.86.0 and
-  v0.87.0 assertions. The release-note scans are
-  `internal/upgrade/releasetest` (v0.86.0 on; new release tests go
-  there), `releasetest/mid` and `releasetest/old`. A CHANGELOG edit or an
-  `examples/` edit no longer reruns every scan, and none of these
-  packages takes more than about 5s, down from about 18s for the one
-  package.
-- **`cmd/affected` tells the command it wraps what changed (#589).** A
-  command run after `--` gets the change set in
-  `GOFASTR_AFFECTED_FILES`, one repo-relative path per line. When the
-  run tests every package (`-all`, `GOFASTR_TEST_ALL=1`, a `go.mod`
-  change, a base it cannot resolve, or a change set longer than 64 KiB)
-  the command gets `GOFASTR_TEST_ALL=1` instead.
-- **A pull request builds one generated app (#589).** `cmd/gofastr`'s
-  tests generated and compiled about 65 apps per run: every example
-  twice, and one small app per generator feature, each build compiling
-  most of the framework. A pull request now builds one, in
-  `TestUnionApp` (`internal/appgen`), whose app spec
-  (`internal/appgen/testdata/union/gofastr.yml`) uses every generator
-  feature that fits in one app. The others call `clitest.VariantBuild`
-  and run on every CI run that is not a pull request, under
-  `GOFASTR_TEST_ALL=1` (`./scripts/test-all.sh` sets it), or when the
-  change touches an input they name, such as an example's
-  `gofastr.yml`.
-  `TestExampleAppSpecsGenerateAndCompile` is gone:
-  `TestExampleAppSpecsBoot` builds each example the same way before it
-  boots it. On a framework change, the `cmd/gofastr` package's tests
-  take about 49s instead of 110s and `internal/appgen`'s about 28s
-  instead of 79s (local run, warm build cache).
-- **framework/ui's repo-wide gates moved to
-  `framework/ui/internal/treegate` (#589).**
-  `TestNoRemovedAliasTokenReferences` reads every non-test Go and JS
-  file under `framework`, `core-ui`, `battery`, `kiln`, `cmd/gofastr`
-  and `examples`, so a change anywhere there reran framework/ui's 68
-  browser tests. It, and the inventory checks against `doc.go` and
-  `framework/docs/content/ui-new-components.md`, now live in a package
-  of their own that such a change selects instead. That package runs in
-  under a second.
-- **A CHANGELOG edit no longer reruns the `framework` and
-  `framework/docs` tests (#589).** Every pull request edits
-  CHANGELOG.md, and three checks that read it lived in those two
-  packages, which take about 2.5 and 1.5 minutes in CI. The check that
-  README.md and CHANGELOG.md state the contract rule count moved to
-  `framework/contracts/internal/docgate`, so a README edit no longer
-  reruns `framework` either. The two checks that CHANGELOG.md and the
-  upgrade registry agree on which releases are breaking moved to
-  `internal/upgrade`, next to the CHANGELOG check already there. A
-  CHANGELOG edit now selects those two packages, which run in under a
-  second.
-- **The docs site deploys when a release is published, not on every
-  push to main.** `pages.yml` ran on each merge, so the site showed
-  docs for code no release contained, under the previous release's
-  version number. `release.yml` now calls it once the publish gate has
-  passed and the release exists, and it builds the site from that tag.
-  A refused gate deploys nothing. A manual run of `pages.yml` redeploys
-  the latest release, or the tag you name.
-- **Three tests stop waiting on nothing, and two groups stop running
-  where they don't belong.** `TestExamplesAreHMRReady/backoffice`
-  waited 60s for a `/healthz` that backoffice never serves before
-  trying `/`; it now polls both and takes about 5s. A held request made
-  `TestPlaceholderPaintsWhileSourceIsPending` stall 17s in
-  `httptest.Server.Close`, and Chrome's HTTP cache made
-  `TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache` wait 20s for
-  an identical in-flight GET; each now takes 1–3s. Three Chrome-driven
-  `framework/ui` tests that import `framework` and `framework/uihost`
-  now carry the `chromium` build tag like their siblings, so a
-  `framework/uihost` change no longer reruns the whole `framework/ui`
-  package in the main test job (the chromium-ui job still runs them).
-  `kiln/integration`'s live agent tests, which need `KILN_LIVE=1` and
-  never run in CI, now also need `-tags kilnlive`, so a `cmd/gofastr`
-  change no longer pulls the kiln browser job into a pull request.
-- **The axe gates load each page once for both color schemes.**
-  `framework/testkit/axetest` adds `ScanSchemes`, which switches the
-  scheme on the page already loaded and scans again, and `WaitReady`,
-  which waits until a page has loaded and every runtime module it asked
-  for has registered. `Prepare` no longer sleeps 150 ms: it returns once
-  the scheme has taken effect. `Scan` injects the axe engine once per
-  page instead of on every scan, and only reuses the copy it injected:
-  a `window.axe` the page defines itself is replaced, so a stub cannot
-  report a failing page as clean. `ScanSchemes` with no schemes is an
-  error, never an empty pass. The site and Meridian gates use them in
-  place of a second page load per scheme and fixed 400 ms and 450 ms
-  waits.
-- **The site's browser tests wait for what they check, not for a fixed
-  time.** `pageReady()` in `examples/site` now waits for the page to
-  settle (`axetest.WaitReady`), and a new `waitFor` helper polls the
-  state a test reads next, failing after 10 s with the condition that
-  never held. Fixed sleeps remain only where a test checks that
-  something does not happen within a window, each marked with a
+
+- **On Postgres a CRUD update or delete locks its row when it reads the
+  pre-image.** A second writer of the same row now waits at that read
+  instead of at its UPDATE, so its audit pre-image and live data's old
+  values are what the first writer committed.
+- **Island updates keep the newest HTML per island.** Each SSE stream now has
+  a mailbox instead of a buffered channel: a slow tab gets the latest HTML of
+  each island rather than losing the newest push, and `DroppedUpdates` counts
+  only a distinct island past 64 pending. Island updates still go out at
+  once; only live data's batch frames wait out a window. The channels
+  `Subscribe` and `ConnectSession` return are fed by a goroutine and
+  coalesce the same way: an update arrives shortly after `PushUpdate`
+  returns, not before, and two pushes to one island that land together
+  may arrive as the newer one alone. Every frame on `/__gofastr/sse` carries an SSE `id:`.
+- **Unified README, docs site, coding-agent onboarding, and scaffolds** into one consistent story: canonical `framework/docs/content/philosophy.md` and `get-started.md`, static-friendly `/components/` and `/headless/` browse directories, rewritten `/llms.txt`, `/llms-full.txt`, and `html2md` fenced-code/chart output, owner-scoped starter `posts` entity, and aligned auth/migration/CSS guidance.
+- **`gofastr init` writes about 6 KB of agent onboarding instead of 166 KB.** `AGENTS.md` now holds the dev loop, where to look things up, ten rules and a one-row-per-need battery table; `CLAUDE.md` is `@AGENTS.md` on every template; the `gofastr-host` skill is 23 lines. `DESIGN.md` and the `.agents/` detail files are no longer written; full API reference lives in `gofastr docs` and each package's `agents.md` in the module cache. `gofastr agents sync` rewrites only the battery table between its markers; `gofastr init . --reinit` also refreshes the host skill and `CLAUDE.md` (keeping an existing `CLAUDE.md` other than `@AGENTS.md` unless `--force` is given). To move an older project onto the compact guide, delete `AGENTS.md`, run `gofastr agents init` and `gofastr init . --reinit` (add `--force` to replace an edited `CLAUDE.md` or header-less skill), and delete `DESIGN.md` and `.agents/` by hand. See `framework/docs/content/cli.md`.
+
+### Fixed
+
+- **`gofastr generate app --add` and `gofastr generate entity` refuse a project whose existing entities cannot be read back**, instead of treating the project as empty and writing as if those entities were never there. That covers an `Exposure` flag that is not the literal `true` or `false`, and a field key the app spec cannot hold, such as `WireName`. The error names the key and points to scratch generation.
+- **`gofastr pack` and `--add` refuse an entity's `Exposure` written in a form they cannot read in full**, instead of reading it as unset. `CRUD: &off` or an `Exposure: headless()` helper came back with CRUD routes on, and an `Access` permission or `ReadScope` filter held in a variable or constant came back with no rule. So did a positional literal, a method call on a literal, and an entity config held in a variable. The error names the entity and the key; write the value inline (`CRUD: boolPtr(false)` or `new(false)`, string literals, named fields) or generate in a scratch directory. The client, SDK, CLI and endpoint generators never use `Exposure` and read past it, so a build does not fail on it.
+- `ContentRow.Dense` now tightens controls in a served app. Its root rule sits in the kit cascade layer, where the theme's unlayered root tokens outranked it, so a dense row kept 44px controls on a mouse. The rule's values are now important.
+- An open `ui.Menu` fills its trigger the way an open `ui.Dropdown` does, so a table's row menus show which row's menu is open.
+- **Static export:** `--export-base` now rewrites poll, action and route-graph URLs; poll and action fetches are off on pages marked `data-cui-static`; anonymous widget `/state` is exported; and a page's own `og:` and `twitter:` tags replace the site defaults instead of repeating them. See `framework/docs/content/static-export.md`.
+- **`gofastr init` no longer pins `gofastr` to the version of a CLI built from a checkout** (`+dirty` or a pseudo-version), which `go mod tidy` could not fetch.
+- **`gofastr init --no-entity --db=<driver>` exits 2** like `--template=minimal --db=<driver>`, instead of ignoring `--db`.
+- **The `main.go` that `gofastr generate` writes from an app spec exits on a malformed `.env`** instead of ignoring the error.
+- **iOS no longer zooms into a focused form field on a phone in landscape or a tablet.** Most kit text controls kept 16px only below 768px wide, so an iPhone held sideways (932px) got 14px fields. Every text control now floors at 16px on a coarse pointer too, and at 16px even when a theme sets `Typography.Base` under 1rem; desktop fields stay 14px. New `style.TouchFloor`; see `framework/docs/content/ui-new-components.md`.
+
+## [0.101.0] - 2026-12-17
+
+**BREAKING.** Run `gofastr upgrade` to find the breaking changes that touch your app's code. v0.101.0 reworks the GoFastr website and component guides/starters, adds durable OAuth state replay protection, typed `ui.DataTable`, SPA GET forms, segmented `OneTimeCode`, collapsible `ui.Toolbar`, reload state persistence, and `battery/ai`, and hardens `X-Forwarded-Proto` / `X-Forwarded-For` proxy trust (with construction-time `TrustedProxies` validation, `setup.Config.TrustAnyForwardedHTTPS`, and RFC 3986 ASCII case-insensitive scheme handling).
+
+### Added
+
+- **`gofastr new component [slug] [--dry-run]`** scaffolds starter components wired to GoFastr's headless/UI conventions.
+- **New headless & UI capabilities:** `headless.CopyButton`, segmented `headless.OneTimeCode` / `ui.OneTimeCode` (`headless-otp`), collapsible `ui.Toolbar` (`Collapsible: true`, `ToolbarGroup.Pin`, `headless.ToolbarPinHooks`, `headless-toolbar`), fractional `ui.Rating` displays (`RatingDisplayConfig.Icon`), `ui.SortableList` local/form modes and `SortableItem.Preview`, `ui.HeroConfig.Centered` / `HeadingLevel`, `headless.SelectionItem` and `ui.SelectionConfig` helpers (`CustomBar`, `Name`, `SignalName`, `SelectAll`, `Checkbox`, `RowCheckbox`, `Item`), `ui.LinkConfig.External`, `ui.GlobalSearchRows`, `interactive.SectionMenu` subgroups/group links/SSR current-path matching (`SectionItem.Subgroup`, `SectionGroup.Href`, `SectionMenuConfig.CurrentPath`, `NoPersist`), additional component/style config options (`CodeTabsConfig.Scroll`, `ComboboxConfig.EmptyText` / `PickerConfig.EmptyText`, `ActionListItem` description/disabled/external/separator, `Disabled` on `ColorField`/`OptimisticAction`/`PasswordInput`, `SearchInputConfig.Label`/`Value`, `TextAreaConfig.LabelHidden`, `ShortcutHintConfig.AlwaysShow`, `style.BelowMD`, `style.TextControlCSS` — see `framework/docs/content/ui-new-components.md`), `core/render` request-context helpers (`WithRequestPath`, `RequestPath`, `WithRequestQuery`, `RequestQuery`, `WithRequestEscapedPath`, `RequestURI`, `WithRequestOrigin`, `RequestOrigin`), `headless.ValidateRepeatedIcon`, and reload/history scroll, disclosure, and TOC state preservation.
+
+### Changed
+
+- **BREAKING: `ui.ActionListItem.Do` was renamed to `Action`.**
+  Replace `ui.ActionListItem{..., Do: act}` with `Action: act`.
+- **BREAKING: `ui.RatingDisplayConfig.Value` changed from `int` to `float64` to support fractional ratings.**
+  Untyped integer literals still compile; convert typed `int` variables with `float64(score)`.
+- **BREAKING: `ui.RatingInput` and `headless.Rating` now panic at render when a custom `Icon` contains an `id` attribute.**
+  Custom rating icons repeat once per star/choice (and twice in a partial `ui.Rating` slot), so `id` attributes produce duplicate DOM IDs. Remove `id` attributes from custom SVG icons passed to `RatingConfig.Icon`, `RatingProps.Icon`, or `RatingDisplayConfig.Icon`.
+- **BREAKING: `ui.Form` GET forms default to client-side SPA submission (`data-cui-spa`).**
+  GET forms without `data-cui-rpc` now submit through the client router unless `NativeSubmit: true` is set; setting `NativeSubmit: true` alongside `SPA: true` or `data-cui-spa` panics at render.
+- **BREAKING: `headless.Password` and `ui.PasswordInput` reveal buttons dropped `aria-pressed` and added four required `ui.*` i18n keys.**
+  The reveal control now swaps its visible label (`Show` ↔ `Hide`) and accessible name (`Show password` ↔ `Hide password`) without `aria-pressed`. Update any CSS or test selectors targeting `[aria-pressed]`, and add translations for `ui.passwordInput.hide`, `ui.passwordInput.revealHide`, `ui.oneTimeCode.digit`, and `ui.toolbar.more` in translated catalogs checked with `i18n.CheckCatalog(..., i18n.Require("ui."))`.
+- **BREAKING: `ui.OneTimeCode` switched from a single `ui.Control` `<input>` to segmented `headless.OneTimeCode` cells (`[data-hui-otp]`) backed by a canonical `[data-hui-otp-input]`.**
+  Update tests or selectors that assumed single-input `ui.Control` markup.
+- **BREAKING: `ui.DataTable` now takes Go records and typed columns.**
+  Remove `Columns` and `Rows` from `ui.DataTableConfig`. Use [typed columns](framework/docs/content/ui-new-components.md#tables-from-go-structs) with `ui.DataTable(cfg, items, columns...)` or pass prebuilt rows to `ui.DataTableRows(cfg, columns, rows)`.
+- **BREAKING: OAuth replay protection requires durable storage in production.**
+  `EntityUserStore` supplies SQL replay storage automatically; custom user stores
+  must set `OAuth2Config.StateStore` using `auth.NewSQLOAuthStateStore(db)` or
+  another durable implementation. Store failures refuse callbacks, and evicting
+  local cache entries no longer revives consumed state. See [Auth](framework/docs/content/auth.md#identity-linking--security-guarantees).
+
+- **BREAKING: RPC-only island identities no longer request SSE.**
+  Mark background push and presence slots with `data-cui-push`, or use
+  `island.NewIsland(id, component).WithPush()`. Replace positional Go literals
+  with `island.Island{ID: id, Component: component}` even for RPC-only islands.
+  The offline connection
+  banner still requests the stream. See [Reactivity](framework/docs/content/reactivity.md#4-sse-push).
+- **BREAKING** Role resolution denies a present blank or non-string auth tenant. Pass a nonblank string ID to `handler.SetTenant`.
+- **BREAKING** Disabled modules no longer run their HTTP middleware or fallback handlers. Keep mandatory middleware outside toggleable modules.
+- An explicit `WithMCPControlGate` now also restricts control tool discovery and calls in development.
+- **BREAKING: `ui.FilterToolbar.Action` and non-empty `ui.SearchInput.Action` now panic at render on URLs refused by `urlsafe.CleanAnchor`.**
+  Matching `headless.Form`, `ui.Form`, and `ui.StepWizard`, malformed or unsafe developer-configured form actions fail closed at render instead of silently degrading to `action="#"`.
+- **Standardized JSON media-type, body-limit, and auth-order responses across `core/a2a`, `framework/crud`, `battery/desktop`, and the harness web client.**
+  `core/a2a` now checks `Config.Owner` (401) before media-type (415) and body-size (413) validation; `framework/crud` JSON routes and `battery/desktop` routes now accept RFC 6839 `+json` media types via `handler.IsJSONContentType`; and `battery/desktop` bridge/preferences and `framework/experimental/harness/client/web` now return HTTP `413` instead of `400` when a request body exceeds `bodylimit.MaxJSONBodyBytes`.
+- **BREAKING: the generated `<table>_list` MCP tool refuses arguments it used to drop.**
+  Its input schema now sets `additionalProperties: false`, and an unknown argument, a `Hidden` or `NoQuery` field's filter, or an operator the field's type refuses is an error instead of being ignored. A client that sent one used to get a wider, unfiltered page; it now gets no page. Send only the arguments the tool's schema lists. See [MCP tool arguments](framework/docs/content/query-dsl.md#mcp-tool-arguments) ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: `battery/semantic` checks the bearer token before the body.**
+  `POST /index` and `POST /query` answer 401 to an unauthenticated caller before the 413 and 415 checks, so a client without a token sees 401 where it used to see 413 or 415. Both routes now accept `+json` media types such as `application/vnd.api+json`, and the 415 message says so ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: error bodies from `battery/semantic` and the `entityui` bulk, export, picker and record endpoints gain `code` and `success: false`.**
+  They use `handler.ErrorBody` now, the shape the rest of the framework answers with: `{"error", "reason", "code", "success": false}`. A client that decoded them strictly into `{error, reason}` must allow the new fields ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: the harness REST API answers an oversize command body with 413 `BodyTooLarge`.**
+  It used to answer 400 `InvalidBody`. A client that retried or reported on the 400 must handle the 413 ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **MCP SSE streams from IPv6 callers share one seat budget per /64.**
+  Anonymous callers on the `core/mcp` notification stream are counted by `clientip`: an IPv4 address as is, an IPv6 address by its /64, and the forwarded address only when the peer is in `TrustedProxies`. Many clients in one IPv6 /64 now share the 16-stream cap; raise it with `Server.SetSSESeatCap` if they are separate users ([#1083](https://github.com/DonaldMurillo/gofastr/pull/1083)).
+- **BREAKING: `X-Forwarded-Proto: https` now requires `TrustedProxies` in `middleware.SecurityHeaders`, `middleware.CSRF`, and `uihost` session cookies.**
+  Spoofed `X-Forwarded-Proto: https` headers from untrusted peers are now ignored instead of minting HSTS or `__Host-`/Secure cookies. Behind a TLS-terminating reverse proxy, configure `AppConfig.TrustedProxies` (automatically propagated before default middleware), `SecurityHeadersConfig.TrustedProxies`, `CSRFConfig.TrustedProxies`, `uihost.WithTrustedProxies`, or set `Secure: true` / `CookieSecure: true`.
+- **BREAKING: `ratelimit.ClientIP(r)` and `framework.AgentRateLimitKey()` drop their `trustXFF` bool.**
+  With `true`, any client could pick its own rate-limit key by sending a made-up `X-Forwarded-For`. Both now read the header only when the TCP peer is listed in `AppConfig.TrustedProxies`; otherwise they key on the peer. See [Rate limiting](framework/docs/content/rate-limit.md#proxies-and-x-forwarded-for).
+- **BREAKING: a `TrustedProxies` entry that is neither an IP nor a CIDR panics at construction.**
+  This covers `AppConfig`, `uihost.WithTrustedProxies`, `island.WithTrustedProxies`, the `SecurityHeaders`, `CSRF` and `RateLimit` middleware configs, and `ratelimit.Config`. Before, a typo was dropped without a word, and each surface handled the empty result differently.
+- **A request with `X-Forwarded-Proto: https` from a peer not in `TrustedProxies` logs a one-time warning** naming the peer and, if it is your proxy, `AppConfig.TrustedProxies` or `uihost.WithTrustedProxies` to list it in, since HSTS and Secure or `__Host-` cookies turn off without an error behind an unlisted proxy. The setup wizard's cookie now follows the same trusted-proxy rule, through the new `handler.IsHTTPS(r)` that your own handlers can call too. See [Security](framework/docs/content/security.md).
+- **Reject ineffective `//gofastr:allow-file(<analyzer>)` directives and unwired `gofastr harness` flags.**
+  `gofastr verify` now flags `//gofastr:allow-file(<analyzer>)` with `GOFASTR0004` (vettool analyzers only honor line-level `//gofastr:allow(<analyzer>)`), and `gofastr harness` now refuses the unwired `--auto-approve` and `--no-listen` flags with exit 2 instead of silently ignoring them.
+- **Promoted `bodylimit`, `bom`, `mountpath`, and `settle` from `internal/` to `core/`.**
+  Unmountable batteries (`auth`, `queue`, `relay`, `webhook`) and unmountable
+  `core/` readers (`dotenv`, `markdown`, `yaml`) now call `core/bodylimit`,
+  `core/bom`, `core/mountpath`, and `core/settle` directly, retiring all five
+  unmount `apart` twins.
+- **BREAKING: `uihost.WithAppIcon` is replaced by `uihost.WithAppIcons` + opt-in `framework/image.AppIcons`.**
+  `framework/uihost` no longer imports `framework/image`, keeping heavy image
+  decoders and the WebP encoder out of web apps that do not derive icons at
+  startup. Pass `uihost.WithAppIcons(image.AppIcons(src))` (or
+  `image.DeriveAppIcons(src)` for explicit errors) to keep single-source icon
+  derivation, or pass a pre-rendered `map[int][]byte` for sizes 32, 180, 192,
+  and 512 without importing `framework/image`.
+
+### Security
+
+- **BREAKING: `text/ping`, `application/csp-report` and `application/reports+json` POSTs are now forgeable cross-site writes.**
+  `handler.IsForgeableRequest` admits the media types a browser posts with no form and no preflight, so `handler.RefuseCrossSite` and `auth.RejectCrossSiteForm` (the auth, admin and setup routes) answer 403 to them from another site. A hyperlink audit can no longer disable the second factor or sign a session out from a sibling subdomain. Leave an endpoint that must take those POSTs cross-site unwrapped.
+- **`Sec-Fetch-Site` is read on every header line, in any case, and the strictest value decides.**
+  `handler.IsCrossSiteRequest` took the first line only and matched it exactly, so `same-origin` on one line and `cross-site` on the next passed as same-origin. It reads every line and comma-separated token now. `handler.IsCrossOriginFetchMetadata` answers `cross-site` or `same-site` alone; `core/a2a` calls it instead of its own copy of the predicate.
+- **The auth gate answers before shape checks, and a locale prefix no longer opens a gated route.**
+  `framework/crud` write routes and `_events` answer the scope gate before the 415 and the no-bus 503. The `battery/service` gate judges the path the router dispatches, so `/<locale>/<gated>` stays behind the gate, and a server wrapper that rewrites the path (an alias or a mount) is judged by the path it wrote.
+- **Auth hardening: refusals before limiters, bound verification links, second factor for OAuth links.**
+  Mailed-token, 2FA and passkey routes refuse a request before their limiter counts it. `GET /auth/verify-email` and the OAuth callback get a 30/min per-IP floor (`EmailVerificationConfig.VerifyRateLimit`, `OAuth2Config.CallbackRateLimit`). A verification link is bound to the address it was mailed to: links mailed before this change are refused, ask for a new one. Linking a provider needs a session that passed the second factor. A password change or reset answers 500 when other sessions or mailed links could not be dropped.
+- **`X-Forwarded-Proto` counts only when every line agrees, UI host paths are judged canonical, and span names are bounded.**
+  A multi-line `X-Forwarded-Proto` whose lines disagree is not HTTPS. A request path with a dot or empty segment no longer reaches a screen. Page requests with NUL, CR, or LF in the decoded path return 404 before a truncated parameter can select a different record. A server action is judged on the canonical page path with its query and fragment left out, `RouteMatchMiddleware` reads the wire spelling a browser resolves, and server spans truncate the request method and path as the logs do.
+- **`Start` refuses an idempotency claim shorter than a route's budget.**
+  With `WithIdempotency`, the store's in-flight TTL must now outlive the longest deadline a route is enforced under (`Router.SetTimeout`, `SetRouteTimeout`), a group's own 404 and 405 handlers included, not only `RequestTimeout`; before, a retry could run such a handler a second time while the first was still running. `Router.LongestBudget()` reports that deadline. The check runs after the batteries registered their routes, on every host, and again after the start hooks of an interactive setup.
+- **A trashed user is not signed in on the first boot either.**
+  The `battery/auth` user store read the users table for `deleted_at` once, at `EnsureSchema`. A manager built before `Start` migrated never saw the column that boot added, so a trashed account kept signing in until a restart. An absent column is read for again within a second, and once the column is seen the filter never turns off.
+- **Erasing a user removes the login-limit rows kept under a folded key.**
+  The per-account login limiter stores a key too long or unstorable under its sha256, and the eraser matched the address as written, leaving those rows behind. `datexport.DataEraser.Spell` lets an eraser name the stored form of an identity, the user id included (`ratelimit.StoreKey` names this one).
+- **BREAKING: `handler.Bind` no longer lets a JSON body write a field that only a `header`, `query` or `path` tag names.**
+  `{"ID":"7"}` on `PUT /things/42` replaced the path id a route or a gate had already read. Such a body key is now an unknown field (400), at any depth and inside an embedded struct, and an MCP tool param that names one is refused the same way. Add a `json` tag beside the source tag to let the body replace the field.
+- **`entityui` bulk and picker endpoints answer POST only and refuse cross-site requests.**
+  `BulkHandler` ran bulk deletes on `GET` and on cross-site posts, and `PickerHandler` answered a bare `Origin: null` fetch. Both answer 405 (`Allow: POST`) to other methods and 403 to cross-site requests, before they read the body.
+- **`entityui` gates before it inspects.**
+  An anonymous caller could tell an editable relation field from an unknown one by the picker's 401 against 404, and trigger body parsing or the bulk check before the read gate. Omitted relation fields were searchable too. Both handlers run the read gate first, and the picker answers 404 for omitted relations.
+- **A bulk request over trashed rows needs a signed-in caller on a public entity too.**
+  On a `Public: true` entity with soft delete, an anonymous `POST _bulk` with `scope: "deleted"` restored rows, and its answer told an existing trashed id from a missing one. It answers 401 before it reads the selection.
+- **A record a gate or `BeforeGet` refuses stays refused on every `entityui` surface.**
+  Exports, bulk selections, app actions and drawer steps could still read it, exports with the unmasked `AfterGet` values. A trashed selection and a queued "every match" skipped `BeforeGet`, so a hidden trashed id answered differently from a missing one and hidden rows were counted in the digest and the count. Each now asks the per-record read gate and the `BeforeGet` and `AfterGet` hooks.
+- **`Scope.CrossOwnerRead` stays read-only in `entityui`.**
+  A caller holding it could run bulk or record app actions on another owner's rows and saw the write controls on their record screen. Writes and write controls enforce the write-owner scope.
+- **`entityui.RecordHidden` checks both hooks on live and trashed rows.**
+  Records hidden only by `BeforeList` (live) or only by `BeforeGet` (trashed) were reported visible, which exposed audit snapshots.
+- **Create-screen `?prefill_` ignores `Image` and `File` fields.**
+  A crafted link could put an external download link or a tracking image into a signed-in create form, and drop `required` from a file input.
+- **The `entityui` export refuses `?saved=`.**
+  `_export.csv?saved=<id>` accepted and ignored the parameter and exported every readable row, wider than the saved view. It answers 400 now.
+- **`core/a2a` streams end when the caller's scopes change.**
+  An SSE task stream opened under broader scopes kept delivering updates after the credential narrowed. Each event and keep-alive now re-checks the scope set, as it re-checks the owner and tenant.
+- **`core/a2a` push-URL refusals name no internal address.**
+  Registering an internal push URL echoed the resolved IP or internal host from the network guard, which served as a resolution oracle. Every registration path now answers one fixed message.
+- **`core/a2a` refuses a cross-site browser post whose Origin is not on the allow-list.**
+  A POST with `Sec-Fetch-Site: cross-site` or `same-site` and no `Origin`, or with a scheme-downgraded same-host `Origin` beside an unrelated allow-list, ran the owner check and the method. `ServeHTTP` answers 403 first: every `Sec-Fetch-Site` line is read, and under those values the single `Origin` must itself be on `AllowedOrigins`.
+- **`core/a2a` push clients carry no cookie jar.**
+  A supplied `PushOptions.Client` with a `CookieJar` saved one push receiver's cookies and sent them on another owner's delivery to the same host. The guarded client clears the jar.
+- **BREAKING: `/a2a` refuses `framework/embed` grants.**
+  A grant minted for a third-party iframe authenticated to `/a2a` as the embedded user and ran its skills. `WithA2A` answers 403 (`Cache-Control: no-store`, JSON-RPC `-31403`) before dispatch, as `/mcp` does. Send a session or an API token instead.
+- **A refused caller cannot list an entity's A2A operations.**
+  An invalid or missing `operation` sent to a derived `entity.*` skill returned the full operation list in the rejection text. The skill checks the caller's MCP gate first and lists only what that caller may call.
+- **`core/acp` treats a permission choice the agent never offered as cancelled.**
+  A client could answer `allow-always` when only `allow-once` was offered, and get it.
+- **`core/acp` errors stay inside.**
+  A failing `Authenticate` callback or a wrapped `ErrSessionNotFound` echoed raw Go error text, DSNs included, over JSON-RPC. Both return fixed messages.
+- **`battery/webhook` deliveries never follow a redirect.**
+  A subscriber could answer 307 to forward the signed payload and the signature headers to another host, whenever the app supplied an `Options.HTTPClient` without a `CheckRedirect` or on scoped owner and tenant webhooks. Such a client, and every scoped subscriber's client, now stops at the 3xx.
+- **Webhook signature verifiers refuse repeated header lines.**
+  A second `X-GoFastr-Signature`, event or delivery-id line, a timestamp header that disagrees with the signed `t=`, or a newline in an event id passed verification. `VerifyRequest`, `TimestampedVerifier`, `SignatureFormat.Verify` and `HMACSHA256Verifier` refuse them.
+- **`webhookapi` refuses a forgeable cross-site write before any middleware runs.**
+  A sandboxed frame posting `Origin: null` with no Fetch Metadata could rotate a secret, queue a test send or replay a delivery, and spent the limiter's budget first. The routes answer 403 before `Config.Middleware`. A host that lets a sandboxed frame post non-JSON bodies to these routes must send JSON.
+- **A failed webhook delivery stores a clean error.**
+  A hostile endpoint's TLS certificate names, or a transport error, put control bytes, NULs or a subscriber credential into `Delivery.LastError`. Stored errors are scrubbed and redacted.
+- **`battery/relay` refuses a response with two `Content-Type` lines.**
+  The relay checked the first line and forwarded both. Browsers render the last, so `text/plain` followed by `text/html` (or `image/png` followed by SVG) rendered active content on the app's origin. A bodied response with several `Content-Type` lines is a 502.
+- **`battery/relay` reads `Link` values as RFC 8288.**
+  A `<` inside a quoted `title` hid the next cross-origin target from the same-origin filter.
+- **`battery/relay` drops trailers both ways.**
+  Request trailers carried `Cookie` and `Authorization` to the upstream past the header stripping, and response trailers carried `Set-Cookie`, `Clear-Site-Data`, HSTS and a cross-origin `Link` to the client.
+- **`battery/relay` reads every `Location` line and scrubs what it logs.**
+  A 302 with an empty first `Location` and a second one bypassed the redirect refusal. Any non-empty line is a 502 now, and the logged location drops control and bidi bytes.
+- **`battery/relay` keeps the sanitized query.**
+  `Rewrite` copied the raw inbound query back over the reverse proxy's sanitized one, so semicolon-delimited and malformed parameters reached the upstream.
+- **`battery/rtc` binds a peer id to the user that joined with it.**
+  Another signed-in user could join with a participant's active `PeerID`, evade `MaxPeers`, evict them and receive their signals. That join is refused with 409 (close 4409).
+- **`battery/rtc` checks `Origin` before `Authorize`.**
+  A cross-origin request, or one with two `Origin` headers, ran the host's authorize hook and the room checks before the upgrade refused it. It answers 403 first.
+- **`battery/notify` screens what it hands the mail sender.**
+  `EmailChannel` forwarded control or invisible bytes in the subject, in attachment names and types, and in `Resent-*` and `Return-Path` headers. These are refused with `notify.ErrUnsafeHeader`.
+- **`battery/notify` logs no forged lines.**
+  `LoggerChannel` wrote `Notification.Type` unquoted and unscrubbed, and its recover points formatted panic values raw. Both are scrubbed.
+- **BREAKING: `battery/log` MCP tools need a platform admin.**
+  A tenant-scoped `admin` could read every tenant's server logs and change the process-wide log level through `log_recent`, `log_filter`, `log_metrics` and `log_set_level`. The default gate refuses a caller with a tenant; set `Config.MCPGate` to admit one.
+- **`battery/log` keeps its gate in dev when the host enabled MCP itself.**
+  With `EnableMCP: true`, `GOFASTR_DEV=1` and `AllowMCPMutation` off, the read tools answered anyone. They keep the admin gate. When dev turned MCP on, all four tools are marked dev-implied, so a non-loopback bind withdraws `log_metrics` with the rest.
+- **`email.LogSender` and `email.RedactBody` see through obfuscation.**
+  A zero-width space or a NUL inside `token=` or `Bearer`, a padded sensitive header name, a credential in `Subject`, or one behind a `#` fragment wrote a live secret into the dev log. Unsafe codepoints are stripped before bodies are redacted and header names matched, and `Subject` and `#` fragments are redacted.
+- **`battery/email` refuses encoded words that hide control characters.**
+  CR, LF, ANSI escapes or bidi overrides inside an RFC 2047 encoded word reached mail headers and attachment names. `buildMessage`, `ValidateAddress` and `ValidateHeaders` decode the word first and refuse the message; an unsupported charset is refused too.
+- **BREAKING: `email.ValidateAddress` and `SMTPSender.Send`'s `From` accept one mailbox.**
+  RFC 5322 group syntax (`"admin@corp.com": attacker@evil.test;`) and comma-padded lists passed as one address and spoofed a display prefix in `From:`. Pass a single mailbox.
+- **`framework/cron`, `framework/event` and `framework/outbox` scrub recovered panics.**
+  A panic value, or a stored `last_error`, could carry CR, LF, ANSI escapes or bidi bytes into `OnError`, the returned error, the logs and `ListDeliveries`. They pass through `textsafe.Recovered`, and a consumer panic is stored as a type-only error.
+- **`queue.MemoryQueue.ReplayJob` fences concurrent replays.**
+  Two racing replay requests both read the same dead job, enqueued two copies and both reported `true`. One caller re-enqueues it now, as `DBQueue` and `RedisQueue` already did, and a replay that fails or panics leaves the job replayable.
+- **`battery/queue` worker, gate and scheduler logs scrub job metadata and errors.**
+  A job id, type or schedule id, or a handler error, with newlines, ANSI escapes or bidi bytes was logged raw.
+- **A static export writes no `llm.md` for a gated screen.**
+  Policy-blocked and policy-redirected screens still got `<path>/llm.md`, which exposed private dynamic route ids in `llm-pages.md`, `Result.Assets` and `service-worker.js`, and old files survived a rebuild.
+- **A static export omits a widget scoped to pages it does not export.**
+  A widget scoped with `.Pages`, `.PagesPrefix` or `.PagesMatch` to gated or excluded routes was still listed in `/__gofastr/widgets.json`, its chrome and `style.css` were written, and it was precached. Page-scoped widgets that match no exported page are left out.
+- **A static export rebuild prunes a newly gated widget's files.**
+  Widget chrome, locale copies included, stayed on disk after the widget or its page became gated. Generated widget assets are tracked by the prune manifest.
+- **A static export's `gofastr-routes` lists only exported routes.**
+  Every exported page and `404.html` embedded the full route table, stealth `decide.NotFound` routes, blocked routes and `ExcludeRoutes` entries with their loading HTML.
+- **An embed stream re-verifies its origin and config on each recheck.**
+  An open embed stream (`/__gofastr/sse`) stayed open after its origin was revoked from `OriginSource` or the lookup began to fail, and a host without resolvers installed no principal check. `Host.Middleware` installs one on every grant request.
+- **Embed middleware refuses a cross-origin or `null`-origin grant request.**
+  A foreign origin, a sandboxed `Origin: null` frame, or a request with two `Origin` headers could execute routes behind `Host.Middleware` with a leaked `X-Gofastr-Embed` token. `Host.Middleware` checks `Origin` against the request host and answers 403.
+- **Embed middleware and `RequireScope` refuse a smuggled grant header.**
+  A leading empty `X-Gofastr-Embed:` line hid the second line from `Header.Get`, so the request passed with its cookies intact, and two grant lines were accepted. Both surfaces read every line: 401 in `Host.Middleware`, 403 in `Host.RequireScope`.
+- **A whitespace-only tenant id fails closed.**
+  `tenant.SetTenantID`, `tenant.GetTenantID`, `ApplyTenantFilter`, `InjectTenantID`, `TenantMiddleware` and `ResolveMiddleware` passed `" "` or `"\t"` through as a tenant value. A blank id is the empty tenant now: it gets the empty-tenant predicate and is stripped from writes.
+- **`localapp` reads `identity` the way it reads `secret`.**
+  A symlink at `<dir>/identity` was followed and its contents taken as the local owner id. The file is opened owner-only, without following a symlink, and size-capped.
+- **A blank owner id is no owner.**
+  `localapp.Extractor` returned `("", true)` for a context user with an empty id, and `owner.Get` passed a `nil` or blank extractor answer through as an authenticated owner. Both answer `(nil, false)`.
+- **A name too long keeps the extension that passed the upload allow-list.**
+  `upload.SanitizeFilename` cut a name longer than 1,020 bytes at the front, so `aaa…a.php.png` passed the `.png` check and was stored under `.php`, `.svg` or `.html`. It keeps the trailing bytes now.
+- **`upload.SanitizeFilename` emits no `..` and no hidden dotfile.**
+  A dot landing on the 255-byte boundary produced `..png`, and a leading space before a dot (`" .htaccess"`) produced `.htaccess`.
+- **BREAKING: `upload.ServeHandler` forces more stored files to download.**
+  A file whose bytes are an SVG, whatever its name, or an archive, WebAssembly, PostScript or an executable binary, or whose name ends in `.js`, `.sh`, `.exe`, `.php`, `.shtml`, `.zip` and the like, was served inline with its own type, which runs script on the app's origin. These answer `application/octet-stream` with `Content-Disposition: attachment` now. An app that serves uploaded scripts, modules or archives inline on purpose needs its own handler.
+- **`file.ProcessFileField` does not label markup from the file's name.**
+  Unknown binary bytes named `.svg` or `.xml` were stored as `image/svg+xml` or `application/xml`. They stay `application/octet-stream`.
+- **`AllowTypes` runs before the image is parsed.**
+  `ProcessFileField` checked the sniffed type only after `StripMetadata` had decoded the image, so a disallowed format still reached the decoder.
+- **BREAKING: a `FileField` URL allows `http`, `https` and relative paths only.**
+  `FileField.Validate` refused three schemes by name, so `file:`, `blob:`, a protocol-relative `//` URL or a leading `\` was stored. `URL`, `StorageRef` and every variant's `StorageRef` are checked on `FileField` and `ImageDerivatives`.
+- **`ImageDerivatives.Validate` refuses control and invisible runes in `BlurHash`.**
+- **`image.Open`, `OpenFS` and `DecodeBytes` stop at `MaxSourceBytes`.**
+  The cap applied on some decode paths only. A larger file was buffered whole before it was decoded.
+- **A long image name mints no hidden or reserved rendition file.**
+  Cutting a long base name at the front produced a key that starts with a dot or with a reserved Windows device name (`CON`, `NUL`), which `LocalStorage` could not write.
+- **`battery/print` runs the access policy before it reports PDF rendering as not configured.**
+  `GET …/pdf` answered 501 on an app without a `PDFRenderer` before `admit` ran, which let anyone probe print routes. A refused caller gets 401 or 403 first.
+- **`battery/sitesearch` indexes only pages an anonymous visitor may open.**
+  A gated screen whose policy answers a sign-in prompt (`RenderAlt`) had its route and the prompt's content indexed for everyone. The index now holds routes whose anonymous policy is `DecisionAllow` only.
+- **`storage.MemoryStorage` refuses malformed keys like the other backends.**
+  `..`, an absolute path, `a//b`, a backslash, a control byte or an empty key was accepted in memory, and `upload.ServeHandler` answered 404 where the other backends answer 400. Every operation runs `DefaultKeyValidator` now.
+- **`battery/semantic` limits failed bearer guesses per client address.**
+  Ten failures in 15 minutes lock that address out for 30 minutes (429 with `Retry-After`), with IPv6 collapsed to `/64` and an untrusted `X-Forwarded-For` ignored. The lock is checked before the credential is compared.
+- **`core/query` column slots cannot form an SQL comment.**
+  Scrubbing a column, `SET` or `RETURNING` slot stripped spaces and delimiters after each other, so `name -;- drop` came out as `name--drop` and `name / * x` as `name/*x`. Comment markers are stripped outside double quotes now, and a quoted identifier such as `"a--b"` stays as written.
+- **BREAKING: `Order`, `OrderPinNulls`, `OrderTerm` and `Cursor` accept a column name only.**
+  A sort or cursor slot took a raw expression. `CASE WHEN … END` sorted rows by a predicate over a hidden column, `"id", secret` added a column, and `1=1 OR id` ran as written. Order and cursor slots keep a plain, dotted or quoted identifier, quote every keyword (`TRUE` included) and drop everything else. Sort by an expression through a column the entity declares.
+- **A forged or truncated cursor is a 400.**
+  `pagination.DecodeCursor` accepted `null`, `{}`, a missing or `null` value, an unknown key or a repeated field and returned empty strings, which widened a keyset query to the whole table (`WHERE id > ''`).
+- **`?sort=` refuses a `schema.JSON` column.**
+  On Postgres the sort was a 500, on SQLite it ordered raw JSON text. It is a 400 now, under the column's Go and wire names.
+- **An `entityui` list sorts and selects columns inside the shown set.**
+  `?sort=` could reorder rows by an omitted, unshown or JSON column, and `?cols=` or a saved view could bring back an excluded title column. Both stay inside the list's offered columns.
+- **A relation the caller cannot read is left out of every `entityui` list query.**
+  The list cell muted the foreign key, yet `?f_<col>=`, `?filter=`, the relation filters and `?sort=` still read it and answered questions about the related rows. Unreadable relation columns are excluded from facets, DSL filters, filter rows, QueryBox fields and sorts.
+- **Saved views are parsed against the caller's readable fields.**
+  A caller who could not read a relation's target saved a filter on its foreign key, and the saved-view tab badge rendered `COUNT(*)` for it, the oracle the list query closed. A saved view that names a relation the caller cannot read is refused on save (400), reported stale on open and given no tab count.
+- **BREAKING: the `entityui` Deleted view needs a signed-in user on a public entity too.**
+  On a `Public: true` entity with soft delete, an anonymous caller could read trashed rows through `?view=deleted` and restore or purge them through `_restore` and `_purge`. The view, its tab count and both handlers answer 401 to anonymous callers, as `framework/crud`'s `?trashed=true` already did.
+- **`entityui` stats and charts refuse a `NoQuery` column at runtime.**
+  `StatValue` summed a `NoQuery` column, group charts published its distinct values and the raw foreign keys of unreadable relations, and `Count*` took a `where` that probed them. These answer `—`, an empty slice or `false`.
+- **BREAKING: every session-authenticated auth route refuses API tokens and embed grants.**
+  An API token or embed grant sent beside a browser session cookie called `/auth/accounts`, `/auth/unlink/{provider}`, the 2FA routes, the passkey routes, the OAuth link route and the verification routes as the signed-in user, and a session from before the account enrolled a second factor could disable it. These routes need an interactive session that passed the second factor when the account has one. Drive them from a browser session.
+- **A soft-deleted user reaches no account route.**
+  `SessionMiddleware` stopped resolving the user, but `/auth/accounts`, `/auth/unlink`, the 2FA routes and `/auth/passkey/list` still took the cookie's session, a pending second-factor cookie could finish `/auth/2fa/challenge`, a pre-delete password-reset link still wrote the row, and a credential minted just before the delete was not rolled back. Those routes verify the user still exists, and the store's password and verification methods skip a trashed row.
+- **BREAKING: `/auth/me` and `/auth/logout` act on the caller's own session only.**
+  With another principal's JWT or first cookie beside a victim's cookie, `/auth/me` read the victim's profile and `/auth/logout` revoked the victim's session. Both refuse API tokens and embed grants (401) and act only on sessions the context principal owns. Drive them from a browser session.
+- **The roles and the name of a trashed user stay put.**
+  `UpdateRoles`, `SetUserRoles`, `UserName` and `SetUserName` read and changed soft-deleted rows, and passed an unstorable id to SQL. All four answer `auth.ErrUserNotFound`.
+- **A refused login, register or password request spends no rate-limit budget.**
+  A POST with an undecoded `Content-Type` (`text/plain`), or a password change with no session, was counted against the shared per-IP limiter before its 415 or 401, so invalid requests could lock a visitor's address out of `/auth/login`. Each route refuses first.
+- **`auth.RequireAuth` clears the second-factor assurance when it binds a JWT.**
+  Inside `SessionMiddleware`, a request carrying a 2FA-verified cookie and a Bearer token kept the cookie's assurance after the session was revoked, so `RequireTwoFA` still passed.
+- **The harness control gate refuses several `Origin` headers.**
+  An empty or allowed `Origin` line followed by a foreign one passed the REST, WebSocket and MCP HTTP gate, which read the first line only. Several `Origin` lines, or an empty one, are a 403.
+- **The harness REST server gates every path.**
+  A rebound `Host` or a foreign `Origin` on an unknown `/v1/*` path, or on a dot-segment path, got the mux's 404 or a redirect with no `Cache-Control: no-store`. The Host, Origin and token checks now run ahead of the mux for every path but exactly `/v1/handshake` and `/v1/health`, so an unauthenticated unknown path is a 401.
+- **A revoked token closes an open harness WebSocket at once.**
+  The socket kept receiving live events until the 10-second idle check. The token is verified again before every event.
+- **A harness MCP `POST` answers 401 when its token is revoked mid-call.**
+  A blocking `wait=turn` call still returned 200 with the agent's output. The revocation cancels the running turn as well.
+- **`Mcp-Session-Id` is cut at the first control byte.**
+  Only CR, LF and NUL were cut, so ESC, BEL and DEL passed into a response header.
+- **The harness token prompt scrubs the mint description.**
+  An attacker-influenced description could put ANSI escapes, a fake code line or a bidi override into the terminal confirmation.
+- **BREAKING: a duplicate `CallID` cannot take over a permission prompt.**
+  `multiplex.Mux.Subscribe` overwrote the pending channel, so a second call with the same id stood in for a human approval, and an owner who unsubscribed first left a stale prompt behind. The unsubscribe a subscription returns is bound to its own pending entry, and a rejected duplicate gets a no-op. `engine.AnswerRouter` has the one `Subscribe` method now: its callers take the returned unsubscribe func instead of calling `Unsubscribe`.
+- **Harness secrets stay inside the repository root.**
+  A symlink in a cloned repository could load credentials from above `.git`, and remembered key consents followed a symlinked directory instead of the repository's real path.
+- **Quiet mode sees through quotes in `Grep` and `Glob` arguments.**
+  A double quote in a `Grep` word, or a backslash in a path, hid an outside path from the check. Root-relative and drive-relative paths are refused.
+- **Quiet-mode Bash checks the flags it used to skip.**
+  Quoted `git branch` flags, `grep -if/etc/passwd`, `find -files0-from=` and `cat {.,..}/secret` ran without a prompt.
+- **A literal `Deny` rule matches every path to the file.**
+  `./x`, `sub/..`, an absolute path or a symlink to the denied file bypassed the rule and could fall through to a quiet-mode allow. `Allow` rules are not widened.
+- **A harness export replaces its file atomically.**
+  `ExportBundle.Write` opened a predictable `OutPath.tmp` with truncation, so a symlink planted in a shared directory redirected the write.
+- **A maintainer export redacts harness tokens.**
+  Two-part control tokens, and uppercase emails or hex tokens, stayed in `events.jsonl`.
+- **The harness stream cap covers tool-call headers.**
+  `ToolUseStart` ids and names were not charged to the per-turn byte cap, and an invalid `ThinkingDelta` broke the history that followed.
+- **A bad frame on a harness WebSocket is refused before its payload is read.**
+  A bare continuation, a binary frame or a text frame inside an open fragmented message was read up to its declared 4 MiB before the socket closed.
+- **BREAKING: `core/netguard` refuses more spellings of an internal target.**
+  An outbound URL, or a `Signature-Agent` URL, written as a trailing-dot internal name (`metadata.google.internal.`), a Unicode look-alike (`ｌｏｃａｌｈｏｓｔ`), an IPv6 literal with a zone id, or a decimal, octal, hex or short IPv4 literal (`2130706433`, `0177.0.0.1`, `0x7f000001`, `127.1`) passed `CheckOutboundURL`, `ResolveGuard` and the web-bot fetch check. `netguard.ParseHostIP` parses each spelling and `netguard.CheckHostLiteral` applies it at every check: an internal target is refused before DNS, an address with a leading-zero part (`010.0.0.1`) is refused as ambiguous, and only a plain IP literal skips the lookup, so a legacy spelling that parses as public (`0xdeadbeef`) is still resolved through the guard. A `ResolveGuard` that reaches `localhost` or `*.internal`, or whose resolver answers nothing, fails closed. A public target spelled any of these ways is still allowed.
+- **`netguard.IsInternal` classifies local-use NAT64 and SIIT addresses.**
+  An address in `64:ff9b:1::/96` or `::ffff:0:0:0/96` that carries loopback or link-local passed as public. It is judged by the IPv4 address it carries.
+- **`netguard.OriginAllowed` reads one non-empty `Origin` line that is an origin.**
+  Two `Origin` lines, an empty one followed by a foreign one, or a value such as `//app.example`, `javascript://app.example` or `https://app.example/evil` passed the same-host match that the WebSocket, MCP, A2A, UI host and harness guards use. An empty `Origin` line and a value carrying `?` or `#` are refused too.
+- **Web-bot signature dictionaries keep the last duplicate key.**
+  A repeated key in `Signature`, `Signature-Input` or `Signature-Agent` was read first-wins here and last-wins by an RFC 9651 intermediary.
+- **A web-bot signature needs a host and a real window.**
+  `@authority` and `@target-uri` verified against a hostless request, and a signature whose `expires` was not after `created` verified inside the clock-skew window.
+- **A trailing dot no longer multiplies a site's fetch slots.**
+  One slow site could take all eight global fetch slots by spelling its subdomains with a trailing dot, which starved other agents into 503. Per-site bucketing strips the dot.
+- **A WebSocket upgrade needs one key and one version.**
+  Duplicate `Sec-WebSocket-Key` or `Sec-WebSocket-Version` headers, or CR, LF or non-canonical padding bits in the key, made the server and a stricter proxy read the handshake differently.
+- **A bad WebSocket frame is refused before its payload is read.**
+  A reserved opcode, a misordered continuation, or a fragment chain past `ReadLimit` was detected only after the bytes were read.
+- **A gated MCP App's resource and listings are gated too.**
+  `mcp.Server.RegisterApp` ran the handler's gates on `tools/call` only, so a caller the gate refuses could read the app's `ui://` widget HTML through `resources/read`, list the resource and the tool, and receive `list_changed`. The gates cover the resource, both listings and the notification now. A host that fetched a gated app's widget before signing in sends its credentials first.
+- **Dev-implied MCP control tools withdraw with the rest.**
+  `app.MCP.UnregisterDevImpliedTools()` left `app_module_enable` and `app_module_disable` registered and callable with no gate, and let them register again later. They are marked dev-implied now. Tools from an explicit `WithMCPControl()` stay behind their gate.
+- **MCP control tools keep a store error inside.**
+  A module-store write failure came back over JSON-RPC as `-32602` with the raw database or file error. It is logged on the server and answered `-32603 "internal tool error"`. An unknown module or a dependency refusal stays `-32602`.
+- **BREAKING: a `RequestView` that answers `nil` serves an empty OpenAPI document.**
+  `core/openapi` fell back to the full, unfiltered spec on every gated surface (`Handler`, `GatedHandler`, the docs page and its spec) for a caller whose view resolved to nothing. It answers an empty document now. A hand-written `RequestView` that returned `nil` to mean no filter returns the base spec itself.
+- **A gated OpenAPI refusal is not cached.**
+  `GatedHandler` sent its 404 without `Cache-Control: no-store`, unlike `Handler` and `DocsHandlerWith`, so a shared cache could keep one caller's refusal for another.
+- **A hidden input field stays out of the OpenAPI document.**
+  An `SDK: true` GET or DELETE custom endpoint published `Hidden: true` fields of its `InputSchema` as query parameters, and copied a hidden field's enum onto path parameters.
+- **A filtered `/openapi.json` leaves out relations the caller cannot read.**
+  A caller denied the target entity still got its name in the readable entity's `?include=` description and read schema. The entity's own foreign-key column stays.
+- **BREAKING: a filtered `/openapi.json` lists only operations the caller can invoke.**
+  The per-request view filtered entities by read access only, so an anonymous caller or a read-only token saw write, batch, bulk, picker, state-transition and custom-endpoint operations it could not call. An unfiltered `WithPublicOpenAPI` spec is unchanged.
+- **A `GetConfigForClient` callback cannot lower the TLS floor.**
+  A callback that returned a lower `MinVersion`, or no `CipherSuites`, let a TLS 1.2 client complete a handshake on a TLS 1.3 listener and negotiate a cipher the config had dropped. The configured version and ciphers hold on every config the callback returns.
+- **JSON well-known endpoints set `nosniff` themselves.**
+  `/.well-known/api-catalog`, `/.well-known/oauth-protected-resource` and six other JSON discovery endpoints relied on the default middleware for `X-Content-Type-Options: nosniff`, so `WithoutDefaultMiddleware()` dropped it.
+- **The runtime refuses a cross-origin `X-Gofastr-Location`.**
+  A navigation partial could point the browser at `https://evil.example`, `//evil.example`, `/\evil.example` or `javascript:`. On a page with an outlet layout the envelope navigator fetched the attacker's URL and swapped its HTML into `<main>`, and both navigators recorded the off-origin URL as the current path. Both stop before they touch history or fetch.
+- **BREAKING: credentialed runtime fetches refuse redirects.**
+  A 3xx from `/kiln/tool/<tool>`, a desktop bridge call, the embed grant refresh, a page partial fetch or `/__gofastr/action` was followed with the `X-CSRF-Token`, window or embed grant header attached, and a 307 or 308 replayed the POST body. These fetches pass `redirect: 'error'`. An endpoint that answered them with a redirect answers with a document or `X-Gofastr-Location` instead.
+- **A `GET` or `HEAD` RPC sends no CSRF token.**
+  `data-cui-rpc` attached the page's `X-CSRF-Token` to safe reads, which exposed the token wherever a redirected `GET` went.
+- **An intercepted SPA or JSON form submit follows a same-origin `resp.url` only.**
+  A redirect from the form's handler to a CORS-enabled foreign origin moved `location.assign` off-site.
+- **Locale-switch links fall back to `/` on an unsafe path.**
+  `/es//evil.example`, `/es/\evil.example`, `/es/%2F/evil.example` or `/es/..` made `ui.LanguageMenu` emit unsafe alternate links and made the runtime write `href="//evil.example"` into one, an open redirect on click. The server menu and the runtime accept a safe relative path only.
+- **`X-Gofastr-From` is a safe relative path or nothing.**
+  `/\t/evil.example`, `/%2F/evil.example`, `/%5Cevil.example`, a CRLF or a `..` segment passed the overlay origin's prefix check and reached `OverlayOriginFromContext`, which feeds the post-save return URL.
+- **Route params and pattern paths drop what cannot be routed.**
+  A backslash, a `.` or `..` segment, CR, LF or NUL in a URL parameter reached `Match.Param`, `Match.Path`, the `route.path` signal and `PatternPath`, which built `//evil.example` and `/docs/../edit`. Each is cut at the first such byte, by one rule the HTTP router's `Param` shares. A screen that relied on a literal backslash or a lone `.` in a parameter must encode it otherwise.
+- **Role-gated sidebar items are filtered on every render path.**
+  With `SetRolesExtractor` installed, `Sidebar.Render()`, `SidebarBody` and the drawer slot's `Render()` skipped the filter and sent a link such as `/admin/billing` to viewers without the role.
+
+- **BREAKING: Go 1.27.5 and `golang.org/x/net v0.65.0` are the minimum floor.**
+  `go.mod` and `battery/print/chromepdf/go.mod` now declare `go 1.27.5` and
+  `golang.org/x/net v0.65.0` (with `golang.org/x/crypto v0.61.0`), clearing
+  GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and
+  GO-2026-7052 in `net/http`, `encoding/json`, `mime/multipart`, and
+  `golang.org/x/net`. With default `GOTOOLCHAIN=auto`, Go downloads 1.27.5;
+  with `GOTOOLCHAIN=local`, install Go 1.27.5 first. `gofastr init` now writes
+  `go 1.27.5`.
+
+### Fixed
+
+- **A panic with a cyclic value no longer kills the server.**
+  `middleware.Recovery`, Timeout's late-panic log and the `battery/log`
+  recovery middleware formatted the value with `fmt.Sprint`, which
+  recurses forever on a map that holds itself and dies with a fatal stack
+  overflow. They now log it with `textsafe.Recovered`, which writes the Go
+  type, such as `<map[string]interface {}>`.
+- **`textsafe.Recovered` keeps the message of a wrapped error.** It walked
+  every value 8 levels deep before formatting it, so three or more
+  `fmt.Errorf` wraps, or the `*url.Error` from a failed `http.Client.Get`,
+  logged only the Go type. It now walks each error in the `Unwrap` chain
+  8 levels deep as a layer of its own, on chains up to 64 errors long, and
+  calls `Error()` or `String()` when no layer holds a cycle. An error that
+  holds cyclic data, or more than 65,536 pointers, maps, slices, structs and
+  unwrapped errors, still logs as its Go type. An `Error()` or `String()` that calls itself without end,
+  with no cycle in its data, still crashes, as it does under `fmt`.
+- **`battery/mdns` no longer misses a name conflict when the OS is slow to list interfaces.**
+  The responder read every interface's addresses on each incoming packet, and on Windows that took longer than the probe window. It reads them once before probing and then at most every 5 seconds.
+- **A peer that moves to another replica always displaces its old seat.**
+  `battery/rtc` stamped a join's seat `Order` from the wall clock, so two joins in one clock tick, or skewed replica clocks, dropped the displacement. The Order now comes from a monotonic counter and is lifted above every seat that peer already holds.
+- **The WebSocket Close status reaches the peer after a refused frame.**
+  `core/stream` wrote its Close frame and closed the socket with the offending frame's bytes unread, and the reset that follows discarded the Close frame on Windows. It now half-closes and drains up to 64 KiB within 20 ms before closing.
+- **On Windows the dev CSRF key directory and the harness permission rule directories are owner-only.**
+  Both were created with `os.MkdirAll` and a Unix mode, which leaves the inherited ACL in place on Windows. They now go through `fileperm.MkdirPrivate`.
+- **The Windows process-module probe reads a planted file's identity.**
+  `probeFileIdentity` was a stub that reported none, so the parent gave up on P3 before it reached the backend. Windows still never conforms: the probe bodies report the stub backend as before.
+- **`gofastr dev` stop waits for the app to exit on Windows.**
+  `KillServer` asked the process for signal 0 and waited for `os.ErrProcessDone`, which Windows never answers with, so every stop ran out its whole grace period. The exit check now asks the Windows process handle.
+- **On Windows, `gofastr dev` ends the app and every helper it started when the dev server dies.**
+  The tie to the dev loop was a Linux-only parent-death signal, so a killed dev server left its app running. On Windows it is a Job Object now.
+- **On Windows, `semantic query` and `stats` fail when the state directory sits under a regular file.**
+  Windows answers "not found" where Unix answers "not a directory", so the read-only commands printed an empty result instead of failing. They walk the ancestors and fail now.
+- **On Windows, generated app-spec file names and `gofastr audit deps` paths use `/`.**
+  Both carried the OS separator, which differed from every other generated file and from the documented names.
+- **The harness closes its daily log file when the command ends.**
+- **The complexity gate scores a tree with an unstaged deletion, and builds from a cache that lacks `@v/list`.**
+  `scripts/gocognit.sh` failed on a tracked Go file deleted from the working tree but not yet staged; it leaves that file out now, as the hook's gofmt step does. A module cache holding gocognit's `.mod` without `@v/list` (Go drops that write's errors) is read through a proxy holding the one list file, with checksum checks still on.
+- **`gofastr repolint` reports a `cmd/` that is a regular file on Windows too.**
+  Windows answered "not found" where Unix answers "not a directory", so the check saw no commands to lint. `primitives prove` also builds its `mutate` helper with the name Windows needs.
+- **The hooks run `scripts/coverage-floors.sh` through its shebang.**
+  A bare `bash` on `PATH` can be another bash (WSL's launcher on Windows), which drops the hook's environment; the gate scripts were already run that way.
+- **No hook, gate or tested script hands a file list to `xargs`.**
+  The `xargs` of MSYS aborts under memory pressure (an assertion in its `main`), which failed the complexity gate, the commit, and the test that runs `scripts/red-tests.sh`. `scripts/gocognit.sh` and the hook's gofmt step run their tool through `scripts/run-chunked.sh`, which passes every path once, in order, in runs that fit one Windows command line, and gives the tool `/dev/null` for stdin; `scripts/red-tests.sh` takes each directory with `sed`.
+- **A migration test hung for the whole timeout on Windows.**
+  It attached a database file named `aux.db`. On Windows that name opens the AUX device whatever folder it is in, and the read never returns. The file is named `attached.db` now.
+- **The test suite runs on Windows.**
+  Tests that depend on Unix file modes, symlinks, `/tmp`, signals or a POSIX shell skip there with the reason, or assert the Windows equivalent through `filepermtest`. Tests that start a built binary name it with `.exe`, and those that run a shell script pick Git Bash over WSL. `heldfiletest.Held` opens through `atomicfile.Open`, so a rename-over write replaces the file under a held handle there as on Unix.
+- **`framework/pluginhost` has zero upward edges into `battery/auth`.**
+  `pluginhost.Allow` now reads caller scopes through `framework/access`
+  (`ScopeMatch` and `ScopeAllows`), removing the last `GOFASTR1301` exemption
+  and the last `framework` root carve-out in `framework/layering_test.go`.
+- **`ModuleToolRegistry.UnregisterTools` removes module tools from `core/mcp.Server`.**
+  Unregistering a process module now calls `mcp.Server.UnregisterTool` before
+  clearing ownership records so removed tools are no longer leaked or left
+  unowned during concurrent calls.
+
+## [0.100.0] - 2026-12-09
+
+**BREAKING.** Run `gofastr upgrade` to find the breaking changes that
+touch your app's code. v0.100.0 adds the deploy-shape check
+at boot, MCP `2026-07-28` with form elicitation and the OpenAI host
+bridge, owner and tenant webhook subscribers, and `gofastr dev --share`.
+`App.Shutdown` now waits for the erasure-retention sweep, so a stopped
+app no longer opens its SQLite file after stop hooks run.
+
+### Added
+
+- **Deploy shape: the boot refuses a setup the host breaks.** Set
+  `GOFASTR_REPLICAS`, `GOFASTR_DISK` (`persistent`, `shared` or
+  `ephemeral`) and `GOFASTR_SCALE_TO_ZERO`, or `framework.WithDeployShape`,
+  and the app checks its own setup at boot, before migrations and again
+  after every plugin and battery `Init`. A setup that is wrong on the
+  shape stops the boot with the fix: SQLite, a UI host without an app
+  secret, cron or `queue.Scheduler` without a lease, in-memory auth,
+  idempotency, A2A, webhook and embed nonce stores, modules without
+  `WithDB`, `storage.MemoryStorage`, local uploads on replicas that share
+  no disk, a `queue.MemoryQueue` on a host that scales to zero, a grant
+  store or RTC signaler without a fanout, OAuth2 without a `StateSecret`,
+  TLS AutoCert, and the setup wizard. A setup that only works worse logs
+  a warning: in-memory rate limits, caches, flags, `search.Memory` and
+  semantic indexes, the telemetry and log batteries on an ephemeral disk
+  or a disk replicas share, and more. The types are in the new
+  `core/deploy` package (`framework.DeployShape` and the rest are
+  aliases, and `deploy.Ask` and `deploy.NilPointer` help a holder ask
+  what it holds), so each store type judges itself with
+  `CheckDeployShape`; the app asks its plugins and batteries, mounted
+  components, the stores it holds and anything added with
+  `App.AddDeployShapeChecker`, and a `queue.Scheduler` asks its queues.
+  `ratelimit.Limiter` gains `Shared()` and `Scope()`.
+  `core/deploy/deploytest` tests a checker against a table of shapes
+  (`Grid` builds the four a store kept in memory is judged on). An
+  app that declares no shape is not checked. See
+  [Deploy shape](framework/docs/content/deploy.md#deploy-shape-check-the-setup-against-the-host)
+  and [Scaling](framework/docs/content/scaling.md) for what is not checked.
+
+- **`framework.MainFunc`: the command line is read before setup touches
+  the database.** `framework.MainFunc(build)` answers `./app migrate --help`
+  and a malformed `migrate` command without calling `build`, then serves or
+  migrates the App `build` returns. An error or panic in `build` exits `1`
+  with one line. `gofastr init`, `--no-entity` included, and
+  `gofastr generate app` now write `main.go` as
+  `framework.MainFunc(buildApp)`. An existing generated app
+  keeps working. To get the same behavior, move the body of `main` into
+  `func buildApp() (*framework.App, string, error)`, change each
+  `log.Fatal(err)` there to `return nil, "", err`, and end it with
+  `return fwApp, addr, nil` in place of `framework.Main(fwApp, addr)`. See
+  [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
+
+- **`setupexit` analyzer: setup errors reach `MainFunc`.** In a package
+  whose `main` calls `framework.Main` or `framework.MainFunc`, it reports
+  `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and `syscall.Exit`
+  anywhere outside `func main`. In setup code, it also reports a call
+  statement that drops the error it returns, such as
+  `rolePolicy.Grant("admin", access.Wildcard)`. Setup code is `func
+  main`, the build function passed to `MainFunc`, and the functions and
+  function literals of the package they call directly. A handler is passed as a value, not
+  called, so a handler in package main is not checked for dropped errors. `fmt.Print*`,
+  `fmt.Fprint*` to `os.Stdout` or `os.Stderr`, and the write methods of
+  `strings.Builder` and `bytes.Buffer` are exempt. Write `_ = f()` to
+  drop an error on purpose. `gofastr verify` runs it. Fix a finding by
+  returning the error up to `buildApp`. An app generated before this
+  release gets up to three findings, `log.Fatal` in `app.go`,
+  `log.Fatalf` in `i18n.go` and, with `access:` permissions, the
+  unchecked `rolePolicy.Grant` in `app.go`. They stay until you
+  regenerate it with `gofastr generate app --force` (`--add` leaves those
+  files alone) or fix them by hand.
+
+- **`framework.WithMigrations` and `framework.Main`: the app binary runs
+  its own migrations.** `WithMigrations(register)` gives the app its
+  versioned migrations; `Start` applies them before auto-migrate.
+  `framework.Main(app, addr)` replaces `app.Start(addr)` and adds
+  `./app migrate`, which applies the schema and exits without serving, so
+  a platform's pre-deploy step can run it in a distroless image.
+  `gofastr init` scaffolds both. See
+  [Migrations](framework/docs/content/migrations.md#versioned-migrations-in-the-app-binary),
+  [#1041](https://github.com/DonaldMurillo/gofastr/pull/1041).
+
+- **`core/mcp/openai`: OpenAI MCP Extensions metadata**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.Entrypoints(openai.Global(), openai.Thread(), openai.File(".json"))`
+  builds `AppConfig.ToolMeta`, and `openai.DisplayMetadata` builds
+  `openai/ui` display modes (`openai.Inline`, `openai.Fullscreen`) for
+  `mcp.WithResourceMeta`. Both return an error for a declaration the spec
+  or the package refuses. `core/mcp` never imports the package
+  ([#1031](https://github.com/DonaldMurillo/gofastr/pull/1031)).
+
+- **MCP extension capabilities and the OpenAI host bridge**
+  ([mcp](framework/docs/content/mcp.md),
+  [agent-host](framework/docs/content/agent-host.md)).
+  `Server.RegisterExtension(name, capability)` advertises a capability under
+  `capabilities.extensions` in `initialize` and `server/discover`; nothing is
+  advertised until one is registered. `mcp.AppConfig.ResourceMeta` adds UI
+  resource metadata, such as `openai.DisplayMetadata`, through `RegisterApp`
+  and `WithMCPApp`; CSP and permissions stay in their own fields.
+  `openai.BridgeJS()` is an opt-in widget script for drafts that never send,
+  labeled model context and app-relative deep links, and it refuses any
+  action the host does not advertise
+  ([#1032](https://github.com/DonaldMurillo/gofastr/pull/1032)).
+
+- **OpenAI native settings and composer mentions**
+  ([agent-host](framework/docs/content/agent-host.md),
+  [mcp](framework/docs/content/mcp.md)).
+  `openai.RegisterSettings(server, openai.SettingsConfig{...})` installs a
+  read tool and an update tool for `openai.Setting` fields and advertises
+  `openai/settings`; `openai.RegisterMentions(server, openai.MentionsConfig{...})`
+  installs a read-only, app-visible search tool that returns `openai.Mention`
+  resource links and advertises `openai/mentions`. Every gate is required.
+  `mcp.ValidateToolArguments` checks a value against the schema subset
+  `tools/call` enforces
+  ([#1036](https://github.com/DonaldMurillo/gofastr/pull/1036)).
+
+- **OpenAI file entrypoints and widget WebMCP**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.FileInputSchema()` describes a file entrypoint's arguments and
+  `openai.ParseFileInput(args)` returns its `openai.FileInput` (a display
+  name and an opaque host `resourceUri`) without resolving it; a name with a
+  path separator, `.` or `..`, or a URI that is a local path or a `file:` URL
+  is refused. `openai.FileBridgeJS()` adds two opt-in widget globals:
+  `window.__gofastrOpenAIFile` reads and saves the host file by its exact URI,
+  only after an explicit confirmation and against the version last read, and
+  `window.__gofastrOpenAIWebMCP` lists an explicit set of read-only tools on
+  `document.modelContext`, each run through `app.callTool`
+  ([#1037](https://github.com/DonaldMurillo/gofastr/pull/1037)).
+
+- **Form elicitation for 2026-07-28 tool calls**
+  ([agent-host](framework/docs/content/agent-host.md#modern-form-elicitation)).
+  `mcp.ElicitForm(ctx, mcp.FormConfig{...})` lets a tool handler ask the user
+  to fill in a form: the first call returns a pending result with
+  `resultType: input_required`, and the client's retry returns a validated
+  `mcp.FormAnswer` (`accept`, `decline` or `cancel`).
+  `mcp.SupportsForm(ctx, extended)` says whether the client declared form
+  elicitation (and, with `extended`, `openai/elicitation`); without it
+  `ElicitForm` answers -32021. The request state is a signed, expiring token
+  bound to the caller, tool, arguments and form. It can be replayed until it
+  expires, so make side effects idempotent. Only the tool the client called
+  can ask a form: a tool run through `CallTool` from another tool's handler
+  gets -32603
+  ([#1038](https://github.com/DonaldMurillo/gofastr/pull/1038)).
+
+- **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
+  `dotenv.ValidateLine`.** Split an assignment with an optional `export`
+  prefix, read its quotes and escapes without expanding variable references,
+  or check a line for NUL bytes
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+
+- **`go run ./cmd/primitives prove`** breaks each `if` guard a change adds
+  or edits, both ways, and runs the tests the registry names for its file
+  against it. A guard none of them catches fails the run
+  ([primitives/README.md](primitives/README.md#proving-the-named-tests)).
+  `cmd/mutate`'s `-line` now takes a comma-separated list, and `-file`
+  matches only the exact base name (`-file a.go` no longer selects
+  `data.go`).
+
+- **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
+  `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
+  authority limited to local names and private addresses; install its
+  `ca.crt` once on each device. `battery/mdns` answers multicast DNS for
+  one `.local` name.
+- **Open a `gofastr dev` app from another device with `--share`**
+  ([local-network](framework/docs/content/local-network.md),
+  [#1022](https://github.com/DonaldMurillo/gofastr/pull/1022)).
+  `--share=lan` with an explicit `--addr`, such as `0.0.0.0:8080`, prints
+  the app's addresses on your private network; set up app sign-in
+  (`battery/auth` or your own) before you open the listener to other
+  devices. `--share=cloudflare` opens
+  a one-hour Cloudflare Quick Tunnel (it needs `cloudflared` on PATH);
+  each device enters a pairing code, read from the file named on stderr,
+  and reaches only `/`, the core assets, the runtime modules components
+  load and the paths you list in `--share-routes`. `--share-qr` prints a
+  QR code (it needs `qrencode`), and `--json` writes one readiness
+  document to stdout, or one `{"error": ...}` document if the command
+  fails before it is ready. Both modes turn
+  off live reload, the dev MCP and the layout overlay, so refresh by hand.
+  Plain `gofastr dev` shares nothing.
+- **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
+  CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
+  files as `scripts/dupl.sh`, test files included.
+  `scripts/gocognit-baseline.txt` lists each function that scores over
+  15, at its score, and a listed score may only fall. A commit that edits
+  a line inside a function over 15 fails until that function is at 15 or
+  below. The hook runs the gate on every commit with no skip variable;
+  gocognit is built from the module cache when it is there, so the hook
+  works offline. Why 15: `evals/complexity/results/2026-12-05.md`.
+- **`upload.LocalOption`, `upload.WithPermissions`, `upload.WithTempDir`
+  and `upload.LocalStorage.BaseDir`.** `upload.NewLocalStorage` takes
+  `battery/storage`'s options, because `storage.LocalStorage` is now
+  `upload.LocalStorage` and the two packages share one local backend. See
+  [Storage](framework/docs/content/storage.md#the-local-backend).
+- **`mcp.NegotiateProtocolVersion`, `mcp.VersionHeaderError`,
+  `mcp.DecodeEnvelope`, `mcp.DecodeRequest`, `mcp.HTTPHeaderRefusal`,
+  `mcp.EnvelopeRefusal` and `mcp.ToolNotFound`** export core/mcp's
+  `initialize` negotiation, its `MCP-Protocol-Version` check, its strict
+  envelope decode, its notification, HTTP header and id/version checks and
+  its unknown-tool answer. The harness control-plane MCP server now runs
+  all of them, so it refuses a `jsonrpc` other than 2.0, a missing one, an
+  object or array id and a per-request revision header as core/mcp does,
+  and it answers `ping`. See [MCP](framework/docs/content/mcp.md).
+- **`handler.ErrorBody` and `handler.ErrorStatus`** build the flat JSON
+  error envelope and clamp its status to 400-599. `handler.WriteError`,
+  the auth battery, the CRUD routes and the admin's ops posts all use
+  them, so the auth battery no longer sends an empty `"reason"`,
+  `WriteError`'s keys now come in sorted order, and an admin ops refusal
+  sent as JSON now carries `"code"`, `"success":false` and its result name
+  as `"reason"` beside `"error"` and `"fields"`. See
+  [Core packages](framework/docs/content/core-packages.md).
+
+- **`headless.DropHooks`, `DropListHooks` and `DropStatusHooks`** return
+  the attributes the file drop module binds, for a component that lays out
+  its own drop zone; `headless.FileUpload` and `ui.FileDropzone` use them,
+  and their markup is unchanged.
+- **`upload.CheckKeySegment`** reports whether a string can be one path
+  segment of a key `upload.LocalStorage.Save` accepts. See
+  [Storage](framework/docs/content/storage.md#the-local-backend).
+- **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
+  `netguard.IsWildcardHost`** compute and check the Host and Origin
+  allow-lists of a local-only server from the address it bound. They moved
+  out of the CLI, and the harness web sidecar now pins its Host with them
+  instead of admitting any loopback host. See
+  [Core packages](framework/docs/content/core-packages.md).
+- **`textsafe.StripANSI`** removes whole escape sequences (CSI, OSC, DCS,
+  SOS, PM, APC, 7-bit and 8-bit, an 8-bit introducer as UTF-8 or as a raw
+  byte) with their parameters. The harness TUI's
+  modals and the dev hold page use it. See
+  [Core packages](framework/docs/content/core-packages.md).
+- `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
+  tool shows it, `all` for a routine with no dialect.
+
+- **Owner and tenant webhook subscribers (opt-in)**: `webhook.Options.Scoped`
+  with `webhook.WithSQLScoping()` lets an app's users register their own
+  webhooks that hear only about their own (or their tenant's) records.
+  `Manager.PublishScoped`, `Manager.PublishScopedFunc`, the scoped `*In`
+  methods (which refuse the global scope with `webhook.ErrGlobalScope`),
+  `webhook.OwnerScope`, `webhook.TenantScope` and `Scope.Admits`; `Bridge`
+  now reads `event.DataKeyTenantID` and sends bridged events to global
+  subscribers only. User subscribers keep the SSRF guard even with
+  `AllowPrivateNetworks`. Off by default: no new columns and no behavior
+  change. **Create no owner or tenant subscriber until every replica runs
+  this version, and do not roll back past it while any exist**: older
+  binaries read them as global subscribers. See
+  [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
+- **User webhooks get the read shape of a record**: `App.ProjectEvent` (and
+  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET by the
+  context's caller shows it, with the GET's read gates (read route, sign-in,
+  `Access.Read` on the record, owner and tenant match). With
+  `webhook.WithBridgeProjector(app.ProjectEvent)` and
+  `webhook.WithBridgeViewer(...)`, which builds each subscriber's reader,
+  owner and tenant subscribers get that view; without a projector they get
+  no bridged events, and without a viewer the reader is anonymous. Global
+  subscribers still get the stored record, Mask fields unmasked. New
+  `event.DataKeyEntity` and `event.DataKeyVersion`: a versioned entity's
+  CRUD events name their version, `App.ProjectEvent` reads them with that
+  version's config, and a versioned `_events` stream carries only its own
+  version's events.
+- **`battery/webhook/webhookapi`**: self-service routes for a signed-in
+  user's own webhooks (list, create with a one-time secret, update, delete,
+  test, deliveries, replay) and, opt-in, tenant-wide ones behind a
+  permission. Users pick from an exact event catalog; API tokens are
+  refused unless `Authorize` allows them. URLs must be https (`AllowHTTP`
+  for local development), a cross-site form post is refused, and every
+  answer is `no-store`. New `netguard.ErrInternalTarget` marks an
+  internal-address refusal; a delivery refused at dial time stores a
+  fixed last error without the address. New in `battery/webhook`:
+  `Manager.TestIn`, `Manager.Scoped`, `ErrRefused`, `ErrTooSoon`,
+  `ErrPaused`. See
+  [Self-service routes](framework/docs/content/webhooks.md#self-service-routes-webhookapi).
+- **Webhook secret rotation with an overlap**: `Manager.RotateSecret` /
+  `RotateSecretIn` keep the old secret on `X-GoFastr-Signature` for the
+  overlap and add `X-GoFastr-Signature-Next` signed with the new one.
+  `webhook.VerifyRequest` (and `TimestampedVerifier`,
+  `SignatureFormat.Verify`) accept either header. New
+  `SignatureFormat.NextHeader`, `Subscriber.PreviousSecret` /
+  `PreviousSecretUntil` (sealed at rest), and the
+  `POST /webhooks/{id}/rotate-secret` route. Existing SQL subscriber tables
+  gain `previous_secret`, `previous_until` and `revision` columns on open.
+  `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
+  a `Subscribe` of a subscriber read from the store fails with
+  `ErrConflict` if it changed since, so a stale write cannot undo a
+  rotation, and `Subscribe` answers the revision the store now holds. Both
+  stores drop an ended previous secret on read by the Manager's clock.
+- **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
+  pauses a subscriber after N dead deliveries in a row and calls
+  `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
+  `FailureCounter` store interface back it (SQL tables gain
+  `consecutive_failures`); a delivery counts only once its dead write
+  lands, and the SQL store extends the run and pauses in one statement. `Options.AuthorizeScoped` re-checks owner and
+  tenant subscribers at publish and before each send, under a 5s deadline,
+  and with it set `New` raises a `LeasedStore`'s `LeasePeriod` to hold
+  that deadline, the full client timeout and a claim slack of
+  max(2s, a fifth of the two), and a send starts only with the full client
+  timeout left on its claim; `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
+  `webhookapi.New` refuses a Manager without the hook unless
+  `Config.SkipReauthorization`. Test sends neither count toward nor reset
+  the run, and an auto-pause bumps the revision, so a stale write cannot
+  resume the subscriber.
+- **`webhookapi` operations from Go**, for a settings page of your own:
+  `API.OwnerScope`, `Create`, `SetPaused`, `RotateSecret`, `Replay`,
+  `Events`, `Limit` and `RefusalDetail` apply the routes' rules (scope
+  from the session, catalog, caps, overlap bounds), refusing with
+  `ErrSignIn`, `ErrForbidden`, `ErrBadEvents`, `ErrLimit`, `ErrNeedHTTPS`,
+  `ErrBadOverlap` or `ErrNotDead`. The routes now call them. Meridian's new
+  Webhooks screen (`/app/webhooks`) is built on them, and its Manager
+  re-checks each webhook's account and reads bridged events as the
+  webhook's owner. See
+  [Self-service routes](framework/docs/content/webhooks.md#the-same-operations-from-go).
+- **`middleware.CSRFHiddenInput(masked)`** returns the hidden `_csrf`
+  input for a masked CSRF token, and `middleware.CSRFFormField` names the
+  field. `ui.Form` and `battery/auth`'s `CSRFInputHTML` and
+  `CSRFInputFromCtx` render through it. See
+  [Security](framework/docs/content/security.md#masked-tokens).
+- **`stream.AdmitSeatFunc` and `stream.SeatCap`** in `core/stream`:
+  `AdmitSeat` with an eviction callback, and the per-caller cap it applies
+  (16 for 0). The MCP server's SSE subscriber seats now go through them. See
+  [Core packages](framework/docs/content/core-packages.md#corestream).
+- **`moduleproto.EncodeFrame(f, maxFrameBytes)`** marshals a process-module
+  frame and returns `*moduleproto.OvercapError` when it passes the cap. The
+  codec and the host's `413` check for `module.http` both use it. See
+  [Process modules](framework/docs/content/process-modules.md).
+- **`schema.FieldProperty(f)`** in `core/schema` returns the JSON Schema
+  property that `schema.JSONSchema` and `openapi.FieldToSchema` now both
+  build on. `JSONSchema` changes to match the OpenAPI output: a decimal
+  field no longer carries `minimum`/`maximum` (a string cannot be bounded
+  that way), and an `Enum` with no values has no `enum` key instead of an
+  empty or null one. See
+  [Core packages](framework/docs/content/core-packages.md#coreschema).
+- **`query.ProbePostgres(ctx, q)`** in `core/query` asks once for
+  `SELECT version()` and reports whether the banner names PostgreSQL, or
+  the query's error. `query.IsPostgres`, `migrate.DetectDialectStrictContext`
+  and the CRUD handler's dialect probe all call it. See
+  [Migrations](framework/docs/content/migrations.md).
+- **Project CLI plugins can declare `go_package` and `config`**
+  in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
+  command before caching its executable. See
+  [CLI plugins](framework/docs/content/cli-plugins.md#project-plugins-from-go-source).
+- **MCP `subscriptions/listen`** on `ServeSSE` (what `framework.WithMCP()`
+  mounts): a `2026-07-28` client opens one long-lived stream that carries
+  only the change notifications its filter asks for, each tagged with
+  `_meta["io.modelcontextprotocol/subscriptionId"]`
+  (`mcp.MetaSubscriptionID`), under the same gates and limits as the
+  legacy GET stream. A caller at its stream cap gets `429` with
+  `mcp.ErrTooManyStreams` (-32000). `ServeHTTP` and stdio answer `-32601`. See
+  [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
+  ([#946](https://github.com/DonaldMurillo/gofastr/pull/946)).
+- **MCP `2026-07-28`, beside the handshake revisions.** A request whose
+  `params._meta` names `io.modelcontextprotocol/protocolVersion` is served
+  under `2026-07-28` with no `initialize`, on stdio and HTTP; every other
+  request is served as before. New: `server/discover`, the result fields
+  (`resultType`, serverInfo in `_meta`, `ttlMs`/`cacheScope`), the
+  `Mcp-Method`/`Mcp-Name` header checks, `LatestHandshakeVersion`,
+  `HandshakeProtocolVersions()`, `ErrHeaderMismatch`,
+  `ErrMissingRequiredClientCapability`, `ErrUnsupportedProtocolVersion`
+  and the `Meta*` key constants. A `-32022` refusal's `data.supported`
+  lists only the per-request revisions; a request naming a handshake
+  revision in `_meta` is refused with a message that says to use
+  `initialize`. See
+  [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
+  ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
+- **MCP `2025-11-25`.** `initialize` now negotiates `2025-11-25` beside
+  `2025-06-18` and `2025-03-26`. New: `WithToolIcons`,
+  `WithResourceIcons`, `WithResourceTemplateIcons`, `WithPromptIcons`
+  (an `https` or `data:` src, else they panic), `SetServerDetails` for
+  serverInfo's title, description, websiteUrl and icons, and
+  `ErrResourceNotFound` (-32002). See [MCP server](framework/docs/content/mcp.md)
+  ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
+- **`mcp.ProtocolVersionHeader`** names the `MCP-Protocol-Version` HTTP
+  header. See [MCP server](framework/docs/content/mcp.md)
+  ([#943](https://github.com/DonaldMurillo/gofastr/pull/943)).
+- **`migrate.DetectDialectStrictContext(ctx, db)`** detects the dialect
+  like `DetectDialectStrict` and stops probing, or waiting to retry, when
+  `ctx` ends, returning its error. See
+  [Migrations](framework/docs/content/migrations.md)
+  ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln's prefix and hook rules as Go values.** `world.CleanAPIPrefix`
+  returns an `api_prefix` as the app mounts entity CRUD, without the
+  leading slash (`v1//api` gives `v1/api`). `world.HookTypes` maps each
+  hook `when` value, `before_create` to `after_list`, to its
+  `hook.HookType`; the app spec checks read it too. See
+  [Kiln](framework/docs/content/kiln.md#api-prefix-and-hook-points)
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
+- **Helpers that `gofastr` commands and the framework now share**:
+  `dev.LiveReloadKept(loopback)` is the rule for keeping the livereload
+  stream on a listener. `credstore.DirKey` and `credstore.OpenDir` resolve
+  the harness credential key and open `creds.enc` in a config directory;
+  `DirKey` returns `credstore.ErrNoKey` when it has neither a 32-byte
+  machine key nor a passphrase. `filter.NewSortIndex(fields).Column`
+  resolves a sort name to its column, or refuses a hidden, unknown or
+  `no_query` name (`filter.SortIndex`). `urlsafe.InlineRaster` reports
+  whether a string is a data URI image the page will paint.
+  `i18n.Expand` walks the `{{name}}` placeholders in a string
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
+
+### Changed
+
+- **`service.Run` closes `app.DB` before it returns.** The database
+  `rt.AppOptions()` opened is closed whether the run stopped or the
+  builder failed, so Windows can delete the state directory afterwards.
+  Code that uses `app.DB` after `Run` returns gets `sql: database is
+  closed`; do that work inside the run instead. See
+  [Background services](framework/docs/content/service.md). (#1066)
+
+- **Date formatting follows the locale calendar.** The date picker,
+  `i18n.Date`, and `i18n.DateTime` use Buddhist dates for Thai locales
+  and Persian dates for Iranian and Afghan locales by default. Use
+  `-u-ca-gregory` to keep Gregorian display. Stored dates and form values
+  remain Gregorian ISO dates. See [Upgrading](framework/docs/content/upgrading.md#locale-calendars).
+
+- **BREAKING: generated `RegisterGenerated` and `translatorOption` return
+  errors.** `gofastr generate app` now writes
+  `func RegisterGenerated(...) error`, with the auth setup in its own
+  `registerAuth` and the admin seed in `seedBootstrapAdmin`, and
+  `func translatorOption() (framework.AppOption, error)`. A failed auth
+  `Init` or unreadable `locales/` now reaches `MainFunc`, which prints it
+  and exits `1`, instead of `log.Fatal`. Regenerating writes `main.go`
+  to match. Code of your own that calls `RegisterGenerated` should check
+  its error: a bare call still compiles and drops it. A spec hook whose
+  `handler:` is `registerAuth`, `seedBootstrapAdmin` or
+  `verifyBootstrapAdmin` is now refused, since the generated app declares
+  those names; rename the handler.
+
+- **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
+  have a new API, and your module builds with at least these versions, so
+  tests that call chromedp, a generated `axe_test.go` included, must be
+  ported: `chromedp.Do` runs steps, `chromedp.Run` returns a value,
+  selectors are typed, and protocol commands go through `chromedp.Call`.
+  `axetest.WaitReady` and `axetest.Prepare` now return
+  `chromedp.Action[chromedp.Void]`; run them with `chromedp.Do`.
+  `gofastr generate app` emits the new API. Chrome starts over a pipe,
+  so chromedp's websocket dependency `github.com/gobwas/ws` is gone
+  ([upgrading](framework/docs/content/upgrading.md)).
+- **`gofastr generate app` writes `main.go` ending with `framework.Main`.**
+  The built binary now runs `./app migrate` (auto-migrate and seeds, then
+  exit without serving), like a `gofastr init` project. A generated
+  `main.go` from an earlier release keeps calling `Start` until it is
+  regenerated or edited by hand.
+- **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
+  `armv7l`, `armv8l`), so it covers every Raspberry Pi
+  ([deploy](framework/docs/content/deploy.md)).
+- **The generated Go client is shorter.** `gofastr generate client` (and
+  the Go SDK's client) now emits small generic helpers, `jsonAs` and
+  `singleAs`, plus `withFilesAs` when an entity has a file or image
+  field, and each entity's list, get, create, update, patch, upload,
+  state-move and endpoint method is one call to one of them, so an app's
+  `entities/client/client.go` loses a few lines per method. The methods'
+  names, signatures and behaviour are unchanged: a
+  call that fails still returns its type's zero value with the error. Run
+  `gofastr generate` to refresh an existing client.
+
+- **`app.RenderPage` and `app.RenderPartial` return one error format** for a
+  policy redirect or block. A page error now names the page (`app: page "/x"
+  policy returned redirect to "/login"; use RenderPageResult to handle`), and a
+  partial block reads `block status 403; use RenderPartialResult to handle`
+  where it read `block 403; use RenderPartialResult`. Code that matched the old
+  text should switch to `RenderPageResult` or `RenderPartialResult`, which
+  return the decision itself.
+- **`gofastr theme init` and `gofastr theme edit` no longer write
+  `Name: "none"` for `Radii.None`** in the `theme.go` they emit. The name was
+  redundant: `style.AutoFillNames` derives `none` from the field name, so the
+  theme renders the same.
+- **BREAKING: `upload.LocalStorage.Delete` on a missing key now returns nil**
+  instead of an error wrapping `os.ErrNotExist`. A key naming a directory
+  also returns nil and leaves the directory, as `storage.LocalStorage`
+  already did. Code that checked `errors.Is(err, os.ErrNotExist)` keeps
+  working.
+- **BREAKING: `upload.LocalStorage.Save` refuses a key that is not portable to
+  Windows** with `upload.ErrInvalidKey`, as `storage.LocalStorage` did: a
+  key holding a control byte or a `:`, one starting with `\`, or one with a
+  segment that ends in a dot or a space (`x.`) or is a Windows device name
+  before its first dot (`aux/x`, `dir/con.txt`; CON, PRN, AUX, NUL,
+  COM1-9, LPT1-9 in any case). Other characters Windows forbids, such as
+  `<` or `?`, are still accepted. Objects already
+  stored under such keys stay readable and removable.
+- **`upload.UniqueFilename` mints only keys `upload.LocalStorage.Save`
+  accepts.** A filename ending in a dot or a space (`report.`, `notes .`)
+  loses that trailing extension, and one starting with a Windows device
+  name (`con.tar.gz`) gets an underscore after it, so `upload.Handler` and
+  file fields store it instead of answering `500`.
+- **BREAKING: an entity with a file or image field is refused at registration** when
+  the entity or field name is a Windows device name (`aux`, `con`, `nul`)
+  or ends in a dot or space, since every upload under it would fail. See
+  [Uploads](framework/docs/content/uploads.md).
+- **`upload.LocalStorage` reads refuse a key holding a NUL byte** with
+  `upload.ErrInvalidKey` (a `400` from `upload.ServeHandler`, not a `500`),
+  answer a canceled context with its error, and word their errors like
+  `storage.LocalStorage`'s: `storage: open "<key>": ...`.
+- **`storage.LocalStorage` and `storage.LocalOption` are aliases of the
+  `upload` types**, and a store built with `WithPermissions(0)` or as a
+  bare struct saves files `0o600` instead of mode `0`.
+- **The harness MCP server speaks the revisions core/mcp speaks.**
+  `initialize` negotiates 2025-11-25, 2025-06-18 or 2025-03-26 instead of
+  always answering 2024-11-05; over HTTP an unsupported or repeated
+  `MCP-Protocol-Version` header is answered `400` with `-32600`; an
+  unknown tool answers `-32602` instead of `-32601`; and an envelope with a
+  duplicate, case-folded or unknown key answers `400` with `-32600`, and
+  bytes that are not JSON `-32700`, instead of `-32602`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
+- **A WebMCP tool path and an external script src share one grammar.**
+  `webmcp` `Tool.Path` now also refuses a C1 control character and a
+  percent-encoded second leading slash (`/%2Fhost`), as
+  `RegisterExternalScript` already did.
+- **`file.AllowTypes` matches a type the way `core/upload` does.** An
+  allowed type now matches by its base media type without parameters or
+  case, so `AllowTypes("Image/PNG")` accepts a PNG. Both sides go through
+  the new `upload.MIMEAllowed` and `upload.MediaType`.
+- **LineChart and PieChart resolve `Color` like BarChart.** A
+  registered status variant name now draws in its accent color, and a
+  value that is no palette token or CSS color falls back to the palette,
+  where before both were written verbatim as the stroke or fill.
+- **Same-origin paths in the UI kit and headless refuse control
+  characters.** CommandPalette and ShortcutSheet `FallbackHref`, InlineEdit
+  `Action` and `Return`, and every headless endpoint now panic on a tab,
+  newline or other control character, or on a percent-encoded backslash or
+  second leading slash. A browser drops a tab or newline from a URL, so
+  `/\t/evil.example` became `//evil.example`, a link to another site.
+  They now use the same rule as webmcp tool paths and external script srcs.
+- **Headless endpoints refuse a backslash anywhere in the path.** A
+  headless component's endpoint, Path or RPC (an Island, Pagination,
+  Table, Menu, Tree and the rest) now panics on a backslash at any
+  position, as the `framework/ui` kit already did, since a browser reads
+  a backslash as a slash. Before, only `/\` at the start was refused.
+- **The log battery's file sink, the harness log and kiln's journal open
+  their file one way**: a symlink already at the path is refused on every
+  platform (the file sink refused it only where `O_NOFOLLOW` exists). On
+  Unix all three also open with `O_NOFOLLOW`, so a symlink swapped in after
+  the check is not followed either; Windows has no such flag, so there only
+  the check before the open guards the path.
+
+- **The harness ZAI catalog and prices are one table, updated.**
+  `provider.ZAIModels()` lists 16 GLM models with the limits and
+  prices OpenRouter showed on 2026-12-01; `zai.Provider.Models` and
+  `PricingForModel("zai", id)` both read it. `glm-z1` and `glm-4-plus`
+  are gone, and `glm-5.1` now costs $1.40/$4.40 per million tokens.
+- **BREAKING: the harness argv summary moved to `permission.ArgvSummary`**, beside
+  quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
+  summaries it writes are unchanged.
+
+- **The harness replaces its credential store, repository-secrets
+  approvals and permission rule files whole** through
+  `fileperm.ReplaceOwnerOnly`: a fresh owner-only temporary file renamed
+  over the old one. The approvals file was rewritten in place, so a crash
+  could truncate it, and the other three wrote a fixed `<name>.tmp` that
+  followed a symlink planted there.
+
+- **The harness's `skillmd.Parse` reads through an `os.Root`** over the
+  file's directory and refuses a `SKILL.md` that is a symlink leaving that
+  directory, as the skill
+  registry already did; the registry now calls it.
+
+- **The harness maintainer export redacts every secret shape the session
+  store redacts on write**, from one shared list, plus e-mail addresses
+  and hex tokens. It now also catches `gho_` tokens, short `sk-` keys,
+  whole PEM key bodies and `NAME_API_KEY=value` assignments, and
+  `redactions.json` counts fine-grained GitHub tokens as `github-pat` and
+  provider keys as `provider-key`.
+
+- **The harness control transports share one set of request checks**,
+  package `control/gate`. `mcpserver.HTTPHandler` gains `AllowedHosts`
+  and `AllowedOrigins` and now refuses a browser `Origin` it does not
+  list, reads the token from `X-Harness-Token` or `?token=` as well as
+  `Bearer`, refuses a POST over 4 MiB with 413 instead of truncating it,
+  and rechecks revocation every 10 s. A `ws` message is capped at 4 MiB
+  (was 16 MiB) and `ws` accepts a `Bearer` token. The rest events stream
+  answers `Cache-Control: no-store`. The scope check is
+  `auth.Claims.Authorize`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
+
+- **The harness control plane's MCP POST accepts the same JSON media types
+  as `core/mcp`**: any type with a `+json` suffix, through
+  `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
+  stream no longer has a replay backlog, which nothing ever filled, and the
+  handler keeps no per-`Mcp-Session-Id` record: `DELETE` answers 204 and
+  changes nothing.
+
+- **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
+  the attribute names `render.Attr` writes.** They now refuse an `on*`
+  name and a dotted name, and the rule is exported as
+  `render.SafeAttrName`.
+
+- **`gofastr build` and `check-embed` print one verdict.** Both now print
+  every note with a `check-embed:` prefix, the same fix line for a server
+  action, and the same advice for a path they cannot verify.
+
+- **The embed gates catch more server-action calls.** The embed boot
+  check and `check-embed` now refuse client JS that reads
+  `G.serverAction` in any way, including `G.serverAction.call(...)`,
+  `(0, G.serverAction)(...)` or an alias, since `G.serverAction` is
+  refused inside a frame however it is reached. A `/` after `x++` or an
+  object literal is now read as division, so a call behind one is no
+  longer missed. An embedded screen that passed before can now fail; use
+  an island RPC, a form POST or polling instead
+  ([#951](https://github.com/DonaldMurillo/gofastr/pull/951)).
+- **BREAKING — `dsl.ParseDSL` requires complete dot-separated calls.**
+  Put a dot between the entity name and the first call, and between
+  subsequent calls. Remove trailing dots. The same grammar applies to
+  `dsl.BuildDSLQuery`. See [Query DSL](framework/docs/content/query-dsl.md#programmatic-dsl-frameworkdsl)
+  ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+- **BREAKING: `mcp.LatestProtocolVersion` is now `2026-07-28`**, which has
+  no handshake. `initialize` falls back to the new `LatestHandshakeVersion`
+  (`2025-11-25`), and `SupportedProtocolVersions()` now lists `2026-07-28`
+  first; use `HandshakeProtocolVersions()` for the revisions `initialize`
+  negotiates. Code that sent `LatestProtocolVersion` in `initialize`
+  should send `LatestHandshakeVersion`
+  ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
+- **BREAKING: MCP not-found codes and argument refusals follow the spec.**
+  An unknown or gate-hidden tool now answers `-32602` and an unknown or
+  hidden resource `-32002`; both answered `-32601` before. Arguments that
+  fail a tool's `inputSchema` now answer `tools/call` with an `isError`
+  result naming the argument, not a JSON-RPC error, so a model can retry;
+  `CallTool` still returns the `-32602` `*RPCError`. Only the call's own
+  schema check answers `isError`: a handler returning a nested `CallTool`'s
+  refusal answers it as that JSON-RPC error. A client that branched
+  on those codes must read the new ones. See
+  [MCP server](framework/docs/content/mcp.md)
+  ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
+- **BREAKING: `core/mcp` refuses an unsupported `MCP-Protocol-Version`
+  header.** `ServeHTTP` and `ServeSSE` answer `400` with `-32600` and
+  `{supported, requested}` when the header names a revision `initialize`
+  does not negotiate, or is repeated. Before, the header was ignored. A
+  client that sends its own newest revision instead of the one `initialize`
+  negotiated now gets `400`; send the negotiated one. An absent header is
+  still served. See [MCP server](framework/docs/content/mcp.md)
+  ([#943](https://github.com/DonaldMurillo/gofastr/pull/943)).
+- **BREAKING: `gofastr validate` refuses an `app.static_dir` with a
+  directory whose name starts with a dot**, such as `.git`, `.env.d` or
+  `public/.git`. The app would have served the repository's history or
+  config to anyone. Serve a directory of its own, such as `static`
+  ([#938](https://github.com/DonaldMurillo/gofastr/issues/938)).
+
+- **BREAKING: a `.json` app spec refuses `{}` where an access or database
+  setting takes a single value** (`read`, `create`, `update`, `delete`,
+  `role`, `owner_field`, `tenant_field`, `read_scope.unrestricted`,
+  `app.db.driver` and the rest). `{}` used to load as blank, the weakest
+  setting: `"read": {}` opened reads to everyone, and
+  `"unrestricted": {}` let every signed-in user past the read scope. Write
+  the value, or leave the key out
+  ([#937](https://github.com/DonaldMurillo/gofastr/issues/937)).
+
+- **BREAKING: `gofastr harness` and `gofastr harness mcp` read their
+  config directory (repository-key approvals, `permissions.json`, user
+  `skills/`, the credential salt and `creds.enc`) from
+  `$XDG_CONFIG_HOME/gofastr/harness`**, where `gofastr harness creds`
+  already wrote it. Before, they always read `~/.config/gofastr/harness`,
+  so with `XDG_CONFIG_HOME` set a stored credential was never seen. If you
+  set `XDG_CONFIG_HOME` and kept files under `~/.config/gofastr/harness`,
+  move them to the new directory. A relative `XDG_CONFIG_HOME` is now
+  ignored by all three commands, as the XDG spec says, and they use
+  `~/.config/gofastr/harness`: run inside a cloned repository, a relative
+  path named files the repository's author wrote. If `gofastr harness creds`
+  stored files under a relative `XDG_CONFIG_HOME`, move them to
+  `~/.config/gofastr/harness` or set an absolute path.
+- **BREAKING: a bare list control key no longer filters a same-named
+  column.** `?direction=desc`, `?page=2`, `?sort=...` and the other
+  control keys (`q` too, when the entity has `SearchFields`) are read only
+  as the control; before, they also filtered a column with that name.
+  Filter such a column with the bracket key, `?direction[eq]=in`. The
+  entity's `llm.md`, the OpenAPI parameter, the MCP list tool and the SDK
+  readmes now name the bracket key, mounting the routes logs one line per
+  such field, and the OpenAPI document no longer lists the bare key twice.
+  A process module's `host.entity.query` filter may still name the column
+  bare: the broker sends the bracket key.
+  Regenerate SDKs, CLIs and OpenAPI clients. See
+  [Query DSL](framework/docs/content/query-dsl.md#columns-named-like-a-list-control)
+  ([#915](https://github.com/DonaldMurillo/gofastr/issues/915)).
+- **`ui.Tooltip` is stricter** (#706). It renders through
+  `headless.Tooltip`, so it now panics where it used to render: on a
+  `Placement` other than top (or empty), bottom, left or right, on an
+  `ID` that is not a fragment identifier (whitespace, `#`, quotes, `<`
+  or `>`), on whitespace-only `Text` and on a blank trigger. `ExtraAttrs`
+  now go through `headless.Safe`, which also drops `role`, `style`,
+  `on*` and the framework's `data-hui-*`, `data-cui-*`, `data-action*`,
+  `data-param-*` and `data-kiln-*` keys.
+- **BREAKING: `entity.Define` refuses a JSON field as a cursor column**
+  (`CursorField`, `CursorFields`; `cursor_field` and `cursor_fields` in
+  `gofastr.yml`). A keyset cursor over a JSON column repeated its own page
+  on SQLite. Page on a non-null scalar column instead.
+- **BREAKING: regenerated OpenAPI SDKs keep `null`.** Nullable scalar
+  results and nullable array or map members are pointers in Go (`*int64`,
+  `[]*int64`, `map[string]*bool`) and gain `| null` in TypeScript. Check
+  for nil before using the value.
+- **BREAKING: `entityui.UI.CountView` returns `(n int, ok bool, err error)`.**
+  A failed count is an error now, not `ok == false`, and the admin
+  attention card says "Could not check every watched view." when one
+  fails.
+- **MCP `tools/call` answers `-32602` for `"arguments": null`** or any other
+  value that is not an object. Omit `arguments` to call a tool without
+  them.
+- **`/openapi.json` describes an entity registered with
+  `App.GroupEntity(app.Group("/"), ...)` at the path it is served on**
+  (`/items`), not under `WithAPIPrefix` (`/api/items`).
+  `CrudHandlerForEntity` and the startup banner report the same path.
+  Regenerate clients built from the spec.
+- **BREAKING: Migration files with SQL before the first section are
+  rejected.** That SQL used to be skipped even when the migration was
+  recorded as applied. If the migration hasn't been applied, move the SQL
+  under `-- +migrate Up` (or `-- +migrate Down` for rollback SQL). If it
+  has already been applied, remove the stray SQL from that file and put
+  it in a new migration. See
+  [Migrations](framework/docs/content/migrations.md#sql-file-format).
+- **CI actions run on Node 24 (#891).** `checkout` v5, `setup-go` v6,
+  `cache` v5, `setup-chrome` v2, `upload-pages-artifact` v5 and
+  `deploy-pages` v5 replace the majors GitHub was forcing off Node 20.
+  `TestActionsArePinnedBySHA` holds every external `uses:` to one commit
+  SHA per action with a `# vN` comment. The Pages job no longer writes
+  `.nojekyll`: an Actions deploy runs no Jekyll, and `upload-pages-artifact`
+  v5 leaves dotfiles out.
+
+### Fixed
+
+- **Serving no longer rewrites `os.Args[0]`.** `Start` and `Serve` set it to
+  `gofastr-<name>`, which never changed the process name `ps` shows and
+  broke a test that re-runs its own binary after serving an app.
+- **Local runs and process modules stop filling the disk with leftovers.**
+  `localrun.Register` now prunes the records of dead runs, which piled up
+  in `<UserConfigDir>/gofastr/runs` when nothing called `List`.
+  `ProcessModuleSupervisor.Close` now reaps the children it kills, so each
+  one's `gofastr-module-*` scratch dir in `TMPDIR` is removed. See
+  [local runs](framework/docs/content/local-runs.md).
+- **MCP list cursors work across replicas.** With an app secret, every
+  replica signs list cursors with a key derived from it
+  (`mcp.Server.SetCursorSecret`), so page two can reach any replica.
+- **The email-code per-challenge guess limit shares
+  `VerifyRateLimit.Store`.** It counted in memory, so each replica gave a
+  guesser five more tries at one code.
+- **A graceful stop sends the auth mail that was queued.** The mail queue
+  cancelled every queued and running send as soon as stop began, so a
+  password-reset or notice email answered with 200 just before a deploy
+  was never sent. Stop now lets the sends finish until the shutdown
+  deadline and cancels only what is left.
+- **`cmd/mutate` stops its `go test` on Ctrl-C or SIGTERM.** It used to
+  restore the file and exit while the test binary ran on to its
+  `-timeout`. On Unix it now kills that run's whole process group and
+  exits 130 within seconds; on Windows it kills only the `go` command.
+  Signal handling also starts before the package lock is taken, so a
+  signal can no longer leave a stale `.mutate.lock`, and a signal during
+  the `go list` calls stops them too.
+- **An interrupted `cmd/mutate` run cleans up after `go test`.** On Unix
+  the test's process group now gets SIGINT first, so `go` removes its
+  `/tmp/go-build*` work directory; the group is killed after two seconds,
+  or at once on a second Ctrl-C, if `go` is still running, and anything
+  the test started that outlives `go` is killed with it. A holder
+  process keeps the group's id until the last kill, so a kill never
+  reaches another group that reused the id. A hangup or
+  Ctrl-\ now restores the source and stops the test like Ctrl-C, and an
+  interrupted run no longer prints a stray `context canceled` line.
+- **`store.JSON` defaults** are snapshotted at declaration. Editing the
+  input or a returned default no longer changes later defaults or seeds,
+  except through an unexported struct embedded by pointer, which stays
+  shared ([Signal store](framework/docs/content/signal-store.md)).
+  Redeclaring a name still compares the value passed with the first value
+  passed, as it is now, using `reflect.DeepEqual`, as before; keep a
+  declared default unchanged.
+  ([#1026](https://github.com/DonaldMurillo/gofastr/issues/1026), [#1040](https://github.com/DonaldMurillo/gofastr/pull/1040))
+- **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
+  valid `text/event-stream` content types, replacing missing or invalid-for-SSE
+  content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
+- **`static.Handler` and `middleware.Compress`** skip space-and-tab-only lines
+  when combining ETag precondition headers.
+  For static files, a wholly blank `If-Match` or `If-None-Match` is treated
+  as absent, so the corresponding date precondition can apply. This also
+  applies to `framework/uihost` static assets and direct callers of
+  `static.PreconditionStatus` and `static.NormalizeETagPreconditions`.
+  ([#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
+- **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
+  before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
+- **`ProcessModuleSupervisor.ProxyHandler`** joins `Accept`, `Accept-Language`,
+  and `Accept-Encoding` field lines in request order before forwarding them to
+  the child. It skips empty lines and lines containing only spaces or tabs,
+  and omits a header if no lines remain.
+  See [Process modules](framework/docs/content/process-modules.md).
+  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028), [#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
+- **`search.Backend.Search` keeps prefix-matching the final query term when it
+  repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
+  returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
+  ([#1020](https://github.com/DonaldMurillo/gofastr/pull/1020)).
+- **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
+  double-quoted escapes in `.harness-secrets/env`. A provider-key line
+  with an unclosed quote, a trailing backslash inside double quotes, or
+  any text after the closing quote, including a comment, now rejects the
+  file. Move comments to their own lines and use single quotes when
+  escapes should stay literal. A newly read `export` key can change the
+  set of keys the harness asks you to approve. The harness also rejects
+  NUL bytes before asking for consent
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+- **BREAKING:** `store.Computed` panics if the same name is redeclared with a
+  different reducer or ordered dependency list. Use the same reducer and
+  dependencies for that name, or give the other computed value a new name.
+  Later edits to the caller's dependency slice no longer change the rendered
+  list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
+  catch-all routes with one required path parameter instead of adding a
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
+- **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
+  a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
+- **Static ETag preconditions now read every `If-Match` and `If-None-Match`
+  header line.** `core/static` (`static.PreconditionStatus`,
+  `static.NormalizeETagPreconditions`, `static.IfNoneMatch`),
+  `framework/uihost` (`StaticFS`, `StaticDir`, and versioned assets), and
+  `core/middleware` (`middleware.Compress`) now read all field lines instead of only
+  `Header.Get`, preventing false `412`s and missed `304`s on split header
+  lists across seekable and non-seekable paths. Two changes reach
+  single-line requests too, both as net/http does it: a malformed entry
+  ends the list, so `If-None-Match: junk, "<etag>"` is a `200` and
+  `If-Match: junk, "<etag>"` a `412`; and a Unix-epoch modtime counts as
+  unknown, so no `Last-Modified` is sent and the date preconditions are
+  skipped
+  ([#1016](https://github.com/DonaldMurillo/gofastr/pull/1016)).
+- **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
+  page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
+  Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
+  later field line just as they do on one comma-separated line.
+  ([#1013](https://github.com/DonaldMurillo/gofastr/pull/1013))
+- **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**
+  Malformed or unreadable dotenv files (`.env.local`, `.env.<APP_ENV>`, `.env`
+  in `migrate`; `.env` in `pack`) now fail with the parse or open error instead
+  of reporting `"database URL is required"` or packing with empty secrets.
+  Missing dotenv files are still skipped, and `--db-url` / `DATABASE_URL`
+  precedence in `migrate` is unchanged
+  ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
+- **`gofastr harness` and `gofastr harness mcp` read the first key from a
+  UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
+  secrets file path
+  ([#1011](https://github.com/DonaldMurillo/gofastr/pull/1011)).
+- **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
+  fallback enabled.** Non-404 responses pass through as the handler writes and
+  flushes. App headers such as CSP replace matching Kiln headers instead of
+  being appended, just as without the fallback. Eligible HTML `GET` and
+  `HEAD` requests that return 404 still receive the widget host page
+  ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
+- **`migrate.WithAdvisoryLock`, `migrate.WithAdvisoryLockKey`, and
+  `migrate.RunSeeds` honor SQLite lock-wait cancellation.** `Migrator.Up`,
+  `Down`, `Force`, and `RunSeeds` can now return on context cancellation or
+  deadline while waiting for a process-wide lock. Migrations and `RunSeeds`
+  each wait on their own process-wide lock. ([#1015](https://github.com/DonaldMurillo/gofastr/pull/1015))
+- **`gofastr deploy` no longer rolls back an app that serves HTTPS on
+  its port, on a server with `curl`.** When the plain-HTTP health probe gets `400`, it asks again
+  over HTTPS with `curl` on the server; a server without `curl` fails the
+  check and says to install it.
+- **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
+  internal.** Their lines, areas, slices, axis and legend labels, legend
+  swatches and a donut's center text now carry `data-cui-internal`, as
+  the other charts' do, so a page's owned styles stop at them. The line
+  chart's legend labels also gain `text-anchor="start"`. The kit-marks
+  check rendered these charts only empty before, so it never saw them; it
+  now renders them with data.
+- **A deep link that opened or reached a desktop app could lose its
+  `deep_link` event.** Delivery waited only for the core runtime's
+  `navigate`, but the event goes through the desktop module, which
+  `bridge.js` loads after it; a link arriving in between navigated the
+  window and dropped the event. Delivery now waits for both.
+- **The harness control socket closes on an unmasked client frame**, as
+  RFC 6455 5.1 requires and `core/stream` already did, and every close it
+  sends for a bad frame carries a status: 1002 for a protocol error, 1009
+  for a message over 4 MiB, and 1008 for a command sent with a token that
+  no longer verifies, which used to close with no status. A 64-bit frame
+  length with its top bit set is a protocol error (1002) on both sockets
+  instead of an oversized message (1009).
+- **A menu or dropdown panel is where it shows from the moment it
+  opens.** It used to sit in the page's flow until the next task, and
+  after a scroll its first position in the top layer could be where the
+  trigger was before the scroll. A click aimed at it then could land on
+  the page under it and close it; the icon catalog's filter Search button
+  missed this way (#994). Kit sheets now anchor only the raised panel: a
+  skin that sets `position-anchor: --hui-disclosure` on a panel should
+  set it on `[popover]`.
+- **An anchored popover follows its trigger out of view**
+  ([#949](https://github.com/DonaldMurillo/gofastr/issues/949)). It is
+  hidden while its trigger is scrolled off the page or out of a box that
+  scrolls, and shows again when the trigger comes back, as a tooltip
+  does. A popover holding focus stays drawn until focus has settled
+  outside it, so a window switch keeps it; its root now carries
+  `tabindex="-1"`, so a click on its text keeps focus in the popover. A
+  trigger removed from the page (an island swap, a poll) closes its
+  popover at once instead of at the next scroll. A `Menu` or `Dropdown`
+  panel in a browser without CSS anchor positioning hides with its
+  trigger the same way.
+- **A checkbox or radio label longer than its line wraps beside the box**
+  instead of dropping under it, and a `DataTable` `Fit` column in a
+  phone-row slot is as wide as its content instead of 1% (a "just now"
+  drew as "j").
+- **`decide.Redirect`** percent-encodes spaces in screen policy redirect
+  headers for HTML, in-app navigation (including `X-Gofastr-Document` for
+  an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
+  is sent as `/search?q=a%20b`
+  ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
+- **BREAKING: the harness control plane now tells a connection apart from
+  the token behind it.** `control.Client` gains `Principal()` (the token's JTI), and
+  turn ownership and the agent self-approval check use it, so an agent
+  can no longer approve its own prompt from a second socket or MCP call.
+  Each REST request is now its own connection, so a REST-started turn's
+  `originator` is no longer the same across requests. The
+  `TurnInProgress` message names neither the turn's connection nor its
+  token, since the refused sender may hold another token. A custom `control.Client` must add `Principal()`.
+
+- The harness control socket closes on a malformed WebSocket frame
+  header: a reserved bit set or a length not in its minimal encoding is
+  refused as RFC 6455 requires, now that it shares core/stream's frame
+  codec.
+
+- **The entity `client.js` from `gofastr generate sdk` refuses redirects**:
+  a 3xx answer, to a call or to the event stream `watch()` opens, throws
+  `ApiError` instead of being followed with the token,
+  as the Go SDK and the `--from-openapi` client already did. Both JS
+  clients now share one `do`; the OpenAPI client's `do` also sends
+  `Accept: application/json` and passes a `FormData` body through.
+  Regenerate the SDK to pick this up.
+- A signal bound to an attribute (`BindAttr`, `data-cui-signal-mode="attr"`)
+  paints an object or array as JSON on a client update, as its server
+  render and text bindings already did, instead of `[object Object]` or a
+  comma list. A bound `json.Number` or an integer past 2^53 renders on the
+  server as the browser shows it after `JSON.parse`.
+- The harness TUI keeps a tool call's `●` marker out of markdown styling,
+  as it already did for the other entry markers, and draws the call's
+  arguments as written, so `Bash(echo **x**)` or a `**/*.go` glob keeps its
+  stars instead of turning bold.
+- The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
+  build output it shows, not only CSI colour codes, so its text/plain body
+  cannot set a terminal's title or hyperlinks.
+- **The harness control plane's MCP POST reads its body as one JSON-RPC
+  message.** A pretty-printed request was split at its newlines and got
+  five -32700 answers; two messages in one POST got two answers joined by
+  a newline. A body of exactly 4 MiB is served instead of answered 500.
+- **The harness control plane's MCP POST runs as the token's identity
+  class**, as `rest` and `ws` do. It used the class of the `Server` the
+  handler was built with, so an agent token on a human-class server could
+  answer permission prompts.
+- **The harness session store's `LoadOrCreateDEK` makes a new DEK only when
+  the `.dek` header does not exist.** Any other read error (too many open
+  files, a symlink loop) wrote a fresh DEK over the header, leaving the
+  encrypted log unreadable; it is now returned.
+- The harness session store's `RotateKEK` and `ImportDEK` refuse a key
+  that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
+  key, which `LoadOrCreateDEK` can never unwrap, locking the log.
+- The WebSocket upgrade's default origin check (`stream.WSConfig` with no
+  `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
+  as `null` is refused even on a request with no `Host`.
+- `auth.MemoryTwoFAStore.CompareAndSwapTwoFA` stores a copy of the new
+  state, so a caller that changes its backup-code slice afterwards no
+  longer changes the stored state.
+- **`MemoryQueue.Nack` dead-letters a job whose `MaxAttempts` is negative**,
+  as the memory worker and `DBQueue` already did, instead of
+  requeueing it forever. All backends now share one retry decision.
+
+
+- **A signal-bound URL attribute is blanked the same on the server and in
+  the browser.** `BindAttr`'s server stamp now also strips the Unicode
+  spaces the runtime strips before it reads the scheme, so a value like
+  `"\u00a0javascript:..."` is blanked on first paint too.
+
+- **`textsafe.Truncate` no longer cuts inside a multi-byte character.**
+  A capped log line stays valid UTF-8. A recovered panic value is capped
+  by the same function, so it now fits in 4 KiB and ends in
+  ` … (truncated)` instead of `…(truncated)`.
+- **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
+  reject paths with `.` or `..` segments, including percent-encoded forms.
+  Use the final rooted target (for example, `/reports` instead of
+  `/drafts/../reports`) for redirects. `app.Redirect` and
+  `app.RedirectPattern` panic at registration on such a target, and a
+  pattern substitution that produces one is not redirected. ([#976](https://github.com/DonaldMurillo/gofastr/pull/976))
+- **BREAKING:** `static.Builder.BasePath` and `App.ExportStatic` now reject
+  invalid URL bases before writing files. Use a clean absolute path such as
+  `/docs` instead of a full URL, relative path, or ambiguous segments.
+  Both `""` and `"/"` export at the root without adding a second slash to
+  generated URLs; one trailing slash on a subpath is removed. ([#975](https://github.com/DonaldMurillo/gofastr/pull/975))
+- **Generated entity watches handle more SSE streams.** Go `Watch<Entity>`
+  and JavaScript `client.<entity>.watch` accept a leading UTF-8 BOM, lone
+  CR line endings, and bare `data` fields, and preserve event-field spacing
+  after the optional first ASCII space. A single field can carry the full
+  1 MiB of raw payload, even when JavaScript replaces malformed UTF-8;
+  anything larger reports the event data cap. The generated CLI escapes
+  DEL and C1 controls in JSON output, including `watch`, `get`,
+  and `list -o json`, without changing decoded values
+  ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
+
+- `App.ExportStatic` with PWA on now fails, naming both paths, when an exact
+  redirect's stub would be the generated offline page
+  (`/__gofastr/pwa/offline`, in any case or Unicode spelling). Before, the
+  exact path and its trailing-slash form exported and the offline page
+  overwrote the redirect stub. An offline page the static source supplies is
+  unchanged. Change the redirect source
+  ([#979](https://github.com/DonaldMurillo/gofastr/pull/979), follows
+  [#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+
+- **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
+  needs a directory where a copied or generated file goes, including at a
+  parent of the stub. It now also rejects collisions that differ only in case
+  or Unicode normalization, even on filesystems that kept both paths.
+  Move the file or change the redirect source
+  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+
+- **BREAKING:** `app.Redirect` and `app.RedirectPattern` now validate the
+  redirect target with `handler.IsSafeRelativePath` at registration and panic
+  on targets whose percent-decoded path is unsafe (such as `/%2F%2Fevil.com`
+  or `/a%5Cb`) or malformed. Before, those targets registered without error
+  and then silently never redirected ([#974](https://github.com/DonaldMurillo/gofastr/pull/974)).
+
+- **`gofastr harness` and `gofastr harness mcp` read repo secrets files with
+  lines longer than 64 KiB.** Long lines in `.harness-secrets/env` no longer
+  stop the harness from loading provider keys. Files larger than 1 MiB are
+  rejected with an error
+  ([#969](https://github.com/DonaldMurillo/gofastr/pull/969)).
+
+- **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
+  longer than 64 KiB.** Long statements no longer fail with
+  `bufio.Scanner: token too long`
+  ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
+
+- **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
+  and answer `500` when the failure happens before response headers are
+  written**, instead of silently returning and letting `net/http` emit an
+  implicit empty `200 OK`. Post-header write errors are logged without
+  sending a duplicate header or error body
+  ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
+
+- **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
+  characters or invalid UTF-8. Rename those keys in your Kiln world before
+  freezing. Freeze now quotes keys containing `:` or `#`
+  ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
+
+- **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
+  strings or fragments to a single hop, carrying them to the final target.
+  A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
+  in 308 responses; now `/a` does not redirect and returns 404 if no screen
+  matches. Exact redirect sources are normalized like requests: registering both
+  `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
+  ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+
+- **`ResolveRedirect`** refuses a target whose percent-decoded path
+  `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
+  stops at the hop before it, so the live server redirects to that last safe
+  hop instead of not redirecting, and the static export no longer writes a
+  stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
+
+- **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
+  targets for both 308 responses and in-app navigation. For example,
+  `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
+  ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
+
+- **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
+  JavaScript `client.<entity>.watch` preserve payload whitespace, join
+  `data:` fields with newlines, and deliver empty data events. The generated
+  CLI's `watch` command always prints one valid JSON line per event, using
+  a JSON string for empty or non-JSON data. Regenerate with
+  `gofastr generate sdk`, or `gofastr generate client` and
+  `gofastr generate cli` for the CLI
+  ([#962](https://github.com/DonaldMurillo/gofastr/pull/962)).
+
+- **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
+  reject informational 1xx HTTP status codes (`100`–`199`), accepting only
+  final `200`–`999` statuses (and `0` defaulting to `200` in `WriteTo`).
+  Writing a 1xx status without a final response caused `net/http` to emit
+  an implicit empty `200 OK` on the wire
+  ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
+- **`gofastr test` no longer fails passing tests that log a line longer
+  than 64 KiB.** It prints the full scrubbed line and reports the test result
+  ([#960](https://github.com/DonaldMurillo/gofastr/pull/960)).
+
+- **`cache.MemoryCache.Set` preserves live entries when expired entries can make room.**
+  With `WithMaxEntries`, inserting a new key at capacity removes expired entries
+  before it evicts the least recently used live entry
+  ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
+
+- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
+  Claiming a new key at capacity reclaims expired responses and in-flight claims
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
+
+- **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
+  that is not an integer from 200 to 999 after JSON decoding. A number that
+  rounds to an integer during decoding counts as that integer. Kiln also
+  rejects booleans, arrays, and objects. Omit the status to use 200, or use a
+  string expression
+  ([#966](https://github.com/DonaldMurillo/gofastr/pull/966)).
+
+- **Anchored popovers go with their trigger**
+  ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
+  opened from inside a phone sheet stays inside it, so clicking in the
+  popover no longer closes the sheet, and it closes when the sheet does;
+  Back to the page no longer brings back a stale copy of it, or its
+  trigger drawn pressed. After Back, a widget trigger no longer announces
+  as expanded a modal or popover the navigation closed, or a panel closed
+  on another page. A
+  `NotificationBell` or any other `data-cui-open` link inside a
+  `PhoneSheet` no longer closes the sheet. An anchored popover closes when
+  a client navigation takes its trigger off the page.
+
+- **HTTP cache and discovery.** Conditional GETs reach the origin, the
+  cache forwards early hints and trailers, OpenAPI path parameters are
+  required, and the API catalog uses `application/linkset+json`.
+  `cache.GetOrSet` rejects an invalid destination before loading data
+  ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+- **SDK archives and shutdown.** SDK ZIP paths are validated before
+  packing, concurrent calls can stop the outbox relay safely, and
+  lifecycle readiness becomes false as shutdown begins
+  ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+
+- **Every spelling of `api_prefix` now names the path the framework
+  mounts.** With `v1//api`, `./v1/api` or `v1/api/.`, generated screens
+  posted to `/v1//api/...` and the PWA deny list, the route checks, the Go
+  SDK and its `local` client, the generated CLI and the `sdkdocs` reference
+  named paths the server never mounts, while the API answered at
+  `/v1/api`. `auth.RequireAPIScopes` and `WithBFFPosture` watched that
+  wrong path too, so with such a prefix a read-only token could write and
+  a foreign Origin reached the API. All of them now clean the prefix the
+  way `framework.WithAPIPrefix` does
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **`gofastr generate app` writes a `stubs.go` that compiles when every
+  hook, middleware or plugin of a kind is skipped** for a name that is not
+  a Go identifier; it imported `context`, `net/http` or the framework
+  for stubs it never wrote
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **A `//gofastr:allow` marker on a line of its own covers the next
+  non-blank line in the core-ui source lints too**, as it already did in
+  `gofastr verify` and the vettool. `check-csp` (GOFASTR1805) and the
+  runtime JavaScript lints covered only the line right below the marker,
+  so a blank line between marker and code waived nothing
+  ([#954](https://github.com/DonaldMurillo/gofastr/pull/954)).
+
+- **`gofastr generate app` no longer follows a font download's redirect
+  to another host or to plain http.** It asks only https fonts.googleapis.com
+  and fonts.gstatic.com for a theme's fonts, but followed any redirect
+  their answers named; a redirect within the same https host
+  still works ([#936](https://github.com/DonaldMurillo/gofastr/pull/936)).
+
+- **The app-spec PII lint no longer suggests `multi_tenant: true`**, which
+  `gofastr validate` refuses for a generated app. It names `owner_field` and
+  an `access.read` permission
+  ([#939](https://github.com/DonaldMurillo/gofastr/issues/939)).
+
+- **`gofastr generate`'s unscoped-read warning no longer suggests
+  `multi_tenant: true`**, which `gofastr validate` refuses for a generated
+  app. It names `owner_field` and an `access.read` permission
+  ([#939](https://github.com/DonaldMurillo/gofastr/issues/939)).
+
+- **`gofastr release --url` no longer prints the credentials in a URL it
+  refuses.** The error shows `https://REDACTED@host/...`, so a token in
+  the URL stays out of the terminal and CI logs
+  ([#934](https://github.com/DonaldMurillo/gofastr/pull/934)).
+
+- **`gofastr dev`'s hold page answers `/__livereload` only to its own host
+  names** on a loopback bind, as the page already did for the build output.
+  A page on a name rebound to 127.0.0.1 gets 403
+  ([#941](https://github.com/DonaldMurillo/gofastr/issues/941)).
+
+- **`gofastr telemetry … --json` escapes C1, bidi and zero-width runes**
+  in every subcommand, so a stored route or error cannot reach the terminal
+  raw. A byte that is not UTF-8 inside a stored line's string prints as the
+  escape for U+FFFD. A program reading the JSON decodes the same values.
+- **Toasts show on the top layer and wait out a modal** (#706). The
+  toast stack's widget is a manual popover while it holds a toast, so a
+  toast shows above menus, popovers and tooltips already open, including
+  one opened after an earlier toast, and stays in its corner. A toast
+  raised while a modal dialog or widget modal is open, or while its stack
+  is inert, where it would never be announced, is held and shows once
+  none of those holds; `__gofastr.toast` still returns its id. See
+  [Widgets](framework/docs/content/widgets.md).
+- **`primitives hook` reads the event it is given** rather than the
+  process's stdin, so a caller that passes its own reader gets that event
+  ([#918](https://github.com/DonaldMurillo/gofastr/pull/918)).
+- **`bench-resources` reports peak build memory in bytes on FreeBSD and
+  the other BSDs**, whose `Maxrss` is in kilobytes; only Darwin's was
+  bytes already ([#918](https://github.com/DonaldMurillo/gofastr/pull/918)).
+- **`repolint` flags a `go build ./cmd/vettool/` written with a trailing
+  slash** that lacks `-buildvcs=false`, as it already did without the
+  slash ([#924](https://github.com/DonaldMurillo/gofastr/pull/924)).
+- **Anchored popovers show on the top layer** (#706). An open popover
+  widget opened with `data-cui-popover-anchor` is a manual popover, so
+  a menu, toast or tooltip already open no longer covers it. The
+  runtime still places it and its arrow beside the trigger.
+- **Menu and dropdown panels show on the top layer** (#706). Where the
+  browser has CSS anchor positioning, an open `ui.Menu` or
+  `ui.Dropdown` panel is a manual popover anchored to its trigger, so a
+  box that clips or scrolls its content no longer cuts it off. It sits
+  4px from the trigger: a menu on the side and edge its `Position`
+  names, a dropdown under the trigger lined up with the edge its `Align`
+  names. It flips when that side or edge has no room. Elsewhere the panel is placed as
+  before. A `headless.Disclosure` the kit does not style stays in its
+  flow.
+- **Tooltip meets WCAG 1.4.13** (#706). With the `headless-tooltip`
+  module, `ui.Tooltip` opens in the top layer, so a scrolling or
+  clipping container no longer cuts it off. It stays open while the
+  pointer is over it, and Escape closes it without moving the pointer or
+  focus. It sits beside its trigger by CSS anchor positioning, or by the
+  module where the browser lacks it, and flips when its side has no
+  room. Without script it still shows on hover and focus. A trigger
+  that already has an `aria-describedby` keeps it, with the tooltip's id
+  added to the list. A tap on a trigger that cannot take focus keeps
+  it open until the next tap elsewhere, a click on the open pop stays on
+  the pop and dismisses it, so a control it covered takes the next click, and a left or right tooltip with no room on either side
+  moves below or above its trigger. A tooltip that closed when another opened
+  over it comes back once that one closes, if its trigger still has
+  focus, and under forced colours the pop keeps a border. It now renders
+  through the new `headless.Tooltip`, and the new
+  `registry.AddAttributeToken` adds one id to such a list. See
+  [New components](framework/docs/content/ui-new-components.md).
+- **Registry attribute reads follow the browser:** `registry.Attribute`,
+  `InjectAttribute`, the component marker and the template scan now read
+  a start tag as the HTML tokenizer does, so an attribute after `/` or a
+  closing quote, a word after `title= ` and quotes inside an unquoted
+  value are read as a browser reads them, and `<!-->` counts as a whole
   comment.
-- **The site's code-sample compile checks reuse the Go build cache.**
-  They built each sample with an empty cache, so every sample compiled
-  the framework from scratch. They now share the normal cache and skip
-  writing a binary, and still fail when a sample stops compiling.
-- **Browser tests start one Chrome per test binary, not one per test.**
-  `internal/chromedptest.Context` starts a headless Chrome the first
-  time a test binary needs one and reuses it for every later call with
-  the same allocator options; a call with other flags (WebMCP, an
-  explicit browser path) gets its own. Each call still gets its own
-  window in its own BrowserContext, so cookies, storage and HTTP cache
-  never carry from one test to the next, and a tab opened from the
-  returned context shares that test's state. If the shared Chrome dies,
-  or a test's window cannot be cleaned up, the next call starts a new
-  one; the old one closes once the other tests' windows on it are done.
-  Starting Chrome waits up to the startup allowance (90s by default,
-  `StartTimeout`) for both the DevTools URL and the websocket dial that
-  follows it; chromedp's own dial limit is 10s, which a cold Chrome on
-  a loaded runner can miss. A small `sh` watcher kills Chrome and
-  deletes its profile when the test binary exits, including on a panic
-  or a `-timeout` kill. On Windows, without `sh`, or with an option
-  that installs a func or a writer (`chromedp.ModifyCmdFunc`,
-  `chromedp.CombinedOutput`), every call gets its own Chrome as before. framework/headless's
-  `behaviorBrowserCtx` and core-ui/runtime's `boundaryBrowserCtx`, which
-  said they shared one browser but started a new one per test, now use
-  it. Code that boots Chrome itself (36 test files, `axetest`, the UI
-  eval runner) passes the same 90s to both start waits, and
-  `TestHandBootedChromeKeepsLaunchAllowance` checks every `.go` file
-  for both. The passkey and sitesearch browser tests, which had copied
-  one boot helper, use `chromedptest.Context`. The eval runner starts its Chrome once per capture run: its
-  tabs came from a context that never ran, so each screenshot had
-  started a Chrome of its own. Each shot opens a window in a browser
-  context of its own, so no cookie or storage entry carries from one
-  shot to the next.
-- **The CLI's full test run compiles fewer generated apps.** Tests in
-  one package that need the same generated app now build it once and
-  share it (`clitest.SharedTree`); a test that edits files works on a
-  copy, and each boot keeps its own database. The example apps are
-  built once each and also run the repo vettool, which replaces appgen's
-  separate vettool pass over the same seven examples. Five appgen tests
-  that only proved their feature compiles now check the emitted source
-  and leave the build to `TestUnionApp`; each was checked by breaking
-  the generator and watching `TestUnionApp` fail. Under
-  `GOFASTR_TEST_ALL=1` the directories the toolchain builds, vets or
-  tests in drop from 82 to 61: `cmd/gofastr` 32 to 26,
-  `internal/appgen` 42 to 30, `internal/packcmd` 4 to 1 (with
-  `generatecmd` at 3 and `initcmd` at 1, unchanged). On a busy machine
-  (load 20–40) `cmd/gofastr` ran in 110s instead of 120s and `appgen`
-  in 60s instead of 65s. A pull request builds nothing it did not build
-  before.
-- **The shipped JavaScript drops `var` and the pre-ES2015 idioms, and
-  a lint keeps them out (#598).** The runtime, the behavior modules, the
-  plugin host, the MCP widget client and the dev tools now use `const`
-  and `let`, spread instead of `.push.apply` and `Array.prototype.*.call`,
-  rest parameters instead of `arguments`, and class methods instead of
-  `Ctor.prototype.x = …`. `core-ui/check.LintLegacyIdioms` fails on any
-  of those four shapes. It, the no-var lint and the runtime shape lints
-  now read every shipped `.js` file in the repo; before, they read
-  `core-ui/runtime` and the registered behavior modules only. Behavior
-  is unchanged.
-- **Faster tests and CI (#598).**
-  - battery/auth's tests hash passwords at bcrypt's minimum cost; the
-    two tests that time the hash keep the production cost.
-  - `TestDocExamplesCompile` compiles the doc snippets with
-    `go list -export` and no longer links a binary for each.
-  - battery/sitesearch's 10,000-page test compresses the export once,
-    across all cores.
-  - The process-module probe timeout test runs on a one-second budget
-    instead of waiting out the 15 s default.
-  - The six core-ui/runtime test files that import framework/uihost,
-    webmcp, battery/auth or localentity moved to
-    `core-ui/runtime/hosttest`, so a change to those packages runs a
-    7 s suite instead of the runtime's 6-minute one. CI runs it as the
-    `core-ui-runtime-hosts` shard.
-  - The two site axe shards are one `site-axe` shard again: each
-    scanned for about 85 s once #595 loaded every page once for both
-    color schemes.
-  - The `chromium-ui` shard runs only the tests the `chromium` tag adds
-    (`scripts/tagged-tests.sh`); the test job already ran the rest. It
-    also picks up core-ui/interactive and the acme-site and meridian
-    `siteheader` packages, whose tagged tests no CI job ran. A repolint
-    rule, `chromium-shard`, fails when a package with chromium-tagged
-    tests is missing from the shard.
-  - A browser shard decides whether the change reaches its suite before
-    it installs Chrome and the `gofastr` binary, and skips both when
-    it does not.
-  - Nine packages that read `gofastr.settings.yml` now declare it, so
-    editing it selects their tests.
+- **Static export:** under `--base`, the Markdown index and every
+  root-relative link in exported page docs carry the base path, and the
+  HTML rewrite matches URL attributes in any case (`HREF="/up"`). A page
+  whose `ScreenStatusCode` is outside 100–999 keeps its `llm.md`, as live
+  pages do. Copying the static source no longer overwrites built assets,
+  and a static-source `404.html` still replaces the generated one. An
+  export fails when a Block-policy outlet's default loader errors, instead
+  of writing a blank outlet. `Watch` no longer rebuilds in a loop when
+  `OutDir` is reached through a symlink, even before it exists. The static
+  guide names the Markdown index the export writes.
+- **PWA:** the worker refreshes when the static source replaces the
+  offline page, manifest or `register.js`, and the export includes the
+  scripts the offline page loads.
+- **Layouts and outlets:** layout keys resolve typed group parameters,
+  so soft navigation between two records of a typed group swaps the
+  layout, and deferred parts resolve colon-form addresses. A secondary
+  outlet gets its keyed view-transition name.
+- **Markdown pages** (`/llm.md` and negotiated) answer 404 or 500 when a
+  screen's Load, Render or resolver fails, as HTML does. Markdown 404s
+  link the sitemap and `llms.txt` only when the app mounts them.
+- **Soft navigation and recovery pages** guard and trim `ScreenLang` as a
+  full load does, so a panic no longer breaks navigation; recovery pages
+  keep `lang` and `dir` on both shapes, and their title hooks and layouts
+  get the request.
+- **Article pages** whose `ScreenTitle` panics serve with an empty
+  headline, as the page title already did, instead of failing the request.
+- **`headless.Mark`, `headless.Flag` and `entity.ValidationRegistry.Validate`
+  take a nil map.** Mark and Flag return a new map; Validate hands its
+  validators an empty one, so a validator that writes no longer panics.
+- **`service` on macOS** reads the default browser from `plutil` stdout
+  only, so a warning on stderr no longer breaks the JSON read. A failing
+  tool's error still quotes both streams.
+- **Forms with a control named `requestSubmit`** submit and clear
+  through SearchInput, submit-on-enter, the repeater's Enter key, the
+  confirm dialog and passkey step-up. A control named `elements`,
+  `enctype` or `reset` no longer breaks form errors, the hidden-checkbox
+  pair, multipart detection, local-entity forms or the validity tracker.
+  A multipart form with no file input and a control named `enctype` was
+  sent as JSON.
+- **MCP list tools:** the equality filter on a column named after a
+  reserved list key (`page`, `limit`, `sort`, `fields`, `where`, `cursor`
+  and the rest, or `q` on a searchable entity) takes the bracket key
+  (`page[eq]`), so the route no longer reads it as the control and the
+  tool's own arguments keep their name and type. `limit: 1` was refused
+  when the entity had a `limit` column, and `fields: "x"` answered 400.
+- **CopyButton** copies a `<pre>`'s text exactly, and copies nothing from a
+  PasswordInput, hidden or revealed.
+- **Sortable lists:** a late conflict refresh no longer overwrites a newer
+  save, and is applied if the newer move fails. A row can no longer be
+  moved into a list inside itself.
+- **RTL:** carousel arrows and the skeleton row chevron point along the
+  reading direction.
+- **Card** title links accept `<audio>` and `<video>` without `controls`.
+- **Theme validation** holds a color written as opaque-alpha hex
+  (`#RRGGBBFF`, `#RGBF`) to the 4.5:1 contrast floor.
+- **The Trusted Types lint** flags `window.eval`, `globalThis.eval`,
+  `self.eval` and their `?.` spellings.
+- **Entity lists and forms:** lookups and pickers apply the record's read
+  hooks, and a hook error hides only that record. Tab counts include the
+  filters a filter-row submit carries. CSV export follows the list's sort.
+  Create forms evaluate field conditions against the initial state, render
+  typed JSON defaults as JSON, and leave out fields `RecordBuilder.Omit`
+  names. Saving or deleting a saved view redirects to the checked return
+  path when the rewritten URL is too long.
+- **Admin:** Replay failed shows the number of jobs it queues (at most
+  10,000) and says when more will remain. When job counts fail, the Jobs
+  page keeps the requested page and says counts and page links are
+  unavailable; a huge `?p=` no longer wraps the offset.
+- **CRUD:** `?q=` is no longer read as a column filter, so a column named
+  `q` or wired as `query` keeps its filter beside a search. A direct
+  `ServeStreamingList` call checks `MaxOffset` against its own page
+  arguments. `CountAll` refuses an unknown include, as `ListAll` does. A
+  JSON `null` write body, or a `null` batch item, answers 400. Typed writes
+  (`CreateOne`, `UpsertOne`, `UpdateOne` and the batch forms) treat a nil
+  body as empty instead of panicking, hooks included.
+- **The cursor-pagination quickstart** defines an entity that passes
+  `Define`.
+- **Erasure retries:** each further run for a kind carries only its own
+  kept value, so another kind's expiry no longer skips it and a dry run
+  counts each record once.
+- **MCP:** an entity keyed on a column other than `id`, with a field called
+  `id`, names its key argument after the key column, so `_update` can
+  write `id`. `ServeStdio` returns reply write errors instead of exiting
+  cleanly.
+- **`gofastr generate app --add`** renders an added screen against the
+  project's API prefix, auth base path and shell (layout, login route,
+  guest policy), finds those helpers in any project Go file, and refuses a
+  screen that needs a helper an older project lacks. Generated relation
+  options keep integer keys past 2^53 exact.
+- **Deploy:** discovery and install read SSH replies from stdout only, so
+  SSH warnings no longer break them. A failed deploy removes its staged
+  upload. The guide names the env file systemd reads.
+- **`gofastr plugin untrust`** finds the project by its settings file when
+  the file fails to decode.
+- **Router:** group fallbacks match hosts and wildcard segments as
+  `http.ServeMux` does, and custom NotFound and MethodNotAllowed handlers
+  no longer call the serve hook.
+- **Redirect query parameters stay before URL fragments.** Added
+  `handler.WithQuery` and routed `battery/auth` form-error and policy
+  redirects (`SetDefaultLoginErrorPath`, `SetDefaultRegisterErrorPath`,
+  `WithRedirect`), `battery/admin` login redirects (`LoginPath`), and
+  `framework/entityui` saved-view redirects through it, so query parameters
+  are no longer appended inside `#fragment` or dropped
+  ([#905](https://github.com/DonaldMurillo/gofastr/pull/905)).
+- **`App.Shutdown` waits for the erasure-retention sweep before stop hooks.**
+  This prevents the sweep from racing SQLite cleanup during graceful shutdown.
+  If the wait reaches the shutdown deadline, teardown proceeds and
+  `Shutdown` reports the deadline error unless an earlier step failed
+  ([#903](https://github.com/DonaldMurillo/gofastr/pull/903)).
+- `App.Shutdown` no longer waits past its deadline for the access grant-store
+  fanout to stop. A panic in a queue `Close`, the outbox relay stop or the
+  access store fanout stop is returned as a shutdown error instead of
+  crashing the process ([#913](https://github.com/DonaldMurillo/gofastr/pull/913)).
+- `App.Shutdown` no longer waits past its deadline for mounted island
+  fanout to stop; it reports `island fanout stop abandoned after the drain
+  deadline`. The stop unsubscribes first, so islands stop receiving peer
+  updates even when shutdown gives up on it. Presence goodbyes still follow
+  in-flight rosters when time permits
+  ([#910](https://github.com/DonaldMurillo/gofastr/pull/910)).
 
-### Fixed
-- **A redirected answer is no longer taken as the request's own
-  (#577).** fetch follows a 3xx itself, so a runtime request whose
-  session had expired got the sign-in page back as a 200 and used it.
-  `data-cui-rpc` and optimistic actions now fail: a form keeps what
-  the reader typed and shows the submit-failed toast, and any other
-  element sends the reader to the redirect target through the client
-  navigator. Polls, widget chrome, state and discovery, `fetchPage`,
-  server actions, deferred parts, the SSE session re-mint and the
-  desktop bridge ignore the redirected body, and the embed handshake
-  refuses redirects. A sortable reorder whose save redirects reverts,
-  and a selection Copy fails instead of copying the sign-in page.
-- **A generated PWA app's e2e test finds its icons.** The emitted
-  `e2e_test.go` runs the app from a temporary directory, so every icon
-  it checks under `/icons/` answered 404 and the suite failed on a
-  freshly generated app. It now copies the app's static directory there
-  before it starts the server.
-- **Reopening a widget panel no longer waits behind its own slow fetch
-  (#598).** Chrome's HTTP cache runs one request per URL at a time, so a
-  second open of a panel whose chrome fetch was still in flight waited up
-  to 20 s for the first. The runtime's chrome fetch now passes
-  `cache: 'no-store'`; the runtime's own chrome cache already dedupes
-  the request.
-- **A form's submit button keeps its overrides.** The runtime's form
-  bridge sent the form's own `action`, `method` and `enctype` and
-  dropped the clicked button's name and value. It now carries the
-  button's value and its `formaction`, `formmethod`, `formenctype` and
-  `formtarget`. A form with another browsing target, a dialog or image
-  submit, or a plain-text POST stays with the browser. When the runtime
-  module fails to load, the native replay keeps the original button, and
-  a form the bridge would POST with no `method`, or send as PUT or
-  PATCH, stays on the page with the warning: the browser would have sent
-  it as a GET with its fields in the URL. A
-  form inside a widget that the widget does not handle now goes
-  through the document bridge. A `data-cui-spa` form, or a JSON form,
-  submitted with GET used to fail with the submit-failed toast because
-  fetch refuses a GET with a body. It now navigates to the action with
-  the fields as the query, through the client navigator. A marked form
-  with no `method` still POSTs.
-- **`gofastr init <name>` explains an existing directory (#590).** It
-  said to `cd` in and run `gofastr init .`, which a duplicate launch on
-  Windows turned into a second init over the first. It now says the run
-  wrote nothing and to inspect the existing directory first.
-- **`battery/print/chromepdf` gives a slow Chrome start the whole
-  render `Timeout`.** chromedp waits 20 s for Chrome to print its
-  DevTools URL and 10 s for the websocket dial after it, so a render
-  on a loaded host failed with "websocket url timeout reached" or
-  "could not dial …: context deadline exceeded" while most of its 30 s
-  `Timeout` was left. Both waits now take `Options.Timeout`.
+- **BREAKING:** `config.Load` now rejects `validate` tags whose highest
+  `min` exceeds their lowest `max`, even in unset optional nested structs.
+  Correct or remove the conflicting bounds before upgrading
+  ([#904](https://github.com/DonaldMurillo/gofastr/pull/904)).
 
-## [0.94.1] - 2026-10-24
+- **BREAKING:** `InsertBuilder.Build` panics on mismatched column and
+  value counts instead of returning invalid SQL. Supply one value per
+  column, or leave both lists empty for `DEFAULT VALUES`. See
+  [Programmatic inserts](framework/docs/content/query-dsl.md#programmatic-inserts)
+  ([#901](https://github.com/DonaldMurillo/gofastr/pull/901)).
 
-### Security
-- **BREAKING: Go 1.27.3 is the floor.** `go.mod` declares `go 1.27.3`,
-  up from `go 1.27.0`. v0.94.0 built the repo with 1.27.3, but its
-  `toolchain` line binds only GoFastr's own builds, so an app still
-  built on Go 1.27.0 to 1.27.2 and shipped GO-2026-6809 in
-  `crypto/x509`, which the SMTP sender's TLS handshake reaches. Now an
-  app needs 1.27.3: `go get` raises its `go` line, and the default
-  `GOTOOLCHAIN=auto` downloads the toolchain. With `GOTOOLCHAIN=local`,
-  install 1.27.3 first. `gofastr init` writes `go 1.27.3` with no
-  `toolchain` line, and `gofastr init .` raises a module below the
-  floor.
+- **BREAKING:** `UpdateBuilder.Build` panics when no `Set` assignments
+  were added instead of returning invalid SQL. Handle updates with no
+  fields before calling `Build`. See
+  [Programmatic updates](framework/docs/content/query-dsl.md#programmatic-updates)
+  ([#887](https://github.com/DonaldMurillo/gofastr/pull/887)).
 
-## [0.94.0] - 2026-10-23
+- **SecurityHeaders preserves multiple `Reporting-Endpoints` lines** and
+  honors an existing `csp-endpoint` on any line ([#900](https://github.com/DonaldMurillo/gofastr/pull/900)).
 
-**BREAKING** for error helpers, translated text and entity keys.
-`gofastr upgrade` lists each change.
+- `App.Shutdown` stops waiting for an event bridge publish that is stuck
+  in the fanout backend when the drain deadline expires, reports the
+  deadline error and runs the remaining stop hooks. The stuck publish keeps
+  running in the background and may still reach other replicas or be lost
+  at exit. ([#912](https://github.com/DonaldMurillo/gofastr/pull/912))
 
-**Translation.** Every message the framework writes is an `i18n.Phrase`
-in the request's locale, and every JSON error body carries a stable
-`reason` code. Error helpers, refusals, screen titles, battery text
-callbacks, and desktop, setup and admin words take phrases or the
-request context. Numbers, dates and plurals follow CLDR, pages carry
-`<html lang dir>` from the request, and kit CSS sets logical
-properties. Generated apps and Meridian translate, a locale can live in
-the URL (`/es/pricing`), and a language switcher picks it.
+- `App.Shutdown` stops waiting for a stuck outbox relay when the drain
+  deadline expires and reports the deadline error. ([#907](https://github.com/DonaldMurillo/gofastr/pull/907))
 
-**Composite keys.** `EntityConfig.PrimaryKey` is a `[]string`, so an
-entity can key on several columns. HTTP, MCP, the admin, the screens
-and the generated clients name a record by one path segment per key
-column, and relations, join entities and foreign keys
-(`Relation.ForeignKey` is a list) reach composite keys. A key column
-must be a string, text, integer, enum, UUID or relation. The schema
-diff migrates a changed primary key.
+- `handler.SameSiteHopTarget` now adds the hop marker to the query before
+  any fragment in the supplied target. ([#899](https://github.com/DonaldMurillo/gofastr/pull/899))
 
-v0.94.0 also adds unique jobs, and a record page for a missing or
-hidden row answers 404 where it answered 200: a test that expects 200
-for another user's record now gets 404.
+- **JSON-LD rendering skips nil schema items.** `seo.Render` no longer
+  panics on a nil interface or emits a `null` script for a typed-nil pointer
+  ([#898](https://github.com/DonaldMurillo/gofastr/pull/898)).
 
-### Added
-- **Unique jobs.** A job with `Job.UniqueKey` set is refused with
-  `queue.ErrDuplicateJob` while another job of the same type holds the
-  key, and nothing is enqueued. The key is free again once that job
-  succeeds or is dead-lettered. `DBQueue` holds it with a partial unique
-  index, so it holds across replicas and does not abort the caller's
-  transaction; existing tables gain the `unique_key` column on start.
-  `Replay` of a dead job whose key a newer job holds returns
-  `ErrDuplicateJob`; the admin's replay answers 409 for it, and "Replay
-  N failed" skips it and replays the rest. `RedisQueue` refuses a keyed
-  job with `queue.ErrUniqueUnsupported`.
-- **Error codes and translated framework messages.** Every JSON error
-  body the framework writes carries `reason`, a stable code such as
-  `unique_taken` or `unknown_filter`, beside `error` or `message`, which
-  is now in the request's locale. Field failures add `field_reasons`, one
-  code per message in `fields`. This covers `core/handler`, crud (single,
-  batch and state-move results), auth's JSON bodies, entity bulk actions,
-  saved views and status overrides, desktop preferences and semantic
-  search. Plain-text refusals (`429`, `503`, the recovery `500`, ...) and
-  battery screens translate too. Each message is an `i18n.Phrase`
-  (`i18n.Define(key, english)`), and its code is the key's last segment,
-  so a locale file translates one by naming its key
-  (`validation.required`, `error.not_found`, `filter.unknown_filter`).
-  New: `i18n.Phrase`, `i18n.Define`, `i18n.Phrases`, `i18n.Error`,
-  `i18n.NewError`, `i18n.Wrap`, `i18n.Phrased`, `i18n.ErrorText`,
-  `i18n.HTTPError`, `i18n.HTTPErrorFor`, `i18n.StatusPhrase`,
-  `handler.Fail`, `handler.ViolationBodies`, `schema.Violation` and the
-  `schema.Reason*` phrases. A wrapped error's text keeps its frame
-  (`nested filter "author.age_like": ...`) and its code is the innermost
-  cause's. OpenAPI lists `reason` and `field_reasons` on its error
-  schemas; the generated Go client, JS SDK and CLI decode them. See
-  `gofastr docs i18n` → "Framework messages and error codes".
-- **`rawtext` analyzer.** `make analyze` refuses English that skips the
-  catalog in `core/`, `framework/`, `battery/`, `core-ui/` and
-  `examples/meridian`. A deliberate site carries
-  `//gofastr:allow(rawtext) <why>`. It reports:
-  - **Responses:** a bare `http.Error`, `i18n.Define` in a function body
-    or with computed text, `handler.Errorf` and
-    `handler.Error{Message: ...}`, a response helper that takes a
-    `msg string`, a JSON envelope whose `error` or `message` is prose or
-    `err.Error()`, a status-bearing JSON struct body (RFC 9457) whose
-    `title` or `detail` is prose, and a constant JSON body written
-    straight to the response with a prose message.
-  - **Markup (`uitext`):** `render.Text` of a prose constant; an
-    `aria-label`, `title`, `placeholder` or `alt` attribute written as a
-    constant; a constant in a reader-facing field of a `framework/ui`,
-    `framework/headless`, `framework/entityui` or `core-ui` type
-    (`Label`, `Heading`, `Hint`, `Help`, and any field ending in
-    `Label`, `Title`, `Text` or `Placeholder`); a `fmt.Sprintf` whose
-    format is English ("Signed in as %s"); and a `ScreenTitle` or
-    `ScreenDescription` returning a constant. A local variable,
-    parameter or package-level variable holding English, a same-package
-    helper whose string parameter reaches page text, and an index write
-    into an attribute map (`attrs["aria-label"] = ...`) count at those
-    sinks.
-  - **Numbers (`numtext`):** a number turned into Go's digits
-    (`strconv.Itoa`, `fmt.Sprint`, ...) passed as a phrase parameter or
-    written into page text; pass the number or `i18n.Number`.
-  - **Desktop shells (`nativetext`):** a constant passed to
-    `objc.NSString` or used as a Win32 menu row, window or message-box
-    title.
-  - **Components without Ctx (`ctxless`):** a UI component literal whose
-    `Ctx context.Context` field is unset while the function holds a
-    request context. It found 55 sites in the admin, setup, entityui,
-    `framework/ui` and Meridian; each now passes its context.
+- **Paired email templates no longer include the leading `Subject: ` line
+  in the HTML body.** A `.txt` body also drops its leading `Subject: ` line
+  when a `.subject` file sets the subject
+  ([#885](https://github.com/DonaldMurillo/gofastr/pull/885)).
+- **In-memory scheduler payloads.** The scheduler copies the payload at
+  registration and for each queue on every run, so changing the caller's
+  buffer or a dispatched job no longer changes other jobs
+  ([#896](https://github.com/DonaldMurillo/gofastr/pull/896)).
+- **Article JSON-LD deduplication for `*seo.Article` pointers.** Article
+  screens that return `&article` from `ScreenSchema` or `ScreenSEO` no
+  longer emit a second synthesized `Article` JSON-LD block
+  ([#902](https://github.com/DonaldMurillo/gofastr/pull/902)).
+- `App.SweepErasureRetention`, auto-migration, schema diffing, seeding, and
+  the stale owner foreign key scan now stop probing the database dialect when
+  their caller's context ends. When the probe is cancelled or the database
+  stays unreachable, `SweepErasureRetention` returns the error and deletes
+  nothing, instead of sweeping with a guessed SQLite dialect
+  ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln spells `api_prefix` the way the app mounts it.** A prefix such as
+  `v1//api` or `v1/./api` is stored as `v1/api`, so the PWA deny list and the
+  page and entity collision checks name the path entity CRUD is served at.
+- **In-process nested filters refuse with the HTTP reasons.** A
+  `ListOptions.NestedFilters` or TypedQuery nested filter that names an unknown
+  relation or field, a `no_query` field or a bad value now returns the same
+  `error.nested_*` reason as the `?rel.field=` query, keyed `relation.field`.
+- **A file field's `placeholder` is refused when the page would not paint
+  it.** `ImageDerivatives.Validate` now checks it with `urlsafe.InlineRaster`,
+  the render sink's rule, so a data URI carrying `%0d`, `%0a` or a backslash is
+  refused instead of stored as a placeholder that never shows.
+- **`i18nui.HTML` reads an unknown placeholder the way `i18n.Fill` does.** A
+  translation such as `{{x {{verb}}` now stays as written, up to the first
+  `}}`, instead of filling the inner `{{verb}}`; `Fill`, `Phrase.Text` and the
+  runtime's `say()` already read it that way.
+- **A `gofastr:allow` marker after a byte order mark covers the next line.**
+  When a file starts with a BOM and the marker is alone on that first line,
+  the repo's vettool (`go vet -vettool`) and the `core-ui/check` source
+  lints now waive the next line too, as `gofastr verify` already did
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
-  `core-ui/check.LintRuntimeProse` is the runtime JavaScript twin:
-  literal prose written into a toast (the `_toastOrFallback?.(` spelling
-  included), a `textContent` (`+=` too), an `aria-label` or a `title`.
-- **Every component word is a phrase.** All of `framework/ui`'s labels,
-  hints and screen-reader text are `i18n.Phrase` vars in
-  `framework/i18nui` (`i18nui.PaginationNext`, `i18nui.KeyCtrl`, ...),
-  under the same `ui.*` keys a catalog already used, so a catalog
-  translates them as before. Newly translatable: keycap words in
-  `ShortcutHint` (`ui.key.*`, so German can say `Strg`), the pricing
-  card's badge and default button, and the code block's labels and copy
-  button. `PricingCard`, `ShortcutHint`, `Button` and `CodeBlock` take a
-  `Ctx` field for the reader's locale. `i18n.Fill` fills `{{name}}`
-  placeholders in a plain string, and `i18nui.HTML` does it for a line
-  that carries markup.
-- **Framework pages speak the reader's language.** The fallback 404, 405,
-  500 and offline pages, the uihost problem documents (now with `reason`
-  beside `title` and `detail`), the API 404, the setup wizard, the
-  desktop settings screen and sidebar, the static-export preview banner,
-  the process-module UI renderer, local entities' validation messages
-  and the passkey prompts all read from phrases.
-- **Runtime strings.** The runtime's own words (a failed request's toast,
-  a navigation that could not load, the embed error, local-entity
-  validation) are phrases registered with `runtime.RegisterStrings`. The
-  host writes the ones the reader's locale translates into a
-  `#gofastr-strings` JSON block, and the runtime's `say(key, english,
-  params)` reads it. A test holds every `say` call in the repo's
-  JavaScript to a registered phrase with the same English.
-- **`i18n.CheckCatalog`.** Compares a locale's catalog with every phrase
-  the program defines and reports unknown keys, placeholder sets that
-  differ from the English, and phrases missing under a `Require`d
-  prefix. Each plural form is checked on its own, and may leave out only
-  the count. `i18n.Skip` leaves out the app's own data keys (`entity.`,
-  `nav.`). See `gofastr docs i18n` → "Checking a catalog".
-- **Mounted widgets speak each reader's language.** A widget mounted
-  once at startup renders its body per request, and the framework's
-  words in it follow that request's locale: `ui.ConfirmAction`'s
-  buttons, `ui.Lightbox`'s controls, `ui.NotificationBell`'s empty
-  text, `ui.ShortcutSheet`'s title and `ui.CommandPalette`'s
-  placeholder and key hints. `ui.ShortcutSheetFunc` and
-  `ui.CommandPaletteFunc` build the whole config per request, so the
-  rows and commands translate too; the admin shell mounts both.
-- **Numbers, dates and lists in the reader's locale.** `i18n.Number`,
-  `i18n.Percent`, `i18n.Currency`, `i18n.Date`, `i18n.Time`,
-  `i18n.DateTime`, `i18n.List` and `i18n.ListOr` write a value the way
-  the request's locale does (`1 234,5` in French, `٤٬٨٢٠` in Egyptian
-  Arabic, `5 mars 2026`), from CLDR 47 tables generated into the package.
-  `i18n.MinFraction` and `i18n.MaxFraction` set the decimals.
-  `i18n.Decimal` formats an exact decimal string, a money amount from
-  the database, without going through a float. `i18n.NoGrouping` keeps
-  a year or an id in one run of the locale's digits. NaN and infinity
-  take the pattern's signs (`$∞`). Plural forms follow CLDR 47's rules
-  for every locale (a French million is `many`), and a `B` time pattern
-  names the part of the day (zh-Hant's `下午3:04`). A number passed as
-  a phrase parameter is formatted in the reader's locale, and
-  `i18n.FillContext` does the same for a plain template.
-- **Components write numbers and dates the reader's way.** Pagination,
-  counts, steps, ratings, tags, the section menu, dropdown badges,
-  `ui.Ago` past a month, entity list and record cells, admin dashboard
-  counts and charts all format through the request's locale. `ui.BarChart`,
-  `ui.LineChart`, `ui.PieChart`, `ui.Gauge`, `ui.Heatmap`,
-  `ui.ScatterChart` and `ui.Sparkline` take a `Ctx` field for it, and
-  their words ("No data yet", point and cell titles) are phrases. The
-  command palette's `Esc` key chip is translatable. Headless
-  `Strings.ForRequest(ctx)` carries the locale into headless components,
-  and `data-cui-signal-mode="number"` keeps a live counter formatted
-  after the client updates it (the `headless-numbers` module, loaded
-  only where a page uses it).
-- **Right-to-left pages.** Every full page carries `<html dir>` from the
-  new `i18n.Dir(lang)`, so Arabic, Hebrew, Persian and the other
-  right-to-left scripts render `dir="rtl"`. The document language is the
-  negotiated locale when no route sets one, and the `doc-dir` runtime
-  module keeps `dir` right across client navigation. The setup wizard
-  and the print shell declare the reader's language and direction too.
-  The design system's CSS uses logical properties, so the sidebar,
-  indents, chips, the select chevron, switches, toggles, the segmented
-  indicator, the timeline and the nav progress bar mirror. Corner and
-  edge positions (notifications, back-to-top, widget corners, `Edge`
-  drawers) and tooltip sides mean start and end; code blocks stay left
-  to right; an anchored popover lines up with its trigger's start edge.
-  See `gofastr docs i18n` → "Direction".
-- **Component defaults in the reader's language.** The default labels of
-  `ui.AvatarGroup`, `ui.ContentRow`, `ui.FilterChipBar`, `ui.Gallery`,
-  `ui.ListDetail`, `ui.NetworkRetryBanner`, `ui.StepRail`,
-  `ui.TableOfContents`, the sidebar drawer, `interactive.SectionMenu`
-  and `interactive.PhoneSheet` are phrases. Their configs (and
-  `ui.SidebarConfig`, `ui.AnimatedCounterConfig`, `ui.SliderConfig`,
-  `ui.JSONViewerConfig`, `ui.AnchoredRailConfig`) take a `Ctx` field;
-  `ui.Slider`'s and the headless range controls' value outputs,
-  `ui.JSONViewer`'s counts, `ui.AnchoredRail`'s item counts,
-  `ui.FilterRows`' row numbers, `ui.FileDropzone`'s size hint and the
-  admin process-module generations write the locale's digits. The
-  admin activity feed's hover time is in the reader's date format.
-- **Contracts rule GOFASTR1824** refuses a physical side in the design
-  system's CSS (`margin-left`, `left: 8px`, `text-align: right`, a
-  corner radius, an asymmetric four-value shorthand) where a logical
-  property exists. See `gofastr docs contracts`. The contract catalog
-  holds 80 rules.
-- **Pages outside the app shell, mail and desktop shells in the
-  reader's language.** `App.Start` negotiates the locale ahead of the
-  server wrappers and the setup wizard, so the setup wizard, the sign-in
-  gate, the service pages and the magic-link confirmation page speak it
-  and declare it with the new `i18n.DocLang(ctx)`. The deploy-skew
-  reload notice and the PWA offline page are phrases; the offline page's
-  `lang` matches its body. Password-reset, email-verification and
-  magic-link mail render under the requester's locale, and
-  `notify.Recipient.Locale` renders a notification in its recipient's.
-  New `i18n.Match(tr, tags...)` and `i18n.EnvLocale(tr)` pick a locale
-  with no request; `desktop.ShellContext` uses them for a shell's own
-  menus, About box, permission prompt, accelerator names and the
-  settings window's title; the settings window's number hints ("Between
-  1 and 180.") are phrases with the locale's digits. After a client-side
-  navigation, and on Back to a page reached that way, the runtime's own
-  words follow the page shown (`data-cui-strings`). An action's default
-  success toast says `runtime.done`, and a failed RPC shown in a text
-  signal reads "Request failed (500)" in the page's language, where it
-  read "Error: 500". See
-  `gofastr docs i18n` → "Beyond the page body".
-- **Generated apps translate.** Every word an app spec writes for a
-  reader is an `i18n.Phrase` declared at the top of the file that says
-  it, keyed `<app>.screens.<screen>.<slug>`, `<app>.chrome.<slug>` or
-  `<app>.auth.<code>`; field labels and enum values read the `entity.*`
-  keys through `i18nui`. Screens render with `RenderCtx(ctx)`, and the
-  header, footer and sidebar take the request context. The generator
-  writes `i18n.go`, whose `translatorOption()` loads `locales/<tag>.json`
-  and adds the `en-XA` pseudo-locale under `GOFASTR_PSEUDO_LOCALE=1`,
-  `i18n_test.go`, which runs `i18n.CheckCatalog` over every locale file
-  so `go test` fails on a stray key or a dropped `{{placeholder}}`,
-  and `locales/README.md`. It never writes a `<tag>.json`, so
-  `generate --force` keeps translations. `gofastr pack` reads each
-  phrase back as its English. Meridian's pseudo-locale switch is
-  `GOFASTR_PSEUDO_LOCALE` too. See `gofastr docs app-spec` →
-  "Translations".
-- **Meridian's screens speak Spanish.** Every word its screens and
-  chrome show is a phrase, from the marketing pages to the admin's
-  revenue report, and `locales/es.json` translates all of them; its
-  catalog test fails on a `meridian.*` phrase with no Spanish.
-- **The language in the URL.** `framework.WithLocalePrefixes()` serves
-  each catalog locale under its own path: `/es/pricing` is the pricing
-  screen in Spanish, the fallback locale keeps the plain paths, and
-  `/en/pricing` answers 308 to `/pricing`. The router strips the prefix
-  before matching, so routes and screens are written once. Links, form
-  actions, island and poll URLs and redirects in a `/es/` response gain
-  the prefix on the way out (`core-ui/urlprefix`); the runtime keeps
-  navigation inside a locale client-side, sends its own requests under
-  the page's prefix, and loads a new document when the locale changes.
-  Pages carry an `hreflang` alternate per locale plus `x-default`, the
-  sitemap lists each page once per locale, robots rules repeat under
-  every prefix, and `gofastr export` writes a tree per locale. A
-  one-off link to another language uses `i18n.LocalePath`. Boot refuses
-  it without `WithI18n`, beside `WithLocaleResolver`, and with a route under
-  a locale segment. Lower-level pieces: `i18n.PathLocales`,
-  `i18n.WithPathLocale`, `i18n.PathLocale`, `i18n.PathPrefix`,
-  `Router.PreRoute`, `urlprefix.Middleware` and
-  `UIHost.SetPathLocales`. App specs turn it on with
-  `app.locale_prefixes: true`; Meridian does, so its Spanish lives
-  under `/es/`. See `gofastr docs i18n` → "Locale in the URL".
-- **A language switcher.** `ui.LanguageMenu` lists every catalog locale,
-  each named in its own language (`i18n.LanguageName`: "Español",
-  "Português (Brasil)"), and links the current page in each. Its rows
-  are `rel="alternate" hreflang` links, which the runtime re-points at
-  the current page after each client-side navigation, so the menu can
-  live in a header or footer that stays on screen. Generated apps with
-  `app.locale_prefixes` put it in the marketing footer (sitefooter
-  gains a `Language` slot), and so does Meridian.
-- **Record ids name every key column.** `Entity.KeyColumns()` lists an
-  entity's primary-key columns, and crud reads, writes, upserts, the
-  keyset cursor's tiebreak, event payloads, audit `record_id`s and hook
-  ids all name a record through them. A string id is `entity.JoinKey` of
-  the key values (`entity.SplitKey` and `entity.RowKey` read it back),
-  which for a one-column key is the value itself, so nothing changes for
-  existing entities. `SplitKey` refuses any spelling of a composite id
-  but the one `JoinKey` writes (`a/b` names `a` and `b`; `%61/b` is
-  refused), so one record has one id. See `gofastr docs
-  entity-declarations` → "Record ids".
-- **Composite primary keys.** `EntityConfig.PrimaryKey: []string{"student_id",
-  "course_id"}` keys a table on several columns: each gets `NOT NULL` and
-  the table a `PRIMARY KEY (student_id, course_id)` constraint, with no
-  injected `id`. A raw `migrate.Table` marks several columns `PrimaryKey:
-  true` for the same key. Two versions
-  of one entity must declare the same key, and `Define` panics on a
-  composite key column that is `Hidden` or `NoQuery`, since the API could
-  not name its records. `ExportData` pages a composite key by row value,
-  and the manifest's `primary_key` joins its columns with commas.
-- **Composite keys over HTTP, MCP and the admin.** A composite-key
-  entity's record routes take one path segment per key column,
-  `/api/enrollments/{student_id}/{course_id}`, each value path-escaped,
-  and its state moves hang off that path. OpenAPI declares one string
-  path parameter per key column, `/api/llm.md` lists them, the MCP get,
-  update, delete and move tools take one argument per key column, and a
-  batch update item names its record by every key column, each in its
-  field's own type. entityui and
-  the admin link, read, edit, bulk-act on and export such records at
-  `<base>/<v1>/<v2>`; the create form sets the key columns and later
-  edits show them read-only. New: `crud.KeyPath`, `crud.TransitionPath`,
-  `crud.PathRecordID`, `CrudRouteOptions.Key`. A key value holding `/`
-  is escaped in its segment and reaches its screen as it reaches REST
-  and MCP: the screen router splits the escaped path and decodes each
-  segment, and a pattern redirect carries such a value as one segment,
-  with a `?`, `#` or (in a catch-all) `%` in it escaped, so it never
-  turns into a query or a fragment of the target.
-  The login `next=` from `auth.SessionPolicy` and the admin gate, the
-  stale-markup reload, and `cache.CacheMiddleware`'s key all use the
-  escaped path, so `/a%2Fb` and `/a/b` stay two pages.
-  New: `app.RoutePath` and `app.EscapeRoutePath`. See
-  `gofastr docs entity-declarations` → "Composite keys over HTTP and MCP".
-- **Composite keys in the generators.** An app spec entity takes
-  `primary_key: [student_id, course_id]`, and `gofastr pack` writes it
-  back. A record screen's `{id}` mounts as one segment per key column
-  (`/enrollments/:student_id/:course_id`), and the generated
-  `e2e_test.go` addresses the record by every key column. The typed
-  repository's `Get`, `Update`, `Delete`, `Exists` and `Transition`, the
-  Go client's record methods and moves, and the CLI's record verbs take
-  one argument per key column; the JS SDK takes an array of the values
-  (`api.enrollments.get([s, c])`), typed as a tuple in `client.d.ts`.
-  Each escapes a value into its own path segment the way
-  `entity.JoinKey` does, and `<Entity>ID(a, b)` spells the id that
-  batch deletes and lifecycle subscriptions use. `gofastr generate cli
-  --from-openapi` reads such an app's document: a body property named
-  exactly like a path parameter, as the key columns are in the PUT body,
-  takes no flag of its own. `seed.count` rows never repeat a key, and
-  the generator refuses a count an enum-only key cannot cover. A seed
-  reference (`"@currencies.label=Euro"`) resolves to the target's key
-  column rather than `id`. New:
-  `framework.JoinKey` and `framework.RowKey`. An entity keyed on `id`
-  keeps every generated signature. See `gofastr docs app-spec` →
-  "Composite keys (`primary_key`)".
-- **Join entities and three-way associations.** A foreign key has one
-  column per column of the key it references (`entity.CheckRelationKeys`):
-  a `belongs_to` checks its target, a `has_one` or `has_many` its source,
-  and a `many_to_many` needs one-column keys on both ends. An enrollments
-  entity keyed on
-  `(student_id, course_id)` with a `grade` column belongs to students and
-  courses, each side has many of it, and `students` can declare a
-  `many_to_many` to courses through it; `?include=`, nested filters and
-  `EagerLoad` work across all of them, and a three-column key does the
-  same for a three-way association. When a registered entity owns a
-  `many_to_many`'s pivot table, reads through the pivot apply its soft
-  delete and owner, tenant and read scopes, and boot refuses the
-  relation if that entity lacks either link column. A `cascade_write`
-  link inserts the pivot row through that entity's `belongs_to` scope
-  checks. When several
-  versions own the pivot and none is the source's version or
-  unversioned, the read is an error rather than a pick. A `cascade_write`
-  into a composite-keyed child is refused at boot. A key that is a
-  relation to an integer key holds that integer: ids, writes and
-  cascade links take it in canonical decimal on both dialects. New:
-  `entity.CheckRelationKeys`, `entity.PivotEntity`, `entity.ValueFields`,
-  `entity.RelationHoldsInt`, `crud.CrudHandler.WireKey`.
-  See `gofastr docs entity-declarations` → "Relations and composite
-  keys".
-- **Foreign keys to composite keys.** A relation names one column per
-  key column of the end it references:
-  `entity.BelongsTo("order", "orders", "order_store", "order_no")` lists
-  both in `Relation.ForeignKey`. The migrator emits one `FOREIGN KEY` over
-  the tuple and an index on it; boot refuses a column count that differs
-  from the key's, a repeated or undeclared column, a column typed
-  unlike its key column, and a column a transition of any declaration
-  over the table writes, at registration. `?include=`, nested filters, `EagerLoad`, the
-  record page's related tabs and the admin's related lists join on the
-  whole tuple. A write that sets some of the columns and not the others,
-  or nulls only some, is a 400 `validation.partial_foreign_key`, and the
-  scope check on a reference looks up the whole tuple as the row will
-  hold it: a column the write does not take from the body reads the
-  field's default or the caller's tenant on create and the stored value
-  on PATCH, an upsert checks both its insert and its conflict update,
-  and a write that cannot know such a column (the upsert's conflict
-  update, the bulk `UpdateAll`, a create through an `AutoIncrement`
-  column) refuses moving part of the reference with a 400
-  `validation.kept_foreign_key`; the upsert and a scoped `UpdateAll`
-  read the tenant and owner columns as the caller's. A tuple with a null column names no
-  row. The columns are spelled as their
-  fields are declared. An app spec
-  names the columns as a list, `foreign_key: [order_store, order_no]`.
-  A `cascade_write` over several columns and a `many_to_many` with a
-  composite-keyed end are refused at boot; link the latter through a
-  join entity. New: `entity.ErrForeignKeyShape`,
-  `migrate.ForeignKey.Columns`.
-- **Primary-key change migrations.** The schema diff detects a changed
-  key and emits it as destructive: Postgres swaps the key constraint,
-  SQLite rebuilds the table. Boot changes the key of an empty table only
-  and refuses a populated one, pointing at `gofastr migrate generate`; a
-  populated table with no primary key at all is refused the same way.
-  The snapshot records `primary_keys`. See `gofastr docs migrations` →
-  "Primary-key changes".
-- **`query.DeleteBuilder.Returning`.** A DELETE built with `query.Delete`
-  can end in `RETURNING` the deleted rows' columns, as an UPDATE already
-  could.
-- **`Matching` on `query.UpdateBuilder` and `query.DeleteBuilder`.**
-  `b.Matching("id")` builds the `SELECT id FROM <table> WHERE …` of the
-  rows the write would reach, with the same conditions and their
-  arguments.
+#### Fixes that may need a change in your app
 
-### Changed
-- **BREAKING: `EntityConfig.PrimaryKey` holds the key.** `Entity.PrimaryKey
-  string` is gone; set `EntityConfig.PrimaryKey []string` (nil means
-  `id`) and read `Entity.KeyColumns()`, or `Entity.KeyColumn()` where one
-  column is needed. `CrudHandler.PrimaryKey` is `[]string`, and a handler
-  that leaves it empty reads its entity's key. A raw `migrate.Table` with
-  several `PrimaryKey` columns no longer panics.
-- **BREAKING: `Relation.ForeignKey` is `[]string`.** It lists one column
-  per key column of the end it references, so a one-column relation is
-  `ForeignKey: []string{"author_id"}`; the `BelongsTo`, `HasOne` and
-  `HasMany` constructors are unchanged. `migrate.ForeignKey.Column` is
-  gone: name the local columns in `Columns`, `{Columns:
-  []string{"user_id"}, RefTable: "users"}`. The SDK schema hash of an app
-  with no composite foreign key does not change.
-- **BREAKING: a column name may not be another field's wire key.**
-  `Define` panics when one field's `WireName` is another field's column
-  name (`body_text` published as `content` beside a `content` column
-  published as `summary`): a body naming the column, as entityui's forms
-  do, wrote the other field.
-- **BREAKING: a key column is a string, text, image, file, integer,
-  enum, UUID or relation.** `Define` panics on a key column, `id` included, of type
-  `Float`, `Decimal`, `Bool`, `Date`, `Timestamp` or `JSON`, or one that
-  sets a `RawType` other than an integer type on an `Int` column. A record
-  id is the key's text, and those values have several spellings:
-  Postgres reads `2024-1-2` as the `DATE` keyed `2024-01-02`, and a
-  `CITEXT` or Postgres `UUID` column matches either case, so one row
-  answered to many ids. `App.View` with `Columns` panics on the same key,
-  and the admin's `Config.Entities` fails `Init` naming a raw table with
-  one; both skip `Define`, and `Entity.CheckRecordKey` is the check they
-  share.
-- **BREAKING: the saved-view delete route takes its id in the query.**
-  It is `POST <write base>/_views/_delete?id=<id>`, not
-  `.../_views/_delete/{id}`, which collided with a composite key's
-  record routes (`<write base>/{a}/{b}/_restore`). Mount
-  `SavedViewsHandler` at `POST <write base>/_views/_delete`; the admin
-  and entityui's delete form already use the new route.
-- **BREAKING: error helpers take phrases.** `handler.WrapError(code,
-  reason, err)` takes an `i18n.Phrase`; `handler.Fail(code, reason,
-  params)` builds one. `handler.ValidationError` and
-  `crud.NewValidationError` take `map[string][]schema.Violation`, and
-  `crud.ValidationError.Fields()` returns it. `handler.Error.Fields` is
-  now `Violations`, beside new `Reason` and `Params`.
-  `schema.ValidationResult.Errors` holds `[]schema.Violation` per field;
-  `Violation.Error()` is the old English message. `handler.WriteError`
-  takes the request (`WriteError(w, r, err)`) so it can answer in the
-  caller's locale. `handler.Errorf` is unchanged and sends its text as
-  written, with no code.
-- **BREAKING: refusal messages are phrases.** `decide.Block(status)`
-  drops its message; `decide.BlockWith(status, reason, params)` names
-  one, and `app.Decision` and `app.RenderResult` carry `Reason` and
-  `Params` instead of `Message`. `auth.WithBlock(status)` drops its
-  message; `auth.WithBlockReason(status, reason)` names one.
-  `print.AccessPolicy` returns `(status, i18n.Phrase)`. `rtc.HTTPError`
-  carries `Reason` and `Params` instead of `Message`.
-  `middleware.RateLimitConfig.ErrorMessage string` is
-  `Message i18n.Phrase`.
-- **BREAKING: query parsers answer with their own code.** A crud list
-  given a bad `?field_<op>=`, `?sort=`, `?where=`, `?filter=`,
-  `?include=`, `?fields=` or nested `?rel.field=` answers the parser's
-  message and code (`unknown filter "x"`, `unknown_filter`), where it
-  wrapped it in "invalid filters: ..." or "invalid query: ...". A bad
-  cursor keeps its "invalid cursor: ..." text and answers the decoder's
-  code (`cursor_format`). The `filter`, `dsl` and `pagination` errors
-  and crud's include, nested-filter, projection and cursor errors are
-  `*i18n.Error`; their `Error()` text is unchanged.
-- **BREAKING: `entity.Unique` says "is already in use"**, the same phrase
-  (`validation.unique_taken`) crud's conflict answer uses, where it said
-  "must be unique". `entity.Required` and `entity.Unique` write their
-  message in the context's locale.
-- **BREAKING: `i18nui` validation keys removed.** `TranslateValidation`
-  and the `ui.validation.*` keys (`KeyValidationRequired` through
-  `KeyValidationUnique`) are gone: validation messages are the
-  `validation.*` phrases, and a catalog translates them under that key.
-  The summary's `ui.validationSummary.title` and
-  `ui.validationSummary.problem` keys stay, as the
-  `i18nui.ValidationSummaryTitle` and `i18nui.ValidationProblem`
-  phrases. The
-  entity bulk, saved-view and override refusal keys
-  (`ui.entity.bulkNone`, `ui.entity.overrideDenied`, ...) move to
-  `entityui.*` phrases (`entityui.bulk_none`, `entityui.override_denied`)
-  whose placeholders use the double-brace spelling (`{{cap}}`,
-  `{{entity}}`).
-- **BREAKING: `i18nui` keys are phrases.** The `i18nui.Key` type, its
-  `Key*` constants, `Defaults`, `T`, `TVars`, `TVarsHTML` and `AllKeys`
-  are gone. Each key is now a phrase var named without the `Key` prefix
-  (`i18nui.KeyPaginationNext` is `i18nui.PaginationNext`); say it with
-  `.Text(ctx)` or `.Text(ctx, params)`, and use `i18nui.HTML` where
-  `TVarsHTML` took markup. The catalog keys are unchanged.
-- **BREAKING: placeholders are `{{name}}`.** Component phrases,
-  `headless.Strings` fields and `localentity.Messages` spell a
-  placeholder `{{name}}` where they spelled `{n}`, `{label}` or `%s`. A
-  catalog entry or a `Strings` value that still uses the old spelling
-  shows it literally.
-- **BREAKING: `ui.CheckStrings` and `ui.StringsRefusal` are removed.**
-  `i18n.CheckCatalog` checks every phrase, components included.
-- **BREAKING: smaller removals and signatures.**
-  `headless.Strings.MultiSelectRemoveLabel` is gone; the multi-select
-  chip's remove control uses `RemoveLabelled`, as the tag input does. `localentity.DefaultMessages` is
-  gone; an empty `Messages` field uses the `localentity.*` phrase.
-  `entityui.AccessDeniedTitle` is an `i18n.Phrase`, not a string
-  constant. `ui.ShortcutList(ctx, items)` and `uinoderender.New(ctx,
-  resolve)` take a context. `ui.LightboxConfig.Ctx` and
-  `ui.ConfirmActionConfig.Ctx` are gone: the mounted widget takes the
-  locale from each request.
-- **BREAKING: `print.Battery.PrintLink` takes the request context.**
-  `PrintLink(ctx, doc, params, label)`; an empty label is "Print" in the
-  reader's language.
-- **BREAKING: plural rules come from CLDR.** `i18n.PluralRule` and
-  `Translator.RegisterPluralRule` are gone; every locale CLDR knows has
-  its rule built in.
-- **BREAKING: the document language follows the request.**
-  `App.LangForPath(path)` is `App.LangFor(ctx, path)`, and
-  `UIHost.LangForPath` is `UIHost.LangFor(ctx, path)`: with no route
-  language set, `<html lang>` is the negotiated locale, where it was
-  the app's default. `App.SkipLabelForPath(path)` is
-  `App.SkipLabelFor(ctx, path)`, and the default skip label is the
-  `app.skip_to_main` phrase.
-- **BREAKING: numbers and dates in markup changed shape.** English
-  numbers now carry grouping (`4,820`, where `4820` was written), entity
-  timestamps read `Mar 5, 2026, 2:05 PM`, `ui.Ago` past a month writes
-  `Mar 5, 2026` where it wrote `2026-03-05`, and the admin's capped
-  count reads `10,000+` where it read `10k+`. A headless counter's value
-  span carries `data-cui-signal-mode="number"` and an animated counter
-  `data-hui-counter-to`. `headless.StepsProps` gains a `Strings` field.
-- **BREAKING: logical CSS.** Kit CSS that set `left`, `right`,
-  `margin-left`, `padding-right`, `border-right` and the like now sets
-  the logical property. An app override written with the physical
-  property still lands on a left-to-right page but hits the wrong side
-  on a right-to-left one; write the logical property instead.
-- **BREAKING: screen titles, descriptions and SEO take the request
-  context.** `app.ScreenTitler` is `ScreenTitle(ctx context.Context)
-  string`, `app.ScreenDescriber` is `ScreenDescription(ctx
-  context.Context) string`, `uihost.ScreenSEO` is `ScreenSEO(ctx
-  context.Context) uihost.SEO` and `uihost.ScreenSchema` is
-  `ScreenSchema(ctx context.Context) []seo.Thing`, so an OG title or a
-  JSON-LD description can be a phrase. Add the parameter to every
-  screen; `gofastr upgrade` names each one. `App.Register` reads titles
-  and descriptions once with a bare context, which gives the English. A
-  component still declaring a no-argument method panics at
-  registration, or at its first render when no registration sees it (a
-  `RenderAlt` result, a not-found or error body, `RenderScreen`): that
-  method compiles, but the page would lose its title or SEO without a
-  word. `app.RefuseRetiredScreenMethods` is the check, for code that
-  holds a component outside the router.
-- **BREAKING: battery text callbacks take a context.** `BodyTemplate`
-  on `auth.PasswordResetConfig`, `auth.EmailVerificationConfig` and
-  `auth.MagicLinkConfig` is `func(ctx context.Context, url string)
-  string`, and `auth.MagicLinkConfig.ConfirmPage` is `func(ctx
-  context.Context, d ConfirmPageData) []byte`. `desktop.PlanMenuBar` and
-  `desktop.PlanTrayMenu` take a context first, `Battery.OpenSettings`
-  takes one, and `desktop.WindowConfig.OnSettings` is `func(ctx
-  context.Context)`. `gofastr upgrade` names each callback still
-  written with the old signature.
-- **BREAKING: desktop menu, tray and preference words are phrases.**
-  `desktop.MenuItem.Title`, `desktop.Tray.Tooltip`,
-  `desktop.Preference.Label` and `desktop.Preference.Help` are
-  `i18n.Phrase`. The shell renders titles and the tooltip in the OS
-  language it already uses for its own menus; the preferences screen
-  and the `preferences` capability render label and help in the
-  request's language. `Tray.Title` stays a string: apps write a live
-  countdown there. `desktoptest` `ClickMenu` and `ClickTray` match a
-  title's English on every shell, the fake and the native drivers
-  alike, so a suite passes whatever language the machine is set to;
-  `desktop.MenuPlan` and `MenuItemPlan` carry that `English` beside the
-  drawn `Title`.
-- **BREAKING: setup wizard words are phrases.** `setup.Field.Label`,
-  `setup.Config.Title` and the new `setup.Step.Title` are `i18n.Phrase`;
-  the zero Phrase shows the field's or step's `Name`, or "Setup".
-- **BREAKING: `auth.ErrPasswordEmpty` and `auth.ErrPasswordTooShort`
-  are `*i18n.Error`.** `errors.Is` still matches them; their text is
-  "password is empty" and "password too short", without the `auth:`
-  prefix.
-- **BREAKING: admin, entityui and theme picker words are phrases.**
-  `admin.Page.Title`, `admin.Card.Title`, `admin.Link.Label`,
-  `admin.Metric.Label`, `entityui.Tab.Label`, `entityui.SidePanel.Title`,
-  `entityui.Action.Label` and `ui.ThemeChoice.Label` are `i18n.Phrase`,
-  drawn in the request's language. An extension whose label is the zero
-  Phrase shows its `Key`, as an empty string did. `gofastr upgrade`
-  names each field still set to a string.
-
-### Fixed
-- **A record page for a missing or hidden row answers 404.** entityui's
-  Record (a generated record screen, the admin record page) drew its
-  "Not found" state with a 200, while the JSON API gave the same caller
-  404. The page answers 404 now, on the full page, a client navigation
-  and a drawer, and so does a Create duplicating such a row. The status
-  comes from the new `app.SetStatus(ctx, code)`, which any component
-  can call while it draws; a screen's `ScreenStatusCode` still outranks
-  it. A drawer that gets the 404 drops the record's cached page before
-  it falls back to a navigation, so a deleted record never replays from
-  the screen cache. The record's `llm.md` and its negotiated markdown
-  (`Accept: text/markdown`) answer 404 too, and a static export skips
-  such a page and its `llm.md` the way it skips a 404 outlet. A screen
-  registered as a value, not a pointer, now renders its per-URL doc the
-  way its page does; it fell back to the route's pattern doc, which
-  never ran the render that sets the status. Every llm.md and negotiated
-  markdown answer now follows the page's steps: a resolver whose error
-  `Load` dropped, or an outlet declared `FallbackNotFound` that nothing
-  fills, answers 404 where it answered 200 with the screen's body, and
-  a region guard that redirects serves the withheld doc where it served
-  the screen's body. An exact route's `/llm.md` is built per URL, as the
-  static export already built it, not from the pattern doc, so a
-  `ScreenLoader` screen's doc carries its loaded content in place of
-  the placeholder line. The doc renders under its page's request and
-  route match, not the `/llm.md` URL's, so a list's record links point
-  at `/customers/7`, not `/customers/llm.md/7`, and a catch-all's
-  resolver reads `foo`, not `foo/llm.md`. The embed content route
-  keeps answering 200 with the not-found body, because the embed loader
-  mounts only a 2xx.
-- **`App.NoLLMMD` turns off every page doc.** On an app that set
-  `NoLLMMD`, every `llm.md` route stayed unmounted, but three places
-  still served or linked a doc: `Accept: text/markdown` under
-  `WithMarkdownNegotiation` got the page's doc, the default `/llms.txt`
-  linked `/llm-pages.md`, and a page's `Link` header advertised its
-  `llm.md` as a markdown alternate. The request now gets the HTML page,
-  `/llms.txt` lists no index, and the header names no doc, the last
-  also for a screen that sets its own `NoLLMMD`.
-- **An overlay's index link has one slash.** `/llm-pages.md` linked a
-  drawer or sheet registered at `/tools/` to `/tools//llm.md`; it links
-  `/tools/llm.md`, the route uihost mounts, as pages already did.
-- **Postgres text-to-integer retypes apply.** A column whose declared
-  type moved from text to an integer rendered
-  `ALTER COLUMN ... TYPE INTEGER` with no `USING` clause, which Postgres
-  refuses. The change casts the column now: numeric text converts, and
-  anything else fails the migration.
-- **App spec edit forms load their record.** An `entity_form` with
-  `mode: edit` PUT to a literal `{id}`, drew its fields empty, and could
-  not submit while a required field stayed blank. It renders the record
-  page now (`appUI.Record`, with `fields:` as `.Omit` of the rest), which
-  loads the record, keeps the key read-only and saves it. A record screen
-  whose route continues past `{id}` (`/posts/{id}/edit`) passes the
-  route up to `{id}` as the page's base, so Save lands on `/posts/<id>`
-  instead of `/posts/<id>/<id>`.
-- **`auto_generate: none` is no generation in an app spec.** The
-  generated form left the field out and seed rows skipped it, as if the
-  server filled it. Both read `none` the way the entity does now. Seed
-  rows also fill a field with no `type`, which is a string; a required
-  one left out aborted startup.
-- **The admin layout renders with no signed-in user.** Its account menu
-  panicked with "Avatar requires Name" when uihost's strict boot check
-  drew the layout with no one signed in; the menu is left out instead.
-- **Lists and records mounted at the root render.** entityui joined its
-  links as `base + "/" + id`, so a list or record whose base is `/`
-  built `//create` and `//42`, which the link guards refuse, and the
-  section drew "Couldn't load this section". Links join with one slash
-  now.
-- **entityui reads a field by its `WireName`.** crud returns a field
-  that sets `WireName` under that name, and entityui looked it up by the
-  field's `Name`, so lists, record screens, titles and exports drew it
-  empty, and a title column that sets one failed to render its link.
-- **An integer key has one spelling.** A record id for an integer key
-  column takes its value in canonical decimal only and binds it as an
-  integer. `/api/seats/01` named the row keyed 1, since both databases
-  coerce `"01"`, under an id a resource-aware Decider, asked about the
-  id string, did not recognise; it now answers 404, as do `+1` and `1.0`.
-  entityui's named CSV export (`_export.csv?_id=01`) reads ids the same
-  way, through the new `entity.KeyValues`.
-- **A record id matches its row's own spelling.** A key column whose type
-  the database chose, under a view's `SELECT` or an `Unmanaged` table,
-  can compare a second spelling equal: a Postgres `UUID`, `CITEXT` or
-  nondeterministic collation matches either case, a SQLite `NOCASE`
-  column too, and a `CHAR(n)` matches the value with or without its
-  padding. Every read and write by id on an `Unmanaged` entity now reads
-  back the key columns of the row the statement reached and keeps it
-  only when its own id, as `entity.RowKey` renders it, is the one asked
-  for; a write that reached another row fails and rolls back. A row
-  swapped in under another spelling between two statements is refused
-  the same way, and so is a write whose key equality matches several
-  rows (a SQLite `PRIMARY KEY (code COLLATE BINARY, …)` on a `NOCASE`
-  column); a delete on a SQLite virtual table checks its rows before it
-  runs, since SQLite cannot return rows from one. `/claims/550E8400-…/x` answers 404 for the row keyed in
-  lowercase, a `CHAR(5)` row answers to its padded id, and the media
-  check on an update reads the same row. entityui's bulk reads and named
-  exports drop a row whose own id was not asked for, and return each row
-  once.
-- **A raw `App.Table` has no CRUD.** `migrate.Table.ToEntity` left
-  `Exposure.CRUD` unset, which every reader takes as on, so the admin's
-  `AllEntities` listed a migration-only table with write routes and
-  `App.EntityCRUDMounted` reported routes that were never mounted. It
-  sets `CRUD` false now.
-- **entityui's record base ignores a trailing slash.** A record screen
-  with no `Base` at `/invoices/42/` based its links at `/invoices/42`.
-- **Deleting a saved view returns to the list.** The delete toasted
-  "View deleted" twice, once from the form and once from the handler's
-  toast header, and left the deleted view open on screen. It now toasts
-  once and navigates to the list without the view.
-- **`EagerLoad` joins on each entity's own key.** It assumed every parent
-  and every belongs_to or many_to_many target was keyed on `id`, so an
-  entity keyed on another column loaded nothing for those relations. It
-  now reads the key from the entity and the registry, and returns
-  `entity.ErrCompositeKey` for a composite one. Included and eager-loaded
-  rows also keep a mixed-case field (`Sku`) on Postgres, which reports
-  the folded column name (`sku`) the allow-list used to miss.
-- **A relation field to an integer key failed on Postgres.** Its column
-  was `TEXT`, and Postgres refuses a `TEXT` foreign key to an `INTEGER`
-  key, so the `CREATE TABLE` failed. The column now takes the target
-  key's integer type on Postgres, following a target key that is itself
-  such a relation; SQLite keeps `TEXT`. A write stores the reference in
-  canonical decimal (`"01"` becomes `1`), and a value that names no
-  integer is a 400 `not_integer`.
-- **`?include=` joined on `id`.** A `belongs_to` or `many_to_many`
-  include to a target keyed on another column loaded nothing; it now
-  joins on the target's key. Includes, nested filters and `EagerLoad`
-  also stopped quoting relation columns, so a mixed-case one
-  (`authorId`) matches the column Postgres folded when the unquoted DDL
-  created it.
-- **A nested include used the first hop's wire names at every depth.**
-  `?include=student.enrollments` renamed each enrollment's columns with
-  the student's `WireName`s and casing, not the enrollment's own. Each
-  hop now converts with its own target's.
-- **A child `AfterList` hook that replaced rows failed when the child's
-  key had a `WireName`.** The fold-back looked the key up under the
-  parent's casing of the column, while the included rows carry the
-  child's wire names, so it found no key. It now reads the child's.
-- **`EagerLoad` refused a `many_to_many` built with
-  `entity.ManyToMany`.** It validated `Relation.ForeignKey`, which a
-  many-to-many leaves empty, and failed with `invalid FK ""`.
-- **A generated SQLite rebuild migration had a partial `Down`.** The
-  rebuild has no inverse, but the other changes in the same file kept
-  theirs, so a rollback "succeeded" into a table matching neither schema.
-  A migration holding a rebuild now ships no `Down`.
-- **A screen policy can send a client-side navigation to another
-  site.** A policy redirecting to an absolute URL, an identity
-  provider's login for instance, answered the runtime's fetch with a
-  303. fetch follows that itself, the provider refuses CORS, and the
-  reader got a "could not load" toast and stayed put. uihost now names
-  the URL in `X-Gofastr-Document` on the partial and the whole-page
-  fetch, and the runtime loads it as a page after checking it is
-  http(s). A document load still gets the 303.
-- **Audit rows name records whose key column is not `id`.** The audit
-  trail's create and update rows always read an `id` column for
-  `record_id`, so an entity keyed on `user_code` logged its `id` column,
-  or nothing when it had none, while its delete rows and the Activity
-  tab used the `user_code` value. Every row now reads the key column,
-  under its `WireName`, its camelCase form, or its own name.
-- **`DBQueue` index names on long table names.** Postgres cuts
-  identifiers at 63 bytes, so with a table name of 62 or 63 bytes the
-  dequeue and lane indexes got the same name and the second was never
-  created. A name over the limit now ends in a hash of the table name.
-- **The bulk bar names a move in the reader's language.** It drew the
-  transition's declared English; it now reads the
-  `entity.<entity>.transitions.<key>` catalog entry, as the record page
-  does.
-- **The pseudo-locale covers entity labels.** Column headers, status
-  badges, view tabs and entity names fell back to plain English under
-  `i18nui.AddPseudo`'s tag, so overflow checks never measured them. Their
-  English fallback is now pseudo-localized there too.
-- **Bar chart labels stay inside their slot.** The wrap budget assumed
-  6.2px a character at 12px text; accented or capitalized labels run
-  wider and spilled into the next label or off the plot edge. Lines now
-  wrap at 7px a character with 4px of air between neighbours, and a
-  slot too narrow for four characters (12 bars at 320px) keeps fewer
-  instead of overflowing; the bar's `<title>` holds the full label.
-- **App spec screens never overwrite each other's file.** An entity's
-  screens all write `screen_<entity>_crud.go`, but the file-name check
-  read each screen's own name: it refused two screens of one entity
-  whose names differ only in case, and let a standalone screen named
-  "Posts Crud" replace the posts screens' file. It now checks the file
-  each screen writes, refuses two screens that share a name and so
-  would declare one Go type, and counts the `<entity>_create` screen a
-  `create: true` list adds in both checks.
-- **Sidebar sections stay current in a static export under a base
-  path.** `gofastr export` with a `BasePath` prefixed a link's href but
-  not its `data-cui-match-prefix`, so after the first client-side
-  navigation the section the link owns never read as current.
-
-### Security
-- **A blank reference skipped the belongs_to scope check.** A write
-  whose foreign key was the empty string was treated as naming no row,
-  so it could point at a row keyed on `''` that the caller cannot read.
-  Only a null reference skips the check now.
-- The repo builds with Go 1.27.3 (`toolchain go1.27.3` in go.mod, and in
-  the go.mod `gofastr init` writes; the `go 1.27.0` floor is unchanged).
-  1.27.3 fixes GO-2026-6809 in crypto/x509, which govulncheck reaches
-  through the SMTP sender's TLS handshake. Build apps with 1.27.3.
-- **A sensitive primary key stays out of the audit log's `record_id`.**
-  The default scrub dropped an `api_key` or `token` column from the
-  audit diff, but the same value went into `record_id` unchanged when it
-  was the record's key, on delete always and on create and update for a
-  one-word name. Without a `Redact` callback, a key whose column or wire
-  name the scrub treats as sensitive is now stored as `sha256:<hex>` on
-  every row, and the Activity tab hashes the id the same way to find
-  them. Rows written before the change keep the raw id and no longer
-  show in that tab. Create and update rows now strip control bytes from
-  `record_id` the way delete rows already did. The CRUD handler hands
-  its After hooks the record id it read from its own key columns
-  (`crud.AuditRecordIDFor`), so a key two API versions give different
-  wire names, even each other's, still names the right record, and a
-  key sensitive under any version's wire name is hashed.
-  `framework.AuditDigestID` tells a digest from a record id; the admin
-  audit page uses it so a digest is never looked up, and so never
-  titles or links a record whose own id is that digest string.
-
-## [0.93.0] - 2026-10-20
-
-**BREAKING** for generated clients, endpoints and SQLite decimals.
-`entities/client/client.go` and the generated CLI are rebuilt from
-`entities/` on every build, and only `custom.go` in the CLI is yours.
-Custom endpoints move to `gofastr.settings.yml` with a linked typed
-handler, `kiln freeze` writes them in that shape, and the Go client,
-JS SDK and CLI each gain a typed call for them. An `Endpoint` route now requires a signed-in caller unless it sets
-`Public`, which replaces `MCPPublic`. The `sdk` and `cli` settings
-entries take YAML lists and refuse unknown keys. On SQLite, a decimal
-column answers as a JSON string, as it already did on Postgres. The
-generated clients upload Image and File fields. v0.93.0 also adds HTTPS
-serving, `InTx` options, tracing spans for SQL, jobs and outbound HTTP,
-content-hash static URLs and admin email previews. `gofastr upgrade`
-lists each change.
-
-### Added
-- **Custom endpoints in `gofastr.settings.yml`.** An `endpoints:` entry
-  names an entity, a method, a path relative to the entity, and a linked
-  handler (`entities/refunds.go#RefundOrder`). `gofastr generate` reads
-  the handler's input and output types from the Go source and writes
-  `entities/endpoints.gen.go`, which registers the route with typed input
-  and output schemas. The Go client and SDK gain `c.RefundOrder(ctx, id,
-  client.RefundOrderRequest{...})`, the JS SDK `api.orders.refundOrder(id,
-  {...})` typed in `client.d.ts`, and the generated CLI
-  `orders refund-order <id> --flag ...`. OpenAPI documents path, query and
-  body inputs separately and the response as the returned entity schema,
-  the SDK docs site names the typed calls, and the SDK schema hash covers
-  the endpoints. Input fields travel by their
-  `handler.Bind` tags; generation refuses a name that collides with a
-  resource method, a state move or a CLI verb, and a return type the
-  client selection leaves out. `mcp: true` adds the MCP tool and
-  `public: true` serves anonymous callers. New `gofastr generate
-  endpoints` rebuilds only the registration. See `gofastr docs endpoints`.
-- **The generated clients upload files.** For an entity with an Image
-  or File field, the Go client and SDK gain `Create<Entity>WithFiles`,
-  `Update<Entity>WithFiles` and `Patch<Entity>WithFiles`, which take an
-  `<Entity>Files` struct of `*FilePart{Name, Body}` beside the write
-  struct, plus `DoMultipart` for any other multipart route. The JS SDK
-  sends a create, update or patch whose Image or File value is a `Blob`
-  as multipart, and `client.d.ts` types those fields `string | Blob`.
-  The generated CLI gains a file flag per such field, `--logo
-  ./acme.png` or `--logo -` for stdin. Every part goes by its column
-  name, which is what the server matches. Each client refuses, before
-  sending, a file over the server's 32 MiB per-file limit, a body over
-  its 64 MiB limit, and a `null`, which a multipart body cannot carry;
-  the Go client also refuses a field set in the body and sent as a
-  file. A JS batch refuses a `Blob`, since a batch sends JSON. Read-only
-  file fields get no upload slot or flag. See `gofastr docs sdk` and
-  `gofastr docs app-cli`.
-- **`App.EntityEndpoints` queues endpoints for an entity registered
-  later.** The next `App.Entity` or `TryEntity` call for that name merges
-  them into its config, so they pass the same route and MCP checks.
-  Calling it after registration panics, and `Start` fails while endpoints
-  wait on a name nothing registered. See `gofastr docs
-  entity-declarations` → Endpoints from another file.
-- **`gofastr pack` recovers `hooks`, `middleware`, `plugins`, `helpers`
-  and `endpoints`.** The first four come back from their wiring in
-  `app.go` and `main.go` plus the names and descriptions in `stubs.go`, so
-  a stub whose body you wrote still packs; endpoints come back from the
-  `endpoints:` section of `gofastr.settings.yml`, and the check counts a
-  linked handler file as hand-written. Pack also recovers nav icons,
-  `app.output_dir`, `paragraph` blocks and `entity_form` blocks.
-  `examples/ecommerce/app` packs with nothing unrecovered. When the
-  app's `.env` is missing, pack says the spec has no admin seed password
-  instead of leaving the check to report `app.go` and `main.go` as
-  changed. See `gofastr docs app-spec` → Packing.
-- **`App.InTx` takes transaction options.** `framework.TxIsolation(level)`
-  sets the isolation level and `framework.TxReadOnly()` makes writes
-  fail. The SQLite driver ignores the read-only flag, so on SQLite the
-  transaction runs on its own connection with `PRAGMA query_only` set,
-  cleared before the connection goes back to the pool. A nested `InTx`
-  given options returns `framework.ErrTxOptionsNested` without running.
-- **Content-hash URLs for static files.** `host.AssetURL("/logo.svg")`
-  returns `/logo.svg?v=<hash>` for a file in the static directory or
-  static FS, and the host serves a request at the file's current hash
-  with `Cache-Control: public, max-age=31536000, immutable`. A plain or
-  stale URL keeps the old behavior, and `gofastr dev` still serves
-  static files `no-store`. A path with no file behind it comes back
-  unchanged.
-- **Email previews in the admin.** `admin.Config.EmailPreviews` lists
-  the app's mails, each with a `Render` func that builds it from sample
-  data. `/admin/emails` shows a tab per mail with its subject, text body
-  and HTML body; the HTML loads in a frame from `/admin/_email/<name>`,
-  served under a `sandbox` CSP with no scripts. A render error or panic
-  draws a generic notice and logs the error's type.
-- **`html.IFrame`.** An `<iframe>` with a required `Src` and `Title`,
-  sandboxed by default: an empty `Sandbox` applies every restriction, and
-  `Unsandboxed` is the named opt-out. `ExtraAttrs` cannot set `src`,
-  `srcdoc`, `sandbox` or `title`. An iframe inside `ui.AspectRatio`
-  now draws the kit's hairline border instead of the browser's inset one.
-- **The app can serve HTTPS.** `framework.WithTLS` takes certificate
-  files (read again when they change, so a renewal needs no restart),
-  `AutoCert` for Let's Encrypt over TLS-ALPN-01, or a caller-built
-  `*tls.Config`. TLS 1.2 is the minimum and HTTP/2 is offered over TLS;
-  a config returned by `GetConfigForClient` below TLS 1.2 is raised to
-  it. The startup banner, the first-run setup link and the local run
-  record use `https://` URLs.
-- **`framework.WithHTTPProtocols`** passes an `http.Protocols` to the
-  server, for HTTP/2 without TLS (h2c with prior knowledge) behind a
-  proxy. Unset, the server keeps net/http's default.
-- **Spans for SQL, queue jobs and outbound HTTP.** `tracing.OpenDB`
-  (package `core/tracing`) opens a database whose statements and
-  transactions each get a client span, with literals in `db.query.text`
-  replaced by `?` (backslash escapes in Postgres `E'...'` strings and in
-  MySQL strings included, and double-quoted text on SQLite and MySQL). `tracing.Transport` wraps an `http.RoundTripper` with a
-  client span per request; it sends no `traceparent` unless given
-  `tracing.PropagateTraceContext()`. Handler calls on `MemoryQueue` and
-  `DBQueue` run under a `process <job type>` consumer span, and the
-  webhook battery's default delivery client uses the tracing transport.
-  A failed call's span records the error's type, never its message.
-
-### Changed
-- **BREAKING: an app spec's `endpoints:` entries are `gofastr.settings.yml`
-  endpoints.** Each takes `name`, `entity` (required), `method`, a `path`
-  relative to the entity's route (`{id}/publish`), a `handler` link
-  (`entities/posts_endpoints.go#PublishPost`), `description`, `mcp` and
-  `public`. `generate app` merges them into the settings file, writes each
-  linked handler as a typed stub that answers 501 until you write it, and
-  writes `entities/endpoints.gen.go` and the client calls; it no longer
-  writes `http.HandlerFunc` stubs into `stubs.go` or `Router().Handle`
-  lines into `app.go`. An entity's own `endpoints:` list is refused with
-  the move to make. `gofastr upgrade` finds both spellings. A route with no
-  entity belongs in owned Go (`fwApp.Router().Handle`). `--add` merges a
-  fragment's endpoints into the settings file, and its `--json` report
-  lists the settings file and the rebuilt `endpoints.gen.go` and
-  `client.go` under a new `updated` key instead of `skipped_existing`. See
-  `gofastr docs app-spec` → Custom endpoints.
-- **BREAKING: `kiln freeze` writes endpoints in the settings shape and
-  refuses what has none.** Entity and scaffold endpoints freeze to the
-  top-level list with a relative path and an
-  `entities/<entity>_endpoints.go#<Name>` link. A world route, a scaffold
-  endpoint with no entity, one whose path sits outside its entity's route
-  (`/<table>/…`), or one that repeats another's route stops the freeze,
-  naming it; delete it and register the route in
-  owned Go after generation. See `gofastr docs kiln`.
-- **`entity_detail` refuses `text:` and `fields:`.** The record page draws
-  the entity's `display:` block, so both were accepted and never rendered.
-- **BREAKING: `Endpoint` routes require a signed-in caller unless the
-  endpoint sets `Public`.** The HTTP route answers 401 with no user on the
-  request and sends `Cache-Control: no-store` when gated. Public or not,
-  it refuses with 403 a cross-site write a plain HTML form could send (no
-  `Content-Type`, urlencoded, multipart or `text/plain`). Before, an
-  endpoint's HTTP route had only the middleware the app put in front of
-  it, while its MCP twin already required a user. OpenAPI marks every
-  endpoint operation but a `Public` one with the security schemes.
-  `Endpoint.MCPPublic` is
-  renamed `Public` and now opens both doors. `gofastr upgrade` lists every
-  endpoint and each `MCPPublic`. See `gofastr docs entity-declarations`.
-- **BREAKING: the generated CLI and `entities/client` are rebuilt from
-  `entities/`.** `gofastr generate cli` writes `*.gen.go` files that say
-  DO NOT EDIT; every run rebuilds them, removes the ones the entities no
-  longer produce (a dropped entity, a deselected verb) and keeps
-  `custom.go`, the one file that is yours. `customCommands` there can
-  replace `login` and `logout` too. A second run no longer needs
-  `--force`. A `cli` entry in `gofastr.settings.yml` (keys `binary`,
-  `api_prefix`, `from_openapi`, the lists `only` and `exclude`, and
-  `verbs`, one list or a map from entity to its list) makes plain
-  `gofastr generate` and `gofastr build` rebuild the CLI; such a run
-  rewrites only changed files and prints nothing when the CLI is current.
-  `gofastr generate cli` reads the same entry, flags winning key by key,
-  and a run no entry drove prints the entry to paste. The `main.gen.go`
-  header no longer repeats the flags.
-  New `gofastr generate client` rebuilds `entities/client/client.go`, and
-  `gofastr generate`, `gofastr build`, `--watch` and `generate app --add`
-  run it whenever that file exists, so the client follows a new entity or
-  field. The first run on a CLI from an earlier release removes its old
-  `.go` files and stops on any you edited; an edited `client.go` from an
-  earlier release is left alone with a warning. Move the edits into
-  `custom.go` or another file of package `client`, then run the generator
-  once with `--force`. `gofastr upgrade` lists both. See `gofastr docs
-  app-cli` and `gofastr docs codegen`.
-- **BREAKING: the `sdk` entry in `gofastr.settings.yml` reads `only`,
-  `exclude` and `targets` as YAML lists.** A comma string such as
-  `only: posts,comments` is refused with the list spelling
-  (`only: [posts, comments]`); before, `targets` as a string was dropped
-  without a word. An unknown key or a value of the wrong type fails
-  `gofastr generate`, `gofastr build` and `gofastr generate sdk` with the
-  entry named, where it used to be ignored. `gofastr upgrade` finds the
-  comma strings. See `gofastr docs sdk`.
-- **A nested `App.InTx` runs under a savepoint.** Called inside another
-  transaction, `InTx` used to join it outright, so an error it returned
-  left its writes in place and, on Postgres, a failed statement aborted
-  the whole transaction. It now rolls its own writes back to a savepoint
-  on error and leaves the outer transaction usable; on success the
-  savepoint is released and the writes commit with the outer owner.
-  Events from CRUD writes inside a rolled-back savepoint are dropped.
-  A savepoint whose release fails is rolled back too.
-- **`framework.SetupRunner.SetupURL` takes the scheme.** It is now
-  `SetupURL(scheme, addr string)`, so the setup link the app prints is
-  `https://` when the app serves TLS. A custom runner adds the argument.
-
-### Fixed
-- **A decimal column reads back as a string on SQLite.** OpenAPI and the
-  generated clients type `schema.Decimal` as a string, and Postgres
-  returns one, but SQLite gives a `DECIMAL` column numeric affinity, so
-  every read there answered `12.5`. The Go client could not decode such
-  a row at all. Every CRUD read, included relation rows and
-  `GroupCountAll` groups among them, now answers `"12.5"`.
-- **A multipart write stores no file for a column it cannot set.** A
-  file part named after a read-only or hidden Image or File field was
-  saved to storage, and then the write skipped the column, so nothing
-  referenced the object; a caller could repeat it to fill the disk. The
-  part is ignored now, as the write ignores a value for that column.
-- **`App.Shutdown` during boot always stops the server.** A `Shutdown`
-  that ran while `Start` was still booting could miss the server `Start`
-  was about to adopt, and `Start` then served forever. `Start` now sees
-  any earlier `Shutdown` and returns.
-- **`ui.CodeBlock` with `Wrap` breaks long tokens.** A URL or hash longer
-  than the line ran past the block's edge; it now wraps.
-
-## [0.92.0] - 2026-10-19
-
-**BREAKING** for the CLI and project files. GoFastr has one concept for
-generated code, code generation, and `gofastr.yml` is the app spec it
-generates from. Every generator runs as `gofastr generate <name>`:
-`gofastr generate app [spec]` replaces `--from`. One
-`gofastr.settings.yml` replaces `gofastr.codegen.yml`,
-`gofastr.contracts.yml` and `gofastr.isolation.yml`, and an old file
-makes its reader refuse and name the section to move it to.
-`kiln/freeze.BlueprintYAML` is renamed `AppSpecYAML`. `gofastr upgrade`
-lists each change. v0.92.0 also stamps a provenance marker on generated
-files, makes `gofastr pack` name what it could not recover, and adds
-`gofastr unmount` and `gofastr remount` to copy a gofastr package into
-the app and back.
-
-### Added
-- **Generated files say who made them and whether you edited them.**
-  The built-in generators stamp a provenance marker at the top of each
-  file with a comment syntax (not JSON or binary files), in that syntax:
-  `//gofastr:generated generator=app kind=scaffold version=v0.92.0 sum=…`.
-  The sum covers the rest of the file, so an edit shows. A scaffold
-  generator that finds files in its way says which generator and version
-  wrote them and how many were edited before it refuses. `--force` lists
-  only the marked files edited since they were generated, so an untouched
-  file from an older template no longer counts as an edit; a file with no
-  marker is still listed when it differs from its replacement. A derived generator
-  (`sdk`, `styles`, the codegen config) warns before it rebuilds an
-  edited file and names the source to change instead; the codegen
-  manifest records a sum per file for this. `gofastr verify` counts
-  marked files by generator and version and warns about edited derived
-  files. The checked-in `*.gen.go` style files carry the marker now.
-  An owned style sheet's marker is not style: `gofastr gen styles`
-  embeds and hashes the sheet without it, and GOFASTR1814 compares the
-  same bytes, so a sheet the app generator stamps stays current.
-  See `gofastr docs codegen`.
-- **`gofastr pack` says what it could not recover.** After packing, it
-  regenerates the app from the packed spec in memory and compares each
-  Go file at the app root and directly under `entities/` with the file
-  on disk, ignoring CRLF line endings and a byte order mark. It lists
-  hand-written files it left out of the spec, files it could not read
-  (a symlink, no read permission), and every file the spec generates
-  differently or that is missing from the app, with the reason the
-  provenance marker gives (edited since generated, untouched but still
-  different, no marker) and the part of the spec the file carries. A
-  file an older gofastr release wrote is not blamed on pack alone. The
-  notes and pack's errors go to stderr when the spec goes to stdout.
-- **`gofastr unmount <package>` copies a gofastr package into the app;
-  `gofastr remount <package>` goes back.** Unmount copies the package
-  and the packages under it from the gofastr version go.mod requires
-  into `unmounted/<package>` (or `--out`), rewires the module's imports
-  to the copy and records it in a new `unmounted:` section of
-  `gofastr.settings.yml`. It refuses a package that imports gofastr
-  internals, or that a package outside the module imports (another
-  gofastr package, a plugin), and names the importers. Each Go file of the copy carries the
-  provenance marker with a new `source=` field, and each package gets an
-  `unmounted.gen.go` whose `init()` registers the copy with the new
-  `core/unmounted` package: `App.Unmounted()` and the `app_unmounted`
-  MCP tool report the copies a binary was built with. Remount rewires
-  the imports back, deletes the copy and its entry, and refuses a copy
-  edited, added to or trimmed since unmount unless `--force`. `gofastr
-  verify` warns when a copy is older than the gofastr release go.mod
-  requires (with the upstream diff link), when an entry has no files and
-  when a marked copy is not listed; `gofastr upgrade` and `gofastr audit
-  deps` list the copies, and upgrade never changes them. GOFASTR2002
-  (hand-rolled battery) stays quiet on a copy of that battery. See
-  `gofastr docs unmount`.
-
-### Changed
-- **The blueprint is now the app spec.** GoFastr has one concept for
-  generated code, code generation, and the `gofastr.yml` app description
-  is the app spec it generates from. The CLI, errors and docs say "app
-  spec"; `gofastr docs blueprints` is now `gofastr docs app-spec` and the
-  tutorial is `gofastr docs tutorial-app-spec`, with no alias for the old
-  names. The YAML format and flags are unchanged. Newly generated code
-  behaves the same; its comments say app spec and its toast stack is
-  named `app-toasts`. Apps already generated need no change.
-  **BREAKING**: `kiln/freeze.BlueprintYAML` is renamed `AppSpecYAML`,
-  with the same input and output.
-- **BREAKING: every generator runs as `gofastr generate <name>`, and
-  `gofastr generate app [spec]` replaces `--from`.** The spec defaults
-  to `gofastr.yml`; `--out`, `--force`, `--add`, `--dry-run` and `--json`
-  work as before. Generators come in two kinds. Scaffold generators
-  (`app`, `entity`, `screen`, `package`, `cli`) write code you own, once.
-  Derived generators (`sdk`, `styles`) rebuild DO NOT EDIT code on every
-  run. Plain `gofastr generate`, which `gofastr build` and `--watch`
-  call, runs only the codegen config, and the config lists derived
-  generators and extensions: a scaffold entry there is an error naming
-  the command to run instead. A `styles` entry, with optional
-  `config.patterns`, now runs `gofastr generate styles` after the other
-  generators. Plain `gofastr generate` refuses arguments it does not
-  know, where it used to drop them, and `--watch` no longer watches an
-  app spec. `gofastr generate --help` lists the generators by kind.
-- **BREAKING: one settings file, `gofastr.settings.yml`, replaces
-  `gofastr.codegen.yml`, `gofastr.contracts.yml` and
-  `gofastr.isolation.yml`.** It sits at the project root with one
-  top-level section per reader: `codegen`, `contracts`, `isolation`.
-  Each reader looks for it from its start directory up to the project
-  root (`go.work`, `go.mod` or `.git`) and never past it. The app spec no
-  longer carries these sections: a `codegen:`, `contracts:` or
-  `isolation:` key in `gofastr.yml` is an error that names the settings
-  file. An old file found where a reader looks makes that reader refuse
-  and name the section to move it to, so a relaxation or a disabled
-  setting never drops away unnoticed. `gofastr generate --config` and
-  `gofastr verify --config` take a settings file, and `gofastr init`
-  writes `gofastr.settings.yml`. `gofastr upgrade` reports each old file.
-  `codegen.HasCodegenSection` and `contracts.ConfigFileNames` are gone;
-  `core/settings` (`settings.Find`, `File.Section`) reads the file.
-  See `gofastr docs settings`.
-- **`gofastr generate package <name>` records its copy as unmounted.** The
-  chrome package copy carries the unmount marker and an
-  `unmounted.gen.go`, and lands in the `unmounted:` section of
-  `gofastr.settings.yml`, so verify, upgrade and `gofastr remount` handle
-  it like any other copy. Each copy is its own entry, so two binaries
-  can still carry their own copy of one package.
-
-### Fixed
-- **`gofastr validate` no longer fetches webfonts.** It rendered the app
-  to catch codegen errors and fetched the theme's fonts from Google on
-  the way; the render it checks now skips the fetch.
-- **Affected selection sees tests that read other packages' files.** A
-  test file declares what it reads with `//gofastr:test-reads <pattern>`:
-  a `dir/` prefix, a base name such as `*_test.go` or `package.json`, a
-  root-anchored path such as `/README.md`, a repo-relative glob where
-  `**` spans directories, or `importers:<import path>`. The last matches
-  a change in any package that imports the path directly, and any changed
-  `.go` file that names it now or named it at the base (a nested module,
-  a deleted file, a dropped import) or names it in a build-excluded file
-  of a changed package. `cmd/affected` selects the package when a changed
-  file matches. Only a `//` comment declares; a raw-string fixture line
-  does not. A pattern that can never match, such as `./README.md`, is an
-  error, as is a directive with no space before its patterns. A file a
-  package's `//go:embed` patterns cover now selects that package, even
-  inside a nested package and even once deleted:
-  an app generator template edit under `cmd/gofastr/packages/` used to select
-  neither the generator nor the gates that run it. The tests that read
-  outside their package now declare those inputs, found with the new
-  `scripts/test-reads-audit.sh`. The script records each file a test
-  binary opens through Go's test log and fails on one whose change would
-  not select its reader; reads by a subprocess or a build-tagged test
-  stay outside what it sees. CI runs it weekly. Before this, a hand-booted Chrome
-  added in another package never selected the launch-allowance gate, and
-  one reached main that way. `core-ui/runtime`'s repo-tree gates moved to
-  `core-ui/runtime/internal/treegate`, so a change to a registry caller
-  selects that small package instead of the runtime's browser suite.
-- **`laxenvelope` names a strict package's own types to its importers.**
-  A package that strict-decodes a type it declares, the way core/mcp
-  decodes its `Request`, now exports that type in its strictness fact, so
-  an importer decoding the same type through `json.Unmarshal` is
-  reported. Unexported types count too: an importer reaches one through
-  an exported constructor. The fact left all of them out before, and it
-  reached only direct importers, so a package holding the type through
-  a third package's accessor went unchecked.
-
-## [0.91.0] - 2026-10-19
-
-**BREAKING** for generated code. The generated Go HTTP client and Go SDK
-make optional `<Entity>Input` fields pointers, and the generated typed
-repository writes through `<Entity>Input` and `<Entity>Patch` instead of
-the model struct. Regenerating changes call sites; the compiler names
-each one. A field named `input`, `patch` or `move`, or `<enum>_value`
-next to an enum, now fails `gofastr generate`: its column var meets one
-of the new type names. v0.91.0 also gives generated repositories typed
-moves and enum values, lets the sidebar drawer and the TOC phone sheet
-take a localized close label, carries page metadata through client-side
-navigation, protects stored files with owner-only ACLs on Windows, and
-makes affected tests replay from Go's test cache.
-
-### Added
-- **Localized close labels.** `ui.SidebarConfig.DrawerCloseLabel`
-  names the sidebar drawer's dismiss button, and `MountSidebarFunc`
-  resolves it per request. `ui.TOCConfig.CloseLabel` and
-  `interactive.PhoneSheetConfig.CloseLabel` do the same for the TOC's
-  phone sheet. Empty keeps the English default.
-- **Select options carry extra attributes.** `ui.SelectOption.ExtraAttrs`
-  and `headless.Option.ExtraAttrs` add per-option metadata such as `lang`
-  or a short display label. The control keeps `value`, `selected` and
-  `disabled`.
-- **Sidebar groups nest at any depth and show a `Count`.** Every level
-  uses the same disclosure and current-link contract, and the `Count`
-  slot renders on a group's label as well as a link's.
-- **`app.AreaSpec.Contents`** keeps a route area addressable for swaps
-  without adding a box, so a sticky header inside it still composes.
-- **`ui.ComponentCSS` and `ui.WithComponentCSS`** collect the CSS for the
-  framework controls a document renders, for a standalone page with no
-  UI host: the first returns it for an external stylesheet, the second
-  inlines it.
-- **`storage.LocalStorage` and `upload.LocalStorage` have `Close()`.** It
-  releases the pinned directory handle, which otherwise stops Windows
-  from removing the storage directory. Call it at shutdown, after
-  readers from `Get` and `GetRange` are closed.
-- **CI builds the module on Windows** with `CGO_ENABLED=0`.
-- **The typed repository runs moves.** An entity with `States` gets one
-  `<Entity>Move` constant per move and `Repo.Transition(ctx, id, move)`,
-  which calls `CrudHandler.RunTransition`. System moves are included,
-  since Go code is the caller they exist for.
-- **Generated enum fields carry typed values.** An enum field with
-  declared values gets `<Entity><Field>Value` and one constant per value
-  (`PostsStatusDraft`). The model, the write shapes and the column take
-  that type: the new `framework.NewEnumColumn[T]` builds a column whose
-  `Eq`, `Neq` and `In` accept only `T`. A value that has no identifier
-  form, or whose constant name another name in the file already uses,
-  gets no constant and is listed in a comment.
-- **`make bench-smoke` runs every benchmark once.** It covers the
-  packages `cmd/affected` selects, with `-benchtime=1x` and Postgres
-  skipped, and CI runs it after the test step, so a benchmark that
-  stops working now fails the build.
-
-### Changed
-- **SQL fragments and route gates cost fewer allocations per request.**
-  `core/query` returns a clean identifier or fragment as is instead of
-  building a `strings.Replacer` for it each time, and `core/router`
-  computes a route's gate key once at registration instead of on every
-  request.
-- **`gofastr verify` skips directories whose name starts with `_`**, the
-  same ones `go build ./...` ignores and a directory `//go:embed` leaves
-  out. Nothing there ships, so its findings were noise.
-- **A disk-backed `core/static.Handler` opens its directory per request.**
-  It used to hold one `os.Root` for its lifetime, which pinned the
-  directory on Windows and kept serving it after a replacement. The
-  handler resolves symlinks once, when it is built. Each request reopens
-  that resolved path and checks it is still the directory the handler
-  started with. A directory replaced at that path answers 404, so create
-  a new handler to serve it. After a symlink flip, the old handler keeps
-  serving the old target while it exists. The UI host's disk-backed
-  static files work the same way.
-- **The Timeout middleware answers 504 when a buffered handler finishes at
-  or after its budget**, whichever of the handler and the timer the
-  middleware sees first. A handler that finished exactly at the deadline
-  got a 200 or a 504 depending on that order. One that finishes before
-  the deadline keeps its response.
-- **Owner-only files get a protected owner-only ACL on Windows**, where
-  Unix modes mean nothing: `battery/storage`,
-  `core/upload`, data export directories, harness session stores and
-  bundles, the isolation data directory, desktop app state, and the
-  kiln journal. ACL changes stop at the storage root, even when two
-  spellings of it differ only in letter case.
-- **`gofastr init` keeps the CLI's Go requirement.** The generated
-  `go.mod` uses the release's minimum Go version and preferred toolchain
-  even when the `go` on PATH is older, and `init .` keeps a higher
-  requirement already in `go.mod`, `toolchain default` included. A
-  project name must also start with a letter or digit.
-- **Navigation opens every ancestor of the current link.** Active-link
-  handling opens each enclosing disclosure in that navigation (not an
-  enclosing site menu), updates a button-dialect group's `aria-expanded`
-  and panel, compares canonical URL pathnames so a Unicode href matches
-  its encoded form, and recomputes the selection when a lazy drawer
-  opens. A current sidebar link wins over a saved closed state.
-
-### Removed
-- **Widget roots no longer carry `data-hydrate`.** Nothing read the
-  attribute. `Widget.Render` emits `data-widget`, plus `data-behavior`
-  when the component has actions.
-
-### Fixed
-- **Affected tests replay from the cache instead of re-running.** On an
-  unchanged tree a second `make test` re-ran 14 packages (75 s), and CI
-  replayed none of 158 packages from its restored cache.
-  Tests read files the suite itself rewrites: the coverage manifests in
-  the module's `.gofastr/`, the blueprint gates' scratch packages inside
-  `examples/<name>/`, the `.env` the pack tests wrote into
-  `examples/meridian/`, the SQLite files the blog, spa and api-tour
-  examples created in their own directories when the livereload test
-  booted them (they ignored `DATABASE_URL`; they read it now), and the
-  `.git` directory, which framework/isolation stats and every repo
-  walker's root listing carries. Any `go build` a test ran inside the
-  repo stamped VCS data by running git, which moved `.git`'s mtime.
-  `cmd/affected` now points `GOFASTR_AXE_COVERAGE_DIR` at a per-checkout
-  directory in the user cache and adds `-buildvcs=false` to the wrapped
-  command's `GOFLAGS`, the embedcheck mutation checks edit fixtures in
-  the loader's overlay rather than on disk, the gates generate under a tracked
-  `_scratch/blueprints/` without touching its listing, the pack tests
-  read a copy, repo walkers skip `_` directories, and isolation reads
-  `.git/HEAD` instead. The git hooks drop the `libexec/git-core` entry
-  git puts at the front of PATH, which every test that runs `go` or
-  `git` records, so a hook's sweep replays what `make test` ran. A
-  second local sweep now replays all 282 packages in 7 s. CI stamps each
-  file with an mtime derived from its content
-  (`scripts/content-mtimes.sh`), restores the coverage manifests with the
-  test cache, since a replayed package records nothing, and a second run
-  of the test step must replay every package
-  (`scripts/test-cache-replay.sh`). The blueprint gates that `go run` the
-  generator list its in-module sources as inputs (`internal/testinputs`),
-  so a generator change re-runs them instead of replaying a stale pass.
-- **`gofastr verify` reads the semantic-coverage manifest from
-  `GOFASTR_SEMANTIC_COVERAGE_DIR` or `GOFASTR_AXE_COVERAGE_DIR` when one
-  is set.** Tests and servers already wrote it there, while verify kept
-  reading the project root, found no manifest, and skipped every coverage
-  rule.
-- **The typed repository stores false, 0 and "".** `Create` and `Update`
-  marshalled the model struct, whose `omitempty` value fields dropped
-  zero values: an update could never clear a field, and a create could
-  not override a non-zero default. Writes now take `<Entity>Input`
-  (`Create`, `BatchCreate`, `FirstOrCreate`; every field but a required
-  one with no default is a pointer) and `<Entity>Patch` (`Update`,
-  `BatchUpdate`; every field a pointer), and return the stored row.
-  Neither carries an `auto_generate` column, and the patch leaves out
-  the owner and tenant columns, which an update never sets. A
-  `cascade_write` relation keeps its children: `PostsInput.Comments`
-  takes `[]CommentsInput`, and `PostsPatch.Comments` takes
-  `[]PostsCommentsNested`, a `CommentsPatch` plus the `ID` of the child
-  to update. Entity files generated before this keep the old repo until
-  regenerated.
-- **The generated Go client's create and PUT send zero values.** Its
-  `<Entity>Input` had the same `omitempty` value fields, so
-  `CreatePosts` could not send `published: false` over a `true` default.
-  Fields are now pointers, except a required field with no default.
-  Its patches also drop `auto_generate`, owner and tenant columns.
-- **The JS SDK and `/openapi.json` stop requiring defaulted fields.** A
-  required field with a default may be left out of a write, and the
-  server takes the default. The `client.d.ts` `Input` marks it optional,
-  and the create and PUT request schemas leave it out of `required` (the
-  response schema keeps it). Update bodies in both, and the `d.ts`
-  `Patch`, no longer offer the owner field or the `multi_tenant` tenant
-  column, which an update never sets, and `Input` no longer offers an
-  `auto_generate` column.
-- **`CancelTask` can no longer lose to the handler it cancels.** It
-  canceled the run's context before storing CANCELED, so a handler that
-  completed on wake stored COMPLETED first and the client got -32002
-  for a task it had asked to cancel. The cancel now halts the local
-  run, which refuses the run's writes, then stores CANCELED, then wakes
-  the run, so neither a handler that completes on wake nor one writing
-  in a loop can beat it. A `SendMessage` waiting on the run answers
-  CANCELED rather than its stale WORKING copy, and a subscriber gets
-  the CANCELED event even when the handler returns before the cancel
-  publishes. The cancel's store calls are bounded by the store timeout,
-  so a stalled database fails the cancel instead of holding the run.
-- **56 framework benchmarks ran again.** Their requests had no session,
-  so generated CRUD answered 401 before the handler body ran, and the
-  POST/PUT body helper ended its input with an error other than
-  `io.EOF`. The fixtures now stamp a user, mount CRUD through
-  `App.CrudHandler`, and switch off the test-binary-only markup scan
-  and render diagnostics, so they time what a deployed app runs.
-  `BenchmarkT7_FilteredList_NetHTTP` now runs the same COUNT query and
-  selects the same columns as the generated list it is compared with.
-- **The benchmark docs carry current numbers.** `benchmarks.md` has
-  the 2026-10-18 binary sizes, build and dev RAM, and Tier 7 gaps, and
-  drops the cgo note (the SQLite driver is pure Go); `perf-results.md`
-  opens with a v0.90.0 snapshot ahead of the v0.26.0 one.
-- **The runtime-size docs state the core's real gzip size**: 14,176 B
-  at level 6 and 16,426 B at level 1, which is 2,090 B past the 14 KiB
-  congestion window. They said 12.3 KB. Page metadata on navigation
-  (below) accounts for 519 B of the level-6 figure.
-- **Page metadata follows client-side navigation.** A navigation payload,
-  and the cached copy a Back replays, carries the destination's `lang`,
-  page `<meta>` and alternate links, inert until the runtime applies
-  them, so a static area no longer keeps the previous page's language.
-- **Theme preferences follow other tabs.** The color-scheme runtime
-  listens for its storage keys, and going from an explicit scheme back to
-  auto keeps following the OS setting.
-- **Widget openers mirror the widget.** Every opener of a widget updates
-  `aria-controls` and `aria-expanded` when it opens and closes.
-- **The plugin host waits for deferred adapters.** Its broker scanned
-  before parser-deferred adapter scripts registered; it now waits for
-  them, and still starts at once when injected after `DOMContentLoaded`.
-- **An option-only Markdown fence keeps its title.** A fence whose info
-  string is only options, such as `title="notes.txt" showLineNumbers`,
-  read the title as the language and dropped the filename. An info
-  string whose first word is a `key=value` option or a `{...}` block is
-  now all metadata, and `ui.Markdown` renders the title, numbering and
-  highlights itself. A bare first word such as `showLineNumbers` still
-  reads as the language.
-- **A framed `CodeBlock` no longer repeats its ID.** The caller's ID stays
-  on the root, and the body and copy target use `<ID>-code`.
-- **`gofastr verify` and `gofastr upgrade` skip a static export with a
-  custom name.** They read its exported framework CSS as authored UI and
-  reported it as ownerless.
-- **An entity event stream acknowledges after its listeners are
-  installed.** The `: subscribed <entity>` comment went out first, so a
-  write published right after it could miss the stream.
-- **An RPC success toast finishes before its navigation**, including when
-  the feedback module has to load first. A form submitted again during
-  that wait keeps the older request from navigating.
-- **Line endings no longer change results on Windows.** The CSP linter's
-  comment directives, the docs compile-directive scan and the headless
-  golden comparisons accept CRLF, and `.gitattributes` checks text out
-  with LF.
-- **A macOS bundle zipped on Windows keeps its executables runnable.**
-  The zipper sets execute modes under `Contents/MacOS`, which Windows
-  cannot report, and closes the output before removing a failed archive.
-- **An entityui job lease can resume at its exact expiry**, and a
-  released lease no longer waits for another clock tick before a retry.
-
-## [0.90.0] - 2026-10-18
-
-**BREAKING.** `router.Param` panics on a wildcard name its route does
-not declare, so a handler that read a misspelled name and carried on
-with `""` now answers 500. v0.90.0 also adds gauge, scatter and
-heatmap charts, a `gofastr verify` rule for permission names nothing
-registers, and a layout overlay under `gofastr dev`.
-
-### Added
-- **`style.DefaultDarkColors()` returns the canonical dark palette.**
-  `framework/ui/theme.Default` reads it, and so does the contracts
-  checker, which no longer links `framework/ui`.
-- **`framework/testkit/cssweight` weighs the CSS a page ships.**
-  `cssweight.Measure` fetches a page over HTTP and reports the raw and
-  gzip size of its `<style>` elements and linked stylesheets, so an
-  app's test can cap CSS per page. It resolves sheets against
-  `<base href>`, and a redirect, a non-200 answer or an `@import` is an
-  error rather than a number. Meridian and the docs site now fail
-  their tests when a page ships more than 17 KiB of gzipped CSS, or
-  less than 1 KiB, which means its stylesheets went missing; the
-  heaviest pages today sit at about 15.5 KiB.
-- **`ui.Gauge` draws one reading against a range.** It's a semicircle
-  SVG dial on an ARIA `meter`, so a screen reader announces the label and
-  `ValueText` ("CPU, 73%"). `Bands` color the arc by where the reading
-  falls, for example green from 0, amber from 70, red from 90. A
-  reading outside `Min`–`Max` pins the arc to the nearer end, and NaN
-  or Inf shows the charts' empty state. The reading's text scales with
-  `Size`. Meridian's Revenue page shows the share of payments that went
-  through on one.
-- **`ui.ScatterChart` plots points on two numeric axes**, one color per
-  series. Both axes round out to steps of 1, 2, 2.5 or 5 × 10ⁿ, across
-  zero when the data does, and tick labels keep as many decimals as the
-  step needs (past 1e9, or under a step of 1e-9, as many significant
-  digits: 7.5e+299, not 7.500000000000005e+299). The legend wraps at the right edge. A point with a NaN or
-  Inf coordinate is skipped. Each point's `<title>` names its series,
-  label and coordinates. The gallery shows seats against MRR for two
-  plans.
-- **`ui.Heatmap` shades a grid of values** in four strengths of one
-  palette color, from the lowest value to the highest. A NaN cell draws
-  empty and its title says "no data". A row label past 17 characters
-  ends in an ellipsis, and a grid too wide for `Width` widens the chart
-  instead of clipping. `Values` must match `Rows` × `Cols`, or it
-  panics. Meridian's Revenue page counts payments by method and status
-  on one.
-- **A `ui.Card` with an `ID` names its heading `<ID>-title`,** so a
-  chart inside the card can pass that id as `LabelledBy` and read as a
-  named image. Meridian's Revenue charts and the gallery's chart demos
-  are named this way.
-- **`entityui.UI.CountInt`** is `Count` as an `int`, under the same read
-  gate and scope, for figures a host computes with.
-- **GOFASTR1904 flags a checked permission the app never registered.**
-  Once an app calls `RolePolicy.Register`, `gofastr verify` checks every
-  permission name in an entity `Access` block, `CrossOwnerRead`,
-  `ReadScopeConfig.Unrestricted`, a transition or action `Permission`,
-  and the arguments of `RequirePermission`, `Can`, `CanResource` and
-  `CanResourceExact` against the names registered in the same binary,
-  and suggests the nearest one. It reads literals and package-level
-  constants, including another package's (`perms.PlansWrite`). A typo
-  there compiled before and denied every role granted the intended name. The
-  contract catalog holds 79 rules.
-- **A layout layer under `gofastr dev`.** Alt+Shift+L draws the page's
-  layout layers, slots, outlets, areas, owned-style scopes, islands
-  and widgets as labelled outlines. It also marks every box that
-  scrolls, and every element that runs past the viewport (skipping
-  ones inside a scroll box, a clip or a fixed drawer), with a legend
-  that says when the page scrolls sideways. It draws over open
-  popovers and modal dialogs, such as a phone sheet or a confirm. The
-  on/off choice survives reloads. Served at `/__devlayout.js` only in dev;
-  `GOFASTR_DEV_LAYOUT=0` turns it off. See
-  [dev-livereload](framework/docs/content/dev-livereload.md#layout-layer).
-
-### Changed
-- **`router.Param` panics on a name its route does not declare.**
-  `Param(r, "idd")` on `/posts/{id}` returned `""`, the same as an empty
-  value, and the handler carried on; now the request fails with a 500
-  through the recovery middleware, naming the route and the wildcard. A
-  request with no pattern, built by hand with `SetPathValue`, is not
-  checked. `handler.Bind` still leaves a `path:` field the route does
-  not declare at zero, so one input struct can serve `POST /users` and
-  `PUT /users/{id}`.
-- **The Timeout middleware reuses its response buffers.** It holds each
-  response until the handler returns, and it used to grow a new buffer
-  for every request: about 260 KB allocated and 36 µs spent to send a
-  96 KB page, against 2 KB and 4 µs now. Once the handler has returned
-  or panicked, a write or `Hijack` through its response writer fails
-  with an error and a late `WriteHeader` or `Flush` does nothing, instead of
-  reaching a buffer that may belong to the next request or a response
-  net/http has already finished. This holds for streamed responses too.
-- **GOFASTR1808 judges colour fallbacks in design-system code.** A
-  `var(--color-*, …)` or `var(--tk-*, …)` fallback must be the token's
-  hex for its scheme, in any case or the short form: the dark value
-  inside a dark-scheme rule or `@media` block, the light value
-  elsewhere. A keyword such as `currentColor` passes; `rgba()`, a named
-  colour or another hex does not. Owned styles stay unjudged, since
-  their colours follow the app's theme. `battery/desktop/ui` checks
-  its own against its per-platform theme in its tests.
-
-### Fixed
-- **A late answer to an older form submit no longer undoes the newer
-  one.** A form with no `data-cui-rpc-signal` has no abort, so two quick
-  submits raced: a slow refusal landing after a newer success painted
-  its errors, and a slow success cleared a newer refusal's errors or
-  reset what the user had typed since. Only a form's newest request now
-  touches the page, whether the form or a button inside it sent it.
-- **`gofastr init` writes GoFastr's `go` and `toolchain` lines.** The
-  scaffolded `go.mod` carried whatever `go mod init` wrote, the local Go
-  version (`go 1.25.5` in one report), below the `go 1.27.0` the
-  framework needs.
-- **`gofastr init` refuses Windows device names.** `con`, `nul`, `aux`,
-  `prn`, `com0`–`com9` and `lpt0`–`lpt9` passed the name check; on
-  Windows `os.Stat("nul")` succeeds, so `init nul` reported "already
-  exists". They are refused on every OS, so a project made on Linux
-  still checks out on Windows.
-- **Colour fallbacks name the current palette.** About 350 across
-  `framework/ui`, `framework/uihost`, `core-ui` and the batteries still
-  named the colours from before the contrast pass, such as
-  `var(--color-danger, #DC2626)` where the theme declares #B91C1C, or
-  a translucent `rgba(0,0,0,0.1)` border. They only render on a page
-  with no theme CSS, where the section menu's #A1A1AA text failed AA on
-  white, but a reader took them for the token's value.
-  `battery/desktop`'s now match its macOS theme.
-- **A hovered secondary `ui.BackToTop` keeps its strong border in dark
-  mode.** A dark-scheme block restated the base rules' tokens, and
-  because it came later it reset the hover border to `--color-border`.
-  The block is gone; the theme's dark palette already flips the tokens.
-- **A chart's empty state keeps its `ID`.** `ui.BarChart`,
-  `ui.LineChart` and `ui.PieChart` dropped the host's `ID` when they had
-  no data to draw, so a link or test selector aimed at the chart found
-  nothing in exactly that state.
-- **A long bottom sheet scrolls on a phone.** `touch-action: none` sat
-  on the sheet root, which is its own scroller, so a finger had no pan to
-  perform and the list never moved. It now sits on the drag handle only,
-  where a drag down still closes the sheet.
-- **A wide Markdown table scrolls sideways in its own box.** `ui.Markdown`
-  wraps each table in a focusable `.fui-markdown__table` scroll box and
-  caps each column at 70% of it, so a table wider than a phone no longer
-  runs past the page or gets clipped by a column that hides overflow.
-- **A `uihost` served on its own answers `/__livereload.js`.** Its pages
-  linked the livereload client under `gofastr dev`, but only
-  `framework.NewApp` registered the route, so a host served directly or
-  mounted on a router built by hand got a 404 and never reloaded.
-  `UIHost.Mount` now registers the dev script routes on the router it
-  mounts on.
-
+- Config fields with repeated `min` or `max` tags now enforce the strictest
+  bounds. A float value or string length that passed only because a later tag
+  was looser now fails `Load`. Check the configured value against the strictest
+  bounds, or update the tags to match the range you intend to accept.

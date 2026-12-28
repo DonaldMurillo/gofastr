@@ -3,33 +3,33 @@ package registry
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 )
-
-// A data block is an inert JSON document a package hands every page
-// head: <script type="application/json" id="<id>">…</script>. It is
-// how an optional package gives its browser module server-declared
-// data without the host importing the package. core-ui/localdb's
-// schema rides one: a host that never links localdb emits nothing, and
-// its binary never carries localdb's code.
-//
-// The host (core-ui/widget's manifest scripts, framework/uihost's
-// head) emits every registered block, sorted by id, on live pages and
-// in export mode. A block whose function returns nil is skipped.
 
 type dataBlock struct {
 	id string
 	fn func() []byte
 }
 
+const dataBlockIDPattern = `^gofastr-[a-z0-9-]{1,56}$`
+
+func isValidDataBlockID(id string) bool {
+	rest, ok := strings.CutPrefix(id, "gofastr-")
+	if !ok || len(rest) == 0 || len(rest) > 56 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 var (
-	dataBlocks  = map[string]dataBlock{}
-	dataBlockID = regexp.MustCompile(`^gofastr-[a-z0-9-]{1,56}$`)
-	// The ids the kernel and the host emit themselves; a registered
-	// block under one would be a second element the runtime never
-	// reads, or the one it reads in place of the real one.
+	dataBlocks           = map[string]dataBlock{}
 	reservedDataBlockIDs = map[string]bool{
 		"gofastr-signals": true, "gofastr-signals-partial": true,
 		"gofastr-signals-page":    true,
@@ -41,14 +41,10 @@ var (
 	}
 )
 
-// RegisterDataBlock registers fn as the source of the data block id.
-// id is "gofastr-" plus lowercase letters, digits and '-'. fn returns
-// JSON (or nil for nothing to emit) and runs at render time, so it
-// sees declarations made after registration. Registering an id twice
-// panics.
+// RegisterDataBlock registers fn, run at render time, as the JSON source of block id.
 func RegisterDataBlock(id string, fn func() []byte) {
-	if !dataBlockID.MatchString(id) {
-		panic(fmt.Sprintf("registry.RegisterDataBlock: id %q must match %s — it is an element id the runtime looks up", id, dataBlockID))
+	if !isValidDataBlockID(id) {
+		panic(fmt.Sprintf("registry.RegisterDataBlock: id %q must match %s — it is an element id the runtime looks up", id, dataBlockIDPattern))
 	}
 	if fn == nil {
 		panic("registry.RegisterDataBlock(" + id + "): fn must be non-nil")
@@ -64,13 +60,9 @@ func RegisterDataBlock(id string, fn func() []byte) {
 	dataBlocks[id] = dataBlock{id: id, fn: fn}
 }
 
-// DataBlocksHTML renders every registered data block as an inert
-// <script type="application/json"> element, sorted by id. Every "<" is
-// written as \u003c: that covers "</script>" and also "<!--", which
-// puts the HTML tokenizer into a state that swallows the rest of the
-// page. A "<" in valid JSON can only sit inside a string, where
-// \u003c reads back as the same character.
+// DataBlocksHTML renders every registered data block as inert JSON script elements.
 func DataBlocksHTML() string {
+	Prepare()
 	mu.Lock()
 	blocks := make([]dataBlock, 0, len(dataBlocks))
 	for _, id := range slices.Sorted(maps.Keys(dataBlocks)) {

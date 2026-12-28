@@ -1,0 +1,30 @@
+primitive: tools.analyzers.fieldtypeswitch
+summary: The vet analyzer that requires a switch on schema.FieldType or schema.AutoGenerate to name every constant or carry a default, so a new field type cannot fall through a switch unseen.
+code:
+  - internal/analyzers/fieldtypeswitch/
+invariants:
+  - id: fires-on-a-partial-switch
+    rule: A tagged switch on a FieldType or AutoGenerate type declared in a package named schema is reported, with the missing names, when it names fewer than all of that type's exported constants and has no default.
+    enforced_by:
+      - test: internal/analyzers/fieldtypeswitch.TestFieldTypeSwitch
+  - id: full-or-defaulted-switches-are-quiet
+    rule: A switch that names every constant, or has a default, is not reported.
+    enforced_by:
+      - test: internal/analyzers/fieldtypeswitch.TestFieldTypeSwitch
+  - id: only-schema-enums
+    rule: A type of the same name declared in a package not named schema is not checked.
+    enforced_by:
+      - test: internal/analyzers/fieldtypeswitch.TestFieldTypeSwitch
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/fieldtypeswitch.TestFieldTypeSwitch
+decisions:
+  - id: constants-read-at-analysis-time
+    date: 2026-11-29
+    status: accepted
+    decision: The constant set is read from the schema package when the analyzer runs.
+    rejected:
+      - option: List the field types in the analyzer.
+        why: A list here would need updating with every new type, the exact step the rule exists to stop people forgetting.
+    upholds: [fires-on-a-partial-switch]

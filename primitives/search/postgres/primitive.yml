@@ -1,0 +1,41 @@
+primitive: search.postgres
+summary: The Postgres full-text backend over one table with a stemmed tsv column, a trigger-filled unstemmed tsv_prefix column and weighted fields.
+code:
+  - battery/search/postgres.go
+docs:
+  - framework/docs/content/search.md
+invariants:
+  - id: language-is-allow-listed
+    rule: NewPostgres refuses a Language outside ^[a-z_]+$, and the table name passes query.SafeIdent.
+    enforced_by:
+      - test: battery/search.TestPostgresHostileConfigRejected
+  - id: query-parsed-in-the-index-language
+    rule: The tsquery is parsed with the configured regconfig, the one the tsv column was built with, never the database default.
+    enforced_by:
+      - test: battery/search.TestPostgresLanguageStemming
+  - id: punctuation-ends-a-word
+    rule: Text and weighted fields reach to_tsvector, in Index and in the tsv_prefix trigger, with the punctuation that Postgres's parser keeps inside an address, host, path, version, decimal or tag turned into spaces, because queryTerms splits the query there; a row indexed by an older build keeps its words until it is indexed again.
+    enforced_by:
+      - test: battery/search.TestSearchMatchParity
+      - test: battery/search.TestSearchRankParityInPunctuatedText
+      - test: battery/search.TestPostgresKeepsWordsOfOlderRows
+  - id: weighted-non-string-is-an-error
+    rule: Index returns an error for a present weighted field whose value is not a string.
+    enforced_by:
+      - test: battery/search.TestPostgresWeightedNonStringRefused
+  - id: index-names-fit-63-bytes
+    rule: Index names are cut or hashed to Postgres's 63 bytes, and a table whose base+"_tsv_idx" cut at 63 bytes names an index released builds made keeps it.
+    enforced_by:
+      - test: battery/search.TestPostgresLongTableIndexes
+      - test: battery/search.TestPostgresKeepsReleasedTsvIndex
+      - test: battery/search.TestPgRelNameFitsAndDiffers
+  - id: old-vectors-are-split-again
+    rule: The comment on tsv_prefix says how a table's vectors were split. A table that already had tsv_prefix gets tsv and tsv_prefix written again as Index writes them today, for every row whose tsv_prefix is set, in batches by id that end when no id is left to pick, so a document indexed before a change to gluedPunctuation answers the queries a new one does. No row is emptied first, so a search between two batches finds every document; a start cut short begins again at the first row.
+    enforced_by:
+      - test: battery/search.TestPostgresResplitsOldVectors
+  - id: backfill-runs-until-no-row-is-left
+    rule: ensurePrefixColumn fills tsv_prefix in batches until a probe finds no unfilled row, so a batch another replica emptied does not end it early.
+    enforced_by:
+      - test: battery/search.TestPostgresBackfillOutlastsLostBatch
+      - test: battery/search.TestPostgresBackfillLeavesTableOpen
+      - test: battery/search.TestPostgresPrefixBackfillsOldTable

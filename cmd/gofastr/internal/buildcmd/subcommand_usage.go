@@ -4,19 +4,17 @@ import (
 	"fmt"
 )
 
-// subcommand_usage.go collects the short --help usage blocks for the
-// subcommands whose --help is routed in by main.ownsHelp. Each begins with
-// the `Usage: gofastr <cmd>` line that TestSubcommandHelpIsCommandSpecific
-// keys on; keep that anchor when editing.
-
 func printBuildUsage() {
-	fmt.Println(`Usage: gofastr build [--no-generate] [--no-a11y] [--no-embed-check] [--no-contracts] [--allow-unverified-embeds] [--pkg=<path>] [-o=<output>]
+	fmt.Println(`Usage: gofastr build [--no-generate] [--no-a11y] [--no-embed-check] [--no-contracts] [--allow-unverified-embeds] [--pkg=<path>] [-o=<output>] [--ldflags=<flags>]
+       gofastr build --target=browser|cloudflare [--check] [--env-file=<path>] [flags above]
 
-Runs the project-root codegen extension protocol (if gofastr.settings.yml has
-a codegen: section), go vet, the static accessibility + .ui.go hydration-sandbox lints,
-the embed-surface server-action gate, the contract gate (gofastr verify), then go build.
+Run from the project root. Build runs codegen for a codegen: section,
+an existing entities/client, or app endpoints. It then runs go vet,
+the accessibility and .ui.go hydration-sandbox lints, the embed-surface
+server-action gate, the contract gate (gofastr verify), and
+go build -trimpath -ldflags="-s -w".
 
-Screen apps need a current gofastr audit seo --url <origin> result.
+Run gofastr verify before building a screen app to refresh public page checks.
 Set GOFASTR_SEO_URL to audit a running app during the build.
 
 --no-generate             skip the codegen step
@@ -25,5 +23,15 @@ Set GOFASTR_SEO_URL to audit a running app during the build.
 --no-contracts            skip ordinary contract findings (pending deferrals still block)
 --allow-unverified-embeds keep proven violations fatal but downgrade a surface the analyzer cannot follow
 --pkg=<path>              package to compile (default .); e.g. --pkg ./cmd/server
--o=<output>               binary output path (default bin/server); --output= also works`)
+-o=<output>               binary output path (default bin/server); --output=<output> also works
+--ldflags=<flags>         extra linker flags for native builds, appended to -s -w (merged with any -ldflags in GOFLAGS; incompatible with --target and --check)
+--target=browser          compile to WebAssembly and write the static files that run the
+                          app in the browser alone, to dist/browser or the -o directory
+                          (experimental, not supported yet)
+--target=cloudflare       compile to WebAssembly and write a Cloudflare Worker, to
+                          dist/cloudflare or the -o directory (experimental, not
+                          supported yet)
+--check                   with --target: only report the packages that cannot work there
+                          and a Worker over Cloudflare's size limit
+--env-file=<path>         with --target=browser: the app's environment. Anyone can read it`)
 }

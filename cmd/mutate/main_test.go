@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/cmd/mutate/guardmut"
 )
 
 // classify is the part of this tool that was wrong first: the original read
@@ -214,20 +218,16 @@ func TestClassifyIsNotFooledByApplicationLogOutput(t *testing.T) {
 			want:   caughtStatus,
 		},
 		{
-			name:   "a genuine compile error",
-			output: "# github.com/x/y\n./a.go:9:2: undefined: thing\nFAIL\tgithub.com/x/y [build failed]\n",
-			want:   brokenStatus,
+			name: "a test failure whose logs carry a build-failure header and diagnostic",
+			output: "# github.com/x/y\nfile.go:1:2: undefined: thing\n" +
+				"--- FAIL: TestThing (0.00s)\nFAIL\tgithub.com/x/y\t0.2s\n",
+			want: caughtStatus,
 		},
-		{
-			name:   "a compile error reported without the build-failed marker",
-			output: "# github.com/x/y\n./a.go:12:6: declared and not used: cond\n",
-			want:   brokenStatus,
-		},
-		{
-			name:   "a package-level FAIL with no per-test line still counts as caught",
-			output: "FAIL\tgithub.com/x/y\t0.21s\n",
-			want:   caughtStatus,
-		},
+		// The remaining compile-error and bare-FAIL shapes are pinned
+		// byte-for-byte by TestClassifyDistinguishesFailureFromNotRunning;
+		// this test keeps only the cases its name promises: compiler-ish
+		// words in APPLICATION LOG OUTPUT must not masquerade as a
+		// compile failure.
 	}
 	for _, c := range cases {
 		got, err := classify(exit, c.output)
@@ -341,7 +341,7 @@ func TestRestoreSetIsSafeUnderConcurrentUse(t *testing.T) {
 // it broke. This tool rewrites source files in place, so a mis-parsed file set
 // is the one failure it must refuse before doing any work.
 func TestPackageFilesRejectsAMultiPackagePattern(t *testing.T) {
-	_, _, err := packageFiles("github.com/DonaldMurillo/gofastr/cmd/...")
+	_, _, err := packageFiles(context.Background(), "github.com/DonaldMurillo/gofastr/cmd/...")
 	if err == nil {
 		t.Fatal("a wildcard matching several packages must be refused, not parsed")
 	}
@@ -355,7 +355,7 @@ func TestPackageFilesRejectsAMultiPackagePattern(t *testing.T) {
 // The single-package path still resolves, and the directory it returns is a
 // directory rather than the first source file.
 func TestPackageFilesResolvesOnePackage(t *testing.T) {
-	dir, files, err := packageFiles("github.com/DonaldMurillo/gofastr/cmd/mutate")
+	dir, files, err := packageFiles(context.Background(), "github.com/DonaldMurillo/gofastr/cmd/mutate")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,6 +373,111 @@ func TestPackageFilesResolvesOnePackage(t *testing.T) {
 			t.Errorf("file %q is not a Go file", f)
 		}
 	}
+}
+
+func TestPackageFilesIncludesCgo(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("GOWORK", "off")
+	t.Setenv("CGO_ENABLED", "1")
+	if err := os.WriteFile("go.mod", []byte("module example.test/native\n\ngo 1.27\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("native.go", []byte("package native\nimport \"C\"\nfunc value(x C.int) int { return int(x) }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, files, err := packageFiles(t.Context(), ".")
+	if err != nil || len(files) != 1 || files[0] != "native.go" {
+		t.Fatalf("cgo package files = %v, %v", files, err)
+	}
+}
+
+func TestModuleDirInWorkspace(t *testing.T) {
+	root, want := moduleWorkspace(t)
+	t.Chdir(want)
+	pkg, source := workspacePackage(t, want)
+	if got, err := moduleDir(t.Context(), pkg); err != nil || got != want {
+		t.Fatalf("moduleDir = %q, %v, want only %q", got, err, want)
+	}
+	checkPackageMutation(t, root, "./second/pkg", pkg, source)
+	checkPackageMutation(t, pkg, ".", pkg, source)
+}
+
+func TestMutationInReplacedModule(t *testing.T) {
+	root, want := moduleWorkspace(t)
+	pkg, source := workspacePackage(t, want)
+	t.Setenv("GOWORK", "off")
+	for _, tc := range []struct{ from, replacement string }{
+		{root, "./second"},
+		{filepath.Join(root, "first"), "../second"},
+	} {
+		mod := "module example.test/caller\n\ngo 1.27\nrequire example.test/second v0.0.0\nreplace example.test/second => " + tc.replacement + "\n"
+		if err := os.WriteFile(filepath.Join(tc.from, "go.mod"), []byte(mod), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		checkPackageMutation(t, tc.from, "example.test/second/pkg", pkg, source)
+		t.Run("only caller in workspace", func(t *testing.T) {
+			work := filepath.Join(tc.from, "go.work")
+			if err := os.WriteFile(work, []byte("go 1.27\nuse .\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GOWORK", work)
+			checkPackageMutation(t, tc.from, "example.test/second/pkg", pkg, source)
+		})
+	}
+}
+
+func moduleWorkspace(t *testing.T) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	for _, name := range []string{"first", "second"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/"+name+"\n\ngo 1.27\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := filepath.Join(root, "go.work")
+	if err := os.WriteFile(work, []byte("go 1.27\nuse (\n ./first\n ./second\n)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", work)
+	return root, filepath.Join(root, "second")
+}
+
+func workspacePackage(t *testing.T, want string) (string, string) {
+	t.Helper()
+	pkg := filepath.Join(want, "pkg")
+	if err := os.Mkdir(pkg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const source = "package pkg\nfunc choose(x int) int { if x > 0 { return 1 }; return 0 }\n"
+	for name, content := range map[string]string{
+		"root_test.go":  "package second\nimport \"testing\"\nfunc TestRoot(t *testing.T) {}\n",
+		"pkg/p.go":      source,
+		"pkg/p_test.go": "package pkg\nimport \"testing\"\nfunc TestBoth(t *testing.T) { if choose(1) != 1 || choose(-1) != 0 { t.Fatal(\"wrong branch\") } }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(want, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return pkg, source
+}
+
+func checkPackageMutation(t *testing.T, from, pattern, pkg, source string) {
+	t.Helper()
+	t.Run(pattern, func(t *testing.T) {
+		t.Chdir(from)
+		opts := options{file: "p.go", timeout: time.Minute}
+		if code := runPackage(t.Context(), pattern, opts, newRestoreSet()); code != 0 {
+			t.Errorf("mutation from %q exited %d, want both mutants caught", from, code)
+		}
+		if got, err := os.ReadFile(filepath.Join(pkg, "p.go")); err != nil || string(got) != source {
+			t.Fatalf("mutated source was not restored: %s, %v", got, err)
+		}
+	})
 }
 
 // `go list -f` prints GoFiles as raw newline-delimited values, so a Go file
@@ -405,7 +510,7 @@ func TestPackageFilesHandlesANewlineInAFilename(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(cwd) })
 
-	gotDir, files, err := packageFiles(".")
+	gotDir, files, err := packageFiles(context.Background(), ".")
 	if err != nil {
 		t.Fatalf("packageFiles: %v", err)
 	}
@@ -418,6 +523,45 @@ func TestPackageFilesHandlesANewlineInAFilename(t *testing.T) {
 	for _, f := range files {
 		if _, err := os.Stat(filepath.Join(gotDir, f)); err != nil {
 			t.Errorf("returned file %q does not exist under %q: the tool would act on a path outside the package", f, gotDir)
+		}
+	}
+}
+
+func TestLineFilterTakesOnlyPositiveLineNumbers(t *testing.T) {
+	var lines lineSet
+	if err := lines.Set("3, 12"); err != nil || lines.String() != "3,12" || !lines.selects(12, 12) || lines.selects(4, 4) || !lines.selects(10, 13) || !lines.selects(2, 3) || lines.selects(4, 11) || lines.selects(13, 20) {
+		t.Fatalf("Set(\"3, 12\") = %v, lines %v", err, lines)
+	}
+	for _, bad := range []string{"0", "-2", "x", "3,", ""} {
+		var l lineSet
+		if err := l.Set(bad); err == nil {
+			t.Errorf("Set(%q) accepted %v; want a refusal", bad, l)
+		}
+	}
+}
+
+func TestReportPrintsEveryVerdictAndFailsOnAnyMiss(t *testing.T) {
+	g := guardmut.Guard{File: "a.go", Line: 3, Kind: guardmut.Never, Cond: "x > 0"}
+	for _, tc := range []struct {
+		name    string
+		st      status
+		verbose bool
+		line    string
+		code    int
+	}{
+		{"caught quiet", caughtStatus, false, "", 0},
+		{"caught verbose", caughtStatus, true, "  caught    a.go:3 never(x > 0)\n", 0},
+		{"survived", survivedStatus, false, "  SURVIVED  a.go:3 never(x > 0)\n", 1},
+		{"broken", brokenStatus, false, "  BROKEN    a.go:3 never(x > 0): mutant did not compile; nothing was proven\n", 1},
+	} {
+		var tl tally
+		var out, errOut bytes.Buffer
+		tl.record(&out, tc.st, g, tc.verbose)
+		if out.String() != tc.line {
+			t.Errorf("%s: record printed %q, want %q", tc.name, out.String(), tc.line)
+		}
+		if code := report(&out, &errOut, tl, options{}); code != tc.code {
+			t.Errorf("%s: report exit %d, want %d\n%s", tc.name, code, tc.code, out.String())
 		}
 	}
 }

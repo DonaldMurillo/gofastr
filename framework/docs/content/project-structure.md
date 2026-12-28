@@ -1,116 +1,86 @@
 # Project structure
 
-GoFastr does not impose a layout. It scaffolds a **flat** project and expects
-you to grow into structure as real boundaries appear: the way idiomatic Go
-projects actually evolve, not the way a framework dictates on day one.
+GoFastr does not force a directory layout. `gofastr init` scaffolds a flat project and expects structure to grow only as real boundaries appear—the same way idiomatic Go codebases evolve.
 
-> The rule: **structure follows the app.** Don't pre-build `cmd/` + `internal/`
-> for a hello-world. Extract a package when a real boundary shows up, not before.
+> **Start flat.** Don't create `cmd/`, `internal/`, and `services/` for a prototype. Extract packages when a real boundary shows up.
 
-## What `gofastr init` gives you
+## What `gofastr init` creates
 
-```
+```text
 myapp/
-├── main.go             # the entrypoint + UI host: one binary at the root
-├── screens.go          # the sample HomeScreen (package main, beside main.go)
-├── screens_auth.go     # /login and /register over battery/auth (wired in main.go)
-├── entities/           # Go entity declarations: the source of truth
-│   └── entities.go     # app.Entity(...) registrations (sample: posts, at /api/posts)
-├── migrations/         # versioned SQL (reversible)
-├── static/             # assets served as-is
-├── gofastr.settings.yml   # project settings: isolation, codegen, contracts
-├── go.mod
-└── AGENTS.md, CLAUDE.md, DESIGN.md, .agents/   # agent onboarding
+├── main.go                 # entrypoint and wiring (framework.MainFunc; plain core/router in barebones)
+├── main_test.go            # starter tests named in the app primitive
+├── layout.go               # shared app.NewLayout shell (fullstack and ui templates)
+├── screens.go              # HomeScreen and InteractiveScreen (fullstack and ui; minimal has HomeScreen only)
+├── screens_auth.go         # /login and /register screens (fullstack template)
+├── entities/               # Go entity declarations and RegisterMigrations (fullstack template)
+│   └── entities.go
+├── migrations/             # SQL migration directory for `./<app> migrate generate` (fullstack template)
+├── static/                 # static assets (wired via uihost.WithStaticDir in fullstack and ui; empty folder in minimal)
+├── gofastr.settings.yml    # primitives and worktree isolation (fullstack, ui, and minimal)
+├── .env, .gitignore        # local config/secrets (0600) and git ignores
+├── go.mod                  # includes the primitives tool
+├── primitives/
+│   ├── northstars/architecture.yml  # project decisions and limits on prose
+│   └── app/primitive.yml            # file ownership and review questions
+├── .codex/hooks.json       # Codex edit and stop hooks
+├── .claude/                # Claude Code hooks and host skill (except barebones)
+├── .mcp.json               # connects Claude Code to gofastr dev (except barebones)
+└── AGENTS.md, CLAUDE.md    # CLAUDE.md imports AGENTS.md
 ```
 
-That's the whole thing. One `main.go`, your declarations, and the generated
-code beside them: all owned Go you commit and edit. No `gen/` quarantine dir,
-no `cmd/`, no `internal/`, no `controllers/services/repositories/`. There's
-nothing to navigate yet.
+Run `go mod tidy` from the project root. Start the app with `gofastr dev` or, for barebones, `go run .`. To see what governs a file, run `gofastr primitives for main.go`. The [pre-commit hook](building-with-agents.md#project-rules) is local to each clone.
 
-## How it grows
+Pick a smaller template with `--template`:
 
-GoFastr leans on the two layouts Go developers already reach for, in order:
+- `--template=ui`: keeps the shared layout, progressive hydration, signal, and server island while omitting the database, entities, and auth.
+- `--template=minimal` (or `--no-entity`): scaffolds a single empty `HomeScreen` with no database or layout, matching [Get started](get-started.md).
+- `--template=barebones` (alias `core`): writes a single `main.go` using standalone `core/` packages (`core/router`, `core/handler`, `core/render`, `core/dotenv`).
 
-**1. Declarations + scaffolded code.** Entities are the canonical
-description: written in Go (`entities/entities.go`, the `gofastr init`
-default) or declared in a [`gofastr.yml` app spec](app-spec.md). When you
-generate from an app spec (`gofastr generate app gofastr.yml`), it scaffolds
-owned Go straight into this root layout: a flat `package main` (`main.go`,
-`app.go`, `screens_register.go` plus one `screen_<name>.go` per screen, …) plus
-the `entities/` package; you read, edit, and commit it.
-The app spec is optional and one-time, not a source of truth:
-`generate` is one-shot (it refuses to overwrite an existing project unless you
-pass `--force`), so once the code is yours you own and edit it directly, and
-you can delete `gofastr.yml` entirely; the running app does not need it. Most
-small apps never need more than this.
+## How an app grows
 
-**`--out=<dir>` (or `output_dir:` in the app spec's `app:` block) scaffolds into
-a subpackage** instead of the module root, useful when the repo is a monorepo or
-an example that also hosts its own Go test package and you want the app to live
-under, say, `app/`. The [`examples/ecommerce`](https://github.com/DonaldMurillo/gofastr/tree/main/examples/ecommerce)
-example app uses `output_dir: app` for exactly this reason; develop it with
-`gofastr dev --dir app` (hot reload) or run it once with `go run ./app`. The
-subpackage is still owned Go; `--out` only changes *where* the scaffold
-lands, not whether you own it.
+### 1. Flat `package main` (prototypes and small apps)
 
-**2. Domain packages (`internal/<domain>/`), when real per-feature logic
-appears.** When a feature grows hooks, custom endpoints, background work, or
-service logic, give it a package named for the **domain**, not the technical
-layer:
+Most prototypes and small apps stay flat at the module root: `main.go`, `screens.go` (and `screens_auth.go` when auth is enabled), custom routes or handlers, and optional `entities/`.
 
-```
+The [app generator](app-spec.md) uses the same flat layout. In a monorepo, use `--out=<dir>` to choose the project directory.
+
+### 2. Domain packages under `internal/<domain>/`
+
+When a feature develops real business logic—billing webhooks, custom workflows, background jobs—move it into a package named after the **domain**, not the technical layer:
+
+```text
 myapp/
 ├── main.go
-├── entities/            # declarations stay here
-├── app.go, screens_register.go, screen_*.go  # generated screens + wiring (package main)
+├── screens.go
+├── entities/
 ├── internal/
-│   ├── billing/         # billing hooks, webhooks, invoice logic
-│   ├── projects/        # project-specific endpoints + rules
-│   └── auth/            # custom auth policy, owner extraction
+│   ├── billing/       # billing handlers, hooks, webhooks, invoice rules
+│   ├── projects/      # project endpoints, permissions, queries
+│   └── auth/          # custom policies and session helpers
 ├── migrations/
 └── static/
 ```
 
-The opinion GoFastr holds here: **organize by domain (`billing/`,
-`projects/`), not by layer (`controllers/`, `services/`, `repositories/`).**
-Everything about a feature lives together, which is easier
-to navigate and matches how the standard library and most large Go codebases
-are organized. `internal/` keeps these packages private to your module.
+Organize by feature (`billing/`, `projects/`), not by layer (`controllers/`, `services/`, `repositories/`). Everything for one domain stays together, and `internal/` keeps it private to your module.
 
-**3. `cmd/<name>/` only when you have a second binary.** A single server stays
-as a root `main.go`; that's idiomatic for one program. The moment you add a
-worker, a CLI, or a migration runner, give each its own `cmd/` directory:
+### 3. `cmd/<name>/` when you ship a second binary
 
-```
+One binary stays at the repo root (`main.go`). The moment you add a separate worker, CLI, or migration binary, introduce `cmd/`:
+
+```text
 myapp/
 ├── cmd/
 │   ├── server/main.go
 │   └── worker/main.go
-├── internal/…
-└── …
+└── internal/…
 ```
 
-## Reaching for `core/`
+## Mixing `core/`, `framework/`, and plain stdlib
 
-When the framework is in your way, drop to `core/` and write plain `net/http`:
-`core/router`, `core/render`, `core/query`, and friends are usable on their own.
-A domain package under `internal/` can mix framework entities and hand-written
-`core` handlers freely; nothing forces you to stay inside the entity layer.
+Keep code for the same feature together. For example, `internal/billing/` can hold a `net/http` webhook handler, the SQL queries that record payments and the GoFastr screen that lists invoices.
 
 ## Common mistakes
 
-- **Pre-building `cmd/server/` + `internal/` for a tiny app.** It's ceremony
-  with nothing in it. Start flat; the refactor to `cmd/`/`internal/` is
-  mechanical when you actually need it.
-- **Treating the scaffold as untouchable.** There's no `gen/` quarantine dir and
-  no `DO NOT EDIT` header; the generated `entities/` package and root
-  `app.go`/`screens_register.go`/`screen_*.go`/… are owned `package main` Go.
-  `gofastr generate` is one-shot: it scaffolds once and refuses to overwrite an
-  existing project (pass `--force` to regenerate the whole set).
-- **Layer-based packages (`services/`, `repositories/`).** In Go this scatters
-  one feature across many directories. Organize by domain instead.
-- **Keeping `gofastr.yml` around as a source of truth.** It's an optional,
-  one-time input to the scaffold; the app never reads it again. After
-  scaffolding, the owned Go is canonical; you can delete the app spec and
-  the app still runs.
+- **Pre-building `cmd/` + `internal/` on day one.** It adds navigation overhead with nothing inside. Start flat; moving files later is mechanical.
+- **Organizing by technical layer (`controllers/`, `services/`, `repositories/`).** In Go this scatters one feature across five folders. Group by domain instead.

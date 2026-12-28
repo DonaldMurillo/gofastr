@@ -1,0 +1,61 @@
+primitive: harness.hook
+summary: Runs lifecycle hooks, shell commands registered per session event, each under a deadline with capped output, and reports exit code and timeout per hook.
+code:
+  - framework/experimental/harness/hook/
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: per-event-default-timeouts
+    rule: A hook with a zero Timeout gets 5s for SessionStart, UserPromptSubmit and Stop, 30s for PreToolUse and PostToolUse, and 60s for Compact.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestDefaultTimeouts
+  - id: negative-timeout-rejected
+    rule: Register returns an error for a negative Timeout instead of folding it onto the per-event default, while a zero Timeout registers and keeps the default.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestHookRegisterNegativeTimeoutRejected
+      - test: framework/experimental/harness/hook.TestHookRegisterZeroTimeoutKeepsDefault
+  - id: project-hooks-off-by-default
+    rule: Register drops a hook whose Source is "project" without error unless Runner.AllowProjectHooks is set.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestProjectHookSkippedByDefault
+      - test: framework/experimental/harness/hook.TestProjectHookAllowedWithFlag
+  - id: timeout-signals-process-group
+    rule: On Unix a hook runs in a holder-backed process group (internal/procgroup); at its deadline the group gets SIGTERM, Run returns within the 5s WaitDelay grace even when a descendant holds the output pipe or ignores SIGTERM, and Release sends SIGKILL to the group before reaping the holder so the PGID cannot be reused before the sweep lands.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestRunTimeoutReturnsPromptly
+      - test: framework/experimental/harness/hook.TestRunTimeout
+      - test: framework/experimental/harness/hook.TestRunTimeoutKillsTermIgnoringDescendant
+      - test: internal/procgroup.TestGroupHoldsPGIDUntilRelease
+  - id: output-capped-with-one-marker
+    rule: A hook's combined stdout and stderr is cut at 64 KiB and carries exactly one truncation marker, whatever the write sizes.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestRunOutputCapped
+      - test: framework/experimental/harness/hook.TestCappedWriterMarksWriteAfterExactFill
+  - id: exit-code-reported
+    rule: Result.ExitCode is the hook's own exit status, -1 when it could not start, and TimedOut is set only when the deadline passed.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestRunNonZeroExit
+      - test: framework/experimental/harness/hook.TestRunOK
+  - id: left-running-program-keeps-the-exit
+    rule: A hook that exits by itself and leaves a program holding its output reports its own exit status with the output so far, is not marked TimedOut when its deadline passes while Run waits for that output, and the program is not killed.
+    enforced_by:
+      - test: framework/experimental/harness/hook.TestRunReportsItsOwnExitWithAProgramLeftRunning
+decisions:
+  - id: reject-negative-timeout
+    date: 2026-11-18
+    status: accepted
+    decision: A negative hook Timeout is an error at Register.
+    rejected:
+      - option: Treat any Timeout <= 0 as "use the per-event default".
+        why: A negative value is a sign or unit error, and the default would give the hook the longest deadline where the caller asked for the shortest.
+    upholds: [negative-timeout-rejected]
+  - id: term-the-group-via-cancel
+    date: 2026-11-18
+    status: accepted
+    decision: The deadline is enforced by running the hook inside internal/procgroup's holder-backed process group, with exec.Cmd.Cancel sending SIGTERM to the group, cmd.WaitDelay as the 5s grace, and Release sending SIGKILL to the group before reaping the holder once Run returns.
+    rejected:
+      - option: Let CommandContext SIGKILL the shell and send SIGTERM and SIGKILL to it after Run returns.
+        why: The shell was already dead, a backgrounded child kept the pipe open until WaitDelay, and the after-the-fact grace held every timed-out hook for another 5s while the child survived.
+      - option: Call syscall.Kill(-cmd.Process.Pid, SIGKILL) after cmd.Run without a holder process.
+        why: cmd.Run calls Wait and releases the child's PID to the OS, so a post-Wait kill to -pid can hit an unrelated process group that reused the ID.
+    upholds: [timeout-signals-process-group]

@@ -1,0 +1,42 @@
+primitive: rootfs
+summary: Kernel-contained reads of a directory that hold no idle directory handle, reopening an os.Root on its remembered identity for each operation, and the checks that tell a confined fs.FS from a disk one, for framework/static, framework/uihost and framework/pluginhost, in internal/rootfs.
+code:
+  - internal/rootfs/
+on_change:
+  - A caller that walks an arbitrary fs.FS asks Confined before trusting a symlink entry; os.DirFS and an fs.Sub around one follow a link anywhere on disk.
+  - ConfineDirFS confines only the plain os.DirFS shape, never a Sub-wrapped one; DiskFS is how a caller recognizes the wrapped shape.
+invariants:
+  - id: reads-stay-in-the-directory
+    rule: A Root refuses traversal and a symlink that leaves the directory, and once the directory at its path is replaced, every open answers fs.ErrNotExist.
+    enforced_by:
+      - test: internal/rootfs.TestRootContainsReadsAndReleasesDirectories
+      - test: internal/rootfs.TestRootRefusesSymlinkEscape
+  - id: fs-view-follows-the-fs-contract
+    rule: Root.FS refuses a name fs.ValidPath refuses with fs.ErrInvalid, on Open and Stat, and its Stat answers without opening, so a FIFO is known before an open that would block on it.
+    enforced_by:
+      - test: internal/rootfs.TestRootFSRefusesInvalidPaths
+      - test: internal/rootfs.TestFSStatsFIFOWithoutOpening
+  - id: confined-names-kernel-held-views
+    rule: Confined is true for a Root.FS and an os.Root.FS view and false for anything else, os.DirFS included.
+    enforced_by:
+      - test: internal/rootfs.TestConfinedNamesKernelHeldViews
+      - test: framework/static.TestExtraDirsSkipLinksInWrappedDirFS
+  - id: confine-dirfs-fails-closed
+    rule: ConfineDirFS turns a plain os.DirFS into a Root.FS over its directory, passes every other fs.FS through, and answers every open with an error when the directory cannot be opened as a root.
+    enforced_by:
+      - test: internal/rootfs.TestConfineDirFSFailsClosed
+      - test: framework/static.TestExportRefusesSymlinkOutOfStaticDir
+      - test: framework/static.TestExtraDirsRefuseEscapingSymlinks
+  - id: disk-fs-through-sub
+    rule: DiskFS recognizes an os.DirFS directly or under any depth of fs.Sub and returns the directory DirFS was built with.
+    enforced_by:
+      - test: internal/rootfs.TestDiskFSSeesThroughSub
+decisions:
+  - id: reopen-per-operation
+    date: 2026-11-29
+    status: accepted
+    decision: A Root keeps the directory's path and identity and reopens an os.Root for each operation.
+    rejected:
+      - option: Hold one os.Root open for the Root's life.
+        why: Every static mount would hold an idle directory descriptor between requests; the identity check still refuses a directory replaced at the path.
+    upholds: [reads-stay-in-the-directory]

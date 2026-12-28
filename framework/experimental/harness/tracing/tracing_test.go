@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -11,81 +12,75 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
 
-func TestRecorderCapturesSpanTree(t *testing.T) {
-	dir := t.TempDir()
-	r := NewRecorder(dir, ids.NewSessionID())
-	root := r.Start(SpanID{}, "turn", map[string]any{"turn": 1})
-	mw := r.Start(root, "request-middleware-chain", nil)
-	time.Sleep(5 * time.Millisecond)
-	r.End(mw, "ok", nil)
-	provider := r.Start(root, "provider.chat", map[string]any{"model": "fake"})
-	time.Sleep(5 * time.Millisecond)
-	r.End(provider, "ok", nil)
-	r.End(root, "ok", nil)
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
+func TestRecorderCapturesSpanTree(t *testing.T) {
+	r := NewRecorder(t.TempDir(), ids.NewSessionID())
+	root := r.Start(SpanID{}, "turn", map[string]any{"turn": 1})
+	for _, s := range []struct {
+		name  string
+		attrs map[string]any
+	}{{"request-middleware-chain", nil}, {"provider.chat", map[string]any{"model": "fake"}}} {
+		sp := r.Start(root, s.name, s.attrs)
+		time.Sleep(5 * time.Millisecond)
+		r.End(sp, "ok", map[string]any{"done": true})
+	}
+	r.End(root, "ok", nil)
 	path, err := r.Done()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var tr Trace
-	if err := json.Unmarshal(data, &tr); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(data, &tr); err != nil || len(tr.Spans) != 3 {
+		t.Fatalf("trace err=%v spans=%d", err, len(tr.Spans))
 	}
-	if len(tr.Spans) != 3 {
-		t.Fatalf("spans = %d, want 3", len(tr.Spans))
-	}
+	children := 0
 	for _, s := range tr.Spans {
 		if s.DurationNS <= 0 {
 			t.Errorf("span %q duration = %d", s.Name, s.DurationNS)
 		}
-	}
-	// Hierarchy: two spans should have ParentID set (the children of root).
-	childCount := 0
-	for _, s := range tr.Spans {
 		if s.ParentID != "" {
-			childCount++
+			children++
 		}
 	}
-	if childCount != 2 {
-		t.Errorf("children = %d, want 2", childCount)
+	if children != 2 {
+		t.Errorf("children = %d, want 2", children)
 	}
 }
 
 func TestTraceContextHeader(t *testing.T) {
-	tid := NewTraceID()
-	sid := NewSpanID()
-	h := TraceContextHeader(tid, sid)
-	if !strings.HasPrefix(h, "00-") {
-		t.Errorf("traceparent prefix wrong: %q", h)
-	}
-	if !strings.HasSuffix(h, "-01") {
-		t.Errorf("traceparent suffix wrong: %q", h)
-	}
-	parts := strings.Split(h, "-")
-	if len(parts) != 4 || len(parts[1]) != 32 || len(parts[2]) != 16 {
+	if h, parts := TraceContextHeader(NewTraceID(), NewSpanID()), strings.Split(TraceContextHeader(NewTraceID(), NewSpanID()), "-"); len(parts) != 4 || parts[0] != "00" || len(parts[1]) != 32 || len(parts[2]) != 16 || parts[3] != "01" {
 		t.Errorf("traceparent shape wrong: %q", h)
 	}
 }
 
 func TestDoneWritesToSessionDir(t *testing.T) {
-	dir := t.TempDir()
-	sess := ids.NewSessionID()
+	dir, sess := t.TempDir(), ids.NewSessionID()
 	r := NewRecorder(dir, sess)
-	root := r.Start(SpanID{}, "turn", nil)
-	r.End(root, "ok", nil)
-	path, err := r.Done()
-	if err != nil {
-		t.Fatal(err)
+	r.End(r.Start(SpanID{}, "turn", nil), "ok", nil)
+	if path, err := r.Done(); err != nil || !strings.HasPrefix(path, filepath.Join(dir, string(sess))) {
+		t.Errorf("path=%q err=%v", path, err)
 	}
-	wantPrefix := filepath.Join(dir, string(sess))
-	if !strings.HasPrefix(path, wantPrefix) {
-		t.Errorf("path = %q, want prefix %q", path, wantPrefix)
+}
+
+func TestDoneTightensAPreExistingTraceFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits")
+	}
+	dir, sess := t.TempDir(), ids.NewSessionID()
+	r := NewRecorder(dir, sess)
+	path := filepath.Join(dir, string(sess), r.TraceID().String()+".json")
+	must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	must(t, os.WriteFile(path, []byte("{}"), 0o644))
+	must(t, os.Chmod(path, 0o644))
+	_, err := r.Done()
+	must(t, err)
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("trace file stat=%v err=%v, want mode 600", fi, err)
 	}
 }

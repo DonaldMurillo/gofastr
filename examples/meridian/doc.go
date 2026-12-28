@@ -1,5 +1,5 @@
 // Package main is Meridian, the GoFastr flagship demo, and the
-// design-system completeness canary (CLAUDE.md hard rule 9).
+// design-system completeness canary (AGENTS.md hard rule 9).
 //
 // # Maintenance model: two generator-owned trees, the rest hand-maintained
 //
@@ -20,7 +20,7 @@
 // two owned trees; it belongs in the hand-maintained part of the app.
 //
 // Everything else in this package is hand-maintained: inkTheme,
-// appIconPNG, the sdkdocs mount, the appUI builders' app-side options
+// appIcons, the sdkdocs mount, the appUI builders' app-side options
 // (the customers list's Quick add action, the customer record's Related
 // tab), the quick-add customer modal, the keyboard / visual / API-token
 // test suites, and every screen and app file at the root. For those
@@ -39,7 +39,7 @@
 // The two example apps therefore play different roles, and it is worth
 // keeping them straight:
 //
-//   - examples/ecommerce is the GENERATOR fixture. Its app spec sets
+//   - internal/testapps/ecommerce is the GENERATOR fixture. Its app spec sets
 //     output_dir: app, so the generator owns app/ outright, and
 //     appspec_gate_test.go asserts the committed app/ matches fresh
 //     generator output. If the generator regresses, that test fails.

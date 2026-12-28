@@ -1,180 +1,193 @@
 package ui
 
-// Hero: a single-column editorial hero for marketing/landing surfaces:
-// an optional eyebrow pill, a large display title, a supporting lede, and a
-// row of call-to-action buttons. When Media is supplied it becomes a
-// two-column split (copy + media) that collapses to one column on small
-// screens. The framework owns the type scale, spacing, and responsive
-// behaviour so consumers don't hand-roll hero CSS.
-
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
 
 // HeroConfig configures a Hero.
 type HeroConfig struct {
-	// Eyebrow is an optional short kicker rendered as an accent pill above
-	// the title (e.g. "Billing & revenue").
+	// Eyebrow is an optional kicker rendered as an accent pill above the title.
 	Eyebrow string
-	// Title is the display headline (rendered as the page <h1>).
+	// Title is the display headline (rendered as <h1> by default, or <hN> via HeadingLevel).
 	Title string
+	// HeadingLevel sets the title heading element (1-6); defaults to 1.
+	HeadingLevel int
 	// Subtitle is the supporting lede under the title.
 	Subtitle string
-	// Lede is a rich supporting lede: inline markup (strong, a code
-	// span, a link) rendered in the lede paragraph. It replaces
-	// Subtitle when both are set. Inline content only: it renders
-	// inside a <p>.
+	// Lede is an inline-markup lede that replaces Subtitle; it renders inside a <p>.
 	Lede render.HTML
-	// Actions are the call-to-action elements (usually ui.LinkButton),
-	// laid out in a wrapping row beneath the lede.
+	// Actions are the call-to-action elements, in a wrapping row under the lede.
 	Actions []render.HTML
-	// Footer is content under the actions, inside the copy column and
-	// as wide as it: an install command, a byline, a stats line, a
-	// second paragraph. Optional.
+	// Footer is optional content under the actions, as wide as the copy column.
 	Footer render.HTML
-	// Media is an optional visual rendered beside the copy. When set, the
-	// hero becomes a two-column split; when empty it's a single column.
-	Media render.HTML
+	// Media sits beside the copy by default, or above it when Centered is set.
+	Media    render.HTML
+	Centered bool
 	// AriaLabel names the hero <section>. Defaults to the Title.
 	AriaLabel string
 	// Class is appended to the ui-hero wrapper.
 	Class string
 
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) to the hero's root <section>.
-	// Keys the component owns are dropped: class and id (use Class),
-	// data-cui-*, and aria-label (use AriaLabel).
+	// ExtraAttrs is forwarded to the root without the keys the component owns.
 	ExtraAttrs html.Attrs
+}
+
+// HeroNodeConfig configures [HeroNode] with lazy [render.Node] slots.
+type HeroNodeConfig struct {
+	Eyebrow      string
+	Title        string
+	HeadingLevel int
+	Subtitle     string
+	Lede         render.Node
+	Actions      []render.Node
+	Footer       render.Node
+	Media        render.Node
+	Centered     bool
+	AriaLabel    string
+	Class        string
+	ExtraAttrs   html.Attrs
+}
+
+type heroNode struct {
+	cfg HeroNodeConfig
+}
+
+func (n heroNode) RenderTo(w *render.Buf) {
+	heroStyle.Register()
+	label := orDefaultStr(n.cfg.AriaLabel, n.cfg.Title)
+	mediaHTML, hasMedia := resolveOptionalNode(n.cfg.Media)
+	w.WriteString(`<section`)
+	if label != "" {
+		w.WriteAttr("aria-label", label)
+	}
+	w.WriteString(` class="fui-hero`)
+	if n.cfg.Centered {
+		w.WriteString(" fui-hero--centered")
+	} else if hasMedia {
+		w.WriteString(" fui-hero--split")
+	}
+	if n.cfg.Class != "" {
+		w.PutByte(' ')
+		w.WriteEscaped(n.cfg.Class)
+	}
+	w.WriteString(`" data-cui-comp="ui-hero"`)
+	if extra := html.SafeExtraAttrs(n.cfg.ExtraAttrs, "aria-label"); len(extra) > 0 {
+		w.WriteAttrs(extra)
+	}
+	w.PutByte('>')
+	if n.cfg.Centered {
+		if hasMedia {
+			w.WriteHTML(mediaHTML)
+		}
+		n.writeCopy(w)
+	} else if hasMedia {
+		w.WriteString(`<div class="fui-hero__grid">`)
+		n.writeCopy(w)
+		w.WriteString(`<div class="fui-hero__media">`)
+		w.WriteHTML(mediaHTML)
+		w.WriteString(`</div></div>`)
+	} else {
+		n.writeCopy(w)
+	}
+	w.WriteString(`</section>`)
+}
+
+func (n heroNode) writeCopy(w *render.Buf) {
+	ledeHTML, hasLede := resolveOptionalNode(n.cfg.Lede)
+	actionsHTML, hasActions := resolveOptionalNodes(n.cfg.Actions)
+	footerHTML, hasFooter := resolveOptionalNode(n.cfg.Footer)
+	partsOwn := hasActions || hasLede || hasFooter
+	w.WriteString(`<div class="fui-hero__copy"`)
+	if !partsOwn {
+		w.WriteString(` data-cui-internal=""`)
+	}
+	w.PutByte('>')
+	if n.cfg.Eyebrow != "" {
+		pill := StatusPill(StatusPillConfig{Label: n.cfg.Eyebrow, Tone: StatusPillAccent})
+		if partsOwn {
+			pill = headless.Own(pill)
+		}
+		w.WriteHTML(pill)
+	}
+	level := n.cfg.HeadingLevel
+	if level == 0 {
+		level = 1
+	}
+	if level < 1 || level > 6 {
+		panic("ui: Hero HeadingLevel must be 1-6")
+	}
+	var hAttrs html.Attrs
+	if partsOwn {
+		hAttrs = html.Attrs{"data-cui-internal": ""}
+	}
+	html.HeadingNode(html.HeadingConfig{Level: level, Class: "fui-hero__title", ExtraAttrs: hAttrs}, n.cfg.Title).RenderTo(w)
+	n.writeLedeAndTail(w, partsOwn, ledeHTML, hasLede, actionsHTML, hasActions, footerHTML, hasFooter)
+	w.WriteString(`</div>`)
+}
+
+func (n heroNode) writeLedeAndTail(w *render.Buf, partsOwn bool, ledeHTML render.HTML, hasLede bool, actionsHTML render.HTML, hasActions bool, footerHTML render.HTML, hasFooter bool) {
+	if hasLede {
+		w.WriteString(`<p class="fui-hero__lede">`)
+		w.WriteHTML(ledeHTML)
+		w.WriteString(`</p>`)
+	} else if n.cfg.Subtitle != "" {
+		w.WriteString(`<p class="fui-hero__lede"`)
+		if partsOwn {
+			w.WriteString(` data-cui-internal=""`)
+		}
+		w.PutByte('>')
+		w.WriteEscaped(n.cfg.Subtitle)
+		w.WriteString(`</p>`)
+	}
+	if hasActions {
+		w.WriteString(`<div class="fui-hero__actions">`)
+		w.WriteHTML(actionsHTML)
+		w.WriteString(`</div>`)
+	}
+	if hasFooter {
+		w.WriteString(`<div class="fui-hero__footer">`)
+		w.WriteHTML(footerHTML)
+		w.WriteString(`</div>`)
+	}
+}
+
+// HeroNode returns a lazy [render.Node] for [Hero].
+func HeroNode(cfg HeroNodeConfig) render.Node {
+	return heroNode{cfg: cfg}
 }
 
 // Hero renders a single-column (or copy+media split) hero section.
 func Hero(cfg HeroConfig) render.HTML {
-	// Eyebrow/Title/Subtitle draw from strings alone, so the pill,
-	// title and plain lede never hold a caller's markup — but Actions,
-	// Lede and Footer do. With any of those present, copy holds a slot
-	// beside its own parts, so each own part is marked on its own;
-	// with none, copy holds nothing but its own parts, so copy itself
-	// is marked instead and they are left unmarked to avoid marking
-	// twice inside the same subtree.
-	var copyOwn, partsOwn html.Attrs
-	if len(cfg.Actions) > 0 || cfg.Lede != "" || cfg.Footer != "" {
-		partsOwn = html.Attrs{"data-cui-internal": ""}
-	} else {
-		copyOwn = html.Attrs{"data-cui-internal": ""}
-	}
-	copyParts := make([]render.HTML, 0, 4)
-	if cfg.Eyebrow != "" {
-		pill := StatusPill(StatusPillConfig{Label: cfg.Eyebrow, Tone: StatusPillAccent})
-		if partsOwn != nil {
-			// StatusPillConfig carries no render.HTML field, so its
-			// whole output is this component's own; its root becomes
-			// a nested tag here, so its marks collapse into one, as
-			// combobox/fileupload do for their own nested calls.
-			pill = headless.Own(pill)
-		}
-		copyParts = append(copyParts, pill)
-	}
-	copyParts = append(copyParts, html.Heading(html.HeadingConfig{Level: 1, Class: "fui-hero__title", ExtraAttrs: partsOwn}, render.Text(cfg.Title)))
-	if cfg.Lede != "" {
-		// Caller markup: the paragraph is a slot, not marked internal.
-		copyParts = append(copyParts, html.Paragraph(html.TextConfig{Class: "fui-hero__lede"}, cfg.Lede))
-	} else if cfg.Subtitle != "" {
-		copyParts = append(copyParts, html.Paragraph(html.TextConfig{Class: "fui-hero__lede", ExtraAttrs: partsOwn}, render.Text(cfg.Subtitle)))
-	}
+	var actions []render.Node
 	if len(cfg.Actions) > 0 {
-		copyParts = append(copyParts, html.Div(html.DivConfig{Class: "fui-hero__actions"}, cfg.Actions...))
+		actions = make([]render.Node, len(cfg.Actions))
+		for i, a := range cfg.Actions {
+			actions[i] = a
+		}
+	}
+	ncfg := HeroNodeConfig{
+		Eyebrow:      cfg.Eyebrow,
+		Title:        cfg.Title,
+		HeadingLevel: cfg.HeadingLevel,
+		Subtitle:     cfg.Subtitle,
+		Actions:      actions,
+		Centered:     cfg.Centered,
+		AriaLabel:    cfg.AriaLabel,
+		Class:        cfg.Class,
+		ExtraAttrs:   html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label"),
+	}
+	if cfg.Lede != "" {
+		ncfg.Lede = cfg.Lede
 	}
 	if cfg.Footer != "" {
-		copyParts = append(copyParts, html.Div(html.DivConfig{Class: "fui-hero__footer"}, cfg.Footer))
+		ncfg.Footer = cfg.Footer
 	}
-	copy := html.Div(html.DivConfig{Class: "fui-hero__copy", ExtraAttrs: copyOwn}, copyParts...)
-
-	cls := "fui-hero"
 	if cfg.Media != "" {
-		cls += " fui-hero--split"
+		ncfg.Media = cfg.Media
 	}
-	if cfg.Class != "" {
-		cls = cls + " " + cfg.Class
-	}
-	label := cfg.AriaLabel
-	if label == "" {
-		label = cfg.Title
-	}
-	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
-	if attrs == nil {
-		attrs = map[string]string{}
-	}
-	attrs["class"] = cls
-	if label != "" {
-		attrs["aria-label"] = label
-	}
-	children := []render.HTML{copy}
-	if cfg.Media != "" {
-		children = append(children, html.Div(html.DivConfig{Class: "fui-hero__media"}, cfg.Media))
-	}
-	return heroStyle.WrapHTML(render.Tag("section", attrs, children...))
+	return render.Render(HeroNode(ncfg))
 }
 
-var heroStyle = registry.RegisterStyle("ui-hero", heroCSS)
-
-func heroCSS(_ style.Theme) string {
-	// Knobs: --ui-hero-copy-max-width (42rem) caps the copy column.
-	return `[data-cui-comp="ui-hero"] { display: flex; }
-:where([data-cui-comp="ui-hero"]).fui-hero--split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: var(--spacing-2xl, 32px);
-  align-items: center;
-}
-[data-cui-comp="ui-hero"] .fui-hero__copy {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--spacing-lg, 16px);
-  max-width: var(--ui-hero-copy-max-width, 42rem);
-}
-[data-cui-comp="ui-hero"] .fui-hero__title {
-  margin: 0;
-  font-family: var(--font-heading, inherit);
-  font-size: clamp(calc(var(--text-3xl, 1.875rem) * 1.333), 6vw, calc(var(--text-3xl, 1.875rem) * 2.133));
-  line-height: calc(var(--leading-tight, 1.2) - 0.16);
-  letter-spacing: var(--tracking-tighter, -0.03em);
-  font-weight: var(--font-weight-bold);
-  color: var(--color-text, inherit);
-}
-[data-cui-comp="ui-hero"] .fui-hero__lede {
-  margin: 0;
-  font-size: clamp(var(--text-lg, 1.125rem), 2.2vw, calc(var(--text-2xl, 1.5rem) * 0.917));
-  line-height: var(--leading-normal, 1.5);
-  color: var(--color-text-muted, inherit);
-  max-width: 46ch;
-}
-[data-cui-comp="ui-hero"] .fui-hero__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-md, 8px);
-  margin-top: var(--spacing-xs, 2px);
-}
-[data-cui-comp="ui-hero"] .fui-hero__footer {
-  align-self: stretch;
-  min-inline-size: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md, 8px);
-  color: var(--color-text-muted, inherit);
-}
-[data-cui-comp="ui-hero"] .fui-hero__footer > p { margin: 0; }
-[data-cui-comp="ui-hero"] .fui-hero__media img {
-  inline-size: 100%;
-  height: auto;
-  border-radius: var(--radii-lg, 10px);
-}
-@media (max-width: 980px) {
-  :where([data-cui-comp="ui-hero"]).fui-hero--split { grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg, 16px); }
-}
-`
-}
+var heroStyle = registerStaticCSS("ui-hero", "hero.css")

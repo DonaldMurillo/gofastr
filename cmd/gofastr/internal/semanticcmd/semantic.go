@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,22 +27,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
-// RunSemantic dispatches `gofastr semantic <subcommand>`.
-//
-//   - index <path...>     One-shot: walk the path(s) and add every
-//     matching file to the local index.
-//   - watch <path...>     Index, then poll for changes until SIGINT.
-//   - query <text>        Print top-K hits as JSON.
-//   - stats               Print index stats as JSON.
-//   - clear               Delete the local snapshot + WAL for this cwd;
-//     refused while an index or watch holds the writer lock.
-//
-// When the GOFASTR_URL environment variable is set, query and stats
-// hit that server's /semantic/* endpoints instead of opening a local
-// index. index/watch/clear are always local: long-lived mutations
-// should run alongside the server, not through it.
+// RunSemantic implements `gofastr semantic <index|watch|query|stats|clear>`.
 func RunSemantic(args []string) {
-	if len(args) == 0 {
+	if len(args) == 0 || cli.HasHelpFlagBeforeTerminator(args) {
 		printSemanticHelp()
 		return
 	}
@@ -53,15 +42,20 @@ func RunSemantic(args []string) {
 	case "query", "q":
 		embedQuery(rest)
 	case "stats":
-		embedStats()
+		paths := slices.DeleteFunc(slices.Clone(rest), func(a string) bool { return a == "--json" })
+		if !refusedArgs(sub, paths, failSemanticJSON) {
+			embedStats()
+		}
 	case "clear":
-		embedClear()
+		if !refusedArgs(sub, rest, func(err error) { cli.Fail("%v", err) }) {
+			embedClear()
+		}
 	case "help", "--help", "-h":
 		printSemanticHelp()
 	default:
 		cli.Fail("unknown semantic subcommand: %s", sub)
 		printSemanticHelp()
-		cli.OsExit(1)
+		cli.OsExit(2)
 	}
 }
 
@@ -81,6 +75,13 @@ func printSemanticHelp() {
                       (refused while an index or watch holds it)
 
 %s:
+  -k N                Hits a query prints (default 5); -k 5 or -k=5,
+                      before or after the query text
+  --hybrid            Blend keyword and vector hits in a query
+  --mmr <lambda>      Rerank query hits by maximal marginal relevance
+                      (--mmr 0.4 or --mmr=0.4)
+
+%s:
   GOFASTR_URL=...     If set, query/stats hit the running server's
                       /semantic/* endpoints instead of opening a local
                       index. index/watch/clear are always local.
@@ -92,52 +93,134 @@ func printSemanticHelp() {
                       to override defaults (localhost:11434 +
                       nomic-embed-text). EMBED_BACKEND is read as a
                       deprecated fallback.
-
 %s:
   gofastr semantic index .
   gofastr semantic watch ./src ./docs
   gofastr semantic query "authentication middleware"
-`, cli.Bold("gofastr semantic"), cli.Bold("Usage"), cli.Bold("Subcommands"), cli.Bold("Environment"), cli.Bold("Examples"))
+`, cli.Bold("gofastr semantic"), cli.Bold("Usage"), cli.Bold("Subcommands"), cli.Bold("Flags"), cli.Bold("Environment"), cli.Bold("Examples"))
 }
 
-// localSnapshotDir returns ~/.gofastr/semantic/<cwd-hash>. Distinct cwds
-// get distinct snapshot directories so we don't index different
-// projects into the same file.
 func localSnapshotDir() string {
+	dir, _ := resolveSnapshotDir(true)
+	return dir
+}
+
+func resolveSnapshotDir(readOnly bool) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = "unknown"
 	}
 	h := sha1.Sum([]byte(cwd))
 	tag := hex.EncodeToString(h[:6])
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gofastr", "semantic", tag)
+	if state := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(state) {
+		dir := filepath.Join(state, "gofastr", "semantic", tag)
+		if _, err := statSnapshotDir(dir); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", fmt.Errorf("cannot resolve semantic state directory: set XDG_STATE_HOME or HOME")
+	}
+	xdgDir := filepath.Join(home, ".local", "state", "gofastr", "semantic", tag)
+	legacy := filepath.Join(home, ".gofastr", "semantic", tag)
+	return resolveWithLegacySnapshotDir(xdgDir, legacy, readOnly)
 }
 
-// openLocalIndex constructs an Index. The embedder is chosen by
-// environment:
-//
-//   - SEMANTIC_BACKEND=ollama  → OllamaEmbedder (real semantic, requires
-//     a running Ollama-compatible server)
-//   - anything else            → StubEmbedder (deterministic, no setup,
-//     low retrieval quality, fine for dev/tests)
-//
-// SEMANTIC_BACKEND is preferred; EMBED_BACKEND is read as a deprecated
-// fallback and warns on stderr.
-//
-// Additional env knobs for the Ollama path:
-//
-//   - OLLAMA_URL    (default http://localhost:11434)
-//   - OLLAMA_MODEL  (default nomic-embed-text)
-//
-// readOnly opens beside a running `semantic watch` (query, stats): the
-// watcher holds the directory's writer lock, and a second writer
-// snapshotted and truncated the WAL the watcher was appending to.
+func resolveWithLegacySnapshotDir(xdgDir, legacy string, readOnly bool) (string, error) {
+	if _, err := statSnapshotDir(xdgDir); err == nil {
+		return xdgDir, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	info, err := statSnapshotDir(legacy)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return xdgDir, nil
+		}
+		return "", err
+	}
+	if !info.IsDir() {
+		return xdgDir, nil
+	}
+	if readOnly {
+		return legacy, nil
+	}
+	if err := migrateLegacySnapshotDir(legacy, xdgDir); err != nil {
+		return "", err
+	}
+	return xdgDir, nil
+}
+
+// statSnapshotDir behaves like os.Stat, except on Windows it surfaces a
+// non-directory ancestor as an error instead of os.ErrNotExist (Windows
+// reports ERROR_PATH_NOT_FOUND where POSIX reports ENOTDIR).
+func statSnapshotDir(p string) (os.FileInfo, error) {
+	info, err := os.Stat(p)
+	if err == nil || !os.IsNotExist(err) || runtime.GOOS != "windows" {
+		return info, err
+	}
+	return checkNotDirAncestor(p, err)
+}
+
+func checkNotDirAncestor(p string, origErr error) (os.FileInfo, error) {
+	orig := p
+	for cur := filepath.Dir(p); cur != p; cur, p = filepath.Dir(cur), cur {
+		info, serr := os.Stat(cur)
+		if serr == nil {
+			if !info.IsDir() {
+				return nil, &fs.PathError{Op: "stat", Path: orig, Err: errors.New("not a directory")}
+			}
+			return nil, origErr
+		}
+		if !os.IsNotExist(serr) {
+			return nil, serr
+		}
+	}
+	return nil, origErr
+}
+
+func migrateLegacySnapshotDir(legacy, xdgDir string) error {
+	if err := checkLegacyIndexUnlocked(legacy); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(xdgDir), 0o700); err != nil {
+		return err
+	}
+	return os.Rename(legacy, xdgDir)
+}
+
+func checkLegacyIndexUnlocked(legacy string) error {
+	root, err := os.OpenRoot(legacy)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	lock, err := filelock.Create(root, indexLockName)
+	if err != nil {
+		return fmt.Errorf("open legacy index lock: %w", err)
+	}
+	defer lock.Close()
+	held, err := filelock.TryLock(lock)
+	if err != nil {
+		return fmt.Errorf("lock legacy index: %w", err)
+	}
+	if !held {
+		return errors.New("another process has the legacy index open for writing (a running `gofastr semantic watch`?); stop it before migrating")
+	}
+	return nil
+}
+
 func openLocalIndex(readOnly bool) (semantic.Index, error) {
+	dir, err := resolveSnapshotDir(readOnly)
+	if err != nil {
+		return nil, err
+	}
 	idx, err := semantic.Open(semantic.Options{
 		Embedder: chooseEmbedder(),
 		Keyword:  semantic.NewMemoryKeyword(),
-		Path:     localSnapshotDir(),
+		Path:     dir,
 		ReadOnly: readOnly,
 	})
 	return idx, err
@@ -206,11 +289,6 @@ func embedIndex(paths []string, watch bool) {
 
 const queryUsage = "usage: gofastr semantic query \"<text>\" [-k N] [--hybrid] [--mmr 0.4]"
 
-// parseQueryArgs reads `semantic query` arguments: one query text and
-// the -k/--k, --hybrid and --mmr flags, before or after it, as
-// `-k 3` or `-k=3`. "--" ends the flags, for a query that starts with a
-// dash. It refuses a k below one, an empty query and a second word, which
-// an unquoted multi-word query is.
 func parseQueryArgs(args []string) (semantic.Query, error) {
 	q := semantic.Query{K: 5}
 	var text []string
@@ -273,16 +351,17 @@ func parseQueryArgs(args []string) (semantic.Query, error) {
 func embedQuery(args []string) {
 	q, err := parseQueryArgs(args)
 	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
+		failSemanticJSON(err)
+		cli.OsExit(2)
 		return
 	}
 
 	if url := os.Getenv("GOFASTR_URL"); url != "" {
 		hits, err := remoteQuery(url, q)
 		if err != nil {
-			cli.Fail("remote query: %v", err)
+			failSemanticJSON(fmt.Errorf("remote query: %w", err))
 			cli.OsExit(1)
+			return
 		}
 		printHits(hits)
 		return
@@ -290,47 +369,85 @@ func embedQuery(args []string) {
 
 	idx, err := openLocalIndex(true)
 	if err != nil {
-		cli.Fail("open index: %v", err)
+		failSemanticJSON(fmt.Errorf("open index: %w", err))
 		cli.OsExit(1)
+		return
 	}
 	defer idx.Close()
 	hits, err := idx.Query(context.Background(), q)
 	if err != nil {
-		cli.Fail("query: %v", err)
+		failSemanticJSON(fmt.Errorf("query: %w", err))
 		cli.OsExit(1)
+		return
 	}
 	printHits(hits)
 }
 
 func printHits(hits []semantic.Hit) {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(hits)
+	if err := emitSemanticJSON(hits); err != nil {
+		failSemanticJSON(fmt.Errorf("print hits: %w", err))
+		cli.OsExit(1)
+	}
+}
+
+func refusedArgs(sub string, args []string, report func(error)) bool {
+	if len(args) == 0 {
+		return false
+	}
+	report(fmt.Errorf("semantic %s takes no arguments, got %q: it works on the current directory's index", sub, args[0]))
+	cli.OsExit(2)
+	return true
 }
 
 func embedStats() {
 	if url := os.Getenv("GOFASTR_URL"); url != "" {
-		body, err := remoteGet(url + "/semantic/stats")
-		if err != nil {
-			cli.Fail("remote stats: %v", err)
-			cli.OsExit(1)
+		body, err := remoteGet(remoteURL(url, "/semantic/stats"))
+		if err == nil {
+			err = cli.EmitRawJSON(body)
 		}
-		cli.Println(string(body))
+		if err != nil {
+			failSemanticJSON(fmt.Errorf("remote stats: %w", err))
+			cli.OsExit(1)
+			return
+		}
 		return
 	}
 	idx, err := openLocalIndex(true)
 	if err != nil {
-		cli.Fail("open index: %v", err)
+		failSemanticJSON(fmt.Errorf("open index: %w", err))
 		cli.OsExit(1)
+		return
 	}
 	defer idx.Close()
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(idx.Stats())
+	if err := emitSemanticJSON(idx.Stats()); err != nil {
+		failSemanticJSON(fmt.Errorf("print stats: %w", err))
+		cli.OsExit(1)
+	}
+}
+
+func emitSemanticJSON(document any) error {
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return err
+	}
+	return cli.EmitRawJSON(data)
+}
+
+func failSemanticJSON(err error) {
+	defer cli.BeginJSON()()
+	if emitErr := cli.EmitJSON(map[string]string{"error": err.Error()}); emitErr != nil {
+		cli.Fail("write JSON: %v", emitErr)
+	}
+	cli.Fail("%v", err)
 }
 
 func embedClear() {
-	dir := localSnapshotDir()
+	dir, err := resolveSnapshotDir(true)
+	if err != nil {
+		cli.Fail("clear: %v", err)
+		cli.OsExit(1)
+		return
+	}
 	if err := clearIndexDir(dir); err != nil {
 		cli.Fail("clear %s: %v", dir, err)
 		cli.OsExit(1)
@@ -338,17 +455,8 @@ func embedClear() {
 	cli.Success("cleared %s", dir)
 }
 
-// indexLockName is the writer lock battery/semantic keeps in an index
-// directory (lockIndexDir in persist.go).
 const indexLockName = "lock"
 
-// clearIndexDir empties an index directory under its writer lock and
-// keeps the lock file. Removing the whole directory unlinked the lock a
-// running `semantic watch` held, so the next writer locked a new file
-// and two processes wrote one WAL. A held lock refuses the clear; a
-// writer that starts mid-clear finds the same file locked and fails with
-// semantic.ErrIndexLocked instead of writing. A missing directory is
-// already clear.
 func clearIndexDir(dir string) error {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -358,7 +466,7 @@ func clearIndexDir(dir string) error {
 		return err
 	}
 	defer root.Close()
-	lock, err := root.OpenFile(indexLockName, os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := filelock.Create(root, indexLockName)
 	if err != nil {
 		return fmt.Errorf("open index lock: %w", err)
 	}
@@ -385,11 +493,6 @@ func clearIndexDir(dir string) error {
 	return nil
 }
 
-// remoteHTTPClient bounds every remote semantic call: a GOFASTR_URL peer
-// that accepts the connection but never responds fails the call within
-// the deadline instead of hanging the CLI (the bootProbeClient shape).
-// It refuses redirects: a call carries GOFASTR_SEMANTIC_TOKEN, which goes
-// to the server GOFASTR_URL names and nowhere a redirect points.
 var remoteHTTPClient = &http.Client{
 	Timeout: 2 * time.Second,
 	CheckRedirect: func(req *http.Request, _ []*http.Request) error {
@@ -397,9 +500,6 @@ var remoteHTTPClient = &http.Client{
 	},
 }
 
-// remoteDo sends req with the mount's bearer token when
-// GOFASTR_SEMANTIC_TOKEN is set (the token the server passed to
-// WithAuthToken).
 func remoteDo(req *http.Request) (*http.Response, error) {
 	if tok := os.Getenv("GOFASTR_SEMANTIC_TOKEN"); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -407,18 +507,16 @@ func remoteDo(req *http.Request) (*http.Response, error) {
 	return remoteHTTPClient.Do(req)
 }
 
-// remoteMaxBodyBytes caps the bytes buffered from a remote semantic peer
-// (repo convention, 1 MiB like the generated clients): a peer that
-// dribbles a response body forever errors at the cap instead of pinning
-// unbounded heap in the CLI process.
 const remoteMaxBodyBytes = 1 << 20
+
+func remoteURL(base, path string) string { return strings.TrimRight(base, "/") + path }
 
 func remoteQuery(base string, q semantic.Query) ([]semantic.Hit, error) {
 	body, err := json.Marshal(q)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(base, "/")+"/semantic/query", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, remoteURL(base, "/semantic/query"), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

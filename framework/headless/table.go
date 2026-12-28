@@ -8,86 +8,37 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-// The table: named columns of sortable cells, the structure every
-// list screen and every embedded result region renders. Sorting is
-// typed props — the active sort, the query the screen carries, the
-// parameter names — and every href is built through net/url, never by
-// substituting into a caller's pattern string: a column key or a
-// carried value that could eat a parameter it was never meant to is
-// a defect class this component cannot express, not a guard it runs.
-
-// Table parts. PartCaption, PartHeader and PartBody are the shared
-// names. PartRoot is the wrapper div, PartScroll the focusable
-// region the table horizontally scrolls inside, and PartTable the
-// table itself.
+// Table parts. PartRoot is the wrapper, PartScroll the focusable scroll region, PartTable the table.
 const (
-	PartTable  Part = "table"
-	PartScroll Part = "scroll"
-	PartHead   Part = "head"
-	PartRow    Part = "row"
-	PartSort   Part = "sort"
-	PartCell   Part = "cell"
-	PartEmpty  Part = "empty"
-	// PartTableSelect is the label around a select-all header's
-	// checkbox (PartControl).
-	PartTableSelect Part = "table-select"
+	PartTable       Part = "table"
+	PartScroll      Part = "scroll"
+	PartHead        Part = "head"
+	PartRow         Part = "row"
+	PartSort        Part = "sort"
+	PartCell        Part = "cell"
+	PartEmpty       Part = "empty"
+	PartTableSelect Part = "table-select" // the label around a select-all checkbox
 )
 
 // Column describes one table column.
 type Column struct {
-	// Key identifies the column: the value under SortParam in the
-	// sort href, and the key a Row's Cells are matched by. Required.
-	// Anything a query can encode is a legal Key — that is the point
-	// of building the href through net/url.
-	Key string
-	// Header is the visible column header text. May be empty: an
-	// actions or icon column. A header-less column that cannot be
-	// sorted is hidden from assistive tech; one that can is named
-	// from Strings.TableSortBy, because an anchor with no text is a
-	// control with no name.
-	Header string
-	// Sortable makes the header a sort control: an anchor that
-	// re-submits the screen's query with this column's Key and the
-	// next direction.
-	Sortable bool
-	// HeaderAttrs and CellAttrs add attributes to this column's <th>
-	// and to every <td> under it, through the same sanitiser as
-	// ExtraAttrs (Safe): data-cui-* keys, style, id and class are
-	// dropped, names are stored folded, and one attribute under two
-	// spellings is refused.
-	HeaderAttrs html.Attrs
-	CellAttrs   html.Attrs
-
-	// SelectAll makes the header a checkbox that governs the row
-	// checkboxes named SelectAll inside this table: checking it checks
-	// them, and their states show it checked, clear or mixed. The
-	// headless module binds it; it is named by Header, or by
-	// Strings.TableSelectAll when Header is empty, and never submitted.
-	// A select-all column cannot sort.
-	SelectAll string
-
-	// Variant is class-map vocabulary for the whole column: looked
-	// up as "<part>--<variant>" on this column's <th> (PartHeader)
-	// and each of its <td> (PartCell), so a class map can align a
-	// column's text or shade its column without the structure
-	// caring. Empty means none.
-	Variant string
+	Key         string     // required: the sort value and the key Row.Cells match by
+	Header      string     // may be empty: an actions or icon column
+	RowHeader   bool       // renders each body cell as a row header
+	Sortable    bool       // the header becomes a sort anchor
+	HeaderAttrs html.Attrs // through Safe, on this column's <th>
+	CellAttrs   html.Attrs // through Safe, on every <td> under it
+	SelectAll   string     // the header becomes a checkbox governing the row checkboxes of this name
+	Variant     string     // class-map vocabulary for the <th> and every <td>
 }
 
-// Row is one table row. The shape is ui.DataTable's, so a caller
-// moves between the two without repacking.
+// Row is one table row, in ui.DataTable's shape.
 type Row struct {
-	// ID lands on the <tr> as id=, for a keyed swap: successive
-	// renders of a live table differ only on the rows that changed.
-	ID string
-	// Cells maps a column Key to the rendered cell HTML. A column
-	// with no entry renders an empty cell; a key naming no column is
-	// refused at render, because a silent drop hides a typo.
-	Cells map[string]render.HTML
+	ID    string                 // the <tr> id, for a keyed swap
+	Cells map[string]render.HTML // by column Key; a key naming no column panics
 }
 
 // SortDir is the direction of a sort.
@@ -100,229 +51,151 @@ const (
 
 // TableProps configures a table.
 type TableProps struct {
-	// Columns is the column definitions. Required.
-	Columns []Column
-	// Rows is the rendered rows.
-	Rows []Row
-	// Caption is the table's caption: text, escaped. A table is named
-	// by its caption and by nothing else — there is no AriaLabel —
-	// and a caller who wants the table named gives one.
-	Caption string
+	Columns []Column // required
+	Rows    []Row
+	Caption string // the table's only name, escaped text
 
-	// SortBy is the active sort column's Key. Empty means no column
-	// is sorted.
-	SortBy string
-	// SortDir is the active sort's direction. Empty means ascending,
-	// the direction an inactive column's anchor sorts by.
-	SortDir SortDir
+	SortBy  string  // the active sort column's Key; empty sorts nothing
+	SortDir SortDir // empty means ascending
 
-	// Path is the screen's own path: each sort href is it plus the
-	// carried query, the sort parameters replaced. Empty means the
-	// current document — a relative "?query" href. When set it must
-	// be same-origin: a sort anchor pointing off-origin is a mistake
-	// refused at render.
-	Path string
-	// Query is the query the screen's URL already carries — the
-	// search, the filters, the page — and survives a sort beside the
-	// sort keys.
-	Query url.Values
-	// SortParam and DirParam name the sort key and direction
-	// parameters. They default to "sort" and "dir".
-	SortParam string
-	DirParam  string
+	Path      string     // same-origin path the sort hrefs point at; empty is the current document
+	Query     url.Values // the query the screen carries, kept across a sort
+	SortParam string     // "sort" by default
+	DirParam  string     // "dir" by default
 
-	// Island is where a sort goes when the table is embedded in a
-	// region rather than being the page: the sort anchors then carry
-	// the RPC contract beside their hrefs — the page without script,
-	// the region update with it, the URL written after the swap.
-	// Optional, the Form posture: the URL is the truth for a list,
-	// and a list screen's sort anchors are plain navigations the
-	// client router intercepts when script is present. An Island
-	// that looks wired and is not is refused, whichever shape the
-	// table renders.
-	Island Island
+	Island Island // set when the table is embedded in a region: sort anchors carry the RPC contract
 
-	// Empty renders in the body's one row when there are no rows, in
-	// a cell spanning every column. Nil renders an empty <tbody>;
-	// the head stays either way — an empty result still has named
-	// columns, and the sort controls stay usable.
-	Empty render.HTML
-	// Summary is a sentence about the result window the caller owns,
-	// e.g. "Showing 8 of 10". Appended to the sort sentence the
-	// announcement carries, with a space, when given: the primitive
-	// knows the sort, and only the caller knows the window.
-	Summary string
-	// Footer renders after the scroll region, as its sibling inside
-	// the root, never inside the table, so a pager's nav landmark
-	// never nests in a table. Nil renders nothing — the scroll region
-	// is the root's only child.
-	Footer render.HTML
+	Empty   render.HTML // the one body cell spanning every column when there are no rows
+	Summary string      // the caller's sentence about the result window, appended to the announcement
+	Footer  render.HTML // rendered after the scroll region, never inside the table
 
 	ID         string
 	ExtraAttrs html.Attrs
 
-	// Parts: attrs on every part. Nothing here is fillable — the
-	// cells are the caller's own content, and a slot that replaced a
-	// header would drop the sort control inside it.
-	Parts Parts
-	// Strings are the strings this component says. Nil means the English
-	// defaults; a layer above sets them from the request's language.
-	Strings *Strings
+	Parts   Parts    // nothing is fillable
+	Strings *Strings // nil means the English defaults
 }
 
-// Table renders the list: one wrapper div (PartRoot) holding a
-// focusable scroll region (PartScroll) around the table, and the
-// footer, when there is one, as the region's sibling. The scroll
-// region is the element a class map makes the horizontal scroll
-// surface — the one a wide table on a narrow screen scrolls inside —
-// and it is markup, not styling, because a scroll region that cannot
-// take focus cannot be scrolled by keyboard.
-//
-// The explicit ARIA roles stay on every element. They look redundant
-// on a displayed <table> and are not: a cards collapse sets
-// display:block on the table's elements, and a table element
-// displayed as a block loses its implicit table semantics in Chromium
-// and WebKit. The roles are what keep a collapsed table a table for
-// assistive technology.
-//
-// aria-sort is the only sort indicator rendered — ascending and
-// descending on the active column, none on every other sortable one —
-// and the stylesheet draws from the attribute, so state and
-// appearance cannot disagree.
+// Table renders a wrapper (PartRoot) holding a focusable scroll region around the
+// table, the footer, and a status the behaviour announces through.
 func Table(p TableProps, s Classes) render.HTML {
-	b := p.Parts.Box(s)
-	w := p.Strings.Resolve()
+	ensureBehavior()
+	b, w := p.Parts.Box(s), p.Strings.readOnly()
+	validateTableProps(p)
+	hasContent := tableHasContent(p)
+	sortParam, dirParam, capID := orDefault(p.SortParam, "sort"), orDefault(p.DirParam, "dir"), tableCaptionID(p)
+	var capEl render.HTML
+	if p.Caption != "" {
+		capEl = b.El("caption", PartCaption, internalIf(hasContent, kv("id", capID)), render.Text(p.Caption))
+	}
+	scrollRegion := b.El("div", PartScroll, tableScrollAttrs(hasContent, capID),
+		b.El("table", PartTable, kv("role", "table"), capEl, tableHead(b, p, w, sortParam, dirParam, hasContent), tableBody(b, p, hasContent)))
+	return b.El("div", PartRoot, tableRootAttrs(p, w),
+		scrollRegion, p.Footer,
+		b.El("span", PartStatus, Internal(Mark(kv("role", "status"), "data-hui-table-status"))))
+}
 
+// ValidateStructure checks p's columns, island configuration, and same-origin
+// Path contract without inspecting Row cell maps.
+func (p TableProps) ValidateStructure() {
 	if len(p.Columns) == 0 {
 		panic("headless: Table requires Columns — a table with no columns has no cells to render and, empty, a slot spanning nothing")
-	}
-	for i, col := range p.Columns {
-		if col.Key == "" {
-			panic("headless: Table column " + strconv.Itoa(i) + " has no Key — Row.Cells are matched by column Key, so a column without one can neither be sorted nor receive a cell")
-		}
 	}
 	if !p.Island.zero() {
 		p.Island.check()
 	}
-	if p.Path != "" {
-		checkSameOrigin("Table", "Path", p.Path)
-		if strings.ContainsAny(p.Path, "?#") {
-			panic("headless: Table Path " + strconv.Quote(p.Path) +
-				" carries its own query or fragment — the carry belongs in Query, where it survives the sort; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
-		}
-	}
+	validateTablePath(p.Path)
+	validateTableColumns(p.Columns)
+}
+
+func validateTableProps(p TableProps) {
+	p.ValidateStructure()
 	cols := make(map[string]bool, len(p.Columns))
 	for _, col := range p.Columns {
-		// Two columns under one Key would render the same cell twice
-		// and sort to the same href: one answer claimed by two headers.
+		cols[col.Key] = true
+	}
+	validateTableRowCells(p.Rows, cols)
+}
+
+func validateTablePath(path string) {
+	checkPathNoQuery("Table", path, "the carry belongs in Query, where it survives the sort; a Path query is silently replaced, and a value lost with no error is the defect this component exists to make structural")
+}
+
+func validateTableColumns(columns []Column) map[string]bool {
+	cols := make(map[string]bool, len(columns))
+	for i, col := range columns {
+		if col.Key == "" {
+			panic("headless: Table column " + strconv.Itoa(i) + " has no Key — Row.Cells are matched by column Key, so a column without one can neither be sorted nor receive a cell")
+		}
 		if cols[col.Key] {
 			panic("headless: Table has two columns with the Key " + strconv.Quote(col.Key) + " — Row.Cells are matched by Key, so a repeated one is two columns claiming one cell")
 		}
 		cols[col.Key] = true
 	}
-	for _, r := range p.Rows {
-		for _, k := range slices.Sorted(maps.Keys(r.Cells)) {
+	return cols
+}
+
+func validateTableRowCells(rows []Row, cols map[string]bool) {
+	for _, r := range rows {
+		for k := range r.Cells {
 			if !cols[k] {
-				panic("headless: Table Row cells name " + strconv.Quote(k) +
-					", which is no column's Key — a cell key that matches no column is a typo, not an omission; give the column that Key or drop the cell")
+				panicUnknownRowCell(r.Cells, cols)
 			}
 		}
 	}
+}
 
-	sortParam := orDefault(p.SortParam, "sort")
-	dirParam := orDefault(p.DirParam, "dir")
-
-	capID := ""
-	if p.Caption != "" {
-		// The caption is the scroll region's name as well as the
-		// table's: the id is what aria-labelledby on the region
-		// points at, derived the way Section derives its title's —
-		// from the ID when there is one, else a slug of the caption
-		// (two tables with the same caption on one page collide,
-		// which is the reason ID exists).
-		capID = p.ID
-		if capID == "" {
-			capID = slugID("table", p.Caption)
+func panicUnknownRowCell(cells map[string]render.HTML, cols map[string]bool) {
+	for _, sk := range slices.Sorted(maps.Keys(cells)) {
+		if !cols[sk] {
+			panic("headless: Table Row cells name " + strconv.Quote(sk) +
+				", which is no column's Key — a cell key that matches no column is a typo, not an omission; give the column that Key or drop the cell")
 		}
-		capID += "-caption"
 	}
-	kids := []render.HTML{}
-	if p.Caption != "" {
-		kids = append(kids, b.El("caption", PartCaption,
-			Attrs(map[string]string{"id": capID}), render.Text(p.Caption)))
-	}
-	kids = append(kids, tableHead(b, p, w, sortParam, dirParam), tableBody(b, p))
+}
 
-	// The scroll region is a markup fact, not a styling one: a wide
-	// table on a narrow screen scrolls somewhere, and a region that
-	// can only be scrolled with a mouse fails WCAG 2.1.1 (axe's
-	// scrollable-region-focusable). tabindex is 0 whether or not the
-	// table overflows today, because the server cannot know the
-	// viewport and a region that becomes scrollable at a narrow
-	// width must already be reachable. This is Adrian Roselli's
-	// responsive-table pattern: role=region, named by the caption,
-	// keyboard-focusable. No caption, no name: the region renders
-	// without aria-labelledby rather than pointing at nothing.
-	scroll := Attrs(map[string]string{"tabindex": "0", "role": "region"})
-	if capID != "" {
-		scroll["aria-labelledby"] = capID
+func tableCaptionID(p TableProps) string {
+	if p.Caption == "" {
+		return ""
 	}
-	// The scroll region is the focus fallback for an island sort whose
-	// column the answer dropped: focus stays inside the table the
-	// reader is reading.
-	Mark(scroll, "data-hui-table-scroll")
-	// emptyHasCallerContent says whether the one cell spanning every
-	// column carries Empty, the caller's own render.HTML. It is the
-	// only caller content the region can ever hold: Row.Cells is a
-	// map, not a render.HTML/[]render.HTML field, so a cell's value —
-	// like a column's Header — is not caller content under this rule.
-	// When Empty is what's showing, the region stays reachable down to
-	// that cell; otherwise the whole region, headers, sort controls
-	// and cell values alike, is the component's own.
-	emptyHasCallerContent := len(p.Rows) == 0 && p.Empty != ""
-	if !emptyHasCallerContent {
-		scroll = Internal(scroll)
-	}
-	scrollRegion := b.El("div", PartScroll, scroll,
-		b.El("table", PartTable, Attrs(map[string]string{"role": "table"}), kids...))
+	return orDefault(p.ID, slugID("table", p.Caption)) + "-caption"
+}
 
-	// The footer is the scroll region's sibling, never inside the
-	// table, so a pager's nav landmark never nests in one.
-	rootKids := []render.HTML{scrollRegion}
-	if p.Footer != "" {
-		rootKids = append(rootKids, p.Footer)
-	}
-	// The status is the root's last child on every table, island or
-	// plain, because a plain table's next page announces too. Empty on
-	// the server: the sentence is the answer's, rendered into the
-	// announcement attribute, and the module copies it in after a
-	// swap — clear then frame, so a repeated identical sentence is
-	// said again. role=status already means polite; stating aria-live
-	// too can announce twice.
-	rootKids = append(rootKids,
-		b.El("span", PartStatus, Internal(Mark(Attrs(map[string]string{"role": "status"}), "data-hui-table-status"))))
-	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
-	// The module marker, the signal it records the clicked sort
-	// against, and the sentence it copies: everything the behaviour
-	// needs travels on the root the component rendered.
-	Mark(own, "data-hui-table")
+func tableScrollAttrs(hasContent bool, capID string) html.Attrs {
+	return internalIf(!hasContent, Mark(kv("tabindex", "0", "role", "region", "aria-labelledby", capID), "data-hui-table-scroll"))
+}
+
+func tableRootAttrs(p TableProps, w *Strings) html.Attrs {
+	own := Mark(rootAttrs(p.ExtraAttrs, p.ID), "data-hui-table")
 	if !p.Island.zero() {
 		own["data-hui-table-signal"] = p.Island.Signal
 	}
-	if ann := tableAnnouncement(p, w); ann != "" {
-		own["data-hui-table-announcement"] = ann
-	}
-	return b.El("div", PartRoot, own, rootKids...)
+	attrsSet(own, "data-hui-table-announcement", tableAnnouncement(p, w))
+	return own
 }
 
-// tableAnnouncement composes the sentence a reader is told after the
-// region changed: the sort the answer carries, in the reader's words,
-// and the caller's Summary of the window when there is one. The
-// column is named by its Header, or its Key when the header is empty
-// — the anchor's own naming rule, so the sentence and the control the
-// reader clicked agree on what the column is called. No sort and no
-// Summary is no announcement: an attribute nothing says is noise the
-// module would copy into the status for nothing.
+// CaptionID returns the caption element ID [Table] uses for p.Caption.
+func (p TableProps) CaptionID() string { return tableCaptionID(p) }
+
+// TableAnnouncement returns the localized sort announcement combined with
+// p.Summary, matching the data-hui-table-announcement attribute emitted by [Table].
+func TableAnnouncement(p TableProps) string { return tableAnnouncement(p, p.Strings.readOnly()) }
+
+func tableHasContent(p TableProps) bool {
+	if len(p.Rows) == 0 {
+		return p.Empty != "" && !ownedSlot(p.Empty)
+	}
+	for _, r := range p.Rows {
+		for _, v := range r.Cells {
+			if v != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// tableAnnouncement is the sort sentence plus the caller's Summary; no sort and no Summary is none.
 func tableAnnouncement(p TableProps, w *Strings) string {
 	if p.SortBy == "" {
 		return p.Summary
@@ -330,14 +203,10 @@ func tableAnnouncement(p TableProps, w *Strings) string {
 	name := p.SortBy
 	for _, col := range p.Columns {
 		if col.Key == p.SortBy {
-			if col.Header != "" {
-				name = col.Header
-			}
+			name = orDefault(col.Header, name)
 			break
 		}
 	}
-	// An empty SortDir means ascending, the same reading the sort
-	// anchors give it.
 	dir := w.SortAscending
 	if p.SortDir == SortDesc {
 		dir = w.SortDescending
@@ -349,156 +218,83 @@ func tableAnnouncement(p TableProps, w *Strings) string {
 	return sentence
 }
 
-// tableHead renders the head: one row of column headers.
-func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string) render.HTML {
+func tableHead(b Box, p TableProps, w *Strings, sortParam, dirParam string, hasContent bool) render.HTML {
 	cells := make([]render.HTML, len(p.Columns))
 	for i, col := range p.Columns {
 		cells[i] = tableHeaderCell(b, p, w, col, sortParam, dirParam)
 	}
-	// The explicit rowgroup and row roles are load-bearing, not
-	// redundant: a cards collapse sets display:block on these
-	// elements, and a table element displayed as a block loses its
-	// implicit table semantics in Chromium and WebKit. The roles are
-	// what keep a collapsed table a table for assistive tech.
-	return b.El("thead", PartHead, Attrs(map[string]string{"role": "rowgroup"}),
-		b.El("tr", PartRow, Attrs(map[string]string{"role": "row"}), cells...))
+	return b.El("thead", PartHead, internalIf(hasContent, kv("role", "rowgroup")),
+		b.El("tr", PartRow, kv("role", "row"), cells...))
 }
 
-// tableHeaderCell renders one <th>.
-//
-// A sortable column's header is an anchor; a non-sortable one is
-// text. A non-sortable column with no Header — an actions column — is
-// hidden from assistive tech: its cells are self-evidently labelled
-// (View, Edit, Delete) and an empty column header announces nothing,
-// the axe empty-table-header rule included.
+// HeaderCell renders a single table header cell with the same sort-link,
+// aria-sort, SelectAll, and HeaderAttrs contract as [Table].
+func (p TableProps) HeaderCell(s Classes, col Column) render.HTML {
+	validateTablePath(p.Path)
+	if !p.Island.zero() {
+		p.Island.check()
+	}
+	return tableHeaderCell(p.Parts.Box(s), p, p.Strings.readOnly(), col, orDefault(p.SortParam, "sort"), orDefault(p.DirParam, "dir"))
+}
+
+func tableHeaderBase(b Box, col Column, ariaSort string, ariaHidden bool) html.Attrs {
+	th := putKV(Safe(col.HeaderAttrs, "scope", "role", "aria-sort", "aria-hidden", "class"),
+		"scope", "col", "role", "columnheader", "aria-sort", ariaSort, "class", b.Classes.Variant(PartHeader, col.Variant))
+	if ariaHidden {
+		th["aria-hidden"] = "true"
+	}
+	return th
+}
+
 func tableHeaderCell(b Box, p TableProps, w *Strings, col Column, sortParam, dirParam string) render.HTML {
 	if col.SelectAll != "" {
 		if col.Sortable {
 			panic("headless: Table Column " + strconv.Quote(col.Key) + " is SelectAll and Sortable; a header holds one control")
 		}
-		th := Attrs(map[string]string{"scope": "col", "role": "columnheader"})
-		if cls := b.Classes.Variant(PartHeader, col.Variant); cls != "" {
-			th["class"] = cls
-		}
-		name := col.Header
-		if name == "" {
-			name = w.TableSelectAll
-		}
-		box := Mark(Attrs(map[string]string{"type": "checkbox", "aria-label": name}), "data-hui-table-select-all")
-		box["data-hui-table-select-all"] = col.SelectAll
-		return b.El("th", PartHeader,
-			Merge(Safe(col.HeaderAttrs, "scope", "role", "aria-sort", "aria-hidden", "class"), th),
+		box := kv("type", "checkbox", "aria-label", orDefault(col.Header, w.TableSelectAll), "data-hui-table-select-all", col.SelectAll)
+		return b.El("th", PartHeader, tableHeaderBase(b, col, "", false),
 			b.El("label", PartTableSelect, nil, b.El("input", PartControl, box)))
 	}
 	if !col.Sortable {
-		th := Attrs(map[string]string{"scope": "col", "role": "columnheader"})
-		if col.Header == "" {
-			th["aria-hidden"] = "true"
-		}
-		if cls := b.Classes.Variant(PartHeader, col.Variant); cls != "" {
-			th["class"] = cls
-		}
-		return b.El("th", PartHeader,
-			Merge(Safe(col.HeaderAttrs, "scope", "role", "aria-sort", "aria-hidden", "class"), th),
-			render.Text(col.Header))
+		return b.El("th", PartHeader, tableHeaderBase(b, col, "", col.Header == ""), render.Text(col.Header))
 	}
+	return tableSortableHeader(b, p, w, col, sortParam, dirParam)
+}
 
-	// The active column's anchor flips the direction; every other
-	// sortable column's sorts ascending.
-	dir := p.SortDir
-	if dir == "" {
-		dir = SortAsc
-	}
-	next, ariaSort := SortAsc, "none"
+func tableSortableHeader(b Box, p TableProps, w *Strings, col Column, sortParam, dirParam string) render.HTML {
+	next, ariaSort := SortAsc, ""
 	if p.SortBy != "" && col.Key == p.SortBy {
-		if dir == SortDesc {
+		if p.SortDir == SortDesc {
 			ariaSort, next = "descending", SortAsc
 		} else {
 			ariaSort, next = "ascending", SortDesc
 		}
 	}
 	href := tableSortHref(p, col.Key, next, sortParam, dirParam)
-
-	a := Attrs(map[string]string{"href": href})
+	a := kv("href", href)
 	if col.Header == "" {
-		// The anchor's text is empty, so its name comes from Strings
-		// with the column's Key in it: a nameless control cannot be
-		// told from the one beside it.
 		a["aria-label"] = w.fill(w.TableSortBy, "column", col.Key)
 	}
 	if !p.Island.zero() {
-		// The sort key the module records on click and looks for in
-		// the swapped-in table. Island anchors only: a plain table's
-		// sort is a navigation the router already focuses, and a hook
-		// nothing reads on it is markup carried for no one.
 		a["data-hui-table-sort"] = col.Key
-		// The same element is both destinations: the href is the page
-		// without script, the island contract is the region update
-		// with it, and the query is shared so the two answer one
-		// question.
 		a = Merge(a, p.Island.attrs(href, "GET"))
 	}
-	th := Attrs(map[string]string{"scope": "col", "role": "columnheader", "aria-sort": ariaSort})
-	if cls := b.Classes.Variant(PartHeader, col.Variant); cls != "" {
-		th["class"] = cls
-	}
-	return b.El("th", PartHeader,
-		Merge(Safe(col.HeaderAttrs, "scope", "role", "aria-sort", "aria-hidden", "class"), th),
-		b.El("a", PartSort, a, render.Text(col.Header)))
+	return b.El("th", PartHeader, tableHeaderBase(b, col, ariaSort, false), b.El("a", PartSort, a, render.Text(col.Header)))
 }
 
-// tableSortHref builds one sort anchor's href: the carried query with
-// the sort key and direction replaced, on p.Path. Built through
-// net/url and never by substitution. An empty Path is the current
-// document, a relative "?query" href.
+// tableSortHref builds a sort href through net/url: the carried query with sort and dir set.
 func tableSortHref(p TableProps, key string, dir SortDir, sortParam, dirParam string) string {
-	// The carried query is scrubbed, not refused, because it is
-	// request state; see scrubbedQuery.
 	q := scrubbedQuery(p.Query)
-	// Set replaces, and that is the contract: the query a screen
-	// carries may still hold the last sort, and sort=old&sort=name is
-	// two answers to one question. Add would append; Set does not.
 	q.Set(sortParam, key)
 	q.Set(dirParam, string(dir))
-
-	href := "?" + q.Encode()
-	if p.Path != "" {
-		u, err := url.Parse(p.Path)
-		if err != nil {
-			panic("headless: Table Path " + strconv.Quote(p.Path) + " does not parse as a URL: " + err.Error())
-		}
-		u.RawQuery = q.Encode()
-		href = u.String()
-	}
-	// Every href this package writes goes through the anchor policy.
-	// Same-origin, the parse and the query refusal have already
-	// refused the scheme, the control bytes and the fragment; this
-	// catches what can still hide in a path — a percent-encoded
-	// newline being the one left.
-	if urlsafe.CleanAnchor(href) == "" {
-		panic("headless: Table Path " + strconv.Quote(p.Path) + " is not a URL the anchor policy allows")
-	}
-	return href
+	return queryHref("Table", p.Path, q)
 }
 
-// scrubbedQuery copies q with every C0 control byte and DEL removed
-// from its keys and values, dropping a pair that scrubs to nothing.
-// The query a component carries is request state, unlike Path: a
-// value with a control byte in it — a crafted ?q= with CR LF —
-// percent-encodes to %0D%0A, which the anchor policy refuses for
-// every URL this framework writes, and a refusal here would be a 500
-// from a link. So the bytes are stripped rather than refused: a
-// control byte is never a search a user meant, and a key or value
-// that scrubs to nothing is dropped rather than carried as an empty
-// filter. A value that was empty to begin with is carried unchanged:
-// an explicit empty param (?saved=S&filter=, a reader clearing a saved
-// view's filter) means something its absence does not. Path stays a
-// refusal, because Path is configuration.
+// scrubbedQuery copies q without C0 control bytes and DEL, dropping a key or value that scrubs to empty.
 func scrubbedQuery(q url.Values) url.Values {
 	out := url.Values{}
 	for k, vs := range q {
-		k = scrubControlBytes(k)
-		if k == "" {
+		if k = scrubControlBytes(k); k == "" {
 			continue
 		}
 		for _, v := range vs {
@@ -514,176 +310,192 @@ func scrubbedQuery(q url.Values) url.Values {
 
 // scrubControlBytes removes every C0 control byte and DEL from s.
 func scrubControlBytes(s string) string {
-	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if !hasControlBytes(s) {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			continue
+		if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
 
-func tableBody(b Box, p TableProps) render.HTML {
+func tableBody(b Box, p TableProps, hasContent bool) render.HTML {
 	if len(p.Rows) == 0 {
 		if p.Empty == "" {
-			return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}))
+			return b.El("tbody", PartBody, kv("role", "rowgroup"))
 		}
-		return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}),
-			b.El("tr", PartRow, Attrs(map[string]string{"role": "row"}),
-				b.El("td", PartEmpty,
-					Attrs(map[string]string{"role": "cell", "colspan": strconv.Itoa(len(p.Columns))}),
-					p.Empty)))
+		return b.El("tbody", PartBody, kv("role", "rowgroup"),
+			b.El("tr", PartRow, kv("role", "row"),
+				b.El("td", PartEmpty, kv("role", "cell", "colspan", strconv.Itoa(len(p.Columns))), p.Empty)))
+	}
+	if canFastTableBody(b) {
+		return tableBodyFast(b, p, hasContent)
 	}
 	rows := make([]render.HTML, len(p.Rows))
 	for i, r := range p.Rows {
 		cells := make([]render.HTML, len(p.Columns))
+		rowContent := false
 		for j, col := range p.Columns {
-			td := Attrs(map[string]string{"role": "cell"})
-			if col.Header != "" {
-				// The header text a cards-collapse stylesheet shows
-				// beside the value. Always rendered, never behind a
-				// responsive flag: it is content, and a class map
-				// that does not collapse simply does not read it.
-				td["data-label"] = col.Header
-			}
-			// The column's variant, when the class map has one for
-			// it: the one channel a class map has for styling a whole
-			// column, so alignment and shading are the map's to
-			// choose without the structure caring.
-			if cls := b.Classes.Variant(PartCell, col.Variant); cls != "" {
-				td["class"] = cls
-			}
-			cells[j] = b.El("td", PartCell,
-				Merge(Safe(col.CellAttrs, "role", "data-label", "class"), td),
-				r.Cells[col.Key])
+			content := r.Cells[col.Key]
+			rowContent = rowContent || content != ""
+			cells[j] = tableBodyCell(b, col, content, hasContent)
 		}
-		rows[i] = b.El("tr", PartRow, Attrs(map[string]string{"role": "row", "id": r.ID}), cells...)
+		rows[i] = b.El("tr", PartRow, internalIf(hasContent && !rowContent, kv("role", "row", "id", r.ID)), cells...)
 	}
-	return b.El("tbody", PartBody, Attrs(map[string]string{"role": "rowgroup"}), rows...)
+	return b.El("tbody", PartBody, kv("role", "rowgroup"), rows...)
 }
 
-func init() {
-	Register(Spec{
-		Name: "Table",
-		Anatomy: []Part{PartRoot, PartScroll, PartTable, PartCaption, PartHead, PartRow, PartHeader,
-			PartSort, PartBody, PartCell, PartEmpty, PartStatus, PartTableSelect, PartControl},
-		Hooks: []string{"data-hui-table", "data-hui-table-signal", "data-hui-table-sort",
-			"data-hui-table-scroll", "data-hui-table-status", "data-hui-table-announcement",
-			"data-hui-table-select-all"},
+func canFastTableBody(b Box) bool {
+	return len(b.Over[PartBody]) == 0 && len(b.Over[PartRow]) == 0 && len(b.Over[PartCell]) == 0 && len(b.Binds) == 0
+}
+
+type tableColTemplate struct {
+	key, open, openEmpty, close string
+}
+
+func buildTableColTemplates(b Box, cols []Column, hasContent bool) []tableColTemplate {
+	tpls := make([]tableColTemplate, len(cols))
+	for j, col := range cols {
+		closeTag := "</td>"
+		if col.RowHeader {
+			closeTag = "</th>"
+		}
+		filled := string(tableBodyCell(b, col, "x", hasContent))
+		open := filled[:len(filled)-len(closeTag)-1]
+		openEmpty := open
+		if hasContent {
+			empty := string(tableBodyCell(b, col, "", true))
+			openEmpty = empty[:len(empty)-len(closeTag)]
+		}
+		tpls[j] = tableColTemplate{key: col.Key, open: open, openEmpty: openEmpty, close: closeTag}
+	}
+	return tpls
+}
+
+func tableBodyFast(b Box, p TableProps, hasContent bool) render.HTML {
+	tpls := buildTableColTemplates(b, p.Columns, hasContent)
+	bodyEmpty := string(b.El("tbody", PartBody, html.Attrs{"role": "rowgroup"}))
+	bodyOpen, rowCls := bodyEmpty[:len(bodyEmpty)-len("</tbody>")], b.Classes.Class(PartRow)
+
+	est := len(bodyOpen) + len("</tbody>") + len(p.Rows)*32
+	for _, r := range p.Rows {
+		for _, t := range tpls {
+			est += len(t.open) + len(t.close) + len(r.Cells[t.key])
+		}
+	}
+	var sb strings.Builder
+	sb.Grow(est)
+	sb.WriteString(bodyOpen)
+	for _, r := range p.Rows {
+		writeTableRowOpen(&sb, rowCls, r.ID, hasContent && tableRowEmpty(r, tpls))
+		for _, t := range tpls {
+			cell := string(r.Cells[t.key])
+			if cell == "" {
+				sb.WriteString(t.openEmpty)
+			} else {
+				sb.WriteString(t.open)
+				sb.WriteString(cell)
+			}
+			sb.WriteString(t.close)
+		}
+		sb.WriteString("</tr>")
+	}
+	sb.WriteString("</tbody>")
+	return render.HTML(sb.String())
+}
+
+func tableRowEmpty(r Row, tpls []tableColTemplate) bool {
+	for _, t := range tpls {
+		if r.Cells[t.key] != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func writeTableRowOpen(sb *strings.Builder, rowCls, id string, internal bool) {
+	sb.WriteString("<tr")
+	if rowCls != "" {
+		writeElAttr(sb, "class", rowCls)
+	}
+	if internal {
+		sb.WriteString(` data-cui-internal=""`)
+	}
+	if id != "" {
+		writeElAttr(sb, "id", id)
+	}
+	sb.WriteString(` role="row">`)
+}
+
+func tableBodyCell(b Box, col Column, content render.HTML, hasContent bool) render.HTML {
+	tag, td := "td", kv("role", "cell", "data-label", col.Header, "class", b.Classes.Variant(PartCell, col.Variant))
+	if col.RowHeader {
+		tag, td["role"], td["scope"] = "th", "rowheader", "row"
+	}
+	return b.El(tag, PartCell, Merge(Safe(col.CellAttrs, "role", "data-label", "class", "scope"), internalIf(hasContent && content == "", td)), content)
+}
+
+func registerSpec_table_1() {
+	registerBuiltin(Spec{
+		Name: "Table", Anatomy: []Part{PartRoot, PartScroll, PartTable, PartCaption, PartHead, PartRow, PartHeader, PartSort, PartBody, PartCell, PartEmpty, PartStatus, PartTableSelect, PartControl},
+		Hooks: []string{"data-hui-table", "data-hui-table-signal", "data-hui-table-sort", "data-hui-table-scroll", "data-hui-table-status", "data-hui-table-announcement", "data-hui-table-select-all"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Table(TableProps{
-				Caption: "Applications", Path: "/apps",
-				Columns: []Column{
-					{Key: "pick", SelectAll: "ids"},
-					{Key: "name", Header: "Name", Sortable: true},
-					{Key: "env", Header: "Environment", Sortable: true},
-				},
-				Rows:   []Row{{ID: "app-1", Cells: map[string]render.HTML{"name": render.Text("blog"), "env": render.Text("production")}}},
-				SortBy: "name", SortDir: SortAsc,
-				Parts: parts,
+				Caption: "Applications", Path: "/apps", SortBy: "name", SortDir: SortAsc, Parts: parts,
+				Columns: []Column{{Key: "pick", SelectAll: "ids"}, {Key: "name", Header: "Name", Sortable: true}, {Key: "env", Header: "Environment", Sortable: true}},
+				Rows:    []Row{{ID: "app-1", Cells: map[string]render.HTML{"name": render.Text("blog"), "env": render.Text("production")}}},
 			}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "sorted, carrying a query, one header-less sortable column",
-				Why: "aria-sort on the active column and none on the rest, the href's sort and dir replaced rather than " +
-					"appended so the query the screen carries survives a sort, and the header-less column's anchor named from " +
-					"Strings — an anchor with no text is a control with no name",
-				HTML: Table(TableProps{
-					Caption: "Applications", Path: "/apps",
-					Query: url.Values{"q": {"blog"}, "page": {"3"}, "sort": {"old"}, "dir": {"desc"}},
-					Columns: []Column{
-						{Key: "name", Header: "Name", Sortable: true},
-						{Key: "env", Sortable: true},
-						{Key: "region", Header: "Region"},
-					},
-					SortBy: "name", SortDir: SortAsc,
-					Rows: []Row{
-						{ID: "app-1", Cells: map[string]render.HTML{"name": render.Text("blog"), "env": render.Text("production"), "region": render.Text("eu-1")}},
-						{ID: "app-2", Cells: map[string]render.HTML{"name": render.Text("shop"), "env": render.Text("staging"), "region": render.Text("us-1")}},
-					},
-				}, s),
-			}, {
-				Name: "with a select-all column",
-				Why: "the header checkbox governs the row checkboxes its column names, inside this table only; it carries " +
-					"no name, so the form never submits it, and it is named from Strings when its column has no header",
-				HTML: Table(TableProps{
-					Caption: "Applications", Path: "/apps",
-					Columns: []Column{
-						{Key: "pick", SelectAll: "ids"},
-						{Key: "name", Header: "Name"},
-					},
-					Rows: []Row{
-						{ID: "app-1", Cells: map[string]render.HTML{"pick": Choice(ChoiceProps{Type: "checkbox", Name: "ids", Value: "app-1", Label: "Select blog"}, k.For("Choice")), "name": render.Text("blog")}},
-					},
-				}, s),
-			}, {
-				Name: "the same table as an island",
-				Why: "an embedded table's sort anchors carry the RPC contract beside their hrefs — the page without " +
-					"script, the region update with it, the query shared so the two answer one question — and the endpoint " +
-					"that carries its own query joins rather than stacks a second one; the announcement carries the sort " +
-					"sentence with the caller's Summary appended, for the module to copy into the status after the swap",
-				HTML: Table(TableProps{
-					Path:  "/apps",
-					Query: url.Values{"q": {"blog"}},
-					Columns: []Column{
-						{Key: "name", Header: "Name", Sortable: true},
-						{Key: "env", Header: "Environment", Sortable: true},
-					},
-					SortBy: "env", SortDir: SortDesc,
-					Island: Island{Endpoint: "/island/apps?keep=1", Signal: "apps"},
-					Rows: []Row{
-						{ID: "app-1", Cells: map[string]render.HTML{"name": render.Text("blog"), "env": render.Text("production")}},
-					},
-					Summary: "Showing 1 of 8",
-				}, s),
-			}, {
-				Name: "empty with a slot",
-				Why: "an empty result still has named columns and usable sort controls — the head stays — and the one " +
-					"cell that spans them says what the caller means by nothing here, in the caller's words",
-				HTML: Table(TableProps{
-					Caption: "Applications", Path: "/apps",
-					Columns: []Column{
-						{Key: "name", Header: "Name", Sortable: true},
-						{Key: "env", Header: "Environment"},
-					},
-					Empty: render.HTML(`<p>No applications match.</p>`),
-				}, s),
-			}, {
-				Name: "with a footer",
-				Why: "the footer renders as the scroll region's sibling, not inside the table, so a pager's nav " +
-					"landmark never nests in one — and the region is on the page with and without it, focusable either way",
-				HTML: Table(TableProps{
-					Caption: "Deployments",
-					Columns: []Column{
-						{Key: "app", Header: "Application"},
-						{Key: "when", Header: "Deployed"},
-					},
-					Rows:   []Row{{Cells: map[string]render.HTML{"app": render.Text("blog"), "when": render.Text("2 minutes ago")}}},
-					Footer: render.HTML(`<nav aria-label="Deployment pages">Page 1 of 2</nav>`),
-				}, s),
-			}, {
-				Name: "bare, nothing to click",
-				Why: "a read-only table is still a table: the caption is its name, the roles and scope are all that " +
-					"assistive technology is given, the header-less actions column is hidden rather than announced empty, " +
-					"and the scroll region is focusable even though this table has nothing to click — overflow is the " +
-					"viewport's decision, not the caller's",
-				HTML: Table(TableProps{
-					Caption: "Recent deployments",
-					Columns: []Column{
-						{Key: "app", Header: "Application"},
-						{Key: "status", Header: "Status"},
-						{Key: "actions"},
-					},
-					Rows: []Row{{Cells: map[string]render.HTML{"app": render.Text("blog"), "status": render.Text("healthy"), "actions": render.Text("View")}}},
-				}, s),
-			}}
+			return []Case{
+				specCase("sorted, carrying a query, one header-less sortable column",
+					"aria-sort on the active column alone, the href's sort and dir replaced rather than appended so the query the screen carries survives a sort, and the header-less column's anchor named from Strings — an anchor with no text is a control with no name",
+					Table(TableProps{
+						Caption: "Applications", Path: "/apps", Query: url.Values{"q": {"blog"}, "page": {"3"}, "sort": {"old"}, "dir": {"desc"}}, SortBy: "name", SortDir: SortAsc,
+						Columns: []Column{{Key: "name", Header: "Name", Sortable: true}, {Key: "env", Sortable: true}, {Key: "region", Header: "Region"}},
+						Rows: []Row{
+							{ID: "app-1", Cells: map[string]render.HTML{"name": render.Text("blog"), "env": render.Text("production"), "region": render.Text("eu-1")}},
+							{ID: "app-2", Cells: map[string]render.HTML{"name": render.Text("shop"), "env": render.Text("staging"), "region": render.Text("us-1")}},
+						},
+					}, s)),
+				specCase("with a select-all column",
+					"the header checkbox governs the row checkboxes its column names, inside this table only; it carries no name, so the form never submits it, and it is named from Strings when its column has no header",
+					Table(TableProps{
+						Caption: "Applications", Path: "/apps", Columns: []Column{{Key: "pick", SelectAll: "ids"}, {Key: "name", Header: "Name"}},
+						Rows: []Row{{ID: "app-1", Cells: map[string]render.HTML{"pick": Choice(ChoiceProps{Type: "checkbox", Name: "ids", Value: "app-1", Label: "Select blog"}, k.For("Choice")), "name": render.Text("blog")}}},
+					}, s)),
+				specCase("the same table as an island",
+					"an embedded table's sort anchors carry the RPC contract beside their hrefs — the page without script, the region update with it, the query shared so the two answer one question — and the endpoint that carries its own query joins rather than stacks a second one; the announcement carries the sort sentence with the caller's Summary appended, for the module to copy into the status after the swap",
+					Table(TableProps{
+						Path: "/apps", Query: url.Values{"q": {"blog"}}, SortBy: "env", SortDir: SortDesc, Island: Island{Endpoint: "/island/apps?keep=1", Signal: "apps"}, Summary: "Showing 1 of 8",
+						Columns: []Column{{Key: "name", Header: "Name", Sortable: true}, {Key: "env", Header: "Environment", Sortable: true}},
+						Rows:    []Row{{ID: "app-1", Cells: map[string]render.HTML{"name": render.Text("blog"), "env": render.Text("production")}}},
+					}, s)),
+				specCase("empty with a slot",
+					"an empty result still has named columns and usable sort controls — the head stays — and the one cell that spans them says what the caller means by nothing here, in the caller's words",
+					Table(TableProps{
+						Caption: "Applications", Path: "/apps", Columns: []Column{{Key: "name", Header: "Name", Sortable: true}, {Key: "env", Header: "Environment"}},
+						Empty: render.HTML(`<p>No applications match.</p>`),
+					}, s)),
+				specCase("with a footer",
+					"the footer renders as the scroll region's sibling, not inside the table, so a pager's nav landmark never nests in one — and the region is on the page with and without it, focusable either way",
+					Table(TableProps{
+						Caption: "Deployments", Columns: []Column{{Key: "app", Header: "Application"}, {Key: "when", Header: "Deployed"}},
+						Rows:   []Row{{Cells: map[string]render.HTML{"app": render.Text("blog"), "when": render.Text("2 minutes ago")}}},
+						Footer: render.HTML(`<nav aria-label="Deployment pages">Page 1 of 2</nav>`),
+					}, s)),
+				specCase("bare, nothing to click",
+					"a read-only table is still a table: the caption is its name, the roles and scope are all that assistive technology is given, the header-less actions column is hidden rather than announced empty, and the scroll region is focusable even though this table has nothing to click — overflow is the viewport's decision, not the caller's",
+					Table(TableProps{
+						Caption: "Recent deployments", Columns: []Column{{Key: "app", Header: "Application"}, {Key: "status", Header: "Status"}, {Key: "actions"}},
+						Rows: []Row{{Cells: map[string]render.HTML{"app": render.Text("blog"), "status": render.Text("healthy"), "actions": render.Text("View")}}},
+					}, s)),
+			}
 		},
 	})
 }

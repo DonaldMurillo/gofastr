@@ -5,30 +5,25 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/uinodev1"
 	"github.com/DonaldMurillo/gofastr/core/moduleproto"
-	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
-	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/pmtestkit"
 )
 
 // This file is the §10 go/no-go gate suite (design #37, wave 4b), split
 // out of the framework root package so the root can run under the CI race
 // gate (issue #208). It drives the REAL demo module binary
-// (examples/processmodule-demo) against the REAL supervisor + store +
+// (internal/testapps/processmodule-demo) against the REAL supervisor + store +
 // broker, not a re-exec'd test binary. The demo is built into a temp dir
 // once per test run; every test spawns it as a genuine out-of-process
 // child over moduleproto/stdio.
@@ -41,59 +36,7 @@ import (
 
 // ---- demo binary (built once, shared across the run) ---------------------
 
-var (
-	demoBinOnce sync.Once
-	demoBinPath string
-	demoBinErr  error
-)
-
-// buildDemoBinary builds ./examples/processmodule-demo into a process-private
-// temp dir once per test binary and returns (path, sha256). The build output
-// is intentionally NOT tied to any one test's t.TempDir (sync.Once may fire in
-// test A while test B later reuses the path); it lives for the run.
-func buildDemoBinary(t testing.TB) (string, string) {
-	t.Helper()
-	demoBinOnce.Do(func() {
-		gomod, err := exec.Command("go", "env", "GOMOD").Output()
-		if err != nil || len(strings.TrimSpace(string(gomod))) == 0 {
-			demoBinErr = fmt.Errorf("go env GOMOD: %v", err)
-			return
-		}
-		repoRoot := filepath.Dir(strings.TrimSpace(string(gomod)))
-		dir, err := os.MkdirTemp("", "gofastr-demobuild-*")
-		if err != nil {
-			demoBinErr = fmt.Errorf("mkdtemp: %w", err)
-			return
-		}
-		bin := filepath.Join(dir, testExecutablePath("demo"))
-		cmd := exec.Command("go", "build", "-o", bin, "./examples/processmodule-demo")
-		cmd.Dir = repoRoot
-		if out, err := cmd.CombinedOutput(); err != nil {
-			demoBinErr = fmt.Errorf("go build demo: %v\n%s", err, out)
-			return
-		}
-		sha, err := sha256OfFile(bin)
-		if err != nil {
-			demoBinErr = fmt.Errorf("sha256 demo: %w", err)
-			return
-		}
-		demoBinPath = bin
-		// Stash the sha on the package var via a closure-captured trick: we
-		// re-hash on every call (cheap, ~MB) so the value is always fresh
-		// and we avoid a second package var. buildDemoBinary returns it.
-		_ = sha
-	})
-	if demoBinErr != nil {
-		t.Fatalf("build demo binary: %v", demoBinErr)
-	}
-	sha, err := sha256OfFile(demoBinPath)
-	if err != nil {
-		t.Fatalf("sha256 demo: %v", err)
-	}
-	return demoBinPath, sha
-}
-
-// demoPingTool mirrors examples/processmodule-demo/main.go's pingTool EXACTLY.
+// demoPingTool mirrors internal/testapps/processmodule-demo/main.go's pingTool EXACTLY.
 // The handshake byte-compares framework.ModuleToolDigest(this) against the descriptor's
 // framework.ToolDigest.SHA256, so the two definitions must not drift. If you change the
 // demo's tool, change this too.
@@ -111,7 +54,7 @@ func demoPingTool() moduleproto.Tool {
 // the grants + migration group + trust tier per gate item.
 func demoDescriptor(t testing.TB, grants []access.Permission, migrationGroup string, tier framework.TrustTier) framework.ProcessModuleDescriptor {
 	t.Helper()
-	path, sha := buildDemoBinary(t)
+	path, sha := pmtestkit.DemoBinary(t)
 	routes := []framework.RouteDeclaration{
 		{ID: "hello", Method: "GET", Path: "/demo/hello"},
 		{ID: "tree", Method: "GET", Path: "/demo/tree"},
@@ -213,8 +156,8 @@ func gateSafeLogf(tb testing.TB) func(string, ...any) {
 	}
 }
 
-// waitForStateTB is the testing.TB analog of waitForState (which takes
-// *testing.T). Shared by the gate helpers so they work under both T and B.
+// waitForStateTB polls the supervisor's Info for name until state == want
+// or the timeout elapses. Fatal on timeout.
 func waitForStateTB(tb testing.TB, sup *framework.ProcessModuleSupervisor, name string, want framework.ProcessState, timeout time.Duration) {
 	tb.Helper()
 	deadline := time.Now().Add(timeout)
@@ -348,7 +291,7 @@ func TestGate_NotReadyAndDisabledGates(t *testing.T) {
 		t.Fatal("never observed the enabled-but-not-Ready 503 window")
 	}
 	// Once Ready, the same route serves 200.
-	waitForState(t, sup, d.Name, framework.StateReady, 6*time.Second)
+	waitForStateTB(t, sup, d.Name, framework.StateReady, 6*time.Second)
 	if rec := proxyGet(t, sup, d.Name, "tree", ""); rec.Code != http.StatusOK {
 		t.Errorf("ready /tree: status = %d, want 200", rec.Code)
 	}
@@ -426,7 +369,7 @@ func TestGate_DDLIsolation_ReadyGate(t *testing.T) {
 		t.Fatalf("bump generation: %v", err)
 	}
 	// Now it spawns to Ready and the proxy serves 200.
-	waitForState(t, sup, d.Name, framework.StateReady, 6*time.Second)
+	waitForStateTB(t, sup, d.Name, framework.StateReady, 6*time.Second)
 	if rec := proxyGet(t, sup, d.Name, "tree", ""); rec.Code != http.StatusOK {
 		t.Errorf("post-migration /tree: status = %d, want 200", rec.Code)
 	}
@@ -528,7 +471,7 @@ func TestGate_UIContainment(t *testing.T) {
 // user (so RequireOwner filters rows to the caller's owner id), and exposes a
 // fresh Broker factory so each supervisor gets its own broker over the shared
 // data. It uses local copies of the broker-test helpers from the framework
-// root's processmodule_broker_test.go (brokerEntity / brokerAuthMiddleware
+// root's processmodule_broker_test.go (brokerEntity / pmtestkit.AuthMiddleware
 // / …) so the wiring stays identical to that suite.
 type gateCapEnv struct {
 	db       *sql.DB
@@ -541,30 +484,12 @@ type gateCapEnv struct {
 // test (different gate items want different owner distributions).
 func newGateCapEnv(t *testing.T) *gateCapEnv {
 	t.Helper()
-	// Register the global owner extractor so RequireOwner (owner.Get) can
-	// resolve the Cookie-derived brokerTestUser to an owner id, the same
-	// setup newCrudBrokerEnv uses in processmodule_broker_test.go.
-	brokerInstallOwnerExtractor(t)
-	db := brokerSetupDB(t,
-		`CREATE TABLE articles (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`+
-			`CREATE TABLE secrets (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`)
-	articles := brokerEntity("articles", "articles", nil)
-	secrets := brokerEntity("secrets", "secrets", nil)
-	articles.SetDB(db)
-	secrets.SetDB(db)
-	reg := brokerRegistry(articles, secrets)
-	artCH := crud.NewCrudHandler(articles, db)
-	artCH.Registry = reg
-	artCH.JSONCase = crud.CaseSnake
-	secCH := crud.NewCrudHandler(secrets, db)
-	secCH.Registry = reg
-	secCH.JSONCase = crud.CaseSnake
-	inner := router.New()
-	crud.RegisterCrudRoutes(inner, artCH, "/articles", crud.CrudRouteOptions{NoLLMMD: true})
-	crud.RegisterCrudRoutes(inner, secCH, "/secrets", crud.CrudRouteOptions{NoLLMMD: true})
-	policy := access.NewRolePolicy()
-	wrapped := brokerAuthMiddleware(policy, nil)(inner)
-	return &gateCapEnv{db: db, router: wrapped, registry: reg, policy: policy}
+	env := &gateCapEnv{}
+	env.db, env.router, env.policy = pmtestkit.ArticlesAndSecrets(t, func(ents ...*entity.Entity) entity.Registry {
+		env.registry = brokerRegistry(ents...)
+		return env.registry
+	})
+	return env
 }
 
 // newBroker returns a fresh capability Broker over the shared router /
@@ -686,7 +611,7 @@ func TestGate_RevokeDeniesReverseCall(t *testing.T) {
 	if _, err := sup.RevokeGrants(context.Background(), d.Name, []access.Permission{"articles:read"}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	waitForState(t, sup, d.Name, framework.StateReady, 6*time.Second)
+	waitForStateTB(t, sup, d.Name, framework.StateReady, 6*time.Second)
 
 	// Post-revoke: the same reverse query is now denied at the broker's
 	// module-grant gate (the child no longer holds articles:read).
@@ -724,8 +649,8 @@ func TestGate_GenerationBumpResetsCircuit(t *testing.T) {
 	// Crash the child repeatedly (DEMO_CRASH_ON=tree) until the circuit
 	// opens (5 crashes within the 10s window). Once the circuit trips the
 	// child can NEVER return to Ready, so the loop must poll for
-	// Ready-OR-circuit-open rather than block on Ready (a plain waitForState
-	// would fatal-timeout the instant the circuit opens mid-loop).
+	// Ready-OR-circuit-open rather than block on Ready (a waitForStateTB
+	// call would fatal-timeout the instant the circuit opens mid-loop).
 	circuitOpen := false
 	overall := time.Now().Add(30 * time.Second)
 	for time.Now().Before(overall) {
@@ -768,7 +693,7 @@ func TestGate_GenerationBumpResetsCircuit(t *testing.T) {
 	if _, err := sup.BumpGeneration(context.Background(), d.Name); err != nil {
 		t.Fatalf("bump generation: %v", err)
 	}
-	waitForState(t, sup, d.Name, framework.StateReady, 6*time.Second)
+	waitForStateTB(t, sup, d.Name, framework.StateReady, 6*time.Second)
 	after, _ := sup.Info(d.Name)
 	if after.CircuitOpen {
 		t.Errorf("circuit still open after generation bump (want reset)")

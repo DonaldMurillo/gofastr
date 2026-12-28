@@ -1,48 +1,8 @@
-// Package fixedtmp catches a path under the shared temp root whose
-// name is CONSTANT or pid-predictable reaching a create/mkdir/exec or
-// build sink: os.Mkdir / os.MkdirAll / os.Create / os.WriteFile /
-// os.OpenFile(write flags) on it, an exec.Command /
-// exec.CommandContext argument (`go build -o <path>` writes through
-// whatever is at the path; argv[0] runs it), or an exec.Cmd Dir
-// assignment (the child's cwd).
-//
-// The bug class: 2026-09-03 adversarial pass round 4 (tests-only red
-// probes, fixes still open) — TestDevServerRedUniqueBinaryPath
-// (cmd/gofastr dev.go devServerBinaryPath: the rebuilt server is
-// compiled to Join(os.TempDir(), "gofastr-dev-server-"+pid) with
-// `go build -o` and exec'd, a fully deterministic name: a local
-// co-user pre-plants a symlink there and the build writes through it
-// (CWE-377 clobber) or the binary is swapped between build and exec)
-// and TestKilnAdapterRedUniqueWorkDir (cmd/kiln adapters.go Dir
-// constants /tmp/kiln-{omp,claude,pi,codex} consumed by
-// agent_watcher.go's os.MkdirAll(Dir, 0o755) + cmd.Dir = Dir: MkdirAll
-// no-ops on an existing dir regardless of mode, so a pre-created or
-// symlinked name becomes the cwd of a bash-capable coding agent).
-//
-// A PID IS NOT ENTROPY: os.Getpid(), uid, hostname, timestamps,
-// runtime.GOOS and unknown helper results are all guessable or known
-// before the fact; that is the whole of CWE-377. The only silence is
-// PROVEN entropy. Silent postures, deliberately:
-//   - the path (or a component of it, or its Join root) is bound to an
-//     os.MkdirTemp / os.CreateTemp / t.TempDir result: unique by
-//     construction (kiln/db EphemeralSQLite);
-//   - the tail components' assembly provably involves crypto/rand,
-//     directly or through locals, same-package helper bodies, or the
-//     package-wide provenance of the struct fields feeding the path
-//     (processmodule's scratch dir derives from the InstanceID nonce
-//     mintInstanceID mints with crypto/rand);
-//   - paths not rooted at the shared temp root: os.TempDir() or a
-//     "/tmp" or "/tmp/..." literal as the filepath.Join / path.Join /
-//     concat root, a fmt.Sprintf whose format opens "/tmp/" (or "%s/"
-//     over os.TempDir()), or a "/tmp/..." literal — anywhere else is
-//     another filesystem's problem. (Until the 2026-11-02 guard bash
-//     only an exact "/tmp" operand counted, so "/tmp/app-"+pid,
-//     Join("/tmp/app", name) and fmt.Sprintf("/tmp/app-%d", pid) were
-//     silent; so was an exec.Cmd{Dir: …, Path: …} literal, which is now
-//     read like the c.Dir assignment and exec.Command's argv0.)
-//   - os.Remove and reads: an unlink follows no symlink target and
-//     leaks nothing, so dev.go's shutdown cleanup stays quiet;
-//   - _test.go files.
+// Package fixedtmp reports a constant or pid-predictable path under the
+// shared temp root reaching a create, mkdir, exec or build sink: a local
+// co-user can pre-create the name or plant a symlink there (CWE-377).
+// Mint the name with os.MkdirTemp or os.CreateTemp, or create it 0700
+// and refuse a directory you do not own.
 package fixedtmp
 
 import (
@@ -62,40 +22,34 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// prov is one expression a struct field was assigned in a composite
-// literal, with the function it lives in (for that function's local
-// bindings when chasing entropy through field provenance).
 type prov struct {
 	expr ast.Expr
 	fn   *ast.FuncDecl
 }
 
 type pkgCtx struct {
-	funcs     map[string]*ast.FuncDecl // package-level functions
-	fieldProv map[string][]prov        // field name -> literal assignments
+	funcs     map[string][]*ast.FuncDecl
+	fieldProv map[string][]prov
 }
 
 func run(pass *analysis.Pass) (any, error) {
 	ctx := &pkgCtx{
-		funcs:     map[string]*ast.FuncDecl{},
+		funcs:     map[string][]*ast.FuncDecl{},
 		fieldProv: map[string][]prov{},
 	}
 	var files []*ast.File
 	for _, f := range pass.Files {
-		if strings.HasSuffix(pass.Fset.Position(f.Pos()).Filename, "_test.go") {
+		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
 		files = append(files, f)
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
-			if ok && fn.Body != nil && fn.Recv == nil {
-				ctx.funcs[fn.Name.Name] = fn
+			if ok && fn.Body != nil {
+				ctx.funcs[fn.Name.Name] = append(ctx.funcs[fn.Name.Name], fn)
 			}
 		}
 	}
-	// Field provenance: every composite-literal key/value pair, with
-	// the enclosing function (nil for package-level vars like the
-	// kiln adapter registry) for binding-aware entropy walks.
 	for _, f := range files {
 		for _, d := range f.Decls {
 			var fn *ast.FuncDecl
@@ -153,8 +107,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, ctx *pkgCtx) {
 		case *ast.CallExpr:
 			checkCall(pass, x, bound, hist, fn, ctx)
 		case *ast.CompositeLit:
-			// exec.Cmd{Dir: <path>, Path: <path>}: the literal spelling
-			// of the c.Dir assignment below and of exec.Command's argv0.
 			if !isExecCmd(pass, x) {
 				return true
 			}
@@ -181,7 +133,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, ctx *pkgCtx) {
 				}
 			}
 		case *ast.AssignStmt:
-			// exec.Cmd cwd: c.Dir = <tainted path>.
 			if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
 				if sel, ok := x.Lhs[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "Dir" {
 					if tainted(pass, x.Rhs[0], bound, hist, fn, ctx, 0) {
@@ -239,17 +190,11 @@ func checkCall(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]a
 	}
 }
 
-// tainted reports whether e resolves to a predictable path under the
-// shared temp root: directly, through locals, through a one-hop
-// same-package helper's return value, or through a struct field that
-// the package initializes with such a path.
 func tainted(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, hist map[types.Object][]ast.Expr, fn *ast.FuncDecl, ctx *pkgCtx, depth int) bool {
 	if depth > 3 {
 		return false
 	}
-	// Through locals first: tmpBin := devServerBinaryPath(rt).
 	e = pathflow.Resolve(pass, e, bound, 0)
-	// Field reads: the kiln adapter registry's Dir values.
 	if sel, ok := e.(*ast.SelectorExpr); ok {
 		for _, p := range ctx.fieldProv[sel.Sel.Name] {
 			if tempRootedPredictable(pass, p.expr, p.fn, ctx, 0) {
@@ -257,35 +202,33 @@ func tainted(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, h
 			}
 		}
 	}
-	// One same-package helper hop: devServerBinaryPath(rt).
 	if call, ok := e.(*ast.CallExpr); ok {
-		if id, ok := call.Fun.(*ast.Ident); ok {
-			if decl, ok := ctx.funcs[id.Name]; ok && decl.Body != nil {
-				hBound := pathflow.Bindings(pass, decl.Body)
-				hHist := bindingHistory(pass, decl.Body)
-				found := false
-				ast.Inspect(decl.Body, func(n ast.Node) bool {
-					if ret, ok := n.(*ast.ReturnStmt); ok {
-						for _, r := range ret.Results {
-							if tempRootedPredictableWith(pass, r, hBound, hHist, decl, ctx, 0) {
-								found = true
-								return false
-							}
+		if decl := pathflow.CalleeDecl(pass, call.Fun, ctx.funcs); decl != nil && decl.Body != nil {
+			hBound := pathflow.Bindings(pass, decl.Body)
+			hHist := bindingHistory(pass, decl.Body)
+			found := false
+			ast.Inspect(decl.Body, func(n ast.Node) bool {
+				if _, literal := n.(*ast.FuncLit); literal {
+					return false
+				}
+				if ret, ok := n.(*ast.ReturnStmt); ok {
+					for _, r := range returnValues(decl, ret) {
+						if tempRootedPredictableWith(pass, r, hBound, hHist, decl, ctx, 0) {
+							found = true
+							return false
 						}
 					}
-					return !found
-				})
-				if found {
-					return true
 				}
+				return !found
+			})
+			if found {
+				return true
 			}
 		}
 	}
 	return tempRootedPredictable(pass, e, fn, ctx, depth)
 }
 
-// tempRootedPredictable resolves e through fn's locals and asks
-// tempRootedPredictableWith.
 func tempRootedPredictable(pass *analysis.Pass, e ast.Expr, fn *ast.FuncDecl, ctx *pkgCtx, depth int) bool {
 	var bound map[types.Object]ast.Expr
 	var hist map[types.Object][]ast.Expr
@@ -296,11 +239,6 @@ func tempRootedPredictable(pass *analysis.Pass, e ast.Expr, fn *ast.FuncDecl, ct
 	return tempRootedPredictableWith(pass, e, bound, hist, fn, ctx, depth)
 }
 
-// tempRootedPredictableWith reports whether e is a path under the
-// shared temp root whose tail after the root is guessable: no
-// MkdirTemp/CreateTemp/t.TempDir/crypto/rand anywhere in the tail's
-// assembly (through local binding history, same-package helper
-// bodies, and field provenance).
 func tempRootedPredictableWith(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, hist map[types.Object][]ast.Expr, fn *ast.FuncDecl, ctx *pkgCtx, depth int) bool {
 	r := e
 	for i := 0; r != nil && i < 8; i++ {
@@ -310,14 +248,11 @@ func tempRootedPredictableWith(pass *analysis.Pass, e ast.Expr, bound map[types.
 			case *ast.CallExpr:
 				tail = x.Args[1:]
 				if pathflow.QualifiedFunc(pass, x.Fun) == "fmt.Sprintf" && len(x.Args) > 1 && isTempRootExpr(pass, x.Args[1]) {
-					tail = x.Args[2:] // Sprintf("%s/…", os.TempDir(), …)
+					tail = x.Args[2:]
 				}
 			case *ast.BinaryExpr:
 				ops := pathflow.ConcatOperands(x, nil)
 				tail = ops[1:]
-			}
-			if len(tail) == 0 {
-				tail = []ast.Expr{r} // "/tmp/literal" whole-path literal
 			}
 			for _, t := range tail {
 				if hasEntropy(pass, t, bound, hist, ctx, 0) {
@@ -339,9 +274,6 @@ func tempRootedPredictableWith(pass *analysis.Pass, e ast.Expr, bound map[types.
 	return false
 }
 
-// tempRootedShape reports whether e IS the shared-root join shape:
-// filepath.Join(os.TempDir(), ...), os.TempDir() + "/" + ...,
-// filepath.Join("/tmp", ...), or a "/tmp/..." literal.
 func tempRootedShape(pass *analysis.Pass, e ast.Expr) bool {
 	switch x := e.(type) {
 	case *ast.CallExpr:
@@ -349,8 +281,6 @@ func tempRootedShape(pass *analysis.Pass, e ast.Expr) bool {
 		case "path/filepath.Join", "path.Join":
 			return len(x.Args) > 0 && isTempRootExpr(pass, x.Args[0])
 		case "fmt.Sprintf":
-			// fmt.Sprintf("/tmp/app-%d", pid) and
-			// fmt.Sprintf("%s/app-%d", os.TempDir(), pid).
 			if len(x.Args) == 0 {
 				return false
 			}
@@ -384,7 +314,6 @@ func tempRootedShape(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// isExecCmd reports whether lit is an os/exec.Cmd literal.
 func isExecCmd(pass *analysis.Pass, lit *ast.CompositeLit) bool {
 	t := pass.TypesInfo.TypeOf(lit)
 	if t == nil {
@@ -397,11 +326,6 @@ func isExecCmd(pass *analysis.Pass, lit *ast.CompositeLit) bool {
 	return named.Obj().Pkg().Path() == "os/exec" && named.Obj().Name() == "Cmd"
 }
 
-// isTempRootExpr matches os.TempDir() and a "/tmp" literal, or one
-// under it: "/tmp/" + name and Join("/tmp/app", name) are rooted there
-// as surely as Join("/tmp", name). Until the 2026-11-02 guard bash only
-// the exact "/tmp" counted, so "/tmp/app-"+strconv.Itoa(os.Getpid())
-// was silent.
 func isTempRootExpr(pass *analysis.Pass, e ast.Expr) bool {
 	if call, ok := e.(*ast.CallExpr); ok && pathflow.QualifiedFunc(pass, call.Fun) == "os.TempDir" {
 		return true
@@ -414,13 +338,8 @@ func isTempRootExpr(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// hasEntropy reports whether e's assembly provably involves an
-// entropy source: os.MkdirTemp / os.CreateTemp / t.TempDir /
-// crypto/rand, through local binding history, same-package helper
-// bodies, and the package-wide provenance of struct fields read in the
-// assembly.
 func hasEntropy(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, hist map[types.Object][]ast.Expr, ctx *pkgCtx, depth int) bool {
-	if depth > 3 || e == nil {
+	if depth > 12 || e == nil {
 		return false
 	}
 	found := false
@@ -439,17 +358,28 @@ func hasEntropy(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr
 			}
 			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "TempDir" &&
 				pathflow.QualifiedFunc(pass, n.Fun) != "os.TempDir" {
-				found = true // t.TempDir()
+				found = true
 				return
 			}
-			// Same-package helper: entropy inside its body counts.
-			if id, ok := n.Fun.(*ast.Ident); ok {
-				if decl, ok := ctx.funcs[id.Name]; ok && decl.Body != nil {
-					if bodyHasEntropy(pass, decl.Body, ctx, depth+1) {
-						found = true
-						return
+			if decl := pathflow.CalleeDecl(pass, n.Fun, ctx.funcs); decl != nil && decl.Body != nil {
+				helperHistory := bindingHistory(pass, decl.Body)
+				for object, expressions := range hist {
+					helperHistory[object] = expressions
+				}
+				argument := 0
+				for _, field := range decl.Type.Params.List {
+					for _, parameter := range field.Names {
+						if argument < len(n.Args) {
+							object := pass.TypesInfo.ObjectOf(parameter)
+							helperHistory[object] = append(helperHistory[object], n.Args[argument])
+						}
+						argument++
 					}
 				}
+				if returnedEntropy(pass, decl, helperHistory, ctx, depth+1) {
+					found = true
+				}
+				return
 			}
 			for _, a := range n.Args {
 				walk(a)
@@ -462,12 +392,13 @@ func hasEntropy(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr
 			if obj == nil {
 				return
 			}
-			for _, b := range hist[obj] {
-				walk(b)
+			for _, expression := range hist[obj] {
+				if hasEntropy(pass, expression, bound, hist, ctx, depth+1) {
+					found = true
+					return
+				}
 			}
 		case *ast.SelectorExpr:
-			// A struct field read: follow the package's assignments of
-			// that field (processmodule's InstanceID nonce).
 			for _, p := range ctx.fieldProv[n.Sel.Name] {
 				var h map[types.Object][]ast.Expr
 				if p.fn != nil && p.fn.Body != nil {
@@ -500,25 +431,21 @@ func hasEntropy(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr
 	return found
 }
 
-// bodyHasEntropy scans a helper body once (depth-limited recursion
-// through hasEntropy).
-func bodyHasEntropy(pass *analysis.Pass, body *ast.BlockStmt, ctx *pkgCtx, depth int) bool {
+func returnedEntropy(pass *analysis.Pass, function *ast.FuncDecl, history map[types.Object][]ast.Expr, ctx *pkgCtx, depth int) bool {
 	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
+	ast.Inspect(function.Body, func(node ast.Node) bool {
 		if found {
 			return false
 		}
-		if call, ok := n.(*ast.CallExpr); ok {
-			q := pathflow.QualifiedFunc(pass, call.Fun)
-			if q == "os.MkdirTemp" || q == "os.CreateTemp" ||
-				strings.HasPrefix(q, "crypto/rand.") {
-				found = true
-				return false
-			}
-			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "TempDir" &&
-				pathflow.QualifiedFunc(pass, call.Fun) != "os.TempDir" {
-				found = true
-				return false
+		if _, literal := node.(*ast.FuncLit); literal {
+			return false
+		}
+		if statement, ok := node.(*ast.ReturnStmt); ok {
+			for _, result := range returnValues(function, statement) {
+				if hasEntropy(pass, result, nil, history, ctx, depth) {
+					found = true
+					break
+				}
 			}
 		}
 		return !found
@@ -526,13 +453,55 @@ func bodyHasEntropy(pass *analysis.Pass, body *ast.BlockStmt, ctx *pkgCtx, depth
 	return found
 }
 
-// bindingHistory maps each local to EVERY expression it was ever
-// bound to (including +=): entropy may enter at any assignment.
+func returnValues(function *ast.FuncDecl, statement *ast.ReturnStmt) []ast.Expr {
+	if len(statement.Results) > 0 || function.Type.Results == nil {
+		return statement.Results
+	}
+	var results []ast.Expr
+	for _, field := range function.Type.Results.List {
+		for _, name := range field.Names {
+			results = append(results, name)
+		}
+	}
+	return results
+}
+
 func bindingHistory(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object][]ast.Expr {
 	hist := map[types.Object][]ast.Expr{}
 	ast.Inspect(body, func(n ast.Node) bool {
+		if _, literal := n.(*ast.FuncLit); literal {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok && pathflow.QualifiedFunc(pass, call.Fun) == "crypto/rand.Read" && len(call.Args) == 1 {
+			argument := call.Args[0]
+			for {
+				switch expression := ast.Unparen(argument).(type) {
+				case *ast.SliceExpr:
+					argument = expression.X
+				case *ast.Ident:
+					if object := pass.TypesInfo.ObjectOf(expression); object != nil {
+						hist[object] = append(hist[object], call)
+					}
+					return true
+				default:
+					return true
+				}
+			}
+		}
+		if declaration, ok := n.(*ast.ValueSpec); ok {
+			for index, name := range declaration.Names {
+				if index < len(declaration.Values) {
+					if object := pass.TypesInfo.ObjectOf(name); object != nil {
+						hist[object] = append(hist[object], declaration.Values[index])
+					}
+				}
+			}
+		}
 		st, ok := n.(*ast.AssignStmt)
 		if !ok || len(st.Rhs) != 1 {
+			return true
+		}
+		if call, ok := st.Rhs[0].(*ast.CallExpr); ok && pathflow.QualifiedFunc(pass, call.Fun) == "crypto/rand.Read" {
 			return true
 		}
 		for _, lhs := range st.Lhs {

@@ -7,58 +7,36 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-// ─── PieChart / DonutChart ──────────────────────────────────────────
-//
-// Pure-SVG ratio chart. Slice colors come from a palette of theme
-// tokens (primary, info, success, warning, danger, …); callers can
-// override per slice. Donut mode is a configurable inner-radius cut.
-
 // PieSlice is one slice of the pie.
 type PieSlice struct {
-	// Label is the accessible label for the slice (required when
-	// LabelledBy is set on the chart, used as <title> for AT).
+	// Label is the slice's <title>.
 	Label string
-	// Value is the slice value (≥0). Slices with Value=0 are skipped.
+	// Value is the slice's size, at least 0; a zero slice is skipped.
 	Value float64
-	// Color overrides the default palette pick. Optional CSS color
-	// or one of: "primary", "info", "success", "warning", "danger".
+	// Color is a palette token, a registered status variant or a CSS color; anything else cycles the palette.
 	Color string
 }
 
 // PieChartConfig configures a PieChart.
 type PieChartConfig struct {
-	// Slices are the entries (≥1 with non-zero Value).
 	Slices []PieSlice
-	// Size is the SVG square side in CSS pixels. Default 160.
+	// Size is the square's side in CSS pixels. Default 160.
 	Size int
-	// InnerRadius (0–1, fraction of outer radius) cuts the center
-	// out, turning it into a donut. Default 0 (pie).
+	// InnerRadius, a fraction of the radius up to 0.95, cuts a donut hole.
 	InnerRadius float64
-	// CenterLabel renders a label in the middle of the donut hole.
-	// Ignored when InnerRadius=0.
-	CenterLabel string
-	// CenterSubtext renders smaller text under the CenterLabel.
+	// CenterLabel and CenterSubtext are drawn in a donut's hole.
+	CenterLabel   string
 	CenterSubtext string
-	// LabelledBy is the id of an element naming the chart for AT.
-	// Without it the chart is aria-hidden.
+	// LabelledBy names the chart; without it the chart is aria-hidden.
 	LabelledBy string
 	ID         string
 	Class      string
-	// ExtraAttrs forwards additional attributes (data-* test hooks,
-	// analytics markers, ARIA overrides) to the chart's <svg> root,
-	// or to the shared zero-data placeholder when there is nothing to
-	// draw. Keys the component owns are dropped: class and
-	// id (use Class / ID), data-cui-*, and the sizing and naming
-	// attributes the SVG derives from config (width, height, viewBox,
-	// xmlns, role, aria-labelledby, aria-hidden).
+	// ExtraAttrs go on the root <svg>, less the keys the chart derives.
 	ExtraAttrs html.Attrs
-	// Ctx carries the request: the chart's numbers and words follow the
-	// reader's locale. Nil writes English.
+	// Ctx sets the locale of numbers and words; nil is English.
 	Ctx context.Context
 }
 
@@ -67,9 +45,31 @@ func PieChart(cfg PieChartConfig) render.HTML {
 	if len(cfg.Slices) == 0 {
 		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
 	}
+	total := pieTotal(cfg.Slices)
+	if total == 0 || !finite(total) {
+		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
+	}
+
+	size := defaultSize(cfg.Size, 160)
+	g := pieGeom{cx: float64(size) / 2, cy: float64(size) / 2, r: float64(size)/2 - 2, ir: min(max(cfg.InnerRadius, 0), 0.95)}
+
+	var sb strings.Builder
+	chartRoot{w: size, h: size, class: cls("fui-pie-chart", cfg.Class), id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-pie-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
+	g.writeSlices(&sb, cfg.Slices, total)
+	if g.ir > 0 && cfg.CenterLabel != "" {
+		g.writeCenterText(&sb, 0, "fui-pie-chart__center-label", cfg.CenterLabel)
+		if cfg.CenterSubtext != "" {
+			g.writeCenterText(&sb, 16, "fui-pie-chart__center-sub", cfg.CenterSubtext)
+		}
+	}
+	sb.WriteString(`</svg>`)
+	return pieChartStyle.WrapHTML(render.HTML(sb.String()))
+}
+
+// pieTotal sums the finite slice values and panics on a negative one.
+func pieTotal(slices []PieSlice) float64 {
 	var total float64
-	for _, s := range cfg.Slices {
-		// A NaN or Inf value is a reading that never arrived: no slice.
+	for _, s := range slices {
 		if !finite(s.Value) {
 			continue
 		}
@@ -78,235 +78,68 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		}
 		total += s.Value
 	}
-	if total == 0 {
-		// Every slice is zero: nothing to draw, but a legitimate empty state.
-		return chartEmpty(cfg.Ctx, cfg.ID, cfg.LabelledBy, cfg.Class, "", cfg.ExtraAttrs)
-	}
+	return total
+}
 
-	size := cfg.Size
-	if size == 0 {
-		size = 160
-	}
-	cx := float64(size) / 2
-	cy := float64(size) / 2
-	r := float64(size)/2 - 2 // 2px padding so stroke doesn't clip
-	ir := cfg.InnerRadius
-	if ir < 0 {
-		ir = 0
-	}
-	if ir > 0.95 {
-		ir = 0.95
-	}
+type pieGeom struct{ cx, cy, r, ir float64 }
 
-	cls := "fui-pie-chart"
-	if cfg.Class != "" {
-		cls += " " + cfg.Class
-	}
-
-	// Caller extras land after the owned attributes. render.Attr
-	// validates the key and escapes the value, matching what the
-	// html primitives do for map-built roots.
-	extra := html.SafeExtraAttrs(cfg.ExtraAttrs,
-		"width", "height", "viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden")
-
-	var sb strings.Builder
-	sb.WriteString(`<svg width="`)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(`" height="`)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(`" viewBox="0 0 `)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(` `)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
-	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.ID != "" {
-		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
-		sb.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
-		sb.WriteString(`"`)
-	} else {
-		sb.WriteString(` aria-hidden="true"`)
-	}
-	sb.WriteString(` data-cui-comp="ui-pie-chart"`)
-	sb.WriteString(serializeExtraAttrs(extra))
-	sb.WriteString(`>`)
-
-	// Draw slices as arc paths.
-	start := -math.Pi / 2 // 12 o'clock start
+func (g pieGeom) writeSlices(sb *strings.Builder, slices []PieSlice, total float64) {
+	start := -math.Pi / 2
 	paletteIdx := 0
-	for _, s := range cfg.Slices {
+	for _, s := range slices {
 		if s.Value == 0 || !finite(s.Value) {
 			continue
 		}
 		frac := s.Value / total
 		end := start + frac*2*math.Pi
-		large := 0
-		if frac > 0.5 {
-			large = 1
-		}
-
-		color := s.Color
-		if color == "" {
-			color = chartPalette[paletteIdx%len(chartPalette)]
+		tone := seriesTone(s.Color, paletteIdx)
+		if tone.palette != "" && tone.palette != s.Color {
 			paletteIdx++
 		}
-		cls := "fui-pie-chart__slice"
-		switch color {
-		case "primary", "info", "success", "warning", "danger":
-			cls += " fui-pie-chart__slice--" + color
-		}
-
-		x1 := cx + r*math.Cos(start)
-		y1 := cy + r*math.Sin(start)
-		x2 := cx + r*math.Cos(end)
-		y2 := cy + r*math.Sin(end)
-
-		if ir > 0 {
-			// Donut: trace outer arc, line in, inner arc back, line out.
-			rin := r * ir
-			ix1 := cx + rin*math.Cos(start)
-			iy1 := cy + rin*math.Sin(start)
-			ix2 := cx + rin*math.Cos(end)
-			iy2 := cy + rin*math.Sin(end)
-			sb.WriteString(`<path d="M`)
-			sb.WriteString(ftoa(x1))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(y1))
-			sb.WriteString(` A`)
-			sb.WriteString(ftoa(r))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(r))
-			sb.WriteString(` 0 `)
-			sb.WriteString(strconv.Itoa(large))
-			sb.WriteString(` 1 `)
-			sb.WriteString(ftoa(x2))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(y2))
-			sb.WriteString(` L`)
-			sb.WriteString(ftoa(ix2))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(iy2))
-			sb.WriteString(` A`)
-			sb.WriteString(ftoa(rin))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(rin))
-			sb.WriteString(` 0 `)
-			sb.WriteString(strconv.Itoa(large))
-			sb.WriteString(` 0 `)
-			sb.WriteString(ftoa(ix1))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(iy1))
-			sb.WriteString(` Z" class="`)
-			sb.WriteString(cls)
-			sb.WriteString(`"`)
-		} else {
-			sb.WriteString(`<path d="M`)
-			sb.WriteString(ftoa(cx))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(cy))
-			sb.WriteString(` L`)
-			sb.WriteString(ftoa(x1))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(y1))
-			sb.WriteString(` A`)
-			sb.WriteString(ftoa(r))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(r))
-			sb.WriteString(` 0 `)
-			sb.WriteString(strconv.Itoa(large))
-			sb.WriteString(` 1 `)
-			sb.WriteString(ftoa(x2))
-			sb.WriteString(`,`)
-			sb.WriteString(ftoa(y2))
-			sb.WriteString(` Z" class="`)
-			sb.WriteString(cls)
-			sb.WriteString(`"`)
-		}
-		// If color isn't a palette key, treat as raw CSS color via
-		// inline fill attribute (SVG attribute, NOT CSP-blocked inline style).
-		isPalette := color == "primary" || color == "info" ||
-			color == "success" || color == "warning" || color == "danger"
-		if !isPalette {
-			sb.WriteString(` fill="`)
-			sb.WriteString(escapeXML(color))
-			sb.WriteString(`"`)
-		}
-		if s.Label != "" {
-			sb.WriteString(`><title>`)
-			sb.WriteString(escapeXML(s.Label))
-			sb.WriteString(`</title></path>`)
-		} else {
-			sb.WriteString(`/>`)
-		}
-
+		writeChartPath(sb, g.slicePath(start, end, frac), tone.class("fui-pie-chart__slice"), tone, "fill", s.Label)
 		start = end
 	}
+}
 
-	// Donut center label.
-	if ir > 0 && cfg.CenterLabel != "" {
-		sb.WriteString(`<text x="`)
-		sb.WriteString(ftoa(cx))
-		sb.WriteString(`" y="`)
-		sb.WriteString(ftoa(cy))
-		sb.WriteString(`" class="fui-pie-chart__center-label" text-anchor="middle" dominant-baseline="central">`)
-		sb.WriteString(escapeXML(cfg.CenterLabel))
-		sb.WriteString(`</text>`)
-		if cfg.CenterSubtext != "" {
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(cx))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(cy + 16))
-			sb.WriteString(`" class="fui-pie-chart__center-sub" text-anchor="middle" dominant-baseline="central">`)
-			sb.WriteString(escapeXML(cfg.CenterSubtext))
-			sb.WriteString(`</text>`)
-		}
+func (g pieGeom) slicePath(start, end, frac float64) string {
+	large := "0"
+	if frac > 0.5 {
+		large = "1"
 	}
+	x1, y1 := g.cx+g.r*math.Cos(start), g.cy+g.r*math.Sin(start)
+	x2, y2 := g.cx+g.r*math.Cos(end), g.cy+g.r*math.Sin(end)
+	outer := " A" + ftoa(g.r) + "," + ftoa(g.r) + " 0 " + large + " 1 " + ftoa(x2) + "," + ftoa(y2)
 
-	sb.WriteString(`</svg>`)
-	return pieChartStyle.WrapHTML(render.HTML(sb.String()))
+	switch {
+	case frac > 0.5 && ftoa(x1) == ftoa(x2) && ftoa(y1) == ftoa(y2):
+		d := pieFullCircle(g.cx, g.cy, g.r, 1)
+		if g.ir > 0 {
+			d += " " + pieFullCircle(g.cx, g.cy, g.r*g.ir, 0)
+		}
+		return d
+	case g.ir > 0:
+		rin := g.r * g.ir
+		ix1, iy1 := g.cx+rin*math.Cos(start), g.cy+rin*math.Sin(start)
+		ix2, iy2 := g.cx+rin*math.Cos(end), g.cy+rin*math.Sin(end)
+		return "M" + ftoa(x1) + "," + ftoa(y1) + outer +
+			" L" + ftoa(ix2) + "," + ftoa(iy2) +
+			" A" + ftoa(rin) + "," + ftoa(rin) + " 0 " + large + " 0 " + ftoa(ix1) + "," + ftoa(iy1) + " Z"
+	default:
+		return "M" + ftoa(g.cx) + "," + ftoa(g.cy) + " L" + ftoa(x1) + "," + ftoa(y1) + outer + " Z"
+	}
 }
 
-func escapeXML(s string) string {
-	r := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-		"\"", "&quot;",
-		"'", "&#39;",
-	)
-	return r.Replace(s)
+func (g pieGeom) writeCenterText(sb *strings.Builder, dy float64, class, body string) {
+	openChartShape(sb, "text", svgNum{"x", g.cx}, svgNum{"y", g.cy + dy})
+	sb.WriteString(` class="` + class + `" data-cui-internal="" text-anchor="middle" dominant-baseline="central">` + render.Escape(body) + `</text>`)
 }
 
-var pieChartStyle = registry.RegisterStyle("ui-pie-chart", pieChartCSS)
+// pieFullCircle is a circle as two half arcs from 12 o'clock, clockwise
+// for sweep 1.
+func pieFullCircle(cx, cy, r float64, sweep int) string {
+	arc := " A" + ftoa(r) + "," + ftoa(r) + " 0 1 " + strconv.Itoa(sweep) + " "
+	top := ftoa(cx) + "," + ftoa(cy-r)
+	return "M" + top + arc + ftoa(cx) + "," + ftoa(cy+r) + arc + top + " Z"
+}
 
-func pieChartCSS(_ style.Theme) string {
-	return `[data-cui-comp="ui-pie-chart"] {
-  display: inline-block;
-  vertical-align: middle;
-}
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__slice {
-  stroke: var(--color-background, #FFFFFF);
-  stroke-width: 1;
-}
-.fui-pie-chart__slice--primary { fill: var(--color-primary, #18181B); }
-.fui-pie-chart__slice--info    { fill: var(--color-info, #1D4ED8); }
-.fui-pie-chart__slice--success { fill: var(--color-success, #166534); }
-.fui-pie-chart__slice--warning { fill: var(--color-warning, #854D0E); }
-.fui-pie-chart__slice--danger  { fill: var(--color-danger, #B91C1C); }
-
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__center-label {
-  font-size: var(--text-xl, 1.25rem);
-  font-weight: var(--font-weight-bold);
-  fill: var(--color-text, #09090B);
-}
-[data-cui-comp="ui-pie-chart"] .fui-pie-chart__center-sub {
-  font-size: var(--text-xs, 0.75rem);
-  fill: var(--color-text-muted, #52525B);
-}`
-}
+var pieChartStyle = registerStaticCSS("ui-pie-chart", "pieChart.css")

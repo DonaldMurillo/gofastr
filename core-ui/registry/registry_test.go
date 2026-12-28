@@ -1,66 +1,82 @@
+//gofastr:test-reads core-ui/runtime/frag/ core-ui/runtime/src/
+
 package registry
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-type stubComponent struct {
-	html string
-}
+type stubComponent struct{ html string }
 
 func (s *stubComponent) Render() render.HTML { return render.HTML(s.html) }
 
+var _ component.Component = (*stubComponent)(nil)
+
+func rowA(context.Context) render.HTML { return render.HTML("<p>a</p>") }
+func rowB(context.Context) render.HTML { return render.HTML("<p>b</p>") }
+
+func mustPanic(t *testing.T, want string, fn func()) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatalf("expected panic mentioning %q", want)
+		}
+		if want != "" && !strings.Contains(fmt.Sprint(r), want) {
+			t.Fatalf("panic %q does not mention %q", r, want)
+		}
+	}()
+	fn()
+}
+
+func names(es []*Entry) []string {
+	out := make([]string, len(es))
+	for i, e := range es {
+		out[i] = e.Name
+	}
+	return out
+}
+
 func TestRegisterAndLookup(t *testing.T) {
 	reset()
-	fn := func(t style.Theme) string { return ".x { color: red }" }
-	h := RegisterStyle("modal", fn)
-	if h.Name() != "modal" {
-		t.Fatalf("Name=%q want modal", h.Name())
-	}
-	got, ok := Lookup("modal")
-	if !ok {
-		t.Fatal("Lookup miss")
-	}
-	if got != h.Entry() {
-		t.Fatal("Lookup returned different entry")
+	h := RegisterStyle("modal", func(style.Theme) string { return ".x { color: red }" })
+	if got, ok := Lookup("modal"); h.Name() != "modal" || !ok || got != h.Entry() {
+		t.Fatalf("Register/Lookup mismatch: name=%q ok=%v", h.Name(), ok)
 	}
 }
 
 func TestIdempotentRegistration(t *testing.T) {
 	reset()
-	fn := func(t style.Theme) string { return "" }
-	a := RegisterStyle("a", fn)
-	b := RegisterStyle("a", fn)
-	if a.Entry() != b.Entry() {
+	fn := func(style.Theme) string { return "" }
+	if RegisterStyle("a", fn).Entry() != RegisterStyle("a", fn).Entry() {
 		t.Fatal("expected same Entry on identical re-registration")
 	}
 }
 
-// A style registered after the host built its catalog never reaches
-// the runtime, so a soft navigation shows its component unstyled.
-// Registration past that point fails loudly instead.
 func TestRegisterAfterFreezePanics(t *testing.T) {
 	IsolateForTest(t)
 	fn := func(style.Theme) string { return ".a{}" }
 	RegisterStyle("before-freeze", fn)
 	Freeze()
-	RegisterStyle("before-freeze", fn) // identical re-registration stays a no-op
-	defer func() {
-		r := recover()
-		want := `registry: style "late" registered after the component catalog froze; register styles at package init`
-		if r != want {
-			t.Fatalf("panic = %v, want %q", r, want)
-		}
-	}()
-	RegisterStyle("late", fn)
+	RegisterStyle("before-freeze", fn)
+	mustPanic(t, `registry: style "late" registered after the component catalog froze; register styles at package init`, func() {
+		RegisterStyle("late", fn)
+	})
 }
 
 func TestIsolateForTestStartsUnfrozen(t *testing.T) {
@@ -73,76 +89,40 @@ func TestIsolateForTestStartsUnfrozen(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if !frozen {
-		t.Fatal("restoring an inner isolation cleared the outer freeze")
+		t.Fatal("restoring inner isolation cleared outer freeze")
 	}
 }
 
-// A style name is spliced into every instance's data-cui-comp marker
-// and names a /__gofastr/comp/<name>.css path, so it follows the
-// behavior-name grammar: a quote would add attributes to every
-// instance, a "/" would rewrite the path. This refusal replaced three
-// framework/uihost tests that registered "evil/../escape"-shaped names
-// to prove the comp-CSS link and handlers refuse them: such an entry
-// can no longer exist.
 func TestRegisterStyleRefusesBadName(t *testing.T) {
 	IsolateForTest(t)
 	fn := func(style.Theme) string { return "" }
-	for _, name := range []string{
-		`x" onclick="alert(1)`, "evil/../escape", "Upper", "9lead", "has space",
-		"-lead", strings.Repeat("a", 65),
-	} {
-		func() {
-			defer func() {
-				r, _ := recover().(string)
-				if !strings.Contains(r, "must match ^[a-z][a-z0-9-]{0,63}$") {
-					t.Errorf("RegisterStyle(%q): panic = %q, want the name-grammar refusal", name, r)
-				}
-			}()
-			RegisterStyle(name, fn)
-		}()
+	for _, name := range []string{`x" onclick="alert(1)`, "evil/../escape", "Upper", "9lead", "has space", "-lead", strings.Repeat("a", 65)} {
+		mustPanic(t, "must match ^[a-z][a-z0-9-]{0,63}$", func() { RegisterStyle(name, fn) })
 	}
-	RegisterStyle("ui-ok-2", fn) // the grammar's own shape still registers
+	RegisterStyle("ui-ok-2", fn)
 }
 
 func TestConflictingRegistrationPanics(t *testing.T) {
 	reset()
-	fn1 := func(t style.Theme) string { return "x" }
-	fn2 := func(t style.Theme) string { return "y" }
+	fn1 := func(style.Theme) string { return "x" }
+	fn2 := func(style.Theme) string { return "y" }
 	RegisterStyle("a", fn1)
 	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected panic on conflicting re-registration")
-		}
-		msg, _ := r.(string)
-		if !strings.Contains(msg, "duplicate name \"a\"") {
-			t.Errorf("panic message: %v", r)
-		}
-		// The panic must name file:line of both call sites so the
-		// dev knows which Register to rename. Raw uintptrs are
-		// useless. We check for "registry_test.go:" in the message,
-		// it must point back to this very test file twice.
-		if strings.Count(msg, "registry_test.go:") < 2 {
-			t.Errorf("panic message must include file:line for both styleFns, got:\n%s", msg)
+		msg, _ := recover().(string)
+		if !strings.Contains(msg, `duplicate name "a"`) || strings.Count(msg, "registry_test.go:") < 2 {
+			t.Fatalf("unexpected panic:\n%s", msg)
 		}
 	}()
 	RegisterStyle("a", fn2)
 }
 
-// TestStyleRenderNilPanicHelpful checks Style.Render(nil) panics with
-// a message that points the developer at WrapHTML rather than a raw
-// nil-pointer dereference.
 func TestStyleRenderNilPanicHelpful(t *testing.T) {
 	reset()
-	s := RegisterStyle("nilc", func(t style.Theme) string { return "" })
+	s := RegisterStyle("nilc", func(style.Theme) string { return "" })
 	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected panic on Render(nil)")
-		}
-		msg, _ := r.(string)
+		msg, _ := recover().(string)
 		if !strings.Contains(msg, "Render(nil)") || !strings.Contains(msg, "WrapHTML") {
-			t.Errorf("panic must mention Render(nil) and suggest WrapHTML; got %v", r)
+			t.Errorf("panic must mention Render(nil) and WrapHTML; got %q", msg)
 		}
 	}()
 	s.Render(nil)
@@ -150,71 +130,41 @@ func TestStyleRenderNilPanicHelpful(t *testing.T) {
 
 func TestRenderInjectsMarker(t *testing.T) {
 	reset()
-	h := RegisterStyle("modal", func(t style.Theme) string { return "" })
-	got := h.Render(&stubComponent{html: `<div class="x">hi</div>`})
-	if !strings.Contains(string(got), `data-cui-comp="modal"`) {
+	h := RegisterStyle("modal", func(style.Theme) string { return "" })
+	if got := h.Render(&stubComponent{html: `<div class="x">hi</div>`}); !strings.Contains(string(got), `data-cui-comp="modal"`) {
 		t.Errorf("marker not injected: %s", got)
 	}
 }
 
 func TestRenderRejectsBareText(t *testing.T) {
 	reset()
-	h := RegisterStyle("toast", func(t style.Theme) string { return "" })
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected panic on bare-text component output")
-		}
-	}()
-	h.Render(&stubComponent{html: "plain text"})
+	h := RegisterStyle("toast", func(style.Theme) string { return "" })
+	mustPanic(t, "", func() { h.Render(&stubComponent{html: "plain text"}) })
 }
 
 func TestRenderRejectsMultiSibling(t *testing.T) {
-	// Multiple siblings inject into the first; the doc says authors
-	// must wrap. The injector currently does inject into the first
-	// tag; we don't reject this here because the runtime scan still
-	// works. But if we *did* want to reject, this is where the test
-	// would assert. Document the current behavior:
 	reset()
-	h := RegisterStyle("multi", func(t style.Theme) string { return "" })
-	got := h.Render(&stubComponent{html: `<a></a><b></b>`})
-	if !strings.Contains(string(got), `<a data-cui-comp="multi">`) {
+	h := RegisterStyle("multi", func(style.Theme) string { return "" })
+	if got := h.Render(&stubComponent{html: `<a></a><b></b>`}); !strings.Contains(string(got), `<a data-cui-comp="multi">`) {
 		t.Errorf("first tag must carry marker: %s", got)
 	}
 }
 
 func TestScanFindsAllMarkers(t *testing.T) {
-	html := `<div data-cui-comp="modal"><span data-cui-comp="badge"></span><p data-cui-comp="modal"></p></div>`
-	got := Scan(html)
-	want := []string{"badge", "modal"}
-	if len(got) != len(want) {
-		t.Fatalf("Scan got %v want %v", got, want)
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Errorf("Scan[%d]=%q want %q", i, got[i], want[i])
-		}
+	if got := Scan(`<div data-cui-comp="modal"><span data-cui-comp="badge"></span><p data-cui-comp="modal"></p></div>`); !slices.Equal(got, []string{"badge", "modal"}) {
+		t.Fatalf("Scan got %v", got)
 	}
 }
 
-// An owned style's root carries data-cui-scope; its sheet loads the
-// same way a kit component's does. One element may carry both.
 func TestScanReadsScopeMarkers(t *testing.T) {
 	html := `<div data-cui-scope="board"><article class="fui-card" data-cui-comp="card" data-cui-scope="review"></article></div>`
-	got := strings.Join(Scan(html), ",")
-	if got != "board,card,review" {
+	if got := strings.Join(Scan(html), ","); got != "board,card,review" {
 		t.Fatalf("Scan got %q, want board,card,review", got)
 	}
 }
 
 func TestScanRefusesUnsafeScopeNames(t *testing.T) {
-	for _, html := range []string{
-		`<div data-cui-scope="../x"></div>`,
-		`<div data-cui-scope="a b"></div>`,
-		`<div data-cui-scope="a?b"></div>`,
-		`<div data-cui-scope=""></div>`,
-		`<div xdata-cui-scope="masquerade"></div>`,
-	} {
+	for _, html := range []string{`<div data-cui-scope="../x"></div>`, `<div data-cui-scope="a b"></div>`, `<div data-cui-scope="a?b"></div>`, `<div data-cui-scope=""></div>`, `<div xdata-cui-scope="masquerade"></div>`} {
 		if got := Scan(html); len(got) != 0 {
 			t.Errorf("Scan(%s) = %v, want none", html, got)
 		}
@@ -222,60 +172,37 @@ func TestScanRefusesUnsafeScopeNames(t *testing.T) {
 }
 
 func TestScanIgnoresOtherAttrs(t *testing.T) {
-	html := `<div data-cui-rpc="/x" data-other="modal" class="modal"></div>`
-	got := Scan(html)
-	if len(got) != 0 {
+	if got := Scan(`<div data-cui-rpc="/x" data-other="modal" class="modal"></div>`); len(got) != 0 {
 		t.Errorf("Scan should ignore non-comp attrs: %v", got)
 	}
 }
 
 func TestScanRequiresAttributeBoundary(t *testing.T) {
-	// xdata-cui-comp="y" must NOT match, the anchor requires a
-	// preceding whitespace or `/`, so an attribute-name prefix
-	// like xdata-cui-comp doesn't masquerade as the marker.
-	htmlBad := `<div xdata-cui-comp="masquerade"></div>`
-	got := Scan(htmlBad)
-	if len(got) != 0 {
-		t.Errorf("Scan must not match unanchored attribute name, got %v", got)
+	if got := Scan(`<div xdata-cui-comp="masquerade"></div>`); len(got) != 0 {
+		t.Errorf("Scan matched unanchored attr: %v", got)
 	}
-	// A legitimate marker still hits.
-	htmlGood := `<div data-cui-comp="real"></div>`
-	got = Scan(htmlGood)
-	if len(got) != 1 || got[0] != "real" {
-		t.Errorf("Scan must match anchored marker, got %v", got)
+	if got := Scan(`<div data-cui-comp="real"></div>`); !slices.Equal(got, []string{"real"}) {
+		t.Errorf("Scan missed anchored marker: %v", got)
 	}
 }
 
-// Note: free-text occurrences inside <pre>/<code> can still match
-// (the regex can't distinguish "inside an open tag" from "inside
-// text content"). Harmless in practice because componentCSSTags
-// filters every name through registry.Lookup before emitting a
-// <link>, and the runtime's client-side scan uses
-// querySelectorAll('[data-cui-comp]') which is DOM-attribute-only.
-
 func TestEagerNamesOnlyLoadAlways(t *testing.T) {
 	reset()
-	RegisterStyle("auto", func(t style.Theme) string { return "" })
-	RegisterStyle("prewarm", func(t style.Theme) string { return "" }, WithLoad(LoadPrewarm))
-	RegisterStyle("always-a", func(t style.Theme) string { return "" }, WithLoad(LoadAlways))
-	RegisterStyle("always-b", func(t style.Theme) string { return "" }, WithLoad(LoadAlways))
-	got := EagerNames()
-	want := []string{"always-a", "always-b"}
-	if len(got) != len(want) {
-		t.Fatalf("EagerNames got %v want %v", got, want)
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Errorf("EagerNames[%d]=%q want %q", i, got[i], want[i])
-		}
+	noop := func(style.Theme) string { return "" }
+	RegisterStyle("auto", noop)
+	RegisterStyle("prewarm", noop, WithLoad(LoadPrewarm))
+	RegisterStyle("always-a", noop, WithLoad(LoadAlways))
+	RegisterStyle("always-b", noop, WithLoad(LoadAlways))
+	if got := EagerNames(); !slices.Equal(got, []string{"always-a", "always-b"}) {
+		t.Fatalf("EagerNames got %v", got)
 	}
 }
 
 func TestIsolateForTest_HidesExistingEntriesAndRestores(t *testing.T) {
 	reset()
-	RegisterStyle("pollute-auto", func(t style.Theme) string { return "" })
-	RegisterStyle("pollute-eager", func(t style.Theme) string { return "" }, WithLoad(LoadAlways))
-
+	noop := func(style.Theme) string { return "" }
+	RegisterStyle("pollute-auto", noop)
+	RegisterStyle("pollute-eager", noop, WithLoad(LoadAlways))
 	t.Run("isolated", func(t *testing.T) {
 		IsolateForTest(t)
 		if got := All(); len(got) != 0 {
@@ -285,129 +212,81 @@ func TestIsolateForTest_HidesExistingEntriesAndRestores(t *testing.T) {
 			t.Fatalf("isolated EagerNames must be empty, got %v", got)
 		}
 	})
-
-	// The subtest has returned: its Cleanup must have restored the
-	// pre-isolation registry exactly, eager set included.
 	if _, ok := Lookup("pollute-auto"); !ok {
-		t.Fatal("IsolateForTest must restore pre-existing entries on cleanup")
+		t.Fatal("must restore pre-existing entries")
 	}
-	got := EagerNames()
-	if len(got) != 1 || got[0] != "pollute-eager" {
-		t.Fatalf("restored EagerNames = %v, want [pollute-eager]", got)
+	if got := EagerNames(); !slices.Equal(got, []string{"pollute-eager"}) {
+		t.Fatalf("restored EagerNames = %v", got)
 	}
 }
 
-// TestIsolateForTest_PremiseUnderPollution is the #331 shape: the
-// process already carries LoadAlways registrations from some linked
-// package's init (simulated here with framework/ui's exact names). An
-// isolated test that registers a single component must see an eager
-// set of exactly its own — the premise the SSR host's
-// single-direct-link and eager-link emission branches stand on.
 func TestIsolateForTest_PremiseUnderPollution(t *testing.T) {
 	reset()
+	noop := func(style.Theme) string { return "" }
 	for _, n := range []string{"ui-button", "ui-page-header", "ui-sidebar"} {
-		RegisterStyle(n, func(t style.Theme) string { return "" }, WithLoad(LoadAlways))
+		RegisterStyle(n, noop, WithLoad(LoadAlways))
 	}
-	// Precondition: the pollution this test exists to run under is
-	// really in the registry. Without this, a broken setup passes the
-	// isolated assertions vacuously on an empty registry.
-	if got := EagerNames(); len(got) != 3 {
-		t.Fatalf("precondition: eager pollution = %v, want the three simulated ui-* LoadAlways entries", got)
+	if len(EagerNames()) != 3 {
+		t.Fatalf("precondition failed: %v", EagerNames())
 	}
-
 	t.Run("single component under pollution", func(t *testing.T) {
 		IsolateForTest(t)
-		RegisterStyle("single", func(t style.Theme) string { return "" })
+		RegisterStyle("single", noop)
 		if got := EagerNames(); len(got) != 0 {
-			t.Fatalf("eager set under isolation = %v, want empty (LoadAuto style only)", got)
+			t.Fatalf("eager set = %v, want empty", got)
 		}
 	})
-
 	t.Run("one eager component under pollution", func(t *testing.T) {
 		IsolateForTest(t)
-		RegisterStyle("always", func(t style.Theme) string { return "" }, WithLoad(LoadAlways))
-		got := EagerNames()
-		if len(got) != 1 || got[0] != "always" {
-			t.Fatalf("eager set under isolation = %v, want [always]", got)
+		RegisterStyle("always", noop, WithLoad(LoadAlways))
+		if got := EagerNames(); !slices.Equal(got, []string{"always"}) {
+			t.Fatalf("eager set = %v", got)
 		}
 	})
 }
 
 func TestIsolateForTest_RegistrationsDoNotLeak(t *testing.T) {
 	reset()
-	RegisterStyle("survivor", func(t style.Theme) string { return "" })
+	noop := func(style.Theme) string { return "" }
+	RegisterStyle("survivor", noop)
 	t.Run("isolated", func(t *testing.T) {
 		IsolateForTest(t)
-		RegisterStyle("test-local", func(t style.Theme) string { return "" }, WithLoad(LoadAlways))
+		RegisterStyle("test-local", noop, WithLoad(LoadAlways))
 		if _, ok := Lookup("test-local"); !ok {
-			t.Fatal("style registered during isolation must be visible to the test")
+			t.Fatal("test-local must be visible during isolation")
 		}
 	})
 	if _, ok := Lookup("test-local"); ok {
-		t.Fatal("styles registered during isolation must be dropped on restore, not leak into the process registry")
+		t.Fatal("test-local leaked out of isolation")
 	}
 	if _, ok := Lookup("survivor"); !ok {
-		t.Fatal("restore must return to the pre-isolation registry, not an empty one")
+		t.Fatal("survivor lost after restore")
 	}
-}
-
-// names flattens entries for failure messages.
-func names(es []*Entry) []string {
-	out := make([]string, len(es))
-	for i, e := range es {
-		out[i] = e.Name
-	}
-	return out
 }
 
 func TestCSSAndVersionCacheStable(t *testing.T) {
 	reset()
 	calls := 0
-	fn := func(t style.Theme) string {
-		calls++
-		return ".x { color: red }"
-	}
-	h := RegisterStyle("c", fn)
+	h := RegisterStyle("c", func(style.Theme) string { calls++; return ".x { color: red }" })
 	theme := style.DefaultTheme()
-	css1 := h.Entry().CSSFor(theme)
-	css2 := h.Entry().CSSFor(theme)
-	if css1 != css2 {
-		t.Error("CSS changed between calls")
+	if h.Entry().CSSFor(theme) != h.Entry().CSSFor(theme) || calls != 1 {
+		t.Fatalf("cache miss: calls=%d", calls)
 	}
-	if calls != 1 {
-		t.Errorf("StyleFn invoked %d times, want 1 (cache miss only)", calls)
-	}
-	v1 := h.Entry().VersionFor(theme)
-	v2 := h.Entry().VersionFor(theme)
-	if v1 == "" || v1 != v2 {
+	if v1, v2 := h.Entry().VersionFor(theme), h.Entry().VersionFor(theme); v1 == "" || v1 != v2 {
 		t.Errorf("Version unstable: %q vs %q", v1, v2)
 	}
 }
 
 func TestHashVariantsMatchThemeVariants(t *testing.T) {
 	reset()
-	h := RegisterStyle("c", func(t style.Theme) string { return ".x { color: red }" })
+	h := RegisterStyle("c", func(style.Theme) string { return ".x { color: red }" })
 	theme := style.DefaultTheme()
 	th := style.ThemeHash(theme)
-	if got, want := h.Entry().VersionForHash(theme, th), h.Entry().VersionFor(theme); got != want {
-		t.Errorf("VersionForHash = %q, VersionFor = %q", got, want)
-	}
-	if got, want := h.Entry().CSSForHash(theme, th), h.Entry().CSSFor(theme); got != want {
-		t.Errorf("CSSForHash = %q, CSSFor = %q", got, want)
+	if h.Entry().VersionForHash(theme, th) != h.Entry().VersionFor(theme) || h.Entry().CSSForHash(theme, th) != h.Entry().CSSFor(theme) {
+		t.Fatal("hash variants diverged from theme variants")
 	}
 }
 
-// Catch panic with string message, RegisterStyle panics with
-// fmt.Sprintf, so the value is a string.
-func init() {
-	// Ensure component package is reachable for type checks.
-	var _ component.Component = (*stubComponent)(nil)
-}
-
-// A <template> is inert: the browser never renders its content, and the
-// runtime's boot scan (querySelectorAll) does not reach into it. The SSR
-// scan must agree, or a dialog or toast kept in a template makes its
-// sheet render-blocking on every page that merely carries it.
 func TestScanSkipsInertTemplates(t *testing.T) {
 	for _, c := range []struct{ name, html, want, held string }{
 		{"template content", `<template data-cui-confirm-dialog><dialog data-cui-comp="dlg"></dialog></template><div data-cui-comp="real"></div>`, "real", "dlg"},
@@ -429,52 +308,614 @@ func TestScanSkipsInertTemplates(t *testing.T) {
 		{"template in a textarea", `<TEXTAREA><template></TEXTAREA><i data-cui-comp="c"></i>`, "c", ""},
 		{"end tag in a held comment", `<template><!-- </template> --><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i>`, "c", "a"},
 		{"unterminated comment", `<i data-cui-comp="c"></i><!-- <template>`, "c", ""},
+		{"empty comment", `<!--><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held empty comment", `<template><!--><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"empty comment with a dash", `<!---><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held empty comment with a dash", `<template><!---><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"comment closed by --!>", `<!-- x --!><template><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
+		{"held comment closed by --!>", `<template><!-- x --!><i data-cui-comp="a"></i></template><i data-cui-comp="c"></i><!-- end -->`, "c", "a"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := strings.Join(Scan(c.html), ","); got != c.want {
 				t.Fatalf("Scan = %q, want %q", got, c.want)
 			}
 			live, held := ScanSplit(c.html)
-			if got := strings.Join(live, ","); got != c.want {
-				t.Fatalf("ScanSplit live = %q, want %q", got, c.want)
-			}
-			if got := strings.Join(held, ","); got != c.held {
-				t.Fatalf("ScanSplit held = %q, want %q", got, c.held)
+			if strings.Join(live, ",") != c.want || strings.Join(held, ",") != c.held {
+				t.Fatalf("ScanSplit = (%v, %v), want (%q, %q)", live, held, c.want, c.held)
 			}
 		})
 	}
 }
 
-// The ?v= version addresses the bytes a browser caches as immutable,
-// so it is taken over the served (minified) sheet. Taken over the
-// source, a minifier change would ship new bytes under an old URL.
 func TestVersionCoversServedBytes(t *testing.T) {
 	reset()
-	h := RegisterStyle("c", func(style.Theme) string { return ".x {\n  color: red;\n}\n/* note */" })
+	e := RegisterStyle("c", func(style.Theme) string { return ".x {\n  color: red;\n}\n/* note */" }).Entry()
 	theme := style.DefaultTheme()
 	th := themeHash(theme)
-	e := h.Entry()
-	served := e.ServedCSSForHash(theme, th)
-	sum := sha256.Sum256([]byte(th + "\x00" + served))
+	sum := sha256.Sum256([]byte(th + "\x00" + e.ServedCSSForHash(theme, th)))
 	if got, want := e.VersionForHash(theme, th), hex.EncodeToString(sum[:6]); got != want {
-		t.Fatalf("version %s, want %s (the served bytes' hash)", got, want)
+		t.Fatalf("version %s, want %s", got, want)
 	}
 }
 
-// A behaviour registered after the host built its manifest is missing
-// from the behaviours block the kernel scans: it is preloaded and served
-// but its marker never loads it. Registration past Freeze fails loudly,
-// as a late style does.
 func TestRegisterBehaviorAfterFreezePanics(t *testing.T) {
 	IsolateForTest(t)
 	RegisterBehavior("before-freeze", `(function(){})();`, Markers("[data-bf]"))
 	Freeze()
-	RegisterBehavior("before-freeze", `(function(){})();`, Markers("[data-bf]")) // identical: no-op
-	defer func() {
-		r := recover()
-		if r == nil || !strings.Contains(fmt.Sprint(r), "registered after the host built its manifest") {
-			t.Fatalf("panic = %v, want the late-registration refusal", r)
+	RegisterBehavior("before-freeze", `(function(){})();`, Markers("[data-bf]"))
+	mustPanic(t, "registered after the host built its manifest", func() {
+		RegisterBehavior("late-behavior", `(function(){})();`, Markers("[data-late]"))
+	})
+}
+
+func TestRuntimeStyleRegistersAfterFreeze(t *testing.T) {
+	IsolateForTest(t)
+	Freeze()
+	s := RegisterRuntimeStyle("late-sheet", func(style.Theme) string { return ".a{}" })
+	if got, ok := Lookup("late-sheet"); !ok || got != s.Entry() {
+		t.Fatal("runtime style registered after Freeze is missing")
+	}
+}
+
+func TestEvictThemeDropsTheServedSheet(t *testing.T) {
+	IsolateForTest(t)
+	n := 0
+	s := RegisterStyle("evict-served", func(style.Theme) string { n++; return fmt.Sprintf(".a { order: %d }", n) })
+	th := style.DefaultTheme()
+	first := s.Entry().ServedCSSFor(th)
+	EvictTheme(style.ThemeHash(th))
+	if again := s.Entry().ServedCSSFor(th); again == first {
+		t.Fatalf("ServedCSSFor after EvictTheme still serves %q", again)
+	}
+}
+
+func TestIsolateForTestHidesAndRestoresDataBlocks(t *testing.T) {
+	IsolateForTest(t)
+	RegisterDataBlock("gofastr-outer", func() []byte { return []byte(`{}`) })
+	t.Run("inner", func(t *testing.T) {
+		IsolateForTest(t)
+		if DataBlocksHTML() != "" {
+			t.Fatal("isolated registry sees outer data block")
+		}
+		RegisterDataBlock("gofastr-inner", func() []byte { return []byte(`{}`) })
+	})
+	if got := DataBlocksHTML(); !strings.Contains(got, "gofastr-outer") || strings.Contains(got, "gofastr-inner") {
+		t.Fatalf("after restore: %s", got)
+	}
+}
+
+func TestTemplateScanIsLinearInComments(t *testing.T) {
+	for name, comment := range map[string]string{"closed": "<!-- a -->", "closed --!": "<!-- a --!>", "dashes": "<!-- a - - -- b -->"} {
+		page := "<template></template>" + strings.Repeat(comment+"<p>text</p>", 60000)
+		start := time.Now()
+		ScanSplit(page)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: 60000 comments took %v", name, took)
+		}
+	}
+}
+
+func TestRegisterBehaviorRules(t *testing.T) {
+	IsolateForTest(t)
+	for _, bad := range []struct {
+		name, src, want string
+		opts            []BehaviorOption
+	}{
+		{"Bad Name", "x", "must match", []BehaviorOption{Markers("[data-x]")}},
+		{"", "x", "must match", []BehaviorOption{Markers("[data-x]")}},
+		{"../evil", "x", "must match", []BehaviorOption{Markers("[data-x]")}},
+		{"empty", "  \n", "source is empty", []BehaviorOption{Markers("[data-x]")}},
+		{"nomarker", "x", "no Markers", nil},
+		{"cls", "x", "attribute selector", []BehaviorOption{Markers(".a-class")}},
+		{"role", "x", "attribute selector", []BehaviorOption{Markers(`[role="tree"]`)}},
+		{"bare", "x", "attribute selector", []BehaviorOption{Markers("data-x")}},
+		{"nested", "x", "attribute selector", []BehaviorOption{Markers(`[data-x="a]b"]`)}},
+		{"newline", "x", "attribute selector", []BehaviorOption{Markers("[data-x=\"a\nb\"]")}},
+		{"backslash", "x", "attribute selector", []BehaviorOption{Markers(`[data-x="a\"]`)}},
+		{"del", "x", "attribute selector", []BehaviorOption{Markers("[data-x=\"a\x7fb\"]")}},
+		{"quote", "x", "attribute selector", []BehaviorOption{Markers(`[data-x="a"b"]`)}},
+		{"tab", "x", "attribute selector", []BehaviorOption{Markers("[data-x=\"a\tb\"]")}},
+		{"a" + strings.Repeat("b", 64), "x", "must match", []BehaviorOption{Markers("[data-x]")}},
+	} {
+		mustPanic(t, bad.want, func() { RegisterBehavior(bad.name, bad.src, bad.opts...) })
+	}
+	RegisterBehavior("spaced-ok", "x", Markers(`[data-x="a b"]`))
+	RegisterBehavior("a"+strings.Repeat("b", 63), "x", Markers("[data-x]"))
+	b := RegisterBehavior("good", "(()=>{})()", Markers("[data-x]", `[data-y="v"]`), LoadIdle())
+	if b.Name() != "good" || !b.Entry().Idle || len(b.Entry().Markers) != 2 || len(b.Entry().SourceHash()) != 16 {
+		t.Fatalf("unexpected entry: %+v", b.Entry())
+	}
+}
+
+func TestRegisterBehaviorDuplicates(t *testing.T) {
+	IsolateForTest(t)
+	a := RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"))
+	if RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]")).Entry() != a.Entry() {
+		t.Fatal("identical re-registration did not return existing entry")
+	}
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{ /* other */ })()", Markers("[data-x]")) })
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{})()", Markers("[data-z]")) })
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"), LoadIdle()) })
+	mustPanic(t, "duplicate name", func() {
+		RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"), func(e *BehaviorEntry) { e.Source = "(()=>{ /* other */ })()" })
+	})
+}
+
+func TestRegisterBehaviorRefusesReservedNames(t *testing.T) {
+	IsolateForTest(t)
+	ReserveBehaviorNames("copy")
+	mustPanic(t, "embedded runtime module", func() { RegisterBehavior("copy", "x", Markers("[data-x]")) })
+}
+
+func TestReservationRefusesAnEarlierRegistration(t *testing.T) {
+	IsolateForTest(t)
+	RegisterBehavior("early", "x", Markers("[data-x]"))
+	mustPanic(t, "already registered", func() { ReserveBehaviorNames("other", "early") })
+}
+
+func TestBehaviorsListingAndIsolation(t *testing.T) {
+	IsolateForTest(t)
+	RegisterBehavior("zeta", "x", Markers("[data-z]"))
+	RegisterBehavior("alpha", "x", Markers("[data-a]"))
+	var got []string
+	for _, e := range Behaviors() {
+		got = append(got, e.Name)
+	}
+	if strings.Join(got, ",") != "alpha,zeta" {
+		t.Fatalf("order %v", got)
+	}
+	if _, ok := LookupBehavior("alpha"); !ok {
+		t.Fatal("lookup missed alpha")
+	}
+	func() {
+		IsolateForTest(t)
+		if len(Behaviors()) != 0 {
+			t.Fatal("nested isolation sees outer registrations")
 		}
 	}()
-	RegisterBehavior("late-behavior", `(function(){})();`, Markers("[data-late]"))
+}
+
+func TestIsolationScopesMarkerAttrs(t *testing.T) {
+	IsolateForTest(t)
+	RegisterBehavior("outer-probe", "x", Markers("[data-outer-probe]"))
+	t.Run("inner", func(t *testing.T) {
+		IsolateForTest(t)
+		if IsMarkerAttr("data-outer-probe") {
+			t.Fatal("isolated registry reports outer marker")
+		}
+		RegisterBehavior("inner-probe", "x", Markers("[data-inner-probe]"))
+	})
+	if IsMarkerAttr("data-inner-probe") || !IsMarkerAttr("data-outer-probe") {
+		t.Fatalf("after restore: inner=%v outer=%v", IsMarkerAttr("data-inner-probe"), IsMarkerAttr("data-outer-probe"))
+	}
+}
+
+func TestStyleAndBehaviorMayShareAName(t *testing.T) {
+	IsolateForTest(t)
+	RegisterStyle("shared", func(style.Theme) string { return ".x{}" })
+	RegisterBehavior("shared", "x", Markers("[data-shared]"))
+	if _, ok := Lookup("shared"); !ok {
+		t.Fatal("style lost")
+	}
+	if _, ok := LookupBehavior("shared"); !ok {
+		t.Fatal("behavior lost")
+	}
+}
+
+func TestMarkerSubstring(t *testing.T) {
+	for in, want := range map[string]string{
+		"[data-x]": "data-x", `[data-x="v w"]`: `data-x="v w"`,
+		`[data-x="a&b"]`: `data-x="a&amp;b"`, `[data-x="<v>"]`: `data-x="&lt;v&gt;"`,
+		".class": "", "data-x": "",
+	} {
+		if got := MarkerSubstring(in); got != want {
+			t.Errorf("MarkerSubstring(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRegisterBehaviorRequires(t *testing.T) {
+	IsolateForTest(t)
+	mustPanic(t, "must match", func() { RegisterBehavior("bad-req", "x", Markers("[data-x]"), Requires("../evil")) })
+	mustPanic(t, "must match", func() { RegisterBehavior("bad-req", "x", Markers("[data-x]"), Requires("Bad Name")) })
+	mustPanic(t, "cannot require itself", func() { RegisterBehavior("selfish", "x", Markers("[data-x]"), Requires("selfish")) })
+	b := RegisterBehavior("needs", "x", Markers("[data-x]"), Requires("action", "action", "other"))
+	if strings.Join(b.Entry().Requires, ",") != "action,other" {
+		t.Fatalf("Requires = %v", b.Entry().Requires)
+	}
+	if e, ok := LookupBehavior("needs"); !ok || len(e.Requires) != 2 {
+		t.Fatalf("LookupBehavior lost requirements: %v %v", e, ok)
+	}
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("needs", "x", Markers("[data-x]"), Requires("action")) })
+	if RegisterBehavior("needs", "x", Markers("[data-x]"), Requires("action", "other")).Entry() != b.Entry() {
+		t.Fatal("identical re-registration did not return existing entry")
+	}
+}
+
+func assertBadInteractions(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, want string
+		ia         Interaction
+	}{
+		{"ia-ev", "Event", Interaction{Event: "submit"}},
+		{"ia-ev2", "Event", Interaction{Event: ""}},
+		{"ia-click", "Selector is empty", Interaction{Event: "click"}},
+		{"ia-click2", "Keys is set", Interaction{Event: "click", Selector: "[data-x-go]", Keys: []string{"Enter"}}},
+		{"ia-click3", "Scope is set", Interaction{Event: "click", Selector: "[data-x-go]", Scope: "[data-x]"}},
+		{"ia-key", "Keys is empty", Interaction{Event: "keydown", Scope: "[data-x-open]"}},
+		{"ia-key2", "empty key", Interaction{Event: "keydown", Keys: []string{"Enter", ""}, Scope: "[data-x-open]"}},
+		{"ia-key3", "Scope is empty", Interaction{Event: "keydown", Keys: []string{"Enter"}}},
+		{"ia-key4", "Selector is set", Interaction{Event: "keydown", Keys: []string{"Enter"}, Scope: "[data-x-open]", Selector: "[data-x-go]"}},
+	} {
+		mustPanic(t, tc.want, func() { RegisterBehavior(tc.name, "x", Markers("[data-x]"), Interactions(tc.ia)) })
+	}
+	for _, bad := range []string{
+		"a[href]", ".nav", "#go", "[data-x='v']", "[data-x=\"a\nb\"]", "[data-x=\"a\x7fb\"]",
+		`[data-x="a\"]`, "[data-x", ":not([hidden]", ":not(.nav)", ":hover",
+		"[data-x]:focus [data-y]", "[data-x] >", "[data-x],[data-y",
+	} {
+		mustPanic(t, "selector list of attribute selectors", func() {
+			RegisterBehavior("ia-sel", "x", Markers("[data-x]"), Interactions(Interaction{Event: "click", Selector: bad}))
+		})
+		IsolateForTest(t)
+		mustPanic(t, "selector list of attribute selectors", func() {
+			RegisterBehavior("ia-scope", "x", Markers("[data-x]"), Interactions(Interaction{Event: "keydown", Keys: []string{"Enter"}, Scope: bad}))
+		})
+		IsolateForTest(t)
+	}
+}
+
+func TestRegisterBehaviorInteractions(t *testing.T) {
+	IsolateForTest(t)
+	assertBadInteractions(t)
+	RegisterBehavior("ia-focused", "x", Markers("[data-x]"), Interactions(
+		Interaction{Event: "click", Selector: "[data-x]:focus"},
+		Interaction{Event: "keydown", Keys: []string{"Enter"}, Scope: "[data-x]:not([hidden]) [data-x-target]:focus, [data-y]:focus"},
+	))
+	for _, ws := range []string{"\n", "\r", "\f", "\r\n", " \n\t"} {
+		IsolateForTest(t)
+		RegisterBehavior("ia-ws", "x", Markers("[data-x]"), Interactions(
+			Interaction{Event: "click", Selector: "[data-x-a]" + ws + "[data-x-b]"},
+			Interaction{Event: "click", Selector: "[data-x-a]" + ws + ">" + ws + "[data-x-b]"},
+			Interaction{Event: "click", Selector: "[data-x-a]," + ws + "[data-x-b]"},
+		))
+	}
+	IsolateForTest(t)
+	keys := []string{"ArrowLeft", "ArrowRight"}
+	kb := RegisterBehavior("ia-keys", "x", Markers("[data-x]"), Interactions(Interaction{Event: "keydown", Keys: keys, Scope: "[data-x-open]"}))
+	keys[0] = "Escape"
+	if got := kb.Entry().Interactions[0].Keys[0]; got != "ArrowLeft" {
+		t.Fatalf("caller mutation reached registered entry: %q", got)
+	}
+	IsolateForTest(t)
+	realOpts := Interactions(
+		Interaction{Event: "click", Selector: "[data-x-prev],[data-x-next]"},
+		Interaction{Event: "keydown", Keys: []string{"ArrowLeft", "ArrowRight"}, Scope: `[data-x-widget]:not([hidden]) [data-x-comp="viewer"][data-x]`},
+		Interaction{Event: "click", Selector: "[data-x-widget] > [data-x-go]"},
+	)
+	b := RegisterBehavior("ia-real", "x", Markers("[data-x]"), realOpts)
+	if ia := b.Entry().Interactions; len(ia) != 3 || ia[1].Keys[0] != "ArrowLeft" || ia[2].Selector != "[data-x-widget] > [data-x-go]" {
+		t.Fatalf("interactions = %+v", ia)
+	}
+	if e, ok := LookupBehavior("ia-real"); !ok || len(e.Interactions) != 3 {
+		t.Fatalf("LookupBehavior lost interactions: %v %v", e, ok)
+	}
+	mustPanic(t, "duplicate name", func() {
+		RegisterBehavior("ia-real", "x", Markers("[data-x]"), Interactions(Interaction{Event: "click", Selector: "[data-x-other]"}))
+	})
+	if RegisterBehavior("ia-real", "x", Markers("[data-x]"), realOpts).Entry() != b.Entry() {
+		t.Fatal("identical re-registration with interactions did not return existing entry")
+	}
+}
+
+func TestRegisterBehaviorOnRequest(t *testing.T) {
+	IsolateForTest(t)
+	b := RegisterBehavior("api", "x", OnRequest())
+	if !b.Entry().OnRequest || len(b.Entry().Markers) != 0 {
+		t.Fatalf("entry = %+v", b.Entry())
+	}
+	for name, opt := range map[string]BehaviorOption{
+		"markers": Markers("[data-x]"), "idle": LoadIdle(), "requires": Requires("action"),
+		"interactions": func(e *BehaviorEntry) { e.Interactions = []Interaction{{Event: "click", Selector: "[data-x]"}} },
+	} {
+		mustPanic(t, "OnRequest takes no", func() { RegisterBehavior("api-"+name, "x", OnRequest(), opt) })
+	}
+	mustPanic(t, "OnRequest", func() { RegisterBehavior("no-way-in", "x") })
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("api", "x", Markers("[data-x]")) })
+	if RegisterBehavior("api", "x", OnRequest()).Entry() != b.Entry() {
+		t.Fatal("identical OnRequest must be no-op")
+	}
+}
+
+func TestDuplicateWithOtherInteractionKeysPanics(t *testing.T) {
+	IsolateForTest(t)
+	spec := func(key string) BehaviorOption {
+		return Interactions(Interaction{Event: "keydown", Keys: []string{key}, Scope: "[data-k-open]"})
+	}
+	RegisterBehavior("keys-dup", "x", Markers("[data-k]"), spec("Enter"))
+	RegisterBehavior("keys-dup", "x", Markers("[data-k]"), spec("Enter"))
+	mustPanic(t, "different definition", func() { RegisterBehavior("keys-dup", "x", Markers("[data-k]"), spec("Escape")) })
+}
+
+func TestRegisterDataBlock(t *testing.T) {
+	IsolateForTest(t)
+	if DataBlocksHTML() != "" {
+		t.Fatal("empty registry rendered a block")
+	}
+	RegisterDataBlock("gofastr-zeta", func() []byte { return []byte(`{"x":"</script><!--<script>"}`) })
+	RegisterDataBlock("gofastr-alpha", func() []byte { return []byte(`{}`) })
+	RegisterDataBlock("gofastr-empty", func() []byte { return nil })
+	want := `<script type="application/json" id="gofastr-alpha">{}</script>` +
+		`<script type="application/json" id="gofastr-zeta">{"x":"\u003c/script>\u003c!--\u003cscript>"}</script>`
+	if got := DataBlocksHTML(); got != want {
+		t.Fatalf("DataBlocksHTML =\n%s\nwant\n%s", got, want)
+	}
+	mustPanic(t, "must match", func() { RegisterDataBlock("localdb", func() []byte { return nil }) })
+	mustPanic(t, "must match", func() { RegisterDataBlock(`gofastr-x"><script>`, func() []byte { return nil }) })
+	mustPanic(t, "non-nil", func() { RegisterDataBlock("gofastr-nil", nil) })
+	mustPanic(t, "registered twice", func() { RegisterDataBlock("gofastr-alpha", func() []byte { return nil }) })
+	for _, id := range []string{"gofastr-signals", "gofastr-routes", "gofastr-embed-root"} {
+		mustPanic(t, "emits itself", func() { RegisterDataBlock(id, func() []byte { return nil }) })
+	}
+	if strings.Contains(DataBlocksHTML(), "gofastr-nil") {
+		t.Fatal("refused registration landed")
+	}
+}
+
+func checkRuntimeIDFile(t *testing.T, read *regexp.Regexp, f string) int {
+	t.Helper()
+	src, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, m := range read.FindAllStringSubmatch(string(src), -1) {
+		n++
+		if !reservedDataBlockIDs[m[1]] {
+			t.Errorf("%s reads #%s, which RegisterDataBlock does not reserve", filepath.Base(f), m[1])
+		}
+	}
+	return n
+}
+
+func TestRuntimeIDsReserved(t *testing.T) {
+	read := regexp.MustCompile(`(?:_readInlineJSON|getElementById)\(['"](gofastr-[a-z0-9-]+)`)
+	ids := 0
+	for _, dir := range []string{"../runtime/frag", "../runtime/src"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.js"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("glob %s: %v (%d files)", dir, err, len(files))
+		}
+		for _, f := range files {
+			ids += checkRuntimeIDFile(t, read, f)
+		}
+	}
+	if ids == 0 {
+		t.Fatal("found no runtime element-id reads")
+	}
+}
+
+func TestTemplateRegisterAndLookup(t *testing.T) {
+	reset()
+	if got := RegisterTemplate("row", rowA); got != "row" {
+		t.Fatalf("RegisterTemplate returned %q", got)
+	}
+	if html, ok := Template(context.Background(), "row"); !ok || string(html) != "<p>a</p>" {
+		t.Fatalf("Template = %q, %v", html, ok)
+	}
+	if _, ok := Template(context.Background(), "missing"); ok {
+		t.Fatal("unregistered name reported template")
+	}
+}
+
+func TestTemplateSameRendererTwiceIsANoop(t *testing.T) {
+	reset()
+	RegisterTemplate("row", rowA)
+	RegisterTemplate("row", rowA)
+	if html, _ := Template(context.Background(), "row"); string(html) != "<p>a</p>" {
+		t.Fatalf("got %q", html)
+	}
+}
+
+func TestTemplateDifferentRendererPanics(t *testing.T) {
+	reset()
+	RegisterTemplate("row", rowA)
+	mustPanic(t, "registered twice", func() { RegisterTemplate("row", rowB) })
+}
+
+func TestTemplateEmptyNameAndNilRendererPanic(t *testing.T) {
+	reset()
+	for name, fn := range map[string]func(context.Context) render.HTML{"": rowA, "row": nil} {
+		mustPanic(t, "", func() { RegisterTemplate(name, fn) })
+	}
+}
+
+func TestIsolateForTestHidesAndRestoresTemplates(t *testing.T) {
+	reset()
+	RegisterTemplate("row", rowA)
+	t.Run("isolated", func(t *testing.T) {
+		IsolateForTest(t)
+		if _, ok := Template(context.Background(), "row"); ok {
+			t.Fatal("isolated registry sees outer template")
+		}
+		RegisterTemplate("row", rowB)
+	})
+	if html, ok := Template(context.Background(), "row"); !ok || string(html) != "<p>a</p>" {
+		t.Fatalf("after isolation = %q, %v", html, ok)
+	}
+}
+
+var templatePages = []string{
+	``, `<`, `<template`, `<p>a < b</p><i data-cui-comp="c"></i>`,
+	`<TeMpLaTe data-x=">"><i data-cui-comp="a"></i></template>`,
+	`<!-- <template> --><i data-cui-comp="c"></i>`, `</template><i data-cui-comp="c"></i>`,
+	`<<template><i data-cui-comp="a"></i>`, `<p title="<template>"></p>`,
+}
+
+func opensTemplate(html string) bool {
+	for i := indexTemplateTag(html, 0); i >= 0; i = indexTemplateTag(html, i+1) {
+		if html[i+1] != '/' {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTemplateShortcutMissesNoTemplate(t *testing.T) {
+	for _, html := range templatePages {
+		if opensTemplate(html) && !mayHoldTemplate(html) {
+			t.Errorf("%q opens a template and shortcut skipped it", html)
+		}
+	}
+	for _, i := range []int{3, 6} {
+		page := templatePages[i]
+		scan := testing.AllocsPerRun(20, func() { scanNames(page, nil) })
+		if split := testing.AllocsPerRun(20, func() { ScanSplit(page) }); split > scan {
+			t.Errorf("%q split allocs %v > scan %v", page, split, scan)
+		}
+	}
+}
+
+func FuzzTemplateShortcut(f *testing.F) {
+	for _, html := range templatePages {
+		f.Add(html)
+	}
+	f.Fuzz(func(t *testing.T, html string) {
+		if opensTemplate(html) && !mayHoldTemplate(html) {
+			t.Fatalf("%q opens a template and shortcut skipped it", html)
+		}
+	})
+}
+
+func TestReadersWaitForPreparers(t *testing.T) {
+	IsolateForTest(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	fn := func(style.Theme) string { return "" }
+	OnPrepare(func() {
+		close(started)
+		<-release
+		RegisterStyle("built-in", fn)
+	})
+	go Freeze()
+	<-started
+	read := make(chan int)
+	go func() { read <- len(All()) }()
+	select {
+	case n := <-read:
+		t.Errorf("a reader got %d entries while registration was still running", n)
+		close(release)
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+		if n := <-read; n != 1 {
+			t.Errorf("after registration a reader got %d entries, want 1", n)
+		}
+	}
+}
+
+func TestFreezeOutlivesBuiltinRegistration(t *testing.T) {
+	IsolateForTest(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RegisterBuiltins(func() {
+			close(started)
+			<-release
+		})
+	}()
+	<-started
+	froze := make(chan struct{})
+	go func() { Freeze(); close(froze) }()
+	select {
+	case <-froze:
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	<-froze
+	mu.RLock()
+	defer mu.RUnlock()
+	if !frozen {
+		t.Error("a built-in registration that was running when Freeze was called left the catalog unfrozen")
+	}
+}
+
+func TestTemplateLazyResolver(t *testing.T) {
+	IsolateForTest(t)
+	OnResolveTemplate(func(name string) bool {
+		if name != "lazy-row" {
+			return false
+		}
+		RegisterTemplate("lazy-row", rowA)
+		return true
+	})
+	html, ok := Template(context.Background(), "lazy-row")
+	if !ok || string(html) != "<p>a</p>" {
+		t.Fatalf("Template(lazy-row) = %q, %v; want <p>a</p>, true", html, ok)
+	}
+	if _, ok := Template(context.Background(), "unknown"); ok {
+		t.Fatal("unknown template should not resolve")
+	}
+}
+
+func TestLazyStyleRegistersOnFirstUse(t *testing.T) {
+	css := func(style.Theme) string { return ".lazy{}" }
+	for name, use := range map[string]func(*LazyStyle){
+		"Register": func(s *LazyStyle) { s.Register() },
+		"Entry":    func(s *LazyStyle) { s.Entry() },
+		"WrapHTML": func(s *LazyStyle) { s.WrapHTML("<p>x</p>") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			IsolateForTest(t)
+			s := &LazyStyle{Name: "lazy", CSS: css, Load: LoadAlways}
+			if _, ok := Lookup("lazy"); ok {
+				t.Fatal("declaring a lazy style registered it")
+			}
+			Freeze()
+			use(s)
+			e, ok := Lookup("lazy")
+			if !ok {
+				t.Fatal("using a lazy style after Freeze did not register it")
+			}
+			if e != s.Entry() || e.Load != LoadAlways || e.StyleFn(style.Theme{}) != ".lazy{}" {
+				t.Errorf("catalog entry = %+v, want the declared name, stylesheet and load mode", e)
+			}
+			if got, want := s.WrapHTML("<p>x</p>"), render.HTML(`<p data-cui-comp="lazy">x</p>`); got != want {
+				t.Errorf("WrapHTML = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestLazyStyleRegistersOnceForEveryCaller(t *testing.T) {
+	IsolateForTest(t)
+	s := &LazyStyle{Name: "lazy", CSS: func(style.Theme) string { return "" }}
+	handles := make([]*Style, 8)
+	var wg sync.WaitGroup
+	for i := range handles {
+		wg.Go(func() { handles[i] = s.Register() })
+	}
+	wg.Wait()
+	for i, h := range handles {
+		if h == nil || h != handles[0] {
+			t.Errorf("caller %d got handle %p, the first got %p", i, h, handles[0])
+		}
+	}
+}
+
+func TestRegisterBuiltinsOnceRunsOncePastTheFreeze(t *testing.T) {
+	IsolateForTest(t)
+	Freeze()
+	var once sync.Once
+	runs := 0
+	for range 2 {
+		RegisterBuiltinsOnce(&once, func() {
+			runs++
+			_ = RegisterBehavior("late-kit", "export {}", Markers("[data-late-kit]"))
+		})
+	}
+	if runs != 1 {
+		t.Errorf("ran %d times, want 1", runs)
+	}
 }

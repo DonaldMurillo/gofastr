@@ -1,0 +1,32 @@
+primitive: asciicase
+summary: Case folding of A to Z only, the folding Postgres applies to an unquoted identifier and CSS to a keyword, for every name, table, extension or key the repository compares case-insensitively, in internal/asciicase.
+code:
+  - internal/asciicase/
+on_change:
+  - A case-insensitive comparison of a name folds both sides here; the asciifold analyzer reports strings.ToLower, ToUpper and EqualFold on both sides.
+invariants:
+  - id: only-a-to-z-folds
+    rule: Lower maps A to Z to a to z and leaves every other byte as it is, and EqualFold matches two strings or byte slices only when they are equal after that folding.
+    enforced_by:
+      - test: internal/asciicase.TestLowerFoldsASCIIOnly
+      - test: internal/asciicase.TestLowerMatchesToLowerOnASCII
+      - test: internal/asciicase.TestEqualFoldFoldsASCIIOnly
+  - id: html-and-sqlite-names-fold-here
+    rule: core-ui/registry matches tag and attribute names with EqualFold, and the auth battery, which cannot import internal packages, finds a SQLite column by comparing query.QuoteFolded spellings, so neither keeps a fold loop of its own.
+    enforced_by:
+      - test: core-ui/registry.TestAttribute
+      - test: core-ui/registry.TestAttributeSpliceMatchesABrowser
+      - test: battery/auth.TestSQLiteColumnCheckFoldsASCIIOnly
+    applies:
+      - core-ui/registry/inject.go
+      - core-ui/registry/render.go
+      - battery/auth/entity_twofa_store.go
+decisions:
+  - id: no-unicode-case-mapping
+    date: 2026-11-29
+    status: accepted
+    decision: Names fold A to Z only.
+    rejected:
+      - option: strings.ToLower, ToUpper and strings.EqualFold.
+        why: Unicode case mapping folds look-alikes onto ASCII (U+212A KELVIN SIGN lowers to k, U+0130 to i, U+017F uppers to S), so a homoglyph spelling equals a real name once both sides fold.
+    upholds: [only-a-to-z-folds]

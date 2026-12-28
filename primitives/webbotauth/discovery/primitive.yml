@@ -1,0 +1,106 @@
+primitive: webbotauth.discovery
+summary: Resolving a Signature-Agent URL to keys - the SSRF-guarded directory fetch, the bounded positive and negative caches, fetch slots, and JWK Set parsing.
+code:
+  - core/webbotauth/directory.go
+  - core/webbotauth/jwks.go
+docs:
+  - framework/docs/content/web-bot-auth.md
+invariants:
+  - id: agent-url-shape
+    rule: A Signature-Agent URL must be https with a non-empty hostname (a port-only host is refused) and no userinfo; a directory-type one must be a bare origin and resolves to its well-known directory, and a jwks_uri one is fetched as sent with only its fragment dropped.
+    enforced_by:
+      - test: core/webbotauth.TestParseAgentRef_SchemeAndShapeRules
+      - test: core/webbotauth.TestAgentRefRefusesEmptyAndAltHosts
+  - id: fetch-never-reaches-internal
+    rule: Discovery runs netguard.CheckHostLiteral before the lookup budget (refusing internal names, ambiguous leading-zero IPv4 spellings and internal literals in every spelling, and skipping DNS only for canonical public IP literals), refuses any internal DNS answer within a 2s lookup run under at most 8 concurrent lookups (busy beyond that), and refuses any internal address at dial time, through no proxy.
+    enforced_by:
+      - test: core/webbotauth.TestCheckHostPublic_RefusesInternal
+      - test: core/webbotauth.TestCheckHostPublic_LookupsAreBounded
+      - test: core/webbotauth.TestCheckHostPublic_LiteralIPSkipsTheLookupBudget
+      - test: core/webbotauth.TestAgentRefRefusesEmptyAndAltHosts
+      - test: core/webbotauth.TestLegacyPublicHostStillResolves
+      - test: core/webbotauth.TestDialGuard_RefusesInternalDial
+  - id: fetch-bounded
+    rule: A fetch follows no redirect, accepts only 200 with a directory or JSON content type, reads at most 256 KiB, runs under a 5s deadline detached from the caller's cancellation, and holds one of 8 global and 2 per-registrable-domain slots (with trailing dots stripped and IP literals canonicalized), waiting at most 2s for one before ErrResolverBusy.
+    enforced_by:
+      - test: core/webbotauth.TestFetch_DoesNotFollowRedirects
+      - test: core/webbotauth.TestFetch_Non200AndContentType
+      - test: core/webbotauth.TestFetch_SizeCap
+      - test: core/webbotauth.TestFetch_WallClockTimeout
+      - test: core/webbotauth.TestSlowOriginLeavesSlotsForOthers
+      - test: core/webbotauth.TestSlowTrailingDotCannotStarveSlots
+      - test: core/webbotauth.TestFetchSlotWaitIsBounded
+      - test: core/webbotauth.TestBusyKeyFetchIsRetryable
+  - id: busy-resolver-defers-nothing
+    rule: A refresh that found the resolver busy was never tried, so it leaves the held entry as it was and does not defer its next refetch.
+    enforced_by:
+      - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
+  - id: busy-refresh-verifies-nothing
+    rule: A refresh of a lapsed entry that never ran, because the resolver was busy or the caller's context ended first, returns that error and not the lapsed keys, so a signature is never verified against keys nobody could re-check; a busy one is retryable. The held keys answer only when another request refreshed or tried them in the meantime.
+    enforced_by:
+      - test: core/webbotauth.TestBusyRefreshDoesNotDeferNext
+  - id: cache-evidence-rules
+    rule: Concurrent resolves of one identifier share one fetch; a success replaces the entry wholesale for max-age or Expires clamped to 1m-24h (1h without either); a failure never evicts a held entry and defers its refetch by the negative TTL, caches 5 minutes negative only when nothing is held, and caches nothing for a cancel, a deadline or a busy resolver; junk identifiers churn only the negative LRU.
+    enforced_by:
+      - test: core/webbotauth.TestResolveCoalesces_ConcurrentFetches
+      - test: core/webbotauth.TestRotation_RemovedKeyStopsVerifyingAfterTTL
+      - test: core/webbotauth.TestFetchFailure_DoesNotEvictCachedKeys
+      - test: core/webbotauth.TestFailedRefreshBacksOff
+      - test: core/webbotauth.TestSweepCanceledRefreshSetsNoBackoff
+      - test: core/webbotauth.TestNegativeCache_PreventsRefetchStorm
+      - test: core/webbotauth.TestCacheEviction_JunkURLsCannotEvictRealKeys
+      - test: core/webbotauth.TestResponseTTL_Clamping
+      - test: core/webbotauth.TestResponseTTLHugeMaxAgeClampsToCeiling
+      - test: core/webbotauth.TestResponseTTLReadsEveryCacheControlLine
+  - id: shared-fetch-outlives-its-leader
+    rule: A caller whose own context ends while it leads a shared fetch leaves at once when it is still waiting for a slot, and its context error reaches no other waiter; one of them leads the fetch again.
+    enforced_by:
+      - test: core/webbotauth.TestSharedFetchOutlivesItsFirstCaller
+  - id: abandoned-fetch-is-not-repeated
+    rule: A waiter whose leader gave up goes back through the caches, so it joins the fetch another waiter leads or takes the keys that one has stored, and a caller whose context has already ended starts no fetch.
+    enforced_by:
+      - test: core/webbotauth.TestLateWaiterTakesTheKeysAnotherFetched
+      - test: core/webbotauth.TestEndedCallerStartsNoFetch
+  - id: jwks-parsing
+    rule: A directory holds at most 32 keys; only OKP Ed25519 keys with use sig and alg EdDSA when present are kept, a kid, use or alg that is not a string fails the set, and a key is selected by its RFC 8037 thumbprint within its nbf and exp.
+    enforced_by:
+      - test: core/webbotauth.TestKeyCountCap
+      - test: core/webbotauth.TestJWKMalformedFieldsRefused
+  - id: unknown-keys-are-skipped
+    rule: A directory key whose type or curve is not OKP Ed25519, or that names neither, is skipped whatever its other members hold, and the keys beside it still verify (RFC 7517 section 5).
+    enforced_by:
+      - test: core/webbotauth.TestUnknownCurveLeavesTheOtherKeysUsable
+      - test: core/webbotauth.TestJWKMalformedFieldsRefused
+decisions:
+  - id: stale-keys-over-revocation
+    date: 2026-11-19
+    status: accepted
+    decision: A failed refetch keeps serving the held keys.
+    rejected:
+      - option: Evict on failure.
+        why: One directory outage would revoke an operator's keys at every verifier at once (draft 6.10); rotation still lands on the next successful fetch.
+    upholds: [cache-evidence-rules]
+  - id: busy-fails-closed
+    date: 2026-12-28
+    status: accepted
+    decision: A refresh that was never tried for lack of a slot refuses the request as retryable; only a refetch that ran and failed keeps serving the held keys.
+    rejected:
+      - option: Serve the lapsed keys while the resolver is busy.
+        why: Whoever fills the fetch slots with slow origins decides how long a key removed from its directory keeps verifying; a directory outage cannot be caused that way, a busy resolver can.
+    upholds: [busy-refresh-verifies-nothing]
+  - id: select-by-thumbprint
+    date: 2026-11-19
+    status: accepted
+    decision: Keys are selected by computed thumbprint, never by the directory's kid.
+    rejected:
+      - option: Match kid.
+        why: A jwks_uri directory may carry an operator-chosen kid that means nothing to a verifier.
+    upholds: [jwks-parsing]
+  - id: own-lookup-bound
+    date: 2026-11-19
+    status: accepted
+    decision: checkHostPublic bounds its lookup by the request context, 2s and a process-wide semaphore, where netguard.CheckOutboundURL uses a plain 3s bound.
+    rejected:
+      - option: netguard.CheckOutboundURL.
+        why: The host comes from every inbound request header, not an operator's registration, so the lookup needs a concurrency cap and a busy outcome.
+    upholds: [fetch-never-reaches-internal]

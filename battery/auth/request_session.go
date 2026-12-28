@@ -1,24 +1,24 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
-// errNoRequestSession is returned by requestSession when the request carries
-// no live session cookie the caller may act on.
 var errNoRequestSession = errors.New("no session")
 
-// requestSessions loads the session behind every cookie carrying the session
-// name, in the order the client sent them. A jar can hold several (see
-// sessionCookieCandidates), and judging only the first is how a gate and the
-// handler behind it came to look at different sessions. Token is set from
-// the cookie so a caller marks exactly the session it judged.
 func (m *AuthManager) requestSessions(r *http.Request) []*Session {
+	sessionRejected := sessionMiddlewareRejected(r.Context())
 	var out []*Session
 	for _, token := range sessionCookieCandidates(r, m.Config().SessionCookie) {
 		sess, err := m.SessionStore().Get(r.Context(), token)
-		if err != nil || sess == nil {
+		if err != nil || sess == nil || sess.UserID == "" {
+			continue
+		}
+		if sessionRejected && !sess.PendingTwoFactor {
 			continue
 		}
 		s := *sess
@@ -28,38 +28,114 @@ func (m *AuthManager) requestSessions(r *http.Request) []*Session {
 	return out
 }
 
-// requestSession picks the session a cookie-driven auth handler acts on.
-//
-// When an outer middleware already put a principal in the context, only a
-// session of that same user qualifies. The handler runs as the principal,
-// so judging or acting on another user's cookie lets one user's session
-// stand in for the other's: an attacker's JWT next to the victim's
-// stepped-up cookie disabled the victim's factor. Without a principal, the
-// client's cookie order decides.
-//
-// preferPending picks a session still waiting on the 2FA challenge first
-// (the challenge completes one); otherwise a non-pending session is
-// preferred. The caller still checks PendingTwoFactor on the result: when
-// only the other kind is present, it is returned.
+func sessionMiddlewareRejected(ctx context.Context) bool {
+	v, ok := ctx.Value(sessionAssuranceKey{}).(bool)
+	return ok && !v
+}
+
 func (m *AuthManager) requestSession(r *http.Request, preferPending bool) (*Session, error) {
 	sessions := m.requestSessions(r)
 	if u := GetCurrentUser(r.Context()); u != nil {
-		id := u.GetID()
-		mine := sessions[:0]
-		for _, s := range sessions {
-			if s.UserID == id {
-				mine = append(mine, s)
-			}
-		}
-		sessions = mine
+		sessions = filterSessionsByUser(sessions, u.GetID())
 	}
 	if len(sessions) == 0 {
 		return nil, errNoRequestSession
 	}
+	return pickSession(sessions, preferPending), nil
+}
+
+func filterSessionsByUser(sessions []*Session, userID string) []*Session {
+	mine := sessions[:0]
 	for _, s := range sessions {
-		if s.PendingTwoFactor == preferPending {
-			return s, nil
+		if s.UserID == userID {
+			mine = append(mine, s)
 		}
 	}
-	return sessions[0], nil
+	return mine
+}
+
+func pickSession(sessions []*Session, preferPending bool) *Session {
+	var fallback *Session
+	for _, s := range sessions {
+		if s.PendingTwoFactor != preferPending {
+			continue
+		}
+		if preferPending || s.TwoFactorVerified {
+			return s
+		}
+		if fallback == nil {
+			fallback = s
+		}
+	}
+	if fallback != nil {
+		return fallback
+	}
+	return sessions[0]
+}
+
+func (m *AuthManager) checkSecondFactor(ctx context.Context, sess *Session, lookupErrReason i18n.Phrase) (int, i18n.Phrase, bool) {
+	if sess.PendingTwoFactor {
+		return http.StatusForbidden, reason2faRequired, false
+	}
+	if sess.TwoFactorVerified {
+		return 0, i18n.Phrase{}, true
+	}
+	on, err := m.TwoFactorEnabled(ctx, sess.UserID)
+	if err != nil {
+		return http.StatusInternalServerError, lookupErrReason, false
+	}
+	if on {
+		return http.StatusForbidden, reason2faRequired, false
+	}
+	return 0, i18n.Phrase{}, true
+}
+
+func (m *AuthManager) sessionPassedSecondFactor(w http.ResponseWriter, r *http.Request, sess *Session) bool {
+	status, reason, ok := m.checkSecondFactor(r.Context(), sess, reason2faLookupFailed)
+	if !ok {
+		writeAuthError(w, r, status, reason)
+	}
+	return ok
+}
+
+func (m *AuthManager) checkInteractiveSession(r *http.Request, unauthReason i18n.Phrase) (*Session, int, i18n.Phrase) {
+	sess, err := m.requestSession(r, false)
+	if err != nil {
+		return nil, http.StatusUnauthorized, unauthReason
+	}
+	if status, reason, ok := m.checkSessionUser(r.Context(), sess.UserID); !ok {
+		return nil, status, reason
+	}
+	if status, reason, ok := m.checkSecondFactor(r.Context(), sess, reason2faLookupFailed); !ok {
+		return nil, status, reason
+	}
+	return sess, 0, i18n.Phrase{}
+}
+
+func (m *AuthManager) requireInteractiveSession(w http.ResponseWriter, r *http.Request, unauthReason i18n.Phrase) (*Session, bool) {
+	if rejectInProcessAccountOperation(w, r) || rejectDelegatedCaller(w, r) {
+		return nil, false
+	}
+	sess, status, reason := m.checkInteractiveSession(r, unauthReason)
+	if sess == nil {
+		writeAuthError(w, r, status, reason)
+		return nil, false
+	}
+	return sess, true
+}
+
+func (m *AuthManager) mintSessionOrRefuse(w http.ResponseWriter, r *http.Request, userID, email string, failMeta map[string]string) (*Session, bool, bool) {
+	sess, pending, err := m.MintSession(r.Context(), userID, m.Config().SessionTTL)
+	if errors.Is(err, ErrTwoFactorEnforcement) {
+		m.emitSecurity(r.Context(), SecurityEvent{
+			Kind: "login.failed", UserID: userID, Email: email, Remote: remoteHost(r), Meta: failMeta,
+		})
+		writeAuthError(w, r, http.StatusInternalServerError, reasonTwoFactorUnavailable)
+		return nil, false, false
+	}
+	if err != nil {
+		writeAuthError(w, r, http.StatusInternalServerError, reasonSessionCreateFailed)
+		return nil, false, false
+	}
+	return sess, pending, true
 }

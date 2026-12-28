@@ -2,10 +2,11 @@ package crud
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,42 +19,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
-// Row-scope operators for Exposure.ReadScope that the filter package does
-// not define. FilterOp is a string type, so declaring the values here needs
-// no change to framework/filter, whose ApplyToQuery/ApplyToCountQuery
-// helpers silently SKIP unknown ops, which is exactly why read-scope
-// predicates are rendered by renderReadScope below instead. A scope
-// predicate that a renderer drops, or degrades to equality, silently serves
-// rows the declaration says are hidden.
 const (
-	readOpNeq   filter.FilterOp = "neq"
-	readOpNotIn filter.FilterOp = "not_in"
+	readOpNeq        filter.FilterOp = "neq"
+	readOpNotIn      filter.FilterOp = "not_in"
+	readOpFailClosed filter.FilterOp = "fail_closed"
 )
 
-// readScopeFilters is the ONE builder of the entity's ReadScope predicates
-// for a caller. Every read sink (the routes: list/count/get/cursor/
-// stream), the in-process API, typed queries, the eager loaders, the
-// include path, and the ?rel.field= subquery) renders this function's
-// output through renderReadScope, so there is one answer to "which rows may
-// this caller read". Three copies of a security predicate have already
-// become three different answers twice in this package; do not add a fourth.
-//
-// Nil (no predicates) in three cases: the entity declares no ReadScope, the
-// Filter is empty (both true no-ops for every existing entity), or the
-// caller is unrestricted; see readScopeUnrestricted.
-//
-// Values are coerced to the column's schema type (booleans today) so a
-// predicate on a Bool column binds a Go bool, exactly as a caller's
-// ?field=true filter would (filter.ParseFiltersValues); a raw "true"
-// string binds TEXT against SQLite's INTEGER storage and matches nothing.
-// entityReadScope returns the entity's declared read scope, or nil when it has
-// none.
-//
-// Exposure is a POINTER and is not always populated: a CrudHandler built
-// directly in a test, or an entity registered without an exposure block, leaves
-// it nil. Reaching through it unguarded panicked the SSE feed the moment the
-// read-scope check was called there unconditionally, on an entity that declares
-// no scope at all. Every caller goes through here.
 func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 	if ent == nil || ent.Config.Exposure == nil {
 		return nil
@@ -61,65 +32,66 @@ func entityReadScope(ent *entity.Entity) *entity.ReadScopeConfig {
 	return ent.Config.Exposure.ReadScope
 }
 
-func readScopeFilters(ctx context.Context, ent *entity.Entity) []filter.ParsedFilter {
+func readScopeFilters(ctx context.Context, ent *entity.Entity, reg entity.Registry) []filter.ParsedFilter {
 	rs := entityReadScope(ent)
 	if rs == nil || len(rs.Filter) == 0 || readScopeUnrestricted(ctx, ent) {
 		return nil
 	}
 	types := map[string]schema.FieldType{}
-	for _, f := range ent.GetFields() {
+	for _, f := range entity.ValueFields(reg, ent) {
 		types[f.Name] = f.Type
 	}
 	var out []filter.ParsedFilter
 	for pi, p := range rs.Filter {
-		ft := types[p.Field]
-		switch p.Op {
-		case "", "eq":
-			out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpEq, Value: p.Value}.Coerced(ft))
-		case "neq":
-			out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNeq, Value: p.Value}.Coerced(ft))
-		case "in":
-			// One OpIn filter per value; renderReadScope coalesces the
-			// adjacent run back into a single IN (...).
-			// Each value is tagged with its predicate, so two declared
-			// `in` predicates on one column never coalesce into a union
-			// even if the entity.Define guard is ever loosened.
-			for _, v := range p.Values {
-				out = append(out, filter.ParsedFilter{Field: p.Field, Op: filter.OpIn, Value: v}.Coerced(ft).InList("scope."+strconv.Itoa(pi)))
-			}
-		case "not_in":
-			// Emitted per value and ANDed: `col NOT IN (a) AND col NOT IN (b)`
-			// is equivalent to `col NOT IN (a, b)` for every SQL value
-			// including NULL (both filter NULL rows out).
-			for _, v := range p.Values {
-				out = append(out, filter.ParsedFilter{Field: p.Field, Op: readOpNotIn, Value: v}.Coerced(ft))
-			}
-		}
+		out = appendReadScopePredicate(out, pi, p, types[p.Field])
 	}
 	return out
 }
 
-// readScopeUnrestricted reports whether the caller reads every row of ent
-// despite its ReadScope.
-//
-// Unrestricted non-empty names a permission: a caller holding it is
-// unrestricted. The check routes through access.CanResource with the
-// entity-shaped Ref (ID "", like every collection-level gate) so a
-// resource-aware Decider installed in ctx can keep a caller scoped even
-// when the role policy still grants the capability — lifting a declared
-// row filter is a resource-scoped decision, the same seam
-// requirePermission and crossOwnerReadGranted consult. Fail-closed with
-// no policy in context, exactly like those gates.
-//
-// Unrestricted EMPTY is the weaker, deliberate lift the issue names: ANY
-// caller with a session reads every row, and an anonymous caller gets the
-// filter. The signal is handler.GetUser, the same one requireAuthenticated
-// uses, not an editor role.
+func appendReadScopePredicate(out []filter.ParsedFilter, pi int, p entity.RowPredicate, ft schema.FieldType) []filter.ParsedFilter {
+	switch p.Op {
+	case "", "eq":
+		return appendCoercedReadScopeScalar(out, p.Field, filter.OpEq, p.Value, ft)
+	case "neq":
+		return appendCoercedReadScopeScalar(out, p.Field, readOpNeq, p.Value, ft)
+	case "in":
+		return appendCoercedReadScopeList(out, pi, p, ft, filter.OpIn)
+	case "not_in":
+		return appendCoercedReadScopeList(out, pi, p, ft, readOpNotIn)
+	default:
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+	}
+}
+
+func appendCoercedReadScopeScalar(out []filter.ParsedFilter, field string, op filter.FilterOp, val string, ft schema.FieldType) []filter.ParsedFilter {
+	if _, err := filter.CoerceValue("", ft, val); err != nil {
+		return append(out, filter.ParsedFilter{Field: field, Op: readOpFailClosed})
+	}
+	return append(out, filter.ParsedFilter{Field: field, Op: op, Value: val}.Coerced(ft))
+}
+
+func appendCoercedReadScopeList(out []filter.ParsedFilter, pi int, p entity.RowPredicate, ft schema.FieldType, op filter.FilterOp) []filter.ParsedFilter {
+	if len(p.Values) == 0 {
+		return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+	}
+	for _, v := range p.Values {
+		if _, err := filter.CoerceValue("", ft, v); err != nil {
+			return append(out, filter.ParsedFilter{Field: p.Field, Op: readOpFailClosed})
+		}
+	}
+	for _, v := range p.Values {
+		pf := filter.ParsedFilter{Field: p.Field, Op: op, Value: v}.Coerced(ft)
+		if op == filter.OpIn {
+			pf = pf.InList("scope." + strconv.Itoa(pi))
+		}
+		out = append(out, pf)
+	}
+	return out
+}
+
 func readScopeUnrestricted(ctx context.Context, ent *entity.Entity) bool {
 	rs := entityReadScope(ent)
 	if rs == nil {
-		// No scope to lift. Answering "unrestricted" keeps every caller of
-		// this predicate on the cheap path for an entity that declares none.
 		return true
 	}
 	if rs.Unrestricted != "" {
@@ -130,26 +102,10 @@ func readScopeUnrestricted(ctx context.Context, ent *entity.Entity) bool {
 	return signedIn
 }
 
-// renderReadScope renders read-scope predicates into ONE parenthesised,
-// AND-composed SQL fragment: "(col = $3 AND col2 NOT IN ($4, $5))". All
-// four operators render here: eq, neq, in (coalesced from the builder's
-// per-value filters into a single IN list), not_in, with optional
-// table qualification for joins (the ManyToMany loader, the ?rel.field=
-// EXISTS subquery). startIdx is the first $N; callers know how many
-// placeholders precede the fragment.
-//
-// The fragment is deliberately NOT fed through renderFilterClause: that
-// path renders unknown ops as equality (opToSQL's default), which would
-// turn a `neq` scope into an `eq` scope and serve the complement of the
-// declared rows. An op this renderer does not know matches nothing
-// ("1 = 0"): fail closed, never fail open.
 func renderReadScope(preds []filter.ParsedFilter, qualifier string, startIdx int) (string, []any) {
 	if len(preds) == 0 {
 		return "", nil
 	}
-	// Identifiers go in validated but unquoted, the way the DDL wrote
-	// them: a quoted mixed-case name misses the folded column on
-	// Postgres. One that fails validation matches no row.
 	if qualifier != "" && !isSafeTable(qualifier) {
 		return "(1 = 0)", nil
 	}
@@ -171,12 +127,6 @@ func renderReadScope(preds []filter.ParsedFilter, qualifier string, startIdx int
 		f := preds[i]
 		switch f.Op {
 		case filter.OpIn:
-			// Coalesce the adjacent same-field run the builder emitted for
-			// one declared `in` predicate into a single IN (...).
-			//
-			// The builder tags each declared predicate's values (InList),
-			// so two `in` predicates on one column stay two ANDed lists;
-			// entity.Define also refuses that declaration outright.
 			phs := []string{fmt.Sprintf("$%d", idx)}
 			args = append(args, f.BindValue())
 			idx++
@@ -199,20 +149,15 @@ func renderReadScope(preds []filter.ParsedFilter, qualifier string, startIdx int
 			parts = append(parts, fmt.Sprintf("%s NOT IN ($%d)", col(f.Field), idx))
 			args = append(args, f.BindValue())
 			idx++
+		case readOpFailClosed:
+			parts = append(parts, fmt.Sprintf("%s IS NULL AND 1 = 0", col(f.Field)))
 		default:
-			// Fail closed: a scope predicate that cannot render must match
-			// nothing, never everything.
 			parts = append(parts, "1 = 0")
 		}
 	}
 	return "(" + strings.Join(parts, " AND ") + ")", args
 }
 
-// applyReadScopeWhere ANDs the read-scope fragment into any builder with a
-// Where(string, ...any) method; QueryBuilder and CountBuilder share the
-// shape, which is why one helper serves both. Empty preds are a no-op, so
-// an entity without a ReadScope (every existing entity) builds identical
-// SQL to before.
 func applyReadScopeWhere(addWhere func(sql string, args ...any), preds []filter.ParsedFilter) {
 	if len(preds) == 0 {
 		return
@@ -221,46 +166,22 @@ func applyReadScopeWhere(addWhere func(sql string, args ...any), preds []filter.
 	addWhere(clause, args...)
 }
 
-// ApplyReadScope ANDs the entity's ReadScope predicates into a SELECT the
-// caller is building against this entity's own table: the read-scope
-// mirror of ApplyOwnerScope. No-op when the entity declares no ReadScope,
-// when the caller is unrestricted, or when the handler's entity is not the
-// table being queried (each entity's handler applies its own scope).
-//
-// READS only. Update/delete/upsert statements deliberately do not carry
-// this predicate in this version: a write is authorized by the write gates
-// (owner, tenant, RBAC), and filtering writes by a read posture would
-// strand rows their own editor cannot save. The asymmetry is documented,
-// not accidental; see the ReadScopeConfig doc comment.
+func applyReadScope[B interface{ Where(string, ...any) B }](ch *CrudHandler, b B, ctx context.Context) {
+	applyReadScopeWhere(func(sql string, args ...any) { b.Where(sql, args...) }, readScopeFilters(ctx, ch.Entity, ch.Registry))
+}
+
+// ApplyReadScope ANDs the entity's ReadScope predicates for the request's
+// caller into a SELECT on the entity's own table. It adds nothing when the
+// entity declares none or the caller is unrestricted. Writes do not take it.
 func (ch *CrudHandler) ApplyReadScope(qb *query.QueryBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { qb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity))
+	applyReadScope(ch, qb, r.Context())
 }
 
-// ApplyReadScopeCount mirrors ApplyReadScope for count queries, so a list
-// envelope's total is the count of the rows the caller may see, not the
-// table's.
+// ApplyReadScopeCount mirrors ApplyReadScope for count queries.
 func (ch *CrudHandler) ApplyReadScopeCount(cb *query.CountBuilder, r *http.Request) {
-	applyReadScopeWhere(func(sql string, args ...any) { cb.Where(sql, args...) }, readScopeFilters(r.Context(), ch.Entity))
+	applyReadScope(ch, cb, r.Context())
 }
 
-// readScopeAllowsRecord reports whether a caller under this entity's read scope
-// may see one emitted record.
-//
-// Every other read surface narrows rows in SQL. The `_events` SSE feed cannot:
-// it filters payloads that a writer already produced, so there is no query to
-// add a predicate to and the declared filter has to be evaluated against the
-// row itself.
-//
-// It evaluates the DECLARED predicates rather than the ParsedFilters
-// readScopeFilters emits. Those flatten an `in` into one filter per value for
-// the SQL renderer to coalesce back into a single IN, and AND-ing them here
-// would read `in: [a, b]` as "a AND b", which matches nothing.
-//
-// Fail closed on anything it cannot evaluate: a record that is not a map, a
-// column the record does not carry, or an operator it does not know. A delete
-// event carries only the primary key, so a restricted caller stops seeing
-// deletes for a scoped entity, which is correct. Learning that a row existed
-// and was deleted is the same disclosure as learning it exists.
 func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 	rs := entityReadScope(ch.Entity)
 	if rs == nil || len(rs.Filter) == 0 {
@@ -271,102 +192,151 @@ func (ch *CrudHandler) readScopeAllowsRecord(record any) bool {
 		return false
 	}
 	types := map[string]schema.FieldType{}
-	for _, f := range ch.Entity.GetFields() {
+	for _, f := range ch.queryFields() {
 		types[f.Name] = f.Type
 	}
 	for _, p := range rs.Filter {
-		ft := types[p.Field]
-		v, found := row[p.Field]
-		if !found {
-			// The payload carries wire keys, which differ from column names
-			// whenever JSONCase or an explicit WireName applies.
-			v, found = row[ch.convertKey(p.Field)]
-		}
-		if !found {
+		v, ok := ch.readScopeRowValue(row, p.Field)
+		if !ok || v == nil {
 			return false
 		}
-		// NULL is outside the scope on EVERY operator, because that is what
-		// SQL does: `col <> 'draft'` and `col NOT IN ('draft')` are UNKNOWN
-		// for a NULL col, so the row is excluded from the list, the count,
-		// and the get. Without this, fmt.Sprint rendered NULL as "<nil>",
-		// which is unequal to any declared value, so neq and not_in ADMITTED
-		// the row and the SSE feed announced a row that GET answers 404 for.
-		if v == nil {
-			return false
-		}
-		// Both sides go through scopeText, so the declared value compares
-		// as the SQL side binds it and the record's as it was stored.
-		got := scopeText(ft, v)
-		in := func() bool {
-			return slices.ContainsFunc(p.Values, func(s string) bool { return scopeText(ft, s) == got })
-		}
-		switch p.Op {
-		case "", "eq":
-			if got != scopeText(ft, p.Value) {
-				return false
-			}
-		case "neq":
-			if got == scopeText(ft, p.Value) {
-				return false
-			}
-		case "in":
-			if !in() {
-				return false
-			}
-		case "not_in":
-			if in() {
-				return false
-			}
-		default:
+		got, ok := scopeText(types[p.Field], v)
+		if !ok || !readScopePredicateMatches(types[p.Field], got, p) {
 			return false
 		}
 	}
 	return true
 }
 
-// scopeText spells v the one way the read-scope matcher compares it for a
-// column of type ft (2026-10-27 D2). The SQL side binds a scope value
-// typed (filter.CoerceValue: "1", "t" and "true" are all true; "+5" and
-// "05" are 5; a Timestamp in any accepted layout is one instant), so a
-// string on either side goes through the same coercion, and the
-// record's value is rendered the way the coerced one is. A value the
-// coercion refuses stays as sent. Text, not a typed value, because the
-// record's numbers arrive as int64 locally and as float64 after the
-// fanout bridge's JSON round trip; fmt.Sprint reads both the same.
-func scopeText(ft schema.FieldType, v any) string {
-	if ft == schema.Decimal {
-		// DECIMAL(19,4) compares numerically on both dialects, while
-		// Postgres hands the value back as "1.5000" and SQLite as a
-		// float64 1.5: the exact rational is the one spelling. It carries
-		// a prefix no raw value can match, or a scope written "3/2", which
-		// the coercion refuses and so stays as sent, would equal 1.5.
-		if r, ok := decimalRat(v); ok {
-			return "\x00" + r.RatString()
+func (ch *CrudHandler) readScopeRowValue(row map[string]any, field string) (any, bool) {
+	wire := ch.convertKey(field)
+	if wire != field {
+		_, hasRaw := row[field]
+		vWire, hasWire := row[wire]
+		if hasRaw && hasWire {
+			return nil, false
+		}
+		if hasWire {
+			return vWire, true
 		}
 	}
-	if s, ok := v.(string); ok {
-		v = filter.TypedBind(ft, s)
-	}
-	switch x := v.(type) {
-	case time.Time:
-		if ft == schema.Timestamp {
-			return schema.FormatTimestamp(x)
-		}
-	case int64:
-		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
-		}
-	case float64:
-		if ft == schema.Bool {
-			return strconv.FormatBool(x != 0)
-		}
-	}
-	return fmt.Sprint(v)
+	v, ok := row[field]
+	return v, ok
 }
 
-// decimalRat reads a Decimal value as a rational. A float64 goes through
-// its shortest text first, so the REAL 1.1 SQLite returns is 11/10, as
-// the scope's "1.1" is, not the binary fraction nearest it.
+func readScopePredicateMatches(ft schema.FieldType, got string, p entity.RowPredicate) bool {
+	switch p.Op {
+	case "", "eq":
+		want, ok := scopeText(ft, p.Value)
+		return ok && got == want
+	case "neq":
+		want, ok := scopeText(ft, p.Value)
+		return ok && got != want
+	case "in":
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && matched
+	case "not_in":
+		matched, ok := scopeTextIn(ft, got, p.Values)
+		return ok && !matched
+	default:
+		return false
+	}
+}
+
+func scopeTextIn(ft schema.FieldType, got string, values []string) (matched, ok bool) {
+	if len(values) == 0 {
+		return false, false
+	}
+	for _, s := range values {
+		want, valid := scopeText(ft, s)
+		if !valid {
+			return false, false
+		}
+		if want == got {
+			matched = true
+		}
+	}
+	return matched, true
+}
+
+func scopeText(ft schema.FieldType, v any) (string, bool) {
+	if ft == schema.JSON {
+		return "", false
+	}
+	if n, ok := v.(json.Number); ok {
+		v = string(n)
+	}
+	if ft == schema.Decimal {
+		if r, ok := decimalRat(v); ok {
+			return "\x00" + r.RatString(), true
+		}
+		return "", false
+	}
+	if s, ok := v.(string); ok {
+		var err error
+		if v, err = filter.CoerceValue("", ft, s); err != nil {
+			return "", false
+		}
+	}
+	return scopeTypedText(ft, v)
+}
+
+func scopeTypedText(ft schema.FieldType, v any) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case bool:
+		return strconv.FormatBool(x), true
+	case int64:
+		return scopeIntText(ft, x)
+	case int:
+		return scopeIntText(ft, int64(x))
+	case float64:
+		return scopeFloatText(ft, x)
+	case time.Time:
+		switch ft {
+		case schema.Timestamp:
+			return schema.FormatTimestamp(x), true
+		case schema.Date:
+			return x.Format(time.DateOnly), true
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func scopeIntText(ft schema.FieldType, x int64) (string, bool) {
+	if ft == schema.Bool {
+		return strconv.FormatBool(x != 0), true
+	}
+	if ft == schema.Float {
+		return scopeFloatText(ft, float64(x))
+	}
+	return strconv.FormatInt(x, 10), true
+}
+
+func scopeFloatText(ft schema.FieldType, x float64) (string, bool) {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return "", false
+	}
+	if x == 0 {
+		x = 0
+	}
+	if ft == schema.Bool {
+		return strconv.FormatBool(x != 0), true
+	}
+	if ft == schema.Int {
+		if math.Abs(x) < 1<<53 {
+			if r := new(big.Rat).SetFloat64(x); r != nil && r.IsInt() {
+				return r.Num().String(), true
+			}
+		}
+		return "", false
+	}
+	return fmt.Sprint(x), true
+}
+
 func decimalRat(v any) (*big.Rat, bool) {
 	switch x := v.(type) {
 	case string:
@@ -375,10 +345,14 @@ func decimalRat(v any) (*big.Rat, bool) {
 		}
 		return new(big.Rat).SetString(x)
 	case float64:
-		// NaN and ±Inf format as text SetString refuses.
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
 		return new(big.Rat).SetString(strconv.FormatFloat(x, 'g', -1, 64))
 	case int64:
 		return new(big.Rat).SetInt64(x), true
+	case int:
+		return new(big.Rat).SetInt64(int64(x)), true
 	}
 	return nil, false
 }

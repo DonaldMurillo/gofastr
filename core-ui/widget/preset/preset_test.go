@@ -23,19 +23,33 @@ func TestModalDefaults(t *testing.T) {
 	}
 }
 
-func TestDrawerDefaults(t *testing.T) {
-	d := Drawer("d").Build()
-	if d.Position != widget.Edge {
-		t.Errorf("Drawer Position = %q, want %q", d.Position, widget.Edge)
+// Drawer and BottomSheet share the overlay contract: a backdrop, the
+// dialog role, and close on Escape or click-outside.
+func TestDrawerAndBottomSheetDefaults(t *testing.T) {
+	overlays := []struct {
+		name     string
+		preset   func(string) *widget.Builder
+		position widget.Position
+	}{
+		{"Drawer", Drawer, widget.Edge},
+		{"BottomSheet", BottomSheet, widget.Bottom},
 	}
-	if !d.Backdrop {
-		t.Errorf("Drawer must have Backdrop=true")
-	}
-	if d.Role != "dialog" {
-		t.Errorf("Drawer Role = %q, want dialog", d.Role)
-	}
-	if !d.CloseOnEscape || !d.CloseOnClickOutside {
-		t.Errorf("Drawer must close on ESC + outside")
+	for _, o := range overlays {
+		t.Run(o.name, func(t *testing.T) {
+			d := o.preset(strings.ToLower(o.name)).Build()
+			if d.Position != o.position {
+				t.Errorf("%s Position = %q, want %q", o.name, d.Position, o.position)
+			}
+			if !d.Backdrop {
+				t.Errorf("%s must have Backdrop=true", o.name)
+			}
+			if d.Role != "dialog" {
+				t.Errorf("%s Role = %q, want dialog", o.name, d.Role)
+			}
+			if !d.CloseOnEscape || !d.CloseOnClickOutside {
+				t.Errorf("%s must close on ESC + click-outside", o.name)
+			}
+		})
 	}
 }
 
@@ -74,6 +88,21 @@ func TestToastStackDefaultIsBottomRight(t *testing.T) {
 	}
 }
 
+func TestFloatingPanelDismissalIsOptIn(t *testing.T) {
+	panel := FloatingPanel("tools")
+	before := panel.Build()
+	if before.CloseOnEscape || before.CloseOnClickOutside {
+		t.Fatal("FloatingPanel enabled dismissal by default")
+	}
+	after := panel.Dismissible().Build()
+	if !after.CloseOnEscape || !after.CloseOnClickOutside {
+		t.Fatal("Dismissible did not enable both dismissal flags")
+	}
+	if after.Backdrop || after.Role != before.Role || after.Position != widget.BottomRight {
+		t.Fatalf("Dismissible changed backdrop, role or position: %+v", after)
+	}
+}
+
 func TestBannerDefaults(t *testing.T) {
 	d := Banner("b").Build()
 	if d.Position != widget.Top {
@@ -98,22 +127,6 @@ func TestToastStackSlotEscapesName(t *testing.T) {
 	}
 }
 
-func TestBottomSheetDefaults(t *testing.T) {
-	d := BottomSheet("bs").Build()
-	if d.Position != widget.Bottom {
-		t.Errorf("BottomSheet Position = %q, want %q", d.Position, widget.Bottom)
-	}
-	if !d.Backdrop {
-		t.Errorf("BottomSheet must have Backdrop=true")
-	}
-	if d.Role != "dialog" {
-		t.Errorf("BottomSheet Role = %q, want dialog", d.Role)
-	}
-	if !d.CloseOnEscape || !d.CloseOnClickOutside {
-		t.Errorf("BottomSheet must close on ESC + click-outside")
-	}
-}
-
 func TestToastSlotRendersTheRegisteredTemplate(t *testing.T) {
 	registry.IsolateForTest(t)
 	bare := string(ToastSlotHTML(context.Background(), "ts"))
@@ -133,19 +146,28 @@ func TestToastSlotRendersTheRegisteredTemplate(t *testing.T) {
 // The confirm dialog ships only when a kit registered one, inside the
 // inert template the runtime clones; with none, the page carries
 // nothing and the runtime falls back to window.confirm.
-func TestConfirmTemplateWrapsTheRegisteredDialog(t *testing.T) {
+func assertTemplateWrapper(t *testing.T, name string, inner render.HTML, want string, renderFn func(context.Context) render.HTML) {
+	t.Helper()
 	registry.IsolateForTest(t)
-	if got := ConfirmTemplateHTML(context.Background()); got != "" {
-		t.Fatalf("with no dialog registered the page carries %q", got)
+	if got := renderFn(context.Background()); got != "" {
+		t.Fatalf("with no %s registered the page carries %q", name, got)
 	}
-	registry.RegisterTemplate(ConfirmTemplate, func(context.Context) render.HTML {
-		return render.HTML(`<dialog class="kit-confirm"></dialog>`)
-	})
-	got := string(ConfirmTemplateHTML(context.Background()))
-	want := `<template data-cui-confirm-dialog=""><dialog class="kit-confirm"></dialog></template>`
-	if got != want {
-		t.Fatalf("the registered dialog:\n got %s\nwant %s", got, want)
+	registry.RegisterTemplate(name, func(context.Context) render.HTML { return inner })
+	if got := string(renderFn(context.Background())); got != want {
+		t.Fatalf("registered %s:\n got %s\nwant %s", name, got, want)
 	}
+}
+
+func TestConfirmTemplateWrapsTheRegisteredDialog(t *testing.T) {
+	assertTemplateWrapper(t, ConfirmTemplate, `<dialog class="kit-confirm"></dialog>`,
+		`<template data-cui-confirm-dialog=""><dialog class="kit-confirm"></dialog></template>`,
+		ConfirmTemplateHTML)
+}
+
+func TestDictateButtonTemplateWrapsRegisteredButton(t *testing.T) {
+	assertTemplateWrapper(t, DictateButtonTemplate, `<button type="button">Dictate</button>`,
+		`<template data-cui-dictate-button=""><button type="button">Dictate</button></template>`,
+		DictateButtonTemplateHTML)
 }
 
 func TestIsToastStackRecognisesOnlyThisPackagesStack(t *testing.T) {

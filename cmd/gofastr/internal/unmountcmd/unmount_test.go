@@ -2,7 +2,6 @@ package unmountcmd
 
 import (
 	"context"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/core/settings"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 )
 
 func TestUnmountSourcePathForms(t *testing.T) {
@@ -247,9 +247,51 @@ func TestParseUnmountArgs(t *testing.T) {
 		{"unmount", []string{"a", "b"}},
 		{"unmount", []string{"--dry-run"}},
 	} {
-		clitest.CovT_capStdout(t, func() {
+		clitest.CovT_capOutput(t, func() {
 			if _, _, _, _, ok := parseUnmountArgs(tc.cmd, tc.args); ok {
 				t.Errorf("%s %v accepted", tc.cmd, tc.args)
+			}
+		})
+	}
+}
+
+// `--out -dir` must be refused with the --out=-dir remedy, not silently
+// taken as the output directory (cli.IsFlagToken's rule).
+func TestParseUnmountArgsRefusesFlagLikeOutValue(t *testing.T) {
+	msg := clitest.CovT_capOutput(t, func() {
+		if _, out, _, _, ok := parseUnmountArgs("unmount", []string{"core/yaml", "--out", "-dir"}); ok || out != "" {
+			t.Errorf("--out -dir accepted (ok=%v out=%q); want the --out=-dir refusal", ok, out)
+		}
+	})
+	if !strings.Contains(msg, "write --out=<value>") {
+		t.Errorf("--out -dir diagnostic = %q, want the equals-form remedy", msg)
+	}
+	if _, out, _, _, ok := parseUnmountArgs("unmount", []string{"core/yaml", "--out=-dir"}); !ok || out != "-dir" {
+		t.Errorf("--out=-dir: ok=%v out=%q, want true and -dir", ok, out)
+	}
+}
+
+// Usage errors exit 2, as every sibling command does, so a script can
+// tell a bad flag from a failed run.
+func TestUnmountUsageErrorsExitTwo(t *testing.T) {
+	cases := []struct {
+		name string
+		run  func()
+	}{
+		{"unmount unknown flag", func() { RunUnmount([]string{"--bogus"}) }},
+		{"unmount flag-like output value", func() { RunUnmount([]string{"core/yaml", "--out", "-dir"}) }},
+		{"unmount two packages", func() { RunUnmount([]string{"a", "b"}) }},
+		{"unmount flag without package", func() { RunUnmount([]string{"--dry-run"}) }},
+		{"remount unknown flag", func() { RunRemount([]string{"--bogus"}) }},
+		{"remount without package", func() { RunRemount(nil) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code := clitest.CovT_capExit(t, func() {
+				clitest.CovT_capStdout(t, tc.run)
+			})
+			if code != 2 {
+				t.Errorf("exit %d, want 2", code)
 			}
 		})
 	}
@@ -299,7 +341,7 @@ func runGo(t *testing.T, dir string, args ...string) string {
 func runUnmountCmd(t *testing.T, run func([]string), args ...string) (string, int) {
 	t.Helper()
 	var code int
-	out := clitest.CovT_capStdout(t, func() {
+	out := clitest.CovT_capOutput(t, func() {
 		code = clitest.CovT_capExit(t, func() { run(args) })
 	})
 	return out, code
@@ -534,6 +576,34 @@ func TestRemountDeletedCopy(t *testing.T) {
 	}
 }
 
+// A file whose imports do not parse was left out of the rewire without a
+// word, so remount deleted the copy it still imported.
+func TestRemountRefusesAnImporterThatDoesNotParse(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go toolchain in a temp module")
+	}
+	dir := writeUnmountModule(t, unmountMainGo)
+	if out, code := runUnmountCmd(t, RunUnmount, "core/textsafe"); code != -1 {
+		t.Fatalf("unmount exited %d:\n%s", code, out)
+	}
+	before, err := os.ReadFile(filepath.Join(dir, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clitest.WriteTestFile(t, filepath.Join(dir, "broken.go"), "package main\n\nimport \"fmt\n")
+	clitest.WriteTestFile(t, filepath.Join(dir, "half.go"), "package main\n\nimport \"fmt\nimport \"example.com/app/unmounted/core/textsafe\"\n")
+	out, code := runUnmountCmd(t, RunRemount, "core/textsafe")
+	if code != 1 || !strings.Contains(out, "half.go") || strings.Contains(out, "broken.go") {
+		t.Errorf("remount: exit %d, want 1 and only half.go named\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unmounted", "core", "textsafe")); err != nil {
+		t.Errorf("the copy half.go imports was deleted: %v", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, "main.go")); string(after) != string(before) {
+		t.Errorf("main.go was rewired by a refused remount:\n%s", after)
+	}
+}
+
 // The count a failed rewire returns covers the file that failed: a write
 // can fail after its truncate, so the undo must restore that file too.
 func TestApplyImportRewireCountsFailedFile(t *testing.T) {
@@ -615,17 +685,25 @@ func TestRemountRefusesMissingUpstream(t *testing.T) {
 // left it empty with the undo never run; each is renamed over whole.
 func TestApplyImportRewireReplacesWhole(t *testing.T) {
 	dir := t.TempDir()
-	clitest.WriteTestFile(t, filepath.Join(dir, "a.go"), "package a\n")
-	old := heldRewire(t, filepath.Join(dir, "a.go"))
-	plan := []importRewire{{name: "a.go", mode: 0o644, old: "package a\n", new: "package a // new\n"}}
-	if _, err := applyImportRewire(dir, plan, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := old(); got != "package a\n" {
-		t.Fatalf("the old handle reads %q: rewritten in place", got)
-	}
+	aPath := filepath.Join(dir, "a.go")
+	clitest.WriteTestFile(t, aPath, "package a\n")
+	plan := []importRewire{{name: "a.go", mode: 0o664, old: "package a\n", new: "package a // new\n"}}
+	filepermtest.AssertReplacesWhole(t, aPath, func() error {
+		_, err := applyImportRewire(dir, plan, false)
+		return err
+	})
+	_ = os.Remove(aPath + ".tmp")
 	if got, _ := os.ReadFile(filepath.Join(dir, "a.go")); string(got) != "package a // new\n" {
 		t.Fatalf("a.go = %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(dir, "a.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != plan[0].mode {
+			t.Errorf("a.go mode = %04o, want %04o", got, plan[0].mode)
+		}
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Fatalf("left %d entries, want a.go alone", len(entries))
@@ -645,21 +723,63 @@ func TestApplyImportRewireReplacesWhole(t *testing.T) {
 	}
 }
 
-// heldRewire opens path and returns a reader of what that handle sees: a
-// file renamed over path leaves it reading the old content, one
-// truncated in place leaves it reading the new.
-func heldRewire(t *testing.T, path string) func() string {
-	t.Helper()
-	f, err := os.Open(path)
+func TestApplyImportRewireRefusesLeafSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.go")
+	clitest.WriteTestFile(t, target, "package a\n")
+	name := filepath.Join(dir, "a.go")
+	clitest.WriteTestFile(t, name, "package a\n\nimport _ \"old.example/pkg\"\n")
+	plan, err := planImportRewire(dir, "ignored", "old.example/pkg", "new.example/pkg")
+	if err != nil || len(plan) != 1 {
+		t.Fatalf("rewrite plan = %+v, %v", plan, err)
+	}
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target.go", name); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := applyImportRewire(dir, plan, false); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("rewire error = %v, want symlink refusal", err)
+	}
+	if got, err := os.Readlink(name); err != nil || got != "target.go" {
+		t.Fatalf("leaf link = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "package a\n" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+}
+
+func TestUnmountCopiesEmbeddedDirectoryMatchedByGlob(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"widget.go":          "package widget\nimport _ \"embed\"\n//go:embed test*/*.txt\nvar asset string\n",
+		"testdata/asset.txt": "included",
+	} {
+		name = filepath.Join(dir, "widget", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := readUnmountTree(dir, project.GofastrModule+"/widget", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = f.Close() })
-	return func() string {
-		b, err := io.ReadAll(f)
-		if err != nil {
-			t.Fatal(err)
+	for _, file := range tree.Files {
+		if file.Name == "testdata/asset.txt" {
+			return
 		}
-		return string(b)
+	}
+	t.Fatal("embedded testdata file was omitted")
+}
+
+func TestUnmountRejectsEmptyExplicitOutput(t *testing.T) {
+	for _, args := range [][]string{{"battery/cache", "--out="}, {"battery/cache", "--out", ""}} {
+		if _, _, _, _, ok := parseUnmountArgs("unmount", args); ok {
+			t.Errorf("accepted %q", args)
+		}
 	}
 }

@@ -1,0 +1,37 @@
+{
+  "merge-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/merge-gate.sh\" -json",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  },
+  "primitives": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives hook",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "top=$(git rev-parse --show-toplevel) && cd \"$top\" && go run ./cmd/primitives stop",
+        "timeout": 420
+      },
+      {
+        "type": "command",
+        "command": "top=$(git rev-parse --show-toplevel) && \"$top/scripts/review-nudge.sh\"",
+        "timeout": 60
+      }
+    ]
+  }
+}
