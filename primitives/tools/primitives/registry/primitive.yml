@@ -67,6 +67,12 @@ invariants:
       - test: internal/primitives.TestProjectEnforcerSources
       - test: internal/primitives.TestProjectConfigRefusals
       - test: internal/primitives.TestProjectGoOwnership
+  - id: source-ownership-covers-every-language
+    rule: owned_source requires an owner for every non-test file a language adapter reads below its roots, in directories that start with an underscore too, and reports a Go file that owned_go also covers once. Dropping one of its roots is a reviewable registry edit.
+    enforced_by:
+      - test: internal/primitives.TestProjectSourceOwnership
+      - test: internal/primitives.TestProjectConfigRefusals
+      - test: internal/primitives.TestSourceOwnershipEdits
   - id: project-policy-review
     rule: Disabling strict mode, dropping an ownership requirement or changing configured analyzer or contract sources is a reviewable registry edit.
     enforced_by:
@@ -105,6 +111,10 @@ invariants:
       - test: internal/primitives.TestACommentedOutTestEnforcesNothing
       - test: internal/primitives.TestAHelperNamedLikeATestEnforcesNothing
       - test: internal/primitives.TestLintTestFilenamePolicy
+  - id: a-test-file-names-a-test-its-runner-runs
+    rule: An enforced_by test_file counts only when it names a test file of a language other than Go, and a test named after its file is one the file declares outside comments and strings that is not skipped, not a todo and not inside a skipped group.
+    enforced_by:
+      - test: internal/primitives.TestATestFileEnforcerNamesATestThatRuns
   - id: a-trailing-slash-is-a-tree
     rule: A code or applies entry ending in a slash covers the files of the directory tree below it and never a file of that name; any other entry is a path.Match pattern.
     enforced_by:

@@ -25,6 +25,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **A registry rule can name a test in TypeScript, JavaScript or Python.**
+  `enforced_by` takes `test_file: <file>` or `<file>::<test name>`, and
+  lint refuses a name the file does not run, such as a skipped test. The
+  new `owned_source` setting requires an owner for every source file of
+  any language the registry reads. See
+  [the registry format](primitives/README.md#tests-in-other-languages).
+
 ## [0.104.0] - 2026-12-28
 
 ### Added

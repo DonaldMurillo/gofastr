@@ -29,7 +29,7 @@ func (e Enforcer) Tier() string {
 		return TierFormal
 	case KindProperty, KindModel:
 		return TierProperty
-	case KindTest:
+	case KindTest, KindTestFile:
 		return TierExample
 	default:
 		return TierJudged

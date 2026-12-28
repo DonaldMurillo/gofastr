@@ -119,6 +119,7 @@ type Enforcer struct {
 
 const (
 	KindTest                      = "test"
+	KindTestFile                  = "test_file"
 	KindProperty                  = "property"
 	KindExhaustive                = "exhaustive"
 	KindModel                     = "model"
@@ -135,7 +136,7 @@ const (
 
 // EnforcerKinds names the supported registry checks in assurance report order.
 func EnforcerKinds() []string {
-	return []string{KindExhaustive, KindAnalyzer, KindContract, KindCheck, KindProperty, KindModel, KindTest,
+	return []string{KindExhaustive, KindAnalyzer, KindContract, KindCheck, KindProperty, KindModel, KindTest, KindTestFile,
 		KindMaxMarkdownFiles, KindMaxGoCommentPercent, KindMaxAgentsLines,
 		KindMaxGoCommentLines, KindMaxGoInternalCommentLines, KindMaxGoDocCommentLines}
 }

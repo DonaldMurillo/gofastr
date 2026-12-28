@@ -78,6 +78,7 @@ type projectConfig struct {
 	file                string
 	strict              bool
 	ownedGo             []Ref
+	ownedSource         []Ref
 	dir, suite, catalog Ref
 	toolCommand         string
 	importCheckPkg      string
@@ -263,7 +264,7 @@ func decodeStandaloneConfigBytes(rel string, data []byte, findings *[]Finding) (
 }
 
 var configAllowedKeys = []string{
-	"strict", "owned_go", "analyzers", "contracts",
+	"strict", "owned_go", "owned_source", "analyzers", "contracts",
 	"concepts", "path_aliases", "docs_prefixes",
 	"directive_prefixes", "tool_command", "import_check_pkg",
 }
@@ -361,7 +362,10 @@ func (d decoder) config(root *coreyaml.Node, cfg *projectConfig) {
 		cfg.catalog = d.configPath(n, "catalog")
 	}
 	if n := root.Map["owned_go"]; n != nil {
-		cfg.ownedGo = d.ownedGo(root)
+		cfg.ownedGo = d.ownedRoots(root, "owned_go")
+	}
+	if n := root.Map["owned_source"]; n != nil {
+		cfg.ownedSource = d.ownedRoots(root, "owned_source")
 	}
 	d.decodeExtendedConfig(root, cfg)
 }
@@ -554,16 +558,16 @@ func (d decoder) validatePathAlias(pa *PathAlias, checkRequired bool) bool {
 	return ok
 }
 
-func (d decoder) ownedGo(root *coreyaml.Node) []Ref {
-	refs := d.refs(root, "owned_go")
+func (d decoder) ownedRoots(root *coreyaml.Node, key string) []Ref {
+	refs := d.refs(root, key)
 	if len(refs) == 0 {
-		d.errf(root.Map["owned_go"].Line, "owned_go cannot be empty")
+		d.errf(root.Map[key].Line, "%s cannot be empty", key)
 	}
 	for i, ref := range refs {
 		d.checkConfigPath(ref)
 		for _, other := range refs[:i] {
 			if containsTree(ref.Value, other.Value) || containsTree(other.Value, ref.Value) {
-				d.errf(ref.Line, "owned_go roots %q and %q overlap", ref.Value, other.Value)
+				d.errf(ref.Line, "%s roots %q and %q overlap", key, ref.Value, other.Value)
 			}
 		}
 	}
