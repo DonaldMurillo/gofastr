@@ -123,6 +123,9 @@ func TestNonUppercaseMethodIsReportedWithAFix(t *testing.T) {
 func TestDuplicateRouteIsReportedWithinAPackage(t *testing.T) {
 	assertHas(t, fixture1(t, "main.go", routerFile("\tr.Handle(\"GET\", \"/a\", nil)\n\tr.Handle(\"GET\", \"/a\", nil)")), contracts.RuleDuplicateRoute)
 }
+func TestAComputedNameIsNotItsLiteralPart(t *testing.T) {
+	assertNot(t, fixture1(t, "main.go", routerFile("\tr.Group(\"/admin\"+version).Handle(\"GET\", \"/a\", nil)\n\tr.Group(\"/admin\").Handle(\"GET\", \"/a\", nil)")), contracts.RuleDuplicateRoute, "unread prefix")
+}
 func TestSameRouteInDifferentPackagesIsNotDuplicate(t *testing.T) {
 	assertNot(t, fixture(t, map[string]string{"appa/main.go": routerFile(`	r.Handle("GET", "/healthz", nil)`), "appb/main.go": routerFile(`	r.Handle("GET", "/healthz", nil)`)}), contracts.RuleDuplicateRoute, "separate pkgs")
 }

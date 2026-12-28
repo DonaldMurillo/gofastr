@@ -79,6 +79,11 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestAbsoluteAttemptsIgnoresCommentedOutSQL
       - test: framework/contracts/analyzers.TestNamedSprintfFormatCountsVerbs
+  - id: sql-lists-split-outside-quotes-and-comments
+    rule: The rules split a column list or a SET list at the commas outside parentheses, quoted text and SQL comments, so an apostrophe in a comment never hides the columns or assignments after it.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestNullableKeyRuleMatchesSQLite
+      - test: framework/contracts/analyzers.TestAbsoluteAttemptsWrappedIsReported
   - id: unfenced-claim-arms-per-package
     rule: GOFASTR1409 fires only in a package directory where some statement fences on a claim token (claim_token = $n or IS NOT DISTINCT FROM), whichever file holds it.
     enforced_by:
