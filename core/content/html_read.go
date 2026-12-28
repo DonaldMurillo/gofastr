@@ -258,11 +258,11 @@ func (f *flow) figure(n *html.Node, marks []Mark) {
 }
 
 func (f *flow) list(n *html.Node, marks []Mark) Block {
-	list := Block{Type: List, Props: map[string]any{"style": "bullet"}}
+	list, style := Block{Type: List}, "bullet"
 	if n.DataAtom == atom.Ol {
-		list.Props["style"] = "number"
+		style = "number"
 		if start, err := strconv.Atoi(attrOf(n, "start")); err == nil {
-			list.Props["start"] = float64(start)
+			list.Props = withProp(list.Props, "start", float64(start))
 		}
 	}
 	for c := n.FirstChild; c != nil && f.err == nil; c = c.NextSibling {
@@ -271,13 +271,14 @@ func (f *flow) list(n *html.Node, marks []Mark) Block {
 		case c.DataAtom == atom.Li:
 			item, check := f.item(c, marks)
 			if check {
-				list.Props["style"] = "check"
+				style = "check"
 			}
 			list.Blocks = append(list.Blocks, item)
 		default:
 			f.strayInList(&list, c, marks)
 		}
 	}
+	list.Props = withProp(list.Props, "style", style)
 	return list
 }
 

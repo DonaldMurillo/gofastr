@@ -301,6 +301,7 @@ func (r reader) paragraphs(nodes []Node) ([]content.Block, error) {
 }
 
 func (r reader) list(n Node) (content.Block, error) {
+	//gofastr:allow(GOFASTR1804) a list block's property, not an HTML attribute
 	b := content.Block{Type: content.List, Props: map[string]any{"style": str(n, "listType")}}
 	if b.Props["style"] == "number" {
 		b.Props["start"] = n["start"]
@@ -531,6 +532,7 @@ func encodeSpan(s content.Span) ([]any, error) {
 }
 
 func textNode(kind, text string, bits int, style string) Node {
+	//gofastr:allow(GOFASTR1804) Lexical's own property of a text node, not an HTML attribute
 	return Node{"type": kind, "version": 1, "text": text, "format": bits, "style": style, "mode": "normal", "detail": 0}
 }
 

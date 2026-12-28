@@ -208,6 +208,7 @@ func (f *format) decodeBlock(n *Node) ([]content.Block, error) {
 	b := content.Block{Type: name}
 	switch base, kind, _ := strings.Cut(name, "."); {
 	case base == content.List:
+		//gofastr:allow(GOFASTR1804) a list block's property, not an HTML attribute
 		b = content.Block{Type: base, Props: map[string]any{"style": kind}}
 	case kind == "header":
 		b = content.Block{Type: base, Props: map[string]any{"header": true}}
