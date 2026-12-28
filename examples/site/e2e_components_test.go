@@ -48,10 +48,12 @@ func assertCompAttr(t *testing.T, path, sel, attr, want string) {
 // ─── Component showcase smoke & ARIA checks ──────────────────────────────────
 
 func TestE2E_NewComponents_KbdPrimitive(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/kbd", "main kbd", 2)
 }
 
 func TestE2E_NewComponents_AvatarGroupOverflow(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/avatargroup")
 	if n := evalInt(t, ctx, `document.querySelectorAll('[data-cui-comp="ui-avatar-group"] .fui-avatar').length`); n < 1 {
 		t.Errorf("expected ≥1 avatar rendered, got %d", n)
@@ -62,22 +64,28 @@ func TestE2E_NewComponents_AvatarGroupOverflow(t *testing.T) {
 }
 
 func TestE2E_NewComponents_ShortcutHintRendersChips(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/shortcuthint", `[data-cui-comp="ui-shortcut-hint"]`, 1)
 }
 func TestE2E_NewComponents_SegmentedControlRole(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompAttr(t, "/components/segmented", `.fui-segmented[role="radiogroup"]`, "role", "radiogroup")
 }
 func TestE2E_NewComponents_ConfirmActionPageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompHeading(t, "/components/confirmaction")
 }
 func TestE2E_NewComponents_FilterChipBarToolbarRole(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/filterchipbar", `[data-cui-comp="ui-filter-bar"] .fui-tag`, 1)
 }
 func TestE2E_NewComponents_ComboboxPageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompHeading(t, "/components/combobox")
 }
 
 func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/tree")
 	if r := evalStr(t, ctx, `document.querySelector('[role="tree"]')?.getAttribute('role') || ''`); r != "tree" {
 		t.Errorf("expected role=tree, got %q", r)
@@ -91,13 +99,16 @@ func TestE2E_NewComponents_TreeViewARIA(t *testing.T) {
 }
 
 func TestE2E_NewComponents_BannerVariantsAndRoles(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/banner", `[data-cui-comp="ui-banner"]`, 1)
 }
 func TestE2E_NewComponents_TimelineItems(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/timeline", `[data-cui-comp="ui-timeline"] .fui-timeline__item`, 3)
 }
 
 func TestE2E_NewComponents_RatingRadioGroup(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/rating")
 	if r := evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-rating"]')?.getAttribute('role') || ''`); r != "radiogroup" {
 		t.Errorf("expected role=radiogroup, got %q", r)
@@ -108,6 +119,7 @@ func TestE2E_NewComponents_RatingRadioGroup(t *testing.T) {
 }
 
 func TestE2E_NewComponents_ColorPickerNativeInput(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/colorpicker")
 	if n := evalInt(t, ctx, `document.querySelectorAll('[data-cui-comp="ui-color-picker"] input[type=color]').length`); n < 1 {
 		t.Errorf("expected ≥1 native color input, got %d", n)
@@ -118,13 +130,16 @@ func TestE2E_NewComponents_ColorPickerNativeInput(t *testing.T) {
 }
 
 func TestE2E_NewComponents_CommandPalettePageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompHeading(t, "/components/commandpalette")
 }
 func TestE2E_Container_RendersDivWithMaxWidth(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/container", `[data-cui-comp="ui-container"]`, 1)
 }
 
 func TestE2E_Disclosure_OpenAndKeyboard(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/disclosure")
 	open0 := evalBool(t, ctx, `(window.__open0 = document.querySelector('[data-cui-comp="fui-collapsible"]').hasAttribute('open'))`)
 	mustDo(t, ctx,
@@ -137,6 +152,7 @@ func TestE2E_Disclosure_OpenAndKeyboard(t *testing.T) {
 }
 
 func TestE2E_TimePicker_NativeInputAndLabel(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/timepicker")
 	if n := evalInt(t, ctx, `document.querySelectorAll('[data-cui-comp="ui-time-picker"] input[type=time]').length`); n < 1 {
 		t.Errorf("expected ≥1 native time input, got %d", n)
@@ -147,10 +163,12 @@ func TestE2E_TimePicker_NativeInputAndLabel(t *testing.T) {
 }
 
 func TestE2E_Toolbar_RoleAndGroups(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompAttr(t, "/components/toolbar", `[data-cui-comp="ui-toolbar"]`, "role", "group")
 }
 
 func TestE2E_Sparkline_RendersSVGPath(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/sparkline")
 	if evalInt(t, ctx, `document.querySelectorAll('[data-cui-comp="ui-sparkline"]').length`) < 1 ||
 		evalInt(t, ctx, `document.querySelectorAll('[data-cui-comp="ui-sparkline"] path').length`) < 1 {
@@ -159,35 +177,56 @@ func TestE2E_Sparkline_RendersSVGPath(t *testing.T) {
 }
 
 func TestE2E_PieChart_RendersSlices(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/piechart", `[data-cui-comp="ui-pie-chart"]`, 1)
 }
 func TestE2E_BarChart_RendersBars(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/barchart", `[data-cui-comp="ui-bar-chart"] rect.fui-bar-chart__bar`, 4)
 }
 func TestE2E_LineChart_SeriesAndLegend(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/linechart", `[data-cui-comp="ui-line-chart"] path.fui-line-chart__line`, 1)
 }
 func TestE2E_JSONViewer_DetailsNodes(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/jsonviewer", `[data-cui-comp="ui-json-viewer"] details.fui-json-viewer__node`, 1)
 }
 func TestE2E_DiffViewer_UnifiedPresent(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/diffviewer", `[data-cui-comp="ui-diff-viewer"]`, 1)
 }
 func TestE2E_Markdown_RendersHeadings(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/markdown", `[data-cui-comp="ui-markdown"] h2`, 1)
 }
 func TestE2E_TOC_PageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/toc", `[data-cui-comp="ui-toc"]`, 1)
 }
-func TestE2E_Gallery_PageLoads(t *testing.T)  { assertCompHeading(t, "/components/gallery") }
-func TestE2E_Lightbox_PageLoads(t *testing.T) { assertCompHeading(t, "/components/lightbox") }
+func TestE2E_Gallery_PageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
+	assertCompHeading(t, "/components/gallery")
+}
+func TestE2E_Lightbox_PageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
+	assertCompHeading(t, "/components/lightbox")
+}
 func TestE2E_NotificationBell_PageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompHeading(t, "/components/notificationbell")
 }
-func TestE2E_SortableList_PageLoads(t *testing.T) { assertCompHeading(t, "/components/sortablelist") }
-func TestE2E_GlobalSearch_PageLoads(t *testing.T) { assertCompHeading(t, "/components/globalsearch") }
+func TestE2E_SortableList_PageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
+	assertCompHeading(t, "/components/sortablelist")
+}
+func TestE2E_GlobalSearch_PageLoads(t *testing.T) {
+	chromedptest.Parallel(t)
+	assertCompHeading(t, "/components/globalsearch")
+}
 
 func TestE2E_Carousel_PrevNextScrollsTrack(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/carousel")
 	x1 := evalFloat(t, ctx, `(window.__cx0 = document.querySelector('[data-hui-carousel] [data-hui-carousel-track]').scrollLeft)`)
 	mustDo(t, ctx,
@@ -202,6 +241,7 @@ func TestE2E_Carousel_PrevNextScrollsTrack(t *testing.T) {
 // ─── Component interactions ──────────────────────────────────────────────────
 
 func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/segmented")
 	if evalStr(t, ctx, `document.querySelector('.fui-segmented input:checked')?.value || ''`) == "" {
 		t.Error("expected an initial checked radio")
@@ -216,6 +256,7 @@ func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
 }
 
 func TestE2E_SegmentedControl_EqualWidthColumns(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/segmented")
 	ws := evalInto[[]int](t, ctx, `Array.from(document.querySelector('.fui-segmented').querySelectorAll('.fui-segmented__option'), o => Math.round(o.getBoundingClientRect().width))`)
 	if len(ws) < 2 || ws[0] != ws[1] {
@@ -224,6 +265,7 @@ func TestE2E_SegmentedControl_EqualWidthColumns(t *testing.T) {
 }
 
 func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/slider")
 	if evalStr(t, ctx, `document.querySelector('input[type=range]')?.value || ''`) == "" {
 		t.Fatal("slider not found")
@@ -238,6 +280,7 @@ func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
 }
 
 func TestE2E_NumberInput_PlusIncrementsValue(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/numberinput")
 	before := evalStr(t, ctx, `(window.__qty0 = document.querySelector('input[type=number][name="retries"]')?.value || '')`)
 	if before == "" {
@@ -250,6 +293,7 @@ func TestE2E_NumberInput_PlusIncrementsValue(t *testing.T) {
 }
 
 func TestE2E_NumberInput_MinusClampsToMin(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/numberinput",
 		evalVoid(`const i = document.querySelector('input[type=number][name="timeout_sec"]'); window.__qty0 = i?.value; const b = document.querySelector('[data-hui-number-input-for="guide-ni-timeout"][data-hui-number-input-decrement]'); if (b) { b.click(); b.click(); b.click(); }`),
 		waitFor(`document.querySelector('input[type=number][name="timeout_sec"]').value !== window.__qty0`),
@@ -261,6 +305,7 @@ func TestE2E_NumberInput_MinusClampsToMin(t *testing.T) {
 }
 
 func TestE2E_TagInput_EnterCommitsChip(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/taginput")
 	before := evalInt(t, ctx, `(window.__chips0 = document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length)`)
 	mustDo(t, ctx, focusCSS(`[data-hui-tag-input-field]`), sendCSS(`[data-hui-tag-input-field]`, "rust"), chromedp.KeyEvent(kb.Enter),
@@ -271,6 +316,7 @@ func TestE2E_TagInput_EnterCommitsChip(t *testing.T) {
 }
 
 func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/taginput",
 		focusCSS(`[data-hui-tag-input-field]`), sendCSS(`[data-hui-tag-input-field]`, "first"), chromedp.KeyEvent(kb.Enter),
 		evalVoid(`window.__laterTask = false; setTimeout(() => { window.__laterTask = true; }, 0)`),
@@ -282,6 +328,7 @@ func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
 }
 
 func TestE2E_TagInput_BackspaceRemovesLast(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/taginput")
 	before := evalInt(t, ctx, `(window.__chips0 = document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length)`)
 	mustDo(t, ctx, focusCSS(`[data-hui-tag-input-field]`), chromedp.KeyEvent(kb.Backspace),
@@ -292,6 +339,7 @@ func TestE2E_TagInput_BackspaceRemovesLast(t *testing.T) {
 }
 
 func TestE2E_AnimatedCounter_SSRRendersValue(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/animatedcounter")
 	if evalStr(t, ctx, `document.querySelector('[data-hui-counter-animate] .fui-animated-counter__value')?.textContent || ''`) == "" {
 		t.Error("AnimatedCounter value should be rendered")
@@ -299,6 +347,7 @@ func TestE2E_AnimatedCounter_SSRRendersValue(t *testing.T) {
 }
 
 func TestE2E_Disclosure_ClickSummaryToggles(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/disclosure")
 	openA := evalBool(t, ctx, `(window.__open0 = document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].hasAttribute('open'))`)
 	mustDo(t, ctx,
@@ -311,6 +360,7 @@ func TestE2E_Disclosure_ClickSummaryToggles(t *testing.T) {
 }
 
 func TestE2E_RangeSlider_CrossClampPreventsCross(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/rangeslider",
 		evalVoid(`const lo = document.querySelector('input[name="guide-latency-min"]'), hi = document.querySelector('input[name="guide-latency-max"]'); if (lo && hi) { lo.value = String(parseFloat(hi.value) + 50); lo.dispatchEvent(new Event('input', {bubbles: true})); }`),
 		waitFor(`parseFloat(document.querySelector('input[name="guide-latency-min"]').value) <= parseFloat(document.querySelector('input[name="guide-latency-max"]').value)`),
@@ -328,6 +378,7 @@ func TestE2E_RangeSlider_CrossClampPreventsCross(t *testing.T) {
 }
 
 func TestE2E_RangeSlider_ValueMirrorUpdates(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/rangeslider")
 	before := evalStr(t, ctx, `(window.__out0 = document.querySelector('[data-hui-range-slider-output]')?.textContent || '')`)
 	if before == "" {
@@ -343,6 +394,7 @@ func TestE2E_RangeSlider_ValueMirrorUpdates(t *testing.T) {
 }
 
 func TestE2E_Banner_DismissHidesElement(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/banner",
 		evalVoid(`localStorage.removeItem("hui.system.dismissed"); document.cookie = "gofastr.banner-dismiss.feature-filter-chips-2026-05=;path=/;max-age=0"`),
 		chromedp.Reload(), pageReady(),
@@ -358,6 +410,7 @@ func TestE2E_Banner_DismissHidesElement(t *testing.T) {
 }
 
 func TestE2E_TreeView_ArrowRightExpandsLazyBranch(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/tree")
 	if evalStr(t, ctx, `document.getElementById('guide-tree-assets')?.getAttribute('aria-expanded') || ''`) == "" {
 		t.Fatal("guide-tree-assets treeitem not found")
@@ -369,6 +422,7 @@ func TestE2E_TreeView_ArrowRightExpandsLazyBranch(t *testing.T) {
 }
 
 func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/tree",
 		focusCSS(`#guide-tree-app`), waitFor(`document.activeElement?.id === 'guide-tree-app'`),
 		chromedp.KeyEvent(kb.ArrowDown), waitFor(`document.activeElement?.id === 'guide-tree-screens'`),
@@ -379,6 +433,7 @@ func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
 }
 
 func TestE2E_FileDropzone_AriaRegionAndDragoverClass(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/dropzone")
 	if r := evalStr(t, ctx, `document.querySelector('.fui-drop__zone')?.getAttribute('role') || ''`); r != "region" {
 		t.Errorf("dropzone role = %q, want region", r)
@@ -400,6 +455,7 @@ func TestE2E_FileDropzone_AriaRegionAndDragoverClass(t *testing.T) {
 }
 
 func TestE2E_ToggleAction_CommitUntoggle(t *testing.T) {
+	chromedptest.Parallel(t)
 	const btn = `document.querySelector('[data-hui-action][data-hui-action-endpoint]:not([data-hui-action-group])')`
 	ctx, _ := e2eVisit(t, "/components/toggleaction")
 	if got := evalStr(t, ctx, btn+`.getAttribute('data-state')`); got != "idle" {
@@ -418,6 +474,7 @@ func TestE2E_ToggleAction_CommitUntoggle(t *testing.T) {
 }
 
 func TestE2E_ToggleAction_GroupMutex(t *testing.T) {
+	chromedptest.Parallel(t)
 	const group = `document.querySelectorAll('[data-hui-action-group="guide-digest-freq"]')`
 	ctx, _ := e2eVisit(t, "/components/toggleaction")
 	if evalStr(t, ctx, group+`[0].getAttribute('data-state')`) != "committed" || evalStr(t, ctx, group+`[1].getAttribute('data-state')`) != "idle" {
@@ -430,6 +487,7 @@ func TestE2E_ToggleAction_GroupMutex(t *testing.T) {
 }
 
 func TestE2E_ToggleAction_RebindAfterSwap(t *testing.T) {
+	chromedptest.Parallel(t)
 	const btn = `document.querySelector('[data-hui-action][data-hui-action-endpoint]:not([data-hui-action-group])')`
 	ctx, _ := e2eVisit(t, "/components/toggleaction",
 		waitMod("headless"),
@@ -443,6 +501,7 @@ func TestE2E_ToggleAction_RebindAfterSwap(t *testing.T) {
 }
 
 func TestE2E_OptimisticAction_RebindAfterSwap(t *testing.T) {
+	chromedptest.Parallel(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	var fetches atomic.Int32
 	chromedp.Listen(ctx, func(ev any) {
@@ -473,6 +532,7 @@ func TestE2E_OptimisticAction_RebindAfterSwap(t *testing.T) {
 // ─── Overlays, toast, menu, sidebar, surfaces ────────────────────────────────
 
 func TestE2E_Modal_OpensWithCorrectARIA(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/modal",
 		evalVoid(`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`),
@@ -491,6 +551,7 @@ func TestE2E_Modal_OpensWithCorrectARIA(t *testing.T) {
 }
 
 func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/modal",
 		evalVoid(`const b = document.querySelector('button[data-cui-open="site-demo-modal"]'); b.focus(); b.click();`),
@@ -511,6 +572,7 @@ func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
 }
 
 func TestE2E_Modal_DeepLinkOpensFromURL(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/modal?modal=user-edit&user_id=42",
 		waitFor(`(document.querySelector('[data-cui-widget="site-demo-modal"] h3')?.textContent || '').includes('Edit user')`),
@@ -521,6 +583,7 @@ func TestE2E_Modal_DeepLinkOpensFromURL(t *testing.T) {
 }
 
 func TestE2E_Drawer_OpensWithBackdropAndScrollLock(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const sel = `document.querySelector('[data-cui-widget="site-demo-drawer"]')`
 	ctx, _ := e2eVisit(t, "/components/drawer",
@@ -535,6 +598,7 @@ func TestE2E_Drawer_OpensWithBackdropAndScrollLock(t *testing.T) {
 }
 
 func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/toast",
 		evalVoid(`document.getElementById('guide-toast-server-header').click()`),
@@ -546,6 +610,7 @@ func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
 }
 
 func TestE2E_Toast_ClientJSAPIFiresToast(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/toast",
 		evalVoid(`window.__gofastr.toast({variant: 'danger', title: 'Test alert', body: 'body'})`),
@@ -559,6 +624,7 @@ func TestE2E_Toast_ClientJSAPIFiresToast(t *testing.T) {
 }
 
 func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/menu")
 	if evalStr(t, ctx, `document.querySelector('summary.fui-menu__trigger')?.getAttribute('aria-haspopup')`) != "menu" {
@@ -585,6 +651,7 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
 }
 
 func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const extractNav = `(root) => [...document.querySelectorAll(root + ' nav a[href]')].map(a => ({href: a.getAttribute('href') || '', label: (a.querySelector('.fui-sidebar__label')?.textContent || a.textContent || '').trim(), current: a.getAttribute('aria-current') || ''}))`
 	type navLink struct{ Href, Label, Current string }
@@ -620,6 +687,7 @@ func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
 }
 
 func TestE2E_SidebarVariantsAdaptAndPersist(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const storageKey = "gofastr.sidebar.guide-sidebar-drawer.collapsed"
 	ctx, _ := e2eVisit(t, "/components/sidebar",
@@ -652,6 +720,7 @@ func TestE2E_SidebarVariantsAdaptAndPersist(t *testing.T) {
 }
 
 func TestE2E_ModalSlotPaintsSurface(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/modal",
 		evalVoid(`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`),
@@ -664,6 +733,7 @@ func TestE2E_ModalSlotPaintsSurface(t *testing.T) {
 }
 
 func TestE2E_SheetPaintsSurface(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/bottomsheet",
 		evalVoid(`document.querySelector('button[data-cui-open="site-demo-bottomsheet"]').click()`),
@@ -675,6 +745,7 @@ func TestE2E_SheetPaintsSurface(t *testing.T) {
 }
 
 func TestE2E_PaletteSlotUnstyled(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/",
 		evalVoid(`document.querySelector('[data-cui-open="site-command-palette"]').click()`),
@@ -693,6 +764,7 @@ func TestE2E_PaletteSlotUnstyled(t *testing.T) {
 // ─── Wave 7 + Primitives ─────────────────────────────────────────────────────
 
 func TestE2E_Select_BasicRenders(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/select")
 	if evalInt(t, ctx, `document.querySelectorAll('[data-cui-comp="ui-select"]').length`) < 1 ||
 		!evalBool(t, ctx, `document.querySelector('[data-cui-comp="ui-form-field"] label.fui-field__label') !== null`) {
@@ -701,10 +773,12 @@ func TestE2E_Select_BasicRenders(t *testing.T) {
 }
 
 func TestE2E_Select_HasOptions(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/select", `select[data-cui-comp="ui-select"] option`, 3)
 }
 
 func TestE2E_Select_CustomArrow(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/select")
 	if m := evalStr(t, ctx, `(() => { const s = document.querySelector('select[data-cui-comp="ui-select"]'); return s ? getComputedStyle(s.parentElement, '::after').maskImage : ''; })()`); m == "" || m == "none" {
 		t.Error("expected chevron mask on select ::after")
@@ -712,10 +786,12 @@ func TestE2E_Select_CustomArrow(t *testing.T) {
 }
 
 func TestE2E_AspectRatio_RendersBoxes(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/aspectratio", `[data-cui-comp="ui-aspect-ratio"]`, 1)
 }
 
 func TestE2E_AspectRatio_CSSAppliesAspectRatio(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/aspectratio")
 	if ar := evalStr(t, ctx, `(() => { const el = document.querySelector('[data-cui-comp="ui-aspect-ratio"]'); return el ? getComputedStyle(el).aspectRatio : ''; })()`); ar == "" || ar == "auto" {
 		t.Errorf("expected aspect-ratio CSS, got %q", ar)
@@ -723,6 +799,7 @@ func TestE2E_AspectRatio_CSSAppliesAspectRatio(t *testing.T) {
 }
 
 func TestE2E_SkipLink_Renders(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/skiplink")
 	if evalStr(t, ctx, `document.querySelector('a[data-cui-comp="ui-skip-link"]')?.getAttribute('href') || ''`) == "" ||
 		!strings.Contains(evalStr(t, ctx, `document.querySelector('a[data-cui-comp="ui-skip-link"]')?.textContent || ''`), "Skip") {
@@ -731,6 +808,7 @@ func TestE2E_SkipLink_Renders(t *testing.T) {
 }
 
 func TestE2E_SkipLink_HiddenByDefault(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/skiplink")
 	if !evalBool(t, ctx, `(() => { const l = document.querySelector('a[data-cui-comp="ui-skip-link"]'); if (!l) return false; const r = l.getBoundingClientRect(); return r.left < -100 || (r.width === 0 && r.height === 0); })()`) {
 		t.Error("SkipLink should be off-screen by default")
@@ -738,6 +816,7 @@ func TestE2E_SkipLink_HiddenByDefault(t *testing.T) {
 }
 
 func TestE2E_ThemeToggle_Renders(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/themetoggle")
 	if !evalBool(t, ctx, `document.querySelector('[data-hui-theme-cycle],[data-hui-theme-toggle]') !== null`) {
 		t.Error("expected at least one ThemeToggle button")
@@ -745,6 +824,7 @@ func TestE2E_ThemeToggle_Renders(t *testing.T) {
 }
 
 func TestE2E_ThemeToggle_ClickCyclesScheme(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/themetoggle")
 	before := evalStr(t, ctx, `window.__schemeBefore = document.documentElement.getAttribute('data-color-scheme') || ''`)
 	mustDo(t, ctx, evalVoid(`document.querySelector('[data-hui-theme-cycle]').click()`), waitFor(`(document.documentElement.getAttribute('data-color-scheme') || '') !== window.__schemeBefore`))
@@ -754,10 +834,12 @@ func TestE2E_ThemeToggle_ClickCyclesScheme(t *testing.T) {
 }
 
 func TestE2E_Sticky_Renders(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertCompCount(t, "/components/sticky", `[data-cui-comp="ui-sticky"]`, 1)
 }
 
 func TestE2E_Sticky_TopHasStickyCSS(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/sticky")
 	if pos := evalStr(t, ctx, `(() => { const el = document.querySelector('[data-cui-comp="ui-sticky"].fui-sticky--top'); return el ? getComputedStyle(el).position : 'none'; })()`); pos != "sticky" && pos != "-webkit-sticky" {
 		t.Errorf("expected position:sticky, got %q", pos)
@@ -765,6 +847,7 @@ func TestE2E_Sticky_TopHasStickyCSS(t *testing.T) {
 }
 
 func TestE2E_BackToTop_Renders(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/backtotop")
 	if !evalBool(t, ctx, `document.querySelector('[data-hui-back-to-top]') !== null`) ||
 		evalStr(t, ctx, `document.querySelector('[data-hui-back-to-top]')?.tagName?.toLowerCase() || ''`) != "a" ||
@@ -774,6 +857,7 @@ func TestE2E_BackToTop_Renders(t *testing.T) {
 }
 
 func TestE2E_BackToTop_HiddenByDefault(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/backtotop")
 	if evalBool(t, ctx, `document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible') || false`) {
 		t.Error("expected visibility mark absent initially")
@@ -781,6 +865,7 @@ func TestE2E_BackToTop_HiddenByDefault(t *testing.T) {
 }
 
 func TestE2E_BackToTop_RuntimeModuleLoads(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/backtotop", waitMod("headless-navigation"))
 	if !evalBool(t, ctx, `!!window.__gofastr?.loadedModules?.['headless-navigation']`) {
 		t.Error("expected headless-navigation module loaded")
@@ -788,6 +873,7 @@ func TestE2E_BackToTop_RuntimeModuleLoads(t *testing.T) {
 }
 
 func TestE2E_BackToTop_ScrollShowsButton(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/backtotop",
 		evalVoid(`window.scrollTo(0, 600)`),
 		waitFor(`!!document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible')`),
@@ -798,6 +884,7 @@ func TestE2E_BackToTop_ScrollShowsButton(t *testing.T) {
 }
 
 func TestE2E_BackToTop_ClickScrollsToTop(t *testing.T) {
+	chromedptest.Parallel(t)
 	e2eVisit(t, "/components/backtotop",
 		evalVoid(`window.scrollTo(0, 800)`),
 		waitFor(`!!document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')`),
@@ -807,6 +894,7 @@ func TestE2E_BackToTop_ClickScrollsToTop(t *testing.T) {
 }
 
 func TestE2E_Card_HeadingInsideTheCard(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/card")
 	if evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-card"] h3')?.textContent.trim() || ''`) == "" {
 		t.Error("card heading missing")
@@ -817,6 +905,7 @@ func TestE2E_Card_HeadingInsideTheCard(t *testing.T) {
 }
 
 func TestE2E_Card_InteractiveIsAnchor(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/card")
 	if evalStr(t, ctx, `document.querySelector('a[data-cui-comp="ui-card"]')?.tagName || ''`) != "A" ||
 		evalStr(t, ctx, `document.querySelector('a[data-cui-comp="ui-card"]')?.getAttribute('href') || ''`) == "" {
@@ -825,6 +914,7 @@ func TestE2E_Card_InteractiveIsAnchor(t *testing.T) {
 }
 
 func TestE2E_OptimizedImage_HasWidthHeightAndLazyLoading(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/image")
 	got := evalInto[struct{ W, H, Loading, Decoding string }](t, ctx, `(() => { const i = document.querySelector('.fui-image__img'); return {w: i?.getAttribute('width') || '', h: i?.getAttribute('height') || '', loading: i?.getAttribute('loading') || '', decoding: i?.getAttribute('decoding') || ''}; })()`)
 	if got.W == "" || got.H == "" || got.Loading != "lazy" || got.Decoding != "async" {
@@ -833,6 +923,7 @@ func TestE2E_OptimizedImage_HasWidthHeightAndLazyLoading(t *testing.T) {
 }
 
 func TestE2E_Tooltip_TriggerHasAriaDescribedBy(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/tooltip")
 	if evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-tooltip"] button')?.getAttribute('aria-describedby') || ''`) == "" ||
 		evalStr(t, ctx, `document.querySelector('.fui-tooltip__pop')?.getAttribute('role') || ''`) != "tooltip" {
@@ -841,6 +932,7 @@ func TestE2E_Tooltip_TriggerHasAriaDescribedBy(t *testing.T) {
 }
 
 func TestE2E_Tag_DismissButtonHasAccessibleLabel(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/tag")
 	if !strings.HasPrefix(evalStr(t, ctx, `document.querySelector('a.fui-tag__dismiss')?.getAttribute('aria-label') || ''`), "Remove ") ||
 		evalStr(t, ctx, `document.querySelector('a.fui-tag__dismiss')?.getAttribute('href') || ''`) == "" {
@@ -849,6 +941,7 @@ func TestE2E_Tag_DismissButtonHasAccessibleLabel(t *testing.T) {
 }
 
 func TestE2E_Spinner_HasStatusRoleAndAriaBusy(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/spinner")
 	if evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-spinner"]')?.getAttribute('role') || ''`) != "status" ||
 		strings.TrimSpace(evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-spinner"] .fui-visually-hidden')?.textContent || ''`)) == "" {
@@ -857,6 +950,7 @@ func TestE2E_Spinner_HasStatusRoleAndAriaBusy(t *testing.T) {
 }
 
 func TestE2E_Divider_PlainUsesHR(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/divider")
 	if tag := evalStr(t, ctx, `document.querySelector('hr[data-cui-comp="ui-divider"]')?.tagName || ''`); tag != "HR" {
 		t.Errorf("plain divider tag = %q, want HR", tag)
@@ -864,6 +958,7 @@ func TestE2E_Divider_PlainUsesHR(t *testing.T) {
 }
 
 func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/fileupload")
 	if evalStr(t, ctx, `document.querySelector('input[name="guide-attachments"]')?.getAttribute('type') || ''`) != "file" ||
 		evalStr(t, ctx, `document.querySelector('input[name="guide-attachments"]')?.getAttribute('accept') || ''`) == "" ||
@@ -873,6 +968,7 @@ func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
 }
 
 func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/fileupload",
 		evalVoid(`const input = document.querySelector('input[name="guide-attachments"]'); if (input) { const dt = new DataTransfer(); dt.items.add(new File(["ok"], "build.log", {type: "text/plain"})); input.files = dt.files; input.dispatchEvent(new Event('change', {bubbles: true})); }`),
 		waitFor(`(document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || '').includes('build.log')`),
@@ -885,6 +981,7 @@ func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
 // ─── Multiselect, combobox, kanban, record summary, placeholder ──────────────
 
 func TestE2E_MultiselectChipShowsLabel(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/multiselect", waitMod("headless-multiselect"), waitFor(`(document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || '') !== ''`))
 	if got := evalStr(t, ctx, `document.querySelector('[data-hui-multiselect-chip-text]')?.textContent || ''`); got != "US East (Virginia)" {
 		t.Errorf("boot chip = %q, want US East (Virginia)", got)
@@ -897,6 +994,7 @@ func TestE2E_MultiselectChipShowsLabel(t *testing.T) {
 }
 
 func TestE2E_MultiselectChipRemove(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/multiselect",
 		waitMod("headless-multiselect"),
 		waitFor(`!!document.querySelector('[data-hui-multiselect-remove="guide-regions-opt-0"]')`),
@@ -909,6 +1007,7 @@ func TestE2E_MultiselectChipRemove(t *testing.T) {
 }
 
 func TestE2E_ComboboxFilterAndSelect(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/combobox", waitMod("headless-combobox"))
 	if evalStr(t, ctx, `document.getElementById('demo-combobox').getAttribute('aria-expanded')`) != "false" ||
 		!evalBool(t, ctx, `document.getElementById('demo-combobox-listbox').hasAttribute('hidden')`) {
@@ -933,6 +1032,7 @@ func TestE2E_ComboboxFilterAndSelect(t *testing.T) {
 }
 
 func TestE2E_ComboboxEscapeDismisses(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/combobox",
 		waitMod("headless-combobox"),
 		clickID(`demo-combobox`), waitFor(`document.getElementById('demo-combobox').getAttribute('aria-expanded') === 'true'`),
@@ -1036,6 +1136,7 @@ const recordSummaryProbeJS = `(() => {
 })()`
 
 func TestE2ERecordSummaryResponsiveContract(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, tc := range []recordSummaryCase{{"desktop", 1440, 1000, 5, 40}, {"mobile", 390, 844, 2, 32}} {
@@ -1113,6 +1214,7 @@ func assertRecordSummaryTypography(t *testing.T, tc recordSummaryCase, scheme st
 }
 
 func TestE2EPlaceholderPaints(t *testing.T) {
+	chromedptest.Parallel(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	var geo struct {
 		Found, TopMostIsRealImage, Lazy                    bool

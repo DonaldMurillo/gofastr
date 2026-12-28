@@ -32,6 +32,7 @@ const (
 )
 
 func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/passwordinput")
 	got := evalInto[struct {
@@ -75,6 +76,7 @@ func TestE2E_PasswordInput_RendersAndToggles(t *testing.T) {
 }
 
 func TestE2E_SearchInput_ClearButton(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/searchinput")
 	got := evalInto[struct {
@@ -104,6 +106,7 @@ func TestE2E_SearchInput_ClearButton(t *testing.T) {
 }
 
 func TestE2E_InputGroup_Renders(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/inputgroup")
 	if !evalBool(t, ctx, `!!document.querySelector('[data-cui-comp="ui-input-group"] .fui-input-group__prepend')`) {
@@ -115,6 +118,7 @@ func TestE2E_InputGroup_Renders(t *testing.T) {
 }
 
 func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/validationsummary")
 	got := evalInto[struct {
@@ -139,6 +143,7 @@ func TestE2E_ValidationSummary_RendersLinks(t *testing.T) {
 }
 
 func TestE2EFieldOrderAndTitle(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/validationsummary")
 	got := evalInto[struct {
@@ -178,6 +183,7 @@ func TestE2EFieldOrderAndTitle(t *testing.T) {
 }
 
 func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, base := e2eVisit(t, "/components/checkbox")
 	if evalInt(t, ctx, `document.querySelectorAll('input[type="checkbox"]').length`) < 1 {
@@ -190,6 +196,7 @@ func TestE2E_CheckboxRadio_PrimitivesPresent(t *testing.T) {
 }
 
 func TestE2E_FormsPage_LoadsQuickly(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	start := time.Now()
@@ -200,6 +207,7 @@ func TestE2E_FormsPage_LoadsQuickly(t *testing.T) {
 }
 
 func TestE2E_Pagination_FirstPagePrevDisabled(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/pagination")
 	if n := evalInt(t, ctx, `document.querySelectorAll('.pagination a[aria-disabled="true"]').length`); n < 1 {
 		t.Errorf("expected at least one disabled boundary control on the demo page, got %d", n)
@@ -207,6 +215,7 @@ func TestE2E_Pagination_FirstPagePrevDisabled(t *testing.T) {
 }
 
 func TestE2E_Pagination_PageLinkPointsAtCorrectURL(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/pagination")
 	for _, h := range evalInto[[]string](t, ctx, `Array.from(document.querySelectorAll('.pagination a[aria-current="page"]'), a => a.getAttribute('href'))`) {
 		if !strings.HasPrefix(h, "?page=") {
@@ -216,6 +225,7 @@ func TestE2E_Pagination_PageLinkPointsAtCorrectURL(t *testing.T) {
 }
 
 func TestE2E_Breadcrumbs_AriaCurrentIsExactlyOne(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _ := e2eVisit(t, "/components/breadcrumbs")
 	perTrail := evalInto[[]int](t, ctx, `Array.from(document.querySelectorAll('[data-cui-comp="ui-breadcrumbs"]'), tr => tr.querySelectorAll('.fui-breadcrumbs__link[aria-current="page"]').length)`)
 	if len(perTrail) < 2 {
@@ -229,6 +239,7 @@ func TestE2E_Breadcrumbs_AriaCurrentIsExactlyOne(t *testing.T) {
 }
 
 func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/conditionalfield",
 		waitFor(`document.querySelector('[data-hui-when]').hidden && document.querySelector('input[name="guide-host"]').disabled`),
@@ -252,6 +263,7 @@ func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) 
 }
 
 func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/dropzone",
 		waitMod("filedropzone", "headless"),
@@ -313,6 +325,7 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 }
 
 func TestE2E_Wizard_HappyPath(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, base := e2eVisit(t, "/forms/wizard",
 		chromedp.WaitVisible(chromedp.CSS(`#wd-name`)),
@@ -364,6 +377,7 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 }
 
 func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), freshSiteBrowserCtx(t)
 	var afterEmpty string
@@ -401,6 +415,7 @@ func TestE2E_Wizard_NoScriptFlow(t *testing.T) {
 }
 
 func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/forms/wizard",
 		clickCSS(wizNextBtn),
@@ -438,6 +453,7 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 }
 
 func TestE2E_Wizard_BackPreservesState(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/forms/wizard",
 		setCSS(`#wd-name`, "Grace"), setCSS(`#wd-email`, "grace@example.com"),
@@ -459,6 +475,7 @@ func TestE2E_Wizard_BackPreservesState(t *testing.T) {
 }
 
 func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/forms/wizard",
 		setCSS(`#wd-name`, "Ada Lovelace"), setCSS(`#wd-email`, "ada@example.com"),
@@ -495,6 +512,7 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 }
 
 func TestE2E_PasswordInputToggle(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/passwordinput")
 	type snap struct{ Type, Text, Label, Pressed string }
@@ -525,6 +543,7 @@ func TestE2E_PasswordInputToggle(t *testing.T) {
 }
 
 func TestE2E_SearchInputClearOnEsc(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/searchinput")
 	got := evalStr(t, ctx, `(() => {
@@ -542,6 +561,7 @@ func TestE2E_SearchInputClearOnEsc(t *testing.T) {
 }
 
 func TestSearchInputActionVariantPixels(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	entry, ok := registry.Lookup("ui-search-input")
 	if !ok {

@@ -86,6 +86,7 @@ func sectionLayerNav(t *testing.T, from, keep, click, probe string) (string, boo
 // ─── Section menu & phone navigation ─────────────────────────────────────────
 
 func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -106,6 +107,7 @@ func TestE2E_SectionMenu_DesktopRail(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_RailRefocusesOnInPageLink(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	inView := func(href string) string {
 		return `(() => {
@@ -141,6 +143,7 @@ func TestE2E_SectionMenu_RailRefocusesOnInPageLink(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const drawer = "docs-section-menu"
@@ -174,6 +177,7 @@ func TestE2E_SectionMenu_MobileDrawer(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const drawer = "docs-section-menu"
@@ -201,6 +205,7 @@ func TestE2E_SectionMenu_CloseButtonAndScrollPreserved(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const drawer = "docs-section-menu"
@@ -222,6 +227,7 @@ func TestE2E_SectionMenu_DrawerClosesOnNav(t *testing.T) {
 }
 
 func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/docs/auth",
 		chromedp.WaitReady(chromedp.CSS(`[data-cui-comp="cui-section-menu"] .cui-section-menu__rail`)),
@@ -241,6 +247,7 @@ func TestE2E_PaletteKeepsDocsRailVisible(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_Gallery(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, width := range []int64{1280, 320} {
@@ -281,6 +288,7 @@ func TestE2E_SectionMenu_Gallery(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const drawer = "docs-section-menu"
@@ -310,6 +318,7 @@ func TestE2E_SectionMenu_CurrentPageAndSheetFilter(t *testing.T) {
 }
 
 func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	sheet := `document.querySelector('[data-cui-widget="docs-section-menu"]')`
@@ -377,6 +386,7 @@ func TestE2E_SectionMenu_SheetTouchScrolls(t *testing.T) {
 }
 
 func TestE2E_HubTOC_PhoneSheet(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const label = `document.querySelector('` + outlineTrigger + ` .cui-sheet-pill__label').textContent`
@@ -433,6 +443,7 @@ func checkPhoneCodeFits(t *testing.T, ctx context.Context, base, path string) {
 }
 
 func TestE2E_PhoneCodeFits(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	for _, path := range []string{"/", "/philosophy", "/docs/overview", "/get-started", "/examples"} {
@@ -441,6 +452,7 @@ func TestE2E_PhoneCodeFits(t *testing.T) {
 }
 
 func TestE2E_PhoneOpeningOutlinesFit(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	for _, path := range []string{"/docs/overview", "/philosophy", "/docs/browser-runtime", "/get-started", "/docs/building-with-agents", "/docs/project-structure", "/docs/ui-getting-started"} {
@@ -452,6 +464,7 @@ func TestE2E_PhoneOpeningOutlinesFit(t *testing.T) {
 }
 
 func TestE2E_GetStartedOutlineFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/get-started",
 		chromedp.Focus(`nav[aria-label="On this page"] a[href="#install-gofastr"]`),
@@ -466,6 +479,7 @@ func TestE2E_GetStartedOutlineFocus(t *testing.T) {
 }
 
 func TestE2E_PhoneTutorialBookmark(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.EmulateViewport(320, 568), chromedp.Navigate(base+"/get-started#s1"), pageReady(), scrollSettled(`scrollY`))
@@ -475,6 +489,7 @@ func TestE2E_PhoneTutorialBookmark(t *testing.T) {
 }
 
 func TestE2E_PhoneMarkdownOutlineJump(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, mobileEmulate(375, 739), chromedp.Navigate(base+"/"), pageReady(),
@@ -490,6 +505,7 @@ func TestE2E_PhoneMarkdownOutlineJump(t *testing.T) {
 }
 
 func TestE2E_DocsIndex_OnThisPageBar(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const barReady = `(() => {
@@ -514,6 +530,7 @@ func TestE2E_DocsIndex_OnThisPageBar(t *testing.T) {
 // ─── Section layers ──────────────────────────────────────────────────────────
 
 func TestE2E_SectionLayers_HubKeepsFrameAndRefillsTOC(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const layer = `[data-cui-layout-key="g:/:docs"]`
 	path, kept, toc := sectionLayerNav(t, "/primitives", layer, `#where-next a[href="/framework"]`, layer+` [data-cui-comp="ui-toc"]`)
@@ -527,6 +544,7 @@ func TestE2E_SectionLayers_HubKeepsFrameAndRefillsTOC(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_PluginNavColumnKept(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const nav = `[data-cui-layout-key="g:/:docs"] .cui-section-menu__rail`
 	path, kept, h1 := sectionLayerNav(t, "/plugins", nav, `[data-cui-layout-key="g:/:docs"] article a[href="/plugins/mermaid"]`, `h1`)
@@ -536,6 +554,7 @@ func TestE2E_SectionLayers_PluginNavColumnKept(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_ExamplesNavColumnKept(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const nav = `[data-cui-layout-key="g:/:docs"] .cui-section-menu__rail`
 	path, kept, h1 := sectionLayerNav(t, "/examples/workspace", nav, nav+` a[href="/examples/catalog"]`, `h1`)
@@ -545,6 +564,7 @@ func TestE2E_SectionLayers_ExamplesNavColumnKept(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_LeavingSectionDropsLayer(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	path, kept, _ := sectionLayerNav(t, "/plugins", `[data-cui-layout-key="g:/:docs"]`, `[data-cui-scope="docsite-header"] a[href="/"]`, `h1`)
 	if path != "/" {
@@ -556,6 +576,7 @@ func TestE2E_SectionLayers_LeavingSectionDropsLayer(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	_, dest, _ := findDocEntry("health-checks")
 	const layer = `[data-cui-layout-key="g:/:docs"]`
@@ -589,6 +610,7 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_GuideToComponent(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const rail = `nav[aria-label="Documentation sections"] .cui-section-menu__rail`
 	path, kept, cur := sectionLayerNav(t, "/docs/overview", rail, rail+` a[href="/components/tabs"]`, rail+` [role="group"] a[aria-current="page"]`)
@@ -598,6 +620,7 @@ func TestE2E_SectionLayers_GuideToComponent(t *testing.T) {
 }
 
 func TestE2E_SectionLayers_PagerKeepsCurrentTopicVisible(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/",
 		sectionLayerClick(`[data-cui-scope="docsite-footer"] a[href="/philosophy"]`),
@@ -649,6 +672,7 @@ func fetchE2E(t *testing.T, base, path string) (int, http.Header, string) {
 }
 
 func TestWorkspaceDeepLinkRendersServerSide(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	t.Run("open and filled", func(t *testing.T) {
 		_, _, h := fetchE2E(t, base, "/examples/workspace?pane=secondary:4021")
@@ -680,6 +704,7 @@ func TestWorkspaceDeepLinkRendersServerSide(t *testing.T) {
 }
 
 func TestWorkspaceDeepLinkRoundTrip(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const (
 		paneParam = `new URL(location.href).searchParams.get('pane')`
@@ -728,6 +753,7 @@ func getCatalogDetail(t *testing.T, base string, hdr map[string]string) (*http.R
 }
 
 func TestInterceptRouteIsStillAPage(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	t.Run("hard load renders the full page", func(t *testing.T) {
 		resp, b := getCatalogDetail(t, base, nil)
@@ -765,6 +791,7 @@ func TestInterceptRouteIsStillAPage(t *testing.T) {
 }
 
 func TestInterceptOpensAsDrawerAndClosesToList(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const overlay = `!!document.querySelector('[data-cui-intercept-overlay]')`
@@ -789,6 +816,7 @@ func TestInterceptOpensAsDrawerAndClosesToList(t *testing.T) {
 }
 
 func TestE2E_Modal_DeepLinkPopstateCloses(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const modal = `!!document.querySelector('[data-cui-widget="site-demo-modal"]')`
 	ctx, _ := e2eVisit(t, "/components/modal",
@@ -807,6 +835,7 @@ func TestE2E_Modal_DeepLinkPopstateCloses(t *testing.T) {
 }
 
 func TestE2E_PaletteSearchFindsSection(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/docs/",
 		evalVoid(`document.querySelector('[data-cui-open="site-command-palette"]').click()`),
@@ -881,6 +910,7 @@ func hasHeadElement(t *testing.T, b, tag string, attrs map[string]string) bool {
 }
 
 func TestHeadElementMatchesAttributes(t *testing.T) {
+	t.Parallel()
 	b := `<html><head><meta content="A &amp; B" data-cui-page-meta="" name="description"></head><body><template data-cui-page-head><link rel="canonical" href="/carrier-only"></template></body></html>`
 	if !hasHeadElement(t, b, "meta", map[string]string{"name": "description", "content": "A & B"}) {
 		t.Error("missed reordered, escaped head attributes")
@@ -894,6 +924,7 @@ func TestHeadElementMatchesAttributes(t *testing.T) {
 }
 
 func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	headHTML := collectHeadHTML(t, ctx, base+"/")
@@ -918,6 +949,7 @@ func TestE2E_HeadInjection_AllGlobalTagsPresent(t *testing.T) {
 }
 
 func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	collectHeadHTML(t, ctx, base+"/seo")
@@ -931,6 +963,7 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 }
 
 func TestE2E_HeadInjection_NoSEOLeakageAcrossPages(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	if n := strings.Count(collectHeadHTML(t, ctx, base+"/components/collapsible"), `property="og:title"`); n != 1 {
@@ -939,6 +972,7 @@ func TestE2E_HeadInjection_NoSEOLeakageAcrossPages(t *testing.T) {
 }
 
 func TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const ogTitle = `[document.head.querySelector('meta[property="og:title"]')?.content || '', document.title]`
@@ -958,6 +992,7 @@ func TestE2E_HeadInjection_MultiplePagesAllGetGlobalTags(t *testing.T) {
 }
 
 func TestE2E_HeadInjection_TitleTag(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, base := e2eVisit(t, "/")
 	if title := evalStr(t, ctx, `document.title`); !strings.Contains(title, "GoFastr") {
@@ -970,6 +1005,7 @@ func TestE2E_HeadInjection_TitleTag(t *testing.T) {
 }
 
 func TestE2ESitemapXML(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	code, hdr, b := fetchE2E(t, siteE2EServer(t), "/sitemap.xml")
 	if code != 200 || !strings.Contains(hdr.Get("Content-Type"), "xml") {
@@ -980,6 +1016,7 @@ func TestE2ESitemapXML(t *testing.T) {
 }
 
 func TestE2ERobotsTxt(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	code, hdr, b := fetchE2E(t, siteE2EServer(t), "/robots.txt")
 	if code != 200 || !strings.Contains(hdr.Get("Content-Type"), "text/plain") {
@@ -989,6 +1026,7 @@ func TestE2ERobotsTxt(t *testing.T) {
 }
 
 func TestE2EAutoMetaDescription(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	code, _, b := fetchE2E(t, siteE2EServer(t), "/seo")
 	if code != 200 {
@@ -1000,6 +1038,7 @@ func TestE2EAutoMetaDescription(t *testing.T) {
 }
 
 func TestE2ECanonicalLink(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	_, _, b := fetchE2E(t, siteE2EServer(t), "/seo")
 	if !hasHeadElement(t, b, "link", map[string]string{"rel": "canonical", "href": publicURL() + "/seo"}) {
@@ -1008,6 +1047,7 @@ func TestE2ECanonicalLink(t *testing.T) {
 }
 
 func TestE2EHreflangAlternates(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	_, _, b := fetchE2E(t, siteE2EServer(t), "/seo")
 	for _, lang := range []string{"en", "x-default"} {
@@ -1018,6 +1058,7 @@ func TestE2EHreflangAlternates(t *testing.T) {
 }
 
 func TestE2EJSONLDArticleAndBreadcrumb(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/seo")
 	scripts := evalInto[[]string](t, ctx, `Array.from(document.querySelectorAll('script[type="application/ld+json"]'), s => s.textContent)`)
@@ -1045,6 +1086,7 @@ func TestE2EJSONLDArticleAndBreadcrumb(t *testing.T) {
 }
 
 func TestE2ESEOBundleEmitsHead(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	_, _, b := fetchE2E(t, siteE2EServer(t), "/seo-bundle")
 	for _, want := range []struct {
@@ -1069,6 +1111,7 @@ func TestE2ESEOBundleEmitsHead(t *testing.T) {
 }
 
 func TestE2EPrintRendersChromeFree(t *testing.T) {
+	chromedptest.Parallel(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	var h1 string
 	mustDo(t, ctx, chromedp.Navigate(base+"/print/invoice/42"), chromedp.WaitVisible(chromedp.CSS("body.print-doc")), chromedptest.Into(&h1, chromedp.Text(chromedp.CSS("h1"))))
@@ -1091,6 +1134,7 @@ func TestE2EPrintRendersChromeFree(t *testing.T) {
 }
 
 func TestE2EPrintNoConsoleErrors(t *testing.T) {
+	chromedptest.Parallel(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	sink := &consoleSink{}
 	listenConsoleErrors(ctx, sink)
@@ -1101,6 +1145,7 @@ func TestE2EPrintNoConsoleErrors(t *testing.T) {
 }
 
 func TestE2EPrintRouteStatuses(t *testing.T) {
+	t.Parallel()
 	base := siteE2EServer(t)
 	for _, c := range []struct {
 		path string

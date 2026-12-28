@@ -48,6 +48,7 @@ func liveDashConnected() chromedp.Action[chromedp.Void] {
 }
 
 func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -62,6 +63,7 @@ func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_IslandUpdatesViaSSE(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/examples/live-dashboard", liveDashConnected())
 	initial := evalStr(t, ctx, `window.__ldInitial=document.querySelector('[data-island="`+liveDashStatsID+`"]').innerHTML`)
@@ -73,6 +75,7 @@ func TestE2E_LiveDashboard_IslandUpdatesViaSSE(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_FeedIslandRenders(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/examples/live-dashboard")
 	html := evalStr(t, ctx, `document.querySelector('[data-island="`+liveDashFeedID+`"]').innerHTML`)
@@ -83,6 +86,7 @@ func TestE2E_LiveDashboard_FeedIslandRenders(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/examples/live-dashboard", waitFor(`typeof window.__gofastr?._reducers?.['dash.status'] === 'function'`))
 	for open := 0; open <= 3; open++ {
@@ -93,6 +97,7 @@ func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_StatusPillFollowsTheSignal(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const labelSel = `[data-cui-comp="ui-status-pill"] > [data-cui-signal="dash.status"]`
 	want := dashStatusLabel(1, 0)
@@ -109,6 +114,7 @@ func TestE2E_LiveDashboard_StatusPillFollowsTheSignal(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_RegionHeadingsSurviveSSEPush(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/examples/live-dashboard", liveDashConnected(), countIslandSwaps(liveDashFeedID, liveDashJobsID), waitIslandSwaps(1))
 	heading := func(id string) string {
@@ -120,6 +126,7 @@ func TestE2E_LiveDashboard_RegionHeadingsSurviveSSEPush(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_AcknowledgeButtonBumpsCount(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const btn, cnt = `button[data-cui-signal-inc="dash.incidentsAckd:1"]`, `[data-cui-signal="dash.incidentsAckd"]`
 	ctx, _ := e2eVisit(t, "/examples/live-dashboard", waitFor(`typeof window.__gofastr?.setSignal === 'function'`))
@@ -133,6 +140,7 @@ func TestE2E_LiveDashboard_AcknowledgeButtonBumpsCount(t *testing.T) {
 }
 
 func TestE2E_LiveDashboard_ReconcileEndpointAnswersIslands(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	app := newTestApp(t)
 	for _, island := range []string{"stats", "feed", "jobs"} {
@@ -146,6 +154,7 @@ func TestE2E_LiveDashboard_ReconcileEndpointAnswersIslands(t *testing.T) {
 }
 
 func TestIncidentCountsStayLive(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/examples/live-dashboard", waitFor(`typeof window.__gofastr?.setSignal === 'function'`))
 	if !evalBool(t, ctx, `!!document.querySelector('[data-cui-signal="dash.incidentsOpen"]')`) {
@@ -162,6 +171,7 @@ func TestIncidentCountsStayLive(t *testing.T) {
 // ── Canvas demo ──────────────────────────────────────────────────────────
 
 func TestE2E_CanvasDemo(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -201,6 +211,7 @@ func getStatus(t *testing.T, h http.Handler, target string, status int) string {
 }
 
 func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	siteRequests.add(request{At: now.Add(-5 * time.Minute), Took: 100 * time.Millisecond, Kind: "In the box"})
 	siteRequests.add(request{At: now.Add(-5 * time.Minute), Took: time.Microsecond, Kind: "Below the box"})
@@ -222,6 +233,7 @@ func TestCanvasDemoListsWhatIsInTheBox(t *testing.T) {
 }
 
 func TestCanvasDemoClearsTheBox(t *testing.T) {
+	t.Parallel()
 	for _, q := range []string{"", "?now=1&x0=&y0=&x1=&y1="} {
 		page := getStatus(t, http.HandlerFunc(serveLatencySelect), "/"+q, http.StatusOK)
 		mustContain(t, q, page, "Drag a box")
@@ -230,6 +242,7 @@ func TestCanvasDemoClearsTheBox(t *testing.T) {
 }
 
 func TestCanvasDemoLogsRequests(t *testing.T) {
+	t.Parallel()
 	var log requestLog
 	answer := func(path, mime string) {
 		h := log.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -266,6 +279,7 @@ func TestCanvasDemoLogsRequests(t *testing.T) {
 }
 
 func TestCanvasDemoSaysWhatItCounted(t *testing.T) {
+	t.Parallel()
 	for n, want := range map[int]string{0: "No requests in the last 10 minutes.", 2: "2 requests in the last 10 minutes. ", latencyKept: "The last 4096 requests. "} {
 		if got := latencySummary(make([]request, n)); !strings.HasPrefix(got, want) {
 			t.Errorf("%d: %q", n, got)
@@ -293,6 +307,7 @@ func TestCanvasDemoRoutes(t *testing.T) {
 }
 
 func TestCanvasDemoIsNotCached(t *testing.T) {
+	t.Parallel()
 	for name, h := range map[string]http.HandlerFunc{"chart": serveLatency, "box": serveLatencySelect, "pages": serveDocsRegion} {
 		w := httptest.NewRecorder()
 		h(w, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -303,6 +318,7 @@ func TestCanvasDemoIsNotCached(t *testing.T) {
 }
 
 func TestCanvasDemoKeepsSlowRequestsOnTheChart(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	slow := request{At: now.Add(-time.Minute), Took: time.Minute}
 	for _, call := range canvas.Record(canvas.Config{Width: latencyWidth, Height: latencyHeight, Label: "x", Draw: drawLatency([]request{slow, {At: now, Took: 1}}, now)}) {
@@ -319,6 +335,7 @@ func TestCanvasDemoKeepsSlowRequestsOnTheChart(t *testing.T) {
 }
 
 func TestCanvasDemoKeepsRequestsOnTheEdge(t *testing.T) {
+	t.Parallel()
 	now := time.UnixMilli(1_700_000_000_000)
 	edge := request{At: now.Add(500 * time.Microsecond), Took: 30_056_692 * time.Nanosecond}
 	box := latencyArea{From: now.Add(-time.Minute), To: now, Fastest: 30.0566916864, Slowest: 100}
@@ -335,6 +352,7 @@ func TestCanvasDemoKeepsRequestsOnTheEdge(t *testing.T) {
 }
 
 func TestCanvasDemoPNG(t *testing.T) {
+	t.Parallel()
 	r := router.New()
 	mountCanvasDemo(r)
 	links := regexp.MustCompile(`href="([^"]+\.png)"`).FindAllStringSubmatch(string(docsControls()), -1)
@@ -356,6 +374,7 @@ func TestCanvasDemoPNG(t *testing.T) {
 // ── Radio ────────────────────────────────────────────────────────────────
 
 func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/", chromedp.WaitVisible(chromedp.CSS("[data-site-radio]")), waitMod("site-radio"))
 	if evalBool(t, ctx, `document.querySelector('[data-site-radio]')?.getAttribute('aria-pressed') === 'true' || !!document.querySelector('link[data-cui-style="docsite-radio"]')`) {
@@ -376,6 +395,7 @@ func TestSiteRadioCtoBAndPersistenceAcrossSPA(t *testing.T) {
 }
 
 func TestSiteRadioStaticExportIncludesTracksAndBasePath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)

@@ -55,6 +55,7 @@ func waitLocation(ok func(string) bool) chromedp.Action[chromedp.Void] {
 }
 
 func TestLandingRoutesOtherIsARoute(t *testing.T) {
+	t.Parallel()
 	for _, r := range landingRoutes {
 		if got := landingOtherName(r); got == "" || got == r.Name {
 			t.Errorf("%s: Other resolves to %q", r.Segment, got)
@@ -63,6 +64,7 @@ func TestLandingRoutesOtherIsARoute(t *testing.T) {
 }
 
 func TestHeadlessLandingRoutesRender(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, r := range landingRoutes {
 		mustContain(t, r.Segment, appBody(t, app, landingRoutePath(r.Segment)), ">Headless landing", r.Ref.Class())
@@ -96,6 +98,7 @@ func TestHeadlessLandingRoutesRender(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ThemeVariables(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, tc := range []struct{ seg, cls, h, r, br, prim string }{
@@ -120,6 +123,7 @@ func TestE2E_HeadlessLanding_ThemeVariables(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_WrapperClassesDiffer(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const sel = `(document.querySelector('main div[class^="cui-theme-"]')||{}).className||''`
 	ctx, base := e2eVisit(t, landingRoutePath("default"))
@@ -132,6 +136,7 @@ func TestE2E_HeadlessLanding_WrapperClassesDiffer(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NestingABA(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, tc := range []struct{ seg, aH, aR, bH, bR string }{
@@ -155,6 +160,7 @@ func TestE2E_HeadlessLanding_NestingABA(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_OptionsTwinKeepsPalette(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, landingRoutePath("default"))
 	type m struct{ Radius, MinH string }
@@ -172,6 +178,7 @@ func TestE2E_HeadlessLanding_OptionsTwinKeepsPalette(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ScopedDarkModeFollowsDocument(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, landingRoutePath("dense"), evalVoid(hlForceLight))
 	probe := fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).getPropertyValue('--color-background').trim()`, "main ."+landingRefDense.Class())
@@ -184,6 +191,7 @@ func TestE2E_HeadlessLanding_ScopedDarkModeFollowsDocument(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_BareHeadlessStaysUnstyled(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, landingRoutePath("default"))
 	if cls := evalStr(t, ctx, `document.getElementById('hl-bare-button').className`); strings.Contains(cls, "fui-") {
@@ -195,6 +203,7 @@ func TestE2E_HeadlessLanding_BareHeadlessStaysUnstyled(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ColdLoadAutoSheet(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -212,6 +221,7 @@ func TestE2E_HeadlessLanding_ColdLoadAutoSheet(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NewsletterIslandRoundTrip(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -231,6 +241,7 @@ func TestE2E_HeadlessLanding_NewsletterIslandRoundTrip(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := freshSiteBrowserCtx(t)
@@ -250,6 +261,7 @@ func TestE2E_HeadlessLanding_NewsletterNoScriptRoundTrip(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, route := range landingRoutes {
@@ -279,6 +291,7 @@ func TestE2E_HeadlessLanding_FieldLayoutsUnderConstraint(t *testing.T) {
 }
 
 func TestE2E_DashboardSettingsJourney(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/examples/headless/default/dashboard",
 		waitFor(`(() => { const r = document.querySelectorAll('#hd-settings [data-hui-when]'); return r.length >= 2 && r[0].hidden && r[1].hidden && document.querySelector('input[name="webhook"]').disabled; })()`),
@@ -303,6 +316,7 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 }
 
 func TestHeadlessSettingsHandlerAnswersBothWays(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, dashboardSettingsPath, strings.NewReader(`{"display":"","notify":"none","theme":"default"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -341,6 +355,7 @@ func TestHeadlessSettingsMultipartLimits(t *testing.T) {
 }
 
 func TestHeadlessDashboardComposesOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, r := range landingRoutes {
 		page := appBody(t, app, dashboardRoutePath(r.Segment))
@@ -355,6 +370,7 @@ func TestHeadlessDashboardComposesOnEveryRoute(t *testing.T) {
 }
 
 func TestHeadlessDashboardInvoiceSorting(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, c := range []struct{ query, first, last string }{
 		{"", "INV‑018", "INV‑014"}, {"?sort=issued&dir=asc", "INV‑014", "INV‑018"}, {"?sort=issued&dir=desc", "INV‑018", "INV‑014"},
@@ -382,6 +398,7 @@ func TestHeadlessDashboardInvoiceSorting(t *testing.T) {
 }
 
 func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := freshSiteBrowserCtx(t)
@@ -399,6 +416,7 @@ func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NewThemeComputedStyles(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, scheme := range []struct{ name, force string }{{"light", hlForceLight}, {"dark", `document.documentElement.setAttribute('data-color-scheme','dark')`}} {
@@ -447,6 +465,7 @@ func checkHeadlessThemeStyle(t *testing.T, base, seg, scheme, force string) {
 }
 
 func TestHeadlessThemeSwitcherSSR(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	for _, page := range []struct {
 		name   string
@@ -468,6 +487,7 @@ func TestHeadlessThemeSwitcherSSR(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -489,6 +509,7 @@ func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
 }
 
 func TestE2E_HeadlessLanding_NestingLabelIsOtherName(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)

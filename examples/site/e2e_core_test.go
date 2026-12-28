@@ -27,6 +27,7 @@ import (
 // ─── Core site, interactive RPC, and client widget E2E ───────────────────────
 
 func TestE2ENoRuntime401s(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	sink := &runtime401Sink{}
@@ -44,6 +45,7 @@ func TestE2ENoRuntime401s(t *testing.T) {
 }
 
 func TestE2ECommandPaletteOpensAndHydrates(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/", clickCSS(`[data-cui-scope="docsite-header"] a.cmd`), chromedp.WaitVisible(chromedp.CSS(`#site-command-palette-input`)))
 	if !evalBool(t, ctx, `!!document.querySelector('dialog[data-cui-widget]:modal')`) {
@@ -52,6 +54,7 @@ func TestE2ECommandPaletteOpensAndHydrates(t *testing.T) {
 }
 
 func TestE2EDocCardNavigates(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	var h string
@@ -69,6 +72,7 @@ func TestE2EDocCardNavigates(t *testing.T) {
 }
 
 func TestE2EInteractive_RPCSignal(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -83,6 +87,7 @@ func TestE2EInteractive_RPCSignal(t *testing.T) {
 }
 
 func TestE2EInteractive_FormSubmitWithSignal(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -95,6 +100,7 @@ func TestE2EInteractive_FormSubmitWithSignal(t *testing.T) {
 }
 
 func TestE2EInteractive_FormInputHasLabel(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.Navigate(base+"/components/rpc-form-signal"), chromedp.WaitVisible(`form[data-cui-rpc="/__site/interactive/submit"]`))
@@ -104,6 +110,7 @@ func TestE2EInteractive_FormInputHasLabel(t *testing.T) {
 }
 
 func TestE2EInteractive_RPCOpenWidget(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -119,6 +126,7 @@ func TestE2EInteractive_RPCOpenWidget(t *testing.T) {
 }
 
 func TestE2EInteractive_ModalAriaLabelledBy(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -136,6 +144,7 @@ func TestE2EInteractive_ModalAriaLabelledBy(t *testing.T) {
 }
 
 func TestE2EInteractive_SPANavigate(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -150,6 +159,7 @@ func TestE2EInteractive_SPANavigate(t *testing.T) {
 }
 
 func TestE2EInteractive_SignalHasAriaLive(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -165,6 +175,7 @@ func TestE2EInteractive_SignalHasAriaLive(t *testing.T) {
 }
 
 func TestE2EInteractive_RPCErrorFeedback(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -181,6 +192,7 @@ func TestE2EInteractive_RPCErrorFeedback(t *testing.T) {
 }
 
 func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -196,6 +208,7 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 }
 
 func TestE2EInteractive_LoadingState(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const btn = `document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]')`
@@ -216,6 +229,7 @@ func TestE2EInteractive_LoadingState(t *testing.T) {
 }
 
 func TestE2EInteractive_ReducedMotionFlashSkip(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx,
@@ -255,6 +269,7 @@ func assertSignalClicks(t *testing.T, path, readySel, valExpr, initial string, s
 }
 
 func TestE2E_CounterIncrementsLocally(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertSignalClicks(t, "/components/counter", ".fui-counter",
 		`document.querySelector('.fui-counter [data-cui-signal]').textContent.trim()`, "0",
 		signalClickStep{".fui-counter__inc", "1"},
@@ -263,6 +278,7 @@ func TestE2E_CounterIncrementsLocally(t *testing.T) {
 }
 
 func TestE2E_TabsSwitchPanels(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.Navigate(base+"/components/tabs"), chromedp.WaitReady(chromedp.CSS(".fui-tabs")), chromedp.Evaluate[chromedp.Void](hlSettleTransitions, chromedp.EvalAwaitPromise))
@@ -291,6 +307,7 @@ func TestE2E_TabsSwitchPanels(t *testing.T) {
 }
 
 func TestE2E_ToggleFlipsValue(t *testing.T) {
+	chromedptest.Parallel(t)
 	assertSignalClicks(t, "/components/toggle", ".fui-toggle",
 		`document.querySelector('[data-cui-signal="guide-hide-note"]').textContent.trim()`, "false",
 		signalClickStep{".fui-toggle", "true"},
@@ -299,6 +316,7 @@ func TestE2E_ToggleFlipsValue(t *testing.T) {
 }
 
 func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.Navigate(base+"/components/collapsible"), chromedp.WaitReady(chromedp.CSS(".fui-collapsible")))
@@ -315,6 +333,7 @@ func TestE2E_CollapsibleExpandsAndCollapses(t *testing.T) {
 }
 
 func TestE2E_DropdownOpensAndCloses(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.Navigate(base+"/components/dropdown"), chromedp.WaitReady(chromedp.CSS("[data-cui-dropdown-wrap]")), waitMod("dropdown"))
@@ -332,6 +351,7 @@ func TestE2E_DropdownOpensAndCloses(t *testing.T) {
 }
 
 func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/scroll-reveal", chromedp.WaitReady(chromedp.CSS("[data-cui-reveal]")))
 	if a := evalStr(t, ctx, `document.querySelector('[data-cui-reveal]').getAttribute('data-cui-reveal')`); a != "fade-up" {
@@ -341,6 +361,7 @@ func TestE2E_ScrollRevealShowsOnViewport(t *testing.T) {
 }
 
 func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.Navigate(base+"/components/signal-animate"), chromedp.WaitReady(chromedp.CSS("[data-cui-animate-signal]")), waitMod("animate"))
@@ -354,6 +375,7 @@ func TestE2E_SignalAnimateTogglesClass(t *testing.T) {
 }
 
 func TestE2E_CopyButtonWorks(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/copybutton",
 		chromedp.WaitReady(chromedp.CSS("[data-cui-comp='ui-copy-btn']")),
@@ -366,6 +388,7 @@ func TestE2E_CopyButtonWorks(t *testing.T) {
 }
 
 func TestE2E_PasswordToggleWorks(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/passwordinput", chromedp.WaitReady(chromedp.CSS("[data-cui-comp='ui-password-input']")))
 	if evalStr(t, ctx, `document.querySelector('[data-cui-comp="ui-password-input"] input').type`) != "password" {
@@ -378,6 +401,7 @@ func TestE2E_PasswordToggleWorks(t *testing.T) {
 }
 
 func TestE2E_TextareaAutogrow(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.Navigate(base+"/components/textarea"), chromedp.WaitReady(chromedp.CSS("textarea[data-cui-autogrow]")))
@@ -387,6 +411,7 @@ func TestE2E_TextareaAutogrow(t *testing.T) {
 }
 
 func TestE2EInteractive_WorkspacePanes(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	var url1, url2 string
@@ -410,6 +435,7 @@ func TestE2EInteractive_WorkspacePanes(t *testing.T) {
 }
 
 func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	mustDo(t, ctx, chromedp.EmulateViewport(1024, 768), chromedp.Navigate(base+"/"), chromedp.WaitReady("body"))
@@ -431,6 +457,7 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 }
 
 func TestE2EPhoneHeaderDocsAndSearch(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	check := func(t *testing.T, base, philosophy, search string) {
 		t.Helper()
@@ -462,6 +489,7 @@ func TestE2EPhoneHeaderDocsAndSearch(t *testing.T) {
 // ─── Runtime split, behavior security, & behavior registry ──────────────────
 
 func TestE2E_BrowserGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const status = `document.querySelector('[data-site-browser-guide]')?.textContent || ''`
@@ -491,6 +519,7 @@ func TestE2E_BrowserGuide(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_NoMarkersNoFetch(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -508,6 +537,7 @@ func TestE2E_RuntimeSplit_NoMarkersNoFetch(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_FileuploadLoadsOnMarker(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -519,6 +549,7 @@ func TestE2E_RuntimeSplit_FileuploadLoadsOnMarker(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_DrawerLoadsOnMarker(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -530,6 +561,7 @@ func TestE2E_RuntimeSplit_DrawerLoadsOnMarker(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_ToastsLoadOnMarker(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -540,6 +572,7 @@ func TestE2E_RuntimeSplit_ToastsLoadOnMarker(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_ManifestIsContentAddressed(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/fileupload", waitFor(`!!document.querySelector('script[src*="/runtime/headless.js"]')`))
 	manifest := evalStr(t, ctx, `JSON.stringify(window.__gofastr_runtime_modules || null) || document.getElementById('gofastr-runtime-modules')?.textContent || ''`)
@@ -551,6 +584,7 @@ func TestE2E_RuntimeSplit_ManifestIsContentAddressed(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_ClickBeforeCatalogStillOpens(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	app := newTestApp(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -595,6 +629,7 @@ const (
 )
 
 func TestE2E_RuntimeSplit_ToastModuleFailureShowsFallback(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	app := newTestApp(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -681,6 +716,7 @@ func TestE2E_RuntimeSplit_Toast500NotMaskedByStalePortCache(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_MutationObserverLoadsNewMarker(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -696,6 +732,7 @@ func TestE2E_RuntimeSplit_MutationObserverLoadsNewMarker(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/toast",
 		evalVoid(`window.__gofastr.loadModule('headless-feedback')`),
@@ -713,6 +750,7 @@ func TestE2E_RuntimeSplit_SPANavRescansLoadedModules(t *testing.T) {
 }
 
 func TestE2E_RuntimeSplit_HoverPrefetch(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -728,6 +766,7 @@ func TestE2E_RuntimeSplit_HoverPrefetch(t *testing.T) {
 }
 
 func TestE2E_SetSignalRejectsJavascriptHref(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/",
 		evalVoid(`for (const [id, sig] of [['sig-danger', 'danger_href'], ['sig-benign', 'benign_href']]) { const a = document.createElement('a'); a.id = id; a.setAttribute('data-cui-signal', sig); a.setAttribute('data-cui-signal-mode', 'attr'); a.setAttribute('data-cui-signal-attr', 'href'); document.body.appendChild(a); } window.__gofastr.setSignal('danger_href', 'javascript:alert(1)'); window.__gofastr.setSignal('benign_href', '/safe-path');`),
@@ -742,6 +781,7 @@ func TestE2E_SetSignalRejectsJavascriptHref(t *testing.T) {
 }
 
 func TestE2E_AnchorDownloadSkipsSPA(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/",
 		evalVoid(`window.__navigateFired = false; window.addEventListener('gofastr:navigate', () => { window.__navigateFired = true; }); const a = document.createElement('a'); a.href = '/some-file.csv'; a.setAttribute('download', 'file.csv'); document.body.appendChild(a); a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));`),
@@ -753,6 +793,7 @@ func TestE2E_AnchorDownloadSkipsSPA(t *testing.T) {
 }
 
 func TestE2E_HoverPrefetchLoadsModule(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -771,6 +812,7 @@ func TestE2E_HoverPrefetchLoadsModule(t *testing.T) {
 }
 
 func TestE2E_IdleFallbackUsesRIC(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/",
 		evalVoid(`window.__timeoutZeroSeen = false; window.requestIdleCallback = undefined; const origST = window.setTimeout; window.setTimeout = function(fn, ms) { if (ms === 0 || ms === undefined) window.__timeoutZeroSeen = true; return origST.call(window, fn, ms); }; if (window.__gofastr.loadedModules) delete window.__gofastr.loadedModules['sse']; if (!document.querySelector('[data-cui-push],[data-hui-system-offline]')) { const d = document.createElement('div'); d.setAttribute('data-island', 'ric-probe'); d.setAttribute('data-cui-push', ''); document.body.appendChild(d); } window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/x' } }));`),
@@ -802,6 +844,7 @@ func waitPingFetched(urls *sync.Map) chromedp.Action[chromedp.Void] {
 }
 
 func TestE2E_BehaviorRegistry_NoMarkerNoFetch(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -812,6 +855,7 @@ func TestE2E_BehaviorRegistry_NoMarkerNoFetch(t *testing.T) {
 }
 
 func TestE2E_BehaviorRegistry_MarkerLoadsAndAttaches(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -833,6 +877,7 @@ func TestE2E_BehaviorRegistry_MarkerLoadsAndAttaches(t *testing.T) {
 }
 
 func TestE2E_BehaviorRegistry_ContentAddressed(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -855,6 +900,7 @@ func TestE2E_BehaviorRegistry_ContentAddressed(t *testing.T) {
 }
 
 func TestE2E_BehaviorRegistry_SPANavLoadsBehavior(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -871,6 +917,7 @@ func TestE2E_BehaviorRegistry_SPANavLoadsBehavior(t *testing.T) {
 }
 
 func TestE2E_BehaviorRegistry_HoverPrefetch(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	urls := collectRuntimeModuleURLs(ctx)
@@ -886,6 +933,7 @@ func TestE2E_BehaviorRegistry_HoverPrefetch(t *testing.T) {
 }
 
 func TestE2E_BehaviorRegistry_OtherPagesCarryNoMarker(t *testing.T) {
+	t.Parallel()
 	skipShort(t)
 	res, err := http.Get(siteE2EServer(t) + "/components/datatable")
 	if err != nil {
@@ -909,6 +957,7 @@ var interactiveSlugs = []string{
 }
 
 func TestE2E_InteractiveComponents_NoConsoleErrors(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, slug := range interactiveSlugs {
@@ -993,6 +1042,7 @@ func checkToggleThumbMoves(t *testing.T, base string) {
 }
 
 func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	t.Run("no-horizontal-overflow", func(t *testing.T) { checkInteractiveNoOverflow(t, base) })
@@ -1004,6 +1054,7 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 }
 
 func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/signal-store",
 		chromedp.WaitReady(chromedp.CSS(`[data-cui-scope="docsite-docpage"] .crumbs`)),
@@ -1017,6 +1068,7 @@ func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
 }
 
 func TestE2E_ScrollRevealAnimates(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const sel = `#guide-reveal-resilient`
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
@@ -1034,6 +1086,7 @@ func TestE2E_ScrollRevealAnimates(t *testing.T) {
 }
 
 func TestE2E_SignalAnimateExpands(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const hasOpen = `document.getElementById('guide-anim-target-a').classList.contains('is-open')`
 	ctx, _ := e2eVisit(t, "/components/signal-animate", chromedp.WaitReady(chromedp.CSS(`#guide-anim-target-a`)))
@@ -1051,6 +1104,7 @@ func TestE2E_SignalAnimateExpands(t *testing.T) {
 }
 
 func TestE2E_SignalStoreFanout(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/signal-store", chromedp.WaitReady(chromedp.CSS(`#guide-store-consumer-header`)))
 	if evalStr(t, ctx, `String(window.__gofastr.getSignal('guide.workspace'))`) != "Northwind" ||
@@ -1072,6 +1126,7 @@ func optimisticVisit(t *testing.T, path string) (context.Context, string, *conso
 }
 
 func TestE2E_Optimistic_InlineEdit_SuccessAndRollback(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _, sink := optimisticVisit(t, "/components/optimisticinlineedit")
 	const okBtn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/edit/ok"]')`
 	const failBtn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/edit/fail"]')`
@@ -1138,6 +1193,7 @@ func TestE2E_Optimistic_Delete_RemovesOnConfirm(t *testing.T) {
 }
 
 func TestE2E_Optimistic_Slow_PendingThenCommit(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _, sink := optimisticVisit(t, "/components/optimisticslow")
 	const btn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/slow"]')`
 	mustDo(t, ctx, waitMod("headless"), evalVoid(btn+`.click()`), waitFor(btn+`.getAttribute('data-state') === 'pending'`))
@@ -1151,6 +1207,7 @@ func TestE2E_Optimistic_Slow_PendingThenCommit(t *testing.T) {
 }
 
 func TestE2E_Optimistic_Fail_RollsBack(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _, sink := optimisticVisit(t, "/components/optimisticslow")
 	const btn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/fail"]')`
 	mustDo(t, ctx, waitMod("headless"), evalVoid(btn+`.click()`),
