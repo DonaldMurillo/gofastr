@@ -469,7 +469,7 @@ func replaceInRepoFile(t *testing.T, fsys fs.FS, file, old, text string) string 
 	return strings.Replace(string(src), old, text, 1)
 }
 
-func repoCheckSpecs(t *testing.T, c *Catalog, ref string) []CheckSpec {
+func repoCheckSpecs(t *testing.T, c *Registry, ref string) []CheckSpec {
 	t.Helper()
 	inv := c.Invariant(nil, ref)
 	if inv == nil {
