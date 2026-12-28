@@ -226,10 +226,12 @@ type BlockInfo struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
 	// Own is set for a block that is not a standard one.
-	Own    bool           `json:"own,omitempty"`
-	Text   bool           `json:"text,omitempty"`
-	Blocks bool           `json:"blocks,omitempty"`
-	Fields map[string]any `json:"fields"` // a JSON Schema object
+	Own    bool `json:"own,omitempty"`
+	Text   bool `json:"text,omitempty"`
+	Blocks bool `json:"blocks,omitempty"`
+	// Fields is a JSON Schema object. Its "x-order" is the property names in
+	// the order the block declares them.
+	Fields map[string]any `json:"fields"`
 }
 
 // MarkInfo describes a mark to an editor.
@@ -238,7 +240,7 @@ type MarkInfo struct {
 	Label string `json:"label"`
 	// Own is set for a mark that is not a standard one.
 	Own    bool           `json:"own,omitempty"`
-	Fields map[string]any `json:"fields"` // a JSON Schema object
+	Fields map[string]any `json:"fields"` // as in BlockInfo
 }
 
 // Catalog lists the blocks and marks authors may use.
@@ -247,13 +249,23 @@ func (s *Set) Catalog() Catalog {
 	for _, name := range s.order {
 		b := s.blocks[name]
 		_, standard := content.StandardBlock(name)
-		c.Blocks = append(c.Blocks, BlockInfo{Name: name, Label: label(b.Label, name), Own: !standard, Text: b.Text, Blocks: b.Blocks, Fields: schema.JSONSchema(b.Fields)})
+		c.Blocks = append(c.Blocks, BlockInfo{Name: name, Label: label(b.Label, name), Own: !standard, Text: b.Text, Blocks: b.Blocks, Fields: describe(b.Fields)})
 	}
 	for _, name := range s.markOrder {
 		m := s.marks[name]
-		c.Marks = append(c.Marks, MarkInfo{Name: name, Label: label(m.Label, name), Own: !content.StandardMark(name), Fields: schema.JSONSchema(m.Fields)})
+		c.Marks = append(c.Marks, MarkInfo{Name: name, Label: label(m.Label, name), Own: !content.StandardMark(name), Fields: describe(m.Fields)})
 	}
 	return c
+}
+
+func describe(fields []schema.Field) map[string]any {
+	order := make([]string, len(fields))
+	for i, f := range fields {
+		order[i] = f.Name
+	}
+	out := schema.JSONSchema(fields)
+	out["x-order"] = order
+	return out
 }
 
 // CatalogJSON is Catalog as JSON, for a data attribute or a script.

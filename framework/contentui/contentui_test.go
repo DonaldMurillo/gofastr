@@ -153,7 +153,7 @@ func TestCatalogDescribesTheBlocksAndMarks(t *testing.T) {
 	if first, last := catalog.Marks[0].Name, catalog.Marks[len(catalog.Marks)-1].Name; first != content.Link || last != "term" {
 		t.Errorf("the marks go from %s to %s", first, last)
 	}
-	for _, want := range []string{`"required":["sku"]`, `"enum":["small","large"]`, `"required":["id"]`} {
+	for _, want := range []string{`"required":["sku"]`, `"enum":["small","large"]`, `"required":["id"]`, `"x-order":["src","alt","title","width","height","href"]`, `"x-order":[]`} {
 		if js := article.CatalogJSON(); !strings.Contains(js, want) {
 			t.Errorf("no %s in %s", want, js)
 		}

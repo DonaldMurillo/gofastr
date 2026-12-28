@@ -222,6 +222,7 @@ scan()
 
 `Set.CatalogJSON` is everything the set allows: `blocks` and `marks`, each with its
 `name`, its `label`, its `fields` as a JSON Schema object and `own` when it is yours.
+The `x-order` of that object is the property names in the order you declared them.
 Leave a button out of your editor when its mark is not in the list. A list item, a
 quote and a table cell hold text, lists, code, images and tables, but not a callout,
 a toggle, columns or a block of your own.
