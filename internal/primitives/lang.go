@@ -3878,27 +3878,22 @@ func pyHeaderAndEnd(lines, structLines []string, start, baseIndent int) (string,
 func (a pyAdapter) FuncSpans(_ string, src []byte) []FuncSpan {
 	lines := splitLines(a.BlankComments("", src))
 	structLines := splitLines(blankPythonStructure(src))
-	var out []FuncSpan
-	curClass := ""
-	classIndent, classEnd := -1, 0
+	var out, classes []FuncSpan
 	for i := 0; i < len(lines); i++ {
 		line := structLines[i]
-		if i >= classEnd {
-			curClass = ""
-			classIndent = -1
+		for len(classes) > 0 && i >= classes[len(classes)-1].End {
+			classes = classes[:len(classes)-1]
 		}
 		if m := rePyClass.FindStringSubmatch(line); m != nil {
-			curClass = m[2]
-			classIndent = len(m[1])
-			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, classIndent)
-			classEnd = end
-			out = append(out, FuncSpan{Name: curClass, Start: i + 1, End: end})
+			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(m[1]))
+			class := FuncSpan{Name: m[2], Start: i + 1, End: end}
+			out, classes = append(out, class), append(classes, class)
 			i = headerEnd
 			continue
 		}
 		if defIndent, nm, ok := matchPyDef(line); ok {
-			if curClass != "" && len(defIndent) > classIndent {
-				nm = curClass + "." + nm
+			if len(classes) > 0 {
+				nm = classes[len(classes)-1].Name + "." + nm
 			}
 			_, headerEnd, end := pyHeaderAndEnd(lines, structLines, i, len(defIndent))
 			out = append(out, FuncSpan{Name: nm, Start: i + 1, End: end})

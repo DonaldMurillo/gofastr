@@ -31,6 +31,7 @@ import (
 )
 
 func TestChartLabelsEscapeLikeRender(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{`a&b`, `x<y>z`, `say "hi"`, `it's`, `&amp;`, `'"<>&`} {
 		want := render.Escape(in)
 		got := string(ui.PieChart(ui.PieChartConfig{ID: in, Slices: []ui.PieSlice{{Label: in, Value: 1}}}))
@@ -41,6 +42,7 @@ func TestChartLabelsEscapeLikeRender(t *testing.T) {
 }
 
 func TestChartsNeverWriteNaN(t *testing.T) {
+	t.Parallel()
 	nonFinite := regexp.MustCompile(`\bNaN\b|[+-]?\bInf\b`)
 	nan, inf := math.NaN(), math.Inf(1)
 	cases := map[string]func() string{
@@ -95,6 +97,7 @@ func TestChartsNeverWriteNaN(t *testing.T) {
 }
 
 func TestChartsDrawTheReadingsThatArrived(t *testing.T) {
+	t.Parallel()
 	nan := math.NaN()
 	line := string(ui.LineChart(ui.LineChartConfig{Series: []ui.LineSeries{{Name: "s", Values: []float64{1, nan, 3}}}}))
 	mustContainS(t, line, `class="fui-line-chart__line`)
@@ -120,6 +123,7 @@ func TestChartsDrawTheReadingsThatArrived(t *testing.T) {
 }
 
 func TestLineChartLabelsSitOnPoints(t *testing.T) {
+	t.Parallel()
 	h := string(ui.LineChart(ui.LineChartConfig{Width: 300, Series: []ui.LineSeries{{Name: "S", Values: []float64{1, 2, 3, 4}}}, Labels: []string{"Q1", "Q2"}}))
 	mustContainS(t, h, `<text x="100" `)
 	mustNotContainS(t, h, `text-anchor="end">Q2`)
@@ -134,6 +138,7 @@ func attrOf(t *testing.T, h, name string) string {
 }
 
 func TestGaugeIsANamedMeter(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Gauge(ui.GaugeConfig{Label: "CPU", Value: 42, ValueText: "42%"}))
 	for name, want := range map[string]string{"role": "meter", "aria-label": "CPU", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "42", "aria-valuetext": "42%"} {
 		mustEq(t, attrOf(t, h, name), want)
@@ -142,6 +147,7 @@ func TestGaugeIsANamedMeter(t *testing.T) {
 }
 
 func TestGaugeClampsValue(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Gauge(ui.GaugeConfig{Label: "Load", Value: 150, ValueText: "150%"}))
 	mustEq(t, attrOf(t, h, "aria-valuenow"), "100")
 	mustEq(t, attrOf(t, h, "aria-valuetext"), "150%")
@@ -151,6 +157,7 @@ func TestGaugeClampsValue(t *testing.T) {
 }
 
 func TestGaugeArcEndsAtValue(t *testing.T) {
+	t.Parallel()
 	end := func(v float64) string {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "x", Value: v, Size: 200}))
 		m := regexp.MustCompile(`class="fui-gauge__value[^"]*" d="M[^A]+A[0-9.]+,[0-9.]+ 0 0 1 ([0-9.]+,[0-9.]+)"`).FindStringSubmatch(h)
@@ -162,6 +169,7 @@ func TestGaugeArcEndsAtValue(t *testing.T) {
 }
 
 func TestGaugeBandPicksTone(t *testing.T) {
+	t.Parallel()
 	bands := []ui.GaugeBand{{From: 90, Tone: ui.GaugeDanger}, {From: 0, Tone: ui.GaugeSuccess}, {From: 70, Tone: ui.GaugeWarning}}
 	for v, want := range map[float64]string{10: "success", 70: "warning", 89.9: "warning", 95: "danger"} {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "x", Value: v, Bands: bands}))
@@ -172,6 +180,7 @@ func TestGaugeBandPicksTone(t *testing.T) {
 }
 
 func TestGaugeNonFiniteIsEmpty(t *testing.T) {
+	t.Parallel()
 	for _, v := range []float64{math.NaN(), math.Inf(1)} {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "CPU", Value: v}))
 		mustContainS(t, h, `data-cui-comp="ui-chart-empty"`)
@@ -179,6 +188,7 @@ func TestGaugeNonFiniteIsEmpty(t *testing.T) {
 }
 
 func TestGaugeRefusesBadConfig(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]ui.GaugeConfig{
 		"inverted":  {Label: "x", Min: 10, Max: 5},
 		"tone":      {Label: "x", Bands: []ui.GaugeBand{{From: 0, Tone: "chartreuse"}}},
@@ -195,16 +205,19 @@ func TestGaugeRefusesBadConfig(t *testing.T) {
 }
 
 func TestGaugeRefusesOverflowingRange(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, "expected panic", func() { ui.Gauge(ui.GaugeConfig{Label: "x", Min: -1e308, Max: 1e308}) })
 }
 
 func TestGaugeDefaultTextIsRounded(t *testing.T) {
+	t.Parallel()
 	a, b := 0.1, 0.2 // variables: a constant 0.1 + 0.2 folds to exactly 0.3
 	h := string(ui.Gauge(ui.GaugeConfig{Label: "Load", Value: a + b}))
 	mustEq(t, attrOf(t, h, "aria-valuetext"), "0.3")
 }
 
 func TestGaugeTextScalesWithSize(t *testing.T) {
+	t.Parallel()
 	for size, want := range map[int]string{64: "8", 160: "20", 320: "40"} {
 		h := string(ui.Gauge(ui.GaugeConfig{Label: "x", Value: 1, Size: size}))
 		m := regexp.MustCompile(`<text class="fui-gauge__text"[^>]* font-size="([0-9.]+)"`).FindStringSubmatch(h)
@@ -213,6 +226,7 @@ func TestGaugeTextScalesWithSize(t *testing.T) {
 }
 
 func TestChartEmptyKeepsID(t *testing.T) {
+	t.Parallel()
 	for _, h := range map[string]string{
 		"gauge": string(ui.Gauge(ui.GaugeConfig{Label: "CPU", Value: math.NaN(), ID: "c1"})),
 		"bar":   string(ui.BarChart(ui.BarChartConfig{ID: "c1"})),
@@ -228,6 +242,7 @@ var heatCell = regexp.MustCompile(`<rect [^>]*class="fui-heatmap__cell fui-heatm
 func heatCells(h string) [][]string { return heatCell.FindAllStringSubmatch(h, -1) }
 
 func TestHeatmapCellPerValue(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"Mon", "Tue"}, Cols: []string{"9am", "noon", "5pm"}, Values: [][]float64{{3, 1, 0}, {2, 5, 4}}}))
 	cells := heatCells(h)
 	fatalIf(t, len(cells) != 6, "drew %d cells, want 6: %s", len(cells), h)
@@ -236,6 +251,7 @@ func TestHeatmapCellPerValue(t *testing.T) {
 }
 
 func TestHeatmapLevelsByValue(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"r"}, Cols: []string{"a", "b", "c", "d", "e"}, Values: [][]float64{{0, 1, 2, 3, 4}}}))
 	var got []string
 	for _, c := range heatCells(h) {
@@ -245,6 +261,7 @@ func TestHeatmapLevelsByValue(t *testing.T) {
 }
 
 func TestHeatmapHugeSpanKeepsLevels(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"r"}, Cols: []string{"a", "b", "c"}, Values: [][]float64{{-1e308, 0, 1e308}}}))
 	var got []string
 	for _, c := range heatCells(h) {
@@ -254,6 +271,7 @@ func TestHeatmapHugeSpanKeepsLevels(t *testing.T) {
 }
 
 func TestHeatmapSameValuesAreFull(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"r"}, Cols: []string{"a", "b"}, Values: [][]float64{{7, 7}}}))
 	if n := len(heatCells(h)); n != 2 {
 		t.Fatalf("drew %d cells, want 2: %s", n, h)
@@ -265,6 +283,7 @@ func TestHeatmapSameValuesAreFull(t *testing.T) {
 }
 
 func TestHeatmapNaNCellIsEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"r"}, Cols: []string{"a", "b"}, Values: [][]float64{{1, math.NaN()}}}))
 	cells := heatCells(h)
 	failIf(t, len(cells) != 2 || cells[1][1] != "empty" || cells[1][2] != "r, b: no data", "NaN cell = %v", cells)
@@ -274,6 +293,7 @@ func TestHeatmapNaNCellIsEmpty(t *testing.T) {
 }
 
 func TestHeatmapFormatsTitles(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows: []string{"r"}, Cols: []string{"a"}, Values: [][]float64{{1250}},
 		Format: func(v float64) string { return "$" + strconv.FormatFloat(v, 'f', 2, 64) },
@@ -284,6 +304,7 @@ func TestHeatmapFormatsTitles(t *testing.T) {
 }
 
 func TestHeatmapToneAndName(t *testing.T) {
+	t.Parallel()
 	grid := ui.HeatmapConfig{Rows: []string{"r"}, Cols: []string{"a"}, Values: [][]float64{{1}}, LabelledBy: "t1"}
 	grid.Color = "success"
 	h := string(ui.Heatmap(grid))
@@ -293,6 +314,7 @@ func TestHeatmapToneAndName(t *testing.T) {
 }
 
 func TestHeatmapRefusesRaggedValues(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]ui.HeatmapConfig{
 		"rows": {Rows: []string{"a"}, Cols: []string{"x"}, Values: [][]float64{{1}, {2}}},
 		"cols": {Rows: []string{"a"}, Cols: []string{"x", "y"}, Values: [][]float64{{1}}},
@@ -307,6 +329,7 @@ func TestHeatmapRefusesRaggedValues(t *testing.T) {
 }
 
 func TestHeatmapCellHrefAndSanitization(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{
 		Rows:      []string{"<10ms", ">1s"},
 		Cols:      []string{"t0"},
@@ -329,6 +352,7 @@ func TestHeatmapCellHrefAndSanitization(t *testing.T) {
 }
 
 func TestHeatmapRowLabelsFit(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"Wed"}, Cols: []string{"a"}, Values: [][]float64{{1}}}))
 	m := regexp.MustCompile(`<text x="([0-9.]+)"[^>]*text-anchor="end">Wed<`).FindStringSubmatch(h)
 	fatalIf(t, m == nil, "no Wed label: %s", h)
@@ -338,6 +362,7 @@ func TestHeatmapRowLabelsFit(t *testing.T) {
 }
 
 func TestHeatmapWidensForColumns(t *testing.T) {
+	t.Parallel()
 	cols := make([]string, 40)
 	vals := make([]float64, 40)
 	for i := range cols {
@@ -353,6 +378,7 @@ func TestHeatmapWidensForColumns(t *testing.T) {
 }
 
 func TestHeatmapThinsColumnLabels(t *testing.T) {
+	t.Parallel()
 	cols := make([]string, 24)
 	vals := make([]float64, 24)
 	for i := range cols {
@@ -366,6 +392,7 @@ func TestHeatmapThinsColumnLabels(t *testing.T) {
 }
 
 func TestHeatmapTruncatesLongRows(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Heatmap(ui.HeatmapConfig{Rows: []string{"payments-webhook-worker"}, Cols: []string{"a"}, Values: [][]float64{{1}}}))
 	m := regexp.MustCompile(`<text x="([0-9.]+)"[^>]*text-anchor="end">([^<]*)<`).FindStringSubmatch(h)
 	fatalIf(t, m == nil || !strings.HasSuffix(m[2], "…"), "label not truncated: %s", h)
@@ -380,6 +407,7 @@ func TestHeatmapTruncatesLongRows(t *testing.T) {
 var reKnobDecl = regexp.MustCompile(`(?:^|[;{\s])(--ui-[a-z0-9-]+)\s*:`)
 
 func TestComponentsDoNotShadowKnobs(t *testing.T) {
+	t.Parallel()
 	th := theme.Default()
 	entries := registry.All()
 	fatalIf(t, len(entries) == 0, "no registered stylesheets: the walk is vacuous")
@@ -446,6 +474,7 @@ func selectsComponentRoot(list string) bool {
 }
 
 func TestUIDoesNotImportImagePipeline(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", ".").CombinedOutput()
 	fatalIf(t, err != nil, "go list -deps .: %v\n%s", err, out)
 	for _, banned := range []string{"github.com/DonaldMurillo/gofastr/framework/image"} {
@@ -462,6 +491,7 @@ func iconMenu(cfg ui.MenuConfig) string {
 }
 
 func TestMenuIconDressesTheTrigger(t *testing.T) {
+	t.Parallel()
 	out := iconMenu(ui.MenuConfig{ID: "c", Icon: "columns"})
 	open := strings.Index(out, `<summary aria-controls="c-panel" aria-haspopup="menu" class="fui-menu__trigger"`)
 	end := strings.Index(out, "</summary>")
@@ -473,6 +503,7 @@ func TestMenuIconDressesTheTrigger(t *testing.T) {
 }
 
 func TestMenuIconRefusals(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]ui.MenuConfig{
 		"unknown icon":    {Icon: "no-such-icon"},
 		"trigger html":    {Icon: "columns", TriggerHTML: render.Text("x")},
@@ -490,6 +521,7 @@ func TestMenuIconRefusals(t *testing.T) {
 }
 
 func TestMenuLazyPanelWrapsRowsInTemplate(t *testing.T) {
+	t.Parallel()
 	items := []ui.MenuItem{
 		{Label: "Profile", Href: "/me"},
 		{Label: "Palette", Children: []ui.MenuItem{{Label: "Light", Radio: "theme"}, {Label: "Dark", Radio: "theme", Checked: true}}},
@@ -502,6 +534,7 @@ func TestMenuLazyPanelWrapsRowsInTemplate(t *testing.T) {
 }
 
 func TestMenuLazyPanelFalseIsByteIdentical(t *testing.T) {
+	t.Parallel()
 	for _, g := range goldenMenus {
 		t.Run(g.name, func(t *testing.T) {
 			cfg := g.cfg
@@ -513,6 +546,7 @@ func TestMenuLazyPanelFalseIsByteIdentical(t *testing.T) {
 }
 
 func TestMenuRendersTriggerAndItems(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{{Label: "Edit"}, {Separator: true}, {Label: "Delete", Danger: true, RPC: "/delete", RPCMethod: "POST"}},
@@ -521,10 +555,12 @@ func TestMenuRendersTriggerAndItems(t *testing.T) {
 }
 
 func TestMenuHrefRendersAnchor(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ui.Menu(ui.MenuConfig{Label: "Go", Items: []ui.MenuItem{{Label: "Home", Href: "/"}}}), `<a class="fui-menu__item" href="/"`)
 }
 
 func TestMenuPositionClass(t *testing.T) {
+	t.Parallel()
 	cases := map[ui.MenuPosition]string{ui.MenuBottomEnd: "fui-menu--bottom-end", ui.MenuTopStart: "fui-menu--top-start", ui.MenuTopEnd: "fui-menu--top-end"}
 	for pos, cls := range cases {
 		out := string(ui.Menu(ui.MenuConfig{Label: "x", Position: pos, Items: []ui.MenuItem{{Label: "a"}}}))
@@ -533,12 +569,14 @@ func TestMenuPositionClass(t *testing.T) {
 }
 
 func TestMenuCustomTriggerHTML(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{TriggerHTML: render.HTML(`<svg class="icon"></svg>`), Items: []ui.MenuItem{{Label: "Settings"}}}))
 	mustContainS(t, out, `<svg class="icon"></svg>`)
 	mustNotContainS(t, out, `fui-menu__caret`)
 }
 
 func TestMenuBlocksSmuggledAttrKeys(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{{Label: "Edit", ExtraAttrs: map[string]string{`x onclick`: "alert(1)", "onmouseover": "alert(2)", "data-ok": "yes"}}},
@@ -548,6 +586,7 @@ func TestMenuBlocksSmuggledAttrKeys(t *testing.T) {
 }
 
 func TestMenuPanicsOnEmpty(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Error("expected panic on empty Items")
@@ -557,18 +596,21 @@ func TestMenuPanicsOnEmpty(t *testing.T) {
 }
 
 func TestMenuEscapesApostrophes(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: `it's here`, PanelClass: `pan'el`, TriggerClass: `trig'ger`, Items: []ui.MenuItem{{Label: `don't`, RPC: "/api/x'y"}}}))
 	mustContainS(t, out, `it&#39;s here`, `pan&#39;el`, `trig&#39;ger`, `don&#39;t`, `/api/x&#39;y`)
 	mustNotContainS(t, out, `it's`, `pan'el`, `trig'ger`, `don't`, `/api/x'y`)
 }
 
 func TestMenuExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{{Label: "Edit"}}, ExtraAttrs: map[string]string{"data-test": "hook"}}))
 	root := out[:strings.Index(out, ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestMenuItemConfirmEmitsOnRPCItems(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{
@@ -582,6 +624,7 @@ func TestMenuItemConfirmEmitsOnRPCItems(t *testing.T) {
 }
 
 func TestMenuItemExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		Label: "Actions",
 		Items: []ui.MenuItem{
@@ -594,6 +637,7 @@ func TestMenuItemExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestMenuItemZeroValueByteIdentical(t *testing.T) {
+	t.Parallel()
 	for _, g := range goldenMenus {
 		t.Run(g.name, func(t *testing.T) { mustEq(t, string(ui.Menu(g.cfg)), g.want) })
 	}
@@ -689,6 +733,7 @@ var goldenMenus = []struct {
 }
 
 func TestMenuItemIDEmittedOnRows(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Account", Items: []ui.MenuItem{
 		{Label: "Help mode", ID: "help-toggle"},
 		{Label: "Profile", ID: "profile-link", Href: "/me"},
@@ -701,12 +746,14 @@ func TestMenuItemIDEmittedOnRows(t *testing.T) {
 }
 
 func TestMenuItemIDEscaped(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "x", Items: []ui.MenuItem{{Label: "Evil", ID: `a'b<c>"d" id="x`}}}))
 	mustContainS(t, out, `id="a&#39;b&lt;c&gt;&quot;d&quot; id=&quot;x"`)
 	mustNotContainS(t, out, `id="a'b`)
 }
 
 func TestMenuItemExtraAttrsIDStillDropped(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{{Label: "Edit", ID: "real-id", ExtraAttrs: map[string]string{"id": "smuggled", "ID": "smuggled2", "Id": "smuggled3"}}}}))
 	mustContainS(t, out, `id="real-id"`)
 	mustNotContainS(t, out, "smuggled")
@@ -716,6 +763,7 @@ func TestMenuItemExtraAttrsIDStillDropped(t *testing.T) {
 }
 
 func TestMenuSubmenuMarkup(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{ID: "acct", Label: "Account", Items: []ui.MenuItem{
 		{Label: "Profile"},
 		{Label: "Palette", ID: "palette-row", Children: []ui.MenuItem{{Label: "Light"}, {Separator: true}, {Label: "Dark", ID: "dark-row"}}},
@@ -725,6 +773,7 @@ func TestMenuSubmenuMarkup(t *testing.T) {
 }
 
 func TestMenuSubmenuExtraAttrsDropsIDAtDepth(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "A", Items: []ui.MenuItem{
 		{Label: "Sub", ID: "real-sub", Children: []ui.MenuItem{{Label: "Inner", ID: "real-inner", ExtraAttrs: map[string]string{"id": "smuggled"}}}, ExtraAttrs: map[string]string{"id": "smuggled-outer"}},
 	}}))
@@ -733,12 +782,14 @@ func TestMenuSubmenuExtraAttrsDropsIDAtDepth(t *testing.T) {
 }
 
 func TestMenuDisabledParentRendersInertChildrenPresent(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "A", Items: []ui.MenuItem{{Label: "Locked", Disabled: true, Children: []ui.MenuItem{{Label: "Inner"}}}}}))
 	mustContainS(t, out, `fui-menu__item--disabled`, `aria-controls="hui-menu-912b70c2-panel-sub-0-panel" aria-disabled="true"`, `<span class="fui-menu__label">Inner</span>`)
 	mustNotContainS(t, out, `<summary aria-haspopup="menu" aria-controls="NOPE`)
 }
 
 func TestMenuItemRadioWithChildrenPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Error("expected panic on Radio + Children")
@@ -748,6 +799,7 @@ func TestMenuItemRadioWithChildrenPanics(t *testing.T) {
 }
 
 func TestMenuItemChildrenWithActionPanics(t *testing.T) {
+	t.Parallel()
 	for name, it := range map[string]ui.MenuItem{
 		"href": {Label: "Bad", Href: "/x", Children: []ui.MenuItem{{Label: "Inner"}}},
 		"rpc":  {Label: "Bad", RPC: "/api/x", Children: []ui.MenuItem{{Label: "Inner"}}},
@@ -762,6 +814,7 @@ func TestMenuItemChildrenWithActionPanics(t *testing.T) {
 }
 
 func TestMenuRadioRows(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Theme", Items: []ui.MenuItem{
 		{Label: "Light", Radio: "theme"},
 		{Label: "Dark", Radio: "theme", Checked: true, Icon: render.HTML("◐")},
@@ -773,12 +826,14 @@ func TestMenuRadioRows(t *testing.T) {
 }
 
 func TestMenuRadioExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Theme", Items: []ui.MenuItem{{Label: "Light", Radio: "theme", ExtraAttrs: map[string]string{"aria-checked": "true", "data-hui-menu-radio": "evil", "data-test": "ok"}}}}))
 	mustContainS(t, out, `aria-checked="false" class="fui-menu__item" data-hui-menu-radio="theme"`, `data-test="ok"`)
 	mustNotContainS(t, out, "evil")
 }
 
 func TestMenuPlainRowExtraAttrsCannotSmuggleAriaChecked(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{{
 		Label: "Edit", Checked: true, // inert without Radio, like Confirm without RPC
 		ExtraAttrs: map[string]string{"aria-checked": "true", "data-test": "ok"},
@@ -788,12 +843,14 @@ func TestMenuPlainRowExtraAttrsCannotSmuggleAriaChecked(t *testing.T) {
 }
 
 func TestMenuItemIDIgnoredOnSeparator(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "Actions", Items: []ui.MenuItem{{Separator: true, ID: "sep-id", Label: "also ignored"}}}))
 	mustContainS(t, out, `<hr class="fui-menu__sep" role="separator">`)
 	mustNotContainS(t, out, "sep-id", "also ignored")
 }
 
 func TestMenuActionRowMarkup(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		ID: "acts", Label: "Acts",
 		Items: []ui.MenuItem{{
@@ -805,6 +862,7 @@ func TestMenuActionRowMarkup(t *testing.T) {
 }
 
 func TestMenuActionWithoutFieldsPanics(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "no-Fields Action without Unsafe must panic")
@@ -816,6 +874,7 @@ func TestMenuActionWithoutFieldsPanics(t *testing.T) {
 }
 
 func TestMenuActionUnsafeExplicit(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{Label: "m", Items: []ui.MenuItem{{Label: "x", Action: &ui.MenuAction{Path: "/go", Unsafe: true}}}}))
 	if !strings.Contains(out, `action="/go"`) || strings.Contains(out, `type="hidden"`) {
 		t.Fatal("Unsafe action should render a bare form")
@@ -823,6 +882,7 @@ func TestMenuActionUnsafeExplicit(t *testing.T) {
 }
 
 func TestMenuActionWithHrefPanics(t *testing.T) {
+	t.Parallel()
 	defer func() { _ = recover() }()
 	_ = ui.Menu(ui.MenuConfig{Label: "m", Items: []ui.MenuItem{{Label: "x", Href: "/a", Action: &ui.MenuAction{Path: "/b", Fields: map[string]string{"t": "1"}}}}})
 	t.Fatal("Action + Href must panic")
@@ -841,6 +901,7 @@ func triggerMenu(cfg ui.MenuConfig) render.HTML {
 }
 
 func TestMenuTriggerElementMarkup(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: "um"}))
 	mustContainS(t, out, `<div class="fui-menu fui-menu--bottom-start" data-cui-comp="ui-menu">`, `<div data-hui-menu-trigger="um" role="presentation">`+triggerBtn+`</div>`, `<details data-hui-disclosure="" data-hui-disclosure-dismiss="" data-hui-menu="um">`, `<div class="fui-menu__panel" data-cui-internal="" data-hui-menu-panel="" id="um-panel" role="menu">`, `role="menuitem"`)
 	mustNotContainS(t, out, "<summary class=\"fui-menu__trigger\"")
@@ -850,6 +911,7 @@ func TestMenuTriggerElementMarkup(t *testing.T) {
 }
 
 func TestMenuTriggerElementNoNesting(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: "um"}))
 	btnAt := strings.Index(out, `<button type="button" class="rounded-full">`)
 	endAt := strings.Index(out, `</button>`)
@@ -860,6 +922,7 @@ func TestMenuTriggerElementNoNesting(t *testing.T) {
 }
 
 func TestMenuTriggerElementOverridesLabelAndHTML(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Menu(ui.MenuConfig{
 		ID: "um", Label: "Actions", TriggerHTML: render.HTML(`<em>old</em>`), TriggerElement: render.HTML(triggerBtn),
 		Items: []ui.MenuItem{{Label: "Profile"}},
@@ -869,12 +932,14 @@ func TestMenuTriggerElementOverridesLabelAndHTML(t *testing.T) {
 }
 
 func TestMenuTriggerIDEscaped(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: `it's "x"`}))
 	mustContainS(t, out, `data-hui-menu-trigger="it&#39;s &quot;x&quot;"`, `data-hui-menu="it&#39;s &quot;x&quot;"`)
 	mustNotContainS(t, out, `it's`, `"x"`)
 }
 
 func TestMenuTriggerAutoIDIncludesTrigger(t *testing.T) {
+	t.Parallel()
 	items := []ui.MenuItem{{Label: "x"}}
 	a := string(ui.Menu(ui.MenuConfig{TriggerElement: render.HTML(`<button type="button" class="a">A</button>`), Items: items}))
 	b := string(ui.Menu(ui.MenuConfig{TriggerElement: render.HTML(`<button type="button" class="b">B</button>`), Items: items}))
@@ -901,6 +966,7 @@ func menuTriggerID(t *testing.T, out string) string {
 }
 
 func TestMenuTriggerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	out := string(triggerMenu(ui.MenuConfig{ID: "um", ExtraAttrs: map[string]string{"data-test": "hook", "data-hui-menu": "smuggled", "id": "smuggled"}}))
 	root := out[:strings.Index(out, ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -908,6 +974,7 @@ func TestMenuTriggerExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestMenuTriggerGoldenBytes(t *testing.T) {
+	t.Parallel()
 	got := string(ui.Menu(ui.MenuConfig{
 		ID: "um", TriggerElement: render.HTML(`<button type="button" class="rounded-full">Open user menu</button>`),
 		Items: []ui.MenuItem{{Label: "Profile", Href: "/me"}, {Label: "Palette", Children: []ui.MenuItem{{Label: "Dark", Radio: "theme", Checked: true}}}},
@@ -929,6 +996,7 @@ func testPhrase(s string) i18n.Phrase {
 var scatterPoint = regexp.MustCompile(`<circle cx="([-0-9.]+)" cy="([-0-9.]+)" r="4" class="fui-scatter-chart__point[^"]*"`)
 
 func TestScatterPlotsEachPoint(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Series: []ui.ScatterSeries{
 		{Name: "Plans", Points: []ui.ScatterPoint{{X: 1, Y: 2, Label: "Basic"}, {X: 3, Y: 4}}},
 		{Name: "Trials", Points: []ui.ScatterPoint{{X: 5, Y: 6}}},
@@ -940,6 +1008,7 @@ func TestScatterPlotsEachPoint(t *testing.T) {
 }
 
 func TestScatterPlacesPointsOnAxes(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Width: 200, Height: 100, Series: []ui.ScatterSeries{{Name: "s", Points: []ui.ScatterPoint{{X: 0, Y: 0}, {X: 10, Y: 10}}}}}))
 	m := scatterPoint.FindAllStringSubmatch(h, -1)
 	fatalIf(t, len(m) != 2, "want 2 points: %s", h)
@@ -947,11 +1016,13 @@ func TestScatterPlacesPointsOnAxes(t *testing.T) {
 }
 
 func TestScatterTicksSpanNegatives(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Series: []ui.ScatterSeries{{Name: "s", Points: []ui.ScatterPoint{{X: -3, Y: 1}, {X: 7, Y: 2}}}}}))
 	mustContainS(t, h, ">-5</text>", ">0</text>", ">7.5</text>")
 }
 
 func TestScatterSameValuesDrawSafely(t *testing.T) {
+	t.Parallel()
 	for _, pts := range [][]ui.ScatterPoint{{{X: 5, Y: 5}}, {{X: 0, Y: 0}, {X: 0, Y: 0}}} {
 		h := string(ui.ScatterChart(ui.ScatterChartConfig{Series: []ui.ScatterSeries{{Name: "s", Points: pts}}}))
 		failIf(t, strings.Contains(h, "NaN") || strings.Contains(h, "Inf") || len(scatterPoint.FindAllString(h, -1)) != len(pts), "points %v drew badly: %s", pts, h)
@@ -959,6 +1030,7 @@ func TestScatterSameValuesDrawSafely(t *testing.T) {
 }
 
 func TestScatterSkipsNonFinite(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Series: []ui.ScatterSeries{{Name: "s", Points: []ui.ScatterPoint{{X: 1, Y: 1}, {X: math.NaN(), Y: 2}, {X: 3, Y: math.Inf(1)}}}}}))
 	mustCount(t, h, "<circle", 1)
 	mustNotContainS(t, h, "NaN", "Inf")
@@ -968,6 +1040,7 @@ func TestScatterSkipsNonFinite(t *testing.T) {
 }
 
 func TestScatterColorFallsBack(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Series: []ui.ScatterSeries{
 		{Name: "a", Color: "danger", Points: []ui.ScatterPoint{{X: 1, Y: 1}}},
 		{Name: "b", Color: "#ff0000", Points: []ui.ScatterPoint{{X: 2, Y: 2}}},
@@ -980,6 +1053,7 @@ func TestScatterColorFallsBack(t *testing.T) {
 }
 
 func TestScatterTinyChartKeepsPlot(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Width: 20, Height: 20, XLabel: "x", YLabel: "y", ShowLegend: true,
 		Series: []ui.ScatterSeries{{Name: "s", Points: []ui.ScatterPoint{{X: 1, Y: 1}, {X: 2, Y: 2}}}}}))
 	m := regexp.MustCompile(`<line x1="([-0-9.]+)" y1="([-0-9.]+)" x2="([-0-9.]+)" y2="([-0-9.]+)" class="fui-scatter-chart__axis"`).FindAllStringSubmatch(h, -1)
@@ -991,12 +1065,14 @@ func TestScatterTinyChartKeepsPlot(t *testing.T) {
 }
 
 func TestScatterNeedsSeriesName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, "expected panic", func() {
 		ui.ScatterChart(ui.ScatterChartConfig{Series: []ui.ScatterSeries{{Points: []ui.ScatterPoint{{X: 1, Y: 1}}}}})
 	})
 }
 
 func TestScatterNamedByLabelledBy(t *testing.T) {
+	t.Parallel()
 	pts := []ui.ScatterSeries{{Name: "s", Points: []ui.ScatterPoint{{X: 1, Y: 1}}}}
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{Series: pts, LabelledBy: "t1", XLabel: "Seats", YLabel: "MRR"}))
 	failIf(t, attrOf(t, h, "role") != "img" || attrOf(t, h, "aria-labelledby") != "t1", "labelled chart not a named image: %s", h)
@@ -1082,6 +1158,7 @@ func TestScatterTickLabelsDiffer(t *testing.T) {
 }
 
 func TestScatterGutterFitsLabels(t *testing.T) {
+	t.Parallel()
 	h := string(ui.ScatterChart(ui.ScatterChartConfig{YLabel: "MRR", Series: []ui.ScatterSeries{{Name: "s", Points: []ui.ScatterPoint{{X: 1, Y: 100}, {X: 2, Y: 12500}}}}}))
 	for _, m := range scatterTick.FindAllStringSubmatch(h, -1) {
 		x, _ := strconv.ParseFloat(m[1], 64)
@@ -1094,6 +1171,7 @@ func TestScatterGutterFitsLabels(t *testing.T) {
 var scatterLegend = regexp.MustCompile(`<text x="([-0-9.]+)" y="([-0-9.]+)" class="fui-scatter-chart__legend"[^>]*>([^<]*)<`)
 
 func TestScatterLegendWraps(t *testing.T) {
+	t.Parallel()
 	var series []ui.ScatterSeries
 	for i, name := range []string{"Enterprise annual", "Enterprise monthly", "Team annual", "Team monthly", "Starter"} {
 		series = append(series, ui.ScatterSeries{Name: name, Points: []ui.ScatterPoint{{X: float64(i), Y: float64(i)}}})
@@ -1138,11 +1216,13 @@ func TestScatterLegendWraps(t *testing.T) {
 }
 
 func TestSidebarCountEndsTheRow(t *testing.T) {
+	t.Parallel()
 	out := string(component.RenderComponent(ui.Sidebar(ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "Invoices", Href: "/invoices", Count: render.Text("12")}}})))
 	mustContainS(t, out, `Invoices</span><span class="fui-sidebar__count">12</span></a>`)
 }
 
 func TestSidebarRendersInlineAndHamburger(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Title:       "App",
 		Items:       []ui.SidebarItem{{Label: "Dashboard", Href: "/"}, {Label: "Customers", Href: "/customers"}},
@@ -1153,6 +1233,7 @@ func TestSidebarRendersInlineAndHamburger(t *testing.T) {
 }
 
 func TestSidebarNestedItemsUseDisclosure(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Items:       []ui.SidebarItem{{Label: "Settings", Children: []ui.SidebarItem{{Label: "Profile", Href: "/settings/profile"}, {Label: "Team", Href: "/settings/team"}}}},
 		CurrentPath: "/settings/profile",
@@ -1162,6 +1243,7 @@ func TestSidebarNestedItemsUseDisclosure(t *testing.T) {
 }
 
 func TestSidebarBodyExposesSharedContent(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{NavLabel: "Workspace", Items: []ui.SidebarItem{{Label: "Home", Href: "/"}}}
 	body := string(ui.SidebarBody(cfg))
 	mustContainS(t, body, `aria-label="Workspace"`, `class="fui-sidebar__nav"`)
@@ -1169,12 +1251,14 @@ func TestSidebarBodyExposesSharedContent(t *testing.T) {
 }
 
 func TestSidebarSuppressDrawerTrigger(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "x", Href: "/"}}, SuppressDrawerTrigger: true})
 	out := string(c.Render())
 	mustNotContainS(t, out, `data-cui-open=`)
 }
 
 func TestSidebarCollapsibleEmitsPersistedToggleContract(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{
 		Variant: ui.SidebarCollapsible, DrawerName: "workspace-nav", CollapseStorageKey: "app.sidebar.collapsed",
 		Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}},
@@ -1184,6 +1268,7 @@ func TestSidebarCollapsibleEmitsPersistedToggleContract(t *testing.T) {
 }
 
 func TestSidebarCollapsibleAutoMatchesLegacyBytes(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{Variant: ui.SidebarCollapsible, DrawerName: "workspace-nav", Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}}}).Render())
 	mustContainS(t, out, `data-hui-sidebar-collapse="auto" data-hui-sidebar-storage="gofastr.sidebar.workspace-nav.collapsed"`)
 	mustNotContainS(t, out, "data-collapsed")
@@ -1199,6 +1284,7 @@ func TestSidebarCollapsibleAutoMatchesLegacyBytes(t *testing.T) {
 }
 
 func TestSidebarServerCollapsedRendersRailState(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant: ui.SidebarCollapsible, DrawerName: "workspace-nav", Collapse: ui.SidebarCollapseCollapsed,
 		Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}},
@@ -1210,6 +1296,7 @@ func TestSidebarServerCollapsedRendersRailState(t *testing.T) {
 }
 
 func TestSidebarServerExpandedRendersColumnState(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant: ui.SidebarCollapsible, DrawerName: "workspace-nav", Collapse: ui.SidebarCollapseExpanded,
 		Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}},
@@ -1220,6 +1307,7 @@ func TestSidebarServerExpandedRendersColumnState(t *testing.T) {
 }
 
 func TestSidebarCollapseLabelsConfigurableBothStates(t *testing.T) {
+	t.Parallel()
 	base := ui.SidebarConfig{
 		Variant: ui.SidebarCollapsible, DrawerName: "workspace-nav", CollapseLabel: "Collapse sidebar", ExpandLabel: "Expand sidebar",
 		Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}},
@@ -1247,6 +1335,7 @@ func TestSidebarCollapseLabelsUseI18n(t *testing.T) {
 }
 
 func TestSidebarGroupButtonDialectContract(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		DrawerName: "workspace-nav", GroupMarkup: ui.SidebarGroupButton,
 		Items: []ui.SidebarItem{
@@ -1262,12 +1351,14 @@ func TestSidebarGroupButtonDialectContract(t *testing.T) {
 }
 
 func TestSidebarGroupDefaultDialectUnchanged(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{DrawerName: "workspace-nav", Items: []ui.SidebarItem{{Label: "Settings", Children: []ui.SidebarItem{{Label: "Profile", Href: "/p"}}}}}).Render())
 	mustContainS(t, out, `<details class="fui-sidebar__group" data-hui-disclosure="" data-hui-disclosure-persist="workspace-nav-inline-g1">`)
 	mustNotContainS(t, out, "data-hui-sidebar-group-toggle", "aria-controls=")
 }
 
 func TestSidebarGroupButtonDialectIdsDisambiguated(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{
 		DrawerName: "workspace-nav", GroupMarkup: ui.SidebarGroupButton,
 		Items: []ui.SidebarItem{{Label: "G", Children: []ui.SidebarItem{{Label: "C", Href: "/c"}}}},
@@ -1279,12 +1370,14 @@ func TestSidebarGroupButtonDialectIdsDisambiguated(t *testing.T) {
 }
 
 func TestSidebarAutoHideVariantClassHook(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{Variant: ui.SidebarAutoHide, Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}}}).Render())
 	mustContainS(t, out, `class="fui-sidebar fui-sidebar--auto-hide" data-hui-sidebar="" data-hui-sidebar-variant="auto-hide"`)
 	mustNotContainS(t, out, "data-hui-sidebar-collapse")
 }
 
 func TestSidebarBadCollapseAndGroupMarkupPanic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		msg  string
@@ -1317,6 +1410,7 @@ func TestSidebarBadCollapseAndGroupMarkupPanic(t *testing.T) {
 }
 
 func TestSidebarOffCanvasEmitsDrawerOnlyVariant(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{Variant: ui.SidebarOffCanvas, DrawerName: "workspace-nav", Items: []ui.SidebarItem{{Label: "Dashboard", Href: "/"}}})
 	out := string(c.Render())
 	mustContainS(t, out, `fui-sidebar--off-canvas`, `data-cui-open="workspace-nav"`, `id="workspace-nav-inline"`)
@@ -1324,6 +1418,7 @@ func TestSidebarOffCanvasEmitsDrawerOnlyVariant(t *testing.T) {
 }
 
 func TestSidebarExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, variant := range map[string]ui.SidebarVariant{"persistent": ui.SidebarPersistent, "collapsible": ui.SidebarCollapsible} {
 		out := string(ui.Sidebar(ui.SidebarConfig{Variant: variant, DrawerName: "x", Items: []ui.SidebarItem{{Label: "A", Href: "/a"}}, ExtraAttrs: extra}).Render())
@@ -1333,6 +1428,7 @@ func TestSidebarExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSidebarExtraAttrsDataCollapsedDropped(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		Variant: ui.SidebarCollapsible, Collapse: ui.SidebarCollapseCollapsed, DrawerName: "x",
 		Items:      []ui.SidebarItem{{Label: "A", Href: "/a"}},
@@ -1345,6 +1441,7 @@ func TestSidebarExtraAttrsDataCollapsedDropped(t *testing.T) {
 }
 
 func TestSidebarBodySingleScopedRoot(t *testing.T) {
+	t.Parallel()
 	out := string(ui.SidebarBody(ui.SidebarConfig{NavLabel: "Dashboard", Footer: render.HTML(`<a href="/x">x</a>`), Items: []ui.SidebarItem{{Label: "Home", Href: "/"}}}))
 	if !strings.HasPrefix(out, `<div class="fui-sidebar fui-sidebar__body" data-cui-comp="ui-sidebar">`) {
 		t.Fatalf("SidebarBody root missing scope: %.120s", out)
@@ -1356,6 +1453,7 @@ func TestSidebarBodySingleScopedRoot(t *testing.T) {
 }
 
 func TestSidebarShellStillSingleRoot(t *testing.T) {
+	t.Parallel()
 	c := ui.Sidebar(ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "Home", Href: "/"}}})
 	out := string(component.RenderComponent(c))
 	if got := strings.Count(out, `data-hui-sidebar=""`); got != 1 {
@@ -1365,6 +1463,7 @@ func TestSidebarShellStillSingleRoot(t *testing.T) {
 }
 
 func TestSidebarGroupOpenByDefault(t *testing.T) {
+	t.Parallel()
 	out := string(ui.SidebarBody(ui.SidebarConfig{
 		GroupMarkup: ui.SidebarGroupButton,
 		Items: []ui.SidebarItem{
@@ -1379,6 +1478,7 @@ func TestSidebarGroupOpenByDefault(t *testing.T) {
 }
 
 func TestSidebarPrependSitsBetweenTitleAndNav(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{
 		Title: "Docs", Prepend: app.NewStaticComponent(render.HTML(`<select id="section"><option>Guides</option></select>`)),
 		Items: []ui.SidebarItem{{Label: "Home", Href: "/"}},
@@ -1393,6 +1493,7 @@ func TestSidebarPrependSitsBetweenTitleAndNav(t *testing.T) {
 }
 
 func TestSidebarEmitsMatchPrefixForActiveLink(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Sidebar(ui.SidebarConfig{
 		NavLabel: "Primary",
 		Items:    []ui.SidebarItem{{Label: "Billing", Href: "/projects/billing", MatchPath: "/projects/billing"}, {Label: "Plain", Href: "/plain"}},
@@ -1403,6 +1504,7 @@ func TestSidebarEmitsMatchPrefixForActiveLink(t *testing.T) {
 }
 
 func TestSidebarDrawerTriggerMatchesShellTrigger(t *testing.T) {
+	t.Parallel()
 	cfg := ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "Home", Href: "/"}}}
 	trigger := string(ui.SidebarDrawerTrigger(cfg))
 	mustContainS(t, trigger, `class="fui-sidebar__hamburger fui-sidebar__hamburger--persistent"`, `data-cui-open="ui-sidebar-drawer"`, `aria-label="Open navigation"`, `type="button"`)
@@ -1415,6 +1517,7 @@ func TestSidebarDrawerTriggerMatchesShellTrigger(t *testing.T) {
 }
 
 func TestSidebarResolvesCurrentPathFromContext(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithRequestPath(context.Background(), "/settings/security")
 	out := string(component.RenderComponentCtx(ctx, ui.Sidebar(ui.SidebarConfig{
 		Items: []ui.SidebarItem{
@@ -1433,6 +1536,7 @@ var (
 var counterValueRe = regexp.MustCompile(`data-cui-signal="sliceseed\.qty"[^>]*>([^<]*)<`)
 
 func TestCounterSliceStampsTheRequestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	sliceSeedQty.Seed(ctx, 7)
 	out := string(render.SettleIDs(ctx, string(ui.Counter(ui.CounterConfig{Slice: sliceSeedQty, Ctx: ctx}))))
@@ -1445,6 +1549,7 @@ func TestCounterSliceStampsTheRequestSeed(t *testing.T) {
 }
 
 func TestCounterSliceWithoutSeedStampsTheDefault(t *testing.T) {
+	t.Parallel()
 	for name, ctx := range map[string]context.Context{"no ctx": nil, "no value bag": context.Background(), "unseeded bag": store.WithValues(context.Background())} {
 		out := string(ui.Counter(ui.CounterConfig{Slice: sliceSeedQty, Ctx: ctx}))
 		m := counterValueRe.FindStringSubmatch(out)
@@ -1453,6 +1558,7 @@ func TestCounterSliceWithoutSeedStampsTheDefault(t *testing.T) {
 }
 
 func TestTabsSliceSelectsTheRequestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	sliceSeedTab.Seed(ctx, 2)
 	out := string(ui.Tabs(ui.TabsConfig{Slice: sliceSeedTab, Ctx: ctx, Tabs: []ui.TabItem{{Label: "One", Content: "1"}, {Label: "Two", Content: "2"}, {Label: "Three", Content: "3"}}}))
@@ -1464,6 +1570,7 @@ func TestTabsSliceSelectsTheRequestSeed(t *testing.T) {
 }
 
 func TestTabsSliceOutOfRangeSeedPaintsTabZero(t *testing.T) {
+	t.Parallel()
 	for _, seed := range []int{5, 3, -1} {
 		ctx := store.WithValues(context.Background())
 		sliceSeedTab.Seed(ctx, seed)
@@ -1478,6 +1585,7 @@ func TestTabsSliceOutOfRangeSeedPaintsTabZero(t *testing.T) {
 }
 
 func TestSignalToggleSliceStampsTheRequestSeed(t *testing.T) {
+	t.Parallel()
 	ctx := store.WithValues(context.Background())
 	sliceSeedToggle.Seed(ctx, true)
 	out := string(ui.SignalToggle(ui.SignalToggleConfig{Slice: sliceSeedToggle, Ctx: ctx}))
@@ -1489,6 +1597,7 @@ func TestSignalToggleSliceStampsTheRequestSeed(t *testing.T) {
 }
 
 func TestToastHeaderIsASCII(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToastSuccess(rec, "Creación guardada", "日本語 😀", 0)
 	ui.AddToastSuccess(rec, "Segundo ✓", "", 0)
@@ -1502,6 +1611,7 @@ func TestToastHeaderIsASCII(t *testing.T) {
 }
 
 func TestInvalidateHeaderIsASCII(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.InvalidateScreens(rec, "/café")
 	h := rec.Header().Get("X-Gofastr-Invalidate")
@@ -1515,6 +1625,7 @@ func TestInvalidateHeaderIsASCII(t *testing.T) {
 }
 
 func TestAddToastSetsJSONArrayHeader(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Variant: ui.StatusSuccess, Title: "Saved", Body: "Your changes are persisted.", TTL: 5000})
 	h := rec.Header().Get("X-Gofastr-Toast")
@@ -1527,6 +1638,7 @@ func TestAddToastSetsJSONArrayHeader(t *testing.T) {
 }
 
 func TestAddToastAccumulatesMultipleCalls(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Title: "First", Variant: ui.StatusInfo})
 	ui.AddToast(rec, ui.ToastTrigger{Title: "Second", Variant: ui.StatusDanger})
@@ -1543,12 +1655,14 @@ func TestAddToastAccumulatesMultipleCalls(t *testing.T) {
 }
 
 func TestAddToastIgnoresEmptyTitle(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Title: ""})
 	mustTrue(t, rec.Header().Get("X-Gofastr-Toast") == "", "empty-title trigger should not emit a header")
 }
 
 func TestAddToastSuccessSetsHeader(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToastSuccess(rec, "Saved", "All good.", 3000)
 	h := rec.Header().Get("X-Gofastr-Toast")
@@ -1560,6 +1674,7 @@ func TestAddToastSuccessSetsHeader(t *testing.T) {
 }
 
 func TestAddToastErrorIsPersistent(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToastError(rec, "Upload failed", "Retry?")
 	h := rec.Header().Get("X-Gofastr-Toast")
@@ -1568,10 +1683,12 @@ func TestAddToastErrorIsPersistent(t *testing.T) {
 }
 
 func TestToastSlotRendersEmptyContainer(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ui.ToastSlot("site-toasts").Render(), `data-cui-comp="ui-toast-stack"`, `data-cui-toast-stack="site-toasts"`)
 }
 
 func TestToastTemplateCarriesTheKitSkin(t *testing.T) {
+	t.Parallel()
 	tpl, ok := registry.Template(context.Background(), preset.ToastTemplate)
 	fatalIf(t, !ok, "framework/ui registers no toast row template")
 	mustContain(t, tpl, `<template data-hui-toast-dismiss-label="Dismiss: {{title}}"`, `data-hui-toast-template=""`, `data-hui-toast-glyph-success="✓"`, `data-hui-toast-variant-danger="fui-notification--danger"`, `data-hui-toast-tone-warning="Warning"`, `class="fui-toast-stack__item" data-cui-internal="" data-hui-toast-item=""`, `class="fui-notification" data-cui-comp="ui-notification" data-hui-toast=""`, `class="fui-notification__title" data-cui-internal="" data-hui-toast-title=""`, `class="fui-notification__dismiss" data-cui-internal="" data-hui-toast-dismiss="" type="button">×</button>`)
@@ -1583,6 +1700,7 @@ func TestToastTemplateCarriesTheKitSkin(t *testing.T) {
 }
 
 func TestAddToastCarriesAction(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	ui.AddToast(rec, ui.ToastTrigger{Title: "2 deleted", Action: interactive.NewToastAction("Undo", interactive.Post("/api/notes/_bulk").WithBody(`{"ids":["a"]}`))})
 	var list []struct {
@@ -1604,6 +1722,7 @@ func TestAddToastCarriesAction(t *testing.T) {
 }
 
 func TestToggleGroupOptionTypesAreDistinct(t *testing.T) {
+	t.Parallel()
 	kind := func(option any) string {
 		switch option.(type) {
 		case ui.RadioGroupOption:
@@ -1629,6 +1748,7 @@ func waterfallSteps() []ui.WaterfallStep {
 }
 
 func TestWaterfallIsATableOfSteps(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{Label: "Request steps", Steps: waterfallSteps()}))
 	mustContainS(t, h, `<caption class="fui-waterfall__caption">Request steps</caption>`, `<th scope="col">Step</th>`, `>Starts at</th>`, `>Took</th>`, `>Timeline</span></th>`, `<th scope="row" class="fui-waterfall__step fui-waterfall__step--d0"><span class="fui-waterfall__name">GET /orders/{id}</span></th>`, `fui-waterfall__step--d1"><span class="fui-waterfall__name">SELECT</span><span class="fui-waterfall__detail">SELECT id FROM orders</span>`, `<td class="fui-waterfall__num fui-waterfall__start">5 ms</td><td class="fui-waterfall__num">10 ms</td>`, `<td class="fui-waterfall__num fui-waterfall__start">15 ms</td><td class="fui-waterfall__num">5 ms</td>`)
 	mustCount(t, h, `<svg aria-hidden="true"`, 3)
@@ -1636,6 +1756,7 @@ func TestWaterfallIsATableOfSteps(t *testing.T) {
 }
 
 func TestWaterfallBarsSitOnTheSharedAxis(t *testing.T) {
+	t.Parallel()
 	bars := waterfallBar.FindAllStringSubmatch(string(ui.Waterfall(ui.WaterfallConfig{Label: "x", Steps: waterfallSteps()})), -1)
 	want := [][3]string{{"", "0", "1000"}, {"", "250", "500"}, {" fui-waterfall__bar--danger", "750", "250"}}
 	fatalIf(t, len(bars) != len(want), "%d bars, want %d", len(bars), len(want))
@@ -1686,6 +1807,7 @@ func atof(t *testing.T, s string) float64 {
 }
 
 func TestWaterfallEmptyAndRefusals(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{Label: "Request steps"}))
 	failIf(t, !strings.Contains(h, "No steps recorded") || strings.Contains(h, "<table"), "empty waterfall: %s", h)
 	for name, cfg := range map[string]ui.WaterfallConfig{
@@ -1703,11 +1825,13 @@ func TestWaterfallEmptyAndRefusals(t *testing.T) {
 }
 
 func TestWaterfallEscapesText(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{Label: `a"<b>`, Steps: []ui.WaterfallStep{{Label: `<script>x</script>`, Detail: `"><img src=x>`, Dur: time.Second}}}))
 	failIf(t, strings.Contains(h, "<script>") || strings.Contains(h, "<img") || strings.Contains(h, "<b>"), "markup in a label reached the page: %s", h)
 }
 
 func TestWaterfallInteractiveLinksAndSanitization(t *testing.T) {
+	t.Parallel()
 	h := string(ui.Waterfall(ui.WaterfallConfig{
 		Label: "Request steps",
 		Steps: []ui.WaterfallStep{
@@ -1720,6 +1844,7 @@ func TestWaterfallInteractiveLinksAndSanitization(t *testing.T) {
 }
 
 func TestDurationText(t *testing.T) {
+	t.Parallel()
 	for d, want := range map[time.Duration]string{
 		0:                       "0 µs",
 		412 * time.Microsecond:  "412 µs",
@@ -1735,6 +1860,7 @@ func TestDurationText(t *testing.T) {
 }
 
 func TestWaterfallNoteSaysTheToneInWords(t *testing.T) {
+	t.Parallel()
 	out := string(ui.Waterfall(ui.WaterfallConfig{Label: "steps", Steps: []ui.WaterfallStep{
 		{Label: "charge card", Dur: time.Second, Tone: ui.WaterfallDanger, Note: "Failed <b>"},
 		{Label: "render", Dur: time.Second},

@@ -392,12 +392,14 @@ func checkNoJS(t *testing.T, path string) browser {
 }
 
 func TestTheHostStylesWhatIsItsOwn(t *testing.T) {
+	chromedptest.Parallel(t)
 	b, base := newBrowser(t)
 	b.do(chromedp.Navigate(base+"/"), poll(`!!window.__gofastr?.navigate`), run(`window.__gofastr.navigate('/styled')`), poll(`!!document.querySelector('.narrow canvas')?.style.width`),
 		poll(`getComputedStyle(document.querySelector('.narrow')).width + ' ' + getComputedStyle(document.querySelector('.mine')).color + ' ' + getComputedStyle(document.querySelector('.narrow')).display === '60px rgb(0, 128, 0) grid'`))
 }
 
 func TestReplay(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openProbe(t)
 	b.pixels()
 	b.do(run(`(() => { const s = new CSSStyleSheet(); s.replaceSync('canvas { transition: all 60s }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; __gofastr_colorScheme.set('light'); })()`),
@@ -406,6 +408,7 @@ func TestReplay(t *testing.T) {
 }
 
 func TestRedraws(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openProbe(t)
 	for name, ev := range map[string]string{
 		"contextrestored": `c.dispatchEvent(new Event('contextrestored'))`,
@@ -418,10 +421,12 @@ func TestRedraws(t *testing.T) {
 }
 
 func TestForcedColorsKeepTheDrawing(t *testing.T) {
+	chromedptest.Parallel(t)
 	openProbe(t, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "forced-colors", Value: "active"}}})).pixels()
 }
 
 func TestReplayFollowsThePixelRatio(t *testing.T) {
+	chromedptest.Parallel(t)
 	ratio := func(r float64) action {
 		return chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 800 + int64(r), Height: 600, DeviceScaleFactor: r})
 	}
@@ -436,6 +441,7 @@ func TestReplayFollowsThePixelRatio(t *testing.T) {
 }
 
 func TestReplayOfSwappedMarkup(t *testing.T) {
+	chromedptest.Parallel(t)
 	b, base := newBrowser(t)
 	b.do(chromedp.Navigate(base+"/swap"), run(pixelJS), chromedp.Click(chromedp.CSS(`button[data-cui-rpc]`)), poll(drawn))
 	b.pixels()
@@ -444,6 +450,7 @@ func TestReplayOfSwappedMarkup(t *testing.T) {
 }
 
 func TestEveryMethodReplays(t *testing.T) {
+	chromedptest.Parallel(t)
 	source, err := os.ReadFile("canvas_e2e_test.go")
 	if err != nil {
 		t.Fatal(err)
@@ -465,6 +472,7 @@ func TestEveryMethodReplays(t *testing.T) {
 }
 
 func TestWideDrawingFitsThePage(t *testing.T) {
+	chromedptest.Parallel(t)
 	b, base := newBrowser(t, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 375, Height: 700, DeviceScaleFactor: 3, Mobile: true}))
 	var got struct{ Page, View, W, H, Pixels float64 }
 	b.do(chromedp.Navigate(base+"/wide"), poll(`!!document.querySelector('canvas').style.width`),
@@ -475,11 +483,13 @@ func TestWideDrawingFitsThePage(t *testing.T) {
 }
 
 func TestWithoutJavaScript(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := checkNoJS(t, "/")
 	b.eq(`document.querySelector('#probe').innerText.trim() + ' ' + (document.querySelector('canvas').getClientRects().length > 0)`, "Probe false")
 }
 
 func TestDrawingHasNoAxeViolations(t *testing.T) {
+	chromedptest.Parallel(t)
 	tab, cancel := chromedp.NewContext(axetest.NewBrowser(t))
 	defer cancel()
 	b := browser{t, tab}
@@ -488,6 +498,7 @@ func TestDrawingHasNoAxeViolations(t *testing.T) {
 }
 
 func TestTransitionMovesMarksAndLinks(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	var lefts []float64
 	b.do(swapSlide(slide(180, "", canvas.Rect{})),
@@ -508,6 +519,7 @@ func TestTransitionMovesMarksAndLinks(t *testing.T) {
 }
 
 func TestTransitionStartsFromWhatIsShown(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	var lefts []float64
 	b.do(swapSlide(slide(180, "", canvas.Rect{})), poll(leftJS+` > 30`),
@@ -519,6 +531,7 @@ func TestTransitionStartsFromWhatIsShown(t *testing.T) {
 }
 
 func TestTransitionStartsFromADrawingWithNone(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	var left float64
 	b.do(swapSlide(slide(180, "at once", canvas.Rect{})), chromedptest.EvalInto(`(() => { `+swapJS(slide(60, "", canvas.Rect{}))+`; return `+leftJS+`; })()`, &left))
@@ -528,6 +541,7 @@ func TestTransitionStartsFromADrawingWithNone(t *testing.T) {
 }
 
 func TestADrawingThatLeftIsFreed(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(`window.left = new WeakRef(document.querySelector('#slide canvas'))`),
 		swapSlide(canvas.Render(canvas.Config{Width: 20, Height: 20, Label: "Another", ID: "another", Draw: func(*canvas.Context) {}})),
@@ -536,6 +550,7 @@ func TestADrawingThatLeftIsFreed(t *testing.T) {
 }
 
 func TestColumnsReplay(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(swapSlide(canvas.Render(canvas.Config{Width: 200, Height: 100, Label: "Points", Draw: func(c *canvas.Context) {
 		gap := math.NaN()
@@ -569,6 +584,7 @@ func TestColumnsReplay(t *testing.T) {
 }
 
 func TestTransitionJumps(t *testing.T) {
+	chromedptest.Parallel(t)
 	reduce := chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}})
 	for name, tc := range map[string]struct {
 		before []action
@@ -585,6 +601,7 @@ func TestTransitionJumps(t *testing.T) {
 }
 
 func TestDragSelectsAcrossAnUpdate(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	b.do(mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40), poll(`!document.querySelector('.canvas-area > span').hidden`),
@@ -594,6 +611,7 @@ func TestDragSelectsAcrossAnUpdate(t *testing.T) {
 }
 
 func TestDragCrossesAFrame(t *testing.T) {
+	chromedptest.Parallel(t)
 	for name, between := range map[string]action{"with an update": swapSlide(slide(0, "", canvas.Rect{})), "with none": chromedp.Sleep(0)} {
 		t.Run(name, func(t *testing.T) {
 			b := openSlide(t)
@@ -605,6 +623,7 @@ func TestDragCrossesAFrame(t *testing.T) {
 }
 
 func TestADragIsNotAClick(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(`(() => { const r = document.querySelector('#region'), h = document.createElement('details'); r.replaceWith(h); h.appendChild(document.createElement('summary')).append(r); window.clicks = 0; h.addEventListener('click', () => clicks++); })()`))
 	x, y := b.origin()
@@ -616,6 +635,7 @@ func TestADragIsNotAClick(t *testing.T) {
 }
 
 func TestAPressIsNotASelection(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	b.do(mouse(pressed, x+60, y+80), mouse(moved, x+62, y+81), mouse(released, x+62, y+81))
@@ -624,6 +644,7 @@ func TestAPressIsNotASelection(t *testing.T) {
 }
 
 func TestKeysSelect(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight, chromedp.KeyModifiers(chromedp.ModifierCtrl)), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowDown),
 		chromedp.KeyEvent(kb.ArrowRight, chromedp.KeyModifiers(chromedp.ModifierShift)), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 42 44 20'`), chromedp.KeyEvent(kb.Escape))
@@ -632,6 +653,7 @@ func TestKeysSelect(t *testing.T) {
 }
 
 func TestTheServersAreaIsShown(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	const mark = `(() => { const s = document.querySelector('.canvas-area > span'); return s.hidden ? '' : s.style.left + ' ' + s.style.width; })()`
 	b.do(swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), poll(mark+` === '10% 20%'`), swapSlide(slide(0, "", canvas.Rect{})))
@@ -639,11 +661,13 @@ func TestTheServersAreaIsShown(t *testing.T) {
 }
 
 func TestKeysMoveTheServersArea(t *testing.T) {
+	chromedptest.Parallel(t)
 	openSlide(t).do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
 		swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '24 10 40 40'`))
 }
 
 func TestLinksAreReachable(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.Tab), poll(`document.activeElement.tagName === 'A'`),
 		poll(`[...document.querySelectorAll('[role="tooltip"]')].some((e) => e.checkVisibility() && getComputedStyle(e).opacity === '1')`))
@@ -652,12 +676,14 @@ func TestLinksAreReachable(t *testing.T) {
 }
 
 func TestLinksWithoutJavaScript(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := checkNoJS(t, "/slide")
 	b.eq(`(() => { const s = getComputedStyle(document.querySelector('.canvas-link')); return s.position + ' ' + s.textIndent + ' ' + document.querySelector('.canvas-area').checkVisibility(); })()`, "static 0px false")
 	wantContains(t, b.ask(`document.querySelector('#slide').innerText`), "Slide", "Bar at 0")
 }
 
 func TestWhatIsOverADrawingStaysOnIt(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(`document.querySelector('#region').style.cssText = 'display:grid;height:400px;width:600px'; document.querySelector('#slide').style.cssText = 'max-inline-size:none;inline-size:auto;padding:20px 30px'`))
 	b.eq(`['canvas', '.canvas-area', '[data-fui-canvas-box]'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(), root = document.querySelector('#slide').getBoundingClientRect(); return [r.x - root.x, r.y - root.y, r.width, r.height].join(' '); }).join(', ')`, "30 20 200 100, 30 20 200 100, 30 20 20 20")
@@ -665,6 +691,7 @@ func TestWhatIsOverADrawingStaysOnIt(t *testing.T) {
 }
 
 func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	press := func(k string) string {
 		return `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '` + k + `', bubbles: true }));`
@@ -675,6 +702,7 @@ func TestAnAnswerSurvivesAnUpdate(t *testing.T) {
 }
 
 func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight))
 	b.eq(markJS, "42% 40% 20% 20%")
@@ -683,6 +711,7 @@ func TestAnUnsentBoxSurvivesAnUpdate(t *testing.T) {
 }
 
 func TestAnUnsentBoxSurvivesInAModal(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openWidget(t, "/modal")
 	b.do(poll(`document.activeElement.id === 'slide-select'`), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowRight), swapSlide(slide(0, "", canvas.Rect{})))
 	b.eq(markJS+` + ' ' + document.activeElement.id`, "42% 40% 20% 20% slide-select")
@@ -692,6 +721,7 @@ func TestAnUnsentBoxSurvivesInAModal(t *testing.T) {
 }
 
 func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t, focusOn)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), run(`document.querySelector('main a').focus()`))
 	b.eq(markJS, "40% 40% 20% 20%")
@@ -702,6 +732,7 @@ func TestAnUnsentBoxGoesWhenTheReaderLeaves(t *testing.T) {
 }
 
 func TestAPressLeavesTheServersArea(t *testing.T) {
+	chromedptest.Parallel(t)
 	area := func(x float64) render.HTML { return slide(0, "", canvas.Rect{X: x, Y: 10, W: 40, H: 40}) }
 	for name, tc := range map[string]struct{ before, after []action }{
 		"no move":            {nil, []action{mouse(released, 150, 80)}},
@@ -718,6 +749,7 @@ func TestAPressLeavesTheServersArea(t *testing.T) {
 }
 
 func TestALostDragLeavesTheUnsentBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t, focusOn)
 	x, y := b.origin()
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+90), hover(x+120, y+90), swapSlide(slide(0, "", canvas.Rect{})))
@@ -725,6 +757,7 @@ func TestALostDragLeavesTheUnsentBox(t *testing.T) {
 }
 
 func TestALostDragWithNoDrawing(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	b.do(run(`window.failed = []; addEventListener('error', (e) => failed.push(e.message))`),
@@ -734,6 +767,7 @@ func TestALostDragWithNoDrawing(t *testing.T) {
 }
 
 func TestAnotherPointerEndsTheDrag(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}))
 	x, y := b.origin()
 	b.do(swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40})), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40),
@@ -742,6 +776,7 @@ func TestAnotherPointerEndsTheDrag(t *testing.T) {
 }
 
 func TestOneFormWaits(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`),
 		chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '84 40 40 20'`))
@@ -751,6 +786,7 @@ func TestOneFormWaits(t *testing.T) {
 }
 
 func TestAnAnswerCanReplaceItsDrawing(t *testing.T) {
+	chromedptest.Parallel(t)
 	b, base := newBrowser(t, focusOn)
 	chart := selChart("chart", "rows", canvas.Rect{}, interactive.OpenWidget("dialog"))
 	b.do(chromedp.Navigate(base+"/modal"), poll(`!!window.__gofastr?._html`),
@@ -759,10 +795,12 @@ func TestAnAnswerCanReplaceItsDrawing(t *testing.T) {
 }
 
 func TestTheRequestModuleComesWithTheDrawing(t *testing.T) {
+	chromedptest.Parallel(t)
 	openSlide(t).do(poll(`!!window.__gofastr.loadedModules.rpc`))
 }
 
 func TestAFormGoesWithItsDrawing(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	const state = `[document.querySelectorAll('form').length, location.pathname, ` + rowsJS + `].join(' ')`
@@ -781,6 +819,7 @@ func runWaiting(t *testing.T, body render.HTML, script, want string) {
 }
 
 func TestABoxOnItsWay(t *testing.T) {
+	chromedptest.Parallel(t)
 	area := canvas.Rect{X: 20, Y: 10, W: 40, H: 40}
 	for name, tc := range map[string]struct{ signal, do, want string }{
 		"taken":                            {"others", `await send('a'); log(); key('b', 'ArrowDown'); log(); await done(200); log()`, "12% 10%, 12% 10%, 12% 10%"},
@@ -809,6 +848,7 @@ func TestABoxOnItsWay(t *testing.T) {
 }
 
 func TestAnAnswerIsReadToItsEnd(t *testing.T) {
+	chromedptest.Parallel(t)
 	const answer = `let body; const text = new ReadableStream({ start(c) { body = c; } }), a = document.querySelector('#a').parentElement; await send('a'); open.pop()(new Response(text, { headers: { 'Content-Type': 'text/plain' } })); await wait(20);`
 	const end = `body.enqueue(new TextEncoder().encode('all of it')); body.close(); await wait(50); out.push(document.querySelector('#rows').textContent);`
 	body := ui.Stack(ui.StackConfig{}, html.Div(html.DivConfig{}, selChart("a", "rows", canvas.Rect{})), html.Div(html.DivConfig{}, selChart("b", "others", canvas.Rect{})))
@@ -822,12 +862,14 @@ func TestAnAnswerIsReadToItsEnd(t *testing.T) {
 }
 
 func TestEscapeTakesBackABoxOnItsWay(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea+`;for (const key of ['ArrowRight', 'Enter', 'Escape']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`), poll(rowsJS+` === '0 0 0 0'`))
 	b.eq(markJS, "none")
 }
 
 func TestADrawingInAForm(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	field := func(n string) render.HTML { return render.VoidTag("input", map[string]string{"name": n, "value": n}) }
 	b.do(swapSlide(render.Tag("form", map[string]string{"id": "host"}, field("before"), slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 40}), field("after"))),
@@ -836,6 +878,7 @@ func TestADrawingInAForm(t *testing.T) {
 }
 
 func TestAThinBoxGrowsOneWay(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(swapSlide(slide(0, "", canvas.Rect{X: 20, Y: 10, W: 40, H: 1})), run(focusArea),
 		chromedp.KeyEvent(kb.ArrowRight, chromedp.KeyModifiers(chromedp.ModifierShift)), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` !== ''`))
@@ -843,6 +886,7 @@ func TestAThinBoxGrowsOneWay(t *testing.T) {
 }
 
 func TestOnlyItsKeysAreTaken(t *testing.T) {
+	chromedptest.Parallel(t)
 	openSlide(t).eq(`(() => {
 		const area = document.querySelector('.canvas-area'); let heard = 0; document.addEventListener('keydown', () => heard++);
 		const taken = (key, more) => +!area.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
@@ -853,6 +897,7 @@ func TestOnlyItsKeysAreTaken(t *testing.T) {
 }
 
 func TestAPopoverStaysOpen(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openWidget(t, "/popover")
 	b.do(run(`window.clicks = []; addEventListener('click', (e) => clicks.push(e.target.id))`))
 	const st = openJS + ` + ' ' + ` + markJS + ` + ' ' + clicks.splice(0)`
@@ -869,6 +914,7 @@ func TestAPopoverStaysOpen(t *testing.T) {
 }
 
 func TestAFlatDragMarksAThinArea(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	b.do(mouse(pressed, x+60, y+80), mouse(moved, x+140, y+80), mouse(released, x+140, y+80), poll(rowsJS+` === '60 80 80 1'`),
@@ -876,6 +922,7 @@ func TestAFlatDragMarksAThinArea(t *testing.T) {
 }
 
 func TestEscapeEndsADrag(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	b.do(run(`window.failed = []; addEventListener('error', (e) => failed.push(e.message))`),
@@ -884,6 +931,7 @@ func TestEscapeEndsADrag(t *testing.T) {
 }
 
 func TestEscapeClearsWhatWasSent(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Escape), chromedp.Sleep(200*time.Millisecond))
 	b.eq(markJS+` + `+rowsJS, "none")
@@ -895,6 +943,7 @@ func TestEscapeClearsWhatWasSent(t *testing.T) {
 }
 
 func TestKeysSayWhereTheBoxIs(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	const said = `document.querySelector('#slide [role="status"]').textContent`
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.ArrowDown))
@@ -904,6 +953,7 @@ func TestKeysSayWhereTheBoxIs(t *testing.T) {
 }
 
 func TestFocusStaysWhereTheReaderPutIt(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t, focusOn)
 	const focus = `document.activeElement.id || document.activeElement.tagName`
 	b.do(run(focusArea), run(`document.querySelector('#region').textContent = ''`), chromedp.Sleep(50*time.Millisecond), swapSlide(slide(0, "", canvas.Rect{})))
@@ -916,6 +966,7 @@ func TestFocusStaysWhereTheReaderPutIt(t *testing.T) {
 }
 
 func TestABoxStaysOnItsPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	nav := func(page, id string) {
 		b.do(run(`window.left = document.querySelector('canvas'); window.__gofastr.navigate('`+page+`')`),
@@ -931,6 +982,7 @@ func TestABoxStaysOnItsPage(t *testing.T) {
 }
 
 func TestFormsGoWithTheirPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), chromedp.KeyEvent(kb.Enter), poll(rowsJS+` === '80 40 40 20'`))
 	b.eq(`document.querySelectorAll('body > form').length`, "1")
@@ -939,12 +991,14 @@ func TestFormsGoWithTheirPage(t *testing.T) {
 }
 
 func TestAPopoverKeepsNoBoxOfAnotherPage(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openWidget(t, "/popover")
 	b.do(run(focusArea), chromedp.KeyEvent(kb.ArrowRight), run(`window.__gofastr.navigate('/every')`), poll(`!!document.querySelector('#every canvas')?.style.width`))
 	b.eq(openJS+` + ' ' + `+markJS, "true none")
 }
 
 func TestEachDrawingGetsItsAnswer(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	const mark = `;for (const key of ['ArrowRight', 'Enter']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));`
 	second := `;document.querySelector('#second-select').focus()` + mark
@@ -955,6 +1009,7 @@ func TestEachDrawingGetsItsAnswer(t *testing.T) {
 }
 
 func TestADragStaysOnItsDrawing(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	b.do(swapSlide(both(canvas.Rect{})), mouse(pressed, x+60, y+80), mouse(moved, x+100, y+40),
@@ -963,6 +1018,7 @@ func TestADragStaysOnItsDrawing(t *testing.T) {
 }
 
 func TestASecondDrawingTakesTheBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	const hidden = `[...document.querySelectorAll('.canvas-area > span')].map((s) => s.hidden).join(' ')`
 	focusSecond := run(`document.querySelector('#second-select').focus()`)
 	openSlide(t).do(swapSlide(both(canvas.Rect{})), run(focusArea), chromedp.KeyEvent(kb.ArrowRight), focusSecond, chromedp.KeyEvent(kb.Shift), poll(hidden+` === 'false true'`),
@@ -974,6 +1030,7 @@ func TestASecondDrawingTakesTheBox(t *testing.T) {
 }
 
 func TestTouch(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}))
 	b.do(run(`document.querySelector('main').style.minHeight = '3000px'`))
 	x, y := b.origin()
@@ -989,6 +1046,7 @@ func TestTouch(t *testing.T) {
 }
 
 func TestASecondFingerMarksNothing(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t, chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 2}))
 	x, y := b.origin()
 	fingers := func(kind input.DispatchTouchEventType, pts ...*input.TouchPoint) action {
@@ -1004,6 +1062,7 @@ func TestASecondFingerMarksNothing(t *testing.T) {
 }
 
 func TestOnlyTheMainButtonMarks(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	x, y := b.origin()
 	right := func(k input.DispatchMouseEventType, x, y float64) action {
@@ -1014,6 +1073,7 @@ func TestOnlyTheMainButtonMarks(t *testing.T) {
 }
 
 func TestLabelsSitWhereTheyAreAligned(t *testing.T) {
+	chromedptest.Parallel(t)
 	b := openSlide(t)
 	for _, tc := range []struct {
 		align         canvas.Align

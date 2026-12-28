@@ -528,6 +528,19 @@ func TestLanguageAdapterAdversarialRound2(t *testing.T) {
 	if !slices.Equal(pySpans, wantPy) {
 		t.Fatalf("Python multiline FuncSpans = %+v, want %+v", pySpans, wantPy)
 	}
+	nested := []byte("class Outer:\n    class Inner:\n        def a(self):\n            pass\n        class Deep:\n            def c(self):\n                pass\n    def b(self):\n        pass\ndef free():\n    pass\n")
+	wantNested := []FuncSpan{
+		{Name: "Outer", Start: 1, End: 9},
+		{Name: "Inner", Start: 2, End: 7},
+		{Name: "Inner.a", Start: 3, End: 4},
+		{Name: "Deep", Start: 5, End: 7},
+		{Name: "Deep.c", Start: 6, End: 7},
+		{Name: "Outer.b", Start: 8, End: 9},
+		{Name: "free", Start: 10, End: 11},
+	}
+	if got := py.FuncSpans("a.py", nested); !slices.Equal(got, wantNested) {
+		t.Fatalf("Python nested class FuncSpans = %+v, want %+v", got, wantNested)
+	}
 	pyFields, _ := py.APISurface(TriggerStructField, pySrc)
 	if !strings.Contains(pyFields, "AuthService.issuer:str") {
 		t.Fatalf("Python multiline class fields missing: %q", pyFields)

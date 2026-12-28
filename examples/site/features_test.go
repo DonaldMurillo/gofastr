@@ -199,6 +199,7 @@ func checkHomeRuntimeDemoAtWidth(t *testing.T, base string, width int64) {
 }
 
 func TestE2EHomeRuntimeDemo(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, width := range []int64{320, 390} {
@@ -426,6 +427,7 @@ func TestDocMarkdownUnknownTopic404(t *testing.T) {
 }
 
 func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)
@@ -1109,6 +1111,7 @@ func TestStepsOfAKindAreNumbered(t *testing.T) {
 }
 
 func TestE2E_Workflow(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)

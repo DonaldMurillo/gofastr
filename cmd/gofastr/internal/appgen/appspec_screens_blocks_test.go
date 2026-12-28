@@ -238,6 +238,7 @@ func TestHTMLImportIgnoresCopy(t *testing.T) {
 }
 
 func TestAppShellFooterAndAuthSubmit(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Shell", Module: "example.com/shell", DBDriver: "sqlite", DBURL: "shell.db",
 			Auth: appspec.AppSpecAuth{Enabled: true}, ThemeDark: map[string]string{"primary": "#a5b4fc"}},
@@ -271,11 +272,13 @@ func renderScreen(t *testing.T, file string, entities []framework.EntityDeclarat
 var widgetsEntity = []framework.EntityDeclaration{{Name: "widgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}, {Name: "kind", Type: "string"}}}}
 
 func TestEmptyScreenDrawsItsTitleAsTheH1(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_blank.go", nil, appspec.AppSpecScreen{Name: "blank", Route: "/blank", Title: "Blank"})
 	assertContains(t, src, "html.Heading(html.HeadingConfig{Level: 1}, ")
 }
 
 func TestStatSourceCheckPanicsAtBoot(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_home.go", widgetsEntity, appspec.AppSpecScreen{Name: "home", Route: "/", Body: []appspec.AppSpecBlock{
 		{Kind: "stat_card", Props: map[string]any{"label": "Widgets", "source": map[string]any{"entity": "widgets", "agg": "count"}}},
 	}})
@@ -283,6 +286,7 @@ func TestStatSourceCheckPanicsAtBoot(t *testing.T) {
 }
 
 func TestCrudFileMountsInAuthoredOrder(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_widgets_crud.go", widgetsEntity,
 		appspec.AppSpecScreen{Name: "widgets", Route: "/widgets", Body: []appspec.AppSpecBlock{{Kind: "entity_list", Entity: "widgets"}}},
 		appspec.AppSpecScreen{Name: "widget_detail", Route: "/widgets/{id}", Body: []appspec.AppSpecBlock{{Kind: "entity_detail", Entity: "widgets"}}},
@@ -294,6 +298,7 @@ func TestCrudFileMountsInAuthoredOrder(t *testing.T) {
 }
 
 func TestListTitleLevelFollowsTheH1Before(t *testing.T) {
+	t.Parallel()
 	list := appspec.AppSpecBlock{Kind: "entity_list", Entity: "widgets", Text: "All widgets"}
 	under := renderScreen(t, "screen_widgets_crud.go", widgetsEntity, appspec.AppSpecScreen{Name: "widgets", Route: "/widgets", Body: []appspec.AppSpecBlock{
 		{Kind: "page_header", Props: map[string]any{"title": "Widgets"}}, list,
@@ -304,6 +309,7 @@ func TestListTitleLevelFollowsTheH1Before(t *testing.T) {
 }
 
 func TestStackAxisOnlyWhenSet(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_home.go", nil, appspec.AppSpecScreen{Name: "home", Route: "/", Body: []appspec.AppSpecBlock{
 		{Kind: "page_header", Props: map[string]any{"title": "Home"}},
 		{Kind: "stack", Children: []appspec.AppSpecBlock{{Kind: "divider"}}},
@@ -313,6 +319,7 @@ func TestStackAxisOnlyWhenSet(t *testing.T) {
 }
 
 func TestSectionGridOnlyForCards(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_home.go", nil, appspec.AppSpecScreen{Name: "home", Route: "/", Body: []appspec.AppSpecBlock{
 		{Kind: "page_header", Props: map[string]any{"title": "Home"}},
 		{Kind: "section", Props: map[string]any{"heading": "Cards"}, Children: []appspec.AppSpecBlock{{Kind: "card"}, {Kind: "stat_card"}}},
@@ -385,6 +392,7 @@ func TestUndescribedScreenGetsItsWidgetScript(t *testing.T) {
 }
 
 func TestDrawerOnlyOverTheListItSitsUnder(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:      appspec.AppSpecApp{Name: "Shop", Module: "example.com/shop", APIPrefix: "api"},
 		Entities: []framework.EntityDeclaration{{Name: "widgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}}},
@@ -402,6 +410,7 @@ func TestDrawerOnlyOverTheListItSitsUnder(t *testing.T) {
 }
 
 func TestScreenWithNoGoNameIsLeftOut(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Odd", Module: "example.com/odd"},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}, {Name: "9lives", Route: "/nine"}},
@@ -412,6 +421,7 @@ func TestScreenWithNoGoNameIsLeftOut(t *testing.T) {
 }
 
 func TestCrudScreenWithNoGoNameIsLeftOut(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:      appspec.AppSpecApp{Name: "Odd", Module: "example.com/odd", APIPrefix: "api"},
 		Entities: []framework.EntityDeclaration{{Name: "widgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}}},
@@ -426,6 +436,7 @@ func TestCrudScreenWithNoGoNameIsLeftOut(t *testing.T) {
 }
 
 func TestHTMLImportIgnoresStringsThatNameIt(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Mention", Module: "example.com/mention"},
 		Screens: []appspec.AppSpecScreen{{Name: "docs", Route: "/docs", Body: []appspec.AppSpecBlock{
@@ -444,6 +455,7 @@ func loadH1Spec(t *testing.T, screens string) map[string]string {
 }
 
 func TestScreenWithNoH1GetsPageHeader(t *testing.T) {
+	t.Parallel()
 	const header = "ui.PageHeader(ui.PageHeaderConfig{Title: "
 	for _, tc := range []struct {
 		name, body string
@@ -474,6 +486,7 @@ func TestScreenWithNoH1GetsPageHeader(t *testing.T) {
 }
 
 func TestListAfterH3KeepsH1(t *testing.T) {
+	t.Parallel()
 	src := loadH1Spec(t, "  - name: tickets\n    route: /tickets\n    body:\n      - kind: heading\n        props:\n          level: 3\n          text: Queue\n      - kind: entity_list\n        entity: tickets\n        text: Tickets\n        fields: [subject]\n")["screen_tickets_crud.go"]
 	if !regexp.MustCompile(`\.Heading\([^,]+, 1\)`).MatchString(src) {
 		t.Fatalf("list title is not level 1:\n%s", src)
@@ -481,6 +494,7 @@ func TestListAfterH3KeepsH1(t *testing.T) {
 }
 
 func TestAuthScreensMountWithDescription(t *testing.T) {
+	t.Parallel()
 	login := appspec.AppSpecScreen{Name: "login", Route: "/login", Title: "Sign in", Description: "Sign in to your account.", Body: []appspec.AppSpecBlock{{Kind: "login_form"}}}
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Auth: appspec.AppSpecAuth{Enabled: true}}, Screens: []appspec.AppSpecScreen{login}}
 	for _, tc := range []struct {

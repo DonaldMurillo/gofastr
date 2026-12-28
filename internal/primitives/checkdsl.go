@@ -5805,10 +5805,7 @@ func (w *callOrderWalker) walkClauses(label string, body *ast.BlockStmt, tagless
 		w.walkOneSwitchClause(item, st, sync)
 	}
 	w.finalizeSwitchState(st, target, afterHeadersEnv, afterHeadersDef)
-	if st.hasDefault && st.allSeen {
-		return true
-	}
-	return afterHeaders
+	return st.allSeen && (st.hasDefault || afterHeaders)
 }
 
 func (w *callOrderWalker) evalOrderSwitchHeaders(body *ast.BlockStmt, tagless, seen, sync bool) ([]orderSwitchClause, bool, *localEnv, *callOrderDeferStack, bool) {

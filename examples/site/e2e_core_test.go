@@ -196,6 +196,7 @@ func TestE2EInteractive_NetworkErrorFeedback(t *testing.T) {
 }
 
 func TestE2EInteractive_LoadingState(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
 	const btn = `document.querySelector('button[data-cui-rpc="/__site/interactive/counter"]')`
@@ -431,6 +432,7 @@ func TestE2EHomeAdaptsAtTabletAndPhoneWidths(t *testing.T) {
 }
 
 func TestE2EPhoneHeaderDocsAndSearch(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	check := func(t *testing.T, base, philosophy, search string) {
 		t.Helper()
@@ -909,6 +911,7 @@ var interactiveSlugs = []string{
 }
 
 func TestE2E_InteractiveComponents_NoConsoleErrors(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, slug := range interactiveSlugs {
@@ -993,6 +996,7 @@ func checkToggleThumbMoves(t *testing.T, base string) {
 }
 
 func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	t.Run("no-horizontal-overflow", func(t *testing.T) { checkInteractiveNoOverflow(t, base) })
@@ -1017,6 +1021,7 @@ func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
 }
 
 func TestE2E_ScrollRevealAnimates(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	const sel = `#guide-reveal-resilient`
 	base, ctx := siteE2EServer(t), siteBrowserCtx(t)
@@ -1072,6 +1077,7 @@ func optimisticVisit(t *testing.T, path string) (context.Context, string, *conso
 }
 
 func TestE2E_Optimistic_InlineEdit_SuccessAndRollback(t *testing.T) {
+	chromedptest.Parallel(t)
 	ctx, _, sink := optimisticVisit(t, "/components/optimisticinlineedit")
 	const okBtn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/edit/ok"]')`
 	const failBtn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/edit/fail"]')`

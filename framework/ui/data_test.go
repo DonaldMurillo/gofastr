@@ -44,6 +44,7 @@ func TestAnimatedCounterExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestChipsKeepTheirWidth(t *testing.T) {
+	t.Parallel()
 	thm := style.DefaultTheme()
 	for _, name := range []string{"ui-tag", "ui-badge"} {
 		var css string
@@ -73,6 +74,7 @@ func chain(depth int) []Comment {
 }
 
 func TestCommentThreadNestsReplies(t *testing.T) {
+	t.Parallel()
 	h := string(CommentThread(CommentThreadConfig{Label: "Comments", Comments: chain(6)}))
 	if !strings.HasPrefix(h, `<ul `) || !strings.Contains(h, `aria-label="Comments"`) {
 		t.Fatalf("root is not a labelled list:\n%s", h)
@@ -86,21 +88,25 @@ func TestCommentThreadNestsReplies(t *testing.T) {
 }
 
 func TestCommentThreadKeepsCallerMarkup(t *testing.T) {
+	t.Parallel()
 	h := string(CommentThread(CommentThreadConfig{Label: "Comments", Comments: []Comment{{ID: "c1", Byline: render.HTML(`<a href="/user/ada">ada</a>`), Body: render.HTML(`<p>one</p><p>two</p>`)}}}))
 	mustContainS(t, h, `id="c1"`, `<a href="/user/ada">ada</a>`, `<p>one</p><p>two</p>`)
 	mustNotContainS(t, h, "fui-comment-thread__replies")
 }
 
 func TestCommentThreadRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { CommentThread(CommentThreadConfig{Comments: chain(1)}) })
 }
 
 func TestCommentThreadSheetUsesTokens(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&commentThreadStyle)
 	mustContainS(t, css, "--ui-comment-thread-indent", "var(--color-border", "@container", "overflow-wrap: anywhere")
 }
 
 func TestCommentThreadKeepsListRole(t *testing.T) {
+	t.Parallel()
 	h := string(CommentThread(CommentThreadConfig{Label: "Comments", Comments: chain(3)}))
 	mustCount(t, h, `role="list"`, 3)
 	h = string(CommentThread(CommentThreadConfig{Label: "Comments", Comments: chain(1), ExtraAttrs: html.Attrs{"role": "feed"}}))
@@ -108,24 +114,28 @@ func TestCommentThreadKeepsListRole(t *testing.T) {
 }
 
 func TestCounterBasic(t *testing.T) {
+	t.Parallel()
 	result := Counter(CounterConfig{SignalName: "qty"})
 	s := string(result)
 	mustContainS(t, s, `data-cui-signal-inc="qty"`, `data-cui-signal-inc="qty:-1"`, `data-cui-signal="qty"`)
 }
 
 func TestCounterWithStep(t *testing.T) {
+	t.Parallel()
 	result := Counter(CounterConfig{SignalName: "score", Step: 5})
 	s := string(result)
 	mustContainS(t, s, `data-cui-signal-inc="score:5"`, `data-cui-signal-inc="score:-5"`)
 }
 
 func TestCounterRendersInitialZero(t *testing.T) {
+	t.Parallel()
 	result := Counter(CounterConfig{SignalName: "count"})
 	s := string(result)
 	mustContainS(t, s, ">0<")
 }
 
 func TestCounterMissingSignalName(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		fatalIf(t, r == nil, "expected panic for empty SignalName")
@@ -135,11 +145,13 @@ func TestCounterMissingSignalName(t *testing.T) {
 }
 
 func TestCounterRegistersCSS(t *testing.T) {
+	t.Parallel()
 	css := counterStyle.Entry().CSSFor(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="fui-counter"]`, ".fui-counter__btn", ".fui-counter__value")
 }
 
 func TestCounterCarriesCompMarker(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Counter(CounterConfig{SignalName: "qty"}), `data-cui-comp="fui-counter"`)
 }
 
@@ -151,15 +163,18 @@ func resultFromPanic(r any) string {
 }
 
 func TestCounterExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := Counter(CounterConfig{SignalName: "qty", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "root")
 }
 
 func TestCounterLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Counter(CounterConfig{SignalName: "seats", Label: "Seat count"}), `aria-label="Seat count"`)
 }
 
 func TestEmptyTableDrawsNoSelectAll(t *testing.T) {
+	t.Parallel()
 	cols := []Column{{Key: "pick", SelectAll: "ids", Fit: true}, {Key: "name", Header: "Name"}}
 	empty := string(DataTableRows(DataTableConfig{}, cols, nil))
 	mustNotContainS(t, empty, "data-hui-table-select-all")
@@ -167,6 +182,7 @@ func TestEmptyTableDrawsNoSelectAll(t *testing.T) {
 }
 
 func TestDataTableMatchesPrebuiltRows(t *testing.T) {
+	t.Parallel()
 	type invoice struct{ customer, amount string }
 	items := []invoice{{"North & Pier", "$85"}, {"<Juniper>", "$500"}}
 	cfg := DataTableConfig{
@@ -195,6 +211,7 @@ func TestDataTableMatchesPrebuiltRows(t *testing.T) {
 }
 
 func TestDataTableReservesExplicitKeys(t *testing.T) {
+	t.Parallel()
 	text := func(value string) string { return value }
 	columns := []ColumnOf[string]{
 		TextColumn(Column{Header: "Name"}, text),
@@ -206,6 +223,7 @@ func TestDataTableReservesExplicitKeys(t *testing.T) {
 }
 
 func TestDataTableChecksColumnsBeforeFirstRow(t *testing.T) {
+	t.Parallel()
 	var empty []string
 	text := func(value string) string { return value }
 	wantPanicNaming(t, "Key", func() {
@@ -218,29 +236,35 @@ func TestDataTableChecksColumnsBeforeFirstRow(t *testing.T) {
 }
 
 func TestDataTableRequiresColumns(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { DataTableRows(DataTableConfig{}, nil, []Row{{}}) })
 }
 
 func TestDataTableColumnRequiresKey(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { DataTableRows(DataTableConfig{}, []Column{{Header: "x"}}, nil) })
 }
 
 func TestSortableEmptyHeaderAriaLabel(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "price", Header: "", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"price": render.Text("9")}}}))
 	mustContainS(t, h, `aria-label="Sort by price"`)
 }
 
 func TestDataTableActionsColumnEmptyHeaderOK(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}, {Key: "actions", Header: "", Align: "end"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice"), "actions": render.Text("✎")}}}))
 	mustContainS(t, h, "Alice")
 }
 
 func TestDataTableRowHeader(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "price", Header: "Price"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "price": render.Text("9")}}}))
 	mustContainS(t, h, `role="columnheader" scope="col"`, `<th data-label="Name" role="rowheader" scope="row">Ada</th>`, `<td data-label="Price" role="cell">9</td>`)
 }
 
 func TestDataTableSortableDefaultsSortParams(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
 	q := sortAnchorQuery(t, h)
 	mustEq(t, q.Get("sort"), "name")
@@ -248,16 +272,19 @@ func TestDataTableSortableDefaultsSortParams(t *testing.T) {
 }
 
 func TestDataTableEmptyStateRenders(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}}, nil))
 	mustContainS(t, h, `class="fui-data-table is-empty"`, "<table", "<thead", ">Name<", `"fui-empty-state`, "No results")
 }
 
 func TestDataTableEmptyStateUsesProvidedConfig(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Empty: EmptyStateConfig{Title: "No customers yet", Description: "Try inviting one."}}, []Column{{Key: "name", Header: "Name"}}, nil))
 	mustContainS(t, h, "No customers yet", "Try inviting one.")
 }
 
 func TestDataTableRendersHeadersAndRows(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}, {Key: "email", Header: "Email"}}, []Row{
 		{Cells: map[string]render.HTML{"name": render.Text("Alice"), "email": render.Text("a@x.com")}},
 		{Cells: map[string]render.HTML{"name": render.Text("Bob"), "email": render.Text("b@x.com")}},
@@ -266,6 +293,7 @@ func TestDataTableRendersHeadersAndRows(t *testing.T) {
 }
 
 func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
 	mustContainS(t, h, `<a class="fui-data-table__sort"`)
 	q := sortAnchorQuery(t, h)
@@ -274,6 +302,7 @@ func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
 }
 
 func TestDataTableActiveSortFlipsDirection(t *testing.T) {
+	t.Parallel()
 	hAsc := string(DataTableRows(DataTableConfig{SortBy: "name", SortDir: SortAsc}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	mustContainS(t, hAsc, `aria-sort="ascending"`)
 	if q := sortAnchorQuery(t, hAsc); q.Get("dir") != "desc" {
@@ -296,6 +325,7 @@ func TestDataTableActiveSortFlipsDirection(t *testing.T) {
 }
 
 func TestDataTablePaginationFooterRenders(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Pagination: &PaginationConfig{Pages: 5, Page: 2}}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	mustClass(t, h, "fui-data-table__footer")
 	mustContainS(t, h, `aria-label="Pagination"`, `href="?p=3"`)
@@ -306,11 +336,13 @@ func TestDataTablePaginationFooterRenders(t *testing.T) {
 }
 
 func TestDataTableMissingCellRendersEmpty(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}, {Key: "email", Header: "Email"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Alice")}}}))
 	mustCount(t, h, "<td", 2)
 }
 
 func TestDataTableAlignmentClassesRender(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "amt", Header: "Amount", Align: "end"}}, []Row{{Cells: map[string]render.HTML{"amt": render.Text("$5")}}}))
 	thAt := strings.Index(h, "<th")
 	tdAt := strings.Index(h, "<td")
@@ -319,6 +351,7 @@ func TestDataTableAlignmentClassesRender(t *testing.T) {
 }
 
 func TestDataTableCaptionRenders(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Caption: "Recent customers"}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	mustContainS(t, h, "<caption", "Recent customers")
 	if capAt := strings.Index(h, "<caption"); capAt < 0 || classTokenPresent(h[capAt:strings.Index(h, "</caption>")], "fui-visually-hidden") {
@@ -327,6 +360,7 @@ func TestDataTableCaptionRenders(t *testing.T) {
 }
 
 func TestDataTableCaptionHidden(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Caption: "Invoices", CaptionHidden: true}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("a")}}}))
 	capAt := strings.Index(h, "<caption")
 	fatalIf(t, capAt < 0, "hidden caption must still render: %s", h)
@@ -343,33 +377,39 @@ func TestDataTableCaptionHidden(t *testing.T) {
 }
 
 func TestDataTableCaptionHiddenRequiresCaption(t *testing.T) {
+	t.Parallel()
 	defer func() { recover() }()
 	DataTableRows(DataTableConfig{CaptionHidden: true}, []Column{{Key: "name", Header: "Name"}}, nil)
 	t.Fatal("expected panic on CaptionHidden without Caption")
 }
 
 func TestDataTable_ResponsiveCards_AddsModifierClass(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Responsive: ResponsiveCards}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada")}}}))
 	mustClass(t, h, "fui-data-table--responsive-cards")
 }
 
 func TestDataTable_ResponsiveCards_AddsDataLabelOnCells(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Responsive: ResponsiveCards}, []Column{{Key: "name", Header: "Name"}, {Key: "email", Header: "Email"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "email": render.Text("ada@x.com")}}}))
 	mustContainS(t, h, `data-label="Name"`, `data-label="Email"`)
 }
 
 func TestDataTable_ResponsiveScrollAddsDataLabel(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name"}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada")}}}))
 	mustContainS(t, h, `data-label="Name"`)
 	mustNotClass(t, h, "fui-data-table--responsive-cards")
 }
 
 func TestDataTable_ResponsiveCards_EmptyHeaderHasNoDataLabel(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Responsive: ResponsiveCards}, []Column{{Key: "name", Header: "Name"}, {Key: "actions", Header: ""}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "actions": render.HTML("<a href=\"/x\">edit</a>")}}}))
 	mustNotContainS(t, h, `data-label=""`)
 }
 
 func TestDataTableExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{
 		"populated": DataTableRows(DataTableConfig{ExtraAttrs: extra}, []Column{{Key: "id", Header: "ID"}}, []Row{{Cells: map[string]render.HTML{"id": render.Text("1")}}}),
@@ -381,6 +421,7 @@ func TestDataTableExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestDataTableIslandSortAnchorCarriesContract(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Query: url.Values{"q": {"z"}}, Island: headless.Island{Endpoint: "/island/tbl", Signal: "tbl"}}, []Column{{Key: "name", Header: "Name", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("x")}}}))
 	mustContainS(t, h, `<a class="fui-data-table__sort"`)
 	mustNotContainS(t, h, "<button")
@@ -408,6 +449,7 @@ func sortAnchorQuery(t *testing.T, h string) url.Values {
 }
 
 func TestDataTable_ResponsiveRows_SlotsCells(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Responsive: ResponsiveRows}, []Column{
 		{Key: "name", Header: "Name", Phone: PhoneTitle},
 		{Key: "email", Header: "Email", Phone: PhoneSubtitle},
@@ -427,17 +469,20 @@ func TestDataTable_ResponsiveRows_SlotsCells(t *testing.T) {
 }
 
 func TestDataTable_PhoneSlotNeedsRowsMode(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "name", Header: "Name", Phone: PhoneTitle}}, []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada")}}}))
 	mustNotContainS(t, h, "is-phone-", "responsive-rows")
 }
 
 func TestDataTable_ResponsiveRowsNeedsTitle(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		DataTableRows(DataTableConfig{Responsive: ResponsiveRows}, []Column{{Key: "name", Header: "Name"}}, nil)
 	})
 }
 
 func TestDataTableFlush(t *testing.T) {
+	t.Parallel()
 	cfg := DataTableConfig{}
 	columns := []Column{{Key: "a", Header: "A"}}
 	rows := []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}
@@ -450,6 +495,7 @@ func TestDataTableFlush(t *testing.T) {
 }
 
 func TestDataTableFooterSummaryAndTools(t *testing.T) {
+	t.Parallel()
 	cfg := DataTableConfig{}
 	columns := []Column{{Key: "a", Header: "A"}}
 	rows := []Row{{ID: "1", Cells: map[string]render.HTML{"a": "x"}}}
@@ -464,6 +510,7 @@ func TestDataTableFooterSummaryAndTools(t *testing.T) {
 }
 
 func TestDataTableEveryAlignAndWidthVariantIsDressed(t *testing.T) {
+	t.Parallel()
 	widths := map[string]func(*Column){
 		"":         func(*Column) {},
 		"wrap":     func(c *Column) { c.Wrap = true },
@@ -498,6 +545,7 @@ func openingTag(h, start string) string {
 }
 
 func TestDetailListClassBuiltWithoutLeadingSpace(t *testing.T) {
+	t.Parallel()
 	h := string(DetailList(DetailListConfig{Class: "custom", Items: []DetailItem{{Label: "L", Value: render.Text("V")}}}))
 	root := h[:strings.Index(h, ">")+1]
 	if !strings.Contains(root, `class="fui-detail-list custom"`) {
@@ -512,6 +560,7 @@ func TestDetailListClassBuiltWithoutLeadingSpace(t *testing.T) {
 }
 
 func TestDetailListStackedVariant(t *testing.T) {
+	t.Parallel()
 	h := string(DetailList(DetailListConfig{Stacked: true, Items: []DetailItem{{Label: "L", Value: render.Text("V")}}}))
 	if !strings.Contains(h, `class="fui-detail-list fui-detail-list--stacked"`) {
 		t.Fatalf("Stacked lacks its class:\n%s", h)
@@ -523,6 +572,7 @@ func TestDetailListStackedVariant(t *testing.T) {
 }
 
 func TestDetailListSpreadVariant(t *testing.T) {
+	t.Parallel()
 	h := string(DetailList(DetailListConfig{Spread: true, Items: []DetailItem{{Label: "L", Value: render.Text("V")}}}))
 	if !strings.Contains(h, `class="fui-detail-list fui-detail-list--spread"`) {
 		t.Fatalf("Spread lacks its class:\n%s", h)
@@ -539,6 +589,7 @@ func TestDetailListSpreadVariant(t *testing.T) {
 }
 
 func TestDetailListLabelTrackKnob(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, sheetCSS(&detailListStyle), "grid-template-columns: var(--ui-detail-list-label-track, minmax(7rem, 13rem)) minmax(0, 1fr);")
 }
 
@@ -553,36 +604,44 @@ const samplePatch = `--- a/foo.go
 `
 
 func TestDiffViewerRequiresPatch(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { DiffViewer(DiffViewerConfig{}) })
 }
 
 func TestDiffViewerRejectsUnknownMode(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { DiffViewer(DiffViewerConfig{Patch: "x", Mode: DiffMode("rainbow")}) })
 }
 
 func TestDiffViewerUnifiedHasAddAndRemoveLines(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(DiffViewer(DiffViewerConfig{Patch: samplePatch})), "fui-diff-viewer__line--add", "fui-diff-viewer__line--remove", "fui-diff-viewer__line--context")
 }
 
 func TestDiffViewerSplitEmitsHeaderRow(t *testing.T) {
+	t.Parallel()
 	h := string(DiffViewer(DiffViewerConfig{Patch: samplePatch, Mode: DiffSplit, LeftLabel: "Before", RightLabel: "After"}))
 	mustClass(t, h, "fui-diff-viewer__header")
 	mustContainS(t, h, "Before", "After")
 }
 
 func TestDiffViewerSplitEmitsRowsWithBothCells(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(DiffViewer(DiffViewerConfig{Patch: samplePatch, Mode: DiffSplit})), "fui-diff-viewer__row", "fui-diff-viewer__cell--add", "fui-diff-viewer__cell--remove")
 }
 
 func TestDiffViewerHunkHeaderRendersAsHunk(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(DiffViewer(DiffViewerConfig{Patch: samplePatch})), "fui-diff-viewer__hunk")
 }
 
 func TestDiffViewerFileHeaderRenders(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(DiffViewer(DiffViewerConfig{Patch: samplePatch})), "fui-diff-viewer__file")
 }
 
 func TestDiffViewerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := DiffViewer(DiffViewerConfig{Patch: "+hello", ExtraAttrs: map[string]string{"data-test": "hook", "ROLE": "none", "TabIndex": "-1", "ARIA-LABEL": "Other"}})
 	wantRootHook(t, string(h), "root")
 	if root, _, _ := strings.Cut(string(h), ">"); strings.Contains(root, "none") || strings.Contains(root, "-1") || strings.Contains(root, "Other") {
@@ -591,6 +650,7 @@ func TestDiffViewerExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestEntryListRanksFromStart(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{
 		Label: "Top stories", Ranked: true, Start: 31,
 		Entries: []Entry{{Title: "First", Href: "https://example.com/a", Source: "example.com"}, {Title: "Second", Href: "/item/2"}},
@@ -600,6 +660,7 @@ func TestEntryListRanksFromStart(t *testing.T) {
 }
 
 func TestEntryListUnrankedIsAPlainList(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{Label: "Saved", Entries: []Entry{{Title: "One", Href: "/1"}}}))
 	if !strings.HasPrefix(h, `<ul `) || strings.Contains(h, `start=`) {
 		t.Errorf("unranked list should be a <ul> with no start:\n%s", h)
@@ -607,19 +668,23 @@ func TestEntryListUnrankedIsAPlainList(t *testing.T) {
 }
 
 func TestEntryListMetaIsCallerMarkup(t *testing.T) {
+	t.Parallel()
 	h := string(EntryList(EntryListConfig{Label: "Top", Entries: []Entry{{Title: "T", Href: "/t", ID: "e1", Meta: render.HTML(`12 points by <a href="/user/ada">ada</a>`)}}}))
 	mustContainS(t, h, `<a href="/user/ada">ada</a>`, `id="e1"`)
 }
 
 func TestEntryListEscapesTitleAndScheme(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, EntryList(EntryListConfig{Label: "Top", Entries: []Entry{{Title: `<b>x</b>`, Href: "javascript:alert(1)"}}}), "<b>x</b>", "javascript:")
 }
 
 func TestEntryListRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { EntryList(EntryListConfig{Entries: []Entry{{Title: "x", Href: "/x"}}}) })
 }
 
 func TestEntryListSheetUsesTokens(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&entryListStyle)
 	mustContainS(t, css, "::marker", "var(--color-text-muted", "--ui-entry-list-rank-width")
 	item := css[strings.Index(css, ".fui-entry-list__item {"):]
@@ -628,6 +693,7 @@ func TestEntryListSheetUsesTokens(t *testing.T) {
 }
 
 func TestEntryListKeepsListRole(t *testing.T) {
+	t.Parallel()
 	entries := []Entry{{Title: "a", Href: "/a"}}
 	mustContainS(t, string(EntryList(EntryListConfig{Label: "L", Entries: entries})), `role="list"`)
 	mustNotContainS(t, string(EntryList(EntryListConfig{Label: "L", Entries: entries, Ranked: true})), `role="list"`)
@@ -638,6 +704,7 @@ func TestEntryListKeepsListRole(t *testing.T) {
 }
 
 func TestFactBoxLabelFirstDefaultsToLabelThenValueInSource(t *testing.T) {
+	t.Parallel()
 	h := string(FactBox(FactBoxConfig{Label: "Prereqs", Value: "Go 1.26+, git"}))
 	mustContainS(t, h, `data-cui-comp="ui-fact-box"`, `class="fui-fact-box__label"`, `>Prereqs<`, `class="fui-fact-box__value"`, `Go 1.26+, git`)
 	labelIdx := strings.Index(h, "fui-fact-box__label")
@@ -647,6 +714,7 @@ func TestFactBoxLabelFirstDefaultsToLabelThenValueInSource(t *testing.T) {
 }
 
 func TestFactBoxValueFirstReversesSourceOrderAndAddsModifier(t *testing.T) {
+	t.Parallel()
 	h := string(FactBox(FactBoxConfig{Label: "docs", Value: "53", Style: FactStyleValueFirst}))
 	mustContainS(t, h, "fui-fact-box--value-first")
 	labelIdx := strings.Index(h, "fui-fact-box__label")
@@ -655,14 +723,17 @@ func TestFactBoxValueFirstReversesSourceOrderAndAddsModifier(t *testing.T) {
 }
 
 func TestFactBoxFullWidthFlag(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FactBox(FactBoxConfig{Label: "x", Value: "y", FullWidth: true}), "fui-fact-box--full")
 }
 
 func TestFactBoxValueHTMLOverridesValue(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FactBox(FactBoxConfig{Label: "Or", ValueHTML: render.Raw(`<code>kiln serve</code>`)}), "<code>kiln serve</code>")
 }
 
 func TestFactBoxRequiresLabel(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("FactBox with empty Label should panic")
@@ -672,6 +743,7 @@ func TestFactBoxRequiresLabel(t *testing.T) {
 }
 
 func TestFactBoxRequiresValueOrValueHTML(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("FactBox with empty Value AND empty ValueHTML should panic")
@@ -681,6 +753,7 @@ func TestFactBoxRequiresValueOrValueHTML(t *testing.T) {
 }
 
 func TestFactBoxRejectsUnknownStyle(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("FactBox with unknown Style should panic")
@@ -690,11 +763,13 @@ func TestFactBoxRejectsUnknownStyle(t *testing.T) {
 }
 
 func TestFactBoxExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FactBox(FactBoxConfig{Label: "Prereqs", Value: "Go", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "fact box root")
 }
 
 func TestFilterChipBarRendersChips(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{
 		Filters: []FilterChip{
 			{Label: "Status: Active", DismissPath: "/filters/status/clear"},
@@ -712,12 +787,14 @@ func TestFilterChipBarRendersChips(t *testing.T) {
 }
 
 func TestFilterChipBarEmpty(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{}))
 	mustContainS(t, out, `role="group"`, `aria-label="Active filters"`)
 	mustNotContainS(t, out, "fui-tag")
 }
 
 func TestFilterChipBarClearAll(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{Filters: []FilterChip{{Label: "x", DismissPath: "/x/clear"}}, ClearAllPath: "/filters/clear-all", ClearAllLabel: "Reset filters"}))
 	wants := []string{`data-cui-rpc="/filters/clear-all"`, `>Reset filters</a>`, `fui-filter-bar__clear`}
 	for _, w := range wants {
@@ -726,16 +803,19 @@ func TestFilterChipBarClearAll(t *testing.T) {
 }
 
 func TestFilterChipBarClearAllOmittedWhenEmpty(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, FilterChipBar(FilterChipBarConfig{ClearAllPath: "/filters/clear-all"}), "/filters/clear-all")
 }
 
 func TestFilterChipBarRPCSignal(t *testing.T) {
+	t.Parallel()
 	out := string(FilterChipBar(FilterChipBarConfig{Filters: []FilterChip{{Label: "x", DismissPath: "/x/clear"}}, RPCSignal: "outer-filters", SignalName: "chips", ClearAllPath: "/clear"}))
 	mustContainS(t, out, `data-cui-signal="chips"`, `data-cui-signal-mode="html"`)
 	mustCount(t, out, `data-cui-rpc-signal="outer-filters"`, 2)
 }
 
 func TestFilterChipBarPanicsOnInvalidChip(t *testing.T) {
+	t.Parallel()
 	cases := []FilterChip{{Label: "", DismissPath: "/x"}, {Label: "x", DismissPath: ""}}
 	for i, c := range cases {
 		t.Run("case-"+strconv.Itoa(i), func(t *testing.T) {
@@ -748,10 +828,12 @@ func TestFilterChipBarPanicsOnInvalidChip(t *testing.T) {
 }
 
 func TestFilterChipBarCustomLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FilterChipBar(FilterChipBarConfig{Filters: []FilterChip{{Label: "x", DismissPath: "/x"}}, Label: "Search filters"}), `aria-label="Search filters"`)
 }
 
 func TestFilterChipBarExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := FilterChipBar(FilterChipBarConfig{
 		Filters:    []FilterChip{{Label: "Status: Active", DismissPath: "/filters/status/clear"}},
 		ExtraAttrs: map[string]string{"data-test": "hook"},
@@ -760,6 +842,7 @@ func TestFilterChipBarExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestFilterChipBarIslandSwapContract(t *testing.T) {
+	t.Parallel()
 	h := string(FilterChipBar(FilterChipBarConfig{
 		Label: "Filters", SignalName: "chips", ClearAllPath: "/filters/clear",
 		Filters: []FilterChip{{Label: "Open", DismissPath: "/filters/open"}},
@@ -778,6 +861,7 @@ func TestFilterChipBarIslandSwapContract(t *testing.T) {
 }
 
 func TestFilterChipDismissPostsBody(t *testing.T) {
+	t.Parallel()
 	h := string(FilterChipBar(FilterChipBarConfig{Filters: []FilterChip{{Label: "Tag: urgent", DismissPath: "/filters/remove", DismissBody: `{"tag":"urgent"}`}}}))
 	start := strings.Index(h, `data-cui-rpc="/filters/remove"`)
 	fatalIf(t, start < 0, "no dismiss control for the chip:\n%s", h)
@@ -788,6 +872,7 @@ func TestFilterChipDismissPostsBody(t *testing.T) {
 }
 
 func TestFilterRowsValueInputLoadsFieldSheet(t *testing.T) {
+	t.Parallel()
 	out := string(FilterRows(FilterRowsConfig{
 		ID: "f", FieldName: "f", OpName: "op", ValueName: "v",
 		Legend: "Filters", FieldLabel: "Field", OpLabel: "Operator", ValueLabel: "Value",
@@ -803,6 +888,7 @@ func TestFilterRowsValueInputLoadsFieldSheet(t *testing.T) {
 }
 
 func TestFilterRowsKeepUnlistedChoices(t *testing.T) {
+	t.Parallel()
 	out := string(FilterRows(FilterRowsConfig{
 		ID: "f", FieldName: "f", OpName: "op", ValueName: "v",
 		Legend: "Filters", FieldLabel: "Field", OpLabel: "Operator", ValueLabel: "Value",
@@ -833,6 +919,7 @@ func dropdownToolbar(extra ...func(*FilterToolbarConfig)) string {
 }
 
 func TestFilterToolbarDropdownLayout(t *testing.T) {
+	t.Parallel()
 	out := dropdownToolbar()
 	if strings.Contains(out, `data-cui-spa`) || !strings.Contains(out, `method="GET"`) {
 		t.Fatal("default filter form must preserve native GET navigation")
@@ -855,6 +942,7 @@ func TestFilterToolbarDropdownLayout(t *testing.T) {
 }
 
 func TestFilterToolbarClientNavigationIsOptIn(t *testing.T) {
+	t.Parallel()
 	out := dropdownToolbar(func(cfg *FilterToolbarConfig) { cfg.ClientNavigation = true })
 	if !strings.Contains(out, `data-cui-spa=""`) || !strings.Contains(out, `method="GET"`) {
 		t.Fatal("explicit client navigation lost its progressive GET contract")
@@ -862,6 +950,7 @@ func TestFilterToolbarClientNavigationIsOptIn(t *testing.T) {
 }
 
 func TestFilterToolbarResetFollowsClientNavigation(t *testing.T) {
+	t.Parallel()
 	reset := func(out string) string {
 		i := strings.Index(out, "fui-filter-toolbar__reset")
 		fatalIf(t, i < 0, "no Reset link:\n%s", out)
@@ -874,6 +963,7 @@ func TestFilterToolbarResetFollowsClientNavigation(t *testing.T) {
 }
 
 func TestFilterToolbarDropdownSearchOnly(t *testing.T) {
+	t.Parallel()
 	out := dropdownToolbar(func(c *FilterToolbarConfig) {
 		c.Facets, c.Extra, c.Applied = nil, nil, 0
 	})
@@ -882,6 +972,7 @@ func TestFilterToolbarDropdownSearchOnly(t *testing.T) {
 }
 
 func TestFilterToolbarToolsRefuseAForm(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		dropdownToolbar(func(c *FilterToolbarConfig) {
 			c.Tools = []render.HTML{render.HTML(`<FORM method="post"></FORM>`)}
@@ -890,6 +981,7 @@ func TestFilterToolbarToolsRefuseAForm(t *testing.T) {
 }
 
 func TestFilterToolbarBasic(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/customers",
 		Facets: []Facet{{Name: "status", Label: "Status", Value: "open", Options: []FacetOption{{Label: "Open", Value: "open"}, {Label: "Closed", Value: "closed"}}}},
@@ -909,6 +1001,7 @@ func TestFilterToolbarBasic(t *testing.T) {
 }
 
 func TestFilterToolbarSelectSelected(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/tickets",
 		Facets: []Facet{{Name: "priority", Label: "Priority", Value: "high", Options: []FacetOption{{Label: "Low", Value: "low"}, {Label: "High", Value: "high"}}}},
@@ -956,6 +1049,7 @@ func TestFacetKeepsUnlistedValue(t *testing.T) {
 }
 
 func TestSortKeepsUnlistedValue(t *testing.T) {
+	t.Parallel()
 	sorts := []SortOption{{Label: "Newest", Value: "-created"}, {Label: "Name", Value: "name"}}
 	out := string(FilterToolbar(FilterToolbarConfig{Action: "/tickets", Sort: sorts, SortValue: "-priority"}))
 	mustContainS(t, optionTagFor(out, "-priority"), "selected")
@@ -982,6 +1076,7 @@ func optionTagFor(html, val string) string {
 }
 
 func TestFilterToolbarPills(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/tickets",
 		Facets: []Facet{{
@@ -1002,6 +1097,7 @@ func TestFilterToolbarPills(t *testing.T) {
 }
 
 func TestFilterToolbarSearchAndSort(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action:    "/customers",
 		Facets:    []Facet{{Name: "plan", Label: "Plan", Options: []FacetOption{{Label: "Pro", Value: "pro"}}}},
@@ -1022,11 +1118,13 @@ func TestFilterToolbarSearchAndSort(t *testing.T) {
 }
 
 func TestFilterToolbarHideReset(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{Action: "/x", HideReset: true, Facets: []Facet{{Name: "a", Label: "A", Options: []FacetOption{{Label: "One", Value: "1"}}}}}))
 	mustNotContainS(t, out, ">Reset<")
 }
 
 func TestFilterToolbarCustomLabels(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/x", Label: "Refine results", ApplyLabel: "Filter", ResetLabel: "Clear",
 		Facets: []Facet{{Name: "a", Label: "A", Options: []FacetOption{{Label: "One", Value: "1"}}}},
@@ -1035,6 +1133,7 @@ func TestFilterToolbarCustomLabels(t *testing.T) {
 }
 
 func TestFilterToolbarPanics(t *testing.T) {
+	t.Parallel()
 	cases := []func(){
 		func() { // no Action
 			FilterToolbar(FilterToolbarConfig{Facets: []Facet{{Name: "a", Label: "A", Options: []FacetOption{{Label: "x", Value: "x"}}}}})
@@ -1057,10 +1156,12 @@ func TestFilterToolbarPanics(t *testing.T) {
 }
 
 func TestFilterToolbarSearchOnly(t *testing.T) {
+	t.Parallel()
 	mustContain(t, FilterToolbar(FilterToolbarConfig{Action: "/q", Search: &FilterSearch{Name: "q"}}), `name="q"`)
 }
 
 func TestFilterToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := FilterToolbar(FilterToolbarConfig{
 		Action:     "/list",
 		Sort:       []SortOption{{Value: "x", Label: "X"}},
@@ -1072,6 +1173,7 @@ func TestFilterToolbarExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestFilterToolbarHiddenCarriesRequestState(t *testing.T) {
+	t.Parallel()
 	out := string(FilterToolbar(FilterToolbarConfig{
 		Action: "/orders",
 		Search: &FilterSearch{Name: "q"},
@@ -1085,18 +1187,21 @@ func TestFilterToolbarHiddenCarriesRequestState(t *testing.T) {
 }
 
 func TestFilterHiddenRefusesDefaultSortName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		FilterToolbar(FilterToolbarConfig{Action: "/orders", Sort: []SortOption{{Label: "Newest", Value: "new"}}, Hidden: []HiddenField{{Name: "sort", Value: "old"}}})
 	})
 }
 
 func TestFilterSearchShortcut(t *testing.T) {
+	t.Parallel()
 	h := string(FilterToolbar(FilterToolbarConfig{Action: "/orders", Search: &FilterSearch{Name: "q", Shortcut: "/"}}))
 	mustContainS(t, h, `data-hui-shortcut-focus="/"`, `data-hui-shortcut-target="#filter-search-q"`, `data-cui-comp="ui-shortcut-hint"`)
 	mustNotContain(t, FilterToolbar(FilterToolbarConfig{Action: "/orders", Search: &FilterSearch{Name: "q"}}), "data-hui-shortcut")
 }
 
 func TestJSONViewerRendersPrimitives(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: "hello"}))
 	mustContainS(t, h, "&quot;hello&quot;")
 	n := string(JSONViewer(JSONViewerConfig{Value: 42}))
@@ -1107,22 +1212,26 @@ func TestJSONViewerRendersPrimitives(t *testing.T) {
 }
 
 func TestJSONViewerRendersObjectAsDetails(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: map[string]any{"a": 1, "b": "two"}}))
 	mustContainS(t, h, "<details ")
 	mustClass(t, h, "fui-json-viewer__key")
 }
 
 func TestJSONViewerRendersArrayAsDetails(t *testing.T) {
+	t.Parallel()
 	mustContain(t, JSONViewer(JSONViewerConfig{Value: []any{1, 2, 3}}), "<details ", ">0</span>", ">2</span>")
 }
 
 func TestJSONViewerEmptyContainersInline(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: []any{}}))
 	mustContainS(t, h, "[]")
 	mustNotContainS(t, h, "<details ")
 }
 
 func TestJSONViewerOpenDepthControlsOpen(t *testing.T) {
+	t.Parallel()
 	deep := map[string]any{"outer": map[string]any{"inner": "x"}}
 	closed := string(JSONViewer(JSONViewerConfig{Value: deep, OpenDepth: 0}))
 	mustCount(t, closed, `open=""`, 1)
@@ -1131,27 +1240,32 @@ func TestJSONViewerOpenDepthControlsOpen(t *testing.T) {
 }
 
 func TestJSONViewerMaxStringLenTruncates(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 200)
 	mustContain(t, JSONViewer(JSONViewerConfig{Value: long, MaxStringLen: 10}), "…")
 }
 
 func TestJSONViewerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := JSONViewer(JSONViewerConfig{Value: map[string]any{"k": 1}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestJSONViewerScalarAndColonPartsCarryClasses(t *testing.T) {
+	t.Parallel()
 	h := string(JSONViewer(JSONViewerConfig{Value: map[string]any{"s": "text", "n": 1, "b": true, "nil": nil, "e": map[string]any{}}}))
 	mustContainS(t, h, `fui-json-viewer__str`, `fui-json-viewer__num`, `fui-json-viewer__bool`, `fui-json-viewer__null`, `fui-json-viewer__empty`, `fui-json-viewer__colon`, `fui-json-viewer__type`, `fui-json-viewer__count`)
 }
 
 func TestJSONViewerCSSColoursStringsAndSpacesColons(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&jsonViewerStyle)
 	mustContainS(t, css, `.fui-json-viewer__str { color:`, ".fui-json-viewer__colon {", "margin-inline-end")
 }
 
 func TestJSONViewerEllipsizeStringsKeepsTheFullValue(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("abcdefghij", 30)
 	h := string(JSONViewer(JSONViewerConfig{Value: map[string]any{"token": long}, EllipsizeStrings: true}))
 	mustContainS(t, h, "fui-json-viewer--ellipsis", "&quot;"+long+"&quot;")
@@ -1164,6 +1278,7 @@ func TestJSONViewerEllipsizeStringsKeepsTheFullValue(t *testing.T) {
 }
 
 func TestRecordSummaryRendersBoundedCompositionSlots(t *testing.T) {
+	t.Parallel()
 	h := string(RecordSummary(RecordSummaryConfig{
 		Title: "API latency regression", Eyebrow: "INC-2841 · Payments", Description: "Elevated latency is affecting card authorizations.",
 		Status: render.Raw(`<span>SEV-1 active</span>`), Highlight: render.Raw(`<aside>Next decision at 14:30</aside>`),
@@ -1175,6 +1290,7 @@ func TestRecordSummaryRendersBoundedCompositionSlots(t *testing.T) {
 }
 
 func TestRecordSummaryDefaultsToH1AndNeutralTone(t *testing.T) {
+	t.Parallel()
 	h := string(RecordSummary(RecordSummaryConfig{Title: "Overview"}))
 	if !strings.Contains(h, `<h1 class="fui-record-summary__title"`) || !strings.Contains(h, `>Overview</h1>`) {
 		t.Fatalf("default heading must be h1:\n%s", h)
@@ -1183,6 +1299,7 @@ func TestRecordSummaryDefaultsToH1AndNeutralTone(t *testing.T) {
 }
 
 func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
+	t.Parallel()
 	css := recordSummaryCSS(style.Theme{})
 	mustContainS(t, css, `[data-cui-comp="ui-record-summary"]`, `border: var(--stroke-thin, 1px) solid color-mix(in oklab, var(--ui-record-summary-accent,`, `inline-size: fit-content`, `grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.55fr)`, `border-inline-start: var(--stroke-thin, 1px) solid var(--color-border, #e4e4e7)`, `@media (max-width: 720px)`, `container-type: inline-size`, `@container (max-width: 36rem)`, `overflow-wrap: anywhere`, `font-size: var(--ui-record-summary-title-size-mobile, var(--text-2xl, 1.5rem))`, `order: -1`)
 	mbCSS := metricBandCSS(style.Theme{})
@@ -1192,6 +1309,7 @@ func TestRecordSummaryCSSControlsMobileScaleAndActionWidth(t *testing.T) {
 }
 
 func TestRecordSummaryAsideFillsSupportColumn(t *testing.T) {
+	t.Parallel()
 	css := recordSummaryCSS(style.Theme{})
 	want := `[data-cui-comp="ui-record-summary"] .fui-record-summary__aside {`
 	idx := strings.Index(css, want)
@@ -1212,6 +1330,7 @@ func TestRecordSummaryAsideFillsSupportColumn(t *testing.T) {
 }
 
 func TestRecordSummaryRejectsInvalidConfig(t *testing.T) {
+	t.Parallel()
 	for name, fn := range map[string]func(){
 		"missing title": func() { RecordSummary(RecordSummaryConfig{}) },
 		"bad tone":      func() { RecordSummary(RecordSummaryConfig{Title: "x", Tone: "loud"}) },
@@ -1222,6 +1341,7 @@ func TestRecordSummaryRejectsInvalidConfig(t *testing.T) {
 }
 
 func TestMetricBandRendersSemanticSignals(t *testing.T) {
+	t.Parallel()
 	h := string(MetricBand(MetricBandConfig{
 		Label: "Incident signals",
 		Items: []MetricBandItem{{Label: "Impact", Value: "32%", Hint: "checkout requests"}, {Label: "Started", Value: "13:42 UTC"}, {Label: "Owner", Value: "Payments"}},
@@ -1230,11 +1350,13 @@ func TestMetricBandRendersSemanticSignals(t *testing.T) {
 }
 
 func TestMetricBandCSSIsFlatWideAndTwoColumnMobile(t *testing.T) {
+	t.Parallel()
 	css := metricBandCSS(style.Theme{})
 	mustContainS(t, css, `grid-template-columns: repeat(4, minmax(0, 1fr))`, `@media (max-width: 720px)`, `grid-template-columns: repeat(2, minmax(0, 1fr))`, `.fui-metric-band--3 .fui-metric-band__item:last-child`, `.fui-metric-band--5 .fui-metric-band__item:last-child`, `grid-column: 1 / -1`, `text-align: center`, `font-variant-numeric: tabular-nums`, `:not(.fui-metric-band--1) .fui-metric-band__item:nth-child(odd)`)
 }
 
 func TestMetricBandRejectsInvalidItems(t *testing.T) {
+	t.Parallel()
 	tooMany := make([]MetricBandItem, 7)
 	for i := range tooMany {
 		tooMany[i] = MetricBandItem{Label: "x", Value: "y"}
@@ -1255,11 +1377,13 @@ func assertUIPanics(t *testing.T, fn func()) {
 }
 
 func TestRecordSummaryExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := RecordSummary(RecordSummaryConfig{Title: "Deploy", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "article")
 }
 
 func TestMetricBandExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := MetricBand(MetricBandConfig{Items: []MetricBandItem{{Label: "L", Value: "V"}}, ExtraAttrs: map[string]string{"data-test": "hook", "aria-label": "evil"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
@@ -1267,12 +1391,14 @@ func TestMetricBandExtraAttrsOnRoot(t *testing.T) {
 }
 
 func TestSelectionWrapsBarAndBody(t *testing.T) {
+	t.Parallel()
 	out := string(Selection(SelectionConfig{ID: "s", Bar: render.HTML(`<form id="bulk"></form>`), Body: render.HTML(`<table id="rows"></table>`)}))
 	mustContainS(t, out, `<div class="fui-selection" id="s" data-cui-comp="ui-selection">`, `<div class="fui-selection__bar"><form id="bulk"></form></div>`, `<div class="fui-selection__body"><table id="rows"></table></div>`)
 	mustTrue(t, strings.Index(out, "__bar") <= strings.Index(out, "__body"), "the bar is not before the body:\n%s", out)
 }
 
 func TestSelectionRefusals(t *testing.T) {
+	t.Parallel()
 	for name, cfg := range map[string]SelectionConfig{"no bar": {Body: render.Text("x")}, "no body": {Bar: render.Text("x")}} {
 		t.Run(name, func(t *testing.T) {
 			mustPanic(t, func() { Selection(cfg) })
@@ -1281,6 +1407,7 @@ func TestSelectionRefusals(t *testing.T) {
 }
 
 func TestSelectionHidesOnlyWhereHasWorks(t *testing.T) {
+	t.Parallel()
 	css := selectionStyle.Entry().CSSFor(style.DefaultTheme())
 	at := strings.Index(css, "@supports selector(:has(*))")
 	hide := strings.Index(css, "display: none")
@@ -1288,6 +1415,7 @@ func TestSelectionHidesOnlyWhereHasWorks(t *testing.T) {
 }
 
 func TestSelectionFloating(t *testing.T) {
+	t.Parallel()
 	out := string(Selection(SelectionConfig{ID: "s", Floating: true, Form: "bulk", Bar: render.HTML(`<form id="bulk"></form>`), Body: render.HTML(`<table id="rows"></table>`)}))
 	mustTrue(t, strings.Index(out, "__body") <= strings.Index(out, "__bar"), "a floating bar is not after the body:\n%s", out)
 	mustContainS(t, out, `fui-selection--floating`, `<span class="fui-selection__count" data-cui-internal=""><span data-hui-selection-count="">0</span> selected</span>`, `data-hui-selection=""`, `<button aria-label="Clear selection" class="fui-selection__clear" data-cui-internal="" form="bulk" type="reset">`)
@@ -1295,11 +1423,13 @@ func TestSelectionFloating(t *testing.T) {
 }
 
 func TestSelectionIgnoresSelectAll(t *testing.T) {
+	t.Parallel()
 	css := selectionStyle.Entry().CSSFor(style.DefaultTheme())
 	mustContainS(t, css, `:not([data-hui-table-select-all]):not(.fui-selection__body form input):checked`)
 }
 
 func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	sel := SelectionConfig{Ctx: ctx, Form: "bulk-pay", Name: "paid", Floating: true}
 
@@ -1320,6 +1450,7 @@ func TestSelectionControlHelpersBindFormAndName(t *testing.T) {
 }
 
 func TestSelectionControlHelpersRefuseIncompleteConfig(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(){
 		"selectAll no name": func() { SelectionConfig{Form: "f"}.SelectAll("All") },
 		"checkbox no form":  func() { SelectionConfig{Name: "ids"}.Checkbox("1", "One") },
@@ -1336,6 +1467,7 @@ func TestSelectionControlHelpersRefuseIncompleteConfig(t *testing.T) {
 }
 
 func TestSelectionCustomBarAndSignal(t *testing.T) {
+	t.Parallel()
 	custom := string(Selection(SelectionConfig{
 		ID: "s", Floating: true, CustomBar: true, Form: "bulk", SignalName: "picked", Copy: "/export.csv",
 		Bar: render.HTML(`<form id="bulk"><button type="reset">Clear</button></form>`), Body: render.HTML(`<p>rows</p>`),
@@ -1356,6 +1488,7 @@ func TestSelectionCustomBarAndSignal(t *testing.T) {
 }
 
 func TestSelectionItemBindsCustomContent(t *testing.T) {
+	t.Parallel()
 	ctx := render.WithIDScope(context.Background())
 	sel := SelectionConfig{Ctx: ctx, Form: "avatar-invite", Name: "member"}
 	got := string(sel.Item("ada", "Select Ada Lovelace", Avatar(AvatarConfig{Name: "Ada Lovelace"})))
@@ -1363,6 +1496,7 @@ func TestSelectionItemBindsCustomContent(t *testing.T) {
 }
 
 func TestSelectionIDsWithoutScope(t *testing.T) {
+	t.Parallel()
 	sel := SelectionConfig{Form: "bulk", Name: "rows"}
 	other := SelectionConfig{Form: "bulk", Name: "groups"}
 	team := SelectionConfig{Form: "bulk", Name: "rows-team"}
@@ -1392,6 +1526,7 @@ func TestSelectionIDsWithoutScope(t *testing.T) {
 var cssRule = regexp.MustCompile(`(?s)([^{}]+)\{([^{}]*)\}`)
 
 func TestSortableListGripAloneTakesTheTouch(t *testing.T) {
+	t.Parallel()
 	css := sortablelistCSS(style.Theme{})
 	var touch []string
 	for _, m := range cssRule.FindAllStringSubmatch(css, -1) {
@@ -1407,6 +1542,7 @@ func TestSortableListGripAloneTakesTheTouch(t *testing.T) {
 }
 
 func TestStatStrip(t *testing.T) {
+	t.Parallel()
 	out := string(StatStrip(StatStripConfig{Label: "Figures", Cells: []render.HTML{StatCard(StatCardConfig{Label: "MRR", Value: "$1", Plain: true}), StatCard(StatCardConfig{Label: "Due", Value: "3", Plain: true})}}))
 	mustContainS(t, out, `class="fui-stat-strip fui-stat-strip--2"`, `role="group"`, `aria-label="Figures"`, `<div class="fui-stat-strip__cell"><div class="fui-stat-card fui-stat-card--plain"`)
 	for name, cells := range map[string][]render.HTML{"none": nil, "seven": make([]render.HTML, 7)} {
@@ -1420,6 +1556,7 @@ func TestStatStrip(t *testing.T) {
 }
 
 func TestStatCardPlainDropsItsFrame(t *testing.T) {
+	t.Parallel()
 	css := statCardStyle.Entry().CSSFor(style.DefaultTheme())
 	at := strings.Index(css, `.fui-stat-card--plain`)
 	failIf(t, at < 0 || !strings.Contains(css[at:], "border: 0") || !strings.Contains(css[at:], "box-shadow: none"), "no plain variant that drops the card's frame:\n%s", css)
@@ -1427,6 +1564,7 @@ func TestStatCardPlainDropsItsFrame(t *testing.T) {
 }
 
 func TestStatCardTile(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, string(StatCard(StatCardConfig{Label: "a", Value: "1", Icon: "users", Tile: true})), "fui-stat-card--tile")
 	css := statCardStyle.Entry().CSSFor(style.DefaultTheme())
 	mustContainS(t, css, `grid-template-areas: "icon . action" "label label label"`)
@@ -1443,6 +1581,7 @@ func sweepDataPanics(t *testing.T, want string, fn func()) {
 }
 
 func TestSweepDataCardsWrapEachCellInOneValue(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{Responsive: ResponsiveCards}, []Column{{Key: "role", Header: "Role"}}, []Row{{Cells: map[string]render.HTML{"role": `Role <b>·</b> billing`}}}))
 	mustContainS(t, h, `<span class="fui-data-table__value">Role <b>·</b> billing</span>`)
 	h = string(DataTableRows(DataTableConfig{}, []Column{{Key: "role", Header: "Role"}}, []Row{{Cells: map[string]render.HTML{"role": "x"}}}))
@@ -1450,6 +1589,7 @@ func TestSweepDataCardsWrapEachCellInOneValue(t *testing.T) {
 }
 
 func TestSweepDataTruncateExcludesWrapAndFit(t *testing.T) {
+	t.Parallel()
 	for name, col := range map[string]Column{"wrap": {Key: "v", Truncate: true, Wrap: true}, "fit": {Key: "v", Truncate: true, Fit: true}} {
 		t.Run(name, func(t *testing.T) {
 			sweepDataPanics(t, "Truncate with Wrap or Fit", func() {
@@ -1460,6 +1600,7 @@ func TestSweepDataTruncateExcludesWrapAndFit(t *testing.T) {
 }
 
 func TestSweepDataTableStatusIsVisuallyHidden(t *testing.T) {
+	t.Parallel()
 	h := string(DataTableRows(DataTableConfig{}, []Column{{Key: "a", Header: "A", Sortable: true}}, []Row{{Cells: map[string]render.HTML{"a": "x"}}}))
 	at := strings.Index(h, `role="status"`)
 	fatalIf(t, at < 0, "no status span:\n%s", h)
@@ -1468,6 +1609,7 @@ func TestSweepDataTableStatusIsVisuallyHidden(t *testing.T) {
 }
 
 func TestSweepDataPillIDsStayDistinct(t *testing.T) {
+	t.Parallel()
 	h := string(FilterToolbar(FilterToolbarConfig{Action: "/x", Facets: []Facet{{Name: "car", Label: "Car", Kind: FacetPills, Options: []FacetOption{{Label: "Red Car", Value: "red car"}, {Label: "red car", Value: "Red Car"}}}}}))
 	ids := map[string]int{}
 	for _, part := range strings.Split(h, `id="`)[1:] {
@@ -1482,12 +1624,14 @@ func TestSweepDataPillIDsStayDistinct(t *testing.T) {
 }
 
 func TestSweepDataFilterToolbarRefusesNegativeApplied(t *testing.T) {
+	t.Parallel()
 	sweepDataPanics(t, "Applied must not be negative", func() {
 		FilterToolbar(FilterToolbarConfig{Action: "/x", Search: &FilterSearch{Name: "q"}, Applied: -1})
 	})
 }
 
 func TestSweepDataChangeListNamesBothSides(t *testing.T) {
+	t.Parallel()
 	h := string(ChangeList(ChangeListConfig{Changes: []Change{{Label: "Plan", From: "Free", To: ""}}}))
 	del := h[strings.Index(h, "<del"):strings.Index(h, "</del>")]
 	ins := h[strings.Index(h, "<ins"):strings.Index(h, "</ins>")]
@@ -1499,6 +1643,7 @@ func TestSweepDataChangeListNamesBothSides(t *testing.T) {
 }
 
 func TestSweepDataEntryListItemsKeepTheirMarker(t *testing.T) {
+	t.Parallel()
 	css := entryListStyle.Entry().CSSFor(style.DefaultTheme())
 	at := strings.Index(css, ".fui-entry-list__item {")
 	fatalIf(t, at < 0, "no item rule:\n%s", css)
@@ -1507,12 +1652,14 @@ func TestSweepDataEntryListItemsKeepTheirMarker(t *testing.T) {
 }
 
 func TestSweepDataSortableListItemsIsBareRows(t *testing.T) {
+	t.Parallel()
 	h := string(SortableListItems(SortableListConfig{Label: "Todo", Items: []SortableItem{{Key: "a", Label: "A"}}}))
 	mustNotContainS(t, h, "data-cui-comp", "<ol")
 	failIf(t, !strings.HasPrefix(strings.TrimSpace(h), "<li"), "the fragment does not start with a row:\n%s", h)
 }
 
 func TestSweepDataFilterRowsBlankRowTakesFirstOperator(t *testing.T) {
+	t.Parallel()
 	h := string(FilterRows(FilterRowsConfig{
 		ID: "fr", FieldName: "f", OpName: "o", ValueName: "v",
 		Legend: "Filters", FieldLabel: "Field", OpLabel: "Op", ValueLabel: "Value",
@@ -1530,6 +1677,7 @@ func TestSweepDataFilterRowsBlankRowTakesFirstOperator(t *testing.T) {
 }
 
 func TestSweepDataColumnPickerMovesOnlyShownColumns(t *testing.T) {
+	t.Parallel()
 	h := string(ColumnPicker(ColumnPickerConfig{ID: "cols", Label: "Columns", Columns: []ColumnChoice{
 		{Label: "Name", Shown: true, ToggleHref: "/l?hide=name", UpHref: "", DownHref: "/l?down=name"},
 		{Label: "Email", ToggleHref: "/l?show=email", UpHref: "/l?up=email", DownHref: "/l?down=email"},
@@ -1542,6 +1690,7 @@ func TestSweepDataColumnPickerMovesOnlyShownColumns(t *testing.T) {
 }
 
 func TestSweepDataSelectionCopyNeedsFloating(t *testing.T) {
+	t.Parallel()
 	cfg := SelectionConfig{Copy: "/export", Bar: render.HTML(`<p>bar</p>`), Body: render.HTML(`<p>body</p>`)}
 	mustNotContainS(t, string(Selection(cfg)), "fui-selection__copy")
 	cfg.Floating = true
@@ -1549,15 +1698,18 @@ func TestSweepDataSelectionCopyNeedsFloating(t *testing.T) {
 }
 
 func TestTagRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Tag(TagConfig{}) })
 }
 
 func TestTagDefaultVariantIsNeutral(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "design"})
 	mustContain(t, h, `data-cui-comp="ui-tag"`, "fui-tag--neutral", "design")
 }
 
 func TestTagVariantsEmitClasses(t *testing.T) {
+	t.Parallel()
 	for _, v := range []StatusVariant{StatusSuccess, StatusWarning, StatusDanger, StatusInfo} {
 		h := Tag(TagConfig{Label: "x", Variant: v})
 		mustContain(t, h, "fui-tag--"+string(v))
@@ -1565,30 +1717,36 @@ func TestTagVariantsEmitClasses(t *testing.T) {
 }
 
 func TestTagUnknownVariantPanics(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Tag(TagConfig{Label: "x", Variant: "purple"}) })
 }
 
 func TestTagInteractiveBecomesAnchor(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "design", Href: "/?tag=design"})
 	mustContain(t, h, "fui-tag--interactive", `href="/?tag=design"`)
 }
 
 func TestTagDismissAddsRPCButton(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "design", Dismiss: "/filters/remove", Island: headless.Island{Endpoint: "/filters/remove", Signal: "filters"}})
 	mustContain(t, h, `href="/filters/remove"`, `data-cui-rpc="/filters/remove"`, `aria-label="Remove design"`, "fui-tag__dismiss")
 }
 
 func TestTagCustomDismissLabel(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "x", Dismiss: "/x", DismissLabel: "Clear filter", Island: headless.Island{Endpoint: "/x", Signal: "tags"}})
 	mustContain(t, h, `aria-label="Clear filter"`)
 }
 
 func TestTagNoDismissOmitsButton(t *testing.T) {
+	t.Parallel()
 	h := Tag(TagConfig{Label: "x"})
 	mustNotContain(t, h, "fui-tag__dismiss")
 }
 
 func TestTagExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, h := range map[string]render.HTML{"span": Tag(TagConfig{Label: "x", ExtraAttrs: extra}), "link": Tag(TagConfig{Label: "x", Href: "/f", ExtraAttrs: extra})} {
 		root := string(h)[:strings.Index(string(h), ">")+1]
@@ -1597,6 +1755,7 @@ func TestTagExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestTagLabelOccursExactlyOnce(t *testing.T) {
+	t.Parallel()
 	count := func(h string, label string) int {
 		return strings.Count(h, ">"+label+"<") + strings.Count(h, label+"×")
 	}
@@ -1607,6 +1766,7 @@ func TestTagLabelOccursExactlyOnce(t *testing.T) {
 }
 
 func TestTagDismissAttrsOnDismiss(t *testing.T) {
+	t.Parallel()
 	out := string(Tag(TagConfig{Label: "x", Dismiss: "/x",
 		Island:       headless.Island{Endpoint: "/x", Signal: "tags"},
 		DismissAttrs: html.Attrs{"data-test": "keep", "href": "/evil", "data-cui-rpc": "/evil"}}))
@@ -1619,39 +1779,47 @@ func TestTagDismissAttrsOnDismiss(t *testing.T) {
 }
 
 func TestTagDismissAttrsNoDismissInert(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Tag(TagConfig{Label: "x", DismissAttrs: html.Attrs{"data-test": "keep"}}), "data-test", "fui-tag__dismiss")
 }
 
 func TestTimelineRequiresAtLeastOneEvent(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Timeline(TimelineConfig{}) })
 }
 
 func TestTimelineEventRequiresTitle(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { Timeline(TimelineConfig{Events: []TimelineEvent{{Title: ""}}}) })
 }
 
 func TestTimelineRendersAsOrderedList(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "First"}, {Title: "Second"}}}))
 	mustContainS(t, h, "<ol")
 	mustCount(t, h, "fui-timeline__item", 2)
 }
 
 func TestTimelineVariantsEmitClass(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "ok", Variant: TimelineSuccess}, {Title: "broken", Variant: TimelineDanger}}}))
 	mustContainS(t, h, "fui-timeline__dot--success", "fui-timeline__dot--danger")
 }
 
 func TestTimelineRejectsUnknownVariant(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() {
 		Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "x", Variant: TimelineEventVariant("bogus")}}})
 	})
 }
 
 func TestTimelineVariantDotsKeepTheBaseDotClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "ok", Variant: TimelineSuccess}}}), `class="fui-timeline__dot fui-timeline__dot--success"`)
 }
 
 func TestTimelineTitleKeepsItsOwnRuleWithoutMeta(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "Deployed"}}}))
 	mustContainS(t, h, `class="fui-timeline__title"`)
 	css := sheetCSS(&timelineStyle)
@@ -1660,12 +1828,14 @@ func TestTimelineTitleKeepsItsOwnRuleWithoutMeta(t *testing.T) {
 }
 
 func TestTimelineBodyRidesInTheBodyWrapper(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Title: "Deployed", Body: render.HTML("<p>Exit 0.</p>")}}}))
 	mustContainS(t, h, `<div class="fui-timeline__body"><p>Exit 0.</p></div>`)
 	mustContainS(t, sheetCSS(&timelineStyle), ".fui-timeline__body")
 }
 
 func TestTimelineExtraAttrsCannotOverrideOwned(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{
 		Class:      "mine",
 		Events:     []TimelineEvent{{Title: "First"}},
@@ -1677,6 +1847,7 @@ func TestTimelineExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestTimelineVariantDotRulesAreScoped(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&timelineStyle)
 	for _, v := range []string{"success", "warn", "danger", "info"} {
 		mustContainS(t, css, `[data-cui-comp="ui-timeline"] .fui-timeline__dot--`+v)
@@ -1684,12 +1855,14 @@ func TestTimelineVariantDotRulesAreScoped(t *testing.T) {
 }
 
 func TestTimelineIDLandsOnTheRoot(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{ID: "deploy-log", Events: []TimelineEvent{{Title: "Built", Meta: "2h ago"}}}))
 	root := h[:strings.Index(h, ">")+1]
 	mustContainS(t, root, `id="deploy-log"`)
 }
 
 func TestTimelineLeadReplacesTitle(t *testing.T) {
+	t.Parallel()
 	h := string(Timeline(TimelineConfig{Events: []TimelineEvent{{Lead: render.HTML(`<strong>dom</strong> edited <a href="/r/1">INV-1</a>`), Meta: "2h ago"}}}))
 	mustContainS(t, h, `<p class="fui-timeline__title" data-lead=""><strong>dom</strong> edited <a href="/r/1">INV-1</a></p>`)
 	mustContainS(t, flatCSS(sheetCSS(&timelineStyle)), ".fui-timeline__title[data-lead] { font-weight: var(--font-weight-normal, 400);")

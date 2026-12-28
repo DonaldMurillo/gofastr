@@ -37,6 +37,7 @@ import (
 )
 
 func TestRegisterEmitsAccessLiteral(t *testing.T) {
+	t.Parallel()
 	files := mustRenderEntities(t, []framework.EntityDeclaration{{
 		Scope: &framework.ScopeDeclaration{}, Pagination: &framework.PaginationDeclaration{}, Name: "posts",
 		Exposure: &framework.ExposureDeclaration{Access: &entity.AccessDeclaration{Read: "posts:read", Delete: "posts:admin"}},
@@ -46,6 +47,7 @@ func TestRegisterEmitsAccessLiteral(t *testing.T) {
 }
 
 func TestAccessAppSpecRendersAccessLiteral(t *testing.T) {
+	t.Parallel()
 	files := mustRenderAppSpecFiles(t, mustLoadAppSpec(t, clitest.AccessAppSpecYAML()))
 	for _, file := range files {
 		if strings.Contains(file.Content, "Access: framework.AccessControl{") {
@@ -155,6 +157,7 @@ func TestAddFindsShellHelperOutsideAppGo(t *testing.T) {
 }
 
 func TestLowerFirst(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{{"", ""}, {"A", "a"}, {"Hello", "hello"}, {"XMLReader", "xMLReader"}} {
 		if got := lowerFirst(c.in); got != c.want {
 			t.Errorf("lowerFirst(%q) = %q, want %q", c.in, got, c.want)
@@ -266,6 +269,7 @@ func TestRenderCLI_EnforcedStateLeavesChangeFlags(t *testing.T) {
 }
 
 func TestCLIVerbsRefusalIsDeterministic(t *testing.T) {
+	t.Parallel()
 	opts := defaultCLIOptions()
 	opts.verbs = "ghost1=list;ghost2=list;ghost3=list;ghost4=list"
 	_, first := buildCLISpec(camelEntityDecls(), opts, "example.com/app/entities/client")
@@ -280,6 +284,7 @@ func TestCLIVerbsRefusalIsDeterministic(t *testing.T) {
 }
 
 func TestYAMLScalarQuotesWhatYAMLReadsAsAnotherType(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"null", "Null", "true", "no", "y", "*", "", "1x", "a b", "a:b"} {
 		if got := yamlScalar(v); got == v {
 			t.Errorf("yamlScalar(%q) left it plain", v)
@@ -295,6 +300,7 @@ func TestYAMLScalarQuotesWhatYAMLReadsAsAnotherType(t *testing.T) {
 var dtsExport = regexp.MustCompile(`(?m)^export (?:declare )?(?:class|interface|type|const|function|enum) ([A-Za-z_$][A-Za-z0-9_$]*)`)
 
 func TestDTSRuntimeTypesListsEveryExport(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "posts", Table: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	ent := buildEntityModel(decl, nil)
 	dts := filesByName(renderSDKJSFiles(sdkSpec{Decls: []framework.EntityDeclaration{decl}, Entities: []cliEntity{ent}}))["client.d.ts"]
@@ -316,12 +322,14 @@ func TestDTSRuntimeTypesListsEveryExport(t *testing.T) {
 }
 
 func TestNoBlobEntityRefused(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "no_blob", Table: "no_blob", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	err := checkDTSTypeNames(sdkSpec{Decls: []framework.EntityDeclaration{decl}, Entities: []cliEntity{buildEntityModel(decl, nil)}})
 	assertErrContains(t, err, "checkDTSTypeNames", "NoBlob")
 }
 
 func TestRenderedEndpointsCarryMCPHints(t *testing.T) {
+	t.Parallel()
 	ep := func(name, method string, mcp bool, hints settings.EndpointHints) AppEndpoint {
 		return AppEndpoint{
 			Endpoint: settings.Endpoint{Name: name, Entity: "posts", Method: method, Path: name, Handler: "entities/posts.go#" + strings.ToUpper(name[:1]) + name[1:], MCP: mcp, Hints: hints},
@@ -592,6 +600,7 @@ func TestEntityListThatCannotDrawIsRefusedAtLoad(t *testing.T) {
 }
 
 func TestEntityListFilterEmitsWhere(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:      appspec.AppSpecApp{Name: "D", Module: "ex.com/d"},
 		Entities: []framework.EntityDeclaration{{Name: "projects", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}, {Name: "featured", Type: "bool"}}}},
@@ -672,6 +681,7 @@ func camelEntityDecls() []framework.EntityDeclaration {
 }
 
 func TestCamelEntityUsesSnakeRoute(t *testing.T) {
+	t.Parallel()
 	decls := camelEntityDecls()
 	if got := buildEntityModel(decls[0], nil).Table; got != "blog_post" {
 		t.Errorf("entity model table = %q, want blog_post", got)
@@ -693,6 +703,7 @@ func TestCamelEntityUsesSnakeRoute(t *testing.T) {
 }
 
 func TestExposureReaderDeclarationReachesTheConfig(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, "\napp:\n  name: Headless\nentities:\n  - name: ledger\n    exposure:\n      crud: false\n      reader: true\n    fields:\n      - name: title\n        type: string\n")
 	decl := bp.Entities[0]
 	if cfg, err := decl.Config(); err != nil || !cfg.Exposure.Reader {
@@ -812,18 +823,21 @@ func TestGeneratedNoQueryResourceBehavior(t *testing.T) {
 }
 
 func TestNoQueryReachesGeneratedField(t *testing.T) {
+	t.Parallel()
 	literal, err := renderFieldLiteral(framework.FieldDeclaration{Name: "card", Type: "string", NoQuery: true})
 	mustNoErr(t, err, "renderFieldLiteral")
 	assertContains(t, literal, "NoQuery: true")
 }
 
 func TestNoQueryOmittedWhenUnset(t *testing.T) {
+	t.Parallel()
 	literal, err := renderFieldLiteral(framework.FieldDeclaration{Name: "title", Type: "string"})
 	mustNoErr(t, err, "renderFieldLiteral")
 	assertNotContains(t, literal, "NoQuery")
 }
 
 func TestNoQueryReachesGeneratedScreens(t *testing.T) {
+	t.Parallel()
 	bp, err := covT_decode(t, clitest.AppSpecWithNoQuery+"\nscreens:\n  - name: cards\n    route: /cards\n    body:\n      - kind: entity_list\n        entity: cards\n        fields: [label, number]\n")
 	mustNoErr(t, err, "decode")
 	files := filesByName(mustRenderAppSpecFiles(t, bp))
@@ -833,6 +847,7 @@ func TestNoQueryReachesGeneratedScreens(t *testing.T) {
 }
 
 func TestProjectAdminPathIgnoresOtherConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "app.go"), "package main\n")
 	mustWriteFile(t, filepath.Join(dir, "main.go"), "package main\nfunc main() {\n\tadminCfg := admin.Config{PathPrefix: \"/backoffice\", Title: appName}\n\tprinter := print.New(print.Config{PathPrefix: \"/print\"})\n\t_, _ = adminCfg, printer\n}\n")
@@ -843,6 +858,7 @@ func TestProjectAdminPathIgnoresOtherConfig(t *testing.T) {
 }
 
 func TestProjectBaseURLExplicitLocalhost(t *testing.T) {
+	t.Parallel()
 	for fallback, want := range map[string]string{
 		`"http://localhost:8080"`: "http://localhost:8080",
 		`"https://shop.example"`:  "https://shop.example",
@@ -859,6 +875,7 @@ func TestProjectBaseURLExplicitLocalhost(t *testing.T) {
 }
 
 func TestMarkerVersionIsReleaseOrDev(t *testing.T) {
+	t.Parallel()
 	for v, want := range map[string]string{
 		"v0.92.0": "v0.92.0", "v0.92.0-rc.1": "v0.92.0-rc.1", "dev": "dev", "": "dev",
 		"v0.91.1-0.20261019184220-15b42c88f694":       "dev",
@@ -872,6 +889,7 @@ func TestMarkerVersionIsReleaseOrDev(t *testing.T) {
 }
 
 func TestFileEdited(t *testing.T) {
+	t.Parallel()
 	stamped, err := codegen.Stamp("a.go", "package a\n", codegen.Marker{Generator: "app", Kind: codegen.KindScaffold})
 	mustNoErr(t, err)
 	if fileEdited("a.go", stamped, "package b\n") || !fileEdited("a.go", stamped+"// x\n", stamped) || !fileEdited("a.go", "package a\n", "package b\n") || fileEdited("a.go", "package a\n", "package a\n") {
@@ -927,6 +945,7 @@ func TestGenerateConfigRunWarnsEdited(t *testing.T) {
 }
 
 func TestStampKeepsAnExistingMarker(t *testing.T) {
+	t.Parallel()
 	styled, err := stampFile("styles", "x.go", "package x\n")
 	mustNoErr(t, err)
 	restamped, err := stampFile("app", "x.go", styled)
@@ -937,6 +956,7 @@ func TestStampKeepsAnExistingMarker(t *testing.T) {
 }
 
 func TestSettingsFileStaysUnmarked(t *testing.T) {
+	t.Parallel()
 	files, err := StampGeneratedFiles("app", []GeneratedFile{{Name: settings.FileName, Content: "endpoints: []\n"}, {Name: "main.go", Content: "package main\n"}})
 	mustNoErr(t, err)
 	if files[0].Content != "endpoints: []\n" {
@@ -1009,6 +1029,7 @@ func TestReadFieldTakesValue(t *testing.T) {
 }
 
 func TestGeneratedE2ERejectsRecoveredRenderPanic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root := initLocalGoMod(t, dir, "local/renderprobe")
 	mustNoErr(t, clitest.CopyGoSum(root, dir))
@@ -1052,6 +1073,7 @@ func main() {
 }
 
 func TestRewriteImportPrefixKeepsSiblings(t *testing.T) {
+	t.Parallel()
 	src := "package x\n\nimport (\n\t\"" + project.GofastrModule + "/battery/auth\"\n\t\"" + project.GofastrModule + "/battery/auth/oidc\"\n\t\"" + project.GofastrModule + "/battery/authz\"\n)\n\n// \"" + project.GofastrModule + "/battery/auth\" in a comment\n"
 	got, changed, err := RewriteImportPrefix(src, project.GofastrModule+"/battery/auth", "example.com/app/auth")
 	if err != nil || !changed {
@@ -1146,6 +1168,7 @@ func TestUnmountHookImportCannotCollide(t *testing.T) {
 }
 
 func TestMainBannerAfterBind(t *testing.T) {
+	t.Parallel()
 	out := RenderAppSpecMain(appspec.AppSpec{
 		App:      appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"},
 		Entities: []framework.EntityDeclaration{{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}},
@@ -1158,6 +1181,7 @@ func TestMainBannerAfterBind(t *testing.T) {
 }
 
 func TestModuleMismatchErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.24\n")
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Module: "example.com/other"}}
@@ -1165,6 +1189,7 @@ func TestModuleMismatchErrors(t *testing.T) {
 }
 
 func TestModuleDerivedFromGoMod(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.24\n")
 	bp := appspec.AppSpec{}
@@ -1180,6 +1205,7 @@ func TestModuleDerivedFromGoMod(t *testing.T) {
 }
 
 func TestModuleKeptWithoutGoMod(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{App: appspec.AppSpecApp{Module: "example.com/standalone"}}
 	if err := ResolveAppSpecModule(&bp, t.TempDir()); err != nil || bp.App.Module != "example.com/standalone" {
 		t.Fatalf("module changed to %q (err=%v)", bp.App.Module, err)
@@ -1315,6 +1341,7 @@ func assertGoSurfaceWireKeys(t *testing.T, surface, src string, keys []wireKeyPa
 }
 
 func TestWireKeyMatchesCrudHandler(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "things", Fields: []framework.FieldDeclaration{{Name: "label", Type: "string"}}}
 	cfg, err := decl.Config()
 	mustNoErr(t, err)

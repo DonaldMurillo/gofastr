@@ -22,6 +22,7 @@ import (
 // ─── Link, Menu, Card, Tag, Nav & Form security ──────────────────────────────
 
 func TestLink_DropsDangerousHrefs(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{
 		"javascript:alert(document.cookie)", "JAVASCRIPT:alert(1)", "data:text/html,<script>alert(1)</script>",
 		"vbscript:MsgBox(1)", "file:///etc/passwd", "blob:https://evil.example/123", "//evil.example/x",
@@ -34,6 +35,7 @@ func TestLink_DropsDangerousHrefs(t *testing.T) {
 }
 
 func TestLink_AllowsSafeHrefs(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"https://example.com", "/about", "#section", "mailto:user@example.com", "tel:+15551234"} {
 		t.Run(payload, func(t *testing.T) {
 			if href := extractAttr(string(ui.Link(ui.LinkConfig{Href: payload, Text: "Click"})), "href"); href != payload {
@@ -44,6 +46,7 @@ func TestLink_AllowsSafeHrefs(t *testing.T) {
 }
 
 func TestLink_StripsEventHandlerExtraAttrs(t *testing.T) {
+	t.Parallel()
 	for _, attr := range []string{"onclick", "onmouseover", "onfocus", "onkeydown"} {
 		t.Run(attr, func(t *testing.T) {
 			h := ui.Link(ui.LinkConfig{Href: "/safe", Text: "Click", ExtraAttrs: html.Attrs{attr: "alert(1)"}})
@@ -95,6 +98,7 @@ func TestLink_EmptyTextPanics(t *testing.T) {
 }
 
 func TestLinkButtonRejectsControlByteScheme(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "jav\x00ascript:alert(1)", "vb\rscript:MsgBox(1)"} {
 		t.Run(payload, func(t *testing.T) {
 			mustPanic(t, "control-byte scheme must be refused", func() { ui.LinkButton(ui.LinkButtonConfig{Label: "x", Href: payload}) })
@@ -103,6 +107,7 @@ func TestLinkButtonRejectsControlByteScheme(t *testing.T) {
 }
 
 func TestMenuNeutralisesControlByteScheme(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"java\tscript:alert(1)", "java\nscript:alert(1)", "vb\rscript:MsgBox(1)", "data\t:text/html,<x>"} {
 		t.Run(payload, func(t *testing.T) {
 			h := ui.Menu(ui.MenuConfig{Label: "Open", Items: []ui.MenuItem{{Label: "go", Href: payload}}})
@@ -113,6 +118,7 @@ func TestMenuNeutralisesControlByteScheme(t *testing.T) {
 }
 
 func TestCardHrefRefusesUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"javascript:alert(document.cookie)", "data:text/html,<script>alert(1)</script>", "java\tscript:alert(1)", "//evil.example/x"} {
 		t.Run(payload, func(t *testing.T) {
 			mustPanicSub(t, "Href", func() { ui.Card(ui.CardConfig{Heading: "T", Href: payload}, render.Text("body")) })
@@ -122,6 +128,7 @@ func TestCardHrefRefusesUnsafeSchemes(t *testing.T) {
 }
 
 func TestTagHrefDropsUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"javascript:alert(document.cookie)", "data:text/html,<script>alert(1)</script>", "java\tscript:alert(1)", "//evil.example/x"} {
 		t.Run(payload, func(t *testing.T) {
 			h := ui.Tag(ui.TagConfig{Label: "design", Href: payload})
@@ -133,12 +140,14 @@ func TestTagHrefDropsUnsafeSchemes(t *testing.T) {
 }
 
 func TestNavHrefSinksDropUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	h := ui.SidebarBody(ui.SidebarConfig{Items: []ui.SidebarItem{{Label: "Home", Href: "javascript:alert(1)"}}})
 	mustNotContain(t, render.HTML(strings.ToLower(string(h))), "javascript:")
 	mustContain(t, h, `href="#"`)
 }
 
 func TestCrumbUnsafeHrefIsPlainText(t *testing.T) {
+	t.Parallel()
 	h := ui.Breadcrumbs(ui.BreadcrumbsConfig{}, ui.Crumb{Text: "Docs", Href: "javascript:alert(1)"}, ui.Crumb{Text: "Here"})
 	mustNotContain(t, render.HTML(strings.ToLower(string(h))), "javascript:")
 	mustNotContain(t, h, "<a ")
@@ -148,12 +157,14 @@ func TestCrumbUnsafeHrefIsPlainText(t *testing.T) {
 }
 
 func TestProgressStepsHrefIsRefusedNotDegraded(t *testing.T) {
+	t.Parallel()
 	mustPanicSub(t, "Href", func() {
 		ui.ProgressSteps(ui.ProgressStepsConfig{Steps: []ui.ProgressStep{{Label: "One", Status: ui.ProgressStepComplete, Href: "javascript:alert(1)"}}})
 	})
 }
 
 func TestHrefSinksDropProtocolRelative(t *testing.T) {
+	t.Parallel()
 	for _, payload := range []string{"//evil.example/x", "file:///etc/passwd", "blob:https://evil.example/abc"} {
 		t.Run(payload, func(t *testing.T) {
 			menu := ui.Menu(ui.MenuConfig{Label: "Open", Items: []ui.MenuItem{{Label: "go", Href: payload}}})
@@ -427,6 +438,7 @@ func assertFormActionSink(t *testing.T, name string, expectPanic bool, unsafe []
 }
 
 func TestFormActionSinksRejectUnsafeURL(t *testing.T) {
+	t.Parallel()
 	unsafe := []string{"javascript:alert(1)", "vbscript:msgbox(1)", "data:text/html,<script>alert(1)</script>", "//evil.com/x"}
 	for _, s := range []struct {
 		name        string
@@ -447,6 +459,7 @@ func TestFormActionSinksRejectUnsafeURL(t *testing.T) {
 }
 
 func TestFilterToolbarExtraAttrsCannotOverrideAction(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"action", "Action", "ACTION", "AcTiOn"} {
 		t.Run(key, func(t *testing.T) {
 			out := ui.FilterToolbar(ui.FilterToolbarConfig{
@@ -461,6 +474,7 @@ func TestFilterToolbarExtraAttrsCannotOverrideAction(t *testing.T) {
 }
 
 func TestSearchInputExtraAttrsCaseInsensitiveProtected(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"type", "Type", "TYPE", "tYpE", "name", "Name", "NAME", "nAmE", "id", "ID", "Id", "iD"} {
 		t.Run(key, func(t *testing.T) {
 			mustNotContain(t, ui.SearchInput(ui.SearchInputConfig{Name: "q", ID: "q", ExtraAttrs: html.Attrs{key: "PWNED"}}), "PWNED")
@@ -469,6 +483,7 @@ func TestSearchInputExtraAttrsCaseInsensitiveProtected(t *testing.T) {
 }
 
 func TestRailAnchorsStayFragmentReferences(t *testing.T) {
+	t.Parallel()
 	for _, a := range []string{"javascript:alert(1)", "https://evil.example/x", "//evil.example/x"} {
 		mustContain(t, ui.AnchoredRail(ui.AnchoredRailConfig{Label: "L", Items: []ui.RailItem{{Anchor: a, Text: "T"}}}), `href="#`+a+`"`)
 		mustContain(t, ui.StepRail(ui.StepRailConfig{Items: []ui.StepRailItem{{Number: "01", Anchor: a, Label: "T"}}}), `href="#`+a+`"`)
@@ -479,6 +494,7 @@ func TestRailAnchorsStayFragmentReferences(t *testing.T) {
 }
 
 func TestSignOutNextFieldEscapesBreakout(t *testing.T) {
+	t.Parallel()
 	payload := `"><script>alert(1)</script>`
 	h := ui.SignOut(ui.SignOutConfig{Next: payload})
 	mustNotContain(t, h, payload, "<script>")
@@ -832,6 +848,7 @@ func TestToastCtlBytesDropped(t *testing.T) {
 }
 
 func TestToastReparseDropsControlByteEntries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, raw string }{
 		{"array", `[{"variant":"info","title":"Bad \u000b title"}]`},
 		{"single-object", `{"variant":"info","title":"Bad \u007f title"}`},
@@ -853,6 +870,7 @@ func TestToastReparseDropsControlByteEntries(t *testing.T) {
 }
 
 func TestToastActionCtlBytesDropped(t *testing.T) {
+	t.Parallel()
 	undo := func(label, back string) *interactive.ToastAction {
 		return interactive.NewToastAction(label, interactive.Post("/api/notes/_bulk").WithBody(`{}`).OnSuccess(interactive.Navigate(back)))
 	}
@@ -890,6 +908,7 @@ func callerLinks(href string) render.HTML {
 }
 
 func TestCallerLinksRefuseUnsafeURLs(t *testing.T) {
+	t.Parallel()
 	for _, href := range []string{"javascript:alert(1)", "JaVaScRiPt:alert(2)", "data:text/html,unsafe", "vbscript:unsafe", "//evil.example/x", "/\\evil.example/x", "/path\x00", "/path%0aunsafe"} {
 		t.Run(href, func(t *testing.T) {
 			markup := string(callerLinks(href))
@@ -904,6 +923,7 @@ func TestCallerLinksRefuseUnsafeURLs(t *testing.T) {
 }
 
 func TestCallerLinksDisableUnsafeInBrowser(t *testing.T) {
+	chromedptest.Parallel(t)
 	server := themeTestPageWithHead(t, "", string(callerLinks("javascript:alert(1)")))
 	ctx := moduleTestCtxURL(t, server.URL)
 	if !evalBool(t, ctx, `(() => {
@@ -926,6 +946,7 @@ func rpcPathControls(path string) map[string]func() render.HTML {
 }
 
 func TestRPCControlsRefuseUnsafePaths(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"javascript:alert(1)", "//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "relative", "/path\nnext", "/path%0Dnext"} {
 		for name, draw := range rpcPathControls(path) {
 			t.Run(name+path, func(t *testing.T) { mustPanicSub(t, "same-origin", func() { draw() }) })
@@ -937,6 +958,7 @@ func TestRPCControlsRefuseUnsafePaths(t *testing.T) {
 }
 
 func TestRPCControlsKeepNativePaths(t *testing.T) {
+	chromedptest.Parallel(t)
 	server := themeTestPageWithHead(t, "", string(rpcPathControls("/filters?state=open")["clear"]()))
 	ctx := moduleTestCtxURL(t, server.URL)
 	var href, endpoint string
@@ -948,6 +970,7 @@ func TestRPCControlsKeepNativePaths(t *testing.T) {
 }
 
 func TestChartConfigStringsEscaped(t *testing.T) {
+	t.Parallel()
 	const colorAttack, idAttack, classAttack = `red" onload="alert(1)`, `x"><script>alert(1)</script>`, `x" onload="alert(1)`
 	cases := []struct {
 		name string
@@ -979,6 +1002,7 @@ func assertNoDangerHref(t *testing.T, out render.HTML) {
 }
 
 func TestGalleryDropsDangerousHref(t *testing.T) {
+	t.Parallel()
 	dangerous := []string{"javascript:alert(document.cookie)", "data:text/html,<script>alert(1)</script>", "vbscript:MsgBox(1)", "//evil.example/x"}
 	t.Run("default-src-branch", func(t *testing.T) {
 		for _, p := range dangerous {
@@ -996,6 +1020,7 @@ func TestGalleryDropsDangerousHref(t *testing.T) {
 }
 
 func TestGalleryRefusedSrcGetsNoNewTab(t *testing.T) {
+	t.Parallel()
 	got := string(ui.Gallery(ui.GalleryConfig{Items: []ui.GalleryItem{{Src: "javascript:alert(1)", Alt: "bad"}, {Src: "/ok.png", Alt: "good"}}}))
 	bad, _, ok := strings.Cut(got, `</li>`)
 	if !ok || !strings.Contains(bad, `alt="bad"`) {
@@ -1006,6 +1031,7 @@ func TestGalleryRefusedSrcGetsNoNewTab(t *testing.T) {
 }
 
 func TestMenuFormActionScheme(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"javascript:alert(1)", "vbscript:msgbox(1)", "data:text/html,<script>alert(1)</script>", "//evil.com/x"} {
 		t.Run(action, func(t *testing.T) {
 			h := ui.Menu(ui.MenuConfig{Label: "m", Items: []ui.MenuItem{{Label: "stop", Action: &ui.MenuAction{Path: action, Unsafe: true}}}})
@@ -1019,10 +1045,12 @@ func TestMenuFormActionScheme(t *testing.T) {
 }
 
 func TestMenuConfirmOnActionRow(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ui.Menu(ui.MenuConfig{Label: "m", Items: []ui.MenuItem{{Label: "del", Confirm: "Really delete?", Action: &ui.MenuAction{Path: "/go", Unsafe: true}}}}), `data-cui-confirm="Really delete?"`)
 }
 
 func TestNumberInputOneSidedBoundBadRange(t *testing.T) {
+	t.Parallel()
 	t.Run("min-only-fabricates-empty-range", func(t *testing.T) {
 		h := ui.NumberInput(ui.NumberInputConfig{Name: "n", Label: "N", Min: 1, Value: 5})
 		mustNotContain(t, h, `max="0"`)
@@ -1037,6 +1065,7 @@ func TestNumberInputOneSidedBoundBadRange(t *testing.T) {
 }
 
 func TestNumberFieldPointerBoundsOneSided(t *testing.T) {
+	t.Parallel()
 	min, max := 1.5, 10.0
 	hMin := ui.NumberField(ui.NumberFieldConfig{Name: "n", Label: "N", Min: &min})
 	mustContain(t, hMin, `min="1.5"`)
@@ -1047,6 +1076,7 @@ func TestNumberFieldPointerBoundsOneSided(t *testing.T) {
 }
 
 func TestTagInputMaxLengthSkipsSSRValues(t *testing.T) {
+	t.Parallel()
 	h := ui.TagInput(ui.TagInputConfig{Name: "tags", Label: "Tags", MaxLength: 5, Values: []string{"aaaaaaaaaa", "ok"}})
 	re := regexp.MustCompile(`class="ui-tag-input__hidden"[^>]*value="([^"]*)"`)
 	for _, m := range re.FindAllStringSubmatch(string(h), -1) {
@@ -1061,6 +1091,7 @@ const labelPayload = `"><img src=x onerror=alert(1)>`
 const valuePayload = `"><script>alert(1)</script>`
 
 func TestWidgetLabelsEscapeMarkupPayload(t *testing.T) {
+	t.Parallel()
 	for _, s := range []struct {
 		name   string
 		render func() render.HTML
@@ -1097,6 +1128,7 @@ func TestWidgetLabelsEscapeMarkupPayload(t *testing.T) {
 }
 
 func TestRoundTripValuesEscapeAttrPayload(t *testing.T) {
+	t.Parallel()
 	for _, s := range []struct {
 		name   string
 		render func() render.HTML
@@ -1120,6 +1152,7 @@ func TestRoundTripValuesEscapeAttrPayload(t *testing.T) {
 }
 
 func TestCounterSignalAttrsEscapePayload(t *testing.T) {
+	t.Parallel()
 	h := ui.Counter(ui.CounterConfig{SignalName: `c" onclick="alert(1)`, Step: 3})
 	mustNotContain(t, h, ` onclick="alert`)
 	if n := strings.Count(string(h), `c&quot; onclick=&quot;alert(1)`); n != 3 {
@@ -1128,6 +1161,7 @@ func TestCounterSignalAttrsEscapePayload(t *testing.T) {
 }
 
 func TestTabsPanelCapPanicsBeyondMax(t *testing.T) {
+	t.Parallel()
 	makeTabs := func(n int) []ui.TabItem {
 		tabs := make([]ui.TabItem, n)
 		for i := range tabs {
@@ -1140,18 +1174,21 @@ func TestTabsPanelCapPanicsBeyondMax(t *testing.T) {
 }
 
 func TestRepeaterNegativeMinItemsNoBlowup(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, "negative MinItems refused", func() {
 		ui.Repeater(ui.RepeaterConfig{Name: "rows", MinItems: -1000, Template: func(int) render.HTML { return render.Text("t") }})
 	})
 }
 
 func TestRepeaterNegativeMinItemsDropped(t *testing.T) {
+	t.Parallel()
 	h := ui.Repeater(ui.RepeaterConfig{Name: "rows", MinItems: 0, Template: func(int) render.HTML { return render.Text("t") }})
 	mustEq(t, strings.Count(string(h), `class="fui-repeater__item"`), 1)
 	mustNotContain(t, h, `data-min-items`)
 }
 
 func TestCarouselVisiblePerViewClamped(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[int]string{99: "8", -3: "1", 0: "1"} {
 		h := string(ui.Carousel(ui.CarouselConfig{Label: "L", VisiblePerView: in, Slides: []ui.CarouselSlide{{Content: render.Text("s")}}}))
 		mustClass(t, h, "fui-carousel--cols-"+want)
@@ -1159,6 +1196,7 @@ func TestCarouselVisiblePerViewClamped(t *testing.T) {
 }
 
 func TestSlugDerivedIDsCollideOnRepeat(t *testing.T) {
+	t.Parallel()
 	sections := string(ui.Section(ui.SectionConfig{Heading: "Overview"}, render.Text("a"))) +
 		string(ui.Section(ui.SectionConfig{Heading: "Overview", ID: "overview-2"}, render.Text("b")))
 	filter := string(ui.FilterToolbar(ui.FilterToolbarConfig{
@@ -1182,6 +1220,7 @@ func extractFirstID(t *testing.T, htmlStr, prefix string) string {
 }
 
 func TestAutoIDUniqueAcrossConcurrent(t *testing.T) {
+	t.Parallel()
 	const goroutines, perG = 32, 4
 	carouselIDs, repeaterIDs := make([][]string, goroutines), make([][]string, goroutines)
 	var wg sync.WaitGroup
@@ -1208,6 +1247,7 @@ func TestAutoIDUniqueAcrossConcurrent(t *testing.T) {
 }
 
 func TestOwnedAttrsWinOverExtraAttrsFold(t *testing.T) {
+	t.Parallel()
 	for _, s := range []struct {
 		name               string
 		render             func(map[string]string) render.HTML
@@ -1257,6 +1297,7 @@ func TestOwnedAttrsWinOverExtraAttrsFold(t *testing.T) {
 }
 
 func TestInlineJSONStashResistsScriptClose(t *testing.T) {
+	t.Parallel()
 	evil := `</script><script>alert(1)</script><!--<script>`
 	tabs := ui.Tabs(ui.TabsConfig{
 		SignalName: "t", VacateHidden: true,

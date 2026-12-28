@@ -75,6 +75,7 @@ func checkGuideHeadlessLinks(t *testing.T, fetchPage func(string) string) {
 }
 
 func TestLiveGuides(t *testing.T) {
+	t.Parallel()
 	testApp := newTestApp(t)
 	fetchPage := func(path string) string { return appBody(t, testApp, path) }
 	slugs := strings.Fields("button link copybutton toolbar actionlist shortcuthint kbd optimisticaction toggleaction textfield textarea searchinput passwordinput onetimecode numberfield numberinput inputgroup counter checkbox checkboxgroup radio switch toggle select multiselect taginput segmented slider rangeslider rating colorpicker colorfield datefield datepicker datetimefield timepicker form formfield formsection formframe validationsummary conditionalfield formrepeater repeater fileupload dropzone stepwizard progresssteps container stack cluster grid resizable center box divider aspectratio sticky card pageheader listdetail workbench panehost fullscreen breadcrumbs tabs tabnav segmentedlinks sidebar sidebardrawertrigger sidebarbrand section-menu toc anchoredrail steprail backtotop skiplink tree languagemenu menu dropdown tooltip popover collapsible disclosure modal confirmaction drawer drawerbar bottomsheet banner consentbanner callout notification notificationbell toast emptystate spinner progress skeleton skeletontimeline skeletonline pollingindicator networkretrybanner recordsummary detaillist factbox entrylist timeline commentthread changelist shortid tag statusbadge statuspill rating-display statcard statstrip metricband animatedcounter gauge barchart linechart piechart scatterchart heatmap sparkline waterfall icon image pipelineimage thumbnail avatar avatargroup gallery lightbox carousel codeblock codetabs diffviewer jsonviewer markdown terminalblock hero herosplit pricingcard authcard themetoggle themepicker rpc-signal rpc-open-widget rpc-form-signal rpc-navigate optimisticinlineedit optimisticcreate optimisticdelete optimisticslow signal-store signal-animate scroll-reveal combobox globalsearch commandpalette searchresults filtertoolbar filterchipbar filterrows pagination selection columnpicker sortablelist")
@@ -118,6 +119,7 @@ func runGuideCases(t *testing.T, cases ...guideCase) {
 }
 
 func TestE2E_SearchGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	mustDo(t, siteBrowserCtx(t),
@@ -201,6 +203,7 @@ func TestE2E_SortablePriorities(t *testing.T) {
 }
 
 func TestE2E_ToolbarGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/toolbar",
 		waitFor(`document.querySelectorAll('#guide-toolbar-editor .fui-toolbar__group').length === 3`),
 		waitFor(`document.querySelector('#guide-toolbar-plain .fui-toolbar__group').getAttribute('aria-label') === 'Publish'`),
@@ -269,6 +272,7 @@ func TestE2E_KbdGuide(t *testing.T) {
 }
 
 func TestE2E_OptimisticActionGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/optimisticaction",
 		waitFor(`document.getElementById('guide-opt-disabled')?.disabled === true && document.querySelector('#headless a[href="/headless/optimisticaction"]') !== null`),
 		clickID("guide-opt-ok"), waitFor(`document.getElementById('guide-opt-ok').getAttribute('data-state') === 'committed'`),
@@ -279,6 +283,7 @@ func TestE2E_OptimisticActionGuide(t *testing.T) {
 }
 
 func TestE2E_ToggleActionGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	guideDesk(t, "/components/toggleaction",
 		waitFor(`document.getElementById('guide-toggle-disabled')?.disabled === true && document.querySelector('#headless a[href="/headless/toggleaction"]') !== null`),
 		clickID("guide-toggle-bookmark"), waitFor(`document.getElementById('guide-toggle-bookmark').getAttribute('aria-pressed') === 'true'`),
@@ -422,6 +427,7 @@ func TestE2E_CounterGuide(t *testing.T) {
 }
 
 func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/checkbox",
@@ -444,6 +450,7 @@ func TestE2E_CheckboxAndRadioGuides(t *testing.T) {
 }
 
 func TestE2E_SwitchAndToggleGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/switch",
@@ -465,6 +472,7 @@ func TestE2E_SwitchAndToggleGuides(t *testing.T) {
 }
 
 func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/select",
@@ -498,6 +506,7 @@ func TestE2E_SelectMultiSelectTagInputGuides(t *testing.T) {
 }
 
 func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/segmented",
@@ -529,6 +538,7 @@ func TestE2E_RemainingChoiceAndSliderGuides(t *testing.T) {
 }
 
 func TestE2E_DateAndTimeGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/datefield",
@@ -554,6 +564,7 @@ func TestE2E_DateAndTimeGuides(t *testing.T) {
 }
 
 func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 1280, 900, "/components/form",
@@ -588,6 +599,7 @@ func TestE2E_FormValidationAndStructureGuides(t *testing.T) {
 }
 
 func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "formrepeater", path: "/components/formrepeater", do: []chromedp.Action[chromedp.Void]{
 			clickCSS(`#guide-fr-headers button[data-hui-repeater-action="add"]`),
@@ -637,6 +649,7 @@ func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
 }
 
 func TestE2E_LayoutAndStructureGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "listdetail-desktop", path: "/components/listdetail", do: []chromedp.Action[chromedp.Void]{
 			waitFor(`document.querySelector('[data-guide-ld-detail="layouts"]') !== null`),
@@ -670,6 +683,7 @@ func TestE2E_LayoutAndStructureGuides(t *testing.T) {
 }
 
 func TestE2E_NavigationGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	runGuideCases(t,
 		guideCase{name: "breadcrumbs", path: "/components/breadcrumbs", do: []chromedp.Action[chromedp.Void]{
 			waitFor(`document.querySelector('[data-guide-crumb-level="invoice"]') !== null`),
@@ -749,6 +763,7 @@ func TestE2E_NavigationGuides(t *testing.T) {
 }
 
 func TestE2E_MenusAndDialogsGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -802,6 +817,7 @@ func TestE2E_MenusAndDialogsGuides(t *testing.T) {
 }
 
 func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -836,6 +852,7 @@ func TestE2E_FeedbackAndLoadingGuides(t *testing.T) {
 }
 
 func TestE2E_RecordsAndCodeGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -863,6 +880,7 @@ func TestE2E_RecordsAndCodeGuides(t *testing.T) {
 }
 
 func TestE2E_MetricsAndMediaGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -890,6 +908,7 @@ func TestE2E_MetricsAndMediaGuides(t *testing.T) {
 }
 
 func TestE2E_InteractionRecipeGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	run := func(name, path string, do ...chromedp.Action[chromedp.Void]) {
@@ -983,6 +1002,7 @@ func TestFeedbackGuideQueryFilteringAndHighlight(t *testing.T) {
 }
 
 func TestE2E_FilterGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	e2eRunVP(t, base, 320, 720, "/components/filtertoolbar",
@@ -1016,6 +1036,7 @@ func TestInvoiceGuideQueries(t *testing.T) {
 }
 
 func TestE2E_InvoiceGuide(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
@@ -1102,6 +1123,7 @@ func TestColumnPickerDrivesTable(t *testing.T) {
 }
 
 func TestE2E_ListGuides(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)

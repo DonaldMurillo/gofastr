@@ -636,6 +636,7 @@ func TestNorthStarLintRefuses(t *testing.T) {
 		{"superseded-with-upholds", "primitives/northstars/security.yml", "    decision: Allow empty callers.", "    decision: Allow empty callers.\n    upholds: [fail-closed]", "must not uphold live invariants"},
 		{"superseded-with-revisit", "primitives/northstars/security.yml", "    decision: Allow empty callers.", "    decision: Allow empty callers.\n    revisit_if: Later.", "must not carry revisit_if"},
 		{"unknown-upholds", "primitives/northstars/security.yml", "upholds: [fail-closed, store/rows-keep-order]", "upholds: [nope]", `upholds "nope" names no invariant`},
+		{"check-without-paths", "primitives/northstars/security.yml", "      - test: pkg/store.TestOrder\n    applies:\n      - pkg/heavy/\n", "      - check: \"forbid_call(os.Exit)\"\n", "check forbid_call has no target paths"},
 		{"unknown-applies", "primitives/northstars/security.yml", "      - pkg/heavy/", "      - pkg/none/", `applies "pkg/none/" matches no file`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
