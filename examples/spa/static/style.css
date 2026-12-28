@@ -5,7 +5,7 @@
   --surface2: #1e1e1e;
   --text: #e8e8e8;
   --text-dim: #888;
-  --accent: #646cff;
+  --accent: #999fff;
   --accent-hover: #7c7eff;
   --border: #2a2a2a;
   --radius: 8px;
@@ -99,7 +99,7 @@ p { margin-bottom: 0.75rem; color: var(--text-dim); }
   transform: translateY(-1px);
 }
 
-.card h3 { color: var(--text); }
+.card h2, .card h3 { color: var(--text); font-size: 1.1rem; margin: 0 0 0.5rem; }
 .card .meta { font-size: 0.85rem; color: var(--text-dim); margin-top: 0.25rem; }
 
 /* Tag */

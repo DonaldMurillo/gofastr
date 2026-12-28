@@ -3,9 +3,11 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -42,6 +44,21 @@ func main() {
 		log.Fatal(err)
 	}
 
+	mountSPA(app, db)
+
+	// --- Start ---
+
+	addr, err := isolation.ListenAddr(".", ":3090")
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("SPA example starting on %s", addr)
+	if err := app.Start(addr); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func mountSPA(app *framework.App, db *sql.DB) {
 	// Custom API endpoint, site metadata. Entity CRUD already mounts under
 	// /api via APIPrefix; this just adds one more route alongside it.
 	app.Router().Get("/api/site", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,19 +82,43 @@ func main() {
 		SPA:    true,
 	})
 
+	// Include the same article URLs that Vue Router can open directly.
+	app.Router().Get("/sitemap.xml", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rows, err := db.QueryContext(r.Context(), "SELECT id FROM articles ORDER BY id")
+		if err != nil {
+			http.Error(w, "articles unavailable", http.StatusInternalServerError)
+			return
+		}
+		defer rows.Close()
+		type entry struct {
+			Loc string `xml:"loc"`
+		}
+		doc := struct {
+			XMLName xml.Name `xml:"http://www.sitemaps.org/schemas/sitemap/0.9 urlset"`
+			Pages   []entry  `xml:"url"`
+		}{}
+		const base = "https://spa.example"
+		for _, path := range []string{"/", "/about", "/articles", "/projects"} {
+			doc.Pages = append(doc.Pages, entry{base + path})
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				http.Error(w, "article unavailable", http.StatusInternalServerError)
+				return
+			}
+			doc.Pages = append(doc.Pages, entry{base + "/articles/" + url.PathEscape(id)})
+		}
+		if rows.Err() != nil {
+			http.Error(w, "articles unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_ = xml.NewEncoder(w).Encode(doc)
+	}))
+
 	// Catch-all: serves static files, falls back to index.html for SPA routes
 	app.Router().Get("/{path...}", spaHandler)
-
-	// --- Start ---
-
-	addr, err := isolation.ListenAddr(".", ":3090")
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Printf("SPA example starting on %s", addr)
-	if err := app.Start(addr); err != nil {
-		log.Fatal(err)
-	}
 }
 
 // buildApp declares the entities exactly as main serves them. Split from

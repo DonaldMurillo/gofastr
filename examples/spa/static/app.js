@@ -1,215 +1,138 @@
-const { createApp, ref, onMounted, defineComponent } = Vue
-const { createRouter, createWebHistory } = VueRouter
+// The runtime-only build supports a same-origin CSP without eval or a build step.
+const { createApp, h, ref, onMounted, Transition } = Vue
+const { createRouter, createWebHistory, RouterLink, RouterView } = VueRouter
 
-// Only http(s), protocol-relative, and colon-free relative URLs are safe to
-// bind into href; anything else (javascript:, data:, …) renders as an inert
-// '#' so a poisoned project row cannot execute on click.
 function safeUrl(u) {
-  if (!u) return '#'
-  return /^(?:https?:)?\/\//.test(u) || !u.includes(':') ? u : '#'
+  if (typeof u !== 'string' || !u) return '#'
+  try {
+    const url = new URL(u, location.href)
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : '#'
+  } catch {
+    return '#'
+  }
 }
 
-// ── API helpers ─────────────────────────────────────────
-
-async function api(url) {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`API ${res.status}`)
-  const json = await res.json()
-  return json.data
+function link(to, text, className) {
+  return h(RouterLink, { to, class: className }, () => text)
 }
 
-// ── Views ───────────────────────────────────────────────
-// Each view has a SINGLE root <div> for Vue <Transition> compatibility.
-
-const Home = defineComponent({
-  setup() {
-    const articles = ref([])
-    const loading = ref(true)
-
-    onMounted(async () => {
-      try {
-        articles.value = await api('/api/articles')
-      } finally {
-        loading.value = false
-      }
-    })
-
-    return { articles, loading }
-  },
-  template: `
-    <div>
-      <h1>Welcome to the SPA Demo</h1>
-      <p>A single-page app powered by <strong>Vue 3</strong> + <strong>Vue Router</strong> (from jsdelivr CDN) with a GoFastr JSON API backend.</p>
-      <h2>Recent Articles</h2>
-      <div v-if="loading" class="loading">Loading...</div>
-      <router-link v-for="a in articles" :key="a.id" :to="'/articles/' + a.id" class="card">
-        <span class="tag">{{ a.category || 'general' }}</span>
-        <h3>{{ a.title }}</h3>
-        <p class="meta">{{ a.summary }}</p>
-      </router-link>
-    </div>
-  `
-})
-
-const ArticleList = defineComponent({
-  setup() {
-    const articles = ref([])
-    const loading = ref(true)
-
-    onMounted(async () => {
-      try {
-        articles.value = await api('/api/articles')
-      } finally {
-        loading.value = false
-      }
-    })
-
-    return { articles, loading }
-  },
-  template: `
-    <div>
-      <router-link to="/" class="back">\u2190 Home</router-link>
-      <h1>Articles</h1>
-      <div v-if="loading" class="loading">Loading...</div>
-      <router-link v-for="a in articles" :key="a.id" :to="'/articles/' + a.id" class="card">
-        <span class="tag">{{ a.category || 'general' }}</span>
-        <h3>{{ a.title }}</h3>
-        <p class="meta">{{ a.summary }}</p>
-      </router-link>
-    </div>
-  `
-})
-
-const ArticleDetail = defineComponent({
-  setup() {
-    const article = ref(null)
-    const loading = ref(true)
-    const error = ref(null)
-
-    onMounted(async () => {
-      try {
-        const id = window.location.pathname.split('/').pop()
-        article.value = await api('/api/articles/' + id)
-      } catch (e) {
-        error.value = e.message
-      } finally {
-        loading.value = false
-      }
-    })
-
-    return { article, loading, error }
-  },
-  template: `
-    <div>
-      <router-link to="/articles" class="back">\u2190 Articles</router-link>
-      <div v-if="loading" class="loading">Loading...</div>
-      <div v-else-if="error" class="error">{{ error }}</div>
-      <div v-else>
-        <span class="tag">{{ article.category || 'general' }}</span>
-        <h1>{{ article.title }}</h1>
-        <p>{{ article.summary }}</p>
-        <div class="detail-body" style="margin-top:1.5rem">{{ article.body }}</div>
-      </div>
-    </div>
-  `
-})
-
-const ProjectList = defineComponent({
-  setup() {
-    const projects = ref([])
-    const loading = ref(true)
-
-    onMounted(async () => {
-      try {
-        projects.value = await api('/api/projects')
-      } finally {
-        loading.value = false
-      }
-    })
-    return { projects, loading, safeUrl }
-  },
-  template: `
-    <div>
-      <router-link to="/" class="back">\u2190 Home</router-link>
-      <h1>Projects</h1>
-      <div v-if="loading" class="loading">Loading...</div>
-      <div v-for="p in projects" :key="p.id" class="card" style="cursor:default">
-        <h3>{{ p.name }}</h3>
-        <p class="meta">{{ p.description }}</p>
-        <a v-if="p.url" :href="safeUrl(p.url)" target="_blank" rel="noopener" class="project-link">{{ p.url }}</a>
-      </div>
-    </div>
-  `
-})
-
-const About = {
-  template: `
-    <div>
-      <router-link to="/" class="back">\u2190 Home</router-link>
-      <h1>About</h1>
-      <p>This is a single-page application demo built with <strong>GoFastr</strong>.</p>
-      <h2>How it works</h2>
-      <ul>
-        <li>The Go server provides a JSON API via GoFastr entities (auto-CRUD)</li>
-        <li>Static files (HTML, CSS, JS) are served with <strong>SPA mode</strong> enabled</li>
-        <li><strong>Vue 3 + Vue Router</strong> loaded from jsdelivr CDN \u2014 no build step</li>
-        <li>Client-side routing uses <strong>History API</strong> (real URLs, not hash fragments)</li>
-        <li>Any unmatched path falls through to <code>index.html</code> \u2014 the SPA handles it</li>
-      </ul>
-      <h2>API Endpoints</h2>
-      <ul>
-        <li><code>GET /api/articles</code> \u2014 list articles</li>
-        <li><code>GET /api/articles/:id</code> \u2014 get article</li>
-        <li><code>GET /api/projects</code> \u2014 list projects</li>
-        <li><code>GET /api/site</code> \u2014 site metadata</li>
-      </ul>
-      <h2>Tech Stack</h2>
-      <ul>
-        <li><strong>Backend:</strong> GoFastr (Go)</li>
-        <li><strong>Frontend:</strong> Vue 3 + Vue Router 4 (CDN)</li>
-        <li><strong>Routing:</strong> Vue Router with <code>createWebHistory</code></li>
-        <li><strong>Build:</strong> None \u2014 zero build step</li>
-      </ul>
-    </div>
-  `
+// Keep each screen's heading and navigation visible while the API responds.
+function load(path, render) {
+  const data = ref(null)
+  const error = ref('')
+  onMounted(async () => {
+    try {
+      const response = await fetch(path)
+      if (!response.ok) throw new Error('API ' + response.status)
+      data.value = (await response.json()).data
+    } catch (e) {
+      error.value = e.message
+    }
+  })
+  return () => {
+    if (error.value) return h('p', { class: 'error', role: 'alert' }, error.value)
+    if (data.value === null) return h('p', { class: 'loading', role: 'status' }, 'Loading…')
+    return render(data.value)
+  }
 }
 
-// ── Router ──────────────────────────────────────────────
+function articles(home) {
+  return {
+    setup() {
+      const list = load('/api/articles', rows => rows.map(a =>
+        h(RouterLink, { key: a.id, to: '/articles/' + encodeURIComponent(a.id), class: 'card' }, () => [
+          h('span', { class: 'tag' }, a.category || 'general'),
+          h(home ? 'h3' : 'h2', a.title),
+          h('p', { class: 'meta' }, a.summary),
+        ])))
+      return () => h('div', [
+        ...(home ? [
+          h('h1', 'Welcome to the SPA Demo'),
+          h('p', 'A Vue 3 and Vue Router application backed by a GoFastr JSON API.'),
+          h('h2', 'Recent Articles'),
+        ] : [link('/', '← Home', 'back'), h('h1', 'Articles')]),
+        list(),
+      ])
+    },
+  }
+}
 
-const router = createRouter({
-  history: createWebHistory(),
-  routes: [
-    { path: '/', component: Home },
-    { path: '/articles', component: ArticleList },
-    { path: '/articles/:id', component: ArticleDetail },
-    { path: '/projects', component: ProjectList },
-    { path: '/about', component: About },
-  ],
+const ArticleDetail = {
+  props: ['id'],
+  setup(props) {
+    const detail = load('/api/articles/' + encodeURIComponent(props.id), article => {
+      document.title = article.title + ' | GoFastr SPA Demo'
+      document.querySelector('meta[name="description"]').content = article.summary || article.title
+      return [
+        h('span', { class: 'tag' }, article.category || 'general'),
+        h('h1', article.title),
+        h('p', article.summary),
+        h('div', { class: 'detail-body' }, article.body),
+      ]
+    })
+    return () => h('div', [link('/articles', '← Articles', 'back'), detail()])
+  },
+}
+
+const ProjectList = {
+  setup() {
+    const projects = load('/api/projects', rows => rows.map(p =>
+      h('div', { key: p.id, class: 'card' }, [
+        h('h2', p.name),
+        h('p', { class: 'meta' }, p.description),
+        p.url && h('a', { href: safeUrl(p.url), target: '_blank', rel: 'noopener', class: 'project-link' }, p.url),
+      ])))
+    return () => h('div', [link('/', '← Home', 'back'), h('h1', 'Projects'), projects()])
+  },
+}
+
+const About = () => h('div', [
+  link('/', '← Home', 'back'),
+  h('h1', 'About'),
+  h('p', 'GoFastr serves the Vue application and its JSON API from one origin.'),
+  h('h2', 'How it works'),
+  h('ul', [
+    h('li', 'Vue Router uses the History API for direct links to each page.'),
+    h('li', 'The Go server serves index.html for client routes and JSON for entity requests.'),
+    h('li', 'Vue 3 and Vue Router 4 run locally without a frontend build step.'),
+  ]),
+  h('h2', 'API endpoints'),
+  h('ul', ['/api/articles', '/api/articles/:id', '/api/projects', '/api/site'].map(path =>
+    h('li', [h('code', 'GET ' + path)]))),
+])
+
+const routes = [
+  { path: '/', name: 'Home', component: articles(true), description: 'Read the latest articles in the GoFastr Vue demo.' },
+  { path: '/articles', name: 'Articles', component: articles(false), description: 'Browse articles served by the GoFastr API.' },
+  { path: '/articles/:id', name: 'Article', component: ArticleDetail, props: true, description: 'Read an article from the GoFastr demo.' },
+  { path: '/projects', name: 'Projects', component: ProjectList, description: 'Explore GoFastr projects and tools.' },
+  { path: '/about', name: 'About', component: { render: About }, description: 'Learn how GoFastr and Vue Router share one server.' },
+]
+const router = createRouter({ history: createWebHistory(), routes })
+router.afterEach(to => {
+  const route = routes.find(r => r.name === to.name)
+  if (!route) return
+  document.querySelector('link[rel="canonical"]').href = 'https://spa.example' + to.path
+  document.querySelector('meta[name="description"]').content = route.description
+  document.title = route.name + ' | GoFastr SPA Demo'
 })
-
-// ── App ─────────────────────────────────────────────────
 
 const app = createApp({
-  template: `
-    <nav>
-      <span class="logo">GoFastr SPA</span>
-      <div class="links">
-        <router-link to="/">Home</router-link>
-        <router-link to="/articles">Articles</router-link>
-        <router-link to="/projects">Projects</router-link>
-        <router-link to="/about">About</router-link>
-      </div>
-    </nav>
-    <main class="page">
-      <router-view v-slot="{ Component }">
-        <transition name="fade" mode="out-in">
-          <component :is="Component" />
-        </transition>
-      </router-view>
-    </main>
-    <footer>Built with GoFastr \u2014 Vue 3 SPA via CDN, zero build step</footer>
-  `
+  render() {
+    return [
+      h('nav', [
+        h('span', { class: 'logo' }, 'GoFastr SPA'),
+        h('div', { class: 'links' }, routes.filter(r => !r.props).map(r => link(r.path, r.name))),
+      ]),
+      h('main', { class: 'page' }, [
+        h(RouterView, null, {
+          default: ({ Component, route }) => h(Transition, { name: 'fade', mode: 'out-in' },
+            () => Component && h(Component, { key: route.path })),
+        }),
+      ]),
+      h('footer', 'Built with GoFastr, Vue 3 and Vue Router'),
+    ]
+  },
 })
-
 app.use(router)
 app.mount('#app')
