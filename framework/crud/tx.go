@@ -13,10 +13,11 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 )
 
-// writeRunner runs the write of body: runInTx, or runCreate for a create.
-type writeRunner func(ctx context.Context, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error
-
-func (ch *CrudHandler) runInTx(ctx context.Context, _ map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+// runWrite runs the write of body in inTx, or through runCreate when mayStandAlone.
+func (ch *CrudHandler) runWrite(ctx context.Context, mayStandAlone bool, body map[string]any, fn func(ctx context.Context, ch *CrudHandler) error) error {
+	if mayStandAlone {
+		return ch.runCreate(ctx, body, fn)
+	}
 	return ch.inTx(ctx, fn)
 }
 
