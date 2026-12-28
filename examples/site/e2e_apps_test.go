@@ -285,7 +285,7 @@ func TestCanvasDemoRoutes(t *testing.T) {
 	r := router.New()
 	mountCanvasDemo(r)
 	for path, want := range map[string]string{
-		"/__site/canvas/latency": "requests in the last 10 minutes", "/__site/canvas/latency/select": "Drag a box",
+		"/__site/canvas/latency": `id="latency-summary"`, "/__site/canvas/latency/select": "Drag a box",
 		"/__site/canvas/pages": `id="docs-pages"`, "/__site/canvas/pages.png": "\x89PNG", "/__site/canvas/points": `id="points"`,
 	} {
 		mustContain(t, path, getStatus(t, r, path, http.StatusOK), want)
