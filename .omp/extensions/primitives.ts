@@ -4,7 +4,10 @@
  * Bridges omp's tool_result and session_stop lifecycle events to the same
  * `go run ./cmd/primitives hook` and `go run ./cmd/primitives stop`
  * commands used by Claude Code, Codex, and Antigravity, and tool_call to
- * scripts/merge-gate.sh, which refuses a merge the labels do not allow.
+ * scripts/merge-gate.sh, which refuses a merge the labels do not allow. A
+ * session_stop that the primitives check lets through goes on to
+ * scripts/review-nudge.sh, which reminds the agent to hand a green pull
+ * request to review.
  */
 import { execFile } from "node:child_process";
 
@@ -95,6 +98,42 @@ async function mergeRefusal(event: ToolCallEvent, cwd: string): Promise<string> 
   });
 }
 
+// reviewReminder resolves to the reminder scripts/review-nudge.sh prints, or
+// "" when it has none or cannot run: it reminds and never holds a session.
+async function reviewReminder(
+  cwd: string,
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal?.aborted) return "";
+  const root = await resolveRepoRoot(cwd, signal);
+  if (signal?.aborted) return "";
+  return new Promise((resolve) => {
+    const child = execFile(
+      "bash",
+      ["scripts/review-nudge.sh"],
+      { cwd: root, timeout: 120_000, signal },
+      (err, stdout) => resolve(err || !stdout ? "" : stdout.trim()),
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(JSON.stringify({ cwd, ...payload }));
+  });
+}
+
+// blockFrom reads a Stop hook's answer. Unparseable output lets the session end.
+function blockFrom(raw: string): { decision: "block"; reason: string } | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { decision?: string; reason?: string };
+    if (parsed.decision === "block" && parsed.reason) {
+      return { decision: "block", reason: parsed.reason };
+    }
+  } catch {
+    // Fail open.
+  }
+  return undefined;
+}
+
 export default function primitivesExtension(pi: ExtensionAPI): void {
   pi.setLabel?.("GoFastr Primitives");
 
@@ -131,25 +170,13 @@ export default function primitivesExtension(pi: ExtensionAPI): void {
 
   pi.on("session_stop", async (event: SessionStopEvent, ctx: HookCtx) => {
     if (event.stop_hook_active) return;
-    const raw = await runPrimitives(
-      ctx.cwd,
-      "stop",
-      {
-        hook_event_name: "Stop",
-        session_id: event.session_id || ctx.sessionManager.getSessionId(),
-        stop_hook_active: event.stop_hook_active,
-      },
-      420_000,
-      event.signal,
-    );
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw) as { decision?: string; reason?: string };
-      if (parsed.decision === "block" && parsed.reason) {
-        return { decision: "block" as const, reason: parsed.reason };
-      }
-    } catch {
-      // Fail open on unparseable hook output.
-    }
+    const payload = {
+      hook_event_name: "Stop",
+      session_id: event.session_id || ctx.sessionManager.getSessionId(),
+      stop_hook_active: event.stop_hook_active,
+    };
+    const held = blockFrom(await runPrimitives(ctx.cwd, "stop", payload, 420_000, event.signal));
+    if (held) return held;
+    return blockFrom(await reviewReminder(ctx.cwd, payload, event.signal));
   });
 }
