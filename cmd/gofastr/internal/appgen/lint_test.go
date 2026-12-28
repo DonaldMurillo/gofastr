@@ -24,6 +24,7 @@ func assertCommonLintWarnings(t *testing.T, bp appspec.AppSpec, wants ...[]strin
 }
 
 func TestEndpointFileLeftOutOfTheBuildWarns(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Endpoints: []settings.Endpoint{
 		{Name: "refund", Handler: "entities/orders_endpoints.go#Refund"},
 		{Name: "clean", Handler: "entities/clean_windows.go#CleanWindows"},
@@ -36,6 +37,7 @@ func TestEndpointFileLeftOutOfTheBuildWarns(t *testing.T) {
 }
 
 func TestScreenFileLeftOutOfTheBuildWarns(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Screens: []appspec.AppSpecScreen{
 		{Name: "home", Route: "/"},
 		{Name: "smoke_test", Route: "/smoke"},
@@ -49,6 +51,7 @@ func TestScreenFileLeftOutOfTheBuildWarns(t *testing.T) {
 }
 
 func TestPostFormToScreenRouteWarns(t *testing.T) {
+	t.Parallel()
 	form := func(action, method string) appspec.AppSpecBlock {
 		props := map[string]any{"action": action}
 		if method != "" {
@@ -165,6 +168,7 @@ func TestLocaleShapedRouteWarns(t *testing.T) {
 }
 
 func TestModuleCollisionFlagsFrameworkSubpaths(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{
 		"github.com/DonaldMurillo/gofastr",
 		"github.com/DonaldMurillo/gofastr/examples/blog",
@@ -181,6 +185,7 @@ func TestModuleCollisionFlagsFrameworkSubpaths(t *testing.T) {
 }
 
 func TestModuleCollisionIgnoresNonSubpaths(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{
 		"local/blog", "github.com/someone/gofastr", "github.com/DonaldMurillo/gofastr-app",
 		"github.com/DonaldMurillo/other/gofastr", "example.com/team/service",
@@ -195,6 +200,7 @@ func TestModuleCollisionIgnoresNonSubpaths(t *testing.T) {
 
 //gofastr:test-reads examples/*/gofastr.yml internal/testapps/*/gofastr.yml
 func TestShippedExampleAppSpecsAreTheCollidingCase(t *testing.T) {
+	t.Parallel()
 	paths := clitest.ExampleAppSpecPaths(t)
 	if len(paths) == 0 {
 		t.Fatal("no shipped app specs found: this rule has no fixtures and proves nothing")
@@ -237,6 +243,7 @@ func assertNavHrefCounts(t *testing.T, makeSpec func() appspec.AppSpec, dir stri
 }
 
 func TestNavHrefServed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		items []appspec.AppSpecNavItem
@@ -283,6 +290,7 @@ func TestNavHrefServed(t *testing.T) {
 }
 
 func TestNavHrefInputs(t *testing.T) {
+	t.Parallel()
 	base := func() appspec.AppSpec {
 		return appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", LocalePrefixes: true, StaticDir: "public"}, Screens: []appspec.AppSpecScreen{{Name: "about", Route: "/about/"}}}
 	}
@@ -314,6 +322,7 @@ func TestNavHrefStaticUnderOutDir(t *testing.T) {
 }
 
 func TestNavHrefEscapedSlashMatchesScreenRouter(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		route, href string
 		warn        bool
@@ -332,6 +341,7 @@ func TestNavHrefEscapedSlashMatchesScreenRouter(t *testing.T) {
 }
 
 func TestNavHrefSkipsFragmentsAndServesLLMMD(t *testing.T) {
+	t.Parallel()
 	frag := appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Name: "page", Route: "/page"}}, Nav: []appspec.AppSpecNavItem{{Href: "/project-only"}}}
 	frag.MarkFragment()
 	if got := LintNavHrefs(frag, ""); len(got) != 0 {
@@ -434,6 +444,7 @@ func TestGenerateWarnsOwnerScopedUnique(t *testing.T) {
 
 //gofastr:test-reads examples/*/gofastr.yml internal/testapps/*/gofastr.yml
 func TestShippedAppSpecsScopeUnique(t *testing.T) {
+	t.Parallel()
 	paths := clitest.ExampleAppSpecPaths(t)
 	if len(paths) == 0 {
 		t.Fatal("no shipped app specs found")
@@ -555,6 +566,7 @@ screens:
 }
 
 func TestSignedOutScreenWarns(t *testing.T) {
+	t.Parallel()
 	got := LintSignedOutScreens(loadSignedOutSpec(t, "", ""))
 	if len(got) != 1 {
 		t.Fatalf("want one finding (packages; notes is public), got %d: %+v", len(got), got)
@@ -563,6 +575,7 @@ func TestSignedOutScreenWarns(t *testing.T) {
 }
 
 func TestSignedOutScreenQuiet(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ app, entity string }{
 		"auth on":       {app: "  auth:\n    enabled: true\n"},
 		"public entity": {entity: "    public: true\n"},
@@ -577,6 +590,7 @@ func TestSignedOutScreenQuiet(t *testing.T) {
 }
 
 func TestSignedOutScreenFragmentReadsProject(t *testing.T) {
+	t.Parallel()
 	bp := loadSignedOutSpec(t, "", "")
 	bp.App = appspec.AppSpecApp{}
 	bp.SetProjectApp(appspec.AppSpecApp{Auth: appspec.AppSpecAuth{Enabled: true}})
@@ -586,6 +600,7 @@ func TestSignedOutScreenFragmentReadsProject(t *testing.T) {
 }
 
 func TestLintUnscopedFlagsNonPIIEntities(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, `
 entities:
   - name: journal_entries
@@ -630,6 +645,7 @@ entities:
 }
 
 func TestLintPublicEntitiesFlagsPublicTrue(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, `
 entities:
   - name: announcements
@@ -650,6 +666,7 @@ entities:
 }
 
 func TestUploadFieldWithoutStorageWarns(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Entities: []framework.EntityDeclaration{
 		{Name: "customers", Fields: []framework.FieldDeclaration{
 			{Name: "name", Type: "string"}, {Name: "logo", Type: "image"}, {Name: "contract", Type: " File "},

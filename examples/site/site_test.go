@@ -358,6 +358,7 @@ func TestDocumentationTree(t *testing.T) {
 }
 
 func TestGuideDemoFormActionsUseCatalogSlugs(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	actionRE := regexp.MustCompile(`action="(/__gallery/demo-form[^"]*)"`)
 	checked := 0

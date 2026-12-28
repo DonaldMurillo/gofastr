@@ -1863,6 +1863,7 @@ func TestE2E_WizardFailedSubmitFocusesTheSummary(t *testing.T) {
 }
 
 func TestWizardNavDropsPendingFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, pending := range []bool{true, false} {
 		t.Run(fmt.Sprint("pending=", pending), func(t *testing.T) {
 			received, release := make(chan struct{}, 1), make(chan struct{})
@@ -2150,6 +2151,7 @@ func TestE2E_ComboboxDismissedIslandResults(t *testing.T) {
 }
 
 func TestComboboxUpStartsAtLast(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, n := range []int{1, 2, 4} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			opts := make([]ComboboxOption, n)
@@ -2218,6 +2220,7 @@ func TestComboboxRetainedDismissedStaysClosedOnRescan(t *testing.T) {
 }
 
 func TestE2E_ComboboxEnterDuringCompositionDoesNotPick(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, c := range []struct{ name, init string }{
 		{"isComposing", `{key: 'Enter', isComposing: true, bubbles: true, cancelable: true}`},
 		{"keyCode 229", `{key: 'Enter', keyCode: 229, bubbles: true, cancelable: true}`},
@@ -2243,6 +2246,7 @@ func TestComboboxIMEKeepsEscape(t *testing.T) {
 }
 
 func TestComboboxIMEKeepsSurfaces(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, surface := range []string{"disclosure", "drawer"} {
 		for _, comp := range []string{`isComposing: true`, `isComposing: false, keyCode: 229`} {
 			for _, expanded := range []bool{true, false} {

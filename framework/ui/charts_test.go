@@ -19,47 +19,57 @@ import (
 )
 
 func TestBarChartEmptyRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{}))
 	mustContainS(t, h, `data-cui-comp="ui-chart-empty"`)
 	mustNotContainS(t, h, "<rect ")
 }
 
 func TestBarChartRejectsNegative(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: -1}}}) })
 }
 
 func TestBarChartEmitsRectPerBar(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "A", Value: 10}, {Label: "B", Value: 20}, {Label: "C", Value: 30}}}))
 	mustCount(t, h, "<rect ", 3)
 }
 
 func TestBarChartLabelEmitsTitle(t *testing.T) {
+	t.Parallel()
 	mustContain(t, BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "Q1", Value: 100}}}), "<title>", "Q1: 100")
 }
 
 func TestBarChartShowLabelsEmitsText(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "Q1", Value: 1}}, ShowLabels: true})), "fui-bar-chart__label")
 }
 
 func TestBarChartShowAxisEmitsValueLabels(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 100}}, ShowAxis: true})), "fui-bar-chart__axis-label")
 }
 
 func TestBarChartColorOverridesViaPalette(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 1, Color: "danger"}}})), "fui-bar-chart__bar--danger")
 }
 
 func TestBarChartValueLabelsOnByDefault(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "A", Value: 8}, {Label: "B", Value: 12}}}))
 	mustClass(t, h, "fui-bar-chart__value")
 	mustContainS(t, h, ">12<")
 }
 
 func TestBarChartHideValuesOptOut(t *testing.T) {
+	t.Parallel()
 	mustNotClass(t, string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "A", Value: 8}}, HideValues: true})), "fui-bar-chart__value")
 }
 
 func TestBarChartUniformDataHasHeadroom(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "A", Value: 8}, {Label: "B", Value: 8}, {Label: "C", Value: 8}, {Label: "D", Value: 8}}, Height: 180}))
 	before, _, ok := strings.Cut(h, `class="fui-bar-chart__bar`)
 	fatalIf(t, !ok, "no bar rendered:\n%s", h)
@@ -73,6 +83,7 @@ func TestBarChartUniformDataHasHeadroom(t *testing.T) {
 }
 
 func TestBarChartFitHeightHugsTallestBar(t *testing.T) {
+	t.Parallel()
 	bars := []BarChartBar{{Label: "Open", Value: 4}, {Label: "In progress", Value: 2}, {Label: "Blocked", Value: 1}, {Label: "Done", Value: 6}}
 	fit := string(BarChart(BarChartConfig{Bars: bars, FitHeight: true, ShowLabels: true}))
 	mustContainS(t, fit, `height="165"`, ` height="96"`, `viewBox="0 0 320 165"`)
@@ -85,10 +96,12 @@ func TestBarChartFitHeightHugsTallestBar(t *testing.T) {
 }
 
 func TestBarChartAlwaysDrawsBaseline(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "A", Value: 3}}})), "fui-bar-chart__baseline")
 }
 
 func TestBarChartLongLabelsWrap(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{
 		Bars: []BarChartBar{
 			{Label: "Waiting On The Customer To Reply", Value: 5},
@@ -107,6 +120,7 @@ func TestBarChartLongLabelsWrap(t *testing.T) {
 }
 
 func TestBarChartLabelsFitSlot(t *testing.T) {
+	t.Parallel()
 	labels := []string{"Trialing", "Active", "Past due", "Canceled"}
 	for _, n := range []int{4, 12, 20} {
 		var bars []BarChartBar
@@ -124,29 +138,35 @@ func TestBarChartLabelsFitSlot(t *testing.T) {
 }
 
 func TestBarChartInvalidColorFallsBack(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 1, Color: "draft"}}}))
 	mustClass(t, h, "fui-bar-chart__bar--primary")
 	mustNotContainS(t, h, `fill="draft"`)
 }
 
 func TestBarChartHexColorPassesThrough(t *testing.T) {
+	t.Parallel()
 	mustContain(t, BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 1, Color: "#ff6b35"}}}), `fill="#ff6b35"`)
 }
 
 func TestBarChartVarColorPassesThrough(t *testing.T) {
+	t.Parallel()
 	mustContain(t, BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 1, Color: "var(--color-success)"}}}), `fill="var(--color-success)"`)
 }
 
 func TestBarChartStatusVariantColor(t *testing.T) {
+	t.Parallel()
 	mustContain(t, BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 1, Color: string(testBetaStatus)}}}), `fill="var(--color-primary)"`)
 }
 
 func TestBarChartExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "x", Value: 1}}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "svg root")
 }
 
 func TestChartExtraAttrsOnEmptyPlaceholder(t *testing.T) {
+	t.Parallel()
 	h := BarChart(BarChartConfig{ExtraAttrs: map[string]string{"data-test": "hook", "role": "spoofed"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`, `role="img"`)
@@ -182,6 +202,7 @@ func TestBarChartManyBarsStayInsideThePlot(t *testing.T) {
 }
 
 func TestBarChartAxisGutterFitsItsLongestLabel(t *testing.T) {
+	t.Parallel()
 	label := regexp.MustCompile(`<text x="([0-9.]+)"[^>]*fui-bar-chart__axis-label[^>]*>([^<]+)</text>`)
 	for _, peak := range []float64{8, 1300, 2_400_000} {
 		h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: peak}, {Label: "b", Value: peak / 2}}, ShowAxis: true, Width: 480}))
@@ -198,6 +219,7 @@ func TestBarChartAxisGutterFitsItsLongestLabel(t *testing.T) {
 }
 
 func TestBarChartAxisLabelsStayInsideTheDrawing(t *testing.T) {
+	t.Parallel()
 	label := regexp.MustCompile(`<text x="[0-9.]+" y="(-?[0-9.]+)"[^>]*fui-bar-chart__axis-label`)
 	height := regexp.MustCompile(`<svg width="\d+" height="(\d+)"`)
 	bars := []BarChartBar{{Label: "a", Value: 96}, {Label: "b", Value: 40}}
@@ -267,6 +289,7 @@ func TestBarChartMaxFixesTheScale(t *testing.T) {
 }
 
 func TestChartsFollowLocale(t *testing.T) {
+	t.Parallel()
 	fr := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	for _, tc := range map[string]struct {
 		got  string
@@ -288,6 +311,7 @@ func TestChartsFollowLocale(t *testing.T) {
 }
 
 func TestAgoAndRatingFollowLocale(t *testing.T) {
+	t.Parallel()
 	fr := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	mustEq(t, Ago(fr, now, time.Date(2026, 3, 5, 9, 0, 0, 0, time.UTC)), "5 mars 2026")
@@ -296,6 +320,7 @@ func TestAgoAndRatingFollowLocale(t *testing.T) {
 }
 
 func TestChartScaleHoldsForSubnormals(t *testing.T) {
+	t.Parallel()
 	for _, v := range []float64{1e-310, 3e-315, 5e-324} {
 		if got := niceCeil(v); got != 0 && (got < v || got > 10*v) {
 			t.Errorf("niceCeil(%g) = %g", v, got)
@@ -312,6 +337,7 @@ func TestChartScaleHoldsForSubnormals(t *testing.T) {
 }
 
 func TestChartShapesShareOneWriter(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	writeChartText(&sb, 1.5, 2.004, "end", "c", "a<b")
 	if got, want := sb.String(), `<text x="1.5" y="2" class="c" data-cui-internal="" text-anchor="end">a&lt;b</text>`; got != want {
@@ -331,18 +357,22 @@ func TestChartShapesShareOneWriter(t *testing.T) {
 }
 
 func TestLineChartEmptyRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	mustContain(t, LineChart(LineChartConfig{}), `data-cui-comp="ui-chart-empty"`)
 }
 
 func TestLineChartSeriesRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { LineChart(LineChartConfig{Series: []LineSeries{{Values: []float64{1, 2}}}}) })
 }
 
 func TestLineChartTooFewPointsRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	mustContain(t, LineChart(LineChartConfig{Series: []LineSeries{{Name: "S", Values: []float64{1}}}}), `data-cui-comp="ui-chart-empty"`)
 }
 
 func TestLineChartEmitsOnePathPerSeries(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{Series: []LineSeries{{Name: "A", Values: []float64{1, 2, 3}}, {Name: "B", Values: []float64{3, 2, 1}}}}))
 	if c := classTokenCount(h, "fui-line-chart__line"); c < 2 {
 		t.Errorf("expected 2 line classes, got %d:\n%s", c, h)
@@ -350,10 +380,12 @@ func TestLineChartEmitsOnePathPerSeries(t *testing.T) {
 }
 
 func TestLineChartAreaEmitsAreaPath(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(LineChart(LineChartConfig{Series: []LineSeries{{Name: "S", Values: []float64{1, 2, 3}, Area: true}}})), "fui-line-chart__area")
 }
 
 func TestLineChartShowLegendEmitsCircles(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{ShowLegend: true, Series: []LineSeries{{Name: "A", Values: []float64{1, 2}}}}))
 	mustClass(t, h, "fui-line-chart__legend")
 	mustContainS(t, h, "<circle ")
@@ -366,27 +398,32 @@ func TestLineChartShowLegendEmitsCircles(t *testing.T) {
 }
 
 func TestLineChartXLabelsEmitText(t *testing.T) {
+	t.Parallel()
 	mustContain(t, LineChart(LineChartConfig{Series: []LineSeries{{Name: "S", Values: []float64{1, 2, 3, 4}}}, Labels: []string{"Q1", "Q2", "Q3", "Q4"}}), "Q1", "Q4")
 }
 
 func TestLineChartEdgeLabelsAnchorInward(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{Series: []LineSeries{{Name: "S", Values: []float64{1, 2, 3, 4}}}, Labels: []string{"Q1", "Q2", "Q3", "Q4"}}))
 	mustContainS(t, h, `text-anchor="start">Q1`, `text-anchor="end">Q4`)
 }
 
 func TestLineChartExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := LineChart(LineChartConfig{Series: []LineSeries{{Name: "a", Values: []float64{1, 2}}}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestLineChartInsetsLineAndDrawsGrid(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{Height: 100, Series: []LineSeries{{Name: "S", Values: []float64{0, 10}}}}))
 	mustEq(t, classTokenCount(h, "fui-line-chart__grid"), 3)
 	mustContainS(t, h, `d="M0,96 L360,4"`)
 }
 
 func TestLineChartPaletteColorIsClass(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{Series: []LineSeries{{Name: "s", Color: "success", Values: []float64{1, 2}}}}))
 	if !strings.Contains(h, "fui-line-chart__line--success") || strings.Contains(h, `stroke="success"`) {
 		t.Errorf("palette color not a class: %s", h)
@@ -394,6 +431,7 @@ func TestLineChartPaletteColorIsClass(t *testing.T) {
 }
 
 func TestLineChartShortSeriesSharesTheXAxis(t *testing.T) {
+	t.Parallel()
 	long := LineSeries{Name: "Plan", Values: []float64{1, 2, 3, 4, 5}}
 	nan := math.NaN()
 	short := string(LineChart(LineChartConfig{Series: []LineSeries{long, {Name: "Actual", Values: []float64{5, 1, 3}}}}))
@@ -403,6 +441,7 @@ func TestLineChartShortSeriesSharesTheXAxis(t *testing.T) {
 }
 
 func TestLineChartCockpitExtensions(t *testing.T) {
+	t.Parallel()
 	h := string(LineChart(LineChartConfig{
 		Width: 600, Height: 180, FullWidth: true, ShowAxis: true, Max: 100,
 		Markers:   []ChartMarker{{Index: 1, Label: "v2.4", Color: "warning"}},
@@ -416,6 +455,7 @@ func TestLineChartCockpitExtensions(t *testing.T) {
 }
 
 func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
+	t.Parallel()
 	small := string(LineChart(LineChartConfig{Height: 8, Markers: []ChartMarker{{Index: 1, Label: "v1"}}, Series: []LineSeries{{Name: "S", Values: []float64{0, 1}}}}))
 	mustContainS(t, small, `viewBox="0 0 360 19"`, `d="M0,15 L360,14"`)
 	narrow := string(LineChart(LineChartConfig{Width: 32, ShowAxis: true, Max: 100, Series: []LineSeries{{Name: "S", Values: []float64{0, 100}}}}))
@@ -440,45 +480,55 @@ func TestLineChartEdgeGeometryAndBounds(t *testing.T) {
 }
 
 func TestPieChartEmptyRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PieChart(PieChartConfig{}), `data-cui-comp="ui-chart-empty"`)
 }
 
 func TestPieChartAllZeroRendersEmptyState(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PieChart(PieChartConfig{Slices: []PieSlice{{Value: 0}, {Value: 0}}}), `data-cui-comp="ui-chart-empty"`)
 }
 
 func TestPieChartRejectsNegative(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { PieChart(PieChartConfig{Slices: []PieSlice{{Value: -1}, {Value: 2}}}) })
 }
 
 func TestPieChartEmitsOnePathPerSlice(t *testing.T) {
+	t.Parallel()
 	h := string(PieChart(PieChartConfig{Slices: []PieSlice{{Label: "A", Value: 30}, {Label: "B", Value: 20}, {Label: "C", Value: 50}}}))
 	mustCount(t, h, "<path ", 3)
 }
 
 func TestPieChartLabelEmitsTitle(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PieChart(PieChartConfig{Slices: []PieSlice{{Label: "Sales", Value: 1}, {Value: 1}}}), "<title>Sales</title>")
 }
 
 func TestPieChartDonutAddsCenterLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PieChart(PieChartConfig{Slices: []PieSlice{{Value: 3}, {Value: 7}}, InnerRadius: 0.6, CenterLabel: "70%", CenterSubtext: "Adoption"}), "70%", "Adoption")
 }
 
 func TestPieChartDefaultAriaHidden(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PieChart(PieChartConfig{Slices: []PieSlice{{Value: 1}, {Value: 1}}}), `aria-hidden="true"`)
 }
 
 func TestPieChartLabelledByAddsRole(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PieChart(PieChartConfig{Slices: []PieSlice{{Value: 1}, {Value: 1}}, LabelledBy: "kpi-1"}), `role="img"`, `aria-labelledby="kpi-1"`)
 }
 
 func TestPieChartExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := PieChart(PieChartConfig{Slices: []PieSlice{{Label: "A", Value: 2}, {Label: "B", Value: 1}}, ExtraAttrs: map[string]string{"data-test": "hook"}})
 	root := string(h)[:strings.Index(string(h), ">")+1]
 	mustContainS(t, root, `data-test="hook"`)
 }
 
 func TestPieChartWholePieSliceDrawsACircle(t *testing.T) {
+	t.Parallel()
 	const disc = `d="M80,2 A78,78 0 1 1 80,158 A78,78 0 1 1 80,2 Z"`
 	for _, slices := range map[string][]PieSlice{
 		"one slice":             {{Label: "All", Value: 10}},
@@ -496,32 +546,39 @@ func TestPieChartWholePieSliceDrawsACircle(t *testing.T) {
 }
 
 func TestSparklineTooFewPointsRendersDash(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{1}}))
 	mustNotContainS(t, h, "<svg ")
 	mustContainS(t, h, `data-cui-comp="ui-sparkline"`)
 }
 
 func TestSparklineEmitsSVGPath(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Sparkline(SparklineConfig{Values: []float64{1, 4, 2, 5, 3, 6, 4, 7}}), "<svg ", "<path ", `data-cui-comp="ui-sparkline"`)
 }
 
 func TestSparklineAreaShapeAddsAreaPath(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Sparkline(SparklineConfig{Values: []float64{1, 2, 3}, Shape: SparklineArea})), "fui-sparkline__area")
 }
 
 func TestSparklineDefaultIsAriaHidden(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Sparkline(SparklineConfig{Values: []float64{1, 2}}), `aria-hidden="true"`)
 }
 
 func TestSparklineLabelledByEmitsAriaLabelledby(t *testing.T) {
+	t.Parallel()
 	mustContain(t, Sparkline(SparklineConfig{Values: []float64{1, 2}, LabelledBy: "kpi-1"}), `role="img"`, `aria-labelledby="kpi-1"`)
 }
 
 func TestSparklineColorPreset(t *testing.T) {
+	t.Parallel()
 	mustClass(t, string(Sparkline(SparklineConfig{Values: []float64{1, 2}, Color: "danger"})), "fui-sparkline--danger")
 }
 
 func TestSparklineRefusesUnknownColor(t *testing.T) {
+	t.Parallel()
 	for _, c := range []SparklineColor{"#ff0000", "red", "danger extra", "Danger"} {
 		func() {
 			defer func() {
@@ -533,6 +590,7 @@ func TestSparklineRefusesUnknownColor(t *testing.T) {
 }
 
 func TestSparklineExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{"data-test": "hook"}
 	for _, out := range map[string]string{
 		"svg":    string(Sparkline(SparklineConfig{Values: []float64{1, 2, 3}, ExtraAttrs: extra})),
@@ -544,22 +602,26 @@ func TestSparklineExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestSparklineFullWidthEmitsPercentWidth(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{1, 3, 2, 5}, Width: 220, Height: 36, FullWidth: true}))
 	mustContainS(t, h, `width="100%"`, `height="36"`, `preserveAspectRatio="none"`, `viewBox="0 0 220 36"`)
 	mustContain(t, Sparkline(SparklineConfig{Values: []float64{1, 3, 2, 5}, Width: 220, Height: 36}), `width="220"`)
 }
 
 func TestSparklineTooFewPointsKeepsID(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{1}, ID: "mrr-trend"}))
 	mustContainS(t, h, `id="mrr-trend"`)
 	mustContain(t, Sparkline(SparklineConfig{Values: []float64{1, 2}, ID: "mrr-trend"}), `id="mrr-trend"`)
 }
 
 func TestSweepChartsBarThicknessIsCapped(t *testing.T) {
+	t.Parallel()
 	mustContain(t, BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 3}}}), `width="56"`)
 }
 
 func TestSweepChartsTinyBarKeepsANub(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 100000}, {Label: "b", Value: 1}}}))
 	heights := regexp.MustCompile(`<rect [^>]*height="([0-9.]+)"`).FindAllStringSubmatch(h, -1)
 	fatalIf(t, len(heights) != 2, "want two bars, got %d:\n%s", len(heights), h)
@@ -569,6 +631,7 @@ func TestSweepChartsTinyBarKeepsANub(t *testing.T) {
 }
 
 func TestSweepChartsDonutHoleIsClamped(t *testing.T) {
+	t.Parallel()
 	slices := []PieSlice{{Label: "a", Value: 1}, {Label: "b", Value: 2}}
 	big := string(PieChart(PieChartConfig{Slices: slices, InnerRadius: 3}))
 	mustContainS(t, big, " A74.1,74.1 ")
@@ -576,6 +639,7 @@ func TestSweepChartsDonutHoleIsClamped(t *testing.T) {
 }
 
 func TestSweepChartsSparklineKeepsStrokeInside(t *testing.T) {
+	t.Parallel()
 	h := string(Sparkline(SparklineConfig{Values: []float64{0, 10, 0}}))
 	for _, m := range regexp.MustCompile(`[ML][0-9.]+,([0-9.]+)`).FindAllStringSubmatch(h, -1) {
 		if y, _ := strconv.ParseFloat(m[1], 64); y < 1 || y > 31 {
@@ -585,10 +649,12 @@ func TestSweepChartsSparklineKeepsStrokeInside(t *testing.T) {
 }
 
 func TestSweepChartsCounterHandsNoSecondSeed(t *testing.T) {
+	t.Parallel()
 	mustNotContain(t, Counter(CounterConfig{SignalName: "qty"}), "data-hui-counter-value")
 }
 
 func TestSweepChartsAgoFutureIsNowAndDatesAreUTC(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	if got, want := Ago(ctx, now, now.Add(3*time.Hour)), Ago(ctx, now, now); got != want {
@@ -600,6 +666,7 @@ func TestSweepChartsAgoFutureIsNowAndDatesAreUTC(t *testing.T) {
 }
 
 func TestSweepChartsWriteNoStyleAttribute(t *testing.T) {
+	t.Parallel()
 	raw := "#123456"
 	out := map[string]string{
 		"bar":     string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 1, Color: raw}}, ShowAxis: true, ShowLabels: true})),
@@ -654,6 +721,7 @@ func TestSweepChartsSVGRootParity(t *testing.T) {
 }
 
 func TestSweepChartsSeriesColorParity(t *testing.T) {
+	t.Parallel()
 	marks := func(color string) map[string]string {
 		return map[string]string{
 			"bar":     string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 1, Color: color}}})),
@@ -683,6 +751,7 @@ func TestSweepChartsSeriesColorParity(t *testing.T) {
 }
 
 func TestSweepChartsAxisGutterFitsPhoneText(t *testing.T) {
+	t.Parallel()
 	h := string(BarChart(BarChartConfig{Bars: []BarChartBar{{Label: "a", Value: 1500}}, ShowAxis: true}))
 	m := regexp.MustCompile(`<line x1="([0-9.]+)"[^>]*class="fui-bar-chart__grid"`).FindStringSubmatch(h)
 	fatalIf(t, m == nil, "no gridline:\n%s", h)
@@ -692,23 +761,27 @@ func TestSweepChartsAxisGutterFitsPhoneText(t *testing.T) {
 }
 
 func TestSweepChartsLabelFloorIsOneRune(t *testing.T) {
+	t.Parallel()
 	if got := wrapChartLabel("abcdef", 0); len(got) != 1 || got[0] != "…" {
 		t.Errorf("a slot too narrow for a rune gets the ellipsis alone, got %q", got)
 	}
 }
 
 func TestSweepChartsLabelWrapsToTwoLines(t *testing.T) {
+	t.Parallel()
 	if got := wrapChartLabel("aa bb cc", 2); len(got) != 2 || got[1] != "b…" {
 		t.Errorf("a label wraps to two lines, the second ellipsized, got %q", got)
 	}
 }
 
 func TestSweepChartsScatterSameLargeValuesHaveTwoEnds(t *testing.T) {
+	t.Parallel()
 	ticks, _ := axisTicks([]float64{1e18, 1e18})
 	failIf(t, len(ticks) < 2 || ticks[0] >= ticks[len(ticks)-1], "an axis of equal large values must still have two ends, got %v", ticks)
 }
 
 func TestSweepChartsLineAreaClosesUnderDrawnPoints(t *testing.T) {
+	t.Parallel()
 	nan := math.NaN()
 	mustContain(t, LineChart(LineChartConfig{Series: []LineSeries{{Name: "s", Values: []float64{nan, 1, 2, nan}, Area: true}}}), ` L240,200 L120,200 Z"`)
 }

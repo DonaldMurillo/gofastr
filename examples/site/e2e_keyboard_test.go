@@ -282,9 +282,15 @@ func kbgatePage(t *testing.T, path string) {
 	reportGate(t, kbgateAnalyze(path, enum, visits))
 }
 
-func TestKeyboardWalkHome(t *testing.T)       { kbgatePage(t, "/") }
-func TestKeyboardWalkGetStarted(t *testing.T) { kbgatePage(t, "/get-started") }
-func TestKeyboardWalkDatatable(t *testing.T)  { kbgatePage(t, "/components/datatable") }
+func TestKeyboardWalkHome(t *testing.T) { chromedptest.Parallel(t); kbgatePage(t, "/") }
+func TestKeyboardWalkGetStarted(t *testing.T) {
+	chromedptest.Parallel(t)
+	kbgatePage(t, "/get-started")
+}
+func TestKeyboardWalkDatatable(t *testing.T) {
+	chromedptest.Parallel(t)
+	kbgatePage(t, "/components/datatable")
+}
 
 func TestKeyboardSkipDocsNavigation(t *testing.T) {
 	skipShort(t)

@@ -105,6 +105,7 @@ func replayThemeCSS(site, payload string, bp appspec.AppSpec) (string, bool) {
 }
 
 func TestThemeAcceptsRealColorValues(t *testing.T) {
+	t.Parallel()
 	for _, v := range []string{"#2563EB", "#fff", "oklch(0.82 0.155 78)", "rgba(0, 0, 0, 0.5)", "var(--color-primary)"} {
 		bp := bpTheme(map[string]string{"primary": v}, map[string]string{"primary": v})
 		if err := appspec.ValidateAppSpec(bp); err != nil {
@@ -118,6 +119,7 @@ func TestThemeAcceptsRealColorValues(t *testing.T) {
 }
 
 func TestEmitterDropsUnsafeThemeColor(t *testing.T) {
+	t.Parallel()
 	note := appSpecUnsafeColorNote("primary", "#fff; } body{display:none} /* */")
 	if note == "" {
 		t.Fatal("emitter kept a declaration-breaking color value")
@@ -208,6 +210,7 @@ func assertGuardedAnchorExpr(t *testing.T, site, href, expr string) {
 }
 
 func TestFormFieldIDIsEscaped(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:   "tickets",
 		Fields: []framework.FieldDeclaration{{Name: `x" onfocus=PWN() z`, Type: "string"}},
@@ -221,6 +224,7 @@ func TestFormFieldIDIsEscaped(t *testing.T) {
 }
 
 func TestScreenLayoutMustBeKnown(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"markting", "App", "admin", " marketing"} {
 		bp := bpTheme(nil, nil)
 		bp.Screens[0].Layout = layout
@@ -238,6 +242,7 @@ func TestScreenLayoutMustBeKnown(t *testing.T) {
 }
 
 func TestClientJSQuotesEmittedNames(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:  "posts",
 		Table: `posts"]=1;PWN();x["y`,
@@ -267,6 +272,7 @@ func TestClientJSQuotesEmittedNames(t *testing.T) {
 }
 
 func TestFontFetchOnlyTrustsGstatic(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		"https://attacker.test/x.woff2",
 		"https://fonts.gstatic.com.attacker.test/x.woff2",
@@ -917,6 +923,7 @@ var irBreakers = []string{
 }
 
 func TestIRStringsStayInsideTheirLiteral(t *testing.T) {
+	t.Parallel()
 	for _, payload := range irBreakers {
 		label := strings.NewReplacer("\n", "N", "`", "BT", `"`, "Q", "*", "S", "/", "SL", " ", "_").Replace(payload)
 		for _, tc := range irQuotingSites(payload) {
@@ -1151,6 +1158,7 @@ func irQuotingSites(payload string) []irSite {
 }
 
 func TestSDKHeaderCannotEscapeComment(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "tickets", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	base := sdkSpec{
 		App: "app", SDKVersion: "0.0.0", GofastrVersion: "dev", Module: "local/app-sdk",
@@ -1195,6 +1203,7 @@ func assertStampStayedInert(t *testing.T, site string, f GeneratedFile) {
 }
 
 func TestSDKModulePathRejectsDirectives(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{
 		"local/app-sdk\n\nreplace golang.org/x/net => ./evil",
 		"local/app-sdk\nrequire evil.test v1.0.0",
@@ -1214,6 +1223,7 @@ func TestSDKModulePathRejectsDirectives(t *testing.T) {
 }
 
 func TestRelationNameMustBeAnIdentifier(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"parent`+PWN()+`",
 		"parent\tstring\n}\n\nfunc\tPWN(){}\n\ntype\tJunk\tstruct{\n\tZ",
@@ -1243,6 +1253,7 @@ func TestRelationNameMustBeAnIdentifier(t *testing.T) {
 }
 
 func TestSDKSpecRefusesHostileDeclarations(t *testing.T) {
+	t.Parallel()
 	hostile := map[string]framework.EntityDeclaration{
 		"table closes the path literal":             {Name: "events", Table: `x"+PWN()+"y`, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}},
 		"table backslash escapes the closing quote": {Name: "events", Table: `x\`, Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}},
@@ -1337,6 +1348,7 @@ func checkSDKDerivedCollision(t *testing.T, label string, tables [2]string) {
 }
 
 func TestAppSpecEndpointStubRefusesNonIdentifiers(t *testing.T) {
+	t.Parallel()
 	base := func() appspec.AppSpec {
 		return appspec.AppSpec{Entities: []framework.EntityDeclaration{{Name: "tickets", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}}}
 	}

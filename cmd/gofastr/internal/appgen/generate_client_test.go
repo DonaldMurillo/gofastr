@@ -732,6 +732,7 @@ func runGeneratedClientTest(t *testing.T, decls []framework.EntityDeclaration, n
 }
 
 func TestClientCoreDefaults(t *testing.T) {
+	t.Parallel()
 	sdk, cli := sdkClientCore.render(), cliSelfClientCore.render()
 	assertNotContains(t, sdk, "Timeout:")
 	assertContains(t, sdk, "//gofastr:allow(clienttimeout)")
@@ -802,6 +803,7 @@ func TestClientKeepsBigIntegers(t *testing.T) {
 `
 
 func TestClientKeepsBigIntegers(t *testing.T) {
+	t.Parallel()
 	decls := []framework.EntityDeclaration{
 		{Name: "authors", Fields: []framework.FieldDeclaration{{Name: "email", Type: "string"}}},
 		{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "meta", Type: "json"}}},
@@ -814,6 +816,7 @@ func TestClientKeepsBigIntegers(t *testing.T) {
 }
 
 func TestCommentSafeFlattensLineTerminators(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"a\nb", "a\rb", "a\u2028b", "a\u2029b", "a\x00b"} {
 		if got := goCommentSafe(in); got != "a b" {
 			t.Errorf("goCommentSafe(%q) = %q, want %q", in, got, "a b")
@@ -825,6 +828,7 @@ func TestCommentSafeFlattensLineTerminators(t *testing.T) {
 }
 
 func TestCreateInputSendsOnlyRequiredFieldsWithoutDefault(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		f    framework.FieldDeclaration
 		want bool
@@ -856,6 +860,7 @@ func uploadDecl() framework.EntityDeclaration {
 }
 
 func TestClientUploadCalls(t *testing.T) {
+	t.Parallel()
 	src := renderClient([]framework.EntityDeclaration{uploadDecl()})
 	formatted, err := format.Source([]byte(src))
 	mustNoErr(t, err, "client does not parse")
@@ -879,12 +884,14 @@ func TestClientUploadCalls(t *testing.T) {
 }
 
 func TestClientWithoutUploadsHasNoMultipart(t *testing.T) {
+	t.Parallel()
 	decl := uploadDecl()
 	decl.Fields = slices.DeleteFunc(decl.Fields, func(f framework.FieldDeclaration) bool { return f.Type == "image" || f.Type == "file" })
 	assertNotContains(t, renderClient([]framework.EntityDeclaration{decl}), "mime/multipart", "FilePart", "WithFiles")
 }
 
 func TestClientUploadGuards(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("compiles the generated client")
 	}
@@ -1047,6 +1054,7 @@ func TestFailedDecodeReturnsZero(t *testing.T) {
 `
 
 func TestClientFailedDecodeReturnsZero(t *testing.T) {
+	t.Parallel()
 	runGeneratedClientTest(t, clientZeroDecls(), "zero_test.go", clientZeroTest)
 }
 

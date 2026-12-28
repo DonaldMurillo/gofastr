@@ -16,6 +16,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/DonaldMurillo/gofastr/internal/servertest"
 )
 
@@ -110,6 +111,7 @@ func TestHeroTabsMatchReadmeQuickstart(t *testing.T) {
 }
 
 func TestFrameworkHubGoBlocksCompile(t *testing.T) {
+	t.Parallel()
 	blocks := extractGetStartedGoBlocks(t, string(frameworkHub().Render()))
 	if len(blocks) == 0 {
 		t.Fatal("no Go code blocks found on /framework hub")
@@ -150,6 +152,7 @@ func wrapHubFrameworkSnippet(source string) (string, bool) {
 }
 
 func TestGetStartedGoBlocksCompile(t *testing.T) {
+	chromedptest.Parallel(t)
 	page := string((&GetStartedScreen{}).Render())
 	mustContain(t, "/get-started", html.UnescapeString(gsTagRe.ReplaceAllString(page, "")),
 		"go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest",

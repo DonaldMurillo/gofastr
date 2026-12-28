@@ -39,6 +39,7 @@ func TestDrawerTriggerDemoOpens(t *testing.T) {
 }
 
 func TestGalleryFormPostsSucceed(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, tc := range []struct{ slug, submit, check string }{
@@ -143,6 +144,7 @@ func saveVisualShot(t *testing.T, ctx context.Context, name string, viewportOnly
 }
 
 func TestIconCatalogBrowser(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {
@@ -218,6 +220,7 @@ func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
 }
 
 func TestIconCatalogStickyHeaderBoundary(t *testing.T) {
+	chromedptest.Parallel(t)
 	base := siteE2EServer(t)
 	browser := axetest.NewBrowser(t)
 	for _, width := range []int{1280, 390} {

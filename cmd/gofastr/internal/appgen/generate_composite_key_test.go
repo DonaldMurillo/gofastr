@@ -317,11 +317,13 @@ func stageDecls() []framework.EntityDeclaration {
 }
 
 func TestRenderCLI_CollidingInFlagRefused(t *testing.T) {
+	t.Parallel()
 	_, err := buildCLISpec(stageDecls(), CliOptions{OutDir: "cli", Binary: "myapp", verbs: "list"}, "example.com/app/entities/client")
 	assertErrContains(t, err, "buildCLISpec", `fields "stage" and "stage_in" both derive CLI flag --stage-in`)
 }
 
 func TestSDKReadmesNameCollidingKeys(t *testing.T) {
+	t.Parallel()
 	spec, err := buildSDKSpec(stageDecls(), &SdkOptions{name: "app"})
 	mustNoErr(t, err)
 	for _, md := range []string{renderSDKGoReadme(spec), renderSDKJSReadme(spec)} {
@@ -338,6 +340,7 @@ func TestSDKReadmesNameCollidingKeys(t *testing.T) {
 }
 
 func TestOAKebabSplitsBracketOperator(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"x[in]": "x-in", "x_in[eq]": "x-in-eq", "created_at[gte]": "created-at-gte"} {
 		if got := oaKebab(in); got != want || !oaValidFlag(got) {
 			t.Errorf("oaKebab(%q) = %q, want %q", in, got, want)
@@ -346,6 +349,7 @@ func TestOAKebabSplitsBracketOperator(t *testing.T) {
 }
 
 func TestSDKReadmesNameControlNamedFields(t *testing.T) {
+	t.Parallel()
 	spec, err := buildSDKSpec([]framework.EntityDeclaration{{
 		Name: "transfers", Table: "transfers",
 		Fields: []framework.FieldDeclaration{{Name: "direction", Type: "string"}, {Name: "title", Type: "string"}},
@@ -363,6 +367,7 @@ func TestSDKReadmesNameControlNamedFields(t *testing.T) {
 }
 
 func TestSDKReadmesSkipNoQueryControlField(t *testing.T) {
+	t.Parallel()
 	spec, err := buildSDKSpec([]framework.EntityDeclaration{{
 		Name: "transfers", Table: "transfers",
 		Fields: []framework.FieldDeclaration{{Name: "direction", Type: "string", NoQuery: true}},
@@ -383,6 +388,7 @@ func counterDecl() framework.EntityDeclaration {
 }
 
 func TestClientTypesIntID(t *testing.T) {
+	t.Parallel()
 	src, err := format.Source([]byte(renderClient([]framework.EntityDeclaration{counterDecl()})))
 	mustNoErr(t, err)
 	if !regexp.MustCompile("\tID +int +`json:\"id\"`").Match(src) {
@@ -418,6 +424,7 @@ func goStructBody(src, name string) string {
 }
 
 func TestCompositeKeyWriteShapes(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:       "enrollments",
 		PrimaryKey: []string{"student_id", "course_id"},
@@ -452,6 +459,7 @@ func TestCompositeKeyWriteShapes(t *testing.T) {
 }
 
 func TestKeyParamsDistinct(t *testing.T) {
+	t.Parallel()
 	for key, want := range map[string]string{
 		"framework,slug": "frameworkKey string, slug string",
 		"ctx,ctx_key":    "ctxKey string, ctxKeyKey string",
