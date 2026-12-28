@@ -982,12 +982,15 @@ func (sl *moduleSlot) wireSpawnedPeer(seq uint64, child RunningChild, desired De
 	}
 	hostPeer.Start()
 	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	if sl.spawnSeq != seq {
+	current := sl.spawnSeq == seq
+	if current {
+		sl.peer, sl.liveGrants, sl.reverseClosed = hostPeer, desired.EffectiveGrants, reverseClosed
+	}
+	sl.mu.Unlock()
+	if !current {
 		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
 		return nil, errSpawnSuperseded
 	}
-	sl.peer, sl.liveGrants, sl.reverseClosed = hostPeer, desired.EffectiveGrants, reverseClosed
 	return hostPeer, nil
 }
 

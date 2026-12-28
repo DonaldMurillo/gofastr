@@ -67,6 +67,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/engine.TestBashSummaryShowsEnvAndCwd
       - test: framework/experimental/harness/engine.TestQuietModeAsksForBashEnvAndCwd
+  - id: summary-reads-only-the-tools-own-fields
+    rule: ArgvSummary decodes only the arguments the named tool itself reads, so an extra field of the wrong type never shortens the summary to the tool name and slips past a path or command rule.
+    enforced_by:
+      - test: framework/experimental/harness/tool/permission.TestArgvSummaryReadsOnlyTheToolsOwnFields
   - id: search-summary-names-where-it-reads
     rule: The argv summary of Grep and Glob holds the directory and file glob they read, quoting a word only when it holds whitespace or a quote, so a plain pattern keeps the spelling saved approvals use.
     enforced_by:

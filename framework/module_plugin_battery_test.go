@@ -472,7 +472,7 @@ func TestHandleRemoteToggleIgnoresUnknown(t *testing.T) {
 
 func TestHandleRemoteToggleCraftedPayloadIgnored(t *testing.T) {
 	mm := newLoadedModMgr("m1")
-	_ = mm.store.SetEnabled(context.Background(), "m1", false)
+	mustOK(t, mm.store.SetEnabled(context.Background(), "m1", false))
 	mm.mu.Lock()
 	mm.enabled["m1"] = false
 	mm.mu.Unlock()
@@ -619,8 +619,8 @@ func TestSubscribeFanoutNilFanout(t *testing.T) {
 
 func TestInMemoryStoreLoadNonEmpty(t *testing.T) {
 	s, ctx := NewInMemoryModuleStore(), context.Background()
-	_ = s.SetEnabled(ctx, "a", true)
-	_ = s.SetEnabled(ctx, "b", false)
+	mustOK(t, s.SetEnabled(ctx, "a", true))
+	mustOK(t, s.SetEnabled(ctx, "b", false))
 	state, err := s.Load(ctx)
 	mustf(t, err, "Load")
 	wantFalsef(t, !state["a"] || state["b"], "state: %v", state)
@@ -630,9 +630,9 @@ func TestSQLModuleStoreLoadCoverage(t *testing.T) {
 	store, err := NewSQLModuleStore(sqltest.OpenMemory(t))
 	must(t, err)
 	ctx := context.Background()
-	_ = store.SetEnabled(ctx, "x", true)
-	_ = store.SetEnabled(ctx, "x", false)
-	_ = store.SetEnabled(ctx, "y", true)
+	mustOK(t, store.SetEnabled(ctx, "x", true))
+	mustOK(t, store.SetEnabled(ctx, "x", false))
+	mustOK(t, store.SetEnabled(ctx, "y", true))
 	state, err := store.Load(ctx)
 	mustf(t, err, "Load")
 	wantFalse(t, state["x"], "x false after upsert")
@@ -927,7 +927,7 @@ func TestSQLModuleStoreRoundTrip(t *testing.T) {
 	must(t, err)
 	wantFalse(t, state["mod-a"], "mod-a false")
 	wantTrue(t, state["mod-b"], "mod-b true")
-	_ = store.SetEnabled(ctx, "mod-a", true)
+	mustOK(t, store.SetEnabled(ctx, "mod-a", true))
 	state, _ = store.Load(ctx)
 	wantTrue(t, state["mod-a"], "mod-a true after update")
 }

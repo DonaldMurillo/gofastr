@@ -13,10 +13,10 @@ import (
 func quietRepo(t *testing.T) (*Engine, string) {
 	t.Helper()
 	outside, repo := t.TempDir(), t.TempDir()
-	_ = os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600)
-	_ = os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o600)
-	_ = os.MkdirAll(filepath.Join(repo, "sub"), 0o700)
-	_ = os.WriteFile(filepath.Join(repo, "sub", "a.go"), []byte("package a\n"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600))
+	mustOK(t, os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module x\n"), 0o600))
+	mustOK(t, os.MkdirAll(filepath.Join(repo, "sub"), 0o700))
+	mustOK(t, os.WriteFile(filepath.Join(repo, "sub", "a.go"), []byte("package a\n"), 0o600))
 	if err := os.Symlink(outside, filepath.Join(repo, "escape")); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestQuietGitBranchListsOnly(t *testing.T) {
 }
 func TestDenyBeatsWiderAllow(t *testing.T) {
 	sess, e := ids.NewSessionID(), permissionEngine(t)
-	_ = e.AddPersistentRule(Rule{Tool: "Bash", Action: DecisionAllow})
+	mustOK(t, e.AddPersistentRule(Rule{Tool: "Bash", Action: DecisionAllow}))
 	e.AddSessionRule(sess, Rule{Tool: "Bash", Action: DecisionDeny})
 	e2 := New([]Rule{{Tool: "Bash", Action: DecisionAllow}})
 	e2.AddSessionRule(sess, Rule{Tool: "Bash", Action: DecisionDeny})
@@ -92,7 +92,7 @@ func TestStrictModeIgnoresQuietPreset(t *testing.T) {
 }
 func TestPersistentRuleRoundTripStaysLiteral(t *testing.T) {
 	e := permissionEngine(t)
-	_ = e.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "git push origin main", Action: DecisionAllow})
+	mustOK(t, e.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "git push origin main", Action: DecisionAllow}))
 	fresh := New(nil)
 	fresh.PersistencePath = e.PersistencePath
 	if err := fresh.LoadPersistentRules(); err != nil {
@@ -123,8 +123,8 @@ func TestSessionRulesDoNotLeakAcrossSessions(t *testing.T) {
 func TestQuietBashBlocksFlagsAndBraces(t *testing.T) {
 	e, repo := quietRepo(t)
 	outsideFile := filepath.Join(t.TempDir(), "secret")
-	_ = os.WriteFile(outsideFile, []byte("x"), 0o600)
-	_ = os.Symlink(outsideFile, filepath.Join(repo, "leak"))
+	mustOK(t, os.WriteFile(outsideFile, []byte("x"), 0o600))
+	mustOK(t, os.Symlink(outsideFile, filepath.Join(repo, "leak")))
 	assertQuietDecisions(t, e, [][2]string{{"Bash", "git branch --list feat*"}, {"Bash", "grep -R foo ."}, {"Bash", "rg 'foo{2,3}' ."}}, DecisionAllow)
 	assertQuietDecisions(t, e, [][2]string{
 		{"Bash", `git branch --list "--no-list" "-D" main`}, {"Bash", `git branch --list '--no-list' pwned`},
@@ -136,7 +136,7 @@ func TestAllowAlwaysStaysInItsWorkingDirectory(t *testing.T) {
 	path, own, cloned, sess := filepath.Join(t.TempDir(), "permissions.json"), t.TempDir(), t.TempDir(), ids.NewSessionID()
 	g := New(nil)
 	g.PersistencePath, g.WorkingDir = path, own
-	_ = g.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "go test ./...", Action: DecisionAllow})
+	mustOK(t, g.AddPersistentRule(Rule{Tool: "Bash", ArgvGlob: "go test ./...", Action: DecisionAllow}))
 	for dir, want := range map[string]Decision{own: DecisionAllow, cloned: DecisionAsk} {
 		e := New(nil)
 		e.PersistencePath, e.WorkingDir = path, dir
@@ -176,7 +176,7 @@ func TestQuietModeAllowsReadsInsideTheWorkingDir(t *testing.T) {
 func TestQuietModeBlocksSearchQuoteAndPaths(t *testing.T) {
 	e, _ := quietRepo(t)
 	outside := t.TempDir()
-	_ = os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("topsecret\n"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("topsecret\n"), 0o600))
 	sess := ids.NewSessionID()
 	goodArgs, _ := json.Marshal(map[string]string{"pattern": "TODO", "path": "sub", "glob": "*.go"})
 	if e.Evaluate(sess, "Grep", ArgvSummary("Grep", goodArgs), false) != DecisionAllow {
@@ -200,8 +200,8 @@ func TestQuietModeBlocksSearchQuoteAndPaths(t *testing.T) {
 func TestDenyRuleBlocksPathAliasesAndSymlink(t *testing.T) {
 	e, repo := quietRepo(t)
 	secret := filepath.Join(repo, "secret.txt")
-	_ = os.WriteFile(secret, []byte("sensitive"), 0o600)
-	_ = os.Symlink(secret, filepath.Join(repo, "alias.txt"))
+	mustOK(t, os.WriteFile(secret, []byte("sensitive"), 0o600))
+	mustOK(t, os.Symlink(secret, filepath.Join(repo, "alias.txt")))
 	sess := ids.NewSessionID()
 	e.AddSessionRule(sess, Rule{Tool: "Read", ArgvGlob: "Read:secret.txt", Action: DecisionDeny})
 	e.AddSessionRule(sess, Rule{Tool: "Write", ArgvGlob: "Write:secret.txt", Action: DecisionDeny})
@@ -216,12 +216,19 @@ func TestDenyRuleBlocksPathAliasesAndSymlink(t *testing.T) {
 }
 func TestQuietModeAsksForDotDotThroughASymlink(t *testing.T) {
 	outside, base := t.TempDir(), t.TempDir()
-	_ = os.MkdirAll(filepath.Join(outside, "inner"), 0o700)
-	_ = os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600)
+	mustOK(t, os.MkdirAll(filepath.Join(outside, "inner"), 0o700))
+	mustOK(t, os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600))
 	if err := os.Symlink(filepath.Join(outside, "inner"), filepath.Join(base, "link")); err != nil {
 		t.Skip(err)
 	}
 	e := New(nil)
 	e.WorkingDir = base
 	assertQuietDecisions(t, e, [][2]string{{"Bash", "cat link/../secret"}, {"Read", "Read:link/../secret"}}, DecisionAsk)
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

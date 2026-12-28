@@ -1064,9 +1064,9 @@ func checkRecordSummaryViewport(t *testing.T, base string, tc recordSummaryCase,
 	assertRecordSummaryGeometry(t, tc, got, fullShot)
 	assertRecordSummaryTypography(t, tc, scheme, got)
 	if dir := os.Getenv("GOFASTR_VISUAL_DIR"); dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
-		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("recordsummary-%s-%s.png", tc.name, scheme)), shot, 0o644)
-		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("recordsummary-%s-%s-full.png", tc.name, scheme)), fullShot, 0o644)
+		mustOK(t, os.MkdirAll(dir, 0o755))
+		mustOK(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("recordsummary-%s-%s.png", tc.name, scheme)), shot, 0o644))
+		mustOK(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("recordsummary-%s-%s-full.png", tc.name, scheme)), fullShot, 0o644))
 	}
 }
 
@@ -1164,5 +1164,12 @@ func TestE2EPlaceholderPaints(t *testing.T) {
 	}
 	if best < 30 {
 		t.Errorf("no saturated pixels found (max channel spread %d); the blur did not paint", best)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

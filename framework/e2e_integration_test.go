@@ -730,7 +730,7 @@ func TestPluginInitAll(t *testing.T) {
 	pm := NewPluginManager()
 	var inited []string
 	for _, name := range []string{"first", "second"} {
-		_ = pm.Register(&stubPlugin{name: name, initFn: func(*App) error { inited = append(inited, name); return nil }})
+		mustOK(t, pm.Register(&stubPlugin{name: name, initFn: func(*App) error { inited = append(inited, name); return nil }}))
 	}
 	must(t, pm.InitAll(NewApp()))
 	checkTrue(t, slices.Equal(inited, []string{"first", "second"}), "all plugins initialized")
@@ -738,7 +738,7 @@ func TestPluginInitAll(t *testing.T) {
 
 func TestPluginInitError(t *testing.T) {
 	pm := NewPluginManager()
-	_ = pm.Register(&stubPlugin{name: "failing", initFn: func(*App) error { return errors.New("init failed") }})
+	mustOK(t, pm.Register(&stubPlugin{name: "failing", initFn: func(*App) error { return errors.New("init failed") }}))
 	checkErr(t, pm.InitAll(NewApp()), "failing plugin init")
 }
 
@@ -788,8 +788,8 @@ func TestPluginWithApp(t *testing.T) {
 
 func TestPluginNames(t *testing.T) {
 	pm := NewPluginManager()
-	_ = pm.Register(&stubPlugin{name: "alpha"})
-	_ = pm.Register(&stubPlugin{name: "beta"})
+	mustOK(t, pm.Register(&stubPlugin{name: "alpha"}))
+	mustOK(t, pm.Register(&stubPlugin{name: "beta"}))
 	checkEq(t, len(pm.Names()), 2)
 }
 
@@ -1868,4 +1868,11 @@ func TestEntityUIVersionLosesRoutesToLaterOwner(t *testing.T) {
 	a.Entity("notes", notesPublicCfg("notes"))
 	wantNoBulkRoutes(t, a, "/v1/notes")
 	checkEq(t, serve(a, http.MethodGet, a.entityMountPath("notes")+"/_export.csv"), http.StatusOK)
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

@@ -863,13 +863,13 @@ func TestDispatchRunsToolUsesConcurrently(t *testing.T) {
 		defer inFlight.Add(-1)
 		for old := maxInFlight.Load(); cur > old && !maxInFlight.CompareAndSwap(old, cur); old = maxInFlight.Load() {
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(400 * time.Millisecond)
 		return &tool.ToolResult{Content: SimpleInput("done")}, nil
 	}}
 	prov := &fakeProvider{scripts: [][]provider.StreamEvent{toolRound(control.ToolUse{ID: "call_a", Name: "Slow"}, control.ToolUse{ID: "call_b", Name: "Slow"}, control.ToolUse{ID: "call_c", Name: "Slow"}), textRound("all done")}}
 	start := time.Now()
 	must(t, newTestEngine(t, prov, "m", []tool.Tool{slow}).RunTurn(context.Background(), ids.NewClientID(), SimpleInput("do them")))
-	if maxInFlight.Load() < 2 || time.Since(start) > 650*time.Millisecond {
+	if maxInFlight.Load() < 2 || time.Since(start) > 900*time.Millisecond {
 		t.Errorf("maxInFlight=%d elapsed=%v", maxInFlight.Load(), time.Since(start))
 	}
 }
@@ -1216,10 +1216,19 @@ func TestArgvSummaryKeepsPlainSearchSpelling(t *testing.T) {
 func TestSpawnEventsDoNotLeakToParentBus(t *testing.T) {
 	prov := &fakeProvider{repeat: []provider.StreamEvent{{Kind: provider.KindThinkingDelta, Thinking: []byte(`"reasoning..."`)}, {Kind: provider.KindTextDelta, Text: "sub-agent talking"}, {Kind: provider.KindStop, FinishReason: "stop"}}}
 	e := newTestEngine(t, prov, "m", nil)
+	live, logged := e.Bus.Subscribe(t.Context()), e.Bus.SubscribeAll(t.Context())
 	_, err := e.Spawn(context.Background(), "", "do x")
 	must(t, err)
 	if got := e.Bus.Backlog(context.Background(), 0, 0); len(got) != 0 {
-		t.Errorf("sub-agent events leaked: %+v", got)
+		t.Errorf("sub-agent events leaked into the backlog: %+v", got)
+	}
+	last, err := e.Bus.Publish(control.TextDelta{Text: "the parent's own"}, ids.NewClientID())
+	must(t, err)
+	if first := <-live; first.ID != last.ID {
+		t.Errorf("a parent subscriber got the sub-agent event %+v", first)
+	}
+	if first := <-logged; first.ID == last.ID {
+		t.Error("the sub-agent published nothing, so this test proves nothing")
 	}
 }
 
@@ -1240,7 +1249,9 @@ func TestSubAgentMaxIterationsIsTighter(t *testing.T) {
 
 func TestSpawnEnforcesTighterCap(t *testing.T) {
 	prov := &fakeProvider{repeat: toolRound(control.ToolUse{ID: "call", Name: "Read", Input: []byte(`{"path":"/etc/hosts"}`)})}
-	_, err := newTestEngine(t, prov, "m", []tool.Tool{fakeTool{name: "Read", out: "ok"}}).Spawn(context.Background(), "", "loop")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := newTestEngine(t, prov, "m", []tool.Tool{fakeTool{name: "Read", out: "ok"}}).Spawn(ctx, "", "loop")
 	must(t, err)
 	if prov.calls > SubAgentMaxIterations+1 {
 		t.Errorf("sub-agent ran %d rounds, want <= %d", prov.calls, SubAgentMaxIterations+1)

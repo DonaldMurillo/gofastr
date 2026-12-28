@@ -120,17 +120,25 @@ func findAndReadPending(start string) (string, string, []pair, bool, error) {
 	}
 }
 func openRootSecrets(dir string) ([]pair, bool, error) {
-	if root, err := os.OpenRoot(dir); err == nil {
-		defer root.Close()
-		if f, err := root.Open(secretsRelPath); err == nil {
-			defer f.Close()
-			if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-				p, err := readPending(f, filepath.Join(dir, secretsRelPath))
-				return p, true, err
-			}
-		}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false, nil
 	}
-	return nil, false, nil
+	defer root.Close()
+	if info, err := root.Stat(secretsRelPath); err != nil || !info.Mode().IsRegular() {
+		return nil, false, nil
+	}
+	path := filepath.Join(dir, secretsRelPath)
+	f, err := root.Open(secretsRelPath)
+	if err != nil {
+		return nil, true, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, true, cmp.Or(err, fmt.Errorf("secrets: %s: not a regular file", path))
+	}
+	p, err := readPending(f, path)
+	return p, true, err
 }
 func apply(pending []pair) error {
 	for _, p := range pending {

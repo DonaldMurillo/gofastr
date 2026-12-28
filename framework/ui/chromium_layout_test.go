@@ -786,3 +786,11 @@ func TestSparklineStrokeHoldsWhenStretched(t *testing.T) {
 	fatalIf(t, m["w"] < 2*m["vbw"], "sparkline not stretched, nothing to prove: %v", m)
 	mustTrue(t, m["nonScaling"] == 1, "a %.0fpx sparkline over a %.0f-wide viewBox scales its stroke with it", m["w"], m["vbw"])
 }
+
+func TestImageStaysInsideANarrowRow(t *testing.T) {
+	page := render.HTML(`<div data-row style="inline-size:300px;display:flex">`) + OptimizedImage(OptimizedImageConfig{Src: "/wide.png", Alt: "Wide", Width: 1200, Height: 600}) + `</div>`
+	css := imageStyle.Entry().CSSFor(theme.Default()) + `.fui-image{flex:none}`
+	m := geometryOf(t, css, page, `(() => ({ row: document.querySelector('[data-row]').getBoundingClientRect().width, img: document.querySelector('.fui-image').getBoundingClientRect().width, page: document.querySelector('[data-row]').scrollWidth}))()`)
+	fatalIf(t, m["row"] != 300 || m["img"] == 0, "row or image not laid out: %v", m)
+	mustTrue(t, m["img"] <= 300 && m["page"] <= 300, "a 1200px image is %.0fpx wide in a 300px row that scrolls to %.0fpx", m["img"], m["page"])
+}

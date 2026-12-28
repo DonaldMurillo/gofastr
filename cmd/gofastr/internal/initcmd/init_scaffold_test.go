@@ -644,9 +644,11 @@ const initDotPrecious = "precious user content\n"
 func initDotSymlink(t *testing.T, target, link string) {
 	t.Helper()
 	noErr(t, os.MkdirAll(filepath.Dir(link), 0o755))
-	if err := os.Symlink(target, link); err != nil {
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	noErr(t, err)
 }
 
 func assertUnchangedFiles(t *testing.T, files map[string]string) {

@@ -311,30 +311,37 @@ func upsertRule(rules *[]Rule, r Rule) bool {
 
 // ArgvSummary spells a tool call as the string permission rules match, prompts show and quiet mode parses.
 func ArgvSummary(toolName string, args []byte) string {
-	var a struct {
-		Path, Pattern, Root, Glob, URL, Cmd, Cwd string
-		Env                                      map[string]string
-	}
-	if len(args) == 0 || json.Unmarshal(args, &a) != nil {
-		return toolName
-	}
 	var val string
 	switch toolName {
 	case "Bash":
+		a := decodeArgs[struct {
+			Cmd, Cwd string
+			Env      map[string]string
+		}](args)
 		return bashArgvSummary(a.Cmd, a.Cwd, a.Env)
 	case "Read", "Write", "Edit", "Ls":
-		val = a.Path
+		val = decodeArgs[struct{ Path string }](args).Path
 	case "Glob":
+		a := decodeArgs[struct{ Pattern, Root string }](args)
 		val = searchSummary(a.Pattern, "--root", a.Root)
 	case "Grep":
+		a := decodeArgs[struct{ Pattern, Path, Glob string }](args)
 		val = searchSummary(a.Pattern, "--path", a.Path, "--glob", a.Glob)
 	case "WebFetch":
-		val = a.URL
+		val = decodeArgs[struct{ URL string }](args).URL
 	}
 	if val != "" {
 		return toolName + ":" + val
 	}
 	return toolName
+}
+
+func decodeArgs[T any](args []byte) T {
+	var a, none T
+	if json.Unmarshal(args, &a) != nil {
+		return none
+	}
+	return a
 }
 
 func bashArgvSummary(cmd, cwd string, env map[string]string) string {

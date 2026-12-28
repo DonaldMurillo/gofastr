@@ -250,8 +250,8 @@ func TestGrepStopsAtTheMatchCap(t *testing.T) {
 }
 func TestGrepSaysWhenItStoppedAtTheMatchCap(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("needle\n", 1500)), 0o600)
-	_ = os.WriteFile(filepath.Join(dir, "b.txt"), []byte("needle in second\n"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("needle\n", 1500)), 0o600))
+	mustOK(t, os.WriteFile(filepath.Join(dir, "b.txt"), []byte("needle in second\n"), 0o600))
 	if got := strings.ReplaceAll(runBG(t, Grep{}, M{"pattern": "needle", "path": dir}).Content[0].Text, dir, ""); strings.Count(got, "needle") < 1501 && !strings.Contains(got, "truncated") {
 		t.Fatalf("stopped silently at %d matches", strings.Count(got, "needle"))
 	}
@@ -259,8 +259,8 @@ func TestGrepSaysWhenItStoppedAtTheMatchCap(t *testing.T) {
 func TestGrepSearchesASymlinkedDirectory(t *testing.T) {
 	base := t.TempDir()
 	real, link := filepath.Join(base, "real"), filepath.Join(base, "link")
-	_ = os.Mkdir(real, 0o700)
-	_ = os.WriteFile(filepath.Join(real, "a.txt"), []byte("needle\n"), 0o600)
+	mustOK(t, os.Mkdir(real, 0o700))
+	mustOK(t, os.WriteFile(filepath.Join(real, "a.txt"), []byte("needle\n"), 0o600))
 	if err := os.Symlink(real, link); err != nil {
 		t.Skip(err)
 	}
@@ -280,7 +280,7 @@ func TestGrepCRLFFileSaysItWasTruncated(t *testing.T) {
 			buf.Write(line)
 		}
 		buf.WriteString("needle" + eol)
-		_ = os.WriteFile(p, buf.Bytes(), 0o600)
+		mustOK(t, os.WriteFile(p, buf.Bytes(), 0o600))
 		if got := runBG(t, Grep{}, M{"pattern": "needle", "path": p}).Content[0].Text; !strings.Contains(got, "truncated") {
 			t.Fatalf("eol=%q: %q", eol, got)
 		}
@@ -290,9 +290,9 @@ func validationFixture(t *testing.T) (dir, file, sub, empty, missing, blocked st
 	t.Helper()
 	dir = t.TempDir()
 	file, sub, empty = filepath.Join(dir, "x.txt"), filepath.Join(dir, "sub"), filepath.Join(dir, "empty")
-	_ = os.WriteFile(file, []byte("hello\nworld\n"), 0o600)
-	_ = os.MkdirAll(filepath.Join(sub, "deep"), 0o700)
-	_ = os.Mkdir(empty, 0o700)
+	mustOK(t, os.WriteFile(file, []byte("hello\nworld\n"), 0o600))
+	mustOK(t, os.MkdirAll(filepath.Join(sub, "deep"), 0o700))
+	mustOK(t, os.Mkdir(empty, 0o700))
 	return dir, file, sub, empty, filepath.Join(dir, "missing"), filepath.Join(file, "child.txt")
 }
 func TestBuiltinToolsRefuseBadArgumentsAndUnusablePaths(t *testing.T) {
@@ -343,5 +343,12 @@ func TestBuiltinToolsAnswerPlainRequests(t *testing.T) {
 		if res := runBG(t, tc.tool, tc.args); res.IsError || res.Content[0].Text != tc.text {
 			t.Errorf("%s: %+v want %q", tc.name, res, tc.text)
 		}
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
