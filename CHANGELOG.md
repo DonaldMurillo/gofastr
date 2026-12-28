@@ -103,6 +103,14 @@ few lines, and link the PR or the docs page for the rest.
   `desktoptest` can click a notification and the Dock icon. See
   [desktop](framework/docs/content/desktop.md#notifications-and-what-a-click-opens).
 
+- **`gofastr primitives plan <task>` writes a work plan before an edit.** It
+  finds the paths, primitives and symbols the task names in the repository and
+  stops on a declared import ban. `gofastr primitives compile-rule` turns a
+  rule written in English into the YAML of a `check:`, which `lint`,
+  `check --staged` and `stop` then run. A repository with no `go.mod` can keep
+  a registry too, with a `primitives.yml` at its root. See
+  [Building with agents](framework/docs/content/building-with-agents.md).
+
 ### Changed
 
 - **BREAKING: `gofastr verify` fails on incomplete multi-tenant setup**
@@ -175,7 +183,116 @@ few lines, and link the PR or the docs page for the rest.
   review, its skill and the `GOFASTR_SKIP_COMMIT_*` and `GOFASTR_SKIP_PUSH_TESTS`
   variables are gone.
 
+- **`gofastr build` writes a stripped binary.** It runs
+  `go build -trimpath -ldflags="-s -w"`, as `gofastr deploy` and
+  `gofastr release` already did. The file has no symbol table and no debug
+  information, so a debugger such as Delve cannot read it: build with
+  `go build` when you need one. `--ldflags` adds your own linker flags, and an
+  `-ldflags` in `GOFLAGS` is kept. See [CLI](framework/docs/content/cli.md).
+
+- **Apps are smaller.** A stripped linux/amd64 build of the minimal benchmark
+  app went from 32.3 to 13.3 MiB, the CRUD one from 36.1 to 20.1 MiB and the
+  docs site from 42.5 to 26.7 MiB. The framework's embedded files are
+  compressed and read on first use, and the parts an app does not turn on stay
+  out of its binary. Nothing to change.
+
+- **Outside dev mode, an app runs with a smaller heap.** `NewApp` sets the GC
+  percent to 50 instead of Go's 100 and, on Linux, a memory limit of 80% of the
+  container's cgroup limit. Both are left alone when `GOGC` or `GOMEMLIMIT` is
+  set, or when the app set them before `NewApp`. In the comparison benchmark
+  the same app idles at 16.9 MiB and peaks at 37.4, where the run of
+  2026-12-11 measured 31.6 and 67.2. Set `GOGC=100` and `GOMEMLIMIT=off` for
+  Go's own settings. See
+  [Memory limits and garbage collection](framework/docs/content/deploy.md#memory-limits-and-garbage-collection).
+
+- **MCP and rtc refuse a browser request that names another site.** A request
+  with `Sec-Fetch-Site: cross-site` or `same-site` gets 403. On an MCP server,
+  pass the page's origin to `SetAllowedOrigins` to let it in. An rtc signaler
+  with its own `WS.CheckOrigin` is unchanged. Requests with no `Sec-Fetch-Site`
+  header, such as those from a CLI or an agent, pass as before.
+
+- **A create through a handler you build with `crud.NewCrudHandler` can run as
+  one statement with no transaction.** That holds for one row on an entity
+  with no create hooks, uploads, cascade writes, relations to check, owner or
+  tenant field or `ReadScope`. An entity registered on a `framework.App` keeps
+  its transaction. See
+  [Hooks and transactions](framework/docs/content/hooks-and-transactions.md).
+
+- **A request signed in with a JWT reads its user in one query instead of
+  two** when the user store is `EntityUserStore`.
+
 ### Fixed
+
+- **Security fixes in sign-in and the admin** (#1279):
+  - The admin's permissions page refuses a change to a role the caller could
+    not assign, with 403 `grant-refused` and an audit record. A sub-admin could
+    grant permissions to a role that had none and then take that role, or
+    change the grants of a role above their own.
+  - A person who proves an email address takes over the unverified account
+    made with it. The authenticator app an earlier holder set up on that
+    account is now removed, as their sessions already were.
+  - `/auth/tokens` answers 401 to a bearer JWT that comes without a session
+    cookie. It took one on an account with no second sign-in step.
+  - Finishing the second sign-in step gives the browser a new session. A
+    cookie copied before that step stops working.
+  - `/auth/send-verification` and `/auth/verify-email` wait for the second
+    sign-in step on an account that has one.
+  - An API token cannot queue a background bulk job in the admin. It gets 403.
+  - The MCP tools that take a record id refuse `.`, `..`, `_events`, `_batch`
+    and `llm.md`, which reached the route beside the record, and report a
+    redirect as an error.
+  - On SQLite, `SQLOAuthTokenStore` binds its parameters in the right order
+    when it refreshes a token, and its table set-up no longer hangs on a pool
+    of one connection.
+
+- **Security fixes in webhooks, Web Bot Auth, queues and migrations** (#1280):
+  - Matching an event name against a webhook's pattern takes time in line with
+    their lengths. A pattern with many wildcards could take exponential time.
+  - Web Bot Auth checks a signature's length and form before it looks up the
+    agent's key directory, and looks the directory's host up only when it has
+    to fetch. A refused request gets one fixed body; internal host names, IP
+    addresses and network errors go to the server log only.
+  - A `RedisQueue` job past its `MaxAge`, or out of attempts, goes to the
+    dead-letter queue when it is reclaimed from a worker that died. A dequeue
+    that fails puts the job back as it was.
+  - On Postgres, changing a column's type writes a `USING` cast from text to a
+    boolean, number, date, JSON or UUID column and between integer and
+    boolean, and rolling the change back restores the column's old default.
+  - On Postgres, a migration drops a unique constraint whose name is over 63
+    bytes by the name Postgres cut it to.
+  - A search word over 2047 bytes is left out of a `PgVectorStore` keyword
+    query instead of failing it.
+  - On Windows, an upload path under a drive or share root no longer loops
+    forever while the store resolves it.
+
+- **Fixes in the browser runtime and static export** (#1281):
+  - `WithHeadHTML` keeps `<meta>`, `<link>` and `<title>` tags and drops the
+    rest. An unclosed `<script>`, a `</script x>` and an `http-equiv` written
+    with character references got past the old filter.
+  - In a static export, a link to a redirected path goes to the target without
+    fetching the redirect's stub page first. The targets in the exported route
+    list carry the base path and the trailing slash of the exported pages.
+  - A page scrolls again after an open dialog or fullscreen element is removed
+    from it. The scroll lock used to stay.
+  - A prefetched page that names a slot the current page lacks is loaded in
+    full. Its content used to be dropped.
+  - A signal named like a method of `Object`, such as `toString`, is seeded
+    and read like any other.
+  - A plain form whose request fails on the network shows the error toast, and
+    a screen reader announces the fallback error toast at once.
+
+- **A store that keeps its rows in SQL stops at its start when the database
+  does not answer.** The database queue, the outbox, the webhook stores, the
+  admin's saved views, the A2A store, the SQL idempotency and feature-flag
+  stores and `access.EnsureSchema` asked once whether the database was
+  Postgres. A first query that failed was read as "not Postgres" and kept, so
+  every later statement was written for SQLite. They now try three times and
+  return the error. `query.ProbePostgresStrict` makes the same check for your
+  own code. See [Migrations](framework/docs/content/migrations.md).
+
+- **`framework.TestHandler` serves the routes an app adds when it starts**,
+  such as `/healthz`, `/readyz`, `/openapi.json` and `/.well-known/*`. They
+  answered 404 in a test. See [Testkit](framework/docs/content/testkit.md).
 
 - **On SQLite, `gofastr migrate generate` no longer writes a rebuild that
   empties or unlinks a child table it has no record of.** A table that a new
