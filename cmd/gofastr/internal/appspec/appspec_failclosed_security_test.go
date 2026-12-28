@@ -19,6 +19,7 @@ func TestFlatProtectiveBoolErrorsFromLoad(t *testing.T) {
 	}{
 		{"multi_tenant", "yes"},
 		{"soft_delete", "yes"},
+		{"strict_input", "yes"},
 	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "gofastr.yml")

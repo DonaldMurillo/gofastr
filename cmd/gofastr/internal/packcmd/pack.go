@@ -218,6 +218,7 @@ func entityToMap(e framework.EntityDeclaration) map[string]any {
 		m["exposure"] = exposureToMap(e.Exposure)
 	}
 	putStrs(m, "search_fields", e.SearchFields)
+	putBool(m, "strict_input", e.StrictInput)
 	if e.Display != nil {
 		m["display"] = displayToMap(e.Display)
 	}

@@ -23,189 +23,248 @@ func decodeAppSpecEntities(node *coreyaml.Node) ([]framework.EntityDeclaration, 
 	}
 	out := make([]framework.EntityDeclaration, 0, len(list))
 	for i, item := range list {
-		context := fmt.Sprintf("entities[%d]", i)
-		m, err := expectMap(item, context)
+		decl, err := decodeAppSpecEntity(item, fmt.Sprintf("entities[%d]", i))
 		if err != nil {
 			return nil, err
-		}
-		allowed := map[string]bool{
-			"name": true, "table": true, "fields": true, "relations": true,
-			"endpoints": true, "scope": true, "pagination": true, "exposure": true,
-			"soft_delete": true, "multi_tenant": true, "tenant_field": true,
-			"owner_field": true, "cross_owner_read": true, "search_fields": true,
-			"access": true, "public": true, "timestamps": true, "crud": true,
-			"mcp": true, "cursor_field": true, "cursor_fields": true,
-			"max_list_limit": true, "indices": true, "properties": true,
-			"renames": true, "read_scope": true,
-			"display": true, "states": true, "primary_key": true,
-		}
-		if err := rejectUnknownKeys(m, allowed, context); err != nil {
-			return nil, err
-		}
-		decl := framework.EntityDeclaration{
-			Name:         stringValue(m["name"]),
-			Table:        stringValue(m["table"]),
-			SearchFields: stringListValue(m["search_fields"]),
-			Properties:   mapValue(m["properties"]),
-			Renames:      stringStringMapValue(m["renames"]),
-		}
-		if node := m["primary_key"]; node != nil {
-			if node.Kind != coreyaml.List || len(node.List) == 0 {
-				return nil, fmt.Errorf("%s.primary_key: want a non-empty list of field names", context)
-			}
-			decl.PrimaryKey = stringListValue(node)
-		}
-		if m["timestamps"] != nil {
-			v := boolValue(m["timestamps"])
-			decl.Timestamps = &v
-		}
-
-		scope, err := decodeEntityScope(m["scope"], context+".scope")
-		if err != nil {
-			return nil, err
-		}
-		decl.Scope, err = mergeEntityScopeDeclaration(decl.Name, m, scope, context)
-		if err != nil {
-			return nil, err
-		}
-		pagination, err := decodeEntityPagination(m["pagination"], context+".pagination")
-		if err != nil {
-			return nil, err
-		}
-		decl.Pagination, err = mergeEntityPaginationDeclaration(decl.Name, m, pagination, context)
-		if err != nil {
-			return nil, err
-		}
-		flatAccess, err := decodeEntityAccess(m["access"], context+".access")
-		if err != nil {
-			return nil, err
-		}
-		flatReadScope, err := decodeEntityReadScope(m["read_scope"], context+".read_scope")
-		if err != nil {
-			return nil, err
-		}
-		exposure, err := decodeEntityExposure(m["exposure"], context+".exposure")
-		if err != nil {
-			return nil, err
-		}
-		decl.Exposure, err = mergeEntityExposureDeclaration(decl.Name, m, exposure, flatAccess, flatReadScope, context)
-		if err != nil {
-			return nil, err
-		}
-
-		fields, err := decodeFields(m["fields"])
-		if err != nil {
-			return nil, err
-		}
-		decl.Fields = fields
-		if decl.Scope != nil && decl.Scope.OwnerField != "" &&
-			!appSpecEntityHasField(decl, decl.Scope.OwnerField) {
-			decl.Fields = append(decl.Fields, framework.FieldDeclaration{
-				Name:   decl.Scope.OwnerField,
-				Type:   "string",
-				Hidden: true,
-			})
-		}
-		if decl.Scope != nil && decl.Scope.CrossOwnerRead != "" && decl.Scope.OwnerField == "" {
-			return nil, fmt.Errorf(
-				"app spec: entity %q sets cross_owner_read %q but has no owner_field (cross-owner read only applies to owner-scoped entities)",
-				decl.Name, decl.Scope.CrossOwnerRead,
-			)
-		}
-		for _, sf := range decl.SearchFields {
-			var found *framework.FieldDeclaration
-			for j := range decl.Fields {
-				if decl.Fields[j].Name == sf {
-					found = &decl.Fields[j]
-					break
-				}
-			}
-			if found == nil {
-				return nil, fmt.Errorf("app spec: entity %q search_fields entry %q is not a declared field", decl.Name, sf)
-			}
-			if found.Hidden {
-				return nil, fmt.Errorf("app spec: entity %q search_fields entry %q is Hidden (search would disclose its values)", decl.Name, sf)
-			}
-			if found.NoQuery {
-				return nil, fmt.Errorf("app spec: entity %q search_fields entry %q is no_query (?q= would match on the stored value)", decl.Name, sf)
-			}
-			if found.Type != "string" && found.Type != "text" {
-				return nil, fmt.Errorf("app spec: entity %q search_fields entry %q must be string or text, got %q", decl.Name, sf, found.Type)
-			}
-		}
-		if rs := EntityDeclarationExposure(decl).ReadScope; rs != nil {
-			for _, p := range rs.Filter {
-				var found *framework.FieldDeclaration
-				for j := range decl.Fields {
-					if decl.Fields[j].Name == p.Field {
-						found = &decl.Fields[j]
-						break
-					}
-				}
-				if found == nil {
-					return nil, fmt.Errorf("app spec: entity %q read_scope field %q is not a declared field", decl.Name, p.Field)
-				}
-				if found.Hidden {
-					return nil, fmt.Errorf("app spec: entity %q read_scope field %q is Hidden (a predicate on a masked column leaks its values through the row set)", decl.Name, p.Field)
-				}
-			}
-		}
-		var cursorFields []string
-		if decl.Pagination != nil {
-			cursorFields = append(cursorFields, decl.Pagination.CursorFields...)
-			cursorFields = append(cursorFields, decl.Pagination.CursorField)
-		}
-		for _, cf := range cursorFields {
-			if cf == "" {
-				continue
-			}
-			found, ok := appSpecColumn(decl, cf)
-			if !ok {
-				return nil, fmt.Errorf("app spec: entity %q cursor field %q is not a declared field", decl.Name, cf)
-			}
-			if found == nil {
-				continue
-			}
-			if found.Hidden {
-				return nil, fmt.Errorf("app spec: entity %q cursor field %q is Hidden (it is not in the projection, so paging cannot read it)", decl.Name, cf)
-			}
-			if found.NoQuery {
-				return nil, fmt.Errorf("app spec: entity %q cursor field %q is no_query (the cursor token would carry its stored value)", decl.Name, cf)
-			}
-			if strings.EqualFold(strings.TrimSpace(found.Type), "json") {
-				return nil, fmt.Errorf("app spec: entity %q cursor field %q is json (keyset paging cannot compare a JSON document); page on a scalar column", decl.Name, cf)
-			}
-			isKey := slices.Contains(decl.PrimaryKey, cf) || (len(decl.PrimaryKey) == 0 && cf == "id")
-			if !isKey && !found.Required && found.AutoGenerate == "" {
-				return nil, fmt.Errorf("app spec: entity %q cursor field %q can hold NULL (keyset paging skips NULL rows); mark it required", decl.Name, cf)
-			}
-		}
-		relations, err := decodeRelations(m["relations"])
-		if err != nil {
-			return nil, err
-		}
-		decl.Relations = relations
-		indices, err := decodeIndices(m["indices"])
-		if err != nil {
-			return nil, err
-		}
-		decl.Indices = indices
-		display, err := decodeDisplayDeclaration(m["display"], context+".display")
-		if err != nil {
-			return nil, err
-		}
-		decl.Display = display
-		states, err := decodeStatesDeclaration(m["states"], context+".states")
-		if err != nil {
-			return nil, err
-		}
-		decl.States = states
-		if m["endpoints"] != nil {
-			return nil, fmt.Errorf("%s: an entity no longer lists endpoints; move each to the top-level endpoints: list with entity: %s and a handler link (entities/<file>.go#<Name>)", context, decl.Name)
 		}
 		out = append(out, decl)
 	}
 	return out, nil
+}
+
+func decodeAppSpecEntity(item *coreyaml.Node, context string) (framework.EntityDeclaration, error) {
+	m, err := expectMap(item, context)
+	if err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	allowed := map[string]bool{
+		"name": true, "table": true, "fields": true, "relations": true,
+		"endpoints": true, "scope": true, "pagination": true, "exposure": true,
+		"soft_delete": true, "multi_tenant": true, "tenant_field": true,
+		"owner_field": true, "cross_owner_read": true, "search_fields": true,
+		"strict_input": true, "access": true, "public": true, "timestamps": true,
+		"crud": true, "mcp": true, "cursor_field": true, "cursor_fields": true,
+		"max_list_limit": true, "indices": true, "properties": true,
+		"renames": true, "read_scope": true,
+		"display": true, "states": true, "primary_key": true,
+	}
+	if err := rejectUnknownKeys(m, allowed, context); err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	decl, err := decodeEntityCore(m, context)
+	if err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	if err := decodeEntityGroups(&decl, m, context); err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	if err := decodeAndValidateEntityFields(&decl, m); err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	if err := decodeEntityTail(&decl, m, context); err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	return decl, nil
+}
+
+func decodeEntityCore(m map[string]*coreyaml.Node, context string) (framework.EntityDeclaration, error) {
+	strictInput, err := protectiveBool(m, "strict_input", context)
+	if err != nil {
+		return framework.EntityDeclaration{}, err
+	}
+	decl := framework.EntityDeclaration{
+		Name:         stringValue(m["name"]),
+		Table:        stringValue(m["table"]),
+		SearchFields: stringListValue(m["search_fields"]),
+		StrictInput:  strictInput,
+		Properties:   mapValue(m["properties"]),
+		Renames:      stringStringMapValue(m["renames"]),
+	}
+	if node := m["primary_key"]; node != nil {
+		if node.Kind != coreyaml.List || len(node.List) == 0 {
+			return framework.EntityDeclaration{}, fmt.Errorf("%s.primary_key: want a non-empty list of field names", context)
+		}
+		decl.PrimaryKey = stringListValue(node)
+	}
+	if m["timestamps"] != nil {
+		v := boolValue(m["timestamps"])
+		decl.Timestamps = &v
+	}
+	return decl, nil
+}
+
+func decodeEntityGroups(decl *framework.EntityDeclaration, m map[string]*coreyaml.Node, context string) error {
+	scope, err := decodeEntityScope(m["scope"], context+".scope")
+	if err != nil {
+		return err
+	}
+	decl.Scope, err = mergeEntityScopeDeclaration(decl.Name, m, scope, context)
+	if err != nil {
+		return err
+	}
+	pagination, err := decodeEntityPagination(m["pagination"], context+".pagination")
+	if err != nil {
+		return err
+	}
+	decl.Pagination, err = mergeEntityPaginationDeclaration(decl.Name, m, pagination, context)
+	if err != nil {
+		return err
+	}
+	flatAccess, err := decodeEntityAccess(m["access"], context+".access")
+	if err != nil {
+		return err
+	}
+	flatReadScope, err := decodeEntityReadScope(m["read_scope"], context+".read_scope")
+	if err != nil {
+		return err
+	}
+	exposure, err := decodeEntityExposure(m["exposure"], context+".exposure")
+	if err != nil {
+		return err
+	}
+	decl.Exposure, err = mergeEntityExposureDeclaration(decl.Name, m, exposure, flatAccess, flatReadScope, context)
+	return err
+}
+
+func decodeAndValidateEntityFields(decl *framework.EntityDeclaration, m map[string]*coreyaml.Node) error {
+	fields, err := decodeFields(m["fields"])
+	if err != nil {
+		return err
+	}
+	decl.Fields = fields
+	if decl.Scope != nil && decl.Scope.OwnerField != "" &&
+		!appSpecEntityHasField(*decl, decl.Scope.OwnerField) {
+		decl.Fields = append(decl.Fields, framework.FieldDeclaration{
+			Name:   decl.Scope.OwnerField,
+			Type:   "string",
+			Hidden: true,
+		})
+	}
+	if decl.Scope != nil && decl.Scope.CrossOwnerRead != "" && decl.Scope.OwnerField == "" {
+		return fmt.Errorf(
+			"app spec: entity %q sets cross_owner_read %q but has no owner_field (cross-owner read only applies to owner-scoped entities)",
+			decl.Name, decl.Scope.CrossOwnerRead,
+		)
+	}
+	if err := validateEntitySearchFields(*decl); err != nil {
+		return err
+	}
+	if err := validateEntityReadScope(*decl); err != nil {
+		return err
+	}
+	return validateEntityCursorFields(*decl)
+}
+
+func findEntityField(fields []framework.FieldDeclaration, name string) *framework.FieldDeclaration {
+	for j := range fields {
+		if fields[j].Name == name {
+			return &fields[j]
+		}
+	}
+	return nil
+}
+
+func validateEntitySearchFields(decl framework.EntityDeclaration) error {
+	for _, sf := range decl.SearchFields {
+		found := findEntityField(decl.Fields, sf)
+		if found == nil {
+			return fmt.Errorf("app spec: entity %q search_fields entry %q is not a declared field", decl.Name, sf)
+		}
+		if found.Hidden {
+			return fmt.Errorf("app spec: entity %q search_fields entry %q is Hidden (search would disclose its values)", decl.Name, sf)
+		}
+		if found.NoQuery {
+			return fmt.Errorf("app spec: entity %q search_fields entry %q is no_query (?q= would match on the stored value)", decl.Name, sf)
+		}
+		if found.Type != "string" && found.Type != "text" {
+			return fmt.Errorf("app spec: entity %q search_fields entry %q must be string or text, got %q", decl.Name, sf, found.Type)
+		}
+	}
+	return nil
+}
+
+func validateEntityReadScope(decl framework.EntityDeclaration) error {
+	rs := EntityDeclarationExposure(decl).ReadScope
+	if rs == nil {
+		return nil
+	}
+	for _, p := range rs.Filter {
+		found := findEntityField(decl.Fields, p.Field)
+		if found == nil {
+			return fmt.Errorf("app spec: entity %q read_scope field %q is not a declared field", decl.Name, p.Field)
+		}
+		if found.Hidden {
+			return fmt.Errorf("app spec: entity %q read_scope field %q is Hidden (a predicate on a masked column leaks its values through the row set)", decl.Name, p.Field)
+		}
+	}
+	return nil
+}
+
+func validateEntityCursorFields(decl framework.EntityDeclaration) error {
+	if decl.Pagination == nil {
+		return nil
+	}
+	cursorFields := append(slices.Clone(decl.Pagination.CursorFields), decl.Pagination.CursorField)
+	for _, cf := range cursorFields {
+		if cf == "" {
+			continue
+		}
+		if err := validateEntityCursorField(decl, cf); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateEntityCursorField(decl framework.EntityDeclaration, cf string) error {
+	found, ok := appSpecColumn(decl, cf)
+	if !ok {
+		return fmt.Errorf("app spec: entity %q cursor field %q is not a declared field", decl.Name, cf)
+	}
+	if found == nil {
+		return nil
+	}
+	if found.Hidden {
+		return fmt.Errorf("app spec: entity %q cursor field %q is Hidden (it is not in the projection, so paging cannot read it)", decl.Name, cf)
+	}
+	if found.NoQuery {
+		return fmt.Errorf("app spec: entity %q cursor field %q is no_query (the cursor token would carry its stored value)", decl.Name, cf)
+	}
+	if strings.EqualFold(strings.TrimSpace(found.Type), "json") {
+		return fmt.Errorf("app spec: entity %q cursor field %q is json (keyset paging cannot compare a JSON document); page on a scalar column", decl.Name, cf)
+	}
+	isKey := slices.Contains(decl.PrimaryKey, cf) || (len(decl.PrimaryKey) == 0 && cf == "id")
+	if !isKey && !found.Required && found.AutoGenerate == "" {
+		return fmt.Errorf("app spec: entity %q cursor field %q can hold NULL (keyset paging skips NULL rows); mark it required", decl.Name, cf)
+	}
+	return nil
+}
+
+func decodeEntityTail(decl *framework.EntityDeclaration, m map[string]*coreyaml.Node, context string) error {
+	relations, err := decodeRelations(m["relations"])
+	if err != nil {
+		return err
+	}
+	decl.Relations = relations
+	indices, err := decodeIndices(m["indices"])
+	if err != nil {
+		return err
+	}
+	decl.Indices = indices
+	display, err := decodeDisplayDeclaration(m["display"], context+".display")
+	if err != nil {
+		return err
+	}
+	decl.Display = display
+	states, err := decodeStatesDeclaration(m["states"], context+".states")
+	if err != nil {
+		return err
+	}
+	decl.States = states
+	if m["endpoints"] != nil {
+		return fmt.Errorf("%s: an entity no longer lists endpoints; move each to the top-level endpoints: list with entity: %s and a handler link (entities/<file>.go#<Name>)", context, decl.Name)
+	}
+	return nil
 }
 
 func decodeStrictConfig[T any](node *coreyaml.Node, context string) (*T, error) {

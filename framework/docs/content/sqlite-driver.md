@@ -39,6 +39,7 @@ The driver does **not** inject `journal_mode(WAL)` or `synchronous(NORMAL)` auto
 SQLite allows one writer at a time (and many concurrent readers once WAL mode is enabled):
 - Keep write transactions short; never make outbound HTTP calls inside a SQL transaction.
 - Under heavy concurrent writes, keep `db.SetMaxOpenConns(1)` (or separate read/write pools) so Go serializes writers cleanly rather than racing on `busy_timeout`.
+- When an app runs on a single SQLite connection (`db.SetMaxOpenConns(1)`), high `GOMAXPROCS` values can spend CPU bouncing goroutines across OS threads that all wait on the same pool connection. For DB-bound single-connection deployments, benchmark a smaller `GOMAXPROCS` (such as `GOMAXPROCS=2`) on the target server; for read-heavy file-backed workloads, prefer WAL mode with a separate read pool rather than throttling `GOMAXPROCS` globally.
 - Mount a persistent disk volume in production (never ephemeral container storage or NFS), and use SQLite's online backup API (`.backup` or `VACUUM INTO`) instead of copying files directly.
 
 ## Moving to PostgreSQL later
