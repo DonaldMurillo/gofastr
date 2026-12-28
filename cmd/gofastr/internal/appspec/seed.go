@@ -354,7 +354,7 @@ func interleaveEnumValues(values []string, counts []int, n int) []string {
 	for len(out) < n {
 		progressed := false
 		for i, v := range values {
-			if remaining[i] == 0 {
+			if remaining[i] <= 0 {
 				continue
 			}
 			out = append(out, v)

@@ -1672,9 +1672,13 @@ func walksVar(pass *analysis.Pass, n ast.Node, v *types.Var) bool {
 	ast.Inspect(n, func(m ast.Node) bool {
 		switch x := m.(type) {
 		case *ast.IndexExpr:
-			walks = isIdentOf(pass, x.X, v)
+			if isIdentOf(pass, x.X, v) {
+				walks = true
+			}
 		case *ast.RangeStmt:
-			walks = isIdentOf(pass, x.X, v)
+			if isIdentOf(pass, x.X, v) {
+				walks = true
+			}
 		}
 		return !walks
 	})
@@ -1775,8 +1779,15 @@ func allConst(pass *analysis.Pass, list []ast.Expr) bool {
 	return !slices.ContainsFunc(list, func(e ast.Expr) bool { return !isConstString(pass, e) })
 }
 
+// isIdentOf reports v itself or one conversion of it: two can rewrite the bytes, as string([]rune(v)) does.
 func isIdentOf(pass *analysis.Pass, e ast.Expr, v *types.Var) bool {
-	id, ok := astx.UnwrapConversion(pass, e).(*ast.Ident)
+	e = ast.Unparen(e)
+	if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 {
+		if tv, ok := pass.TypesInfo.Types[call.Fun]; ok && tv.IsType() {
+			e = ast.Unparen(call.Args[0])
+		}
+	}
+	id, ok := e.(*ast.Ident)
 	return ok && pass.TypesInfo.Uses[id] == v
 }
 

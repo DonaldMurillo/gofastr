@@ -212,12 +212,16 @@ func (n collapsibleNode) RenderTo(w *render.Buf) {
 	w.WriteString(`</div></details>`)
 }
 
-// CollapsibleNode returns a lazy [render.Node] for [Collapsible].
+// CollapsibleNode returns a lazy [render.Node] for [Collapsible]. It panics on a Summary of blanks too.
 func CollapsibleNode(cfg CollapsibleConfig, body ...render.Node) render.Node {
+	return newCollapsibleNode(cfg, render.Text(cfg.Summary), body)
+}
+
+func newCollapsibleNode(cfg CollapsibleConfig, summary render.HTML, body []render.Node) render.Node {
 	if cfg.Summary == "" {
 		panic("ui: Collapsible requires Summary — a details whose summary says nothing is a button with no name")
 	}
-	headless.DisclosureProps{Summary: render.Text(cfg.Summary), Name: cfg.Name}.Validate()
+	headless.DisclosureProps{Summary: summary, Name: cfg.Name}.Validate()
 	return collapsibleNode{cfg: cfg, body: body}
 }
 

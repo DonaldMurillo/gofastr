@@ -157,7 +157,7 @@ func (g *graph) makeNode(body *ast.BlockStmt, typ types.Type, owner *node) *node
 	n.derived = g.derivedVars(body, n)
 	n.derivedIface = g.derivedIfaceVars(body, n)
 	if sig, ok := typ.(*types.Signature); ok {
-		n.handlerShpd = httpshape.IsHandlerSig(sig)
+		n.handlerShpd = isPlainHandlerSig(sig)
 	}
 	ast.Inspect(body, func(x ast.Node) bool {
 		if lit, ok := x.(*ast.FuncLit); ok {
@@ -765,9 +765,13 @@ func containsReadLoop(pass *analysis.Pass, body *ast.BlockStmt) bool {
 		case *ast.FuncLit:
 			return false
 		case *ast.RangeStmt:
-			_, found = underlyingChan(pass.TypesInfo.TypeOf(x.X))
+			if _, isChan := underlyingChan(pass.TypesInfo.TypeOf(x.X)); isChan {
+				found = true
+			}
 		case *ast.ForStmt:
-			found = forLoopReads(pass, x)
+			if forLoopReads(pass, x) {
+				found = true
+			}
 		}
 		return !found
 	})
@@ -872,7 +876,12 @@ func isHandlerType(t types.Type) bool {
 		return true
 	}
 	sig, ok := t.Underlying().(*types.Signature)
-	return ok && httpshape.IsHandlerSig(sig)
+	return ok && isPlainHandlerSig(sig)
+}
+
+// isPlainHandlerSig reports func(w, r) with nothing more, the only shape net/http itself calls and recovers.
+func isPlainHandlerSig(sig *types.Signature) bool {
+	return httpshape.IsHandlerSig(sig) && sig.Params().Len() == 2 && sig.Results().Len() == 0
 }
 
 func (g *graph) hostClientCall(sel *ast.SelectorExpr) bool {
@@ -988,14 +997,15 @@ func builtClientIdent(pass *analysis.Pass, defs *localflow.DefIndex, id *ast.Ide
 	if !ok || v.IsField() || depth > 2 || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
 		return false
 	}
-	ds := defs.All(v)
-	if len(ds) == 0 {
-		return false
-	}
-	for _, d := range ds {
+	set := false
+	for _, d := range defs.All(v) {
+		if d.Tok == token.VAR && d.Expr == nil {
+			continue
+		}
+		set = true
 		if d.Tuple || !builtClient(pass, defs, d.Expr, depth+1) {
 			return false
 		}
 	}
-	return true
+	return set
 }

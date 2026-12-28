@@ -746,15 +746,21 @@ func (t *taint) callCleared(call *ast.CallExpr, seen map[types.Object]bool, dept
 	return t.allTaintedArgsCleared(call.Args, decl, sig.Params(), local, depth)
 }
 
+// funcOrScrubValue returns obj as a function; a func value, which has no body to read, is trusted by its name.
+func funcOrScrubValue(obj types.Object) (*types.Func, bool) {
+	if fn, ok := obj.(*types.Func); ok {
+		return fn, false
+	}
+	return nil, obj != nil && scrubTrusted(obj.Name())
+}
+
 func (t *taint) resolveCallScrub(call *ast.CallExpr) (*types.Func, bool) {
 	switch fun := ast.Unparen(call.Fun).(type) {
 	case *ast.Ident:
-		fn, _ := t.pass.TypesInfo.ObjectOf(fun).(*types.Func)
-		return fn, false
+		return funcOrScrubValue(t.pass.TypesInfo.ObjectOf(fun))
 	case *ast.SelectorExpr:
 		if sel, ok := t.pass.TypesInfo.Selections[fun]; ok {
-			fn, _ := sel.Obj().(*types.Func)
-			return fn, false
+			return funcOrScrubValue(sel.Obj())
 		}
 		if scrubTrusted(fun.Sel.Name) && !isStdlibNormalizer(t.pass, fun) {
 			return nil, true
