@@ -237,6 +237,10 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, *Engine, e
 	// served from the embedded bytes with the hash-versioned URL.
 	app.Router().Get("/desktop-focus.js", uihost.ScriptHandler(pageJS))
 	app.Mount(uihost.New(site,
+		uihost.WithDescription("Run a focus timer and manage your desktop session."),
+		uihost.WithRobotsMeta("noindex"),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/"}}),
+
 		uihost.WithExtraScripts(uihost.ScriptURL("/desktop-focus.js", pageJS)),
 		uihost.WithAppIcon(appIconPNG()),
 	))

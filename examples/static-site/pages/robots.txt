@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://static-site.example/sitemap.xml

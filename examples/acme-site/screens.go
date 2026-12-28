@@ -182,6 +182,14 @@ type HelpArticleScreen struct {
 	art HelpArticle
 }
 
+func (*HelpArticleScreen) StaticPaths(context.Context) []map[string]string {
+	paths := make([]map[string]string, 0, len(helpArticles))
+	for _, article := range helpArticles {
+		paths = append(paths, map[string]string{"slug": article.Slug})
+	}
+	return paths
+}
+
 func (s *HelpArticleScreen) SetParams(m map[string]string) {}
 
 func (s *HelpArticleScreen) Load(ctx context.Context) error {

@@ -75,3 +75,8 @@ Windows notifications use tray balloons. Windows deep links need a
 build made with `--scheme`; the app registers the scheme for the current
 user when it starts. On hosts without a native shell, `Run` reports the named
 `unsupported` error, and a configured tray logs a Warn.
+
+## Verify before pushing
+
+Run `gofastr verify examples/desktop-notes` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

@@ -150,3 +150,8 @@ The browser suite launches Chromium with fake media flags
 plays support and operator in two tabs of one browser, and covers
 discovery, the shared command path, the ack, server-side transport
 death with recovery, and the hard navigation out of the console.
+
+## Verify before pushing
+
+Run `gofastr verify examples/webmcp-remote-assist` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

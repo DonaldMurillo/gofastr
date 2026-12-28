@@ -187,6 +187,10 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 	// from the embedded bytes with the hash-versioned URL.
 	app.Router().Get("/desktop-notes.js", uihost.ScriptHandler(pageJS))
 	app.Mount(uihost.New(site,
+		uihost.WithDescription("Manage your personal notes from the desktop app."),
+		uihost.WithRobotsMeta("noindex"),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/"}}),
+
 		uihost.WithExtraScripts(uihost.ScriptURL("/desktop-notes.js", pageJS)),
 		uihost.WithAppIcon(appIconPNG()),
 	))

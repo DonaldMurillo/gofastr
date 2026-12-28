@@ -91,7 +91,11 @@ func buildApp() *framework.App {
 	site.RegisterScreen(uiapp.NewScreen("/", &LobbyScreen{}).WithTitle("Join a call"), nil)
 	site.RegisterScreen(uiapp.NewScreen("/room/{room}", &RoomScreen{}).WithTitle("Call room"), nil)
 
-	host := uihost.New(site)
+	host := uihost.New(site,
+		uihost.WithDescription("Join a peer-to-peer video call and chat with other participants."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://rtc-call.example", AutoCanonical: true, ExcludePaths: []string{"/room/"}}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/room/", "/__gofastr/"}}),
+	)
 
 	fwApp := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "rtc-call"}),

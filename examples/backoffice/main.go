@@ -80,7 +80,11 @@ func setupApp(dsn string) *framework.App {
 	// admin battery ships the whole back-office shell, and the public
 	// screens below compose framework/ui (Hero, AuthCard, Form), all
 	// recolored by the theme tokens set in createTheme.
-	host := uihost.New(site)
+	host := uihost.New(site,
+		uihost.WithDescription("Explore the GoFastr back office and sign in to manage demo records."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://backoffice.example", AutoCanonical: true, ExcludePaths: []string{"/login", "/admin"}}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/login", "/admin", "/__gofastr/"}}),
+	)
 	app := framework.NewUIHostApp(host,
 		framework.WithDB(db),
 		framework.WithConfig(framework.AppConfig{Name: "backoffice"}),

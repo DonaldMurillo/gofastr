@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	uiapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -106,12 +107,22 @@ func buildApp() *framework.App {
 
 	site.RegisterScreen(uiapp.NewScreen("/", &LandingScreen{}).WithTitle("Remote assist"), nil)
 	site.RegisterScreen(uiapp.NewScreen("/support/login", &SupportLoginScreen{}).WithTitle("Support sign in"), nil)
-	site.RegisterScreen(uiapp.NewScreen("/support", &SupportHomeScreen{}).WithTitle("Assist sessions"), nil)
+	site.RegisterScreen(uiapp.NewScreen("/support", &SupportHomeScreen{}).WithTitle("Assist sessions").
+		WithPolicy(uiapp.PolicyFunc(func(ctx context.Context) uiapp.Decision {
+			if r := uiapp.RequestFromContext(ctx); r != nil && assist.authorizeSupport(r) {
+				return decide.Allow()
+			}
+			return decide.Redirect("/support/login")
+		})), nil)
 	site.RegisterScreen(uiapp.NewScreen("/support/session/{id}", &SupportConsoleScreen{}).WithTitle("Support console"), nil)
 	site.RegisterScreen(uiapp.NewScreen("/session/{id}", &OperatorScreen{}).WithTitle("Assist session"), nil)
 	site.RegisterScreen(uiapp.NewScreen("/join/{token}", &JoinScreen{}).WithTitle("Join assist session"), nil)
 
 	host := uihost.New(site,
+		uihost.WithDescription("Start a remote support session and connect with a support operator."),
+		uihost.WithSitemap(uihost.SitemapConfig{BaseURL: "https://webmcp-remote-assist.example", AutoCanonical: true, ExcludePaths: []string{"/support", "/join/", "/session/"}}),
+		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/support", "/join/", "/session/", "/__gofastr/"}}),
+
 		// Every dead end is the same branded page: unknown session,
 		// expired, spent join link. Callers never learn which.
 		uihost.WithNotFoundScreen(&SessionGoneScreen{}),

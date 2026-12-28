@@ -170,3 +170,8 @@ Each entity sets `mcp: true`, so GoFastr registers CRUD tools:
 | `posts_delete`  | Delete a post            | `id`                    |
 
 The same pattern exists for `users` and `comments`.
+
+## Verify before pushing
+
+Run `gofastr verify examples/blog` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.

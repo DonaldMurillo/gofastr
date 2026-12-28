@@ -41,3 +41,8 @@ app in a subpackage so the example also hosts its own test files.
 
 - [`flagship_test.go`](flagship_test.go): the end-to-end proof.
 - [`gofastr.yml`](gofastr.yml): the entire input.
+
+## Verify before pushing
+
+Run `gofastr verify examples/ecommerce/app` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.
