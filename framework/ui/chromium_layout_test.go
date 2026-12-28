@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -800,23 +801,14 @@ func TestImageStaysInsideANarrowRow(t *testing.T) {
 func TestMarkdownProseRulesWin(t *testing.T) {
 	page := Markdown(MarkdownConfig{Source: "| a | b | c |\n|---|:-:|--:|\n| 1 | 2 | 3 |\n"}) +
 		MarkdownHTML(MarkdownConfig{Continues: true}, `<h2>After a card</h2><ul class="fui-markdown__checks"><li><label><input type="checkbox" disabled> bake</label></li></ul><figure><img alt=""><figcaption>A loaf</figcaption></figure>`)
-	css := markdownStyle.Entry().CSSFor(theme.Default())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><style>%s</style>%s", css, page)
-	}))
-	defer srv.Close()
-
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.WSURLReadTimeout(90*time.Second), chromedp.StartTimeout(90*time.Second), chromedp.NoSandbox)...)
-	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx)
-	defer cancel()
-	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
-	defer cancelTimeout()
+	var css strings.Builder
+	for _, e := range registry.All() {
+		css.WriteString(e.CSSFor(theme.Default()))
+	}
+	url := serveChromiumHTML(t, "<!doctype html><meta charset=utf-8><style>"+css.String()+"</style>"+string(page))
 
 	var got map[string]string
-	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL), chromedptest.EvalInto(`(() => {
+	if err := chromedp.Do(chromiumCtx(t), chromedp.Navigate(url), chromedptest.EvalInto(`(() => {
 		const s = (q, p) => getComputedStyle(document.querySelector(q))[p];
 		return {
 			middle: s('td:nth-child(2)', 'textAlign'), last: s('td:nth-child(3)', 'textAlign'),
