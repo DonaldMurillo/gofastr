@@ -89,6 +89,7 @@ type (
 	ConceptRule         = registry.ConceptRule
 	PathAlias           = registry.PathAlias
 	LanguageAdapter     = registry.LanguageAdapter
+	TestLister          = registry.TestLister
 	FuncSpan            = registry.FuncSpan
 	IndexedSymbol       = registry.IndexedSymbol
 	Finding             = registry.Finding
@@ -143,6 +144,7 @@ const (
 	StatusSuperseded              = registry.StatusSuperseded
 	TwinApart                     = registry.TwinApart
 	KindTest                      = registry.KindTest
+	KindTestFile                  = registry.KindTestFile
 	KindProperty                  = registry.KindProperty
 	KindExhaustive                = registry.KindExhaustive
 	KindModel                     = registry.KindModel

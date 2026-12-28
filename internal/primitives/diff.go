@@ -102,6 +102,9 @@ func diffConfig(file string, before, after []byte) []RuleEdit {
 	if ownershipReduced(prev.ownedGo, cur.ownedGo) {
 		changed("owned_go")
 	}
+	if ownershipReduced(prev.ownedSource, cur.ownedSource) {
+		changed("owned_source")
+	}
 	if prev.dir.Value != cur.dir.Value || prev.suite.Value != cur.suite.Value {
 		changed("analyzers")
 	}

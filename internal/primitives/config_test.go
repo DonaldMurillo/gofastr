@@ -138,6 +138,12 @@ func TestProjectConfigRefusals(t *testing.T) {
 		{"owned_go: [pkg/store/store.go]", "directory"},
 		{"owned_go: [pkg, pkg/store]", "overlap"},
 		{"owned_go: []", "empty"},
+		{"owned_source: [../pkg]", "relative"},
+		{"owned_source: [pkg/missing]", "pkg/missing"},
+		{"owned_source: [docs]", "no source"},
+		{"owned_source: [pkg/store/store.go]", "directory"},
+		{"owned_source: [pkg, pkg/store]", "owned_source roots"},
+		{"owned_source: []", "owned_source cannot be empty"},
 		{"analyzers: dir", "mapping"},
 		{"analyzers:\n  dir: lint", "missing suite"},
 		{"analyzers:\n  dir: ../lint\n  suite: lint/main.go", "relative"},
@@ -216,6 +222,36 @@ func TestProjectGoOwnership(t *testing.T) {
 	got := strings.Join(lint(t, root), "\n")
 	if strings.Count(got, "no owner") != 2 || !strings.Contains(got, "pkg/heavy/heavy.go") || !strings.Contains(got, "pkg/tool/main.go") {
 		t.Errorf("expected both unowned source files: %s", got)
+	}
+}
+
+func TestProjectSourceOwnership(t *testing.T) {
+	root := coveredStore(t)
+	write(t, root, ConfigFile, projectSettings("owned_go: [pkg]\nowned_source: [.]"))
+	write(t, root, "web/app/_parts/row.tsx", "export const Row = () => null;\n")
+	write(t, root, "web/app/[id]/page.tsx", "export default () => null;\n")
+	write(t, root, "web/app/page.test.tsx", "it('renders', () => {});\n")
+	write(t, root, "web/readme.md", "notes\n")
+	write(t, root, "tools/gen.py", "print(1)\n")
+	write(t, root, "cmd/tool/main.go", "package main\n")
+	for _, name := range []string{"testdata", ".next", "vendor", "dist", "node_modules"} {
+		write(t, root, "web/"+name+"/ignored.ts", "export {};\n")
+	}
+	got := strings.Join(lint(t, root), "\n")
+	want := []string{"cmd/tool/main.go", "framework/contracts/catalog.go", "internal/analyzers/orderly/orderly.go",
+		"internal/analyzers/suite/suite.go", "pkg/heavy/heavy.go", "tools/gen.py", "web/app/[id]/page.tsx", "web/app/_parts/row.tsx"}
+	for _, file := range want {
+		if strings.Count(got, file+" has no owner") != 1 {
+			t.Errorf("%s is not reported once: %s", file, got)
+		}
+	}
+	if n := strings.Count(got, "has no owner"); n != len(want) {
+		t.Errorf("%d findings for %d unowned source files: %s", n, len(want), got)
+	}
+	write(t, root, "primitives/web/primitive.yml", "primitive: web\nsummary: The pages.\ncode: [web/, tools/, cmd/, pkg/heavy/, framework/, internal/]\n")
+	write(t, root, "primitives/northstars/security.yml", strings.Replace(validNorthStar, "  - store\n", "  - store\n  - web\n", 1))
+	if got := lint(t, root); len(got) != 0 {
+		t.Fatalf("owned source still has findings: %s", strings.Join(got, "\n"))
 	}
 }
 
