@@ -1,11 +1,11 @@
 # GoFastr SPA example
 
-A single-page application demo with **Vue 3 + Vue Router 4** (loaded from jsdelivr CDN, zero build step) backed by a GoFastr JSON API.
+A single-page application demo with **Vue 3 + Vue Router 4** (served locally, zero build step) backed by a GoFastr JSON API.
 
 ## Architecture
 
 - **Backend**: GoFastr entities auto-generate JSON CRUD endpoints under `/api/articles`, `/api/projects`
-- **Frontend**: Vue 3 + Vue Router 4 from jsdelivr CDN, with no npm and no build step
+- **Frontend**: Vue 3 + Vue Router 4 served from the same origin, with no npm and no build step
 - **Routing**: Vue Router with `createWebHistory()`, so URLs are real paths, not hash fragments
 - **Serving**: Static files with **SPA mode**, where unmatched paths fall back to `index.html`
 
@@ -36,6 +36,16 @@ gofastr dev          # or: go run .
 
 ## Tech
 
-- **Vue 3**: `https://cdn.jsdelivr.net/npm/vue@3`
-- **Vue Router 4**: `https://cdn.jsdelivr.net/npm/vue-router@4`
+- **Vue 3**: `static/lib/vue-3.5.30.min.js`
+- **Vue Router 4**: `static/lib/vue-router-4.6.4.min.js`
 - **GoFastr**: entity CRUD, auto-migration, SPA static serving
+
+The files in `static/lib` are the MIT-licensed production builds from the
+`vue@3.5.30` and `vue-router@4.6.4` npm packages, with their licenses. The
+example uses Vue render functions so it can run with the default content
+security policy and no connection to a CDN.
+
+## Verify before pushing
+
+Run `gofastr verify examples/spa` from the repository root. See
+[the example checks](../README.md#check-an-example) for coverage and production requirements.
