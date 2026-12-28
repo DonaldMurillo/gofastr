@@ -1663,17 +1663,167 @@ func scanJSItemRefs(item string, localDecls, localTypeDecls, localImports map[st
 func scanJSValueRefs(item string, localDecls map[string][]string, enqueue func(string)) {
 	unqual := stripJSQualPrefix(item)
 	if reJSType.MatchString(unqual) {
+		for _, expr := range jsTypeComputedKeyExprs(item) {
+			enqueueJSValueIdents(expr, localDecls, enqueue)
+		}
 		return
 	}
 	var exprs []string
 	if reJSEnum.MatchString(unqual) {
 		exprs = jsEnumValueExprs(item)
 	} else {
-		exprs = []string{jsItemValueExpr(item), jsComputedMemberKeyExpr(item), jsItemBodyExpr(item)}
+		exprs = append([]string{jsItemValueExpr(item), jsComputedMemberKeyExpr(item), jsItemBodyExpr(item)}, jsTypeComputedKeyExprs(item)...)
 	}
 	for _, expr := range exprs {
 		enqueueJSValueIdents(expr, localDecls, enqueue)
 	}
+}
+
+func jsTypeComputedKeyExprs(item string) []string {
+	if !strings.Contains(item, "[") || !strings.Contains(item, "{") {
+		return nil
+	}
+	structItem := string(blankCStyleStructure([]byte(item), jsCommentOpts))
+	n := min(len(item), len(structItem))
+	braceDepth := 0
+	var out []string
+	for i := 0; i < n; i++ {
+		switch structItem[i] {
+		case '{':
+			braceDepth++
+		case '}':
+			braceDepth = max(0, braceDepth-1)
+		case '[':
+			if braceDepth > 0 {
+				if expr := jsComputedTypeKeyAt(item[:n], structItem[:n], i); expr != "" {
+					out = append(out, expr)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func jsComputedTypeKeyAt(item, structItem string, i int) string {
+	if !jsCanStartComputedTypeKey(structItem, i) {
+		return ""
+	}
+	closeIdx, ok := matchBalancedBracket(structItem, i)
+	if !ok || !jsFollowedByMemberTail(structItem, closeIdx+1) {
+		return ""
+	}
+	if !jsIsComputedTypeKey(structItem[i+1 : closeIdx]) {
+		return ""
+	}
+	return item[i+1 : closeIdx]
+}
+
+func jsCanStartComputedTypeKey(s string, pos int) bool {
+	if jsPrecededByMemberStart(s, pos) {
+		return true
+	}
+	if pos == 0 || !isSpaceByte(s[pos-1]) {
+		return false
+	}
+	return !jsHasOpenTernaryBefore(s, pos)
+}
+
+func jsPrecededByMemberStart(s string, pos int) bool {
+	j := pos - 1
+	for j >= 0 && isSpaceByte(s[j]) {
+		j--
+	}
+	if j < 0 {
+		return false
+	}
+	if s[j] == '{' || s[j] == ';' || s[j] == ',' {
+		return true
+	}
+	if !isJSWordByte(s[j]) {
+		return false
+	}
+	start := j
+	for start > 0 && isJSWordByte(s[start-1]) {
+		start--
+	}
+	switch s[start : j+1] {
+	case "readonly", "get", "set", "static", "public", "protected", "override", "abstract", "declare", "accessor", "async":
+		return jsPrecededByMemberStart(s, start)
+	}
+	return false
+}
+
+func jsHasOpenTernaryBefore(s string, pos int) bool {
+	paren, bracket, brace := 0, 0, 0
+	for i := pos - 1; i >= 0; i-- {
+		ch := s[i]
+		if paren == 0 && bracket == 0 && brace == 0 {
+			if ch == '{' || ch == ';' || ch == ',' {
+				return false
+			}
+			if ch == '?' {
+				return true
+			}
+		}
+		switch ch {
+		case ')':
+			paren++
+		case '(':
+			paren = max(0, paren-1)
+		case ']':
+			bracket++
+		case '[':
+			bracket = max(0, bracket-1)
+		case '}':
+			brace++
+		case '{':
+			brace = max(0, brace-1)
+		}
+	}
+	return false
+}
+
+func jsFollowedByMemberTail(s string, pos int) bool {
+	for pos < len(s) && isSpaceByte(s[pos]) {
+		pos++
+	}
+	if pos >= len(s) {
+		return false
+	}
+	switch s[pos] {
+	case ':', '(', '<':
+		return true
+	case '?':
+		pos++
+		for pos < len(s) && isSpaceByte(s[pos]) {
+			pos++
+		}
+		return pos < len(s) && (s[pos] == ':' || s[pos] == '(' || s[pos] == '<')
+	}
+	return false
+}
+
+func jsIsComputedTypeKey(innerStruct string) bool {
+	s := strings.TrimSpace(innerStruct)
+	if s == "" || findTopLevelColon(s) >= 0 {
+		return false
+	}
+	return !jsHasTopLevelIn(s)
+}
+
+func jsHasTopLevelIn(s string) bool {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		if paren == 0 && bracket == 0 && brace == 0 && strings.HasPrefix(s[i:], "in") {
+			prevOK := i == 0 || !isJSWordByte(s[i-1])
+			nextOK := i+2 >= len(s) || !isJSWordByte(s[i+2])
+			if prevOK && nextOK {
+				return true
+			}
+		}
+		updateRustDelims(s[i], &paren, &bracket, &brace)
+	}
+	return false
 }
 
 func stripJSQualPrefix(item string) string {
@@ -1738,11 +1888,10 @@ func jsItemBodyExpr(item string) string {
 }
 
 func jsComputedMemberKeyExpr(item string) string {
-	dot := strings.IndexByte(item, '.')
-	if dot <= 0 || !isJSIdent(item[:dot]) {
+	rest := stripJSQualPrefix(item)
+	if rest == strings.TrimSpace(item) {
 		return ""
 	}
-	rest := item[dot+1:]
 	name := jsClassMethodName(rest)
 	if name == "" {
 		if m := reJSClassProp.FindStringSubmatch(rest); m != nil {
