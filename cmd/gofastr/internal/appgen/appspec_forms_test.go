@@ -20,6 +20,7 @@ import (
 )
 
 func TestAppSpecRefusesEntityOnBatteryTable(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{
 			Name: "Tables", Module: "example.com/tables",
@@ -63,10 +64,12 @@ func softDeleteOnlyAppSpec() appspec.AppSpec {
 }
 
 func TestSoftDeleteAppOmitsDeadConfirmAction(t *testing.T) {
+	t.Parallel()
 	assertNotContains(t, RenderAppSpecApp(softDeleteOnlyAppSpec()), "ConfirmAction", "delete-")
 }
 
 func TestSoftDeleteOnlyAppCompiles(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	root := clitest.RepoRootDir(t)
 	goVersion, err := clitest.RepoGoVersion(root)
@@ -87,6 +90,7 @@ func TestSoftDeleteOnlyAppCompiles(t *testing.T) {
 }
 
 func TestEntityFormBoolPostsTrue(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name:   "products",
 		Fields: []framework.FieldDeclaration{{Name: "active", Type: "bool", Default: true}, {Name: "archived", Type: "bool", Required: true}},
@@ -108,6 +112,7 @@ func TestEntityFormBoolPostsTrue(t *testing.T) {
 }
 
 func TestEntityFormStartsAtDefaults(t *testing.T) {
+	t.Parallel()
 	decls := map[string]framework.EntityDeclaration{
 		"categories": {Name: "categories", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
 		"items": {Name: "items", Fields: []framework.FieldDeclaration{
@@ -179,18 +184,21 @@ console.log(JSON.stringify(sel.options.map((o) => [o.value, o.textContent])));
 }
 
 func TestEntityFormRelationMountKeepsDefaultOption(t *testing.T) {
+	t.Parallel()
 	if got, want := relationMountOptions(t, "3", `{"data":[{"id":3,"name":"Cat 3"},{"id":4,"name":"Cat 4"}]}`), `[["","Select"],["3","Cat 3"],["4","Cat 4"]]`; got != want {
 		t.Errorf("relation options = %s, want %s", got, want)
 	}
 }
 
 func TestEntityFormRelationKeepsBigIntKey(t *testing.T) {
+	t.Parallel()
 	if got, want := relationMountOptions(t, "", `{"data":[{"id":9007199254740993,"name":"Big"}]}`), `[["","Select"],["9007199254740993","Big"]]`; got != want {
 		t.Errorf("relation options = %s, want %s", got, want)
 	}
 }
 
 func TestEntityFormDefaultsReadLikeEntityUI(t *testing.T) {
+	t.Parallel()
 	day := time.Date(2026, 1, 2, 9, 30, 0, 0, time.FixedZone("plus2", 2*3600))
 	for _, tc := range []struct {
 		field framework.FieldDeclaration
@@ -227,6 +235,7 @@ func TestEntityFormDefaultsReadLikeEntityUI(t *testing.T) {
 }
 
 func TestEntityFormNumberSteps(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{
 		Name: "products",
 		Fields: []framework.FieldDeclaration{
@@ -248,6 +257,7 @@ func TestEntityFormNumberSteps(t *testing.T) {
 }
 
 func TestEntityFormPostsToTable(t *testing.T) {
+	t.Parallel()
 	decl := framework.EntityDeclaration{Name: "posts", Table: "blog_posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}
 	expr := appSpecEntityFormExpr(appspec.AppSpec{}, appspec.AppSpecScreen{Name: "home"},
 		appspec.AppSpecBlock{Kind: "entity_form", Entity: "posts"}, nil, map[string]framework.EntityDeclaration{"posts": decl}, "/api")
@@ -255,6 +265,7 @@ func TestEntityFormPostsToTable(t *testing.T) {
 }
 
 func TestEntityFormInvalidatesDependentScreens(t *testing.T) {
+	t.Parallel()
 	files := mustRenderAppSpecFiles(t, freshnessAppSpec(t))
 	byName := filesByName(files)
 	assertFileContains(t, byName, "screen_notes_crud.go",
@@ -277,6 +288,7 @@ func TestEntityFormInvalidatesDependentScreens(t *testing.T) {
 }
 
 func TestStandaloneScreenInvalidatesEntityViews(t *testing.T) {
+	t.Parallel()
 	bp := freshnessAppSpec(t)
 	screen := appspec.AppSpecScreen{Name: "edit", Route: "/notes/{id}/edit", Body: []appspec.AppSpecBlock{{Kind: "entity_form", Entity: "notes", Mode: "edit"}}}
 	src := renderAppSpecStandaloneScreenFile(screen, bp, map[string]framework.EntityDeclaration{"notes": bp.Entities[0]}, "/api", 0).Content
@@ -284,6 +296,7 @@ func TestStandaloneScreenInvalidatesEntityViews(t *testing.T) {
 }
 
 func TestScreenInvalidationDependencies(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Entities: []framework.EntityDeclaration{{Name: "posts", Table: "blog_posts"}}}
 	bp.App.APIPrefix = "/v2"
 	for _, kind := range []string{"entity_list", "entity_detail", "entity_form"} {
@@ -298,6 +311,7 @@ func TestScreenInvalidationDependencies(t *testing.T) {
 }
 
 func TestRelationSelectUsesTargetKey(t *testing.T) {
+	t.Parallel()
 	entities := map[string]framework.EntityDeclaration{
 		"currencies": {Name: "currencies", PrimaryKey: []string{"currency_code"}, Fields: []framework.FieldDeclaration{{Name: "currency_code", Type: "string", Required: true}}},
 		"vendors":    {Name: "vendors", Table: "shop_vendors", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
@@ -320,6 +334,7 @@ func TestRelationSelectUsesTargetKey(t *testing.T) {
 }
 
 func TestE2ETargetUsesTable(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		Entities: []framework.EntityDeclaration{{Name: "posts", Table: "blog_posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}},
 		Screens:  []appspec.AppSpecScreen{{Name: "posts", Route: "/posts", Body: []appspec.AppSpecBlock{{Kind: "entity_list", Entity: "posts", Create: true}}}},
@@ -331,6 +346,7 @@ func TestE2ETargetUsesTable(t *testing.T) {
 }
 
 func TestEntityFormUsesWireNames(t *testing.T) {
+	t.Parallel()
 	var fields []framework.FieldDeclaration
 	for _, field := range []struct{ name, kind string }{
 		{"street_line_1", "string"}, {"delivery_notes", "text"}, {"address_category", "enum"},
@@ -351,6 +367,7 @@ func TestEntityFormUsesWireNames(t *testing.T) {
 }
 
 func TestCompositeScreensRenderTheirKeys(t *testing.T) {
+	t.Parallel()
 	var src strings.Builder
 	for _, f := range renderSpecYAML(t, clitest.CompositeScreensSpec) {
 		if strings.HasSuffix(f.Name, ".go") && !strings.Contains(f.Name, "/") {
@@ -373,6 +390,7 @@ func nodeScreenFiles(t *testing.T) map[string]string {
 }
 
 func TestNodeScreensUseCoreUIRenderer(t *testing.T) {
+	t.Parallel()
 	files := nodeScreenFiles(t)
 	assertFileContains(t, files, "screen_home.go", `noderender "github.com/DonaldMurillo/gofastr/core-ui/noderender"`)
 	assertFileNotContains(t, files, "screen_home.go", "kiln")
@@ -380,6 +398,7 @@ func TestNodeScreensUseCoreUIRenderer(t *testing.T) {
 }
 
 func TestNodeTextIsAPhrase(t *testing.T) {
+	t.Parallel()
 	files := nodeScreenFiles(t)
 	assertFileContains(t, files, "screen_home.go", `"Read the child copy")`)
 	assertFileNotContains(t, files, "screen_home.go", `"text": "Read the child copy"`)
@@ -391,6 +410,7 @@ var formEntities = []framework.EntityDeclaration{
 }
 
 func TestOnlyRelationFormsMountAnAction(t *testing.T) {
+	t.Parallel()
 	plain := renderScreen(t, "screen_write.go", formEntities, appspec.AppSpecScreen{Name: "write", Route: "/write", Body: []appspec.AppSpecBlock{{Kind: "entity_form", Entity: "authors"}}})
 	assertNotContains(t, plain, "data-action-mount", ") Actions()")
 	rel := renderScreen(t, "screen_write.go", formEntities, appspec.AppSpecScreen{Name: "write", Route: "/write", Body: []appspec.AppSpecBlock{{Kind: "entity_form", Entity: "books"}}})
@@ -398,6 +418,7 @@ func TestOnlyRelationFormsMountAnAction(t *testing.T) {
 }
 
 func TestLoginFormLinksForgotPassword(t *testing.T) {
+	t.Parallel()
 	src := renderScreen(t, "screen_signin.go", nil, appspec.AppSpecScreen{Name: "signin", Route: "/signin", Body: []appspec.AppSpecBlock{
 		{Kind: "login_form", Props: map[string]any{"forgot_href": "/forgot"}},
 	}})
@@ -405,6 +426,7 @@ func TestLoginFormLinksForgotPassword(t *testing.T) {
 }
 
 func TestRecordScreensConfigureTheRecordPage(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Lay", Module: "example.com/lay", APIPrefix: "api"}, Entities: widgetsEntity,
 		Screens: []appspec.AppSpecScreen{
@@ -538,6 +560,7 @@ func TestEditSavesToRecord(t *testing.T) {
 // leaves the record with no id: the entity is no create target, whether
 // the relation is required or not.
 func TestE2ESkipsRelationKey(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gofastr.yml")
 	mustWriteFile(t, path, clitest.CompositeScreensSpec)
 	bp, err := appspec.LoadAppSpec(path)
@@ -564,6 +587,7 @@ func TestE2ESkipsRelationKey(t *testing.T) {
 }
 
 func TestE2EReadsDeclaredKey(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gofastr.yml")
 	mustWriteFile(t, path, strings.Replace(clitest.CompositeScreensSpec, "primary_key: [student_id, course_id]", "primary_key: [student_id]", 1))
 	bp, err := appspec.LoadAppSpec(path)
@@ -745,6 +769,7 @@ func TestSeedCountKeysDistinct(t *testing.T) {
 // An edit screen whose record param opens the route bases at the root,
 // or the record page would take /abc as its base and save to /abc/abc.
 func TestRecordBaseAtRoot(t *testing.T) {
+	t.Parallel()
 	edit := []appspec.AppSpecBlock{{Kind: "entity_form", Entity: "posts", Mode: "edit"}}
 	for route, want := range map[string]string{
 		"/{id}/edit":       `"/"`,

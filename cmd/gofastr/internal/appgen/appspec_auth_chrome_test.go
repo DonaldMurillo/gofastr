@@ -41,6 +41,7 @@ func authBaseSpec(base string) appspec.AppSpec {
 }
 
 func TestAuthPathsFollowBasePath(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("/account")
 	login := renderAppSpecLoginFormExpr(bp, bp.Screens[0].Body[0])
 	signup := renderAppSpecSignupFormExpr(bp, bp.Screens[1].Body[0])
@@ -59,6 +60,7 @@ func TestAuthPathsFollowBasePath(t *testing.T) {
 }
 
 func TestAuthBaseReachesPWAAndAxe(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("/account")
 	bp.App.PWA.Enabled = true
 	assertContains(t, appSpecPWAOptionLiteral(bp), `DenyPaths: []string{"/account"}`)
@@ -67,6 +69,7 @@ func TestAuthBaseReachesPWAAndAxe(t *testing.T) {
 }
 
 func TestAuthPathsDefaultBase(t *testing.T) {
+	t.Parallel()
 	bp := authBaseSpec("")
 	assertContains(t, renderAppSpecLoginFormExpr(bp, bp.Screens[0].Body[0]), `"/auth/login"`)
 	assertContains(t, renderAppSpecE2ETest(bp), `client.PostForm(base+"/auth/login"`)
@@ -74,6 +77,7 @@ func TestAuthPathsDefaultBase(t *testing.T) {
 }
 
 func TestAuthPolicyAsksTheDecider(t *testing.T) {
+	t.Parallel()
 	want := appSpecAuthPolicyFunc()
 	assertContains(t, want, "auth.RolePolicy(")
 	assertNotContains(t, want, "GetRoles()")
@@ -91,6 +95,7 @@ func joinRenderedFiles(files []GeneratedFile) string {
 }
 
 func TestAuthGateRedirectsToTheAppSpecsLoginRoute(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, `
 app:
   name: Chroma
@@ -153,6 +158,7 @@ screens:
 }
 
 func TestAuthGateSeesNestedAuthForms(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, `
 app:
   name: Chroma
@@ -220,6 +226,7 @@ var chromeFileNames = []string{
 }
 
 func TestMarketingChromeNeedsModule(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, strings.Replace(clitest.ChromeAppSpecYAML(), "  module: github.com/example/chroma\n", "", 1))
 	if bp.App.Module != "" {
 		t.Fatalf("fixture still carries module: %q", bp.App.Module)
@@ -229,6 +236,7 @@ func TestMarketingChromeNeedsModule(t *testing.T) {
 }
 
 func TestMarketingChromeShipsOwnedPackages(t *testing.T) {
+	t.Parallel()
 	files := chromeFixture(t)
 	var emitted []string
 	for _, name := range slices.Sorted(maps.Keys(files)) {
@@ -253,6 +261,7 @@ func TestMarketingChromeShipsOwnedPackages(t *testing.T) {
 }
 
 func TestMarketingChromeAppGoWiring(t *testing.T) {
+	t.Parallel()
 	files := chromeFixture(t)
 	assertFileContains(t, files, "app.go",
 		`"github.com/example/chroma/siteheader"`, `"github.com/example/chroma/sitefooter"`,
@@ -269,11 +278,13 @@ func TestMarketingChromeAppGoWiring(t *testing.T) {
 }
 
 func TestMarketingChromeThemeExtendWithoutPalette(t *testing.T) {
+	t.Parallel()
 	files := mustRenderSpec(t, clitest.MarketingLinksFixtureYAML(false))
 	assertFileContains(t, files, "app.go", "theme.Default().Extend(siteheader.Tokens)", `"github.com/DonaldMurillo/gofastr/framework/ui/theme"`)
 }
 
 func TestMarketingChromeOwnedSheetsAreClean(t *testing.T) {
+	t.Parallel()
 	files := chromeFixture(t)
 	builtins := style.ThemeToTokens(style.DefaultTheme())
 	tokensSrc := ownstyle.SheetSource{File: "siteheader/siteheader.tokens.css", Src: files["siteheader/siteheader.tokens.css"]}
@@ -302,6 +313,7 @@ func TestMarketingChromeOwnedSheetsAreClean(t *testing.T) {
 }
 
 func TestMarketingChromeGeneratedFilesAreCurrent(t *testing.T) {
+	t.Parallel()
 	bp := mustLoadAppSpec(t, clitest.ChromeAppSpecYAML())
 	stamped, err := StampGeneratedFiles("app", mustRenderAppSpecFiles(t, bp))
 	if err != nil {
@@ -325,18 +337,21 @@ func TestMarketingChromeGeneratedFilesAreCurrent(t *testing.T) {
 }
 
 func TestMarketingChromeLinksOnlyRegisteredRoutes(t *testing.T) {
+	t.Parallel()
 	appGo := fileContent(renderSpecYAML(t, "app:\n  name: Chrome\n  module: example.com/chrome\nscreens:\n  - name: home\n    route: /\n    layout: marketing\n  - name: pricing\n    route: /pricing\n    layout: marketing\n  - name: about_page\n    route: /about/{slug}\n    layout: marketing\n"), "app.go")
 	assertContains(t, appGo, `Href: "/pricing"`)
 	assertNotContains(t, appGo, `Href: "/about"`, `Href: "/terms"`, `Href: "/privacy"`)
 }
 
 func TestOutputDirMovesTheAppsImports(t *testing.T) {
+	t.Parallel()
 	files := filesByName(renderSpecYAML(t, "app:\n  name: Sub\n  module: example.com/sub\n  output_dir: ./web/\nentities:\n  - name: posts\n    fields:\n      - name: title\n        type: string\nscreens:\n  - name: home\n    route: /\n    layout: marketing\n"))
 	assertFileContains(t, files, "main.go", `"example.com/sub/web/entities"`)
 	assertFileContains(t, files, "app.go", `"example.com/sub/web/siteheader"`)
 }
 
 func TestGatedScreenDefaultsToLogin(t *testing.T) {
+	t.Parallel()
 	screen := appspec.AppSpecScreen{Name: "secret", Route: "/secret", Access: appspec.AppSpecAccess{Auth: true}}
 	assertContains(t, AppSpecScreenMountStmt(screen, appspec.AppSpec{Screens: []appspec.AppSpecScreen{screen}}), `authPolicy("/login", "")`)
 }
@@ -374,6 +389,7 @@ func TestAppSpecSynthesizesLoginScreenWhenAuthHasNone(t *testing.T) {
 }
 
 func TestAppSpecSetsRegisterErrorPath(t *testing.T) {
+	t.Parallel()
 	const base = "\napp:\n  name: Shop\n  module: github.com/example/shop\n  auth:\n    enabled: true\n    dev_mode: true\nentities:\n  - name: notes\n    crud: true\n    fields:\n      - name: title\n        type: string\nscreens:\n  - name: signin\n    route: /signin\n    title: Sign in\n    body:\n      - kind: login_form\n%SIGNUP%"
 	render := func(signup string) string {
 		bp := mustLoadAppSpec(t, strings.Replace(base, "%SIGNUP%", signup, 1))
@@ -387,6 +403,7 @@ func TestAppSpecSetsRegisterErrorPath(t *testing.T) {
 }
 
 func TestAppSpecOwnedFilesHaveNoGeneratedHeader(t *testing.T) {
+	t.Parallel()
 	bp, err := appspec.LoadAppSpec("../../../../examples/meridian/gofastr.yml")
 	if err != nil {
 		t.Fatalf("loadAppSpec: %v", err)
@@ -405,6 +422,7 @@ func TestAppSpecOwnedFilesHaveNoGeneratedHeader(t *testing.T) {
 }
 
 func TestPhraseScopesNeverFold(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Name: "PostsList", Route: "/a"}, {Name: "postslist", Route: "/b"}}}
 	scopes := appSpecPhraseScopes(bp)
 	if scopes["screen:PostsList"] == scopes["screen:postslist"] {
@@ -413,6 +431,7 @@ func TestPhraseScopesNeverFold(t *testing.T) {
 }
 
 func TestMergeEndpointsKeepsTheProjectsEntry(t *testing.T) {
+	t.Parallel()
 	got := mergeEndpoints(
 		[]settings.Endpoint{{Name: "publish", Entity: "posts", Method: "POST"}},
 		[]settings.Endpoint{{Name: "publish", Entity: "posts", Method: "GET"}, {Name: "archive", Entity: "posts", Method: "POST"}},
@@ -423,6 +442,7 @@ func TestMergeEndpointsKeepsTheProjectsEntry(t *testing.T) {
 }
 
 func TestPluginAndHelperWithNoGoNameAreLeftOut(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Stubs", Module: "example.com/stubs"},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}},
@@ -437,6 +457,7 @@ func TestPluginAndHelperWithNoGoNameAreLeftOut(t *testing.T) {
 }
 
 func TestSeedWeightsAreSorted(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "Seed", Module: "example.com/seed", DBDriver: "sqlite", DBURL: "file:seed.db"},
 		Entities: []framework.EntityDeclaration{{Name: "items", Fields: []framework.FieldDeclaration{
@@ -485,6 +506,7 @@ func sliceBetween(s, from, to string) string {
 }
 
 func TestMarketingHeaderShape(t *testing.T) {
+	t.Parallel()
 	plain := sliceBetween(marketingAppGo(t, false, false), "func marketingHeader(", "func marketingFooter(")
 	if plain == "" || strings.Contains(plain, "Links:") {
 		t.Errorf("header with no surviving link emits Links:\n%s", plain)
@@ -499,10 +521,12 @@ func TestMarketingHeaderShape(t *testing.T) {
 }
 
 func TestEntityScreensMountTheToastStack(t *testing.T) {
+	t.Parallel()
 	assertContains(t, marketingAppGo(t, false, false), `stack := preset.ToastStack("app-toasts").Build()`)
 }
 
 func TestFooterHasNoEmptyColumns(t *testing.T) {
+	t.Parallel()
 	footer := sliceBetween(marketingAppGo(t, false, false), "func marketingFooter(", "\n}\n")
 	if footer == "" || strings.Contains(footer, "Columns:") {
 		t.Errorf("footer emits columns with no surviving link:\n%s", footer)
@@ -510,6 +534,7 @@ func TestFooterHasNoEmptyColumns(t *testing.T) {
 }
 
 func TestAppUIIsBuiltBeforeTheScreensMount(t *testing.T) {
+	t.Parallel()
 	appGo := marketingAppGo(t, false, false)
 	build, mount := strings.Index(appGo, "appUI = fwApp.EntityUI("), strings.Index(appGo, "\tmountGenerated(fwApp, site, db)")
 	if build < 0 || mount < 0 || build > mount {
@@ -540,16 +565,19 @@ func e2eTestGo(t *testing.T, driver string) string {
 }
 
 func TestE2ETemplateAppendsExeOnWindows(t *testing.T) {
+	t.Parallel()
 	assertContains(t, e2eTestGo(t, "sqlite"), `if runtime.GOOS == "windows"`, `bin += ".exe"`, `"runtime"`)
 }
 
 func TestE2ETemplateSQLiteKeepsFileDSN(t *testing.T) {
+	t.Parallel()
 	got := e2eTestGo(t, "sqlite")
 	assertContains(t, got, `DATABASE_URL=file:`)
 	assertNotContains(t, got, "e2ePostgresDSN", "DB_DRIVER=postgres")
 }
 
 func TestE2ETemplatePostgresProvisionsDB(t *testing.T) {
+	t.Parallel()
 	got := e2eTestGo(t, "postgres")
 	assertContains(t, got,
 		"func e2ePostgresDSN(t *testing.T) string",
@@ -563,6 +591,7 @@ func TestE2ETemplatePostgresProvisionsDB(t *testing.T) {
 }
 
 func TestE2ETemplatePostgresCompiles(t *testing.T) {
+	t.Parallel()
 	clitest.VariantBuild(t)
 	root := clitest.RepoRootDir(t)
 	goVersion, err := clitest.RepoGoVersion(root)
@@ -587,6 +616,7 @@ func TestE2ETemplatePostgresCompiles(t *testing.T) {
 }
 
 func TestE2ELoadsTheSeedPasswordWithoutGatedScreens(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:     appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}, Admin: appspec.AppSpecAdmin{SeedEmail: "a@example.com", SeedPassword: "x"}},
 		Screens: []appspec.AppSpecScreen{{Name: "home", Route: "/"}},
@@ -595,6 +625,7 @@ func TestE2ELoadsTheSeedPasswordWithoutGatedScreens(t *testing.T) {
 }
 
 func TestGeneratedE2ERequiresASession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and runs a generated suite")
 	}
@@ -666,10 +697,12 @@ func seedStubs(t *testing.T, fields []framework.FieldDeclaration, row map[string
 }
 
 func TestDecimalSeedIsAString(t *testing.T) {
+	t.Parallel()
 	assertContains(t, seedStubs(t, []framework.FieldDeclaration{{Name: "price", Type: "decimal"}}, map[string]any{"price": 12.5}), `"price": "12.5"`)
 }
 
 func TestSeedLiteralKeysAreSorted(t *testing.T) {
+	t.Parallel()
 	keys := []string{"h", "c", "f", "a", "g", "b", "e", "d"}
 	var fields []framework.FieldDeclaration
 	row, obj := map[string]any{}, map[string]any{}
@@ -683,6 +716,7 @@ func TestSeedLiteralKeysAreSorted(t *testing.T) {
 }
 
 func TestSecondListTitleIsLevelTwo(t *testing.T) {
+	t.Parallel()
 	entities := []framework.EntityDeclaration{
 		{Name: "widgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
 		{Name: "gadgets", Fields: []framework.FieldDeclaration{{Name: "name", Type: "string"}}},
@@ -707,6 +741,7 @@ func seedDetailAppSpec() appspec.AppSpec {
 }
 
 func TestSeedCreateErrorCarriesFieldDetail(t *testing.T) {
+	t.Parallel()
 	assertContains(t, RenderAppSpecMain(seedDetailAppSpec()),
 		"return seedCreateError(s.Entity, i+1, err)",
 		"func seedCreateError(entity string, index int, err error) error",
@@ -715,10 +750,12 @@ func TestSeedCreateErrorCarriesFieldDetail(t *testing.T) {
 }
 
 func TestSeedErrorOmitsRowValues(t *testing.T) {
+	t.Parallel()
 	assertNotContains(t, RenderAppSpecMain(seedDetailAppSpec()), "seedRowLabel", `fmt.Sprintf("%v", row)`)
 }
 
 func TestRenderLeavesSeedRecipeAlone(t *testing.T) {
+	t.Parallel()
 	spec, err := appspec.LoadAppSpec(filepath.Join("testdata", "union", "gofastr.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -799,6 +836,7 @@ func deepCopyValue(v any) any {
 }
 
 func TestSeedNullStaysNullForEveryType(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"string", "text", "int", "float", "decimal", "bool", "enum", "uuid", "timestamp", "date", "json", "image", "file", "relation"} {
 		bp := seedBp(
 			[]framework.FieldDeclaration{{Name: "blank", Type: typ, Values: []string{"a"}, To: "posts"}},
@@ -846,6 +884,7 @@ func TestSeedComplexValueEmittedNotNulled(t *testing.T) {
 }
 
 func TestSeedRequiresDatabase(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App:      appspec.AppSpecApp{Name: "NoDB", Module: "example.com/nodb"},
 		Entities: []framework.EntityDeclaration{{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string", Required: true}}}},
@@ -862,6 +901,7 @@ func TestSeedRequiresDatabase(t *testing.T) {
 }
 
 func TestCountSeedRefusesUnfillableRequired(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "CntRel", Module: "example.com/cnt", DBDriver: "sqlite", DBURL: "file:cnt.db"},
 		Entities: []framework.EntityDeclaration{
@@ -890,6 +930,7 @@ var goLiteralBreakers = []string{
 }
 
 func TestAppSpecEmittersRejectOrNeutralizeLiteralBreakers(t *testing.T) {
+	t.Parallel()
 	for _, payload := range goLiteralBreakers {
 		label := strings.NewReplacer("\n", "N", "\r", "R", "`", "BT", `"`, "Q").Replace(payload)
 		for _, tc := range appSpecPayloadSites(payload) {
@@ -979,6 +1020,7 @@ func appSpecPayloadSites(payload string) []payloadSite {
 }
 
 func TestHookWithANonIdentifierHandlerIsNotWired(t *testing.T) {
+	t.Parallel()
 	bp := loadSpecYAML(t, wiringSpec)
 	bp.Hooks = append(bp.Hooks,
 		appspec.AppSpecHook{ID: "good", Entity: "posts", When: "before_create", Handler: "auditPost"},
@@ -991,6 +1033,7 @@ func TestHookWithANonIdentifierHandlerIsNotWired(t *testing.T) {
 }
 
 func TestHookDescriptionStaysInItsComment(t *testing.T) {
+	t.Parallel()
 	bp := loadSpecYAML(t, wiringSpec)
 	bp.Hooks = append(bp.Hooks, appspec.AppSpecHook{ID: "h", Entity: "posts", When: "before_create", Handler: "auditPost", Description: "audit\nfunc injected() {}"})
 	assertFileNotContains(t, filesByName(mustRenderAppSpecFiles(t, bp)), "stubs.go", "\nfunc injected()")
@@ -1010,6 +1053,7 @@ var validHook = appspec.AppSpecHook{
 }
 
 func TestAppSpecHooksReachGeneratedApp(t *testing.T) {
+	t.Parallel()
 	bp := hookBp(validHook)
 	if err := appspec.ValidateAppSpec(bp); err != nil {
 		t.Fatalf("fixture must validate: %v", err)
@@ -1024,6 +1068,7 @@ func TestAppSpecHooksReachGeneratedApp(t *testing.T) {
 }
 
 func TestNavItemIconReachesGeneratedApp(t *testing.T) {
+	t.Parallel()
 	bp := appspec.AppSpec{
 		App: appspec.AppSpecApp{Name: "IconApp", Module: "example.com/icon", DBDriver: "sqlite", DBURL: "file:icon.db"},
 		Nav: []appspec.AppSpecNavItem{{Label: "Home", Href: "/", Icon: "home"}},
@@ -1041,6 +1086,7 @@ func TestNavItemIconReachesGeneratedApp(t *testing.T) {
 }
 
 func TestFontFamilyCannotInjectCSS(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{
 		`Evil'} body{background:url('https://attacker.test/exfil')}@font-face{font-family:'z`,
 		`Inter"; } body { display:none } .x{`,
