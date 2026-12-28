@@ -87,6 +87,7 @@ func chartBoundsPage(t *testing.T, markup string) context.Context {
 }
 
 func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
+	chromedptest.Parallel(t)
 	var markup strings.Builder
 	for _, value := range []float64{1.4e308, 1.5e308, math.MaxFloat64, 1e-308, math.SmallestNonzeroFloat64} {
 		for _, fit := range []bool{false, true} {
@@ -106,6 +107,7 @@ func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
 }
 
 func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
+	chromedptest.Parallel(t)
 	var markup strings.Builder
 	for _, height := range []int{30, 1, -7} {
 		markup.WriteString(string(LineChart(LineChartConfig{
@@ -126,6 +128,7 @@ func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
 }
 
 func TestLineChartLegendWrapsByRunes(t *testing.T) {
+	chromedptest.Parallel(t)
 	var markup strings.Builder
 	for index, names := range [][]string{
 		{"Northern region", "Southern region", "Eastern markets", "Western markets"},
@@ -154,6 +157,7 @@ func TestLineChartLegendWrapsByRunes(t *testing.T) {
 }
 
 func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
+	chromedptest.Parallel(t)
 	page := string(CodeBlock(CodeBlockConfig{
 		ExtraAttrs: html.Attrs{"data-cb": "lines"},
 		Filename:   "main.go", ShowCopy: true, LineNumbers: true,
@@ -214,6 +218,7 @@ func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
 }
 
 func TestColorSchemeSubtreeOverride(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser test disabled in short mode")
 	}
@@ -270,6 +275,7 @@ func TestColorSchemeSubtreeOverride(t *testing.T) {
 }
 
 func TestLightboxChevronsFlipInRTL(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -347,6 +353,7 @@ func paneHostDrawerBody() render.HTML {
 }
 
 func TestPaneHostOverlayDrawerChromium(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var closedScrim, modeBefore, openAttr bool
@@ -385,6 +392,7 @@ func TestPaneHostOverlayDrawerChromium(t *testing.T) {
 }
 
 func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var before, after string
@@ -402,6 +410,7 @@ func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
 }
 
 func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
+	chromedptest.Parallel(t)
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var stillOpen, noMode bool
@@ -419,6 +428,7 @@ func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
 }
 
 func TestPaneHostKeysFollowFocusedHost(t *testing.T) {
+	chromedptest.Parallel(t)
 	drawer := func(p string) render.HTML {
 		return PaneHost(PaneHostConfig{
 			Primary: render.Text("list " + p),
@@ -453,6 +463,7 @@ func TestPaneHostKeysFollowFocusedHost(t *testing.T) {
 }
 
 func TestSSROpenDrawerTakesFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := PaneHost(PaneHostConfig{
 		Primary: render.Join(render.Tag("a", map[string]string{"id": "bg-nav", "href": "#nav"}, render.Text("Background nav")), render.Text("The list")),
 		Secondary: render.Join(
@@ -484,6 +495,7 @@ func TestSSROpenDrawerTakesFocus(t *testing.T) {
 }
 
 func TestResizeKeepsModalFocus(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := render.Join(
 		PaneHost(PaneHostConfig{
 			Primary:       render.Text("The list"),
@@ -507,6 +519,7 @@ func TestResizeKeepsModalFocus(t *testing.T) {
 }
 
 func TestDrawerBodyTitleAlignsWithRows(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, compact := range []bool{false, true} {
 		cfg := SidebarConfig{
 			Title: "Meridian", Compact: compact, Prepend: app.NewStaticComponent(`<span id="pre">Section</span>`),

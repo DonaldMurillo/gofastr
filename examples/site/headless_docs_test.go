@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestHeadlessCatalogCoversEverySpec(t *testing.T) {
@@ -255,6 +256,7 @@ func TestHeadlessAndComponentCrossLinks(t *testing.T) {
 }
 
 func TestE2E_HeadlessLivePreviews(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	t.Run("overlay-placements-and-handle", func(t *testing.T) {
@@ -392,6 +394,7 @@ func TestHeadlessLandingRendersSubscribeQuery(t *testing.T) {
 }
 
 func TestStaticExportWritesHeadlessLanding(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := newTestApp(t).ExportStatic(context.Background(), dir, "/gofastr"); err != nil {
 		t.Fatalf("ExportStatic: %v", err)

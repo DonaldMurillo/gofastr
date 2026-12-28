@@ -24,6 +24,7 @@ import (
 var testFieldControl = headless.FieldControl{ID: "f1", DescribedBy: "f1-error f1-hint", Invalid: true, Required: true}
 
 func TestColorFieldTextInputHoldsTheRawValue(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"#4F46E5", "transparent", "var(--brand)", "rgb(1 2 3 / 50%)"} {
 		out := string(ColorField(ColorFieldConfig{Name: "brand", Value: raw, SwatchLabel: "brand colour"}))
 		mustContainS(t, out, `value="`+raw+`"`)
@@ -39,20 +40,24 @@ func TestColorFieldTextInputHoldsTheRawValue(t *testing.T) {
 }
 
 func TestColorFieldSwatchAndTextAreSeparateValues(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{Name: "brand", Value: "var(--brand)", SwatchLabel: "brand colour"}))
 	mustContainS(t, out, `value="#000000"`)
 	mustCount(t, out, `value="var(--brand)"`, 1)
 }
 
 func TestColorFieldRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { _ = ColorField(ColorFieldConfig{Value: "#fff", SwatchLabel: "x"}) })
 }
 
 func TestColorFieldRequiresAnAccessibleSwatchName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { _ = ColorField(ColorFieldConfig{Name: "n", Value: "#fff"}) })
 }
 
 func TestColorFieldNamesBothInputs(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{Name: "accent", Value: "#fff", SwatchLabel: "Brand colour"}))
 	mustContainS(t, out, `aria-label="Pick accent"`, `aria-label="Brand colour"`)
 
@@ -61,12 +66,14 @@ func TestColorFieldNamesBothInputs(t *testing.T) {
 }
 
 func TestColorFieldDoesNotOverrideACallerSuppliedName(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{Name: "accent", Value: "#fff", SwatchLabel: "swatch", TextLabel: "ignored", TextAttrs: map[string]string{"aria-labelledby": "my-label"}}))
 	mustContainS(t, out, `aria-labelledby="my-label"`)
 	mustNotContainS(t, out, `aria-label="ignored"`)
 }
 
 func TestColorFieldPassesAttrsToBothInputs(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{
 		Name: "accent", Value: "#fff", SwatchLabel: "x",
 		SwatchAttrs: map[string]string{"data-token": "color-primary", "data-type": "color-swatch"},
@@ -85,6 +92,7 @@ func TestColorFieldPassesAttrsToBothInputs(t *testing.T) {
 }
 
 func TestColorFieldShipsTheHeadlessHooks(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{Name: "accent", Value: "#4F46E5", SwatchLabel: "x"}))
 	mustContainS(t, out, `data-hui-affix`, `data-hui-color`, `data-hui-affix-swatch`, `data-hui-affix-input`, `tabindex="-1"`)
 	swatch := out[strings.Index(out, `data-hui-affix-swatch`):]
@@ -93,6 +101,7 @@ func TestColorFieldShipsTheHeadlessHooks(t *testing.T) {
 }
 
 func TestColorFieldCarriesTheFieldsWiring(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{Name: "accent", Value: "#fff", TextID: "ignored", SwatchLabel: "x", Field: testFieldControl}))
 	idx := strings.Index(out, `data-hui-affix-input`)
 	start := strings.LastIndex(out[:idx], "<")
@@ -102,6 +111,7 @@ func TestColorFieldCarriesTheFieldsWiring(t *testing.T) {
 }
 
 func TestColorFieldStandaloneRequired(t *testing.T) {
+	t.Parallel()
 	for _, required := range []bool{false, true} {
 		out := string(ColorField(ColorFieldConfig{Name: "accent", SwatchLabel: "Accent", Required: required}))
 		_, afterHook, _ := strings.Cut(out, "data-hui-affix-input")
@@ -111,6 +121,7 @@ func TestColorFieldStandaloneRequired(t *testing.T) {
 }
 
 func TestColorFieldLaysOutAsARow(t *testing.T) {
+	t.Parallel()
 	css := colorFieldCSS(style.Theme{})
 	root := sectionOf(t, css, ".fui-color {")
 	mustContainS(t, root, "display: flex")
@@ -120,11 +131,13 @@ func TestColorFieldLaysOutAsARow(t *testing.T) {
 }
 
 func TestColorFieldExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ColorField(ColorFieldConfig{Name: "n", SwatchLabel: "Colour", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "root")
 }
 
 func TestColorFieldDisabled(t *testing.T) {
+	t.Parallel()
 	out := string(ColorField(ColorFieldConfig{Name: "brand", Value: "#2563EB", SwatchLabel: "Brand color", Disabled: true}))
 	if strings.Count(out, `disabled=""`) != 2 {
 		t.Fatalf("expected both swatch and hex input to be disabled:\n%s", out)
@@ -132,26 +145,32 @@ func TestColorFieldDisabled(t *testing.T) {
 }
 
 func TestColorPickerRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ColorPicker(ColorPickerConfig{Label: "x"}) })
 }
 
 func TestColorPickerRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { ColorPicker(ColorPickerConfig{Name: "x"}) })
 }
 
 func TestColorPickerEmitsColorInput(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ColorPicker(ColorPickerConfig{Name: "c", Label: "Color", Value: "#FF0000"}), `type="color"`, `value="#FF0000"`)
 }
 
 func TestColorPickerLabelAssociatedWithInput(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ColorPicker(ColorPickerConfig{Name: "brand", Label: "Brand"}), `for="brand"`, `id="brand"`)
 }
 
 func TestColorPickerDisabledClassAndAttr(t *testing.T) {
+	t.Parallel()
 	mustContain(t, ColorPicker(ColorPickerConfig{Name: "c", Label: "x", Disabled: true}), "is-disabled", "disabled")
 }
 
 func TestColorPickerSwatchPrecedesLabel(t *testing.T) {
+	t.Parallel()
 	h := string(ColorPicker(ColorPickerConfig{Name: "fg", Label: "Bars"}))
 	input := strings.Index(h, "<input")
 	label := strings.Index(h, "<label")
@@ -160,11 +179,13 @@ func TestColorPickerSwatchPrecedesLabel(t *testing.T) {
 }
 
 func TestColorPickerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := ColorPicker(ColorPickerConfig{Name: "fg", Label: "Bars", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "wrapper root")
 }
 
 func TestComboboxRendersStyledFieldWithHiddenStatus(t *testing.T) {
+	t.Parallel()
 	h := string(Combobox(ComboboxConfig{ID: "c", Name: "q", Label: "Filter components", Options: []headless.ComboboxOption{{Label: "Card"}}}))
 	root := h[:strings.Index(h, ">")+1]
 	mustContainS(t, root, `class="fui-combobox"`, `data-cui-comp="ui-combobox"`)
@@ -172,27 +193,32 @@ func TestComboboxRendersStyledFieldWithHiddenStatus(t *testing.T) {
 	mustContainS(t, h, `<span class="fui-visually-hidden" data-cui-internal="" data-hui-combobox-no-results`)
 }
 func TestComboboxLabelHiddenUsesRecipe(t *testing.T) {
+	t.Parallel()
 	h := string(Combobox(ComboboxConfig{ID: "c", Name: "q", Label: "Filter", LabelHidden: true, Options: []headless.ComboboxOption{{Label: "Card"}}}))
 	mustContainS(t, h, `class="fui-combobox__label fui-visually-hidden"`)
 }
 
 func TestComboboxCSSStylesFieldHidesStatusAndHonoursHidden(t *testing.T) {
+	t.Parallel()
 	css := comboboxCSS(style.Theme{})
 	mustContainS(t, css, ".fui-combobox__input {", "border: var(--stroke-thin, 1px) solid var(--color-border", "[data-cui-comp=\"ui-combobox\"] .fui-visually-hidden {", "[data-cui-comp=\"ui-combobox\"] .fui-combobox__option[hidden]", "[data-cui-comp=\"ui-combobox\"] .fui-combobox__empty {", "[data-cui-comp=\"ui-combobox\"] .fui-combobox__empty[hidden] { display: none; }")
 }
 
 func TestComboboxEmptyTextFlowsToMarkup(t *testing.T) {
+	t.Parallel()
 	h := string(Combobox(ComboboxConfig{ID: "c", Name: "q", Label: "Filter", EmptyText: "No matching widgets.", Options: []ComboboxOption{{Label: "Card"}}}))
 	mustContainS(t, h, `<p aria-hidden="true" class="fui-combobox__empty" data-cui-internal="" data-hui-combobox-empty="" hidden="">No matching widgets.</p>`, `data-hui-combobox-no-results="No matching widgets."`)
 }
 
 func TestDatePickerSingleIsAField(t *testing.T) {
+	t.Parallel()
 	out := string(DatePicker(DatePickerConfig{ID: "due", Label: "Due date", Name: "due_on", Value: "2026-11-05", Endpoint: "/island/due", Help: "Weekdays only.", Error: "is required"}))
 	mustContainS(t, out, `data-cui-comp="ui-form-field"`, `data-cui-comp="ui-datepicker"`, `<label class="fui-field__label" data-cui-internal="" for="due">Due date</label>`, `aria-describedby="due-error due-hint"`, `aria-invalid="true"`, `class="fui-input"`, `type="date"`, `name="due_on"`, `data-cui-signal="due-calendar"`, `data-cui-rpc="/island/due?month=2026-12"`, `class="fui-visually-hidden"`)
 	mustCount(t, out, "<label", 1)
 }
 
 func TestDatePickerRangeIsAFieldset(t *testing.T) {
+	t.Parallel()
 	out := string(DatePicker(DatePickerConfig{ID: "stay", Label: "Your stay", Endpoint: "/island/stay",
 		Range: &DatePickerRange{StartName: "check_in", EndName: "check_out", StartLabel: "Check-in"},
 		Help:  "Two nights at least."}))
@@ -200,12 +226,14 @@ func TestDatePickerRangeIsAFieldset(t *testing.T) {
 }
 
 func TestDatePickerSaysItsWordsThroughCtx(t *testing.T) {
+	t.Parallel()
 	ctx := i18n.WithContext(context.Background(), i18n.Locale{Tag: "fr"})
 	out := string(DatePickerMonth(DatePickerConfig{ID: "due", Label: "Échéance", Name: "due_on", Month: "2026-11", Endpoint: "/island/due", Ctx: ctx}))
 	mustContainS(t, out, `>novembre 2026<`, `aria-label="jeudi 5 novembre 2026"`, `<th abbr="lundi" class="fui-datepicker__weekday" scope="col">lun.</th>`)
 }
 
 func TestDatePickerRequiresEndpoint(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(r.(string), "Endpoint") {
 			t.Fatalf("panic = %v, want one naming Endpoint", r)
@@ -215,6 +243,7 @@ func TestDatePickerRequiresEndpoint(t *testing.T) {
 }
 
 func TestPickerRendersAFieldAroundAPickCombobox(t *testing.T) {
+	t.Parallel()
 	h := string(Picker(PickerConfig{
 		Name: "customer_id", Label: "Customer", Help: "Who pays.", Required: true,
 		Value: "c1", ValueLabel: "Ada", Endpoint: "/api/invoices/_options/customer_id",
@@ -226,6 +255,7 @@ func TestPickerRendersAFieldAroundAPickCombobox(t *testing.T) {
 }
 
 func TestPickerRowsUseThePickerIDs(t *testing.T) {
+	t.Parallel()
 	mustContain(t, PickerRows("pick-customer_id", []PickerOption{{Value: "c2", Label: "Grace"}}, ""), `id="pick-customer_id-listbox-opt-0"`, `data-value="c2"`)
 }
 
@@ -274,6 +304,7 @@ func TestRangeSliderExtraAttrsCannotOverrideOwned(t *testing.T) {
 }
 
 func TestRatingIsAnImageNotARadioGroup(t *testing.T) {
+	t.Parallel()
 	out := string(Rating(RatingDisplayConfig{Value: 4}))
 	mustContainS(t, out, `role="img"`, `aria-label="4 out of 5"`, `data-cui-comp="ui-rating-display"`)
 	mustNotContainS(t, out, "<input", "radiogroup", "<fieldset")
@@ -282,6 +313,7 @@ func TestRatingIsAnImageNotARadioGroup(t *testing.T) {
 }
 
 func TestRatingLabelAndMax(t *testing.T) {
+	t.Parallel()
 	out := string(Rating(RatingDisplayConfig{Value: 2, Max: 3, Label: "Two of three hearts", Shape: RatingShapeHeart}))
 	mustContainS(t, out, `aria-label="Two of three hearts"`)
 	mustCount(t, out, "fui-rating-display__glyph", 3)
@@ -289,6 +321,7 @@ func TestRatingLabelAndMax(t *testing.T) {
 }
 
 func TestRatingRejectsOutOfRange(t *testing.T) {
+	t.Parallel()
 	for _, v := range []float64{-1, -0.1, 5.1, 6, math.NaN(), math.Inf(1)} {
 		func() {
 			defer func() {
@@ -300,6 +333,7 @@ func TestRatingRejectsOutOfRange(t *testing.T) {
 }
 
 func TestRatingFractionalPartialFill(t *testing.T) {
+	t.Parallel()
 	out := string(Rating(RatingDisplayConfig{Value: 4.8}))
 	mustContainS(t, out, `aria-label="4.8 out of 5"`, `data-value="4.8"`, `is-partial`, `x="0" y="0" width="19.2" height="24" viewBox="0 0 19.2 24" class="fui-rating-display__fill fui-rating-display__fill--ltr"`, `x="4.8" y="0" width="19.2" height="24" viewBox="4.8 0 19.2 24" class="fui-rating-display__fill fui-rating-display__fill--rtl"`)
 	mustCount(t, out, "is-on", 4)
@@ -310,11 +344,13 @@ func TestRatingFractionalPartialFill(t *testing.T) {
 }
 
 func TestRatingCustomIconPartialFill(t *testing.T) {
+	t.Parallel()
 	icon := render.HTML(`<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="12,2 22,22 2,22"/></svg>`)
 	mustContain(t, Rating(RatingDisplayConfig{Value: 2.3, Icon: icon}), `is-partial is-custom`, `class="fui-rating-display__overlay"`, `data-fill="30"`)
 }
 
 func TestRatingCustomIconRejectsIDs(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []render.HTML{
 		`<svg viewBox="0 0 24 24"><defs><linearGradient id="g"/></defs></svg>`, `<svg viewBox="0 0 24 24"><defs><linearGradient x1="0"id="g"/></defs></svg>`,
 		`<svg viewBox="0 0 24 24"><title/><defs><linearGradient id="g"/></defs></svg>`,
@@ -335,12 +371,14 @@ func TestRatingCustomIconRejectsIDs(t *testing.T) {
 }
 
 func TestRatingSheetHasNoTapTargets(t *testing.T) {
+	t.Parallel()
 	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
 	mustNotContainS(t, css, "touch-target")
 	mustContainS(t, css, "--ui-rating-color")
 }
 
 func TestRatingRTLClipsWithoutMirroringGlyphs(t *testing.T) {
+	t.Parallel()
 	css := ratingDisplayStyle.Entry().CSSFor(theme.Default())
 	mustNotContainS(t, css, "scaleX(-1)")
 	mustContainS(t, css, `:dir(rtl) .fui-rating-display__fill--ltr`, `:dir(rtl) .fui-rating-display__fill--rtl`)
@@ -349,37 +387,45 @@ func TestRatingRTLClipsWithoutMirroringGlyphs(t *testing.T) {
 }
 
 func TestRatingRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { RatingInput(RatingConfig{Label: "x"}) })
 }
 
 func TestRatingRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { RatingInput(RatingConfig{Name: "x"}) })
 }
 
 func TestRatingDefault5Stars(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate"}))
 	mustCount(t, h, `type="radio"`, 5)
 }
 
 func TestRatingMaxOverride(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Max: 7}))
 	mustCount(t, h, `type="radio"`, 7)
 }
 
 func TestRatingValueInitialChecked(t *testing.T) {
+	t.Parallel()
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Value: 4}))
 	mustCount(t, h, " checked", 1)
 }
 
 func TestRatingHeartVariantClass(t *testing.T) {
+	t.Parallel()
 	mustContain(t, RatingInput(RatingConfig{Name: "r", Label: "Rate", Shape: RatingShapeHeart}), "fui-rating--heart")
 }
 
 func TestRatingSizeAndGapVariantClasses(t *testing.T) {
+	t.Parallel()
 	mustContain(t, RatingInput(RatingConfig{Name: "r", Label: "Rate", Size: RatingSizeLarge, Gap: RatingGapWide}), "fui-rating--large", "fui-rating--gap-wide")
 }
 
 func TestRatingCustomIconOverridesShape(t *testing.T) {
+	t.Parallel()
 	custom := render.HTML(`<svg viewBox="0 0 4 4"><circle cx="2" cy="2" r="2"/></svg>`)
 	h := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Shape: RatingShapeHeart, Icon: custom}))
 	mustContainS(t, h, "viewBox=\"0 0 4 4\"")
@@ -387,22 +433,27 @@ func TestRatingCustomIconOverridesShape(t *testing.T) {
 }
 
 func TestRatingRadioInputsHaveAriaLabel(t *testing.T) {
+	t.Parallel()
 	mustContain(t, RatingInput(RatingConfig{Name: "r", Label: "Rate"}), `aria-label="1 out of 5"`, `aria-label="5 out of 5"`)
 }
 
 func TestRatingRejectsUnknownShape(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { RatingInput(RatingConfig{Name: "r", Label: "Rate", Shape: RatingShape("bogus")}) })
 }
 
 func TestRatingRejectsUnknownSize(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { RatingInput(RatingConfig{Name: "r", Label: "Rate", Size: RatingSize("huge")}) })
 }
 
 func TestRatingRejectsUnknownGap(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { RatingInput(RatingConfig{Name: "r", Label: "Rate", Gap: RatingGap("nope")}) })
 }
 
 func TestRatingExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := RatingInput(RatingConfig{Name: "r", Label: "Rate", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "RatingInput root")
 }
@@ -464,6 +515,7 @@ func TestSliderAndRangeSliderPutValueBesideLabel(t *testing.T) {
 }
 
 func TestSweepPickersDatePickerSignalIsPerPicker(t *testing.T) {
+	t.Parallel()
 	sig := regexp.MustCompile(`data-cui(?:-rpc)?-signal="([^"]*)"`)
 	for _, id := range []string{"arrive", "leave"} {
 		h := string(DatePicker(DatePickerConfig{ID: id, Label: "When", Name: id, Endpoint: "/cal", Today: "2026-01-05"}))
@@ -476,12 +528,14 @@ func TestSweepPickersDatePickerSignalIsPerPicker(t *testing.T) {
 }
 
 func TestSweepPickersDatePickerSheetKeysStatesOnAttributes(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&datePickerStyle)
 	mustEq(t, regexp.MustCompile(`\.is-[a-z-]+`).FindString(css), "")
 	mustContainS(t, css, `[aria-selected="true"]`, `[aria-current="date"]`, `[aria-disabled="true"]`, `[data-hui-datepicker-range="inside"]`)
 }
 
 func TestSweepPickersRuntimeChipsKeyOnHooks(t *testing.T) {
+	t.Parallel()
 	sheets := map[string][]string{
 		sheetCSS(&multiselectStyle): {`[data-cui-comp="ui-multiselect"] [data-hui-multiselect-chip] {`, `[data-cui-comp="ui-multiselect"] [data-hui-multiselect-remove] {`},
 		tagInputCSS(style.Theme{}):  {`[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] {`, `[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove] > button {`},
@@ -494,6 +548,7 @@ func TestSweepPickersRuntimeChipsKeyOnHooks(t *testing.T) {
 }
 
 func TestSweepPickersDropRootsShareTheHooks(t *testing.T) {
+	t.Parallel()
 	hook := regexp.MustCompile(`(data-hui-drop(?:-[a-z]+)?)="([^"]*)"`)
 	hooks := func(h string) map[string]string {
 		out := map[string]string{}
@@ -520,6 +575,7 @@ func TestSweepPickersDropRootsShareTheHooks(t *testing.T) {
 }
 
 func TestSweepPickersSegmentedLabelReservesBoldWidth(t *testing.T) {
+	t.Parallel()
 	h := string(SegmentedControl(SegmentedControlConfig{Name: "v", Options: []SegmentedOption{{Label: "Grid", Value: "g"}, {Label: "List view", Value: "l"}}}))
 	for _, label := range []string{"Grid", "List view"} {
 		mustContainS(t, h, `<span class="fui-segmented__label" data-label="`+label+`">`+label+`</span>`)
@@ -528,6 +584,7 @@ func TestSweepPickersSegmentedLabelReservesBoldWidth(t *testing.T) {
 }
 
 func TestSweepPickersDropzoneDropsEveryHuiKey(t *testing.T) {
+	t.Parallel()
 	h := string(FileDropzone(FileDropzoneConfig{Name: "docs", Label: "Docs", ExtraAttrs: map[string]string{"data-hui-drop-list": "", "data-HUI-drop-status": "", "data-testid": "zone"}}))
 	root := h[:strings.Index(h, ">")]
 	failIf(t, strings.Contains(strings.ToLower(root), "data-hui-drop-list") || strings.Contains(strings.ToLower(root), "data-hui-drop-status"), "a forged data-hui-* key reached the drop root:\n%s", root)
@@ -535,12 +592,14 @@ func TestSweepPickersDropzoneDropsEveryHuiKey(t *testing.T) {
 }
 
 func TestSweepPickersComboboxSheetRidesTheWrapper(t *testing.T) {
+	t.Parallel()
 	mustContainS(t, comboboxCSS(style.Theme{}), `:where([data-cui-comp="ui-combobox"]).fui-combobox {`)
 	h := string(Picker(PickerConfig{Name: "owner", Label: "Owner", Endpoint: "/pick"}))
 	mustContainS(t, h, `<div class="fui-combobox fui-combobox--fill" data-cui-comp="ui-combobox"`, `<span class="fui-visually-hidden" data-cui-internal="" data-hui-combobox-no-results`)
 }
 
 func TestSweepPickersRatingSizeKeepsTheTapTarget(t *testing.T) {
+	t.Parallel()
 	css := sheetCSS(&ratingStyle)
 	for _, size := range []string{"small", "large"} {
 		rule := regexp.MustCompile(`\.fui-rating--` + size + ` \{([^}]*)\}`).FindStringSubmatch(css)
@@ -553,6 +612,7 @@ func TestSweepPickersRatingSizeKeepsTheTapTarget(t *testing.T) {
 }
 
 func TestSweepPickersInlineEditSavesAndRefusesForeignPaths(t *testing.T) {
+	t.Parallel()
 	cfg := InlineEditConfig{Display: "Open", Label: "Edit status", Control: `<input name="s">`, Action: "/api/x", Return: "/x", Method: "PATCH"}
 	h := string(InlineEdit(cfg))
 	mustContainS(t, h, `data-cui-rpc-method="PATCH"`, `data-cui-rpc-success-toast="Saved"`, `data-cui-rpc-navigate="/x"`)
@@ -587,6 +647,7 @@ func radioStates(t *testing.T, out string) [][3]string {
 }
 
 func TestThemeRadiosSSRCheckFirstVisit(t *testing.T) {
+	t.Parallel()
 	alt := style.DefaultTheme()
 	alt.Colors.Primary = style.Color{Name: "primary", Value: "#00aa00"}
 	brutal := style.RegisterThemeOverride(alt)
@@ -608,6 +669,7 @@ func TestThemeRadiosSSRCheckFirstVisit(t *testing.T) {
 }
 
 func TestThemePickerLabelTranslates(t *testing.T) {
+	t.Parallel()
 	brutal := testPhrase("Brutal look")
 	cat := i18n.NewMapCatalog()
 	cat.Set("es", brutal.Key(), i18n.Message{Text: "Aspecto brutal"})
@@ -617,6 +679,7 @@ func TestThemePickerLabelTranslates(t *testing.T) {
 }
 
 func TestThemePickerRendersOneOptionPerTheme(t *testing.T) {
+	t.Parallel()
 	th := style.DefaultTheme()
 	th.Colors.Primary = style.Color{Name: "primary", Value: "#123456"}
 	ref := style.RegisterThemeOverride(th)
@@ -631,6 +694,7 @@ func TestThemePickerRendersOneOptionPerTheme(t *testing.T) {
 }
 
 func TestThemePickerRefusesZeroTheme(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		if s, _ := r.(string); !strings.Contains(s, "ThemeRef") {
@@ -641,6 +705,7 @@ func TestThemePickerRefusesZeroTheme(t *testing.T) {
 }
 
 func TestThemeToggleExtraAttrsOnEveryRootShape(t *testing.T) {
+	t.Parallel()
 	extra := map[string]string{
 		"data-test": "hook", "aria-label": "evil", "DATA-HUI-THEME-OPTION": "evil", "data-hui-theme-pick": "evil",
 		"data-hui-theme-cycle": "evil",
@@ -658,35 +723,43 @@ func TestThemeToggleExtraAttrsOnEveryRootShape(t *testing.T) {
 }
 
 func TestTimePickerRequiresName(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { TimePicker(TimePickerConfig{Label: "x"}) })
 }
 
 func TestTimePickerRequiresLabel(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, func() { TimePicker(TimePickerConfig{Name: "x"}) })
 }
 
 func TestTimePickerEmitsTimeInput(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TimePicker(TimePickerConfig{Name: "wake", Label: "Wake at", Value: "07:30"}), `type="time"`, `value="07:30"`)
 }
 
 func TestTimePickerMinMaxStep(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TimePicker(TimePickerConfig{Name: "x", Label: "x", Min: "09:00", Max: "17:00", Step: 900}), `min="09:00"`, `max="17:00"`, `step="900"`)
 }
 
 func TestTimePickerLabelAssociation(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TimePicker(TimePickerConfig{Name: "wake", Label: "Wake at"}), `for="wake"`, `aria-label="Wake at"`)
 }
 
 func TestTimePickerErrorState(t *testing.T) {
+	t.Parallel()
 	mustContain(t, TimePicker(TimePickerConfig{Name: "x", Label: "x", Error: "Too late"}), "is-error", `aria-invalid="true"`)
 }
 
 func TestTimePickerExtraAttrsOnRoot(t *testing.T) {
+	t.Parallel()
 	h := TimePicker(TimePickerConfig{Name: "at", Label: "At", ExtraAttrs: map[string]string{"data-test": "hook"}})
 	wantRootHook(t, string(h), "wrapper div")
 }
 
 func TestTimePickerCSSInvalidAndDisabled(t *testing.T) {
+	t.Parallel()
 	css := timePickerCSS(style.Theme{})
 	mustContainS(t, css, `.fui-time-picker__input:is(:user-invalid, [aria-invalid="true"])`, `.fui-time-picker__input:disabled`, `cursor: not-allowed`)
 }
@@ -825,6 +898,7 @@ func TestCommandPalette_ClassInjection(t *testing.T) {
 }
 
 func TestPaletteHrefDropsUnsafeSchemes(t *testing.T) {
+	t.Parallel()
 	slot := &commandPaletteSlot{
 		widgetName: "cmdk",
 		options:    paletteCommandsToOptions([]PaletteCommand{{Label: "Evil", Href: "javascript:alert(1)"}, {Label: "Docs", Href: "/docs"}}),
@@ -980,6 +1054,7 @@ func TestDropzone_AcceptAttributeSafe(t *testing.T) {
 }
 
 func TestLanguageMenuRefusesUnsafePaths(t *testing.T) {
+	t.Parallel()
 	hrefRe := regexp.MustCompile(`href="([^"]*)"`)
 	happy := LanguageMenu(LanguageMenuConfig{Ctx: languageMenuCtx("es", "/es/pricing?plan=pro")})
 	mustContain(t, happy, `href="/pricing?plan=pro"`, `href="/fr/pricing?plan=pro"`)
@@ -1001,6 +1076,7 @@ func TestLanguageMenuRefusesUnsafePaths(t *testing.T) {
 }
 
 func TestResponsiveCacheRace(t *testing.T) {
+	t.Parallel()
 	var wg sync.WaitGroup
 	wg.Add(64)
 	for g := range 64 {
@@ -1056,6 +1132,7 @@ func TestSidebarRolesFilterEveryRenderPath(t *testing.T) {
 }
 
 func TestLightboxCaptionStaysTextMode(t *testing.T) {
+	t.Parallel()
 	payload := `"><img src=x onerror=alert(1)>`
 	h := (&lightboxSlot{name: "lb", label: payload, navArrows: true, showCaption: true, allowDownload: true}).Render()
 	mustNotContain(t, h, `data-cui-signal-mode="html"`, payload, "<img src=x")

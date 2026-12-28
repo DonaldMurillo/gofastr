@@ -17,6 +17,7 @@ func sdkDecl(name, table string) framework.EntityDeclaration {
 }
 
 func TestSDKHashMatchesVersionedRuntime(t *testing.T) {
+	t.Parallel()
 	decl := sdkDecl("posts", "posts")
 	opts := SdkOptions{apiPrefix: "api/v1", targets: []string{"go"}}
 	spec, err := buildSDKSpec([]framework.EntityDeclaration{decl}, &opts)
@@ -102,6 +103,7 @@ func TestSDKAppPrefixDefaults(t *testing.T) {
 }
 
 func TestSDKAppPrefixProgrammaticOverride(t *testing.T) {
+	t.Parallel()
 	dir, _ := specWorkspace(t, "app:\n  name: repo\n")
 	opts := SdkOptions{apiPrefix: "owned"}
 	mustNoErr(t, applySDKAppDefaults(dir, &opts))
@@ -111,6 +113,7 @@ func TestSDKAppPrefixProgrammaticOverride(t *testing.T) {
 }
 
 func TestSDKAppPrefixMalformedSpec(t *testing.T) {
+	t.Parallel()
 	dir, _ := specWorkspace(t, "app: [not-an-app]\n")
 	if err := applySDKAppDefaults(dir, &SdkOptions{}); err == nil {
 		t.Fatal("malformed spec silently became an unprefixed SDK")
@@ -118,6 +121,7 @@ func TestSDKAppPrefixMalformedSpec(t *testing.T) {
 }
 
 func TestSDKAppPrefixFromJSONSpec(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "gofastr.json"), `{"app": {"name": "repo"}}`)
 	opts := SdkOptions{}
@@ -128,6 +132,7 @@ func TestSDKAppPrefixFromJSONSpec(t *testing.T) {
 }
 
 func TestSDKAppPrefixTwoRootSpecs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "gofastr.yml"), "entities: []\n")
 	mustWriteFile(t, filepath.Join(dir, "gofastr.json"), `{"app": {"name": "repo", "api_prefix": "v2"}}`)
@@ -139,6 +144,7 @@ func TestSDKAppPrefixTwoRootSpecs(t *testing.T) {
 }
 
 func TestGeneratedClientsUseTheFrameworkAPIMount(t *testing.T) {
+	t.Parallel()
 	for prefix, want := range map[string]string{
 		"v1/api": "/v1/api", "/v1/api/": "/v1/api", "v1//api": "/v1/api", "./v1/api": "/v1/api",
 		"v1/api/.": "/v1/api", "v1/x/../api": "/v1/api", " v1/api ": "/v1/api", "": "", "/": "", "./": "",
@@ -165,6 +171,7 @@ func TestGeneratedClientsUseTheFrameworkAPIMount(t *testing.T) {
 }
 
 func TestSDKRefusesNamesTheClientOwns(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		decls []framework.EntityDeclaration
 		want  string
@@ -182,6 +189,7 @@ func TestSDKRefusesNamesTheClientOwns(t *testing.T) {
 }
 
 func TestSDKModulePathRefusesEmptyElements(t *testing.T) {
+	t.Parallel()
 	for _, module := range []string{"local//app-sdk", "local/app-sdk/"} {
 		if err := validateSDKModulePath(module); err == nil {
 			t.Errorf("module %q accepted", module)
@@ -191,6 +199,7 @@ func TestSDKModulePathRefusesEmptyElements(t *testing.T) {
 
 //gofastr:test-reads internal/analyzers/ cmd/vettool/
 func TestSDKRepoParity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and tests a generated SDK module; skipped under -short")
 	}
@@ -277,6 +286,7 @@ func sdkRepoGo(directory string, arguments ...string) ([]byte, error) {
 }
 
 func TestSDKRepoNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"notes_repo", "notes_remote", "new_notes_remote"} {
 		spec, err := buildSDKSpec([]framework.EntityDeclaration{{Name: "notes"}, {Name: name}}, &SdkOptions{})
 		if err == nil {

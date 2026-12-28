@@ -83,6 +83,7 @@ func columns(t *testing.T, raw string) (out [][]float64) {
 }
 
 func TestDrawingWire(t *testing.T) {
+	t.Parallel()
 	fade := canvas.LinearGradient(0, 0, 0, 50, canvas.Stop{At: 0, Color: canvas.Primary}, canvas.Stop{At: 1, Color: canvas.RGB(255, 0, 128)})
 	got := payload(t, draw(func(c *canvas.Context) {
 		c.SetFillStyle(canvas.Primary)
@@ -102,6 +103,7 @@ func TestDrawingWire(t *testing.T) {
 }
 
 func TestNonFiniteDropsTheCall(t *testing.T) {
+	t.Parallel()
 	for name, bad := range map[string]float64{"NaN": math.NaN(), "+Inf": math.Inf(1), "-Inf": math.Inf(-1), "past float32": 1e300} {
 		page := draw(func(c *canvas.Context) {
 			c.MoveTo(1, 2)
@@ -123,6 +125,7 @@ func TestNonFiniteDropsTheCall(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	noop := func(*canvas.Context) {}
 	cfg := func(c canvas.Config) func() { return func() { canvas.Render(c) } }
 	call := func(f func(*canvas.Context)) func() { return func() { draw(f) } }
@@ -193,6 +196,7 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestFontFamilies(t *testing.T) {
+	t.Parallel()
 	for _, f := range []canvas.Family{"", canvas.MonoFont, "serif", "Open Sans", "Inherit Me", `"a, inherit, b"`, "var(--x, inherit)", `"Exo 2"`, `'Exo 2', "Noto Sans" , sans-serif`, "var(--brand, Georgia), -apple-system", "ヒラギノ角ゴ", "Noto Serif", "ui-serif, math", "serif , Times"} {
 		if p := payload(t, draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 1, Family: f}) })); !strings.Contains(p, `"font":["400 1px `) {
 			t.Errorf("%q is drawn as %s", f, p)
@@ -211,6 +215,7 @@ func TestFontFamilies(t *testing.T) {
 }
 
 func TestAlphaIsHeldToItsRange(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[float64]string{-1: "0.01%", 0: "0.01%", 0.25: "25%", 0.1 + 0.2: "30%", 1.0000001: "100%", 2: "100%"} {
 		if got := string(canvas.Primary.Alpha(in)); got != "color-mix(in oklab, var(--color-primary) "+want+", transparent)" {
 			t.Errorf("Alpha(%v) = %s, want %s", in, got, want)
@@ -231,6 +236,7 @@ func TestAlphaIsHeldToItsRange(t *testing.T) {
 }
 
 func TestMarkup(t *testing.T) {
+	t.Parallel()
 	const hostile = `"><script>alert(1)</script>`
 	got := string(canvas.Render(canvas.Config{
 		Width: 100, Height: 50, Label: hostile, DescribedBy: "data", ID: "c1", Class: "chart",
@@ -254,6 +260,7 @@ func TestMarkup(t *testing.T) {
 }
 
 func TestAWholeTurnGoesItsOwnWay(t *testing.T) {
+	t.Parallel()
 	const whole = 2 * math.Pi
 	for _, tc := range []struct {
 		from, to float64
@@ -273,17 +280,20 @@ func TestAWholeTurnGoesItsOwnWay(t *testing.T) {
 }
 
 func TestMarkupWithNothingExtra(t *testing.T) {
+	t.Parallel()
 	if got := string(draw(func(c *canvas.Context) { c.SetFont(canvas.Font{Size: 10}) })); strings.Contains(got, "aria-describedby") || !strings.Contains(html.UnescapeString(got), `"font":["400 10px var(--font-body)"]`) {
 		t.Errorf("plain drawing = %s", got)
 	}
 }
 
 func TestFallbackReplacesLabel(t *testing.T) {
+	t.Parallel()
 	wantContains(t, string(canvas.Render(canvas.Config{Width: 1, Height: 1, Label: "Sales", Fallback: "<p>table</p>", Draw: func(*canvas.Context) {}})), "<noscript><p>table</p></noscript>")
 	wantContains(t, string(draw(func(*canvas.Context) {})), "<noscript>Test</noscript>")
 }
 
 func TestTokensAreInTheTheme(t *testing.T) {
+	t.Parallel()
 	css := style.CSSCustomPropertiesOf(theme.Default())
 	source, err := os.ReadFile("canvas.go")
 	if err != nil {
@@ -301,6 +311,7 @@ func TestTokensAreInTheTheme(t *testing.T) {
 }
 
 func TestDrawingIsJSON(t *testing.T) {
+	t.Parallel()
 	got := payload(t, draw(func(c *canvas.Context) { c.Translate(1e6, -0.00001); c.FillText("\xff \u2028 <&>'", 1, 1) }))
 	var out struct {
 		Str []string  `json:"str"`
@@ -312,6 +323,7 @@ func TestDrawingIsJSON(t *testing.T) {
 }
 
 func TestColumnsKeepTheirPlaces(t *testing.T) {
+	t.Parallel()
 	rng, xs, ys := rand.New(rand.NewPCG(1, 2)), make([]float64, 5000), make([]float64, 5000)
 	for i := range xs {
 		xs[i], ys[i] = rng.Float64()*1600-200, rng.Float64()*800
@@ -331,6 +343,7 @@ func TestColumnsKeepTheirPlaces(t *testing.T) {
 }
 
 func TestPointsAreCopied(t *testing.T) {
+	t.Parallel()
 	cfg := canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
 		xs, ys := []float64{0, 1}, make([]float64, 2)
 		for _, s := range [][]float64{{1, 2}, {10, 20}} {
@@ -348,6 +361,7 @@ func TestPointsAreCopied(t *testing.T) {
 }
 
 func TestShortColumns(t *testing.T) {
+	t.Parallel()
 	for name, col := range map[string][]float64{"one value": {5, 5}, "no value": {math.NaN()}, "empty": {}} {
 		if got := columns(t, payload(t, draw(func(c *canvas.Context) { c.Polyline(col, col) }))); len(got[0]) != len(col) || len(col) == 2 && got[0][1] != 5 {
 			t.Errorf("%s: %v -> %v", name, col, got)
@@ -356,6 +370,7 @@ func TestShortColumns(t *testing.T) {
 }
 
 func TestRecordNamesEveryCall(t *testing.T) {
+	t.Parallel()
 	seen := map[string][]any{}
 	for _, c := range canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", ID: "r", Draw: everything}) {
 		seen[c.Name] = c.Args
@@ -383,6 +398,7 @@ func TestRecordNamesEveryCall(t *testing.T) {
 }
 
 func TestRecordKeepsEachStyle(t *testing.T) {
+	t.Parallel()
 	fades := []*canvas.Gradient{canvas.LinearGradient(0, 0, 1, 1, canvas.Stop{Color: canvas.Text}), canvas.LinearGradient(0, 0, 2, 2, canvas.Stop{Color: canvas.Text})}
 	fonts, order := []canvas.Font{{Size: 10}, {Size: 12, Weight: 700}, {Size: 10, Weight: 400, Family: canvas.BodyFont}}, []int{0, 1, 2, 1, 0}
 	calls := canvas.Record(canvas.Config{Width: 100, Height: 50, Label: "x", Draw: func(c *canvas.Context) {
@@ -399,6 +415,7 @@ func TestRecordKeepsEachStyle(t *testing.T) {
 }
 
 func TestScale(t *testing.T) {
+	t.Parallel()
 	y := canvas.Scale{Min: 0, Max: 250, From: 200, To: 0}
 	if y.At(0) != 200 || y.At(250) != 0 || y.At(125) != 100 || y.Value(100) != 125 {
 		t.Errorf("At/Value: %v %v %v %v", y.At(0), y.At(250), y.At(125), y.Value(100))
@@ -422,6 +439,7 @@ func TestScale(t *testing.T) {
 }
 
 func TestTicksOfOddRanges(t *testing.T) {
+	t.Parallel()
 	odd := []float64{0, 5e-324, 1e-310, 1, 1e15, 1e300, math.MaxFloat64, math.Inf(1), math.NaN()}
 	for _, a := range odd {
 		for _, b := range odd {
@@ -437,6 +455,7 @@ func TestTicksOfOddRanges(t *testing.T) {
 }
 
 func TestSelectedArea(t *testing.T) {
+	t.Parallel()
 	read := func(q string) (canvas.Rect, error) {
 		return canvas.SelectedArea(httptest.NewRequest(http.MethodGet, "/rows?"+q, nil))
 	}
@@ -458,6 +477,7 @@ func TestSelectedArea(t *testing.T) {
 }
 
 func TestTheServersAreaIsCutToTheDrawing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		area canvas.Rect
 		want string
@@ -479,6 +499,7 @@ func TestTheServersAreaIsCutToTheDrawing(t *testing.T) {
 }
 
 func TestSelectAndLinkMarkup(t *testing.T) {
+	t.Parallel()
 	const hostile = `"><script>alert(1)</script>`
 	cat := i18n.NewMapCatalog()
 	cat.Set("es", "canvas.select_help", i18n.Message{Text: "Ayuda"})

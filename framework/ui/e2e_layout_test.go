@@ -31,6 +31,7 @@ import (
 )
 
 func TestStatusBadgeDotDrawsCircle(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := `<p>` + string(ui.StatusBadge(ui.StatusBadgeConfig{Label: "Paid", Variant: ui.StatusSuccess, Dot: true, ID: "dot"})) +
 		` ` + string(ui.StatusBadge(ui.StatusBadgeConfig{Label: "Paid", Variant: ui.StatusSuccess, ID: "plain"})) + `</p>`
 	ctx := openKitPage(t, body, 600, 300)
@@ -43,6 +44,7 @@ func TestStatusBadgeDotDrawsCircle(t *testing.T) {
 }
 
 func TestCompactTrailStaysOneLine(t *testing.T) {
+	chromedptest.Parallel(t)
 	trail := ui.Breadcrumbs(ui.BreadcrumbsConfig{CompactMobile: true},
 		ui.Crumb{Text: "Meridian", Href: "/admin"},
 		ui.Crumb{Text: "Customers with a long plural name", Href: "/admin/customers"},
@@ -70,6 +72,7 @@ func TestCompactTrailStaysOneLine(t *testing.T) {
 }
 
 func TestCompactTrailDropsTheLeadingSeparator(t *testing.T) {
+	chromedptest.Parallel(t)
 	trail := ui.Breadcrumbs(ui.BreadcrumbsConfig{CompactMobile: true},
 		ui.Crumb{Text: "Home", Href: "/"},
 		ui.Crumb{Text: "Projects", Href: "/projects"},
@@ -92,6 +95,7 @@ func TestCompactTrailDropsTheLeadingSeparator(t *testing.T) {
 }
 
 func TestCardActionSitsBesideHeading(t *testing.T) {
+	chromedptest.Parallel(t)
 	card := ui.Card(ui.CardConfig{
 		Heading: "Recent activity", Description: "The newest changes across every entity.",
 		Action: ui.Link(ui.LinkConfig{Href: "/audit", Text: "Audit log"}),
@@ -110,12 +114,14 @@ func TestCardActionSitsBesideHeading(t *testing.T) {
 }
 
 func TestCardActionWithHrefPanics(t *testing.T) {
+	t.Parallel()
 	mustPanic(t, "expected panic", func() {
 		ui.Card(ui.CardConfig{Heading: "Blog", Href: "/apps/blog", Action: ui.Link(ui.LinkConfig{Href: "/x", Text: "x"})})
 	})
 }
 
 func TestCardHeadingHrefCoversTheCardButNotItsControls(t *testing.T) {
+	chromedptest.Parallel(t)
 	card := ui.Card(ui.CardConfig{
 		Heading: "Release 0.98", Description: "Nov 23", HeadingHref: "/blog/0-98", Article: true,
 		Footer: render.HTML(`<button id="share" type="button">Share</button>`),
@@ -136,6 +142,7 @@ func TestCardHeadingHrefCoversTheCardButNotItsControls(t *testing.T) {
 }
 
 func TestCardHeadingHrefNestedCardKeepsItsOwnLink(t *testing.T) {
+	chromedptest.Parallel(t)
 	inner := ui.Card(ui.CardConfig{Heading: "Inner", HeadingHref: "/inner"}, render.HTML(`<p id="inner-body">Inner body text that is long enough to click.</p>`))
 	outer := ui.Card(ui.CardConfig{Heading: "Outer", HeadingHref: "/outer"}, render.HTML(`<p id="outer-body">Outer body.</p>`), inner)
 	ctx := openKitPage(t, `<div style="width: 480px; padding: 16px">`+string(outer)+`</div>`, 800, 600)
@@ -144,6 +151,7 @@ func TestCardHeadingHrefNestedCardKeepsItsOwnLink(t *testing.T) {
 }
 
 func TestCardHeadingHrefKeepsImageMapRegions(t *testing.T) {
+	chromedptest.Parallel(t)
 	pixel := "data:image/gif;base64,R0lGODlhAQABAAAAACw="
 	card := ui.Card(ui.CardConfig{Heading: "Mapped", HeadingHref: "/card"},
 		render.HTML(`<p id="text">Plain text.</p>`+
@@ -156,6 +164,7 @@ func TestCardHeadingHrefKeepsImageMapRegions(t *testing.T) {
 }
 
 func TestPageContainerUsesPageGutter(t *testing.T) {
+	chromedptest.Parallel(t)
 	widths := map[string]ui.ContainerWidth{"default": "", "narrow": ui.ContainerNarrow, "wide": ui.ContainerWide, "page": ui.ContainerPage}
 	var body strings.Builder
 	for id, w := range widths {
@@ -192,6 +201,7 @@ func checkPageGutters(t *testing.T, vw int, got map[string]float64) {
 }
 
 func TestContainerStartPinsToFrameEdge(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := `<div id="frame" style="padding: 24px">` +
 		`<p id="sibling">Header</p>` +
 		string(ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Start: true, ID: "start"}, render.Text("x"))) +
@@ -208,6 +218,7 @@ func TestContainerStartPinsToFrameEdge(t *testing.T) {
 }
 
 func TestContentRowDenseOnFinePointer(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -266,6 +277,7 @@ func TestContentRowDenseOnFinePointer(t *testing.T) {
 }
 
 func TestCopyButtonKeepsItsWidthWhenCopied(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.CopyButton(ui.CopyButtonConfig{ID: "shorter", Target: "ready", Label: "Copy link", Icon: "link", Ghost: true})) +
 		string(ui.CopyButton(ui.CopyButtonConfig{ID: "longer", Target: "ready", Label: "Copy"})) +
 		string(ui.CopyButton(ui.CopyButtonConfig{ID: "icon", Target: "ready", IconOnly: true, Inline: true}))
@@ -294,6 +306,7 @@ func TestCopyButtonKeepsItsWidthWhenCopied(t *testing.T) {
 }
 
 func TestChoiceMessageSitsUnderItsLabel(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.Radio(ui.ToggleConfig{ID: "hinted", Name: "d", Value: "a", Label: "Rolling", Help: "One at a time."})) +
 		string(ui.Radio(ui.ToggleConfig{ID: "errored", Name: "d", Value: "b", Label: "Canary", Error: "Needs a probe."})) +
 		string(ui.Switch(ui.ToggleConfig{ID: "sw", Name: "s", Label: "Alerts", Help: "Email only."}))
@@ -311,6 +324,7 @@ func TestChoiceMessageSitsUnderItsLabel(t *testing.T) {
 }
 
 func TestGroupErrorKeepsItsLastOptionInLine(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.CheckboxGroup(ui.CheckboxGroupConfig{Name: "ev", Legend: "Events", Options: []ui.CheckboxGroupOption{{Value: "a", Label: "Alpha"}, {Value: "b", Label: "Beta"}}}))
 	ctx := openKitPage(t, body, 400, 400)
 	pads := evalInto[[]string](t, ctx, `(() => { const rows = [...document.querySelectorAll('.fui-choice-group .fui-choice')]; const p = document.createElement('p'); p.setAttribute('data-hui-field-error', 'live'); p.textContent = 'Pick one.'; rows.at(-1).after(p); return rows.map((r) => getComputedStyle(r).paddingTop); })()`)
@@ -318,6 +332,7 @@ func TestGroupErrorKeepsItsLastOptionInLine(t *testing.T) {
 }
 
 func TestDataTableCardsCellsFitContent(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -373,6 +388,7 @@ func TestDataTableCardsCellsFitContent(t *testing.T) {
 }
 
 func TestDataTableFitAndHeaderAlignment(t *testing.T) {
+	chromedptest.Parallel(t)
 	box := func(v string) render.HTML {
 		return ui.Checkbox(ui.ToggleConfig{Name: "ids", Value: v, ID: "sel-" + v, Label: "Select " + v, LabelHidden: true})
 	}
@@ -404,6 +420,7 @@ func TestDataTableFitAndHeaderAlignment(t *testing.T) {
 }
 
 func TestDataTableRefusesFitWithWrap(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "Fit and Wrap") {
 			t.Fatalf("a column with Fit and Wrap rendered: %v", r)
@@ -418,6 +435,7 @@ type tablePanelCase struct {
 }
 
 func TestDataTablePanelsEscapeTheScrollBox(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -499,6 +517,7 @@ func checkPanelKeepsItsPlaceOnScroll(t *testing.T, ctx context.Context, id strin
 }
 
 func TestDataTablePhoneHeaderShownWhileFocused(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -534,6 +553,7 @@ func TestDataTablePhoneHeaderShownWhileFocused(t *testing.T) {
 }
 
 func TestDataTableRowsOnPhone(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -579,6 +599,7 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 }
 
 func TestDataTableTruncatedColumn(t *testing.T) {
+	chromedptest.Parallel(t)
 	table := ui.DataTableRows(ui.DataTableConfig{}, []ui.Column{{Key: "a", Header: "Job"}, {Key: "e", Header: "Last error", Truncate: true}}, []ui.Row{{Cells: map[string]render.HTML{
 		"a": render.Text("j1"),
 		"e": ui.InlineCodeDanger("webhook: 502 Bad Gateway from " + strings.Repeat("https://hooks.example.com/billing/", 6)),
@@ -592,6 +613,7 @@ func TestDataTableTruncatedColumn(t *testing.T) {
 }
 
 func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -632,6 +654,7 @@ func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
 }
 
 func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -676,6 +699,7 @@ func checkPhoneRows(t *testing.T, got map[string]any) {
 }
 
 func TestDataTableScrollKeepsPageWidth(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -700,6 +724,7 @@ func TestDataTableScrollKeepsPageWidth(t *testing.T) {
 }
 
 func TestDataTableCellsHoldOneLine(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -731,6 +756,7 @@ func TestDataTableCellsHoldOneLine(t *testing.T) {
 }
 
 func TestDetailListStackedLinesUpWithFields(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -760,6 +786,7 @@ func TestDetailListStackedLinesUpWithFields(t *testing.T) {
 }
 
 func TestDiffCRLFMatchesLF(t *testing.T) {
+	chromedptest.Parallel(t)
 	patch := "--- a/file\n+++ b/file\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n"
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		config := ui.DiffViewerConfig{Patch: patch, Mode: mode}
@@ -777,6 +804,7 @@ func TestDiffCRLFMatchesLF(t *testing.T) {
 }
 
 func TestDiffHeadersStayOutsideHunks(t *testing.T) {
+	chromedptest.Parallel(t)
 	patch := "--- a/first.sql\n+++ b/first.sql\n@@ -1,2 +1,2 @@\n--- SQL comment\n---- separator\n+++ increment\n++++ expression\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n--- another removal\n+++ another addition"
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -797,6 +825,7 @@ func TestDiffHeadersStayOutsideHunks(t *testing.T) {
 }
 
 func TestDiffLabelsFollowReader(t *testing.T) {
+	chromedptest.Parallel(t)
 	catalog := i18n.NewMapCatalog()
 	catalog.Set("fr", "ui.diff.old", i18n.Message{Text: "Ancien"})
 	catalog.Set("fr", "ui.diff.new", i18n.Message{Text: "Nouveau"})
@@ -828,6 +857,7 @@ func TestDiffLabelsFollowReader(t *testing.T) {
 }
 
 func TestDiffFinalNewlineAddsNoRow(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, mode := range []ui.DiffMode{ui.DiffUnified, ui.DiffSplit} {
 		for _, patch := range []string{"@@ -1 +1 @@\n-old\n+new", "@@ -1,2 +1,2 @@\n-old\n+new\n "} {
 			config := ui.DiffViewerConfig{Patch: patch, Mode: mode}
@@ -853,6 +883,7 @@ func kitSheets() string {
 }
 
 func TestDiffScrollsAsOneRegion(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -874,6 +905,7 @@ func TestDiffScrollsAsOneRegion(t *testing.T) {
 }
 
 func TestFixedKitControlsRespectSafeArea(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -909,6 +941,7 @@ func TestFixedKitControlsRespectSafeArea(t *testing.T) {
 }
 
 func TestCardGroupsKeepTheirColumns(t *testing.T) {
+	chromedptest.Parallel(t)
 	wrap := func(c ui.StatCardConfig) render.HTML { return html.Div(html.DivConfig{}, ui.StatCard(c)) }
 	row := ui.Grid(ui.GridConfig{Min: "14rem", Fill: true},
 		ui.StatCard(ui.StatCardConfig{Label: "Customers", Value: "11", Trend: "Updated 6h ago"}),
@@ -938,6 +971,7 @@ func TestCardGroupsKeepTheirColumns(t *testing.T) {
 }
 
 func TestJSONViewerEllipsizesRootAndMemberStrings(t *testing.T) {
+	chromedptest.Parallel(t)
 	long := strings.Repeat("a long value ", 20)
 	body := `<div id="root" style="width: 160px">` + string(ui.JSONViewer(ui.JSONViewerConfig{Value: long, EllipsizeStrings: true})) + `</div>` +
 		`<div id="member" style="width: 160px">` + string(ui.JSONViewer(ui.JSONViewerConfig{Value: map[string]any{"k": long}, EllipsizeStrings: true})) + `</div>`
@@ -950,6 +984,7 @@ func TestJSONViewerEllipsizesRootAndMemberStrings(t *testing.T) {
 }
 
 func TestLeafContainersKeepIntrinsicWidth(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -975,6 +1010,7 @@ func TestLeafContainersKeepIntrinsicWidth(t *testing.T) {
 }
 
 func TestCompactTrailSharesWrappingToolbar(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1015,6 +1051,7 @@ func TestCompactTrailSharesWrappingToolbar(t *testing.T) {
 }
 
 func TestE2E_LinkTitleReadsAsAName(t *testing.T) {
+	chromedptest.Parallel(t)
 	body := string(ui.Link(ui.LinkConfig{ID: "title", Href: "/r/1", Text: "INV-1010", Variant: ui.LinkTitle})) +
 		string(ui.Link(ui.LinkConfig{ID: "inline", Href: "/r/2", Text: "Read more"}))
 	srv := menuTriggerAxeServer(t, body)
@@ -1043,6 +1080,7 @@ return {Deco:s('title').textDecorationLine, InlineDeco:s('inline').textDecoratio
 }
 
 func TestMenuTriggerFillsWhileOpen(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1074,6 +1112,7 @@ func TestMenuTriggerFillsWhileOpen(t *testing.T) {
 }
 
 func TestE2E_ComponentsFitAPhone(t *testing.T) {
+	chromedptest.Parallel(t)
 	long := "/tenants/acme/projects/web/environments/production/deployments/42/artifacts/7"
 	var css strings.Builder
 	for _, e := range registry.All() {
@@ -1131,6 +1170,7 @@ func TestE2E_ComponentsFitAPhone(t *testing.T) {
 }
 
 func TestPieOverflowShowsEmptyState(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, values := range [][]float64{{1e308, 1e308}, {math.MaxFloat64, math.MaxFloat64 / 2}, {6e307, 6e307, 6e307}} {
 		var slices []ui.PieSlice
 		for _, value := range values {
@@ -1150,6 +1190,7 @@ func TestPieOverflowShowsEmptyState(t *testing.T) {
 }
 
 func TestBandHeadingSkipsNestedSection(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1178,6 +1219,7 @@ type railPrepend struct{ html render.HTML }
 func (p railPrepend) Render() render.HTML { return p.html }
 
 func TestCollapsedRailKeepsBrandTile(t *testing.T) {
+	chromedptest.Parallel(t)
 	rail := func(id string, prepend render.HTML) string {
 		return `<div id="` + id + `">` + string(component.RenderComponent(ui.Sidebar(ui.SidebarConfig{
 			NavLabel: "Main", Variant: ui.SidebarCollapsible, Collapse: ui.SidebarCollapseCollapsed,
@@ -1208,6 +1250,7 @@ func TestCollapsedRailKeepsBrandTile(t *testing.T) {
 }
 
 func TestSkeletonSheetHidesAnnouncements(t *testing.T) {
+	chromedptest.Parallel(t)
 	entry, ok := registry.Lookup("ui-skeleton-presets")
 	fatalIf(t, !ok, "preset stylesheet not registered")
 	body := render.Join(ui.SkeletonCard(ui.SkeletonCardConfig{}), ui.SkeletonRow(ui.SkeletonRowConfig{}), ui.SkeletonAvatar(ui.SkeletonAvatarConfig{}), ui.SkeletonTimeline(ui.SkeletonTimelineConfig{Rows: 2}), ui.SkeletonLine(ui.SkeletonLineConfig{}))
@@ -1224,6 +1267,7 @@ func TestSkeletonSheetHidesAnnouncements(t *testing.T) {
 }
 
 func TestStatCardLongValueStaysInCard(t *testing.T) {
+	chromedptest.Parallel(t)
 	const big = "$1,000,000,001,193.00"
 	card := ui.StatCard(ui.StatCardConfig{Label: "MRR", Value: big, ID: "solo"})
 	strip := ui.StatStrip(ui.StatStripConfig{Label: "Key figures", Cells: []render.HTML{
@@ -1279,6 +1323,7 @@ func barBottom(t *testing.T, ctx context.Context, sel string) float64 {
 }
 
 func TestStickyBarsClearFocusedControl(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1313,6 +1358,7 @@ func TestStickyBarsClearFocusedControl(t *testing.T) {
 }
 
 func TestStickyBarControlsDoNotScroll(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1331,6 +1377,7 @@ func TestStickyBarControlsDoNotScroll(t *testing.T) {
 }
 
 func TestStackStickyHeaderOffsetsStickyParts(t *testing.T) {
+	chromedptest.Parallel(t)
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
@@ -1384,6 +1431,7 @@ func TestStackStickyHeaderOffsetsStickyParts(t *testing.T) {
 }
 
 func TestTimelineIconMarker(t *testing.T) {
+	chromedptest.Parallel(t)
 	tl := ui.Timeline(ui.TimelineConfig{Events: []ui.TimelineEvent{
 		{Title: "Ada created INV-1", Meta: "2h ago", Icon: "plus", Variant: ui.TimelineSuccess},
 		{Title: "Ada deleted INV-2", Meta: "3h ago", Icon: "trash", Variant: ui.TimelineDanger},
@@ -1422,6 +1470,7 @@ func timelineTime(t *testing.T, display, machine string) ui.TimelineEvent {
 }
 
 func TestTimelinePreservesTimestamps(t *testing.T) {
+	chromedptest.Parallel(t)
 	for _, machine := range []string{"2026-11-05T10:22:00Z", "2026-04-02T15:42:10-04:00", ""} {
 		markup := ui.Timeline(ui.TimelineConfig{Events: []ui.TimelineEvent{timelineTime(t, "3 hours ago", machine)}})
 		server := themeTestPageWithHead(t, "", string(markup))

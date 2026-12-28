@@ -1036,6 +1036,7 @@ const recordSummaryProbeJS = `(() => {
 })()`
 
 func TestE2ERecordSummaryResponsiveContract(t *testing.T) {
+	chromedptest.Parallel(t)
 	skipShort(t)
 	base := siteE2EServer(t)
 	for _, tc := range []recordSummaryCase{{"desktop", 1440, 1000, 5, 40}, {"mobile", 390, 844, 2, 32}} {
