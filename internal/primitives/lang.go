@@ -3541,11 +3541,11 @@ type pyAdapter struct{}
 func PythonAdapter() LanguageAdapter { return pyAdapter{} }
 
 func (pyAdapter) Name() string         { return "python" }
-func (pyAdapter) Extensions() []string { return []string{".py"} }
+func (pyAdapter) Extensions() []string { return []string{".py", ".pyi"} }
 
 func (pyAdapter) IsTestFile(rel string) bool {
 	base := path.Base(rel)
-	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")
+	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || strings.HasSuffix(base, "_test.pyi")
 }
 
 func (pyAdapter) BlankComments(_ string, src []byte) []byte {
