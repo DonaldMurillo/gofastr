@@ -116,7 +116,7 @@ prepare() {
 
   : >"$OUT/rules.txt"
   if [ -n "$merged" ] && git merge-base --is-ancestor "$merged" HEAD; then
-    echo "This pull request is merged already, and the checkout here has the change in it." >"$OUT/rules.txt"
+    echo "This pull request is merged already: the checkout here is not from before the change, it has the change in it." >"$OUT/rules.txt"
   fi
   # This checkout's tool and registry, asked about the changed paths by name.
   git diff --name-only -z --no-renames refs/claude-review/base...refs/claude-review/head |
