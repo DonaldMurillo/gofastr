@@ -487,19 +487,20 @@ type pkgVarInit struct {
 }
 
 type checkGoPkg struct {
-	fset              *token.FileSet
-	modPath           string
-	importPkgNames    map[string]string
-	files             map[string]*ast.File
-	fileImports       map[string]importAliases
-	funcsByDir        map[string]map[string][]*checkFuncInfo
-	pkgVarsByDir      map[string]map[string][]pkgVarInit
-	pkgDeclNamesByDir map[string]map[string]bool
-	structFieldsByDir map[string]map[string]map[string]string
-	structEmbedsByDir map[string]map[string][]string
-	typeAliasesByDir  map[string]map[string]string
-	typeNamesByDir    map[string]map[string]bool
-	ifaceNamesByDir   map[string]map[string]bool
+	fset                 *token.FileSet
+	modPath              string
+	importPkgNames       map[string]string
+	files                map[string]*ast.File
+	fileImports          map[string]importAliases
+	funcsByDir           map[string]map[string][]*checkFuncInfo
+	pkgVarsByDir         map[string]map[string][]pkgVarInit
+	pkgDeclNamesByDir    map[string]map[string]bool
+	structFieldsByDir    map[string]map[string]map[string]string
+	structEmbedsByDir    map[string]map[string][]string
+	typeAliasesByDir     map[string]map[string]string
+	typeNamesByDir       map[string]map[string]bool
+	ifaceNamesByDir      map[string]map[string]bool
+	collectionTypesByDir map[string]map[string]bool
 }
 
 func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []string, error) {
@@ -512,19 +513,20 @@ func loadCheckGoScope(fsys fs.FS, scope, exclude []string) (*checkGoPkg, []strin
 		dirs[path.Dir(f)] = true
 	}
 	pkg := &checkGoPkg{
-		fset:              token.NewFileSet(),
-		modPath:           readGoModulePath(fsys),
-		importPkgNames:    map[string]string{},
-		files:             map[string]*ast.File{},
-		fileImports:       map[string]importAliases{},
-		funcsByDir:        map[string]map[string][]*checkFuncInfo{},
-		pkgVarsByDir:      map[string]map[string][]pkgVarInit{},
-		pkgDeclNamesByDir: map[string]map[string]bool{},
-		structFieldsByDir: map[string]map[string]map[string]string{},
-		structEmbedsByDir: map[string]map[string][]string{},
-		typeAliasesByDir:  map[string]map[string]string{},
-		typeNamesByDir:    map[string]map[string]bool{},
-		ifaceNamesByDir:   map[string]map[string]bool{},
+		fset:                 token.NewFileSet(),
+		modPath:              readGoModulePath(fsys),
+		importPkgNames:       map[string]string{},
+		files:                map[string]*ast.File{},
+		fileImports:          map[string]importAliases{},
+		funcsByDir:           map[string]map[string][]*checkFuncInfo{},
+		pkgVarsByDir:         map[string]map[string][]pkgVarInit{},
+		pkgDeclNamesByDir:    map[string]map[string]bool{},
+		structFieldsByDir:    map[string]map[string]map[string]string{},
+		structEmbedsByDir:    map[string]map[string][]string{},
+		typeAliasesByDir:     map[string]map[string]string{},
+		typeNamesByDir:       map[string]map[string]bool{},
+		ifaceNamesByDir:      map[string]map[string]bool{},
+		collectionTypesByDir: map[string]map[string]bool{},
 	}
 	for dir := range dirs {
 		if err := pkg.loadDir(fsys, dir); err != nil {
@@ -578,6 +580,9 @@ func (p *checkGoPkg) initDirMaps(dir string) {
 	}
 	if p.ifaceNamesByDir[dir] == nil {
 		p.ifaceNamesByDir[dir] = map[string]bool{}
+	}
+	if p.collectionTypesByDir[dir] == nil {
+		p.collectionTypesByDir[dir] = map[string]bool{}
 	}
 }
 
@@ -671,13 +676,55 @@ func (p *checkGoPkg) recordPkgTypeDecls(dir string, d *ast.GenDecl) {
 				p.typeAliasesByDir[dir][ts.Name.Name] = target
 			}
 		}
-		if _, isIface := ts.Type.(*ast.InterfaceType); isIface {
+		switch t := ts.Type.(type) {
+		case *ast.InterfaceType:
 			p.ifaceNamesByDir[dir][ts.Name.Name] = true
-		}
-		if st, ok := ts.Type.(*ast.StructType); ok && st.Fields != nil {
-			p.recordStructFieldTypes(dir, ts.Name.Name, st.Fields)
+		case *ast.ArrayType, *ast.MapType:
+			p.collectionTypesByDir[dir][ts.Name.Name] = true
+		case *ast.StructType:
+			if t.Fields != nil {
+				p.recordStructFieldTypes(dir, ts.Name.Name, t.Fields)
+			}
 		}
 	}
+}
+
+func compositeLitEltValue(elt ast.Expr) ast.Expr {
+	if kv, ok := elt.(*ast.KeyValueExpr); ok {
+		return kv.Value
+	}
+	return elt
+}
+
+func (p *checkGoPkg) isCollectionCompositeLit(dir string, lit *ast.CompositeLit) bool {
+	if lit == nil {
+		return false
+	}
+	if lit.Type == nil {
+		return true
+	}
+	switch lit.Type.(type) {
+	case *ast.ArrayType, *ast.MapType:
+		return true
+	}
+	if p == nil {
+		return false
+	}
+	name := recvTypeFromExpr(lit.Type)
+	for range 8 {
+		if name == "" {
+			return false
+		}
+		if p.collectionTypesByDir[dir][name] {
+			return true
+		}
+		next := p.typeAliasesByDir[dir][name]
+		if next == "" || next == name {
+			return false
+		}
+		name = next
+	}
+	return false
 }
 
 func (p *checkGoPkg) recordStructFieldTypes(dir, structName string, fl *ast.FieldList) {
@@ -2803,9 +2850,7 @@ func rangeElemLocalVal(env *localEnv, rangeExpr ast.Expr, evalRHS func(ast.Expr)
 		return evalRHS(id)
 	}
 	if lit, ok := inner.(*ast.CompositeLit); ok {
-		if _, isArr := lit.Type.(*ast.ArrayType); isArr {
-			return evalRHS(lit)
-		}
+		return evalRHS(lit)
 	}
 	return localVal{}
 }
@@ -2971,11 +3016,11 @@ func (w *requireCallWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
 }
 
 func (w *requireCallWalker) visitCall(call *ast.CallExpr, captured *callArgBindings) {
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if targets, found := w.env.lookupBindings(id.Name); found {
-			w.evalTargetsCall(call, targets, captured)
-			return
-		}
+	if targets, found := w.recvResolver().lookupIndirectCallTargets(call, func(lit *ast.CompositeLit) []localTarget {
+		return w.evalRHSBinding(lit).targets
+	}); found {
+		w.evalTargetsCall(call, targets, captured)
+		return
 	}
 	w.visitResolvedCall(call, effectiveImports(w.fn.imports, w.env), "", captured)
 }
@@ -6236,10 +6281,10 @@ func (w *callOrderWalker) callHasLocalOrPkgBody(call *ast.CallExpr) bool {
 }
 
 func (w *callOrderWalker) visitCall(call *ast.CallExpr, captured *callArgBindings, seen, sync bool) bool {
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if targets, found := w.env.lookupBindings(id.Name); found {
-			return w.evalTargetsCall(call, targets, captured, seen, sync)
-		}
+	if targets, found := w.recvResolver().lookupIndirectCallTargets(call, func(lit *ast.CompositeLit) []localTarget {
+		return w.evalRHSBinding(lit).targets
+	}); found {
+		return w.evalTargetsCall(call, targets, captured, seen, sync)
 	}
 	return w.visitResolvedCall(call, call.Pos(), effectiveImports(w.fn.imports, w.env), "", captured, seen, sync)
 }
@@ -6860,15 +6905,38 @@ func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
 	case *ast.CallExpr:
 		return r.resolveCallReturnTargets(x)
 	case *ast.CompositeLit:
-		if _, isArr := x.Type.(*ast.ArrayType); isArr {
+		if r.pkg.isCollectionCompositeLit(r.fn.dir, x) {
 			var out []localTarget
 			for _, elt := range x.Elts {
-				out = append(out, r.evalCallableRHS(elt)...)
+				out = append(out, r.evalCallableRHS(compositeLitEltValue(elt))...)
 			}
 			return out
 		}
 	}
 	return nil
+}
+
+func (r recvTypeResolver) lookupIndirectCallTargets(call *ast.CallExpr, evalComposite func(*ast.CompositeLit) []localTarget) ([]localTarget, bool) {
+	switch fn := unwrapCallFun(call.Fun).(type) {
+	case *ast.Ident:
+		if targets, found := r.env.lookupBindings(fn.Name); found {
+			return targets, true
+		}
+		if targets := r.resolvePkgVarIterTargets(r.fn, fn.Name, nil); len(targets) > 0 {
+			return targets, true
+		}
+	case *ast.CallExpr:
+		if targets := r.resolveCallReturnTargets(fn); len(targets) > 0 {
+			return targets, true
+		}
+	case *ast.CompositeLit:
+		if evalComposite != nil {
+			if targets := evalComposite(fn); len(targets) > 0 {
+				return targets, true
+			}
+		}
+	}
+	return nil, false
 }
 
 func (r recvTypeResolver) resolveRangeIterTargets(expr ast.Expr) []localTarget {
@@ -7023,13 +7091,36 @@ func (r recvTypeResolver) resolvePkgVarExprIterTargets(pvFn *checkFuncInfo, expr
 		}
 		return r.resolvePkgVarIterTargets(pvFn, x.Name, seen)
 	case *ast.SelectorExpr:
-		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, pvFn.imports, ""); len(callees) > 0 || isImportedPkgSelector(x, pvFn.imports) {
-			return []localTarget{{expr: x, imp: &pvFn.imports, recvType: r.inferExprType(x.X)}}
+		if tgt, ok := r.selectorTarget(x, &pvFn.imports); ok {
+			return []localTarget{tgt}
 		}
 	case *ast.CallExpr:
 		return r.resolveCallReturnTargetsSeen(x, seen)
+	case *ast.CompositeLit:
+		if r.pkg.isCollectionCompositeLit(pvFn.dir, x) {
+			var out []localTarget
+			for _, elt := range x.Elts {
+				out = append(out, r.resolvePkgVarExprIterTargets(pvFn, compositeLitEltValue(elt), seen)...)
+			}
+			return out
+		}
 	}
 	return nil
+}
+
+func (r recvTypeResolver) selectorTarget(x *ast.SelectorExpr, imp *importAliases) (localTarget, bool) {
+	if r.isLockTypeMethodExpr(x) {
+		return localTarget{expr: x, imp: imp, isMethodExpr: true}, true
+	}
+	recvType := r.inferExprType(x.X)
+	isME := false
+	if recvType == "" {
+		recvType, isME = r.methodExprType(x.X)
+	}
+	if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, *imp, recvType); len(callees) > 0 || isImportedPkgSelector(x, *imp) {
+		return localTarget{expr: x, imp: imp, recvType: recvType, isMethodExpr: isME}, true
+	}
+	return localTarget{}, false
 }
 
 func (r recvTypeResolver) resolveCallReturnTargets(call *ast.CallExpr) []localTarget {
@@ -7212,8 +7303,8 @@ func (r recvTypeResolver) returnExprLocalVal(owner *checkFuncInfo, expr ast.Expr
 	case *ast.Ident:
 		val.targets = r.returnIdentTargets(owner, x, sigEnv, seen)
 	case *ast.SelectorExpr:
-		if callees, _ := r.samePkgCallees(&ast.CallExpr{Fun: x}, owner.imports, ""); len(callees) > 0 || isImportedPkgSelector(x, owner.imports) {
-			val.targets = []localTarget{{expr: x, imp: &owner.imports, recvType: r.inferExprType(x.X)}}
+		if tgt, ok := r.selectorTarget(x, &owner.imports); ok {
+			val.targets = []localTarget{tgt}
 		}
 	case *ast.CallExpr:
 		if slots := r.resolveCallReturnSlotsSeen(x, seen); len(slots) > 0 {
@@ -7239,12 +7330,12 @@ func returnExprLockAliases(expr ast.Expr, sigEnv *localEnv) []string {
 }
 
 func (r recvTypeResolver) returnCompositeLitVal(owner *checkFuncInfo, lit *ast.CompositeLit, sigEnv *localEnv, seen map[string]bool) localVal {
-	if _, isArr := lit.Type.(*ast.ArrayType); !isArr {
+	if !r.pkg.isCollectionCompositeLit(owner.dir, lit) {
 		return localVal{}
 	}
 	var out localVal
 	for _, elt := range lit.Elts {
-		out = mergeLocalVal(out, r.returnExprLocalVal(owner, elt, sigEnv, seen))
+		out = mergeLocalVal(out, r.returnExprLocalVal(owner, compositeLitEltValue(elt), sigEnv, seen))
 	}
 	return out
 }
@@ -8692,12 +8783,12 @@ func (w *lockWalker) evalIdentBinding(id *ast.Ident, val localVal) localVal {
 }
 
 func (w *lockWalker) evalCompositeLitBinding(lit *ast.CompositeLit) localVal {
-	if _, isArr := lit.Type.(*ast.ArrayType); !isArr {
+	if !w.pkg.isCollectionCompositeLit(w.fn.dir, lit) {
 		return localVal{}
 	}
 	var out localVal
 	for _, elt := range lit.Elts {
-		out = mergeLocalVal(out, w.evalRHSBinding(elt))
+		out = mergeLocalVal(out, w.evalRHSBinding(compositeLitEltValue(elt)))
 	}
 	return out
 }
@@ -8794,11 +8885,9 @@ func (w *lockWalker) walkGoBody(call *ast.CallExpr, fl *ast.FuncLit, isLit bool,
 		w.walkFuncLit(localTarget{fn: fl}, call.Args, captured, asyncHeld, stack)
 		return
 	}
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if targets, found := w.env.lookupBindings(id.Name); found {
-			w.evalTargetsCall(call, targets, captured, asyncHeld, stack)
-			return
-		}
+	if targets, found := w.lookupCallFunTargets(call); found {
+		w.evalTargetsCall(call, targets, captured, asyncHeld, stack)
+		return
 	}
 	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: call, imp: effectiveImports(w.fn.imports, w.env)}
 	w.checkCallWhileHeld(h, "", captured, asyncHeld, stack)
@@ -9756,14 +9845,10 @@ func (w *lockWalker) handleCallEffects(expr ast.Expr, held map[string]int, defer
 		w.runIIFEExpr(call, fl, held, defers, stack)
 		return
 	}
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if targets, found := w.env.lookupBindings(id.Name); found {
-			for _, arg := range call.Args {
-				w.inspectExprCalls(arg, held, defers, stack)
-			}
-			w.evalTargetsCall(call, targets, nil, held, stack)
-			return
-		}
+	if targets, found := w.lookupCallFunTargets(call); found {
+		w.inspectCallSubExprs(call, held, defers, stack)
+		w.evalTargetsCall(call, targets, nil, held, stack)
+		return
 	}
 	if names, isUnlock, isRead := w.lockOps(call); len(names) > 0 {
 		w.inspectCallSubExprs(call, held, defers, stack)
@@ -9836,6 +9921,8 @@ func (w *lockWalker) captureDefer(call *ast.CallExpr) deferredCall {
 		}
 	case *ast.SelectorExpr:
 		dc.boundRecv = w.recvResolver().inferExprType(fn.X)
+	case *ast.CompositeLit:
+		dc.targets = w.evalCompositeLitBinding(fn).targets
 	}
 	return dc
 }
@@ -9921,12 +10008,16 @@ func (w *lockWalker) runIIFEExpr(call *ast.CallExpr, fl *ast.FuncLit, held map[s
 	replaceLockMap(held, w.walkFuncLit(localTarget{fn: fl}, call.Args, nil, held, stack))
 }
 
+func (w *lockWalker) lookupCallFunTargets(call *ast.CallExpr) ([]localTarget, bool) {
+	return w.recvResolver().lookupIndirectCallTargets(call, func(lit *ast.CompositeLit) []localTarget {
+		return w.evalCompositeLitBinding(lit).targets
+	})
+}
+
 func (w *lockWalker) visitExprCall(call *ast.CallExpr, held map[string]int, stack map[*checkFuncInfo]bool) {
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if targets, found := w.env.lookupBindings(id.Name); found {
-			w.evalTargetsCall(call, targets, nil, held, stack)
-			return
-		}
+	if targets, found := w.lookupCallFunTargets(call); found {
+		w.evalTargetsCall(call, targets, nil, held, stack)
+		return
 	}
 	if names, isUnlock, isRead := w.lockOps(call); len(names) > 0 && !isUnlock {
 		w.applyLockOps(call, names, false, isRead, cloneLockMap(held))

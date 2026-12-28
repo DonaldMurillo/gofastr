@@ -6668,3 +6668,136 @@ func GoodShift() {
 		t.Fatalf("expected non-converging lock loop to fail closed")
 	}
 }
+
+func TestCheckDSLKeyedCallbackCollectionLiterals(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+type callbackSlice []func()
+
+var pkgCallbacks = []func(){0: emit}
+
+func noop() {}
+func authorize() {}
+func emit() {}
+
+func getCallbacks() []func() {
+	return []func(){0: emit}
+}
+
+func Start() {
+	mu.Lock()
+	callbacks := []func(){0: emit}
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func KeyedArray() {
+	mu.Lock()
+	callbacks := [2]func(){1: emit}
+	callbacks[1]()
+	mu.Unlock()
+}
+
+func MapLiteral() {
+	mu.Lock()
+	callbacks := map[string]func(){"go": emit}
+	callbacks["go"]()
+	mu.Unlock()
+}
+
+func NamedCollection() {
+	mu.Lock()
+	callbacks := callbackSlice{0: emit}
+	callbacks[0]()
+	mu.Unlock()
+}
+
+func NestedElided() {
+	mu.Lock()
+	callbacks := [][]func(){0: {0: emit}}
+	callbacks[0][0]()
+	mu.Unlock()
+}
+
+func DirectIndexed() {
+	mu.Lock()
+	([]func(){0: emit})[0]()
+	mu.Unlock()
+}
+
+func PkgVarKeyed() {
+	mu.Lock()
+	pkgCallbacks[0]()
+	mu.Unlock()
+}
+
+func ReturnedKeyed() {
+	mu.Lock()
+	getCallbacks()[0]()
+	mu.Unlock()
+}
+
+func RangeMapLiteral() {
+	mu.Lock()
+	for _, cb := range map[string]func(){"a": emit} {
+		cb()
+	}
+	mu.Unlock()
+}
+
+func OrderKeyed() {
+	callbacks := []func(){0: emit}
+	callbacks[0]()
+	authorize()
+}
+
+func OrderDirectIndexed() {
+	([]func(){0: emit})[0]()
+	authorize()
+}
+
+func RequireKeyed() {
+	callbacks := []func(){0: authorize}
+	callbacks[0]()
+}
+
+func SafeKeyed() {
+	mu.Lock()
+	callbacks := []func(){0: noop}
+	callbacks[0]()
+	mu.Unlock()
+}
+`,
+	}
+	for _, tc := range []struct {
+		expr     string
+		wantFail bool
+	}{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=KeyedArray", true},
+		{"no_call_under_lock(mu -> emit) func=MapLiteral", true},
+		{"no_call_under_lock(mu -> emit) func=NamedCollection", true},
+		{"no_call_under_lock(mu -> emit) func=NestedElided", true},
+		{"no_call_under_lock(mu -> emit) func=DirectIndexed", true},
+		{"no_call_under_lock(mu -> emit) func=PkgVarKeyed", true},
+		{"no_call_under_lock(mu -> emit) func=ReturnedKeyed", true},
+		{"no_call_under_lock(mu -> emit) func=RangeMapLiteral", true},
+		{"call_order(authorize < emit) func=OrderKeyed", true},
+		{"call_order(authorize < emit) func=OrderDirectIndexed", true},
+		{"require_call(authorize) func=RequireKeyed", false},
+		{"no_call_under_lock(mu -> emit) func=SafeKeyed", false},
+	} {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+}
