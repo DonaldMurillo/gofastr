@@ -92,7 +92,7 @@ func TestRegistryDuplicateSourceRejected(t *testing.T) {
 }
 func TestRegistryNameCollisionAcrossSources(t *testing.T) {
 	r := NewRegistry()
-	_ = r.Register(context.Background(), src("a", "X"))
+	mustOK(t, r.Register(context.Background(), src("a", "X")))
 	if err := r.Register(context.Background(), src("b", "X")); err == nil || !strings.Contains(err.Error(), "X") {
 		t.Fatalf("err = %v", err)
 	}
@@ -117,7 +117,7 @@ func TestLookupUnknownIsErrToolUnknown(t *testing.T) {
 }
 func TestRegistryCollisionLeavesRegistryUnchanged(t *testing.T) {
 	ctx, r := context.Background(), NewRegistry()
-	_ = r.Register(ctx, src("a", "X"))
+	mustOK(t, r.Register(ctx, src("a", "X")))
 	if r.Register(ctx, src("b", "Y", "X")) == nil {
 		t.Fatal("accepted colliding source")
 	}
@@ -135,5 +135,12 @@ func TestRegistryCollisionLeavesRegistryUnchanged(t *testing.T) {
 	}
 	if _, err := r.Lookup("Z"); err == nil || r.SourceOf("X") != "a" {
 		t.Fatal("refused Replace mutated registry")
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -787,9 +787,37 @@ func uiConfigComponentsInFile(t *testing.T, fset *token.FileSet, path string) []
 }
 
 func TestComponentGalleryCoversUI(t *testing.T) {
-	notShowcased := map[string]bool{}
-	for _, name := range strings.Fields("AspectRatioComponent ConsentSettings RatingInput SignalToggle SkeletonAvatar SkeletonCard SkeletonRow RadioGroup LinkButton Responsive Section SidebarBody DocLayout Video ContentRow SiteHeader SiteFooter SignOut Control InlineEdit Picker ShortcutSheet SortableListItems DatePickerMonth DataTableRows RepeaterAddButton RepeaterRemoveButton ButtonNode CardNode ClusterNode CollapsibleNode ContainerNode DataTableNode GridNode HeroNode MarkdownNode StackNode StatCardNode StatStripNode StatusBadgeNode ToggleActionNode") {
-		notShowcased[name] = true
+	notShowcased := map[string]string{
+		"AspectRatioComponent": "shown as AspectRatio (slug aspectratio)",
+		"ConsentSettings":      "the cookie policy page's form, shown on the consentbanner page",
+		"RatingInput":          "shown as Rating (slug rating)",
+		"SignalToggle":         "shown as Toggle Switch (slug toggle)",
+		"SkeletonAvatar":       "shown together as SkeletonPresets (slug skeleton)",
+		"SkeletonCard":         "shown together as SkeletonPresets (slug skeleton)",
+		"SkeletonRow":          "shown together as SkeletonPresets (slug skeleton)",
+		"RadioGroup":           "grouped variant of Radio (slug radio)",
+		"LinkButton":           "styling variant of Button/Link",
+		"Responsive":           "layout utility wrapper, no standalone visual",
+		"Section":              "semantic layout primitive, shown via layouts",
+		"SidebarBody":          "internal building block of Sidebar",
+		"DocLayout":            "full-page doc skeleton; shown in-context, not as a tile",
+		"Video":                "needs a video file to play, and the repo ships none; a tile would show a player that cannot start",
+		"ContentRow":           "page frame chrome; the site's components layout composes it, shown in-context on every components page",
+		"SiteHeader":           "page chrome; shown on every site page",
+		"SiteFooter":           "page chrome; shown on every site page",
+		"SignOut":              "auth action button; needs an auth session to demo",
+		"Control":              "builder half of FormField; cannot render outside a field's Input closure (its wiring comes from the field), shown via every typed-field and FormField tile",
+		"InlineEdit":           "a table cell's editor: it posts to a record route, shown in context in the admin's entity lists",
+		"Picker":               "searches a server endpoint for its rows, shown in context as the admin's relation fields",
+		"ShortcutSheet":        "returns a (trigger, *widget.Builder) pair mounted once per app, shown in context as the admin's ? sheet",
+		"SortableListItems":    "the rows-only fragment a 409 reconciliation returns; not a tile (shown via the sortablelist kanban demo's conflict path)",
+		"DatePickerMonth":      "the month a DatePicker's island endpoint answers; not a tile (shown via the datepicker demo's month anchors)",
+		"DataTableRows":        "prebuilt cell input to the same DataTable, documented on the datatable page",
+		"RepeaterAddButton":    "custom add-button helper for FormRepeater, shown and documented on the formrepeater page",
+		"RepeaterRemoveButton": "custom remove-button helper for FormRepeater, shown and documented on the formrepeater page",
+	}
+	for _, name := range strings.Fields("Button Card Cluster Collapsible Container DataTable Grid Hero Markdown Stack StatCard StatStrip StatusBadge ToggleAction") {
+		notShowcased[name+"Node"] = "streaming render.Node counterpart of " + name
 	}
 	norm := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, " ", "")) }
 	shown := map[string]bool{}
@@ -808,7 +836,7 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 			continue
 		}
 		for _, name := range uiConfigComponentsInFile(t, fset, filepath.Join(uiDir, de.Name())) {
-			if !shown[norm(name)] && !notShowcased[name] {
+			if !shown[norm(name)] && notShowcased[name] == "" {
 				missing = append(missing, name)
 			}
 		}

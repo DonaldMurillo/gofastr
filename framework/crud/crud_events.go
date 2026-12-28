@@ -40,7 +40,9 @@ const (
 // satisfied by *outbox.Outbox. Its consumers receive the raw staged row,
 // with no AfterGet pass.
 type EventOutbox interface {
+	// AppendFor writes an event row through ex; owner is the record's owner id, "" on an entity with no owner field.
 	AppendFor(ctx context.Context, ex DBExecutor, owner, eventType string, data any) (string, error)
+	// Nudge wakes the relay ahead of its poll interval.
 	Nudge()
 }
 

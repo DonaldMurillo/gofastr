@@ -12,7 +12,13 @@ import (
 )
 
 // Section is one chunk of project context read from disk.
-type Section struct{ Source, Path, Body, SHA256 string }
+type Section struct {
+	// canonical name (e.g. "agents-md", "claude-md")
+	Source string
+	Path   string
+	Body   string
+	SHA256 string
+}
 
 // Reader reads project context from a working directory.
 type Reader struct {

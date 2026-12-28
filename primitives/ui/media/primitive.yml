@@ -156,6 +156,10 @@ invariants:
     rule: OptimizedImage panics unless Width and Height are both positive.
     enforced_by:
       - test: framework/ui.TestOptimizedImageRequiresWidthAndHeight
+  - id: image-never-outgrows-its-container
+    rule: The ui-image root is at most as wide as its container and clips what overflows, so an image that cannot shrink never scrolls the page sideways.
+    enforced_by:
+      - test: framework/ui.TestImageStaysInsideANarrowRow
   - id: pipeline-image-tolerates-missing-dimensions
     rule: PipelineImage renders with a zero Width or Height, omitting that attribute instead of panicking.
     enforced_by:

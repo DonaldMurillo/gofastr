@@ -28,6 +28,7 @@ type Catalog struct {
 	Skills           func() []skillmd.Tier1
 }
 
+// SessionInfo is the shape /v1/sessions and harness/v1://sessions return.
 type SessionInfo struct {
 	SessionID ids.SessionID `json:"session"`
 	Profile   string        `json:"profile"`
@@ -35,10 +36,14 @@ type SessionInfo struct {
 	Provider  string        `json:"provider"`
 	Turns     int           `json:"turns"`
 }
+
+// ProviderInfo is the shape /v1/providers returns.
 type ProviderInfo struct {
 	Name   string           `json:"name"`
 	Models []provider.Model `json:"models"`
 }
+
+// ToolInfo is the shape /v1/tools returns.
 type ToolInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -46,6 +51,8 @@ type ToolInfo struct {
 	Source      string `json:"source"`
 	Schema      []byte `json:"schema"`
 }
+
+// SlashCommandInfo is the shape /v1/slash-commands returns.
 type SlashCommandInfo struct {
 	Namespace   string `json:"namespace,omitempty"`
 	Name        string `json:"name"`
@@ -54,6 +61,7 @@ type SlashCommandInfo struct {
 	IsBuiltin   bool   `json:"is_builtin"`
 }
 
+// NewCatalog returns an empty Catalog; the caller sets Tools, Providers and Skills.
 func NewCatalog() *Catalog { return &Catalog{engines: map[ids.SessionID]*engine.Engine{}} }
 func (c *Catalog) RegisterEngine(e *engine.Engine) {
 	c.mu.Lock()
@@ -92,6 +100,7 @@ func SessionsAllowed(list []SessionInfo, claims auth.Claims) []SessionInfo {
 	return slices.DeleteFunc(list, func(si SessionInfo) bool { return !claims.AllowsSession(si.SessionID) })
 }
 
+// ListProviders returns each provider with its models; a provider whose listing fails is logged and shows none.
 func (c *Catalog) ListProviders(ctx context.Context) []ProviderInfo {
 	out := make([]ProviderInfo, 0, len(c.Providers))
 	for _, p := range c.Providers {

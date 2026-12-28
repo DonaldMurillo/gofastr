@@ -21,18 +21,31 @@ import (
 // ProcessModuleStore persists process modules' desired state and replica
 // heartbeats. A revoke or upgrade is a desired_generation bump.
 type ProcessModuleStore interface {
+	// EnsureSchema creates the tables if absent; safe on every boot.
 	EnsureSchema(ctx context.Context) error
+	// Install writes a new row, or returns [ErrModuleInstalled].
 	Install(ctx context.Context, d DesiredState) error
+	// InstallOrUpdate inserts the row when absent and otherwise reconciles it with d, as [InstallOutcome] describes.
 	InstallOrUpdate(ctx context.Context, d DesiredState) (InstallResult, error)
+	// GetDesired returns the row, [ErrNoDesiredRow], or the SQL error.
 	GetDesired(ctx context.Context, module string) (DesiredState, error)
+	// ListDesired returns every row, ordered by module name.
 	ListDesired(ctx context.Context) ([]DesiredState, error)
+	// SetEnabled toggles enabled without bumping generation.
 	SetEnabled(ctx context.Context, module string, enabled bool) error
+	// BumpGeneration increments desired_generation and returns it.
 	BumpGeneration(ctx context.Context, module string) (uint64, error)
+	// SetEffectiveGrants replaces the grant set and bumps generation.
 	SetEffectiveGrants(ctx context.Context, module string, grants []access.Permission) (uint64, error)
+	// RemoveEffectiveGrants removes grants from the set and bumps generation. It refuses an empty grants.
 	RemoveEffectiveGrants(ctx context.Context, module string, grants []access.Permission) (uint64, error)
+	// SetMigrationsAppliedAt records when migrations finished; nil clears.
 	SetMigrationsAppliedAt(ctx context.Context, module string, at *time.Time) error
+	// RecordHeartbeat upserts a replica heartbeat row stamped now.
 	RecordHeartbeat(ctx context.Context, module, replicaID string, observedGen uint64, phase string) error
+	// LiveReplicas returns heartbeat rows newer than ttl.
 	LiveReplicas(ctx context.Context, module string, ttl time.Duration) ([]ReplicaHeartbeat, error)
+	// DeleteHeartbeat removes a replica's heartbeat row.
 	DeleteHeartbeat(ctx context.Context, module, replicaID string) error
 }
 

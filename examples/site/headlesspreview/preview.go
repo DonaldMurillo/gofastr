@@ -7,9 +7,15 @@ import (
 )
 
 func Wrap(child render.HTML) render.HTML { return Style.Scope(html.Div(html.DivConfig{}, child)) }
+
+// Row arranges inline preview controls without inserting a nested kit
+// [data-cui-comp] boundary that would stop the owned @scope.
 func Row(children ...render.HTML) render.HTML {
 	return html.Div(html.DivConfig{Class: Style.OvRow()}, children...)
 }
+
+// Stack arranges vertical preview blocks without inserting a nested kit
+// [data-cui-comp] boundary that would stop the owned @scope.
 func Stack(children ...render.HTML) render.HTML {
 	return html.Div(html.DivConfig{Class: Style.OvStack()}, children...)
 }

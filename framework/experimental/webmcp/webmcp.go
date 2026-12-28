@@ -44,19 +44,24 @@ var toolNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // Tool declares one WebMCP tool and the same-origin endpoint its execute() calls.
 type Tool struct {
-	Name                 string          `json:"name"`
-	Group                string          `json:"group,omitempty"`
-	Title                string          `json:"title,omitempty"`
-	Description          string          `json:"description"`
-	InputSchema          json.RawMessage `json:"inputSchema"`
-	Examples             []Example       `json:"examples,omitempty"`
-	OutputSchema         json.RawMessage `json:"outputSchema,omitempty"`
-	Method               string          `json:"method"`
-	Path                 string          `json:"path"`
-	ReadOnlyHint         bool            `json:"readOnlyHint,omitempty"`
-	UntrustedContentHint bool            `json:"untrustedContentHint,omitempty"`
-	ConsequentialHint    bool            `json:"consequentialHint,omitempty"`
-	Debugging            bool            `json:"debugging,omitempty"`
+	Name string `json:"name"`
+	// Group names the Host.Group the tool belongs to; it is metadata only.
+	Group string `json:"group,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Description tells the agent what the tool does; it is required.
+	Description string `json:"description"`
+	// InputSchema is a JSON Schema object; it defaults to an empty object schema.
+	InputSchema  json.RawMessage `json:"inputSchema"`
+	Examples     []Example       `json:"examples,omitempty"`
+	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
+	// Method is GET, POST, PUT, PATCH or DELETE; it defaults to POST.
+	Method string `json:"method"`
+	// Path is the endpoint's same-origin absolute path; a query is allowed.
+	Path                 string `json:"path"`
+	ReadOnlyHint         bool   `json:"readOnlyHint,omitempty"`
+	UntrustedContentHint bool   `json:"untrustedContentHint,omitempty"`
+	ConsequentialHint    bool   `json:"consequentialHint,omitempty"`
+	Debugging            bool   `json:"debugging,omitempty"`
 }
 
 // ScriptRegistrar puts the bridge script on every full-page render; *uihost.UIHost satisfies it.

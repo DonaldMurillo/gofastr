@@ -218,7 +218,7 @@ func checkFoldedKeysNoAlias(t *testing.T, ls *upload.LocalStorage, keyA, keyB st
 	if err := ls.Save(ctx, keyA, strings.NewReader("USER-A-SECRET-CONTENT")); err != nil {
 		t.Fatalf("save %q: %v", keyA, err)
 	}
-	_ = ls.Save(ctx, keyB, strings.NewReader("USER-B-CONTENT"))
+	mustOK(t, ls.Save(ctx, keyB, strings.NewReader("USER-B-CONTENT")))
 	rc, err := ls.Get(ctx, keyA)
 	if err != nil {
 		t.Fatalf("get %q: %v", keyA, err)
@@ -233,9 +233,9 @@ func checkFoldedKeysNoAlias(t *testing.T, ls *upload.LocalStorage, keyA, keyB st
 func TestFoldedKeysDoNotAlias(t *testing.T) {
 	base := t.TempDir()
 	ls := teststorage.New(t, base)
-	_ = os.WriteFile(filepath.Join(base, "red-probe-A"), []byte("x"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(base, "red-probe-A"), []byte("x"), 0o600))
 	_, errCase := os.Stat(filepath.Join(base, "red-probe-a"))
-	_ = os.WriteFile(filepath.Join(base, "caf\u00e9-red.txt"), []byte("x"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(base, "caf\u00e9-red.txt"), []byte("x"), 0o600))
 	_, errNorm := os.Stat(filepath.Join(base, "cafe\u0301-red.txt"))
 	if errCase != nil && errNorm != nil {
 		t.Skip("filesystem is case- and normalization-sensitive")
@@ -437,5 +437,12 @@ func TestResolveUnderRootTerminatesAtVolumeRoot(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatalf("ResolveUnderRoot(%q, %q) hung walking past volume root", base, outside)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

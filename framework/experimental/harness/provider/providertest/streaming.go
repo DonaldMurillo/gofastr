@@ -47,6 +47,10 @@ func CaptureChatServer(t testing.TB, headerNames ...string) (string, *CapturedCh
 	t.Cleanup(srv.Close)
 	return srv.URL, got
 }
+
+// AssertChatRequestBody checks the wire shape every provider adapter
+// must send: the request's model, streaming mode, the system prompt as
+// the first message, and the user text block as a user message.
 func AssertChatRequestBody(t testing.TB, body RequestBody) {
 	t.Helper()
 	if body.Model != "m" || !body.Stream || len(body.Messages) != 2 ||
@@ -66,6 +70,8 @@ func AssertChatHTTPError401(t testing.TB, newProvider func(baseURL string) provi
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// DecodeRequestBody reads r into a RequestBody, failing t on error.
 func DecodeRequestBody(t testing.TB, r io.Reader) RequestBody {
 	t.Helper()
 	raw, err := io.ReadAll(r)
@@ -85,6 +91,8 @@ func DecodeRequestBody(t testing.TB, r io.Reader) RequestBody {
 func StopUsageSSE(prompt, completion int) string {
 	return fmt.Sprintf("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}\n\ndata: [DONE]\n\n", prompt, completion)
 }
+
+// AssertStreamingParse checks the text, stop and usage events a provider streams from a scripted SSE body.
 func AssertStreamingParse(t testing.TB, newProvider func(baseURL string) provider.Provider) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

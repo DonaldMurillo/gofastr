@@ -692,12 +692,12 @@ func TestLoadSnapshot_Variants(t *testing.T) {
 		t.Error("expected read error for dir path")
 	}
 	bad := filepath.Join(dir, "bad.json")
-	_ = os.WriteFile(bad, []byte("{not json"), 0o644)
+	mustOK(t, os.WriteFile(bad, []byte("{not json"), 0o644))
 	if _, err := LoadSnapshot(bad); err == nil {
 		t.Error("expected JSON parse error")
 	}
 	empty := filepath.Join(dir, "empty.json")
-	_ = os.WriteFile(empty, []byte(`{}`), 0o644)
+	mustOK(t, os.WriteFile(empty, []byte(`{}`), 0o644))
 	if s, err := LoadSnapshot(empty); err != nil || s.Tables == nil {
 		t.Fatalf("null tables not normalized: %+v %v", s, err)
 	}
@@ -1874,7 +1874,7 @@ func TestRoutineDownOnlyMattersWhenNew(t *testing.T) {
 
 func TestRoutinesAtFSRoot(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "totals.sql"), []byte("SELECT 1"), 0o600)
+	mustOK(t, os.WriteFile(filepath.Join(dir, "totals.sql"), []byte("SELECT 1"), 0o600))
 	for name, fsys := range map[string]fs.FS{"map": makeFS(map[string]string{"totals.sql": "SELECT 1"}), "disk": os.DirFS(dir)} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := RoutinesFS(fsys, "."); err != nil || len(got) != 1 || got[0].Name != "totals" || got[0].Up != "SELECT 1" {
@@ -1978,7 +1978,7 @@ func TestGenerateMigrationFileCountsBareNumbers(t *testing.T) {
 	for _, hand := range []string{"0007.sql", "0007-backfill.sql", "7.backfill.sql"} {
 		t.Run(hand, func(t *testing.T) {
 			opts := MigrationFileOptions{MigrationsDir: t.TempDir(), Dialect: DialectSQLite}
-			_ = os.WriteFile(filepath.Join(opts.MigrationsDir, hand), []byte("-- +migrate Version 7\n-- +migrate Up\nCREATE TABLE hand_written (n INTEGER);\n"), 0o644)
+			mustOK(t, os.WriteFile(filepath.Join(opts.MigrationsDir, hand), []byte("-- +migrate Version 7\n-- +migrate Up\nCREATE TABLE hand_written (n INTEGER);\n"), 0o644))
 			if path, err := GenerateMigrationFile(Plan{Registry: blogReg(nil)}, "initial", opts); err != nil || filepath.Base(path) != "0008_initial.sql" {
 				t.Fatalf("generated %q (%v) beside %s", path, err, hand)
 			}
@@ -2057,7 +2057,7 @@ func TestNextMigrationVersion(t *testing.T) {
 		t.Fatalf("empty dir = %d, want 1", v)
 	}
 	for _, name := range []string{"0001_a.sql", "0002_b.sql", "notes.txt", "0007_c.sql"} {
-		_ = os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644)
+		mustOK(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644))
 	}
 	if v := nextMigrationVersion(dir); v != 8 {
 		t.Fatalf("after 0007 = %d, want 8", v)
@@ -2088,9 +2088,9 @@ func TestGenerateMigrationFileRefusesPlantedNextFile(t *testing.T) {
 		t.Skip("os.Symlink needs developer mode on windows")
 	}
 	migrations := filepath.Join(t.TempDir(), "migrations")
-	_ = os.MkdirAll(migrations, 0o755)
+	mustOK(t, os.MkdirAll(migrations, 0o755))
 	sentinel := filepath.Join(t.TempDir(), "sentinel.txt")
-	_ = os.WriteFile(sentinel, []byte("SENTINEL"), 0o644)
+	mustOK(t, os.WriteFile(sentinel, []byte("SENTINEL"), 0o644))
 	afterVersionScan = func(d, filename string) {
 		if d == migrations && filename == "0001_initial.sql" {
 			if err := os.Symlink(sentinel, filepath.Join(d, filename)); err != nil {
@@ -2111,14 +2111,14 @@ func TestGenerateMigrationFileRefusesPlantedNextFile(t *testing.T) {
 func TestGenFileRerunAfterSnapshotFail(t *testing.T) {
 	dir := t.TempDir()
 	migrations, snapDir := filepath.Join(dir, "migrations"), filepath.Join(dir, "snap")
-	_ = os.MkdirAll(migrations, 0o755)
+	mustOK(t, os.MkdirAll(migrations, 0o755))
 	opts := MigrationFileOptions{MigrationsDir: migrations, SnapshotPath: filepath.Join(snapDir, "schema.snapshot.json"), Dialect: DialectSQLite}
 	reg := blogReg(nil)
 	if path1, err := GenerateMigrationFile(Plan{Registry: reg}, "initial", opts); err == nil || !strings.Contains(err.Error(), "snapshot update failed") {
 		t.Fatalf("call 1 = (%q, %v)", path1, err)
 	}
 	first := readGeneratedFile(t, filepath.Join(migrations, "0001_initial.sql"))
-	_ = os.MkdirAll(snapDir, 0o755)
+	mustOK(t, os.MkdirAll(snapDir, 0o755))
 	path2, err := GenerateMigrationFile(Plan{Registry: reg}, "initial", opts)
 	if err != nil {
 		t.Fatalf("call 2: %v", err)
@@ -2429,5 +2429,12 @@ func TestSnapshotValidatesNameLine(t *testing.T) {
 	}
 	if content, err := RenderMigrationFileChecked(7, "add_email", "SELECT 1;", ""); err != nil || !strings.Contains(content, "-- +migrate Name add_email\n") {
 		t.Fatalf("benign name failed: %q, %v", content, err)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

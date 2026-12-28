@@ -1,3 +1,4 @@
+// Package docpage is the GoFastr site's article shell.
 package docpage
 
 import (
@@ -14,7 +15,10 @@ type Config struct {
 	Crumbs      []ui.Crumb
 	CrumbsLabel string
 	Pager       *PagerConfig
-	Framed      bool
+	// Framed says the page sits in an app frame (ui.ContentRow with a
+	// Sidebar) whose content area already pads by the gutter; the shell
+	// then adds no inline gutter of its own.
+	Framed bool
 }
 
 func Render(cfg Config, body ...render.HTML) render.HTML {
@@ -35,7 +39,12 @@ func Render(cfg Config, body ...render.HTML) render.HTML {
 }
 
 type LayerConfig struct {
-	Nav, Crumbs, Body, Pager, Rail render.HTML
+	Nav render.HTML
+	// Crumbs is the cell above the body, filled with Crumbs(...). An empty cell (an unfilled outlet) takes no room.
+	Crumbs render.HTML
+	Body   render.HTML
+	Pager  render.HTML
+	Rail   render.HTML
 }
 
 // LayerNodeConfig is [LayerConfig] with streamed cells.
@@ -65,7 +74,11 @@ func Crumbs(ctx context.Context, label string, items []ui.Crumb) render.HTML {
 type PagerConfig struct {
 	PrevHref, PrevLabel string
 	NextHref, NextLabel string
-	PrevDir, NextDir    string
+
+	// PrevDir and NextDir are the small direction labels; they default to "← Previous" and "Next →".
+	PrevDir string
+	// PrevDir and NextDir are the small direction labels; they default to "← Previous" and "Next →".
+	NextDir string
 }
 
 func Pager(cfg PagerConfig) render.HTML {

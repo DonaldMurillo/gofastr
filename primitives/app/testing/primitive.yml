@@ -22,6 +22,10 @@ invariants:
     rule: TestHarness runs InitPlugins before it returns, so plugin and battery wiring is in place for the first request.
     enforced_by:
       - test: framework.TestSweepServeHarnessInitializesPlugins
+  - id: test-requests-carry-their-length
+    rule: TestApp Post and Put send the body as JSON with its ContentLength set, as a real client does.
+    enforced_by:
+      - test: framework.TestTestAppPostSendsItsLength
   - id: harness-fails-on-retired-markup
     rule: A harness response carrying retired markup fails the test, on full pages, nav partials and island responses alike.
     enforced_by:

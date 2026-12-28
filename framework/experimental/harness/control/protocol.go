@@ -90,6 +90,7 @@ const (
 	DecisionDeny  Decision = "deny"
 )
 
+// PermitScope describes how broadly an "allow" decision applies.
 type PermitScope string
 
 const (
@@ -97,13 +98,15 @@ const (
 	ScopeArgvGlob    PermitScope = "argv_glob"
 	ScopeTool        PermitScope = "tool"
 	ScopeSessionWide PermitScope = "session"
-	ScopeAlways      PermitScope = "always"
+	// ScopeAlways persists the rule so later harness runs honor it without asking.
+	ScopeAlways PermitScope = "always"
 )
 
 type SendInput struct {
 	SessionID ids.SessionID  `json:"sessionId"`
 	Content   []ContentBlock `json:"content"`
-	Wait      string         `json:"wait,omitempty"`
+	// Wait is "" or "none" to return at once, "turn" to block until TurnEnded.
+	Wait string `json:"wait,omitempty"`
 }
 type CancelTurn struct {
 	SessionID ids.SessionID `json:"sessionId"`
@@ -115,8 +118,9 @@ type AnswerPermission struct {
 	Scope     PermitScope   `json:"scope,omitempty"`
 }
 type CreateSession struct {
-	Profile string     `json:"profile"`
-	Resume  *ids.LogID `json:"resume,omitempty"`
+	Profile string `json:"profile"`
+	// Resume, when non-nil, attaches the new run to an existing log.
+	Resume *ids.LogID `json:"resume,omitempty"`
 }
 type AttachSession struct {
 	SessionID ids.SessionID `json:"sessionId"`
@@ -168,6 +172,8 @@ type Event interface {
 	isEvent()
 	EventKind() string
 }
+
+// EventEnvelope is the event JSON every transport carries inside its own framing.
 type EventEnvelope struct {
 	ID         uint64          `json:"id"`
 	Kind       string          `json:"kind"`
@@ -175,7 +181,8 @@ type EventEnvelope struct {
 	Originator ids.ClientID    `json:"originator,omitempty"`
 	TS         time.Time       `json:"ts"`
 	Payload    json.RawMessage `json:"payload"`
-	SubAgent   string          `json:"subAgent,omitempty"`
+	// SubAgent names the sub-agent run that published the event; empty for the session's own.
+	SubAgent string `json:"subAgent,omitempty"`
 }
 type TextDelta struct {
 	Text string `json:"text"`
@@ -208,6 +215,7 @@ type TurnEnded struct {
 	Reason string `json:"reason"`
 }
 
+// Failed reports whether the turn ended without the model's answer: as error, cancelled, empty or iteration_limit.
 func (e TurnEnded) Failed() bool {
 	return slices.Contains([]string{"error", "cancelled", "empty", "iteration_limit"}, e.Reason)
 }
@@ -346,6 +354,8 @@ func init() {
 
 func AllCommandKinds() []string { return slices.Clone(commandKinds) }
 func AllEventKinds() []string   { return slices.Clone(eventKinds) }
+
+// CommandSession returns the session cmd targets; ok is false for a command that names none, CreateSession.
 func CommandSession(cmd Command) (ids.SessionID, bool) {
 	if v := reflect.ValueOf(cmd); v.IsValid() && v.Kind() == reflect.Struct {
 		if f := v.FieldByName("SessionID"); f.IsValid() {
@@ -377,6 +387,7 @@ type commandEnvelope struct {
 	Body json.RawMessage `json:"body"`
 }
 
+// MarshalCommand encodes a Command to JSON with a "kind" discriminator.
 func MarshalCommand(c Command) ([]byte, error) {
 	body, err := json.Marshal(c)
 	if err != nil {
@@ -400,6 +411,8 @@ func decodeKind[T any](types map[string]reflect.Type, kind, label string, raw []
 	err := decode(raw, ptr.Interface())
 	return ptr.Elem().Interface().(T), err
 }
+
+// UnmarshalCommand decodes a wire envelope into a typed Command; an unknown kind errors.
 func UnmarshalCommand(data []byte) (Command, error) {
 	var env commandEnvelope
 	if err := unmarshalCommandBody(data, &env); err != nil {
@@ -414,6 +427,8 @@ func EncodeEvent(id uint64, e Event, session ids.SessionID, originator ids.Clien
 	}
 	return EventEnvelope{ID: id, Kind: e.EventKind(), Session: session, Originator: originator, TS: ts, Payload: payload}, nil
 }
+
+// DecodeEvent decodes an envelope's typed payload; an unknown kind errors.
 func DecodeEvent(env EventEnvelope) (Event, error) {
 	return decodeKind[Event](eventTypes, env.Kind, "event", env.Payload, json.Unmarshal)
 }

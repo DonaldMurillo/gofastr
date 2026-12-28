@@ -175,7 +175,7 @@ func TestParamsDuplicateKeysRefused(t *testing.T) {
 	t.Run("tools/call duplicate name", checkDupToolCall)
 	t.Run("tools/call case-folded name", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("t_open", "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+		mustOK(t, s.RegisterTool("t_open", "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 		raw := `{"name":"t_open","Name":"t_open"}`
 		expectRefusedParams(t, "tools/call", raw, callRawParams(s, "tools/call", raw))
 	})
@@ -198,7 +198,7 @@ func TestParamsDuplicateKeysRefused(t *testing.T) {
 	t.Run("tools/list duplicate cursor", func(t *testing.T) {
 		s := NewServer()
 		for i := range defaultListPageSize + 5 {
-			_ = s.RegisterTool(fmt.Sprintf("t_%03d", i), "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+			mustOK(t, s.RegisterTool(fmt.Sprintf("t_%03d", i), "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 		}
 		lr, _ := callRawParams(s, "tools/list", `{}`).Result.(toolsListResult)
 		if lr.NextCursor == "" {
@@ -209,7 +209,7 @@ func TestParamsDuplicateKeysRefused(t *testing.T) {
 	})
 	t.Run("every method refuses duplicate params", func(t *testing.T) {
 		s := NewServer()
-		_ = s.RegisterTool("t", "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+		mustOK(t, s.RegisterTool("t", "d", map[string]any{"type": "object"}, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 		raw := `{"cursor":"a","cursor":"b"}`
 		for _, method := range []string{"tools/list", "resources/list", "resources/templates/list", "prompts/list", "initialize"} {
 			expectRefusedParams(t, method, raw, callRawParams(s, method, raw))
@@ -263,7 +263,7 @@ func TestValidateToolArgumentsMatchesToolsCall(t *testing.T) {
 		},
 	}
 	s := NewServer()
-	_ = s.RegisterTool("t", "", schema, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+	mustOK(t, s.RegisterTool("t", "", schema, func(context.Context, map[string]any) (any, error) { return "ok", nil }))
 	for name, c := range map[string]struct {
 		args   map[string]any
 		refuse bool
@@ -287,8 +287,8 @@ func TestValidateToolArgumentsMatchesToolsCall(t *testing.T) {
 
 func TestToolsCallRefusesNullArguments(t *testing.T) {
 	s, calls := NewServer(), 0
-	_ = s.RegisterTool("t", "", map[string]any{"type": "object", "properties": map[string]any{}},
-		func(context.Context, map[string]any) (any, error) { calls++; return "ok", nil })
+	mustOK(t, s.RegisterTool("t", "", map[string]any{"type": "object", "properties": map[string]any{}},
+		func(context.Context, map[string]any) (any, error) { calls++; return "ok", nil }))
 	if r := callRawParams(s, "tools/call", `{"name":"t","arguments":null}`); r.Error == nil || r.Error.Code != ErrInvalidParams || calls != 0 {
 		t.Errorf("null arguments: err=%v calls=%d", r.Error, calls)
 	}
@@ -408,8 +408,8 @@ func TestToolCallArgsSchemaKeywords(t *testing.T) {
 
 func TestToolCallArgsInProcessChokepoint(t *testing.T) {
 	s, ran := NewServer(), false
-	_ = s.RegisterTool("ip", "d", map[string]any{"type": "object", "properties": map[string]any{"limit": map[string]any{"type": "integer"}}},
-		func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil })
+	mustOK(t, s.RegisterTool("ip", "d", map[string]any{"type": "object", "properties": map[string]any{"limit": map[string]any{"type": "integer"}}},
+		func(context.Context, map[string]any) (any, error) { ran = true; return "ok", nil }))
 	if _, err := s.CallTool(context.Background(), "ip", map[string]any{"limit": "50"}); err == nil || ran {
 		t.Fatalf("SECURITY: [tool-args] CallTool skipped validation: err=%v ran=%v", err, ran)
 	}
@@ -507,7 +507,7 @@ func TestPromptMessagesNeverNull(t *testing.T) {
 
 func TestCallToolForRunsServerGate(t *testing.T) {
 	s, ran := NewServer(), 0
-	_ = s.RegisterTool("t", "d", nil, func(context.Context, map[string]any) (any, error) { ran++; return "ok", nil })
+	mustOK(t, s.RegisterTool("t", "d", nil, func(context.Context, map[string]any) (any, error) { ran++; return "ok", nil }))
 	s.SetGate(func(context.Context) error { return errors.New("closed") })
 	_, err := s.CallToolFor(context.Background(), "t", nil)
 	if rpcErr, ok := err.(*RPCError); !ok || rpcErr.Code != ErrInvalidParams || rpcErr.Message != "closed" || ran != 0 {
@@ -521,7 +521,7 @@ func TestCallToolForRunsServerGate(t *testing.T) {
 
 func TestHasToolSeesGatedTools(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("hidden_tool", "d", nil, func(context.Context, map[string]any) (any, error) { return nil, nil })
+	mustOK(t, s.RegisterTool("hidden_tool", "d", nil, func(context.Context, map[string]any) (any, error) { return nil, nil }))
 	s.SetCallGate(func(string) error { return context.Canceled })
 	if len(s.ListTools()) != 0 || !s.HasTool("hidden_tool") || s.HasTool("absent_tool") {
 		t.Fatalf("ListTools=%d HasTool(hidden)=%v HasTool(absent)=%v", len(s.ListTools()), s.HasTool("hidden_tool"), s.HasTool("absent_tool"))
@@ -530,7 +530,7 @@ func TestHasToolSeesGatedTools(t *testing.T) {
 
 func TestEmptyListsAreArrays(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("hidden", "", nil, func(context.Context, map[string]any) (any, error) { return nil, nil })
+	mustOK(t, s.RegisterTool("hidden", "", nil, func(context.Context, map[string]any) (any, error) { return nil, nil }))
 	s.SetCallGate(func(string) error { return errors.New("no") })
 	for _, method := range []string{"tools/list", "prompts/list", "resources/list", "resources/templates/list"} {
 		body := postRPC(s, `{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`).Body.String()
@@ -996,12 +996,12 @@ func TestServeStdioReturnsWriteError(t *testing.T) {
 func TestStdioEnvelopeAmbiguityRefused(t *testing.T) {
 	var execs atomic.Int32
 	s := NewServer()
-	_ = s.RegisterTool("t", "records args", map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}},
+	mustOK(t, s.RegisterTool("t", "records args", map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}},
 		func(_ context.Context, p map[string]any) (any, error) {
 			execs.Add(1)
 			name, _ := p["name"].(string)
 			return "ran:" + name, nil
-		})
+		}))
 	shapes := []struct{ name, line string }{
 		{"duplicate method", `{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"ping","params":{"name":"t","arguments":{"name":"first"}}}`},
 		{"case-folded params", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t","arguments":{"name":"first"}},"Params":{"name":"t","arguments":{"name":"smuggled"}}}`},
@@ -1034,9 +1034,9 @@ func TestStdioEnvelopeAmbiguityRefused(t *testing.T) {
 
 func TestUnencodableResponseAnswered(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("nan", "", nil, func(context.Context, map[string]any) (any, error) {
+	mustOK(t, s.RegisterTool("nan", "", nil, func(context.Context, map[string]any) (any, error) {
 		return []Content{{Type: "text", Text: "x", Meta: map[string]any{"score": math.NaN()}}}, nil
-	})
+	}))
 	const call = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nan"}}`
 	assertInternal := func(t *testing.T, label, body string) {
 		t.Helper()
@@ -1216,7 +1216,7 @@ func TestTransportSmugglingNeverSkipsGate(t *testing.T) {
 	var calls atomic.Int32
 	s := NewServer()
 	s.SetGate(requireUser)
-	_ = s.RegisterTool("secret", "Secret", nil, func(context.Context, map[string]any) (any, error) { calls.Add(1); return "pwned", nil })
+	mustOK(t, s.RegisterTool("secret", "Secret", nil, func(context.Context, map[string]any) (any, error) { calls.Add(1); return "pwned", nil }))
 	sse := s.ServeSSE("/mcp")
 	for _, tc := range []struct{ name, body string }{
 		{"batch", `[{"jsonrpc":"2.0","id":1,"method":"initialize"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"secret"}}]`},
@@ -1415,7 +1415,7 @@ func TestPing(t *testing.T) {
 
 func TestInitialize_KeepsToolsListWorking(t *testing.T) {
 	s := NewServer()
-	_ = s.RegisterTool("ping", "pong", nil, func(context.Context, map[string]any) (any, error) { return "pong", nil })
+	mustOK(t, s.RegisterTool("ping", "pong", nil, func(context.Context, map[string]any) (any, error) { return "pong", nil }))
 	if list := s.HandleRequest(context.Background(), Request{JSONRPC: "2.0", ID: 1, Method: "tools/list"}); list.Error != nil {
 		t.Fatalf("tools/list=%v", list.Error)
 	}
@@ -1518,7 +1518,7 @@ func subscriptionID(m map[string]any) any {
 func listenServer(t *testing.T) (*Server, *httptest.Server) {
 	t.Helper()
 	s := modernServer(t)
-	_ = s.RegisterResource("r://b", "b", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{Text: "b"}, nil })
+	mustOK(t, s.RegisterResource("r://b", "b", "text/plain", func(context.Context) (ResourceContents, error) { return ResourceContents{Text: "b"}, nil }))
 	srv := httptest.NewServer(s.ServeSSE("/mcp"))
 	t.Cleanup(srv.Close)
 	return s, srv
@@ -1598,9 +1598,9 @@ func TestListenFiltersAndTags(t *testing.T) {
 
 func TestListenHonorsResourceGate(t *testing.T) {
 	s := modernServer(t)
-	_ = s.RegisterResource("r://secret", "s", "text/plain",
+	mustOK(t, s.RegisterResource("r://secret", "s", "text/plain",
 		func(context.Context) (ResourceContents, error) { return ResourceContents{Text: "s"}, nil },
-		WithResourceGate(func(context.Context) error { return errors.New("no") }))
+		WithResourceGate(func(context.Context) error { return errors.New("no") })))
 	srv := httptest.NewServer(s.ServeSSE("/mcp"))
 	t.Cleanup(srv.Close)
 	ls := openListen(t, srv.URL, listenBody(`1`, `{"toolsListChanged":true,"resourceSubscriptions":["r://secret"]}`))

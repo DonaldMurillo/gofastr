@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 // Decision is what the engine does with a tool call.
@@ -36,19 +37,32 @@ func (d Decision) String() string {
 type (
 	// Rule maps a tool call to a Decision.
 	Rule struct {
-		Tool     string
+		// Tool is the tool name, or "*" for any.
+		Tool string
+		// ArgvGlob is the call's argv summary (the Bash command, or "Read:<path>" and the like); empty matches any.
 		ArgvGlob string
-		Glob     bool `json:",omitempty"`
-		Action   Decision
-		Dir      string `json:",omitempty"`
+		// Glob makes ArgvGlob a filepath.Match pattern instead of a literal.
+		Glob bool `json:",omitempty"`
+		// Action is the Decision when the rule matches.
+		Action Decision
+		// Dir is the working directory a persistent rule was granted in and applies in; other rules ignore it.
+		Dir string `json:",omitempty"`
 	}
 	// Engine decides tool calls; it is safe for concurrent use.
 	Engine struct {
 		mu                            sync.RWMutex
 		profileRules, persistentRules []Rule
 		sessionRules                  map[ids.SessionID][]Rule
-		PersistencePath, WorkingDir   string
-		QuietMode, StrictPermissions  bool
+
+		// PersistencePath is the JSON file holding the "Allow always" rules; empty keeps them in memory.
+		PersistencePath string
+		// WorkingDir is the sessions' working directory, stamped on persistent rules and bounding quiet mode.
+		WorkingDir string
+
+		// QuietMode allows read-only calls on the preset's allow-list whose paths stay under WorkingDir.
+		QuietMode bool
+		// StrictPermissions asks for every call no rule decides, QuietMode notwithstanding.
+		StrictPermissions bool
 	}
 	// PresetFile is the JSON form of a profile's permission preset.
 	PresetFile struct {
@@ -120,6 +134,8 @@ func (e *Engine) ListSessionRules(session ids.SessionID) []Rule {
 	defer e.mu.RUnlock()
 	return slices.Clone(e.sessionRules[session])
 }
+
+// RevokeSessionRule removes session's rule at index; an index out of range does nothing.
 func (e *Engine) RevokeSessionRule(session ids.SessionID, index int) {
 	e.mu.Lock()
 	if src := e.sessionRules[session]; index >= 0 && index < len(src) {
@@ -137,6 +153,8 @@ func AnswerToRule(toolName, argvSummary string, ans control.AnswerPermission) (R
 	}
 	return Rule{}, false
 }
+
+// AnswerToRuleWithPersist is AnswerToRule plus ScopeAlways, which returns a literal rule and true for persist.
 func AnswerToRuleWithPersist(toolName, argvSummary string, ans control.AnswerPermission) (Rule, bool, bool) {
 	r := Rule{Tool: toolName, Action: controlActions[ans.Decision]}
 	switch ans.Scope {
@@ -163,6 +181,8 @@ func LoadPreset(path string) (*PresetFile, error) {
 	pf.SchemaVersion = cmp.Or(pf.SchemaVersion, 1)
 	return &pf, nil
 }
+
+// SavePreset writes pf to path owner-only through a temporary file and a rename, its rules sorted by Tool and ArgvGlob.
 func SavePreset(path string, pf *PresetFile) error {
 	pf.SchemaVersion = cmp.Or(pf.SchemaVersion, 1)
 	sortRules(pf.Rules)
@@ -183,6 +203,8 @@ func (e *Engine) LoadPersistentRules() error {
 	e.mu.Unlock()
 	return nil
 }
+
+// AddPersistentRule adds r, stamped with WorkingDir when it names no Dir, and saves the list; a failed save still keeps r in memory.
 func (e *Engine) AddPersistentRule(r Rule) error {
 	e.mu.Lock()
 	r.Dir = cmp.Or(r.Dir, e.WorkingDir)
@@ -235,6 +257,8 @@ func (e *Engine) Promote(presetPath string, session ids.SessionID, index int) (R
 	}
 	return rule, nil
 }
+
+// PromoteByDescription promotes the session rule named "Tool" or "Tool:ArgvGlob".
 func (e *Engine) PromoteByDescription(presetPath string, session ids.SessionID, desc string) (Rule, error) {
 	tool, argv, _ := strings.Cut(desc, ":")
 	if tool == "" {
@@ -311,30 +335,37 @@ func upsertRule(rules *[]Rule, r Rule) bool {
 
 // ArgvSummary spells a tool call as the string permission rules match, prompts show and quiet mode parses.
 func ArgvSummary(toolName string, args []byte) string {
-	var a struct {
-		Path, Pattern, Root, Glob, URL, Cmd, Cwd string
-		Env                                      map[string]string
-	}
-	if len(args) == 0 || json.Unmarshal(args, &a) != nil {
-		return toolName
-	}
 	var val string
 	switch toolName {
 	case "Bash":
+		a := decodeArgs[struct {
+			Cmd, Cwd string
+			Env      map[string]string
+		}](args)
 		return bashArgvSummary(a.Cmd, a.Cwd, a.Env)
 	case "Read", "Write", "Edit", "Ls":
-		val = a.Path
+		val = decodeArgs[struct{ Path string }](args).Path
 	case "Glob":
+		a := decodeArgs[struct{ Pattern, Root string }](args)
 		val = searchSummary(a.Pattern, "--root", a.Root)
 	case "Grep":
+		a := decodeArgs[struct{ Pattern, Path, Glob string }](args)
 		val = searchSummary(a.Pattern, "--path", a.Path, "--glob", a.Glob)
 	case "WebFetch":
-		val = a.URL
+		val = decodeArgs[struct{ URL string }](args).URL
 	}
 	if val != "" {
 		return toolName + ":" + val
 	}
 	return toolName
+}
+
+func decodeArgs[T any](args []byte) T {
+	var a, none T
+	if jsonexact.Unmarshal(args, &a) != nil {
+		return none
+	}
+	return a
 }
 
 func bashArgvSummary(cmd, cwd string, env map[string]string) string {

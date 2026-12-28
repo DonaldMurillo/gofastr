@@ -702,7 +702,7 @@ func TestUIHostActionsEndpoint(t *testing.T) {
 
 func TestUIHost_PathTraversalBlocked(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "safe.txt"), []byte("ok"), 0644)
+	mustNilErr(t, os.WriteFile(filepath.Join(dir, "safe.txt"), []byte("ok"), 0644))
 	srv := httptest.NewServer(newBareHomeHost(WithStaticDir(dir)))
 	defer srv.Close()
 

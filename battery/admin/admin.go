@@ -35,36 +35,84 @@ import (
 
 // Config configures the Admin battery.
 type Config struct {
-	PathPrefix, Title, Logo        string
-	UI                             *entityui.UI
-	Entities                       []string
-	AllEntities                    bool
-	Themes                         []ui.ThemeChoice
-	Time                           browserzone.Display
-	Queue                          queue.Browsable
-	DB                             *sql.DB
-	AuditTable                     string
-	QueueListLimit, AuditListLimit int
-	SavedViews                     bool
-	SavedViewsTable                string
-	BulkJobs                       *BulkJobs
-	Authorize                      func(ctx context.Context) bool
-	AdminRole, LoginPath           string
-	SignOutPath                    string
-	Policy                         *access.RolePolicy
-	GrantStore                     *access.GrantStore
-	Auth                           *auth.AuthManager
-	EffectiveRoles                 func(ctx context.Context, userID string) []access.RoleWithOrigin
-	ProcessModules                 processModuleController
-	Pages                          []Page
-	Cards                          []Card
-	Metrics                        []Metric
-	Attention                      []Watch
-	DashboardNew                   string
-	Links                          []Link
-	Commands                       []ui.PaletteCommand
-	EmailPreviews                  []EmailPreview
-	Logger                         *slog.Logger
+
+	// PathPrefix is the URL prefix every admin page and route mounts under. Defaults to "/admin".
+	PathPrefix string
+	// Title is the product name in the sidebar and the page titles. Defaults to the localized "Admin".
+	Title string
+	// Logo is an image URL drawn beside Title in the sidebar. Empty draws Title's initial.
+	Logo string
+
+	// UI is the app's entity screens (App.EntityUI), required when the admin exposes any entity.
+	UI *entityui.UI
+	// Entities lists the entity names the admin exposes. Empty (the default) exposes none.
+	Entities []string
+	// AllEntities exposes every registered entity whose CRUD is on. Ignored when Entities is set.
+	AllEntities bool
+	// Themes are the looks the account page's Appearance card offers beside the light and dark toggle.
+	Themes []ui.ThemeChoice
+	// Time is how the admin's pages write times for a reader who chose
+	// nothing on the account page's Appearance card. The zero value is their
+	// browser's zone and their locale's clock.
+	Time browserzone.Display
+	// Queue is the job queue the Jobs page and the dashboard's failed jobs card read. Nil leaves both out.
+	Queue queue.Browsable
+	// DB holds the audit log and, with SavedViews, the saved views. Defaults to the app's DB.
+	DB *sql.DB
+	// AuditTable is the audit log table. Defaults to "audit_log".
+	AuditTable string
+
+	// QueueListLimit is the Jobs page's rows per page. Default 50.
+	QueueListLimit int
+	// AuditListLimit is the Audit log page's rows per page. Default 50.
+	AuditListLimit int
+
+	// SavedViews enables the admin database's saved filters and columns, up to
+	// entityui.SavedViewCap named views per user, tenant and entity.
+	SavedViews bool
+	// SavedViewsTable is the saved views table, a lowercase identifier. Defaults to "admin_saved_views".
+	SavedViewsTable string
+	// BulkJobs runs bulk actions over more records than one request may touch;
+	// pass the same value to app.EntityUI's Extensions.Jobs.
+	BulkJobs *BulkJobs
+	// Authorize replaces the role check; the embed, token-scope and Decider refusals still run first.
+	Authorize func(ctx context.Context) bool
+
+	// AdminRole is the role the default check requires. Defaults to "admin".
+	AdminRole string
+	// LoginPath, when set, redirects a signed-out page request to LoginPath?next=<path and query> instead of a 401.
+	LoginPath string
+
+	// SignOutPath is where the account menu's Sign out posts. Defaults to Auth's logout route.
+	SignOutPath string
+	// Policy is the role policy the Roles page manages and the tier checks read.
+	Policy *access.RolePolicy
+	// GrantStore persists role grants; with Policy the Roles page grants and revokes.
+	GrantStore *access.GrantStore
+	// Auth backs the User roles page through its UserStore.
+	Auth *auth.AuthManager
+	// EffectiveRoles adds resolved roles, labeled by origin, to the User roles page.
+	EffectiveRoles func(ctx context.Context, userID string) []access.RoleWithOrigin
+	// ProcessModules is the supervisor the Modules page manages. Nil leaves the page out.
+	ProcessModules processModuleController
+	// Pages are the app's own admin pages, drawn in the shell.
+	Pages []Page
+	// Cards are the app's own dashboard cards.
+	Cards []Card
+	// Metrics are the dashboard strip's figures, at most six with a Queue's Failed jobs figure among them.
+	Metrics []Metric
+	// Attention are the list views the dashboard's Needs attention panel previews.
+	Attention []Watch
+	// DashboardNew names an exposed entity whose New button heads the dashboard.
+	DashboardNew string
+	// Links are extra sidebar links, each in a nav group.
+	Links []Link
+	// Commands are extra palette entries with fixed labels and URLs.
+	Commands []ui.PaletteCommand
+	// EmailPreviews are the mails the Emails page renders with sample data. Empty leaves the page out.
+	EmailPreviews []EmailPreview
+	// Logger receives what a handler cannot tell its caller, such as a failed audit write. Defaults to slog.Default().
+	Logger *slog.Logger
 }
 
 // Battery is the framework Battery implementation.

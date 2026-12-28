@@ -73,7 +73,8 @@ type SupervisorConfig struct {
 	CircuitThreshold  int                // crashes in CircuitWindow to open circuit (default 5)
 	CircuitWindow     time.Duration      // circuit breaker window (default 60s)
 	Now               func() time.Time   // clock (default time.Now)
-	Logf              func(format string, args ...any)
+	// Logf receives diagnostic lines; nil discards them.
+	Logf func(format string, args ...any)
 }
 
 func defaultDur(dst *time.Duration, fallback time.Duration) {
@@ -982,12 +983,15 @@ func (sl *moduleSlot) wireSpawnedPeer(seq uint64, child RunningChild, desired De
 	}
 	hostPeer.Start()
 	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	if sl.spawnSeq != seq {
+	current := sl.spawnSeq == seq
+	if current {
+		sl.peer, sl.liveGrants, sl.reverseClosed = hostPeer, desired.EffectiveGrants, reverseClosed
+	}
+	sl.mu.Unlock()
+	if !current {
 		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
 		return nil, errSpawnSuperseded
 	}
-	sl.peer, sl.liveGrants, sl.reverseClosed = hostPeer, desired.EffectiveGrants, reverseClosed
 	return hostPeer, nil
 }
 

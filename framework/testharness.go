@@ -124,12 +124,20 @@ func (ta *TestApp) Request(method, path string, body io.Reader) *TestRequest {
 }
 
 func (ta *TestApp) doRequest(method, path string, body any, headers map[string]string) *TestResponse {
-	tr := ta.Request(method, path, nil)
+	var r io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return &TestResponse{err: err}
+		}
+		r = bytes.NewReader(data)
+	}
+	tr := ta.Request(method, path, r)
+	if body != nil {
+		tr.WithHeader("Content-Type", "application/json")
+	}
 	for k, v := range headers {
 		tr.WithHeader(k, v)
-	}
-	if body != nil {
-		tr.WithBody(body)
 	}
 	return tr.Execute()
 }

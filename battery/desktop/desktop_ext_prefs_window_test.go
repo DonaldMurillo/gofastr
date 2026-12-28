@@ -427,8 +427,8 @@ func TestQuitReportsFinalStateWriteFailure(t *testing.T) {
 	app, d := wsApp(t, desktop.Config{Title: "S"}, t.TempDir(), nil)
 	stopErr := errors.New("stop hook failed")
 	app.OnStop(func() error {
-		_ = os.Mkdir(d.State().Path(), 0o700)
-		_ = d.State().Set("page.late", "saved")
+		mustOK(t, os.Mkdir(d.State().Path(), 0o700))
+		mustOK(t, d.State().Set("page.late", "saved"))
 		return stopErr
 	})
 	d.Shell().Quit()
@@ -886,8 +886,8 @@ func TestWindowStateFileIsOwnerOnly(t *testing.T) {
 
 func TestCorruptWindowStateFileIgnored(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(dir, "windowstate.test"), 0o700)
-	_ = os.WriteFile(filepath.Join(dir, "windowstate.test", "state.json"), []byte(`{"windows": {"main": {"fr`), 0o600)
+	mustOK(t, os.MkdirAll(filepath.Join(dir, "windowstate.test"), 0o700))
+	mustOK(t, os.WriteFile(filepath.Join(dir, "windowstate.test", "state.json"), []byte(`{"windows": {"main": {"fr`), 0o600))
 	var buf syncBuffer
 	app, d := wsApp(t, desktop.Config{Title: "WS", RememberWindows: true}, dir, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	h := desktoptest.Run(t, app, d)
@@ -899,9 +899,9 @@ func TestCorruptWindowStateFileIgnored(t *testing.T) {
 func TestTamperedStoredPathIsNotTheBootRedirect(t *testing.T) {
 	for _, bad := range []string{"//evil.example", "https://evil.example/", "/a/../b"} {
 		dir := t.TempDir()
-		_ = os.MkdirAll(filepath.Join(dir, "windowstate.test"), 0o700)
+		mustOK(t, os.MkdirAll(filepath.Join(dir, "windowstate.test"), 0o700))
 		state, _ := json.Marshal(map[string]any{"entries": map[string]any{"windows": map[string]any{"main": map[string]any{"path": bad}}}})
-		_ = os.WriteFile(filepath.Join(dir, "windowstate.test", "state.json"), state, 0o600)
+		mustOK(t, os.WriteFile(filepath.Join(dir, "windowstate.test", "state.json"), state, 0o600))
 		app, d := wsApp(t, desktop.Config{Title: "WS", RememberWindows: true}, dir, nil)
 		if got := desktoptest.Run(t, app, d).BootRedirect(); got != "/" {
 			t.Fatalf("stored path %q became %q", bad, got)
@@ -1124,5 +1124,12 @@ func TestOpenWindowRefusesBadStyle(t *testing.T) {
 	h, d := chromeApp(t, desktop.Config{Title: "Chrome"})
 	if _, err := d.OpenWindow(desktop.WindowSpec{Path: "/two", Style: desktop.WindowStyle{Material: "frosted"}}); err == nil || err.(*desktop.Error).Code != desktop.CodeInvalidInput || len(h.Shell.OpenWindowCalls()) != 0 {
 		t.Fatalf("OpenWindow = %v calls=%d", err, len(h.Shell.OpenWindowCalls()))
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

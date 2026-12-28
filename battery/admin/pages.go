@@ -24,15 +24,26 @@ import (
 
 // Page is one of the app's own admin pages, drawn in the shell behind the gate.
 type Page struct {
-	Path     string
-	Title    i18n.Phrase
+	// Path is the page's path under the admin, e.g. "/reports"; it may not take one of the admin's own paths.
+	Path string
+	// Title is the page title, its crumb and its nav and palette label.
+	Title i18n.Phrase
+	// TabTitle, when set, names the current view for the browser tab; an empty answer falls back to Title.
 	TabTitle func(ctx context.Context) string
-	Nav      *entity.EntityNav
-	Access   func(ctx context.Context) bool
-	Build    func(r *http.Request) (component.Component, error)
-	Part     func(r *http.Request) (component.Component, error)
-	Action   func(w http.ResponseWriter, r *http.Request)
-	NoCache  bool
+	// Nav places the page in the sidebar. Nil, or Hide, leaves it out of the sidebar but not the palette.
+	Nav *entity.EntityNav
+	// Access narrows who sees the page beyond the admin gate; a refused caller gets 403. Nil admits every admin.
+	Access func(ctx context.Context) bool
+	// Build draws the page body with the caller's own context, never the admin's elevation.
+	Build func(r *http.Request) (component.Component, error)
+	// Part, when set, draws the piece of the page a polled region refreshes, served alone at PagePartPath.
+	Part func(r *http.Request) (component.Component, error)
+	// Action, when set, handles POST requests at PageActionPath behind the
+	// admin gate, cross-site check and Access, without admin elevation.
+	Action func(w http.ResponseWriter, r *http.Request)
+	// NoCache disables the client router's per-tab screen cache for this page
+	// so every navigation fetches fresh server state.
+	NoCache bool
 }
 
 // PagePartPath is where the admin at prefix serves the Part of the page at pagePath.
@@ -47,17 +58,31 @@ func PageActionPath(prefix, pagePath string) string {
 
 // Card is one of the app's own dashboard cards.
 type Card struct {
-	Key    string
-	Title  i18n.Phrase
+	// Key names the card: a lowercase slug, unique among Cards.
+	Key string
+	// Title is the card's heading, in the request's language.
+	Title i18n.Phrase
+	// Access narrows who sees the card beyond the admin gate; a refused caller
+	// never renders it and receives 403 on its poll route. Nil admits every admin.
 	Access func(ctx context.Context) bool
-	Build  func(r *http.Request) (component.Component, error)
-	Poll   time.Duration
+	// Build draws the card body with the caller's own context.
+	Build func(r *http.Request) (component.Component, error)
+	// Poll, when positive, redraws the card on that interval. Zero draws it once.
+	Poll time.Duration
 }
 
 // Link is an extra sidebar link.
 type Link struct {
-	Group, Href, Icon string
-	Label             i18n.Phrase
+
+	// Group is the nav group key; "" is the default group.
+	Group string
+	// Href is a same-origin path.
+	Href string
+	// Icon is a registered kit icon name, or "".
+	Icon string
+
+	// Label is the link's text, in the request's language.
+	Label i18n.Phrase
 }
 
 func reservedPagePath(p string) bool {

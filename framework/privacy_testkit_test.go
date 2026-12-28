@@ -324,7 +324,7 @@ func seedFullEraseFixture(t *testing.T, db *sql.DB) {
 }
 func eraseProfilesEntity(t *testing.T, app *App) {
 	t.Helper()
-	_ = app.Registry.Register(entity.Define("profiles", entity.EntityConfig{Table: "profiles", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: []schema.Field{{Name: "avatar", Type: schema.Image}, {Name: "avatar_variants", Type: schema.JSON}, {Name: "owner_id", Type: schema.String}}}))
+	mustOK(t, app.Registry.Register(entity.Define("profiles", entity.EntityConfig{Table: "profiles", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: []schema.Field{{Name: "avatar", Type: schema.Image}, {Name: "avatar_variants", Type: schema.JSON}, {Name: "owner_id", Type: schema.String}}})))
 	mustAutoMigrate(t, app.DB, app)
 	mustf(t, EnsureAuditTable(app.DB, ""), "EnsureAuditTable")
 }
@@ -698,8 +698,8 @@ func newBlogApp(t *testing.T, db *sql.DB) *App {
 }
 func newCycleApp(t *testing.T, db *sql.DB) *App {
 	app := NewApp(WithDB(db))
-	_ = app.Registry.Register(entity.Define("a_side", entity.EntityConfig{Table: "a_side", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: strF("owner_id", "b_id"), Relations: []entity.Relation{entity.BelongsTo("b", "b_side", "b_id")}}.WithTimestamps(false)))
-	_ = app.Registry.Register(entity.Define("b_side", entity.EntityConfig{Table: "b_side", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: strF("owner_id", "a_id"), Relations: []entity.Relation{entity.BelongsTo("a", "a_side", "a_id")}}.WithTimestamps(false)))
+	mustOK(t, app.Registry.Register(entity.Define("a_side", entity.EntityConfig{Table: "a_side", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: strF("owner_id", "b_id"), Relations: []entity.Relation{entity.BelongsTo("b", "b_side", "b_id")}}.WithTimestamps(false))))
+	mustOK(t, app.Registry.Register(entity.Define("b_side", entity.EntityConfig{Table: "b_side", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: strF("owner_id", "a_id"), Relations: []entity.Relation{entity.BelongsTo("a", "a_side", "a_id")}}.WithTimestamps(false))))
 	if migrate.DetectDialect(db) == migrate.DialectPostgres {
 		execSQL(t, db, `CREATE TABLE a_side (id TEXT PRIMARY KEY, owner_id TEXT, b_id TEXT)`, `CREATE TABLE b_side (id TEXT PRIMARY KEY, owner_id TEXT, a_id TEXT REFERENCES a_side(id))`, `ALTER TABLE a_side ADD FOREIGN KEY (b_id) REFERENCES b_side(id)`)
 		return app

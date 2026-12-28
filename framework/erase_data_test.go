@@ -458,8 +458,8 @@ func TestEraseUserData_ChildBeforeParentFKOrder(t *testing.T) {
 	db := openSQLiteMem(t)
 	execSQL(t, db, `PRAGMA foreign_keys = ON`, `CREATE TABLE accounts (id TEXT PRIMARY KEY, owner_id TEXT)`, `CREATE TABLE posts (id TEXT PRIMARY KEY, owner_id TEXT, account_id TEXT REFERENCES accounts(id))`, `INSERT INTO accounts VALUES ('a1','u1')`, `INSERT INTO posts VALUES ('p1','u1','a1')`)
 	app := NewApp(WithDB(db))
-	_ = app.Registry.Register(ownedEnt("accounts", "owner_id"))
-	_ = app.Registry.Register(entity.Define("posts", entity.EntityConfig{Table: "posts", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: strF("owner_id", "account_id"), Relations: []entity.Relation{entity.BelongsTo("account", "accounts", "account_id")}}))
+	mustOK(t, app.Registry.Register(ownedEnt("accounts", "owner_id")))
+	mustOK(t, app.Registry.Register(entity.Define("posts", entity.EntityConfig{Table: "posts", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: strF("owner_id", "account_id"), Relations: []entity.Relation{entity.BelongsTo("account", "accounts", "account_id")}})))
 	mustErase(t, app, "u1")
 	checkEq(t, countAll(t, db, "accounts"), 0)
 	checkEq(t, countAll(t, db, "posts"), 0)
@@ -511,8 +511,8 @@ func TestEraseUserData_AnonymizeRequiresScrubColumns(t *testing.T) {
 // input (lexical) order, which is the best available answer.
 func TestOrderChildrenFirst_CycleDegradesToInputOrder(t *testing.T) {
 	app := NewApp()
-	_ = app.Registry.Register(entity.Define("a", entity.EntityConfig{Table: "a", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Relations: []entity.Relation{entity.BelongsTo("b", "b", "b_id")}}))
-	_ = app.Registry.Register(entity.Define("b", entity.EntityConfig{Table: "b", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Relations: []entity.Relation{entity.BelongsTo("a", "a", "a_id")}}))
+	mustOK(t, app.Registry.Register(entity.Define("a", entity.EntityConfig{Table: "a", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Relations: []entity.Relation{entity.BelongsTo("b", "b", "b_id")}})))
+	mustOK(t, app.Registry.Register(entity.Define("b", entity.EntityConfig{Table: "b", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Relations: []entity.Relation{entity.BelongsTo("a", "a", "a_id")}})))
 	got := orderTables([]string{"a", "b"}, mustVal(app.buildDataGraph())(t).edges, false)
 	wantEq(t, len(got), 2)
 	wantTrue(t, got[0] != got[1], "duplicate table in cycle order")
@@ -924,7 +924,7 @@ func TestImportRestoresRowCycle(t *testing.T) {
 func TestEraseKeylessRawChild(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		app := NewApp(WithDB(db))
-		_ = app.Registry.Register(ownedEnt("docs", "owner_id"))
+		mustOK(t, app.Registry.Register(ownedEnt("docs", "owner_id")))
 		app.Table(migrate2.Table{Name: "doc_events", Columns: []migrate2.Column{{Name: "doc_id", Type: schema.String}, {Name: "kind", Type: schema.String}}, ForeignKeys: []migrate2.ForeignKey{{Columns: []string{"doc_id"}, RefTable: "docs"}}})
 		mustAutoMigrate(t, db, app)
 		execSQL(t, db, `INSERT INTO docs (id, owner_id) VALUES ('d1','u1'), ('d2','u2')`, `INSERT INTO doc_events (doc_id, kind) VALUES ('d1','open'), ('d1','edit'), ('d2','open')`)
@@ -963,7 +963,7 @@ func TestEraseSeesEscapedVariantKey(t *testing.T) {
 		datexport.Reset(t)
 		local := teststorage.New(t, t.TempDir())
 		app := NewApp(WithDB(db), WithFileStorage(local))
-		_ = app.Registry.Register(entity.Define("profiles", entity.EntityConfig{Table: "profiles", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: []schema.Field{{Name: "avatar", Type: schema.Image}, {Name: "avatar_variants", Type: schema.JSON}, {Name: "owner_id", Type: schema.String}}}.WithTimestamps(false)))
+		mustOK(t, app.Registry.Register(entity.Define("profiles", entity.EntityConfig{Table: "profiles", Scope: &entity.ScopeConfig{OwnerField: "owner_id"}, Fields: []schema.Field{{Name: "avatar", Type: schema.Image}, {Name: "avatar_variants", Type: schema.JSON}, {Name: "owner_id", Type: schema.String}}}.WithTimestamps(false))))
 		mustAutoMigrate(t, db, app)
 		key := uploadAvatar(t, local, "shared", "victim.png")
 		var esc strings.Builder
@@ -984,7 +984,7 @@ func TestEraseSeesEscapedVariantKey(t *testing.T) {
 func TestEraseRefusesNullKeyChild(t *testing.T) {
 	db := openTestDB(t, migrate2.DialectSQLite)
 	app := NewApp(WithDB(db))
-	_ = app.Registry.Register(ownedEnt("docs", "owner_id"))
+	mustOK(t, app.Registry.Register(ownedEnt("docs", "owner_id")))
 	app.Table(migrate2.Table{Name: "doc_tags", Columns: []migrate2.Column{{Name: "tag", Type: schema.String, PrimaryKey: true}, {Name: "doc_id", Type: schema.String}}, ForeignKeys: []migrate2.ForeignKey{{Columns: []string{"doc_id"}, RefTable: "docs"}}})
 	execSQL(t, db, `CREATE TABLE doc_tags (tag TEXT PRIMARY KEY, doc_id TEXT, FOREIGN KEY (doc_id) REFERENCES docs(id))`)
 	mustAutoMigrate(t, db, app)

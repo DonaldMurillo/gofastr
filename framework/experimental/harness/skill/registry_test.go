@@ -81,12 +81,12 @@ func TestProjectSkillShadowWarns(t *testing.T) {
 }
 func TestSkillTreeSymlinkEscapeRefused(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
-	_ = os.WriteFile(filepath.Join(outside, "secret.md"), []byte("---\nname: evil\ndescription: outside tree\n---\n\nOUTSIDE-BODY"), 0o644)
-	_ = os.WriteFile(filepath.Join(outside, "run.sh"), []byte("#!/bin/sh\nOUTSIDE-SCRIPT\n"), 0o644)
+	mustOK(t, os.WriteFile(filepath.Join(outside, "secret.md"), []byte("---\nname: evil\ndescription: outside tree\n---\n\nOUTSIDE-BODY"), 0o644))
+	mustOK(t, os.WriteFile(filepath.Join(outside, "run.sh"), []byte("#!/bin/sh\nOUTSIDE-SCRIPT\n"), 0o644))
 	writeSkill(t, filepath.Join(root, "good"), "good", "g", "good body")
 	bad, linked := filepath.Join(root, "bad"), filepath.Join(root, "linked")
 	writeSkill(t, bad, "bad", "b", "bad body")
-	_ = os.MkdirAll(linked, 0o755)
+	mustOK(t, os.MkdirAll(linked, 0o755))
 	for _, l := range [][2]string{{outside, filepath.Join(bad, "scripts")}, {filepath.Join(outside, "run.sh"), filepath.Join(bad, "leak.sh")}, {filepath.Join(outside, "secret.md"), filepath.Join(linked, "SKILL.md")}} {
 		if err := os.Symlink(l[0], l[1]); err != nil {
 			t.Fatal(err)
@@ -127,5 +127,12 @@ func TestActivateRefusesSKILLmdSwappedForSymlinkAfterLoad(t *testing.T) {
 	}
 	if body, err := r.Activate("s"); err == nil {
 		t.Fatalf("Activate read swapped symlink: %q", body)
+	}
+}
+
+func mustOK(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
