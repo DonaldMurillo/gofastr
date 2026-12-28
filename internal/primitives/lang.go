@@ -838,19 +838,28 @@ func (s *jsHeaderState) atTop() bool {
 }
 
 func collectJSSigHeader(lines, structLines []string, start int) (string, int, int) {
+	header, endIdx, bodyCol, _ := collectJSSigHeaderPos(lines, structLines, start)
+	return header, endIdx, bodyCol
+}
+
+func collectJSSigHeaderPos(lines, structLines []string, start int) (string, int, int, int) {
 	var chunks []string
 	var st jsHeaderState
 	for i := start; i < len(lines); i++ {
 		chunk, bodyCol, done := scanJSHeaderLine(lines[i], structLines[i], &st)
 		chunks = append(chunks, chunk)
 		if done {
-			return normalizeBlockLinesMode(chunks, apiSpaceJS), i, bodyCol
+			nextCol := -1
+			if bodyCol < 0 {
+				nextCol = len(chunk)
+			}
+			return normalizeBlockLinesMode(chunks, apiSpaceJS), i, bodyCol, nextCol
 		}
 		if st.atTop() && !headerContinuesNextLine(structLines, i, '{') {
-			return normalizeBlockLinesMode(chunks, apiSpaceJS), i, -1
+			return normalizeBlockLinesMode(chunks, apiSpaceJS), i, -1, -1
 		}
 	}
-	return normalizeBlockLinesMode(chunks, apiSpaceJS), len(lines) - 1, -1
+	return normalizeBlockLinesMode(chunks, apiSpaceJS), len(lines) - 1, -1, -1
 }
 
 func scanJSHeaderLine(raw, structural string, st *jsHeaderState) (string, int, bool) {
@@ -2507,25 +2516,40 @@ func collectRustStatementUntilSemiOrClose(lines, structLines []string, start int
 	})
 }
 
-func collectStatementUntil(lines, structLines []string, start int, stopBefore func(cur, next string) bool) (string, int) {
-	return collectStatementUntilMode(lines, structLines, start, apiSpaceJS, stopBefore)
+func collectStatementUntilMode(lines, structLines []string, start int, mode apiSpaceMode, stopBefore func(cur, next string) bool) (string, int) {
+	stmt, endIdx, _ := collectStatementUntilModePos(lines, structLines, start, mode, stopBefore)
+	return stmt, endIdx
 }
 
-func collectStatementUntilMode(lines, structLines []string, start int, mode apiSpaceMode, stopBefore func(cur, next string) bool) (string, int) {
+func collectStatementUntilModePos(lines, structLines []string, start int, mode apiSpaceMode, stopBefore func(cur, next string) bool) (string, int, int) {
 	paren, bracket, brace := 0, 0, 0
 	for i := start; i < len(lines); i++ {
 		for j := 0; j < len(structLines[i]); j++ {
 			ch := structLines[i][j]
 			if paren == 0 && bracket == 0 && brace == 0 && ch == ';' {
-				return normalizeBlockLinesMode(lines[start:i+1], mode), i
+				endCol := min(j+1, len(lines[i]))
+				return normalizeBlockLinesMode(sliceLinePrefix(lines[start:i+1], endCol), mode), i, endCol
 			}
 			updateRustDelims(ch, &paren, &bracket, &brace)
 		}
 		if paren == 0 && bracket == 0 && brace == 0 && (i+1 >= len(lines) || stopBefore(structLines[i], structLines[i+1])) {
-			return normalizeBlockLinesMode(lines[start:i+1], mode), i
+			return normalizeBlockLinesMode(lines[start:i+1], mode), i, -1
 		}
 	}
-	return normalizeBlockLinesMode(lines[start:], mode), len(lines) - 1
+	return normalizeBlockLinesMode(lines[start:], mode), len(lines) - 1, -1
+}
+
+func sliceLinePrefix(seg []string, endCol int) []string {
+	if endCol < 0 || len(seg) == 0 {
+		return seg
+	}
+	last := len(seg) - 1
+	if endCol >= len(seg[last]) {
+		return seg
+	}
+	out := slices.Clone(seg)
+	out[last] = out[last][:endCol]
+	return out
 }
 
 func jsExportedClassSurface(lines, structLines []string, header string, openIdx, bodyCol int, className string) ([]string, int) {
@@ -2535,31 +2559,43 @@ func jsExportedClassSurface(lines, structLines []string, header string, openIdx,
 		out = append(out, jsInlineClassMembers(lines[openIdx], structLines[openIdx], bodyCol, closeCol, className)...)
 		return out, end
 	}
-	openMembers, startIdx := jsClassOpeningLineMembers(lines, structLines, openIdx, bodyCol, end, closeCol, className)
-	out = append(out, openMembers...)
-	lastConsumed := startIdx - 1
-	for j := startIdx; j < end-1; j++ {
-		member, nextIdx := jsClassMemberSurface(lines, structLines, j, className)
-		if member != "" {
-			out = append(out, member)
+	lineIdx, col := openIdx, bodyCol+1
+	for lineIdx < end {
+		members, nextLine, nextCol := jsClassBodyStep(lines, structLines, lineIdx, col, end, closeCol, className)
+		out = append(out, members...)
+		if nextLine < lineIdx || (nextLine == lineIdx && nextCol <= col) {
+			lineIdx, col = lineIdx+1, 0
+			continue
 		}
-		j = nextIdx
-		lastConsumed = nextIdx
-	}
-	if lastConsumed < end-1 && closeCol > 0 {
-		limit := min(closeCol, len(lines[end-1]), len(structLines[end-1]))
-		out = append(out, jsInlineClassMembersRange(lines[end-1][:limit], structLines[end-1][:limit], className)...)
+		lineIdx, col = nextLine, nextCol
 	}
 	return out, end
 }
 
-func jsClassOpeningLineMembers(lines, structLines []string, openIdx, bodyCol, end, closeCol int, className string) ([]string, int) {
-	n := min(len(lines[openIdx]), len(structLines[openIdx]))
-	if bodyCol+1 >= n {
-		return nil, openIdx + 1
+func jsClassLineLimit(lines, structLines []string, lineIdx, end, closeCol int) int {
+	limit := min(len(lines[lineIdx]), len(structLines[lineIdx]))
+	if lineIdx == end-1 && closeCol >= 0 && closeCol < limit {
+		return closeCol
 	}
-	rawTail := lines[openIdx][bodyCol+1 : n]
-	structTail := structLines[openIdx][bodyCol+1 : n]
+	return limit
+}
+
+func jsClassMultilineStep(lines, structLines []string, lineIdx, col, end, closeCol int, className string) (string, int, int) {
+	mLines, mStruct := jsMaskedClassSlice(lines, structLines, lineIdx, col, end, closeCol)
+	m, relNext, nextCol := jsClassMemberSurface(mLines, mStruct, 0, className)
+	if nextCol >= 0 {
+		return m, lineIdx + relNext, nextCol
+	}
+	return m, lineIdx + relNext + 1, 0
+}
+
+func jsClassBodyStep(lines, structLines []string, lineIdx, col, end, closeCol int, className string) ([]string, int, int) {
+	limit := jsClassLineLimit(lines, structLines, lineIdx, end, closeCol)
+	if col >= limit {
+		return nil, lineIdx + 1, 0
+	}
+	rawTail := lines[lineIdx][col:limit]
+	structTail := structLines[lineIdx][col:limit]
 	var out []string
 	for pos := 0; pos < len(rawTail); {
 		pos = skipJSSpaceAndSemi(rawTail, pos)
@@ -2568,12 +2604,11 @@ func jsClassOpeningLineMembers(lines, structLines []string, openIdx, bodyCol, en
 		}
 		member, nextPos, complete := nextJSInlineMember(rawTail, structTail, pos)
 		if !complete {
-			mLines, mStruct := jsMaskedClassSlice(lines, structLines, openIdx, bodyCol+1+pos, end, closeCol)
-			m, next := jsClassMemberSurface(mLines, mStruct, 0, className)
+			m, nextLine, nextCol := jsClassMultilineStep(lines, structLines, lineIdx, col+pos, end, closeCol, className)
 			if m != "" {
 				out = append(out, m)
 			}
-			return out, openIdx + next + 1
+			return out, nextLine, nextCol
 		}
 		if member != "" {
 			out = append(out, className+"."+member)
@@ -2583,7 +2618,7 @@ func jsClassOpeningLineMembers(lines, structLines []string, openIdx, bodyCol, en
 		}
 		pos = nextPos
 	}
-	return out, openIdx + 1
+	return out, lineIdx + 1, 0
 }
 
 func jsMaskedClassSlice(lines, structLines []string, openIdx, col, end, closeCol int) ([]string, []string) {
@@ -2915,36 +2950,44 @@ func scanBalancedAngle(s string, start int) (int, bool) {
 	return start, false
 }
 
-func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int) {
+func jsNextColAfterBrace(closeCol int) int {
+	if closeCol < 0 {
+		return -1
+	}
+	return closeCol + 1
+}
+
+func jsClassMemberSurface(lines, structLines []string, j int, className string) (string, int, int) {
 	rawLine := lines[j]
 	sline := structLines[j]
 	trimmed := strings.TrimSpace(rawLine)
 	if trimmed == "" {
-		return "", j
+		return "", j, -1
 	}
 	if strings.HasPrefix(trimmed, "@") {
 		endIdx, col := skipJSDecoratorsAt(structLines, j)
 		if col >= len(structLines[endIdx]) {
-			return "", endIdx
+			return "", endIdx, -1
 		}
 		mLines, mStruct := jsMaskedClassSlice(lines, structLines, endIdx, col, len(lines), -1)
-		member, relNext := jsClassMemberSurface(mLines, mStruct, 0, className)
-		return member, endIdx + relNext
+		member, relNext, nextCol := jsClassMemberSurface(mLines, mStruct, 0, className)
+		return member, endIdx + relNext, nextCol
 	}
-	if jsMatchesClassMethod(rawLine, sline) {
+	if jsMatchesClassMethod(rawLine, sline) || jsIsPrivateMethod(sline) {
 		return jsClassCallableSurface(lines, structLines, j, className)
 	}
 	if strings.HasPrefix(strings.TrimSpace(sline), "static") && strings.Contains(sline, "{") {
-		return "", max(j, braceBlockEnd(structLines, j)-1)
+		bodyEnd, closeCol := braceBlockEndPosAt(structLines, j, strings.IndexByte(sline, '{'))
+		return "", max(j, bodyEnd-1), jsNextColAfterBrace(closeCol)
 	}
 	if jsMatchesClassProp(rawLine, sline) {
 		return jsClassPropSurface(lines, structLines, j, className)
 	}
-	return "", j
+	return "", j, -1
 }
 
-func jsClassCallableSurface(lines, structLines []string, j int, className string) (string, int) {
-	mHeader, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
+func jsClassCallableSurface(lines, structLines []string, j int, className string) (string, int, int) {
+	mHeader, endIdx, bodyCol, nextCol := collectJSSigHeaderPos(lines, structLines, j)
 	next := endIdx
 	bodyEnd, closeCol := endIdx+1, -1
 	if bodyCol >= 0 {
@@ -2952,40 +2995,44 @@ func jsClassCallableSurface(lines, structLines []string, j int, className string
 		if bodyEnd > endIdx+1 {
 			next = bodyEnd - 1
 		}
+		nextCol = jsNextColAfterBrace(closeCol)
 	}
 	if reJSPrivate.MatchString(structLines[j]) {
-		return "", next
+		return "", next, nextCol
 	}
 	if bodyCol >= 0 && !jsClassMethodHasExplicitReturn(jsSliceHeaderRange(structLines, j, endIdx, bodyCol)) {
-		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next
+		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next, nextCol
 	}
-	return className + "." + mHeader, next
+	return className + "." + mHeader, next, nextCol
 }
 
-func jsClassPropSurface(lines, structLines []string, j int, className string) (string, int) {
+func jsClassPropSurface(lines, structLines []string, j int, className string) (string, int, int) {
 	header, endIdx, bodyCol := collectJSSigHeader(lines, structLines, j)
 	if bodyCol >= 0 && jsStructRangeHasFuncExpr(structLines, j, endIdx, bodyCol) {
 		bodyEnd, closeCol := braceBlockEndPosAt(structLines, endIdx, bodyCol)
 		next := max(endIdx, bodyEnd-1)
+		nextCol := jsNextColAfterBrace(closeCol)
 		if reJSPrivate.MatchString(structLines[j]) {
-			return "", next
+			return "", next, nextCol
 		}
 		if stripped, ok := jsStripTypedExprArrowLines(lines[j:endIdx+1], structLines[j:endIdx+1]); ok {
-			return className + "." + stripped, next
+			return className + "." + stripped, next, nextCol
 		}
 		if jsHeaderHasExplicitReturn(jsSliceHeaderRange(structLines, j, endIdx, bodyCol)) {
-			return className + "." + header, next
+			return className + "." + header, next, nextCol
 		}
-		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next
+		return className + "." + jsSliceBlockBody(lines, j, bodyEnd, closeCol), next, nextCol
 	}
-	prop, propEnd := collectStatementUntil(lines, structLines, j, jsClassPropStopsBefore)
+	prop, propEnd, nextCol := collectStatementUntilModePos(lines, structLines, j, apiSpaceJS, jsClassPropStopsBefore)
 	if reJSPrivate.MatchString(structLines[j]) {
-		return "", propEnd
+		return "", propEnd, nextCol
 	}
-	if stripped, ok := jsStripTypedExprArrowLines(lines[j:propEnd+1], structLines[j:propEnd+1]); ok {
-		return className + "." + stripped, propEnd
+	propRaw := sliceLinePrefix(lines[j:propEnd+1], nextCol)
+	propStruct := sliceLinePrefix(structLines[j:propEnd+1], nextCol)
+	if stripped, ok := jsStripTypedExprArrowLines(propRaw, propStruct); ok {
+		return className + "." + stripped, propEnd, nextCol
 	}
-	return className + "." + prop, propEnd
+	return className + "." + prop, propEnd, nextCol
 }
 
 func jsSliceHeaderRange(structLines []string, start, end, bodyCol int) string {
