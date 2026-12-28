@@ -519,32 +519,9 @@ func TestHeldClickKeepsPointerModality(t *testing.T) {
 	chromedptest.Parallel(t)
 	base := heldClickURL(t)
 	t.Run("held pointer click lands without a ring", func(t *testing.T) {
-		tab := openTab(t, base+"/")
-		if !pollTrue(tab.ctx, `!!window.__gofastr.loadedModules?.transition`) {
-			t.Fatal("transition module never loaded")
-		}
-		var at struct {
-			Armed bool    `json:"armed"`
-			X     float64 `json:"x"`
-			Y     float64 `json:"y"`
-		}
-		tab.evalJSON(`(() => {
-			if (!document.startViewTransition || !('activeViewTransition' in document)) return {armed: false};
-			document.startViewTransition({ update: () => new Promise((r) => { window.__release = r; }) });
-			const b = document.querySelector('#goA').getBoundingClientRect();
-			return {armed: true, x: b.x + b.width / 2, y: b.y + b.height / 2};
-		})()`, &at)
-		if !at.Armed {
-			t.Skip("browser lacks view transitions with document.activeViewTransition")
-		}
-		if !pollTrue(tab.ctx, `typeof window.__release === 'function'`) {
-			t.Fatal("held transition update never ran")
-		}
-		for _, typ := range []input.DispatchMouseEventType{input.DispatchMouseEventTypeMousePressed, input.DispatchMouseEventTypeMouseReleased} {
-			tab.do(chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
-				Type: typ, X: at.X, Y: at.Y, Button: input.MouseButtonLeft, ClickCount: 1,
-			}))
-		}
+		tab, x, y := openInTransition(t, base)
+		tab.mouse(input.DispatchMouseEventTypeMousePressed, x, y)
+		tab.mouse(input.DispatchMouseEventTypeMouseReleased, x, y)
 		tab.eval(`window.__release(); 1`)
 		waitTextContent(t, tab.ctx, `#main`, "PAGE-A")
 		if heldClickRing(t, tab.ctx) {
@@ -562,6 +539,65 @@ func TestHeldClickKeepsPointerModality(t *testing.T) {
 			t.Error("Enter on link landed without focus ring")
 		}
 	})
+}
+
+// openInTransition opens base in a view transition that runs until
+// window.__release is called, and returns the middle of the link to /a.
+func openInTransition(t *testing.T, base string) (tab *e2eTab, x, y float64) {
+	t.Helper()
+	tab = openTab(t, base+"/")
+	if !pollTrue(tab.ctx, `!!window.__gofastr.loadedModules?.transition`) {
+		t.Fatal("transition module never loaded")
+	}
+	var at struct {
+		Armed bool    `json:"armed"`
+		X     float64 `json:"x"`
+		Y     float64 `json:"y"`
+	}
+	tab.evalJSON(`(() => {
+		if (!document.startViewTransition || !('activeViewTransition' in document)) return {armed: false};
+		document.startViewTransition({ update: () => new Promise((r) => { window.__release = r; }) });
+		const b = document.querySelector('#goA').getBoundingClientRect();
+		return {armed: true, x: b.x + b.width / 2, y: b.y + b.height / 2};
+	})()`, &at)
+	if !at.Armed {
+		t.Skip("browser lacks view transitions with document.activeViewTransition")
+	}
+	if !pollTrue(tab.ctx, `typeof window.__release === 'function'`) {
+		t.Fatal("held transition update never ran")
+	}
+	return tab, at.X, at.Y
+}
+
+func TestPressDuringATransitionStillClicks(t *testing.T) {
+	chromedptest.Parallel(t)
+	base := heldClickURL(t)
+	for _, tc := range []struct {
+		name     string
+		pressOff float64
+		want     string
+	}{
+		{"released on the link after the transition", 0, "PAGE-A"},
+		{"dragged onto the link", 200, "HOME"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tab, x, y := openInTransition(t, base)
+			tab.mouse(input.DispatchMouseEventTypeMousePressed, x, y+tc.pressOff)
+			tab.eval(`window.__release(); 1`)
+			if !pollTrue(tab.ctx, `!document.activeViewTransition`) {
+				t.Fatal("the transition never ended")
+			}
+			tab.eval(`window.__clicked = false; addEventListener('click', () => { window.__clicked = true; }, { capture: true, once: true }); 1`)
+			tab.mouse(input.DispatchMouseEventTypeMouseReleased, x, y)
+			if !pollTrue(tab.ctx, `window.__clicked`) {
+				t.Fatal("the browser sent no click")
+			}
+			if tc.want == "HOME" {
+				time.Sleep(300 * time.Millisecond)
+			}
+			waitTextContent(t, tab.ctx, `#main`, tc.want)
+		})
+	}
 }
 
 func heldClickRing(t *testing.T, ctx context.Context) bool {

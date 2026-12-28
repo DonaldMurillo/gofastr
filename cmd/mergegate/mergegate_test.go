@@ -241,7 +241,7 @@ func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
 		{"approved", "gh pr merge 5", of("success"), ""},
 		{"not finished", "gh pr merge 5", `{"statuses":[{"context":"other","state":"success"}]}`, "has not finished"},
 		{"broke off", "gh pr merge 5", of("error"), `comment "@gofastr-agent-review review"`},
-		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit (Why)"},
+		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit"},
 		{"with permission", "MERGE_PERMISSION='merge it' gh pr merge 5", of("error"), "broke off"},
 		{"a stack", "scripts/stack.sh merge 5", of("error"), "#4: the GoFastr Agent Review"},
 		{"unreadable", "gh pr merge 5", "", ""},
@@ -261,6 +261,9 @@ func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
 			got := strings.Join(g.advice(payload), "\n")
 			if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
 				t.Errorf("got %q, want %q", got, c.want)
+			}
+			if strings.Contains(got, "Why") {
+				t.Errorf("the advice repeats the status's own text: %q", got)
 			}
 		})
 	}
@@ -493,9 +496,12 @@ func TestCommand(t *testing.T) {
 import ("fmt"; "os"; "strings")
 
 func main() {
-	if a := strings.Join(os.Args[1:], " "); a == "api repos/DonaldMurillo/gofastr/pulls/5" {
-		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}]}")
-	} else if !strings.HasPrefix(a, "api graphql") {
+	switch a := strings.Join(os.Args[1:], " "); {
+	case a == "api repos/DonaldMurillo/gofastr/pulls/5":
+		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}],\"head\":{\"sha\":\"abc\"}}")
+	case a == "api repos/DonaldMurillo/gofastr/commits/abc/status?per_page=100":
+		fmt.Print("{\"statuses\":[]}")
+	case !strings.HasPrefix(a, "api graphql"):
 		os.Exit(1)
 	}
 }
@@ -525,8 +531,16 @@ func main() {
 	if err := json.Unmarshal([]byte(run(cmd, "-json")), &answer); err != nil || answer.Decision != "deny" || !strings.Contains(answer.Reason, "agent-working") {
 		t.Errorf("json: %+v, %v", answer, err)
 	}
-	if got := run("MERGE_PERMISSION='yes merge it' " + cmd); got != "" {
-		t.Errorf("permitted: got %q", got)
+	const permitted = "MERGE_PERMISSION='yes merge it' " + cmd
+	if got := run(permitted, "-json"); got != "" {
+		t.Errorf("permitted, json: got %q", got)
+	}
+	var advice struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	err := json.Unmarshal([]byte(run(permitted)), &advice)
+	if got := advice.HookSpecificOutput; err != nil || got.HookEventName != "PreToolUse" || !strings.Contains(got.AdditionalContext, "#5: the GoFastr Agent Review of this commit has not finished") {
+		t.Errorf("permitted: %+v, %v", got, err)
 	}
 }
 
