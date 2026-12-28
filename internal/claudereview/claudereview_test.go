@@ -102,7 +102,7 @@ func pull(t *testing.T) (origin, clone, head, path string) {
 case "$*" in
 *pulls/7/comments*) printf %s "$COMMENTS" | jq -r "$5" ;;
 *issues/7/comments*) printf %s "$TALK" | jq -r "$5" ;;
-*pulls/7*) echo '{"title":"T","body":"'"${BODY-B}"'","head":{"repo":{"full_name":"x/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}' ;;
+*pulls/7*) echo '{'"$MERGED"'"title":"T","body":"'"${BODY-B}"'","head":{"repo":{"full_name":"x/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}}}' ;;
 esac
 `)
 	write(t, filepath.Join(bin, "go"), `#!/bin/sh
@@ -171,7 +171,56 @@ func TestPrepareNumbersTheDiff(t *testing.T) {
 
 	git(t, origin, "merge", "-q", "--ff-only", "change")
 	if out, err := runScript(t, clone, "prepare", path); err == nil || !strings.Contains(out, "nothing to review") {
-		t.Errorf("a merged pull request: err %v, output %q", err, out)
+		t.Errorf("a change that main already has: err %v, output %q", err, out)
+	}
+}
+
+// land merges the change into main as git does with these arguments, among other
+// commits, and returns the commit it was merged as.
+func land(t *testing.T, origin string, merge ...string) string {
+	t.Helper()
+	other := func(name string) {
+		write(t, filepath.Join(origin, name), "someone else's\n")
+		git(t, origin, "add", name)
+		git(t, origin, "commit", "-qm", name)
+	}
+	other("before.txt")
+	git(t, origin, append([]string{"merge", "-q"}, merge...)...)
+	if slices.Contains(merge, "--squash") {
+		git(t, origin, "commit", "-qm", "land")
+	}
+	merged := git(t, origin, "rev-parse", "HEAD")
+	other("after.txt")
+	return merged
+}
+
+// An agent often merges within seconds of the label that starts the review.
+func TestAMergedPullRequestIsReviewed(t *testing.T) {
+	prepared := func(t *testing.T, clone string, env ...string) (printed, diff, rules string) {
+		t.Helper()
+		out, err := runScript(t, clone, "prepare", env...)
+		if err != nil {
+			t.Fatalf("prepare: %v\n%s", err, out)
+		}
+		dir := filepath.Join(clone, "pr-review")
+		return out, read(t, filepath.Join(dir, "diff.patch")), read(t, filepath.Join(dir, "rules.txt"))
+	}
+	for name, merge := range map[string][]string{
+		"merge commit": {"--no-ff", "-m", "land", "change"},
+		"squash":       {"--squash", "change"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			origin, clone, _, path := pull(t)
+			printed, diff, rules := prepared(t, clone, path)
+			merged := land(t, origin, merge...)
+			gotPrinted, gotDiff, gotRules := prepared(t, clone, path, `MERGED="merged":true,"merge_commit_sha":"`+merged+`",`)
+			if gotPrinted != printed || gotDiff != diff {
+				t.Errorf("after the merge prepare printed %q for\n%s\nwant %q for\n%s", gotPrinted, gotDiff, printed, diff)
+			}
+			if want := "This pull request is merged already, so the default branch here has the change in it.\n" + rules; gotRules != want {
+				t.Errorf("after the merge rules.txt = %q, want %q", gotRules, want)
+			}
+		})
 	}
 }
 
