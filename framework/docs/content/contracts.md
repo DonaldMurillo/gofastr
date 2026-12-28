@@ -135,7 +135,7 @@ The question then moves to "Answered in the code" with your reason beside it.
 
 ## Verify with the code audit
 
-`gofastr verify --audit` also runs [`gofastr audit code`](audit-ui.md#code-recipe--app-hygiene-audit-gofastr-audit-code) and prints its report after the contracts.
+`gofastr verify --audit` also runs [`gofastr audit code`](audit-ui.md#code-recipe-app-hygiene-audit-gofastr-audit-code) and prints its report after the contracts.
 
 - **Exit 1** when either one has a blocking finding. The audit can block when every contract holds, through your own `code_audit.rules` or a promoted rule.
 - **Exit 2** when the `code_audit:` section of `gofastr.settings.yml` cannot be read.
