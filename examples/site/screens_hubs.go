@@ -395,11 +395,10 @@ func frameworkHub() *TeachHubScreen {
 		Concepts: []hubConcept{
 			{
 				Title:    "Components",
-				Body:     []render.HTML{hubP("A PageHeader has the title and the main action.")},
+				Body:     []render.HTML{hubP("PageHeader holds the title and main action.")},
 				CodeFile: "screen.go",
 				CodeLang: "go",
 				Code: `ui.PageHeader(ui.PageHeaderConfig{
-    Eyebrow: "Settings",
     Title:   "Workspace settings",
     Actions: ui.Button(ui.ButtonConfig{Label: "Save", Variant: ui.ButtonPrimary}),
 })`,
@@ -455,7 +454,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Migrations",
-				Body:     []render.HTML{hubP("Auto-migrate in dev; run ordered migrations in prod.")},
+				Body:     []render.HTML{hubP("Auto-migrate in dev, ordered files in prod.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
 				Code: `if err := framework.AutoMigrate(db, app.Registry); err != nil {
@@ -465,7 +464,7 @@ app.Use(auth.SessionMiddleware(authMgr))`,
 			},
 			{
 				Title:    "Entities",
-				Body:     []render.HTML{hubP("One declaration makes the table, REST routes, validation, OpenAPI and MCP tools.")},
+				Body:     []render.HTML{hubP("One declaration makes the table, routes, validation, OpenAPI and MCP tools.")},
 				CodeFile: "main.go",
 				CodeLang: "go",
 				Code: `app.Entity("posts", framework.EntityConfig{
