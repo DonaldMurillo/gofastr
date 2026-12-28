@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
@@ -2206,6 +2207,10 @@ func NewApp(opts ...AppOption) *App {
 		}
 	}
 
+	// HTTP tests often serve Router() directly and never call Start.
+	if testing.Testing() && os.Getenv(semanticCoverageOptOut) == "" {
+		a.enableSemanticCoverageFromEnv()
+	}
 	return a
 }
 
@@ -3643,6 +3648,12 @@ func tcpNetwork(network string) bool {
 
 // resolveListenAddr applies worktree isolation to a Start address.
 func (a *App) resolveListenAddr(addrp *string) error {
+	// A verification preview must stay local even when the app hardcodes
+	// a wildcard address instead of reading PORT.
+	if dev.Enabled() && os.Getenv("GOFASTR_VERIFY_PREVIEW") == "1" {
+		*addrp = "127.0.0.1:0"
+		return nil
+	}
 	addr := *addrp
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {
