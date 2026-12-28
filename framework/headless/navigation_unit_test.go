@@ -939,6 +939,7 @@ func TestSweepNavigationPaneHostNamesEveryOpenPane(t *testing.T) {
 }
 func TestSweepNavigationPaneHostDeepLinkIsAToken(t *testing.T) {
 	refuse(t, "bare token", func() { PaneHost(PaneHostProps{Primary: render.Text("p"), DeepLinkParam: "pane id"}, nil) })
+	refuse(t, "bare token", func() { PaneHost(PaneHostProps{Primary: render.Text("p"), DeepLinkParam: "pane\xff"}, nil) })
 }
 func TestSweepNavigationSidebarStorageHookNeedsAKey(t *testing.T) {
 	h := renderSidebar(SidebarProps{NavLabel: "N", Variant: "collapsible", Collapse: "auto", Items: []SidebarItem{{Label: "One", Href: "/1"}}})

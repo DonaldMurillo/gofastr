@@ -2,6 +2,7 @@ package headless
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -40,7 +41,7 @@ func PaneHost(p PaneHostProps, s Classes) render.HTML {
 	requireNonEmpty("PaneHost", "Primary", string(p.Primary), "the host is the primary pane's frame; without it there is no host")
 	if p.DeepLinkParam != "" {
 		checkNoControlBytes("PaneHost", "DeepLinkParam", p.DeepLinkParam)
-		if strings.ContainsAny(p.DeepLinkParam, " \t\n\r\v\f") {
+		if !utf8.ValidString(p.DeepLinkParam) || strings.ContainsAny(p.DeepLinkParam, " \t\n\r\v\f") {
 			panic("headless: PaneHost DeepLinkParam must be a bare token, not " + p.DeepLinkParam)
 		}
 	}
