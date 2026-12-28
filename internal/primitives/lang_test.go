@@ -3023,3 +3023,102 @@ export const lhsTypedFn: () => number = function() {
 		},
 	)
 }
+
+func TestDataclassFieldOrderAndMultilineBraceBoundaryFields(t *testing.T) {
+	py := PythonAdapter()
+	dcA := []byte("from dataclasses import dataclass\n\n@dataclass\nclass Options:\n    host: str\n    port: int\n")
+	dcB := []byte("from dataclasses import dataclass\n\n@dataclass\nclass Options:\n    port: int\n    host: str\n")
+	sA, ok := py.APISurface(TriggerExportedAPI, dcA)
+	sB, _ := py.APISurface(TriggerExportedAPI, dcB)
+	if !ok || sA == sB {
+		t.Fatalf("swapping @dataclass field order should change exported surface:\nA=%q\nB=%q", sA, sB)
+	}
+
+	pyBase := []byte(`from dataclasses import KW_ONLY, dataclass, field
+from typing import ClassVar
+
+@dataclass
+class Options:
+    host: str
+    _port: int
+    _: KW_ONLY
+    timeout: int = 5
+    A_CV: ClassVar[int] = 1
+    B_CV: ClassVar[int] = 2
+    a_noinit: int = field(init=False, default=1)
+    b_noinit: int = field(init=False, default=2)
+
+class Outer:
+    @dataclass
+    class Nested:
+        first: str
+        second: int
+
+class Plain:
+    alpha: str
+    beta: int
+`)
+	assertAPISurfaceCases(t, py, pyBase,
+		[]apiSurfaceCase{
+			{"swap-dataclass-fields", "    host: str\n    _port: int", "    _port: int\n    host: str"},
+			{"move-kw-only-sentinel", "    _port: int\n    _: KW_ONLY", "    _: KW_ONLY\n    _port: int"},
+			{"swap-nested-dataclass-fields", "        first: str\n        second: int", "        second: int\n        first: str"},
+		},
+		[]apiSurfaceCase{
+			{"swap-classvar-fields", "    A_CV: ClassVar[int] = 1\n    B_CV: ClassVar[int] = 2", "    B_CV: ClassVar[int] = 2\n    A_CV: ClassVar[int] = 1"},
+			{"swap-init-false-fields", "    a_noinit: int = field(init=False, default=1)\n    b_noinit: int = field(init=False, default=2)", "    b_noinit: int = field(init=False, default=2)\n    a_noinit: int = field(init=False, default=1)"},
+			{"swap-plain-class-fields", "    alpha: str\n    beta: int", "    beta: int\n    alpha: str"},
+		},
+	)
+
+	js := JSAdapter()
+	tsCases := []struct {
+		name, before, after string
+	}{
+		{
+			"ts-opening-line-field",
+			"export interface Options { port: number;\n}\n",
+			"export interface Options { port: string;\n}\n",
+		},
+		{
+			"ts-closing-line-field",
+			"export interface Options {\n  host: string;\n  port: number; }\n",
+			"export interface Options {\n  host: string;\n  port: string; }\n",
+		},
+		{
+			"ts-single-line-literal-brace",
+			"export interface Tag { pat: \"{a}\"; }\n",
+			"export interface Tag { pat: \"{b}\"; }\n",
+		},
+	}
+	for _, tc := range tsCases {
+		b, ok := js.APISurface(TriggerStructField, []byte(tc.before))
+		a, _ := js.APISurface(TriggerStructField, []byte(tc.after))
+		if !ok || b == "" || b == a {
+			t.Fatalf("%s: expected TriggerStructField change, before=%q after=%q", tc.name, b, a)
+		}
+	}
+
+	rs := RustAdapter()
+	rsCases := []struct {
+		name, before, after string
+	}{
+		{
+			"rust-opening-line-field",
+			"pub struct Options { pub port: u16,\n}\n",
+			"pub struct Options { pub port: u32,\n}\n",
+		},
+		{
+			"rust-closing-line-field",
+			"pub struct Options {\n    pub host: String,\n    pub port: u16 }\n",
+			"pub struct Options {\n    pub host: String,\n    pub port: u32 }\n",
+		},
+	}
+	for _, tc := range rsCases {
+		b, ok := rs.APISurface(TriggerStructField, []byte(tc.before))
+		a, _ := rs.APISurface(TriggerStructField, []byte(tc.after))
+		if !ok || b == "" || b == a {
+			t.Fatalf("%s: expected TriggerStructField change, before=%q after=%q", tc.name, b, a)
+		}
+	}
+}
