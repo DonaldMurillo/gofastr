@@ -299,10 +299,10 @@ invariants:
       - test: framework/headless.TestE2E_SortablePreviewResizesAtEdge
       - test: framework/headless.TestE2E_SortableReducedMotion
       - test: framework/headless.TestSortableIgnoresLateConflictRefresh
-  - id: sortable-repaint-ends-a-held-grab
-    rule: When a failed save or a conflict refresh repaints a SortableList while the keyboard holds one of its rows, the grab ends first, so the list shows the server's order and never the order the grab started from; a failure a newer move superseded repaints nothing and leaves the grab.
+  - id: sortable-repaint-keeps-a-held-row
+    rule: When a failed save puts a SortableList back to the server's order while the keyboard holds one of its rows, the row stays held and focused and Escape returns to that order; a conflict refresh ends the grab before it replaces the rows, and a failure a newer move superseded repaints nothing.
     enforced_by:
-      - test: framework/headless.TestE2E_SortableRepaintEndsAHeldGrab
+      - test: framework/headless.TestE2E_SortableRepaintKeepsAHeldRow
   - id: selection-bar
     rule: Selection panics on a blank Bar or Body, draws the bar before the rows unless Floating, and a floating bar after them with the count, a reset button for Form, and the copy hooks only when Copy and CopyURL are both set.
     enforced_by:

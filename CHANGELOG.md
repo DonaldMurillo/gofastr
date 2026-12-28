@@ -109,7 +109,7 @@ few lines, and link the PR or the docs page for the rest.
 - **A refused reorder no longer leaves a wrong order on screen.** If a
   `SortableList` save failed, or a conflict refreshed the rows, while the
   keyboard held another row, the list went back to the refused order. It now
-  ends the hold and shows the order the server has.
+  shows the order the server has. After a failed save you still hold the row.
 
 - **`ShowFolder` works on an `.app` on macOS.** It answered `internal`
   instead of opening the folder in Finder.

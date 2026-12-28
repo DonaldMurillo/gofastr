@@ -545,18 +545,22 @@ func checkHeldGrab(t *testing.T, tc heldGrabCase) {
 	close(release)
 	waitCommitsOut(t, ctx, out)
 	mustPoll(t, ctx, sortKeysOf("ol")+` === '`+tc.want+`'`, "the list does not show "+tc.want)
-	if tc.status == http.StatusInternalServerError {
-		mustPoll(t, ctx, `document.activeElement.getAttribute('data-hui-sort-key') === '`+tc.held+`'`, "the held row lost the focus")
+	if tc.status == http.StatusConflict {
+		return
 	}
+	mustPoll(t, ctx, `document.activeElement.getAttribute('data-hui-sort-key') === '`+tc.held+`'`, "the held row lost the focus")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	want := strings.ReplaceAll(tc.want, "*", "")
+	mustPoll(t, ctx, sortKeysOf("ol")+` === '`+want+`'`, "Escape does not go back to "+want)
 }
 
-func TestE2E_SortableRepaintEndsAHeldGrab(t *testing.T) {
+func TestE2E_SortableRepaintKeepsAHeldRow(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []heldGrabCase{
-		{name: "failed save, row held", status: http.StatusInternalServerError, held: "c", want: "a,b,c"},
-		{name: "failed save, row held and moved", status: http.StatusInternalServerError, arrow: true, held: "c", want: "a,b,c"},
-		{name: "conflict refresh, row held and moved", status: http.StatusConflict, arrow: true, held: "c", want: "c,b"},
-		{name: "superseded failure leaves the grab", status: http.StatusInternalServerError, newer: true, held: "b", want: "b*,c,a"},
+		{name: "failed save, row held", status: http.StatusInternalServerError, held: "c", want: "a,b,c*"},
+		{name: "failed save, row held and moved", status: http.StatusInternalServerError, arrow: true, held: "c", want: "a,b,c*"},
+		{name: "conflict refresh ends the grab", status: http.StatusConflict, arrow: true, held: "c", want: "c,b"},
+		{name: "superseded failure repaints nothing", status: http.StatusInternalServerError, newer: true, held: "b", want: "b*,c,a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkHeldGrab(t, tc) })
 	}
