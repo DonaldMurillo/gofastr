@@ -2888,7 +2888,10 @@ func (w *requireCallWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget
 	if tgt.imp != nil {
 		imp = *tgt.imp
 	}
-	w.visitResolvedCall(synth, imp, tgt.recvType, captured)
+	nextCaptured := withTargetMethodExpr(captured, synth, tgt, w.evalCallRecv, func(args []ast.Expr) []localVal {
+		return w.resolveFuncLitArgs(args, nil)
+	})
+	w.visitResolvedCall(synth, imp, tgt.recvType, nextCaptured)
 }
 
 func (w *requireCallWalker) walkFuncLit(tgt localTarget, args []ast.Expr, captured *callArgBindings) {
@@ -3006,7 +3009,7 @@ func (w *requireCallWalker) markCycleHit(helper *checkFuncInfo) {
 }
 
 func (w *requireCallWalker) runHelperRequireCall(helper *checkFuncInfo, call *ast.CallExpr, captured *callArgBindings) requireMemoVal {
-	subEnv := w.bindRequireHelperEnv(helper.decl, captured)
+	subEnv := w.bindRequireHelperEnv(helper.decl, call, captured)
 	key := requireMemoKey{helper: helper, envKey: helperEnvKey(subEnv)}
 	if cached, ok := w.memo[key]; ok {
 		return cached
@@ -3038,28 +3041,29 @@ func (w *requireCallWalker) runHelperRequireCall(helper *checkFuncInfo, call *as
 	return val
 }
 
-func (w *requireCallWalker) bindRequireHelperEnv(decl *ast.FuncDecl, captured *callArgBindings) *localEnv {
+func (w *requireCallWalker) bindRequireHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captured *callArgBindings) *localEnv {
 	subEnv := newLocalEnv()
 	if decl == nil {
 		return subEnv
 	}
+	var rawRecv, rawArgs []localVal
+	if captured != nil {
+		rawRecv = captured.recv
+		rawArgs = captured.args
+	} else if call != nil {
+		rawRecv = w.evalCallRecv(call)
+		rawArgs = w.resolveFuncLitArgs(call.Args, nil)
+	}
+	rawRecv, rawArgs = splitHelperRecvArgs(decl, rawRecv, rawArgs, isMethodExprBinding(w.recvResolver(), call, captured))
 	hasClosure := false
 	if decl.Recv != nil {
-		var recv []localVal
-		if captured != nil {
-			var hc bool
-			recv, hc = attachHelperClosureEnv(captured.recv, w.fn)
-			hasClosure = hasClosure || hc
-		}
+		recv, hc := attachHelperClosureEnv(rawRecv, w.fn)
+		hasClosure = hasClosure || hc
 		bindFieldListVals(subEnv, decl.Recv, recv)
 	}
 	if decl.Type != nil {
-		var args []localVal
-		if captured != nil {
-			var hc bool
-			args, hc = attachHelperClosureEnv(captured.args, w.fn)
-			hasClosure = hasClosure || hc
-		}
+		args, hc := attachHelperClosureEnv(rawArgs, w.fn)
+		hasClosure = hasClosure || hc
 		bindFieldListVals(subEnv, decl.Type.Params, args)
 		bindFieldListVals(subEnv, decl.Type.Results, nil)
 	}
@@ -3084,7 +3088,16 @@ func (w *requireCallWalker) visitPkgVarCallee(call *ast.CallExpr, captured *call
 			w.walkFuncLit(localTarget{fn: fl, closureHop: -1, closureFn: pkgVarFuncInfo(w.fn, pv)}, call.Args, captured)
 		} else if isIdentOrSelector(inner) {
 			synth := &ast.CallExpr{Fun: inner, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
-			w.visitResolvedCall(synth, pv.imports, "", captured)
+			pvRes := recvTypeResolver{pkg: w.pkg, fn: pkgVarFuncInfo(w.fn, pv)}
+			nextCaptured := &callArgBindings{
+				args:            w.resolveFuncLitArgs(call.Args, captured),
+				methodExprKnown: true,
+				isMethodExpr:    pvRes.isMethodExprCall(synth),
+			}
+			if !nextCaptured.isMethodExpr {
+				nextCaptured.recv = w.evalCallRecv(synth)
+			}
+			w.visitResolvedCall(synth, pv.imports, "", nextCaptured)
 		}
 		delete(w.pkgVarStack, pv.expr)
 	}
@@ -3170,6 +3183,9 @@ func (r recvTypeResolver) resolveMethodCallees(sel *ast.SelectorExpr, boundRecv 
 	recvType := boundRecv
 	if recvType == "" {
 		recvType = r.inferExprType(sel.X)
+	}
+	if recvType == "" {
+		recvType, _ = r.methodExprType(sel.X)
 	}
 	if recvType == "" {
 		return methods, len(methods) > 1
@@ -4458,7 +4474,7 @@ func (w *callOrderWalker) walkDeferStmt(call *ast.CallExpr, seen, sync bool) boo
 	skipLits := isLit || w.callHasLocalOrPkgBody(call)
 	var argVals []localVal
 	argVals, seen = w.evalCallArgs(call.Args, skipLits, seen, sync)
-	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	captured := w.captureCallBindings(call, argVals)
 	targets, boundRecv := w.captureDeferTarget(call, isLit)
 	if w.defers == nil {
 		w.defers = &callOrderDeferStack{}
@@ -4474,6 +4490,19 @@ func (w *callOrderWalker) walkDeferStmt(call *ast.CallExpr, seen, sync bool) boo
 	return seen
 }
 
+func (w *callOrderWalker) captureCallBindings(call *ast.CallExpr, argVals []localVal) *callArgBindings {
+	isME := w.recvResolver().isMethodExprCall(call)
+	cb := &callArgBindings{
+		args:            argVals,
+		methodExprKnown: true,
+		isMethodExpr:    isME,
+	}
+	if !isME {
+		cb.recv = w.evalCallRecv(call)
+	}
+	return cb
+}
+
 func (w *callOrderWalker) captureDeferTarget(call *ast.CallExpr, isLit bool) ([]localTarget, string) {
 	if isLit {
 		return nil, ""
@@ -4484,7 +4513,12 @@ func (w *callOrderWalker) captureDeferTarget(call *ast.CallExpr, isLit bool) ([]
 			return slices.Clone(found), ""
 		}
 	case *ast.SelectorExpr:
-		return nil, w.recvResolver().inferExprType(fn.X)
+		res := w.recvResolver()
+		if t := res.inferExprType(fn.X); t != "" {
+			return nil, t
+		}
+		t, _ := res.methodExprType(fn.X)
+		return nil, t
 	}
 	return nil, ""
 }
@@ -4500,7 +4534,7 @@ func (w *callOrderWalker) walkGoStmt(call *ast.CallExpr, seen, sync bool) bool {
 	skipLits := isLit || w.callHasLocalOrPkgBody(call)
 	var argVals []localVal
 	argVals, seen = w.evalCallArgs(call.Args, skipLits, seen, sync)
-	captured := &callArgBindings{recv: w.evalCallRecv(call), args: argVals}
+	captured := w.captureCallBindings(call, argVals)
 	savedEnv := w.env.clone()
 	savedDefers := w.defers
 	w.defers = &callOrderDeferStack{}
@@ -5199,7 +5233,10 @@ func (w *callOrderWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, 
 	if tgt.imp != nil {
 		imp = *tgt.imp
 	}
-	return w.visitResolvedCall(synth, call.Pos(), imp, tgt.recvType, captured, seen, sync)
+	nextCaptured := withTargetMethodExpr(captured, synth, tgt, w.evalCallRecv, func(args []ast.Expr) []localVal {
+		return w.callArgVals(args, nil)
+	})
+	return w.visitResolvedCall(synth, call.Pos(), imp, tgt.recvType, nextCaptured, seen, sync)
 }
 
 func (w *callOrderWalker) walkFuncLitSeen(tgt localTarget, args []ast.Expr, captured *callArgBindings, seen, sync bool) bool {
@@ -5383,7 +5420,16 @@ func (w *callOrderWalker) evalPkgVarTarget(call *ast.CallExpr, callPos token.Pos
 		return seen
 	}
 	synth := &ast.CallExpr{Fun: inner, Lparen: call.Lparen, Args: call.Args, Rparen: call.Rparen}
-	return w.visitResolvedCall(synth, callPos, pv.imports, "", captured, seen, sync)
+	pvRes := recvTypeResolver{pkg: w.pkg, fn: pkgVarFuncInfo(w.fn, pv)}
+	nextCaptured := &callArgBindings{
+		args:            w.callArgVals(call.Args, captured),
+		methodExprKnown: true,
+		isMethodExpr:    pvRes.isMethodExprCall(synth),
+	}
+	if !nextCaptured.isMethodExpr {
+		nextCaptured.recv = w.evalCallRecv(synth)
+	}
+	return w.visitResolvedCall(synth, callPos, pv.imports, "", nextCaptured, seen, sync)
 }
 
 func (w *callOrderWalker) mergeHelperCallOrder(res callOrderMemoVal) {
@@ -5452,21 +5498,22 @@ func (w *callOrderWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, 
 	if decl == nil || call == nil {
 		return env
 	}
+	var rawRecv []localVal
+	if captured != nil {
+		rawRecv = captured.recv
+	} else {
+		rawRecv = w.evalCallRecv(call)
+	}
+	rawArgs := w.callArgVals(call.Args, captured)
+	rawRecv, rawArgs = splitHelperRecvArgs(decl, rawRecv, rawArgs, isMethodExprBinding(w.recvResolver(), call, captured))
 	hasClosure := false
 	if decl.Recv != nil {
-		var recv []localVal
-		if captured != nil {
-			recv = captured.recv
-		} else {
-			recv = w.evalCallRecv(call)
-		}
-		var hc bool
-		recv, hc = attachHelperClosureEnv(recv, w.fn)
+		recv, hc := attachHelperClosureEnv(rawRecv, w.fn)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Recv, recv)
 	}
 	if decl.Type != nil {
-		args, hc := attachHelperClosureEnv(w.callArgVals(call.Args, captured), w.fn)
+		args, hc := attachHelperClosureEnv(rawArgs, w.fn)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Type.Params, args)
 		bindFieldListVals(env, decl.Type.Results, nil)
@@ -5597,18 +5644,19 @@ type rangeYieldSpec struct {
 }
 
 type localTarget struct {
-	fn         *ast.FuncLit
-	closureHop int
-	closureEnv *localEnv
-	closureFn  *checkFuncInfo
-	rangeYield *rangeYieldSpec
-	expr       ast.Expr
-	imp        *importAliases
-	recvType   string
-	lockOps    []string
-	isUnlock   bool
-	isRead     bool
-	unknown    bool
+	fn           *ast.FuncLit
+	closureHop   int
+	closureEnv   *localEnv
+	closureFn    *checkFuncInfo
+	rangeYield   *rangeYieldSpec
+	expr         ast.Expr
+	imp          *importAliases
+	recvType     string
+	lockOps      []string
+	isUnlock     bool
+	isRead       bool
+	isMethodExpr bool
+	unknown      bool
 }
 
 type localVal struct {
@@ -5618,8 +5666,106 @@ type localVal struct {
 }
 
 type callArgBindings struct {
-	recv []localVal
-	args []localVal
+	recv            []localVal
+	args            []localVal
+	methodExprKnown bool
+	isMethodExpr    bool
+}
+
+func (r recvTypeResolver) methodExprType(e ast.Expr) (string, bool) {
+	inner := unwrapCallFun(e)
+	if star, ok := inner.(*ast.StarExpr); ok {
+		inner = unwrapCallFun(star.X)
+	}
+	switch x := inner.(type) {
+	case *ast.IndexExpr:
+		inner = unwrapCallFun(x.X)
+	case *ast.IndexListExpr:
+		inner = unwrapCallFun(x.X)
+	}
+	switch x := inner.(type) {
+	case *ast.Ident:
+		if r.env.isDeclared(x.Name) {
+			return "", false
+		}
+		if r.pkg.typeNamesByDir[r.fn.dir][x.Name] {
+			return x.Name, true
+		}
+	case *ast.StructType, *ast.InterfaceType:
+		return "", true
+	}
+	return "", false
+}
+
+func (r recvTypeResolver) isMethodExprSelector(sel *ast.SelectorExpr) bool {
+	if sel == nil {
+		return false
+	}
+	_, ok := r.methodExprType(sel.X)
+	return ok
+}
+
+func (r recvTypeResolver) isMethodExprCall(call *ast.CallExpr) bool {
+	if call == nil {
+		return false
+	}
+	sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr)
+	return ok && r.isMethodExprSelector(sel)
+}
+
+func (r recvTypeResolver) isLockTypeMethodExpr(sel *ast.SelectorExpr) bool {
+	if sel == nil {
+		return false
+	}
+	switch sel.Sel.Name {
+	case "Lock", "Unlock", "RLock", "RUnlock", "TryLock", "TryRLock":
+	default:
+		return false
+	}
+	if r.isMethodExprSelector(sel) {
+		return true
+	}
+	star, ok := unwrapCallFun(sel.X).(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	innerSel, ok := unwrapCallFun(star.X).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	return isImportedPkgSelector(innerSel, effectiveImports(r.fn.imports, r.env))
+}
+
+func isMethodExprBinding(res recvTypeResolver, call *ast.CallExpr, captured *callArgBindings) bool {
+	if captured != nil && captured.methodExprKnown {
+		return captured.isMethodExpr
+	}
+	return res.isMethodExprCall(call)
+}
+
+func splitHelperRecvArgs(decl *ast.FuncDecl, recv, args []localVal, isMethodExpr bool) ([]localVal, []localVal) {
+	if decl == nil || decl.Recv == nil || !isMethodExpr {
+		return recv, args
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	return args[:1], args[1:]
+}
+
+func withTargetMethodExpr(captured *callArgBindings, synth *ast.CallExpr, tgt localTarget, evalRecv func(*ast.CallExpr) []localVal, evalArgs func([]ast.Expr) []localVal) *callArgBindings {
+	var cb callArgBindings
+	if captured != nil {
+		cb = *captured
+	} else {
+		cb.args = evalArgs(synth.Args)
+	}
+	cb.methodExprKnown = true
+	cb.isMethodExpr = tgt.isMethodExpr
+	if !tgt.isMethodExpr && len(cb.recv) == 0 && evalRecv != nil {
+		cb.recv = evalRecv(synth)
+	}
+	return &cb
 }
 
 func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
@@ -5636,7 +5782,12 @@ func (r recvTypeResolver) evalCallableRHS(rhs ast.Expr) []localTarget {
 		}
 		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env)}}
 	case *ast.SelectorExpr:
-		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: r.inferExprType(x.X)}}
+		recvType := r.inferExprType(x.X)
+		isME := false
+		if recvType == "" {
+			recvType, isME = r.methodExprType(x.X)
+		}
+		return []localTarget{{expr: x, imp: effectiveImportsPtr(r.fn.imports, r.env), recvType: recvType, isMethodExpr: isME}}
 	case *ast.CallExpr:
 		return r.resolveCallReturnTargets(x)
 	}
@@ -6227,7 +6378,7 @@ func sameTarget(a, b localTarget) bool {
 	if a.expr == nil || b.expr == nil {
 		return a.expr == b.expr
 	}
-	if a.recvType != b.recvType {
+	if a.recvType != b.recvType || a.isMethodExpr != b.isMethodExpr {
 		return false
 	}
 	if a.imp != b.imp && localTargetKey(a) != localTargetKey(b) {
@@ -7263,10 +7414,19 @@ func isBuiltinBoolOrNil(name string) bool {
 
 func (w *lockWalker) selectorLocalTarget(sel *ast.SelectorExpr) localTarget {
 	imp := effectiveImportsPtr(w.fn.imports, w.env)
+	res := w.recvResolver()
+	if res.isLockTypeMethodExpr(sel) {
+		return localTarget{expr: sel, imp: imp, isMethodExpr: true}
+	}
 	if raw, isUnlock, isRead, ok := lockMethodName(sel); ok {
 		return localTarget{expr: sel, imp: imp, lockOps: w.resolveLockNames(raw), isUnlock: isUnlock, isRead: isRead}
 	}
-	return localTarget{expr: sel, imp: imp, recvType: w.recvResolver().inferExprType(sel.X)}
+	recvType := res.inferExprType(sel.X)
+	isME := false
+	if recvType == "" {
+		recvType, isME = res.methodExprType(sel.X)
+	}
+	return localTarget{expr: sel, imp: imp, recvType: recvType, isMethodExpr: isME}
 }
 
 func (w *lockWalker) walkAssignStmt(s *ast.AssignStmt, held map[string]int, defers *deferStack, stack map[*checkFuncInfo]bool) {
@@ -7410,8 +7570,11 @@ func (w *lockWalker) captureCallArgs(call *ast.CallExpr) *callArgBindings {
 	if call == nil {
 		return nil
 	}
-	var cb callArgBindings
-	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok {
+	cb := callArgBindings{
+		methodExprKnown: true,
+		isMethodExpr:    w.recvResolver().isMethodExprCall(call),
+	}
+	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok && !cb.isMethodExpr {
 		cb.recv = []localVal{w.evalRHSBinding(sel.X)}
 	}
 	cb.args = w.evalArgVals(call.Args)
@@ -7636,17 +7799,50 @@ func (w *lockWalker) evalShortCircuitRHS(rhs ast.Expr, rhsIn map[string]int, def
 }
 
 func (w *lockWalker) tryLockCallOps(call *ast.CallExpr) ([]string, bool, bool) {
+	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok && isTryLockName(sel.Sel.Name) && w.recvResolver().isLockTypeMethodExpr(sel) {
+		return w.tryLockMethodExprOps(sel, call.Args)
+	}
 	if raw, isRead, ok := tryLockNameInExpr(call); ok {
 		return w.resolveLockNames(raw), isRead, true
 	}
-	if id, ok := unwrapCallFun(call.Fun).(*ast.Ident); ok {
-		if targets, found := w.env.lookupBindings(id.Name); found && len(targets) == 1 && targets[0].expr != nil {
-			if sel, ok := unwrapCallFun(targets[0].expr).(*ast.SelectorExpr); ok && (sel.Sel.Name == "TryLock" || sel.Sel.Name == "TryRLock") && len(targets[0].lockOps) > 0 {
-				return targets[0].lockOps, targets[0].isRead, true
-			}
-		}
+	return w.tryLockBoundAliasOps(call)
+}
+
+func (w *lockWalker) tryLockBoundAliasOps(call *ast.CallExpr) ([]string, bool, bool) {
+	id, ok := unwrapCallFun(call.Fun).(*ast.Ident)
+	if !ok {
+		return nil, false, false
+	}
+	targets, found := w.env.lookupBindings(id.Name)
+	if !found || len(targets) != 1 || targets[0].expr == nil {
+		return nil, false, false
+	}
+	sel, ok := unwrapCallFun(targets[0].expr).(*ast.SelectorExpr)
+	if !ok || !isTryLockName(sel.Sel.Name) {
+		return nil, false, false
+	}
+	if targets[0].isMethodExpr {
+		return w.tryLockMethodExprOps(sel, call.Args)
+	}
+	if len(targets[0].lockOps) > 0 {
+		return targets[0].lockOps, targets[0].isRead, true
 	}
 	return nil, false, false
+}
+
+func isTryLockName(name string) bool {
+	return name == "TryLock" || name == "TryRLock"
+}
+
+func (w *lockWalker) tryLockMethodExprOps(sel *ast.SelectorExpr, args []ast.Expr) ([]string, bool, bool) {
+	if len(args) != 1 {
+		return nil, false, false
+	}
+	name := lockArgName(args[0])
+	if name == "" {
+		return nil, false, false
+	}
+	return w.resolveLockNames(name), sel.Sel.Name == "TryRLock", true
 }
 
 func applyTryLockRefs(held map[string]int, refs []string) {
@@ -8389,7 +8585,10 @@ func (w *lockWalker) evalSingleTarget(call *ast.CallExpr, tgt localTarget, captu
 		imp = *tgt.imp
 	}
 	h := callHit{file: w.fn.file, line: w.pkg.fset.Position(call.Pos()).Line, call: synth, imp: imp}
-	w.checkCallWhileHeld(h, tgt.recvType, captured, held, stack)
+	nextCaptured := withTargetMethodExpr(captured, synth, tgt, func(c *ast.CallExpr) []localVal {
+		return w.resolveRecvVals(c, nil)
+	}, w.evalArgVals)
+	w.checkCallWhileHeld(h, tgt.recvType, nextCaptured, held, stack)
 }
 
 func (w *lockWalker) checkCallWhileHeld(h callHit, boundRecv string, captured *callArgBindings, held map[string]int, stack map[*checkFuncInfo]bool) {
@@ -8495,8 +8694,12 @@ func (w *lockWalker) evalSinglePkgVarLockCall(h callHit, pv pkgVarInit, rawArgs 
 		w.applyLockOps(synth, names, isUnlock, isRead, held)
 		return held
 	}
-	pkgCaptured := &callArgBindings{args: argVals}
-	if sel, ok := inner.(*ast.SelectorExpr); ok {
+	pkgCaptured := &callArgBindings{
+		args:            argVals,
+		methodExprKnown: true,
+		isMethodExpr:    w.recvResolver().isMethodExprCall(synth),
+	}
+	if sel, ok := inner.(*ast.SelectorExpr); ok && !pkgCaptured.isMethodExpr {
 		pkgCaptured.recv = []localVal{w.evalRHSBinding(sel.X)}
 	}
 	synthHit := callHit{file: h.file, line: h.line, call: synth, imp: pv.imports}
@@ -8696,19 +8899,35 @@ func localTargetKey(t localTarget) string {
 	if len(t.lockOps) > 0 {
 		return fmt.Sprintf("op:%t:%t:%s", t.isUnlock, t.isRead, strings.Join(t.lockOps, ","))
 	}
-	if t.imp != nil {
-		if sel, ok := unwrapCallFun(t.expr).(*ast.SelectorExpr); ok {
-			if id, ok := sel.X.(*ast.Ident); ok {
-				if pkgPath, ok := t.imp.byAlias[id.Name]; ok {
-					return "ex:" + pkgPath + "." + sel.Sel.Name
-				}
-			}
-		}
+	prefix := "ex:"
+	if t.isMethodExpr {
+		prefix = "me:"
+	}
+	if impKey := importedTargetKey(t); impKey != "" {
+		return prefix + impKey
 	}
 	if t.recvType != "" {
-		return "ex:" + t.recvType + ":" + lockExprName(t.expr)
+		return prefix + t.recvType + ":" + lockExprName(t.expr)
 	}
-	return "ex:" + lockExprName(t.expr)
+	return prefix + lockExprName(t.expr)
+}
+
+func importedTargetKey(t localTarget) string {
+	if t.imp == nil {
+		return ""
+	}
+	sel, ok := unwrapCallFun(t.expr).(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	if pkgPath, ok := t.imp.byAlias[id.Name]; ok {
+		return pkgPath + "." + sel.Sel.Name
+	}
+	return ""
 }
 
 func funcLitTargetKey(t localTarget) string {
@@ -8906,14 +9125,17 @@ func (w *lockWalker) bindHelperEnv(decl *ast.FuncDecl, call *ast.CallExpr, captu
 	if decl == nil || call == nil {
 		return env
 	}
+	rawRecv := w.resolveRecvVals(call, captured)
+	rawArgs := w.resolveCallArgVals(call.Args, captured)
+	rawRecv, rawArgs = splitHelperRecvArgs(decl, rawRecv, rawArgs, isMethodExprBinding(w.recvResolver(), call, captured))
 	hasClosure := false
 	if decl.Recv != nil {
-		recv, hc := attachHelperClosureEnv(w.resolveRecvVals(call, captured), w.fn)
+		recv, hc := attachHelperClosureEnv(rawRecv, w.fn)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Recv, recv)
 	}
 	if decl.Type != nil {
-		args, hc := attachHelperClosureEnv(w.resolveCallArgVals(call.Args, captured), w.fn)
+		args, hc := attachHelperClosureEnv(rawArgs, w.fn)
 		hasClosure = hasClosure || hc
 		bindFieldListVals(env, decl.Type.Params, args)
 		bindFieldListVals(env, decl.Type.Results, nil)
@@ -8948,6 +9170,20 @@ func (w *lockWalker) resolveLockNames(raw string) []string {
 }
 
 func (w *lockWalker) lockOps(call *ast.CallExpr) ([]string, bool, bool) {
+	if sel, ok := unwrapCallFun(call.Fun).(*ast.SelectorExpr); ok && w.recvResolver().isLockTypeMethodExpr(sel) {
+		if len(call.Args) != 1 {
+			return nil, false, false
+		}
+		_, isUnlock, isRead, ok := lockMethodName(sel)
+		if !ok {
+			return nil, false, false
+		}
+		name := lockArgName(call.Args[0])
+		if name == "" {
+			return nil, false, false
+		}
+		return w.resolveLockNames(name), isUnlock, isRead
+	}
 	name, isUnlock, isRead := lockOpName(call)
 	if name == "" {
 		return nil, false, false
