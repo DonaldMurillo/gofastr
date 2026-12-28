@@ -149,7 +149,7 @@ npx wrangler deploy
 - **Deploys:** an app in use can keep running the old version for up to 5 minutes, Cloudflare's default. To switch at once, use `npx wrangler deploy --durable-objects-code-update-mode immediate` ([code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)).
 - **Logs:** how a line on stderr starts decides its level. A line that starts the way `slog`'s JSON or text handler writes a record, or its default handler with `log`'s standard flags, gets the level it names. Any other line is logged as an error, such as a panic, the later lines of a message with line breaks, or a record whose time or first fields `ReplaceAttr` writes in another form.
 - **One object runs the app.** Every request goes to one place in Cloudflare's network, and one process answers it. It does not run a copy near each visitor.
-- **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. `examples/teamwork` is 39 MiB.
+- **Size:** Cloudflare accepts a Worker of up to 64 MiB before compression and gives it 128 MB of memory ([limits](https://developers.cloudflare.com/workers/platform/limits/)). The build stops when the app is larger. The Worker for `examples/teamwork` is 40 MiB, of which the app is 39.
 - **Sleep:** Cloudflare drops an idle object from memory and the next request starts the app again. [Cron](cron.md) jobs and [queue](queue.md) workers stop while it sleeps. To keep a schedule, add a cron trigger to `wrangler.jsonc`; each run wakes the app:
 
 ```jsonc
