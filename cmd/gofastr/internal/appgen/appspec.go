@@ -256,66 +256,22 @@ type parsedGoFile struct {
 	file *ast.File
 }
 
+type declSite struct{ file, what string }
+
 func assertAppSpecDeclsUnique(files []parsedGoFile) error {
 	type pkgKey struct{ dir, name string }
-	type site struct{ file, what string }
-	decls := map[pkgKey]map[string]site{}
+	decls := map[pkgKey]map[string]declSite{}
 	imports := map[pkgKey]map[string]string{}
 	var order []pkgKey
 	for _, pf := range files {
 		key := pkgKey{dir: path.Dir(filepath.ToSlash(pf.name)), name: pf.file.Name.Name}
 		if decls[key] == nil {
-			decls[key] = map[string]site{}
-			imports[key] = map[string]string{}
+			decls[key], imports[key] = map[string]declSite{}, map[string]string{}
 			order = append(order, key)
 		}
-		claim := func(name, what string) error {
-			if name == "_" || (name == "init" && what == "func") {
-				return nil
-			}
-			if prev, dup := decls[key][name]; dup {
-				return fmt.Errorf("app spec: generated %s declares %s %s, which %s already declares as a %s: two app spec names (entities, fields, enum values, move keys, endpoint handlers, hooks, screens or stubs) meet in one identifier; rename the app spec item that produces one of them", pf.name, what, name, prev.file, prev.what)
-			}
-			decls[key][name] = site{file: pf.name, what: what}
-			return nil
-		}
-		for _, imp := range pf.file.Imports {
-			if name := goImportName(imp); name != "" {
-				if _, seen := imports[key][name]; !seen {
-					imports[key][name] = pf.name
-				}
-			}
-		}
-		for _, d := range pf.file.Decls {
-			switch d := d.(type) {
-			case *ast.FuncDecl:
-				name, what := d.Name.Name, "func"
-				if d.Recv != nil && len(d.Recv.List) > 0 {
-					name, what = astbase.RecvBaseNameGeneric(d)+"."+name, "method"
-				}
-				if err := claim(name, what); err != nil {
-					return err
-				}
-			case *ast.GenDecl:
-				for _, spec := range d.Specs {
-					switch spec := spec.(type) {
-					case *ast.TypeSpec:
-						if err := claim(spec.Name.Name, "type"); err != nil {
-							return err
-						}
-					case *ast.ValueSpec:
-						what := "var"
-						if d.Tok == token.CONST {
-							what = "const"
-						}
-						for _, n := range spec.Names {
-							if err := claim(n.Name, what); err != nil {
-								return err
-							}
-						}
-					}
-				}
-			}
+		recordFileImports(pf, imports[key])
+		if err := claimFileDecls(pf, decls[key]); err != nil {
+			return err
 		}
 	}
 	for _, key := range order {
@@ -323,6 +279,74 @@ func assertAppSpecDeclsUnique(files []parsedGoFile) error {
 			if d, dup := decls[key][name]; dup {
 				return fmt.Errorf("app spec: generated %s declares %s %s, which %s imports as a package name; rename the app spec item that produces it", d.file, d.what, name, imports[key][name])
 			}
+		}
+	}
+	return nil
+}
+
+func recordFileImports(pf parsedGoFile, dst map[string]string) {
+	for _, imp := range pf.file.Imports {
+		if name := goImportName(imp); name != "" && dst[name] == "" {
+			dst[name] = pf.name
+		}
+	}
+}
+
+func claimFileDecls(pf parsedGoFile, dst map[string]declSite) error {
+	for _, d := range pf.file.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			name, what := d.Name.Name, "func"
+			if d.Recv != nil && len(d.Recv.List) > 0 {
+				name, what = astbase.RecvBaseNameGeneric(d)+"."+name, "method"
+			}
+			if err := claimDeclName(dst, pf.name, name, what); err != nil {
+				return err
+			}
+		case *ast.GenDecl:
+			if err := claimGenDecl(dst, pf.name, d); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func claimDeclName(dst map[string]declSite, file, name, what string) error {
+	if name == "_" || (name == "init" && what == "func") {
+		return nil
+	}
+	if prev, dup := dst[name]; dup {
+		return fmt.Errorf("app spec: generated %s declares %s %s, which %s already declares as a %s: two app spec names (entities, fields, enum values, move keys, endpoint handlers, hooks, screens or stubs) meet in one identifier; rename the app spec item that produces one of them", file, what, name, prev.file, prev.what)
+	}
+	dst[name] = declSite{file: file, what: what}
+	return nil
+}
+
+func claimGenDecl(dst map[string]declSite, file string, d *ast.GenDecl) error {
+	what := "var"
+	if d.Tok == token.CONST {
+		what = "const"
+	}
+	for _, spec := range d.Specs {
+		switch spec := spec.(type) {
+		case *ast.TypeSpec:
+			if err := claimDeclName(dst, file, spec.Name.Name, "type"); err != nil {
+				return err
+			}
+		case *ast.ValueSpec:
+			if err := claimValueNames(dst, file, spec.Names, what); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func claimValueNames(dst map[string]declSite, file string, names []*ast.Ident, what string) error {
+	for _, n := range names {
+		if err := claimDeclName(dst, file, n.Name, what); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -5,9 +5,6 @@ import (
 	"fmt"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -83,14 +80,10 @@ func NetworkRetryBanner(cfg NetworkRetryBannerConfig) render.HTML {
 
 var networkRetryClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:           "fui-network-retry-banner",
-		headless.PartVisuallyHidden: "fui-visually-hidden",
-		headless.PartTitle:          "fui-network-retry-banner__title",
-		headless.PartText:           "fui-network-retry-banner__desc",
-		headless.PartActions:        "fui-network-retry-banner__actions",
+		headless.PartRoot: "fui-network-retry-banner", headless.PartVisuallyHidden: "fui-visually-hidden",
+		headless.PartTitle: "fui-network-retry-banner__title", headless.PartText: "fui-network-retry-banner__desc",
+		headless.PartActions: "fui-network-retry-banner__actions",
 	}
 }}
 
-var networkRetryBannerStyle = registry.LazyStyle{Name: "ui-network-retry-banner", CSS: func(_ style.Theme) string {
-	return staticCSS("ui_network_retry_banner.css")
-}}
+var networkRetryBannerStyle = registerStaticCSS("ui-network-retry-banner", "ui_network_retry_banner.css")

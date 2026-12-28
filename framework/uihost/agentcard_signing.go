@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/jcs"
 )
 
@@ -79,19 +78,12 @@ func resolveSigningKey(k AgentCardSigningKey) (resolvedSigningKey, error) {
 		if _, err := pub.ECDH(); err != nil {
 			return resolvedSigningKey{}, fmt.Errorf("EC key %q is not a valid point on %s: %w", k.KeyID, crv, err)
 		}
-		xb := make([]byte, size)
-		yb := make([]byte, size)
+		xb, yb := make([]byte, size), make([]byte, size)
 		pub.X.FillBytes(xb)
 		pub.Y.FillBytes(yb)
-		jwk = map[string]any{
-			"kty": "EC", "crv": crv,
-			"x": base64URL(xb), "y": base64URL(yb),
-		}
+		jwk = map[string]any{"kty": "EC", "crv": crv, "x": base64URL(xb), "y": base64URL(yb)}
 	case ed25519.PublicKey:
-		jwk = map[string]any{
-			"kty": "OKP", "crv": crv,
-			"x": base64URL(pub),
-		}
+		jwk = map[string]any{"kty": "OKP", "crv": crv, "x": base64URL(pub)}
 	default:
 		return resolvedSigningKey{}, fmt.Errorf("unsupported public key type %T", k.Signer.Public())
 	}
@@ -99,9 +91,7 @@ func resolveSigningKey(k AgentCardSigningKey) (resolvedSigningKey, error) {
 	if kid == "" {
 		kid = jwkThumbprint(jwk)
 	}
-	jwk["kid"] = kid
-	jwk["alg"] = alg
-	jwk["use"] = "sig"
+	jwk["kid"], jwk["alg"], jwk["use"] = kid, alg, "sig"
 	return resolvedSigningKey{alg: alg, kid: kid, signer: k.Signer, jwk: jwk}, nil
 }
 
@@ -128,11 +118,9 @@ func algorithmFor(pub any) (alg, crv string, coordSize int, err error) {
 }
 
 func jwkThumbprint(pub map[string]any) string {
-	var members map[string]any
+	members := map[string]any{"crv": pub["crv"], "kty": pub["kty"], "x": pub["x"]}
 	if pub["kty"] == "EC" {
-		members = map[string]any{"crv": pub["crv"], "kty": pub["kty"], "x": pub["x"], "y": pub["y"]}
-	} else {
-		members = map[string]any{"crv": pub["crv"], "kty": pub["kty"], "x": pub["x"]}
+		members["y"] = pub["y"]
 	}
 	canonical, err := jcs.Canonicalize(members)
 	if err != nil {
@@ -142,9 +130,7 @@ func jwkThumbprint(pub map[string]any) string {
 	return base64URL(sum[:])
 }
 
-func base64URL(b []byte) string {
-	return base64.RawURLEncoding.EncodeToString(b)
-}
+func base64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func signAgentCard(doc map[string]any, signing *agentCardSigning) ([]map[string]any, error) {
 	payload, err := jcs.Canonicalize(doc)
@@ -154,26 +140,16 @@ func signAgentCard(doc map[string]any, signing *agentCardSigning) ([]map[string]
 	payloadB64 := base64URL(payload)
 	sigs := make([]map[string]any, 0, len(signing.keys))
 	for _, key := range signing.keys {
-		header := map[string]string{
-			"alg": key.alg,
-			"typ": "JOSE",
-			"kid": key.kid,
-			"jku": signing.jwksURL,
-		}
-		headerJSON, err := jcs.Canonicalize(header)
+		headerJSON, err := jcs.Canonicalize(map[string]string{"alg": key.alg, "typ": "JOSE", "kid": key.kid, "jku": signing.jwksURL})
 		if err != nil {
 			return nil, fmt.Errorf("canonicalizing JWS header: %w", err)
 		}
 		protected := base64URL(headerJSON)
-		input := protected + "." + payloadB64
-		sig, err := signJWSInput(key, []byte(input))
+		sig, err := signJWSInput(key, []byte(protected+"."+payloadB64))
 		if err != nil {
 			return nil, fmt.Errorf("signing agent card with kid %q: %w", key.kid, err)
 		}
-		sigs = append(sigs, map[string]any{
-			"protected": protected,
-			"signature": base64URL(sig),
-		})
+		sigs = append(sigs, map[string]any{"protected": protected, "signature": base64URL(sig)})
 	}
 	return sigs, nil
 }
@@ -204,11 +180,10 @@ func signJWSInput(key resolvedSigningKey, input []byte) ([]byte, error) {
 		if _, err := asn1.Unmarshal(der, &rs); err != nil {
 			return nil, fmt.Errorf("decoding own ECDSA signature: %w", err)
 		}
-		r, s := rs.R, rs.S
 		size := (pub.Curve.Params().BitSize + 7) / 8
 		jose := make([]byte, 2*size)
-		r.FillBytes(jose[:size])
-		s.FillBytes(jose[size:])
+		rs.R.FillBytes(jose[:size])
+		rs.S.FillBytes(jose[size:])
 		return jose, nil
 	case ed25519.PublicKey:
 		return key.signer.Sign(rand.Reader, input, crypto.Hash(0))
@@ -229,14 +204,11 @@ func (ds *UIHost) handleJWKS(w http.ResponseWriter, req *http.Request) {
 	b, err := json.MarshalIndent(map[string]any{"keys": keys}, "", "  ")
 	if err != nil {
 		slog.Warn("uihost: encode JWK set", "error", err)
-		i18n.HTTPError(w, req, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalErr(w, req)
 		return
 	}
-	w.Header().Set("Content-Type", "application/jwk-set+json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Write(b)
-	w.Write([]byte("\n"))
+	writeBytes(w, "application/jwk-set+json", "no-cache", append(b, '\n'))
 }
 
 func (ds *UIHost) pinnedBaseURL() string {

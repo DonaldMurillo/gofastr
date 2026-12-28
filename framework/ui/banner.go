@@ -9,9 +9,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -69,10 +66,7 @@ func Banner(cfg BannerConfig) render.HTML {
 		panic("ui: Banner unknown Variant " + string(cfg.Variant) +
 			`. Pick one of: "" (info), success, warn, danger`)
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	if cfg.DismissID != "" {
 		if r := app.RequestFromContext(ctx); r != nil && bannerDismissed(r, cfg.DismissID) {
 			return render.HTML("")
@@ -162,7 +156,7 @@ var bannerClasses = lazyClasses{fn: func() headless.Classes {
 	}
 }}
 
-var bannerStyle = registry.LazyStyle{Name: "ui-banner", CSS: bannerCSS}
+var bannerStyle = registerStaticCSS("ui-banner", "banner.css")
 
 func bannerIcon(v BannerVariant) string {
 	name := "info"
@@ -175,10 +169,6 @@ func bannerIcon(v BannerVariant) string {
 		name = "danger"
 	}
 	return string(Icon(name, IconConfig{Size: "20"}))
-}
-
-func bannerCSS(_ style.Theme) string {
-	return staticCSS("banner.css")
 }
 
 func bannerIdentity(cfg BannerConfig) string {

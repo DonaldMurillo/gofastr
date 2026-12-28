@@ -5,10 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 type invalidEntityFixture struct {
@@ -42,7 +43,7 @@ func runInvalidEntityFixture(t *testing.T, fixture invalidEntityFixture) {
 		t.Fatal(err)
 	}
 	text := injectBlankEntityName(t, string(source), fixture)
-	binary := buildFixtureBinary(t, text)
+	binary := treetest.BuildGo(t, text, t.TempDir(), "benchmark")
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, binary)
@@ -69,21 +70,4 @@ func injectBlankEntityName(t *testing.T, text string, fixture invalidEntityFixtu
 	}
 	line := strings.LastIndex(text[:position], "\n") + 1
 	return text[:line] + "\t" + fixture.entity + ".Config.Name = \"\"\n" + text[line:]
-}
-
-func buildFixtureBinary(t *testing.T, source string) string {
-	t.Helper()
-	directory := t.TempDir()
-	mainFile := filepath.Join(directory, "main.go")
-	if err := os.WriteFile(mainFile, []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	binary := filepath.Join(directory, "benchmark")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, mainFile).CombinedOutput(); err != nil {
-		t.Fatalf("build fixture: %v\n%s", err, output)
-	}
-	return binary
 }

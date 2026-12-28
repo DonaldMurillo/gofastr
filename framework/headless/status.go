@@ -36,21 +36,17 @@ type SpinnerProps struct {
 
 // Spinner renders the indicator.
 func Spinner(p SpinnerProps, s Classes) render.HTML {
-	if p.Label == "" {
-		panic("headless: Spinner requires Label — a moving shape says nothing on its own")
-	}
+	requireNonEmpty("Spinner", "Label", p.Label, "a moving shape says nothing on its own")
 	b := p.Parts.Box(s)
-	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{"id": p.ID}))
-	if cls := s.Variant(PartRoot, "size-"+p.Size); p.Size != "" && cls != "" {
-		own["class"] = joinClasses(own["class"], cls)
-	}
+	own := rootAttrs(p.ExtraAttrs, p.ID)
+	mods(own, s, "size", p.Size)
 	if cls := s.Variant(PartRoot, p.Variant); p.Variant != "" && cls != "" {
 		own["class"] = joinClasses(own["class"], cls)
 	}
 	if p.Announce {
 		own["role"] = "status"
 	}
-	hidden := Internal(Attrs(map[string]string{"aria-hidden": "true"}))
+	hidden := internalKV("aria-hidden", "true")
 	var shape render.HTML
 	switch p.Variant {
 	case "dots":
@@ -68,10 +64,7 @@ func Spinner(p SpinnerProps, s Classes) render.HTML {
 	default:
 		shape = b.El("span", PartSpinnerRing, hidden, render.HTML(""))
 	}
-	return b.El("span", PartRoot, own,
-		shape,
-		b.El("span", PartVisuallyHidden, Internal(nil), render.Text(p.Label)),
-	)
+	return b.El("span", PartRoot, own, shape, b.El("span", PartVisuallyHidden, Internal(nil), render.Text(p.Label)))
 }
 
 // SkeletonProps is the placeholder shown while content loads.
@@ -91,73 +84,46 @@ type SkeletonProps struct {
 
 // Skeleton renders the placeholder: aria-hidden bars and the label in a status region.
 func Skeleton(p SkeletonProps, s Classes) render.HTML {
-	if p.Label == "" {
-		panic("headless: Skeleton requires Label")
-	}
+	requireNonEmpty("Skeleton", "Label", p.Label, "")
 	n := p.Lines
 	if n <= 0 {
 		n = 1
 	}
 	b := p.Parts.Box(s)
+	part := PartSkeleton
+	if p.Shape != "" {
+		part = Part(string(PartSkeleton) + "--" + p.Shape)
+	}
 	bars := make([]render.HTML, 0, n+1)
 	for i := range n {
-		attrs := Internal(Attrs(map[string]string{"aria-hidden": "true"}))
-		if n > 1 && i == n-1 {
-			attrs["data-hui-skeleton-last"] = ""
-		}
-		part := PartSkeleton
-		if p.Shape != "" {
-			part = Part(string(PartSkeleton) + "--" + p.Shape)
-		}
-		bars = append(bars, b.El("span", part, attrs, render.HTML("")))
+		bars = append(bars, b.El("span", part, Flag(internalKV("aria-hidden", "true"), "data-hui-skeleton-last", n > 1 && i == n-1), render.HTML("")))
 	}
-	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{
-		"id": p.ID, "data-hui-lines": strconv.Itoa(n),
-	}))
-	own["role"] = "status"
-	return b.El("div", PartRoot, own,
-		append(bars, b.El("span", PartVisuallyHidden, Internal(nil), render.Text(p.Label)))...)
+	own := putKV(rootAttrs(p.ExtraAttrs, p.ID), "data-hui-lines", strconv.Itoa(n), "role", "status")
+	return b.El("div", PartRoot, own, append(bars, b.El("span", PartVisuallyHidden, Internal(nil), render.Text(p.Label)))...)
 }
 
 func registerSpec_status_1() {
 	registerBuiltin(Spec{
-		Name: "Spinner",
+		Name: "Spinner", Anatomy: []Part{PartRoot, PartSpinnerRing, PartSpinnerDots, PartSpinnerDot, PartSpinnerGrid, PartSpinnerCell, PartVisuallyHidden},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Spinner(SpinnerProps{Label: "Checking", Parts: parts}, s)
 		},
-		Anatomy: []Part{PartRoot, PartSpinnerRing, PartSpinnerDots, PartSpinnerDot, PartSpinnerGrid, PartSpinnerCell, PartVisuallyHidden},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "inline wait",
-				Why:  "role=status, not progressbar: a progressbar promises a value and a spinner has none — and the label says what is being waited for, because a moving shape says nothing on its own",
-				HTML: Spinner(SpinnerProps{Label: "Checking the registry"}, s),
-			}, {
-				Name: "dots",
-				Why:  "the shape is the class map's choice and the meaning never moves: the dots are hidden and the label is what the wait is for",
-				HTML: Spinner(SpinnerProps{Label: "Saving", Variant: "dots"}, s),
-			}, {
-				Name: "grid",
-				Why:  "a heavy wait says so with a busier picture, and the picture is still hidden: the nine cells are motion and the label is the meaning",
-				HTML: Spinner(SpinnerProps{Label: "Restoring the backup", Variant: "grid"}, s),
-			}}
+			return []Case{
+				specCase("inline wait", "role=status, not progressbar: a progressbar promises a value and a spinner has none — and the label says what is being waited for, because a moving shape says nothing on its own", Spinner(SpinnerProps{Label: "Checking the registry"}, s)),
+				specCase("dots", "the shape is the class map's choice and the meaning never moves: the dots are hidden and the label is what the wait is for", Spinner(SpinnerProps{Label: "Saving", Variant: "dots"}, s)),
+				specCase("grid", "a heavy wait says so with a busier picture, and the picture is still hidden: the nine cells are motion and the label is the meaning", Spinner(SpinnerProps{Label: "Restoring the backup", Variant: "grid"}, s)),
+			}
 		},
 	})
-
 	registerBuiltin(Spec{
-		Name: "Skeleton",
+		Name: "Skeleton", Anatomy: []Part{PartRoot, PartSkeleton, PartVisuallyHidden}, Hooks: []string{"data-hui-lines", "data-hui-skeleton-last"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Skeleton(SkeletonProps{Label: "Loading apps", Lines: 2, Parts: parts}, s)
 		},
-		Anatomy: []Part{PartRoot, PartSkeleton, PartVisuallyHidden},
-		Hooks:   []string{"data-hui-lines", "data-hui-skeleton-last"},
 		Cases: func(k Kit) []Case {
-			s := k.Classes
-			return []Case{{
-				Name: "three lines",
-				Why:  "every bar is hidden from the tree: a screen reader reading out eight empty boxes, or announcing each shimmer, is strictly worse than one polite \"Loading apps\" and silence",
-				HTML: Skeleton(SkeletonProps{Label: "Loading apps", Lines: 3}, s),
-			}}
+			return []Case{specCase("three lines", "every bar is hidden from the tree: a screen reader reading out eight empty boxes, or announcing each shimmer, is strictly worse than one polite \"Loading apps\" and silence", Skeleton(SkeletonProps{Label: "Loading apps", Lines: 3}, k.Classes))}
 		},
 	})
 }

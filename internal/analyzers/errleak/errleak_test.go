@@ -29,5 +29,5 @@ func TestErrLeak(t *testing.T) {
 }
 
 func TestReviewErrorOriginsAndFormats(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), errleak.Analyzer, "review")
+	analysistest.Run(t, analysistest.TestData(), errleak.Analyzer, "review", "rangeerr")
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -40,14 +39,11 @@ type NumberInputConfig struct {
 
 var numberInputClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:            "fui-number-input",
-		headless.PartLabel:           "fui-number-input__label",
-		headless.PartFieldRow:        "fui-number-input__row",
-		headless.PartControl:         "fui-number-input__input",
+		headless.PartRoot: "fui-number-input", headless.PartLabel: "fui-number-input__label",
+		headless.PartFieldRow: "fui-number-input__row", headless.PartControl: "fui-number-input__input",
 		headless.PartNumberDecrement: "fui-number-input__decrement",
-		headless.PartNumberIncrement: "fui-number-input__increment",
-		headless.PartHint:            "fui-number-input__help",
-		headless.PartError:           "fui-number-input__error",
+		headless.PartNumberIncrement: "fui-number-input__increment", headless.PartHint: "fui-number-input__help",
+		headless.PartError: "fui-number-input__error",
 	}
 }}
 
@@ -69,11 +65,7 @@ func NumberInput(cfg NumberInputConfig) render.HTML {
 		max = &m
 	}
 
-	parts := headless.Parts{}
-	if rootClass := strings.TrimSpace(modifierClass("is-error", cfg.Error != "") +
-		" " + modifierClass("is-disabled", cfg.Disabled) + " " + cfg.Class); rootClass != "" {
-		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(rootClass)}}
-	}
+	parts := fieldStateParts(cfg.Error != "", cfg.Disabled, cfg.Class)
 
 	return numberInputStyle.WrapHTML(headless.NumberInput(headless.NumberInputProps{
 		Name:     cfg.Name,
@@ -101,6 +93,15 @@ func modifierClass(name string, on bool) string {
 		return ""
 	}
 	return name
+}
+
+func fieldStateParts(hasErr, disabled bool, class string) headless.Parts {
+	parts := headless.Parts{}
+	if rootClass := strings.TrimSpace(modifierClass("is-error", hasErr) +
+		" " + modifierClass("is-disabled", disabled) + " " + class); rootClass != "" {
+		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": rootClass}}
+	}
+	return parts
 }
 
 var numberInputStyle = registry.LazyStyle{Name: "ui-number-input", CSS: numberInputCSS}

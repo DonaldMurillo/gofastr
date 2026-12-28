@@ -184,46 +184,11 @@ type copyKey struct {
 func deepCopyValue(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if v.IsNil() {
-			return v
-		}
-		key := copyKey{v.Pointer(), v.Type(), 0}
-		if cp, ok := seen[key]; ok {
-			return cp
-		}
-		cp := reflect.New(v.Type().Elem())
-		seen[key] = cp
-		cp.Elem().Set(deepCopyValue(v.Elem(), seen))
-		return cp
+		return deepCopyPointer(v, seen)
 	case reflect.Map:
-		if v.IsNil() {
-			return v
-		}
-		key := copyKey{v.Pointer(), v.Type(), 0}
-		if cp, ok := seen[key]; ok {
-			return cp
-		}
-		cp := reflect.MakeMapWithSize(v.Type(), v.Len())
-		seen[key] = cp
-		iter := v.MapRange()
-		for iter.Next() {
-			cp.SetMapIndex(iter.Key(), deepCopyValue(iter.Value(), seen))
-		}
-		return cp
+		return deepCopyMap(v, seen)
 	case reflect.Slice:
-		if v.IsNil() {
-			return v
-		}
-		key := copyKey{v.Pointer(), v.Type(), v.Len()}
-		if cp, ok := seen[key]; ok {
-			return cp
-		}
-		cp := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		seen[key] = cp
-		for i := range v.Len() {
-			cp.Index(i).Set(deepCopyValue(v.Index(i), seen))
-		}
-		return cp
+		return deepCopySlice(v, seen)
 	case reflect.Array:
 		cp := reflect.New(v.Type()).Elem()
 		for i := range v.Len() {
@@ -246,6 +211,52 @@ func deepCopyValue(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Valu
 	return v
 }
 
+func deepCopyPointer(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	key := copyKey{v.Pointer(), v.Type(), 0}
+	if cp, ok := seen[key]; ok {
+		return cp
+	}
+	cp := reflect.New(v.Type().Elem())
+	seen[key] = cp
+	cp.Elem().Set(deepCopyValue(v.Elem(), seen))
+	return cp
+}
+
+func deepCopyMap(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	key := copyKey{v.Pointer(), v.Type(), 0}
+	if cp, ok := seen[key]; ok {
+		return cp
+	}
+	cp := reflect.MakeMapWithSize(v.Type(), v.Len())
+	seen[key] = cp
+	for iter := v.MapRange(); iter.Next(); {
+		cp.SetMapIndex(iter.Key(), deepCopyValue(iter.Value(), seen))
+	}
+	return cp
+}
+
+func deepCopySlice(v reflect.Value, seen map[copyKey]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	key := copyKey{v.Pointer(), v.Type(), v.Len()}
+	if cp, ok := seen[key]; ok {
+		return cp
+	}
+	cp := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+	seen[key] = cp
+	for i := range v.Len() {
+		cp.Index(i).Set(deepCopyValue(v.Index(i), seen))
+	}
+	return cp
+}
+
 // copyStructFields deep-copies every settable field, and descends into
 // an unexported embedded struct, whose exported fields stay settable.
 func copyStructFields(cp, v reflect.Value, seen map[copyKey]reflect.Value) {
@@ -258,9 +269,7 @@ func copyStructFields(cp, v reflect.Value, seen map[copyKey]reflect.Value) {
 	}
 }
 
-func decodeHookJSON(b []byte, dest any) error {
-	return jsonexact.Decode(b, dest, exactHookNumber)
-}
+func decodeHookJSON(b []byte, dest any) error { return jsonexact.Decode(b, dest, exactHookNumber) }
 
 func exactHookNumber(n json.Number) (any, error) {
 	if i, err := n.Int64(); err == nil {
@@ -285,53 +294,68 @@ func mergeStructIntoMap(before, after any, dest map[string]any) error {
 	return mergeFields(bv, av, slices.Sorted(maps.Keys(dest)), dest)
 }
 
+type wireCache struct {
+	bv, av       reflect.Value
+	wireB, wireA map[string]json.RawMessage
+}
+
+func (w *wireCache) changedJSON(f jsonField) ([]byte, bool, error) {
+	if ov, nv := fieldOrZero(w.bv, f.index), fieldOrZero(w.av, f.index); ov.CanInterface() && nv.CanInterface() {
+		if reflect.DeepEqual(ov.Interface(), nv.Interface()) {
+			return nil, false, nil
+		}
+		b, err := json.Marshal(nv.Interface())
+		return b, true, err
+	}
+	if w.wireA == nil {
+		var err error
+		if w.wireB, err = encodeWire(w.bv); err != nil {
+			return nil, false, err
+		}
+		if w.wireA, err = encodeWire(w.av); err != nil {
+			return nil, false, err
+		}
+	}
+	if bytes.Equal(w.wireB[f.name], w.wireA[f.name]) {
+		return nil, false, nil
+	}
+	if b := w.wireA[f.name]; b != nil {
+		return b, true, nil
+	}
+	return []byte("null"), true, nil
+}
+
 func mergeFields(bv, av reflect.Value, keys []string, dest map[string]any) error {
-	var wireB, wireA map[string]json.RawMessage
+	wc := wireCache{bv: bv, av: av}
 	for _, f := range jsonFields(av.Type()) {
-		var b []byte
-		if ov, nv := fieldOrZero(bv, f.index), fieldOrZero(av, f.index); ov.CanInterface() && nv.CanInterface() {
-			oldVal := ov.Interface()
-			newVal := nv.Interface()
-			if reflect.DeepEqual(oldVal, newVal) {
-				continue
-			}
-			var err error
-			if b, err = json.Marshal(newVal); err != nil {
-				return err
-			}
-		} else {
-			if wireA == nil {
-				var err error
-				if wireB, err = encodeWire(bv); err != nil {
-					return err
-				}
-				if wireA, err = encodeWire(av); err != nil {
-					return err
-				}
-			}
-			if bytes.Equal(wireB[f.name], wireA[f.name]) {
-				continue
-			}
-			if b = wireA[f.name]; b == nil {
-				b = []byte("null")
-			}
+		b, changed, err := wc.changedJSON(f)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			continue
 		}
 		var decoded any
 		if err := decodeHookJSON(b, &decoded); err != nil {
 			return err
 		}
-		wrote := false
-		for _, k := range keys {
-			if casing.ToCamel(k) == casing.ToCamel(f.name) {
-				dest[k] = decoded
-				wrote = true
-			}
-		}
-		if !wrote {
-			dest[casing.ToSnake(f.name)] = decoded
-		}
+		writeMergedField(dest, keys, f.name, decoded)
 	}
 	return nil
+}
+
+func writeMergedField(dest map[string]any, keys []string, name string, val any) {
+	want := casing.ToCamel(name)
+	wrote := false
+	for _, k := range keys {
+		if casing.ToCamel(k) == want {
+			dest[k] = val
+			wrote = true
+		}
+	}
+	if !wrote {
+		dest[casing.ToSnake(name)] = val
+	}
 }
 
 func encodeWire(v reflect.Value) (map[string]json.RawMessage, error) {
@@ -356,42 +380,56 @@ type jsonField struct {
 func jsonFields(t reflect.Type) []jsonField {
 	var all []jsonField
 	depthOf := map[string]int{}
-	var walk func(t reflect.Type, index []int, seen []reflect.Type)
-	walk = func(t reflect.Type, index []int, seen []reflect.Type) {
-		if slices.Contains(seen, t) {
-			return
-		}
-		seen = append(seen, t)
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			at := append(slices.Clone(index), i)
-			ft := f.Type
-			if ft.Name() == "" && ft.Kind() == reflect.Pointer {
-				ft = ft.Elem()
-			}
-			if !f.IsExported() && (!f.Anonymous || ft.Kind() != reflect.Struct) {
-				continue
-			}
-			name, skip := jsonTagName(f)
-			if skip {
-				continue
-			}
-			if name == "" && f.Anonymous && ft.Kind() == reflect.Struct {
-				walk(ft, at, seen)
-				continue
-			}
-			tagged := name != ""
-			if !tagged {
-				name = f.Name
-			}
-			all = append(all, jsonField{name: name, index: at, tagged: tagged})
-			if d, ok := depthOf[name]; !ok || len(at) < d {
-				depthOf[name] = len(at)
-			}
-		}
-	}
-	walk(t, nil, nil)
+	walkJSONFields(t, nil, nil, &all, depthOf)
+	out := resolveDominantFields(all, depthOf)
+	slices.SortFunc(out, func(a, b jsonField) int { return slices.Compare(a.index, b.index) })
+	return out
+}
 
+func walkJSONFields(t reflect.Type, index []int, seen []reflect.Type, all *[]jsonField, depthOf map[string]int) {
+	if slices.Contains(seen, t) {
+		return
+	}
+	seen = append(seen, t)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		at := append(slices.Clone(index), i)
+		ft := derefAnonStruct(f.Type)
+		if !f.IsExported() && (!f.Anonymous || ft.Kind() != reflect.Struct) {
+			continue
+		}
+		name, skip := jsonTagName(f)
+		if skip {
+			continue
+		}
+		if name == "" && f.Anonymous && ft.Kind() == reflect.Struct {
+			walkJSONFields(ft, at, seen, all, depthOf)
+			continue
+		}
+		recordJSONField(name, f.Name, at, all, depthOf)
+	}
+}
+
+func derefAnonStruct(ft reflect.Type) reflect.Type {
+	if ft.Name() == "" && ft.Kind() == reflect.Pointer {
+		return ft.Elem()
+	}
+	return ft
+}
+
+func recordJSONField(tagName, fieldName string, at []int, all *[]jsonField, depthOf map[string]int) {
+	tagged := tagName != ""
+	name := tagName
+	if !tagged {
+		name = fieldName
+	}
+	*all = append(*all, jsonField{name: name, index: at, tagged: tagged})
+	if d, ok := depthOf[name]; !ok || len(at) < d {
+		depthOf[name] = len(at)
+	}
+}
+
+func resolveDominantFields(all []jsonField, depthOf map[string]int) []jsonField {
 	var out []jsonField
 	for _, name := range slices.Sorted(maps.Keys(depthOf)) {
 		var top []jsonField
@@ -407,7 +445,6 @@ func jsonFields(t reflect.Type) []jsonField {
 			out = append(out, top[0])
 		}
 	}
-	slices.SortFunc(out, func(a, b jsonField) int { return slices.Compare(a.index, b.index) })
 	return out
 }
 

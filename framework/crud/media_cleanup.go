@@ -17,14 +17,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/file"
 )
 
-// objectsBefore reads the stored objects on the row a write is about to
-// change, nothing when there is no Storage or body (nil for a delete) sets no
-// file or variants column.
 func (ch *CrudHandler) objectsBefore(ctx context.Context, r *http.Request, id string, key []any, body map[string]any, trashed bool) ([]storedObject, error) {
-	if ch.Storage == nil {
-		return nil, nil
-	}
-	if body != nil && !setsMediaColumn(ch.mediaFields(), body) {
+	if ch.Storage == nil || (body != nil && !setsMediaColumn(ch.mediaFields(), body)) {
 		return nil, nil
 	}
 	return ch.rowObjects(ctx, r, id, key, trashed)
@@ -42,8 +36,6 @@ func setsMediaColumn(fields [][2]string, body map[string]any) bool {
 	return false
 }
 
-// releaseObjects queues the delete of the objects before held that the row,
-// re-read unless gone, no longer holds.
 func (ch *CrudHandler) releaseObjects(ctx context.Context, r *http.Request, id string, key []any, before []storedObject, gone bool) error {
 	if len(before) == 0 {
 		return nil
@@ -55,6 +47,10 @@ func (ch *CrudHandler) releaseObjects(ctx context.Context, r *http.Request, id s
 			return err
 		}
 	}
+	return ch.queueReleasedObjects(ctx, before, after)
+}
+
+func (ch *CrudHandler) queueReleasedObjects(ctx context.Context, before, after []storedObject) error {
 	keys, err := ch.releasedObjects(ctx, before, after)
 	if err != nil {
 		return fmt.Errorf("read stored object references: %w", err)
@@ -63,19 +59,11 @@ func (ch *CrudHandler) releaseObjects(ctx context.Context, r *http.Request, id s
 	return nil
 }
 
-// releasedObjects returns the keys of before's objects, with their
-// renditions, that after does not hold and no row of the table names.
 func (ch *CrudHandler) releasedObjects(ctx context.Context, before, after []storedObject) ([]string, error) {
 	if ch.Storage == nil || len(before) == 0 {
 		return nil, nil
 	}
-	kept := map[string]bool{}
-	for _, o := range after {
-		kept[o.key] = true
-		for _, ref := range o.renditions {
-			kept[ref] = true
-		}
-	}
+	kept := storedObjectKeySet(after)
 	var out []string
 	for _, o := range before {
 		if o.key == "" || kept[o.key] || file.IsExternalURL(o.key) {
@@ -90,17 +78,21 @@ func (ch *CrudHandler) releasedObjects(ctx context.Context, before, after []stor
 		}
 		kept[o.key] = true
 		out = append(out, o.key)
-		for _, ref := range o.renditions {
-			if !kept[ref] && !file.IsExternalURL(ref) {
-				kept[ref] = true
-				out = append(out, ref)
-			}
-		}
+		out = appendUnkeptRenditions(out, kept, o.renditions)
 	}
 	return out, nil
 }
 
-// tableNamesKey reports whether any row, trashed or in any tenant, holds key.
+func appendUnkeptRenditions(out []string, kept map[string]bool, renditions []string) []string {
+	for _, ref := range renditions {
+		if !kept[ref] && !file.IsExternalURL(ref) {
+			kept[ref] = true
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 func (ch *CrudHandler) tableNamesKey(ctx context.Context, key string) (bool, error) {
 	var conds []string
 	var args []any
@@ -108,24 +100,15 @@ func (ch *CrudHandler) tableNamesKey(ctx context.Context, key string) (bool, err
 		conds = append(conds, query.QuoteKeyword(mf[0])+" = $"+strconv.Itoa(i+1))
 		args = append(args, key)
 	}
-	sqlStr, args := query.Select("1").
-		From(ch.Entity.GetTable()).
-		Where(strings.Join(conds, " OR "), args...).
-		Limit(1).
-		Build()
+	sqlStr, args := query.Select("1").From(ch.Entity.GetTable()).Where(strings.Join(conds, " OR "), args...).Limit(1).Build()
 	var hit any
 	err := ch.conn(ctx).QueryRowContext(ctx, sqlStr, args...).Scan(&hit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	return err == nil, err
 }
 
-// deleteAfterCommit deletes keys once the write's transaction commits; a
-// write in a transaction with no commit queue deletes nothing.
 func (ch *CrudHandler) deleteAfterCommit(ctx context.Context, keys []string) {
 	if len(keys) == 0 || ch.Storage == nil {
 		return
@@ -161,24 +144,15 @@ func (ch *CrudHandler) deleteReturningObjects(ctx context.Context, del *query.De
 	cols := mediaColumns(fields)
 	if ch.Storage == nil || len(cols) == 0 {
 		sqlStr, args := del.Build()
-		res, err := ch.conn(ctx).ExecContext(ctx, sqlStr, args...)
-		if err != nil {
-			return 0, err
-		}
-		n, _ := res.RowsAffected()
-		return int(n), nil
+		n, err := ch.execAffected(ctx, sqlStr, args)
+		return int(n), err
 	}
 	sqlStr, args := del.Returning(cols...).Build()
 	objs, count, err := ch.queryStoredObjects(ctx, sqlStr, args, fields)
 	if err != nil {
 		return 0, err
 	}
-	keys, err := ch.releasedObjects(ctx, objs, nil)
-	if err != nil {
-		return count, fmt.Errorf("read stored object references: %w", err)
-	}
-	ch.deleteAfterCommit(ctx, keys)
-	return count, nil
+	return count, ch.queueReleasedObjects(ctx, objs, nil)
 }
 
 func (ch *CrudHandler) updateReturningObjects(ctx context.Context, update *query.UpdateBuilder) (int, error) {
@@ -199,11 +173,9 @@ func (ch *CrudHandler) updateReturningObjects(ctx context.Context, update *query
 		if err != nil {
 			return err
 		}
-		keys, err := handler.releasedObjects(ctx, before, after)
-		if err != nil {
-			return fmt.Errorf("read stored object references: %w", err)
+		if err := handler.queueReleasedObjects(ctx, before, after); err != nil {
+			return err
 		}
-		handler.deleteAfterCommit(ctx, keys)
 		count = affected
 		return nil
 	})

@@ -3,6 +3,7 @@ package contracts
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,10 +34,8 @@ type Baseline struct {
 // NewBaseline accepts waivable diagnostics at or above the report's fail-on severity.
 func NewBaseline(r *Report, now time.Time, note string) *Baseline {
 	b := &Baseline{
-		Schema:    BaselineSchemaVersion,
-		Generated: now.UTC().Format(time.RFC3339),
-		Note:      note,
-		Counts:    map[string]map[string]int{},
+		Schema: BaselineSchemaVersion, Generated: now.UTC().Format(time.RFC3339),
+		Note: note, Counts: map[string]map[string]int{},
 	}
 	for _, d := range r.Diagnostics {
 		if d.Unwaivable || d.Severity < r.FailOn {
@@ -128,43 +127,12 @@ type BaselineDelta struct {
 // a suppressed finding against its slot, and acts only once per report.
 func (r *Report) ApplyBaseline(b *Baseline) BaselineResult {
 	var res BaselineResult
-	if b == nil || len(b.Counts) == 0 {
-		return res
-	}
-	if r.baselineApplied {
+	if b == nil || len(b.Counts) == 0 || r.baselineApplied {
 		return res
 	}
 	r.baselineApplied = true
-
-	remaining := make(map[string]map[string]int, len(b.Counts))
-	for rule, files := range b.Counts {
-		remaining[rule] = make(map[string]int, len(files))
-		for file, n := range files {
-			remaining[rule][file] = n
-		}
-	}
-
-	claimed := map[string]map[string]int{}
-	for rule, files := range r.suppressedAt {
-		rem, ok := remaining[rule]
-		if !ok {
-			continue
-		}
-		for file, n := range files {
-			take := n
-			if take > rem[file] {
-				take = rem[file]
-			}
-			if take <= 0 {
-				continue
-			}
-			rem[file] -= take
-			if claimed[rule] == nil {
-				claimed[rule] = map[string]int{}
-			}
-			claimed[rule][file] = take
-		}
-	}
+	remaining := cloneBaselineCounts(b.Counts)
+	claimed := claimSuppressedSlots(r.suppressedAt, remaining)
 
 	kept := r.Diagnostics[:0]
 	for _, d := range r.Diagnostics {
@@ -175,29 +143,57 @@ func (r *Report) ApplyBaseline(b *Baseline) BaselineResult {
 		}
 		kept = append(kept, d)
 	}
-	r.Diagnostics = kept
-	r.Baselined = res.Accepted
-
-	for rule, files := range remaining {
-		for file, left := range files {
-			left += claimed[rule][file]
-			if left <= 0 {
-				continue
-			}
-			res.Fixed = append(res.Fixed, BaselineDelta{
-				RuleID: rule, File: file,
-				Baseline: b.Counts[rule][file],
-				Current:  b.Counts[rule][file] - left,
-			})
-		}
-	}
-	sort.Slice(res.Fixed, func(i, j int) bool {
-		if res.Fixed[i].File != res.Fixed[j].File {
-			return res.Fixed[i].File < res.Fixed[j].File
-		}
-		return res.Fixed[i].RuleID < res.Fixed[j].RuleID
-	})
+	r.Diagnostics, r.Baselined = kept, res.Accepted
+	res.Fixed = collectBaselineFixed(b.Counts, remaining, claimed)
 	r.BaselineFixed = len(res.Fixed)
 	r.summarize()
 	return res
+}
+
+func cloneBaselineCounts(src map[string]map[string]int) map[string]map[string]int {
+	out := make(map[string]map[string]int, len(src))
+	for rule, files := range src {
+		out[rule] = maps.Clone(files)
+	}
+	return out
+}
+
+func claimSuppressedSlots(suppressed, remaining map[string]map[string]int) map[string]map[string]int {
+	claimed := map[string]map[string]int{}
+	for rule, files := range suppressed {
+		rem := remaining[rule]
+		if rem == nil {
+			continue
+		}
+		for file, n := range files {
+			if take := min(n, rem[file]); take > 0 {
+				rem[file] -= take
+				if claimed[rule] == nil {
+					claimed[rule] = map[string]int{}
+				}
+				claimed[rule][file] = take
+			}
+		}
+	}
+	return claimed
+}
+
+func collectBaselineFixed(orig, remaining, claimed map[string]map[string]int) []BaselineDelta {
+	var fixed []BaselineDelta
+	for rule, files := range remaining {
+		for file, left := range files {
+			if left += claimed[rule][file]; left > 0 {
+				fixed = append(fixed, BaselineDelta{
+					RuleID: rule, File: file, Baseline: orig[rule][file], Current: orig[rule][file] - left,
+				})
+			}
+		}
+	}
+	sort.Slice(fixed, func(i, j int) bool {
+		if fixed[i].File != fixed[j].File {
+			return fixed[i].File < fixed[j].File
+		}
+		return fixed[i].RuleID < fixed[j].RuleID
+	})
+	return fixed
 }

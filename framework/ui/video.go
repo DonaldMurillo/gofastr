@@ -4,9 +4,6 @@ import (
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
@@ -171,8 +168,4 @@ func videoClass(cfg VideoConfig) string {
 	return cls
 }
 
-var videoStyle = registry.LazyStyle{Name: "ui-video", CSS: videoCSS}
-
-func videoCSS(_ style.Theme) string {
-	return staticCSS("video.css")
-}
+var videoStyle = registerStaticCSS("ui-video", "video.css")

@@ -2,9 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -52,8 +49,4 @@ func ConditionalField(cfg ConditionalFieldConfig) render.HTML {
 		cfg.Children...))
 }
 
-var conditionalFieldStyle = registry.LazyStyle{Name: "ui-conditional-field", CSS: conditionalFieldCSS}
-
-func conditionalFieldCSS(_ style.Theme) string {
-	return staticCSS("conditionalField.css")
-}
+var conditionalFieldStyle = registerStaticCSS("ui-conditional-field", "conditionalField.css")

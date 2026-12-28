@@ -11,43 +11,39 @@ import (
 
 func newStore(t *testing.T) credstore.Store {
 	t.Helper()
-	dir := t.TempDir()
-	key := credstore.DeriveKey([]byte("pp"), []byte("salt"))
-	s, err := credstore.NewEncryptedFileStore(filepath.Join(dir, "creds.enc"), key)
+	s, err := credstore.NewEncryptedFileStore(filepath.Join(t.TempDir(), "creds.enc"), credstore.DeriveKey([]byte("pp"), []byte("salt")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
 }
-
 func TestInProcessAttachesBearer(t *testing.T) {
 	s := newStore(t)
 	_ = s.Put("openrouter", "default", "sk-secret")
-	h := NewInProcess(s)
-
 	req, _ := http.NewRequest("POST", "https://example.com", nil)
-	if err := h.AttachAuth(req, "openrouter", ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := req.Header.Get("Authorization"); got != "Bearer sk-secret" {
-		t.Errorf("Authorization = %q", got)
+	if err := NewInProcess(s).AttachAuth(req, "openrouter", ""); err != nil || req.Header.Get("Authorization") != "Bearer sk-secret" {
+		t.Fatalf("err=%v auth=%q", err, req.Header.Get("Authorization"))
 	}
 }
-
 func TestInProcessUnknownProvider(t *testing.T) {
-	h := NewInProcess(newStore(t))
 	req, _ := http.NewRequest("POST", "https://example.com", nil)
-	err := h.AttachAuth(req, "unknown", "default")
-	if !errors.Is(err, ErrUnknownProvider) && !errors.Is(err, credstore.ErrNotFound) {
+	if err := NewInProcess(newStore(t)).AttachAuth(req, "unknown", "default"); !errors.Is(err, ErrUnknownProvider) && !errors.Is(err, credstore.ErrNotFound) {
 		t.Errorf("err = %v", err)
 	}
 }
-
-// InProcess is alive while its host process is: Heartbeat never consults
-// the credential store, so a missing store still reports healthy.
 func TestHeartbeatIgnoresTheStore(t *testing.T) {
 	var h Helper = NewInProcess(nil)
 	if err := h.Heartbeat(); err != nil {
-		t.Errorf("Heartbeat with no store = %v, want nil", err)
+		t.Errorf("Heartbeat = %v, want nil", err)
+	}
+}
+func TestSweepUnknownProviderGetsNoHeader(t *testing.T) {
+	s := newStore(t)
+	_ = s.Put("copilot", "default", "gh-secret")
+	for _, p := range []string{"copilot", "unstored"} {
+		req, _ := http.NewRequest("POST", "https://example.com", nil)
+		if err := NewInProcess(s).AttachAuth(req, p, ""); !errors.Is(err, ErrUnknownProvider) || req.Header.Get("Authorization") != "" {
+			t.Fatalf("%s: err=%v auth=%q", p, err, req.Header.Get("Authorization"))
+		}
 	}
 }

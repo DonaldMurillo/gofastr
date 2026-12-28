@@ -12,9 +12,7 @@ type requestSlot struct {
 }
 
 func (s requestSlot) RenderCtx(ctx context.Context) render.HTML {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	return s.build(ctx).Render()
 }
 

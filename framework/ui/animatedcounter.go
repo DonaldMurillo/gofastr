@@ -6,9 +6,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -34,10 +31,7 @@ type AnimatedCounterConfig struct {
 }
 
 var animatedCounterClasses = lazyClasses{fn: func() headless.Classes {
-	return headless.Classes{
-		headless.PartRoot:         "fui-animated-counter",
-		headless.PartCounterValue: "fui-animated-counter__value",
-	}
+	return headless.Classes{headless.PartRoot: "fui-animated-counter", headless.PartCounterValue: "fui-animated-counter__value"}
 }}
 
 // AnimatedCounter renders To, animated from From on first appearance.
@@ -79,8 +73,4 @@ func AnimatedCounter(cfg AnimatedCounterConfig) render.HTML {
 		map[string]string{"class": "fui-animated-counter"}, kids...))
 }
 
-var animatedCounterStyle = registry.LazyStyle{Name: "ui-animated-counter", CSS: animatedCounterCSS}
-
-func animatedCounterCSS(_ style.Theme) string {
-	return staticCSS("animatedCounter.css")
-}
+var animatedCounterStyle = registerStaticCSS("ui-animated-counter", "animatedCounter.css")

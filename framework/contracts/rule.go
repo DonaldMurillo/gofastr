@@ -138,29 +138,36 @@ func validateRule(r Rule) error {
 	if got := strings.SplitN(r.Slug, "/", 2)[0]; got != string(r.Capability) {
 		return fmt.Errorf("rule %s: slug prefix %q does not match capability %q", r.ID, got, r.Capability)
 	}
-	if rest := strings.TrimPrefix(r.ID, "GOFASTR"); rest != r.ID {
-		if n, err := strconv.Atoi(rest); err == nil {
-			if block, ok := capabilityBlock(r.Capability); ok && (n < block || n >= block+100) {
-				return fmt.Errorf("rule %s: capability %q owns the %d–%d block", r.ID, r.Capability, block, block+99)
-			}
-		}
+	if err := validateRuleBlock(r); err != nil {
+		return err
 	}
 	if r.Severity == SeverityOff {
 		return fmt.Errorf("rule %s: a rule may not declare severity off: omit it from the catalog instead", r.ID)
 	}
-	for _, entry := range []struct {
-		key string
-		val string
-	}{
-		{"Title", r.Title},
-		{"Summary", r.Summary},
-		{"Why", r.Why},
-		{"Fix", r.Fix},
-		{"Doc", r.Doc},
+	return validateRuleContent(r)
+}
+
+func validateRuleBlock(r Rule) error {
+	rest, ok := strings.CutPrefix(r.ID, "GOFASTR")
+	if !ok {
+		return nil
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil {
+		return nil
+	}
+	if block, has := capabilityBlock(r.Capability); has && (n < block || n >= block+100) {
+		return fmt.Errorf("rule %s: capability %q owns the %d–%d block", r.ID, r.Capability, block, block+99)
+	}
+	return nil
+}
+
+func validateRuleContent(r Rule) error {
+	for _, entry := range []struct{ key, val string }{
+		{"Title", r.Title}, {"Summary", r.Summary}, {"Why", r.Why}, {"Fix", r.Fix}, {"Doc", r.Doc},
 	} {
-		field, val := entry.key, entry.val
-		if strings.TrimSpace(val) == "" {
-			return fmt.Errorf("rule %s: %s is required", r.ID, field)
+		if strings.TrimSpace(entry.val) == "" {
+			return fmt.Errorf("rule %s: %s is required", r.ID, entry.key)
 		}
 	}
 	if len(r.Examples) == 0 {

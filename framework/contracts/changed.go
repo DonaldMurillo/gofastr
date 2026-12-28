@@ -17,52 +17,51 @@ func ChangedFiles(root, ref string) (map[string]bool, error) {
 	if !insideGitRepo(root) {
 		return nil, nil
 	}
-	args := []string{"diff", "--name-only", "-z", "--diff-filter=ACMR"}
-	if ref == "" {
-		args = append(args, "HEAD")
-	} else {
-		base, err := mergeBase(root, ref)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, base)
-	}
-	out, err := gitOutput(root, args...)
+	base, err := diffTargetRef(root, ref)
 	if err != nil {
 		return nil, err
 	}
-
+	out, err := gitOutput(root, "diff", "--name-only", "-z", "--diff-filter=ACMR", base)
+	if err != nil {
+		return nil, err
+	}
 	rel, err := repoRelativePrefix(root)
 	if err != nil {
 		return nil, err
-	}
-	changed := map[string]bool{}
-	add := func(line, prefix string) {
-		p := filepath.ToSlash(line)
-		if p == "" {
-			return
-		}
-		if prefix != "" {
-			if !strings.HasPrefix(p, prefix) {
-				return
-			}
-			p = strings.TrimPrefix(p, prefix)
-		}
-		if p != "" {
-			changed[p] = true
-		}
-	}
-	for _, line := range strings.Split(out, "\x00") {
-		add(line, rel)
 	}
 	untracked, err := gitOutput(root, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range strings.Split(untracked, "\x00") {
-		add(line, "")
-	}
+	changed := map[string]bool{}
+	addNullSeparatedPaths(changed, out, rel)
+	addNullSeparatedPaths(changed, untracked, "")
 	return changed, nil
+}
+
+func diffTargetRef(root, ref string) (string, error) {
+	if ref == "" {
+		return "HEAD", nil
+	}
+	return mergeBase(root, ref)
+}
+
+func addNullSeparatedPaths(dst map[string]bool, raw, prefix string) {
+	for _, line := range strings.Split(raw, "\x00") {
+		p := filepath.ToSlash(line)
+		if p == "" {
+			continue
+		}
+		if prefix != "" {
+			var ok bool
+			if p, ok = strings.CutPrefix(p, prefix); !ok {
+				continue
+			}
+		}
+		if p != "" {
+			dst[p] = true
+		}
+	}
 }
 
 func mergeBase(root, ref string) (string, error) {

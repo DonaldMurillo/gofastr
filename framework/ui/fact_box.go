@@ -2,9 +2,6 @@ package ui
 
 import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -79,8 +76,4 @@ func FactBox(cfg FactBoxConfig) render.HTML {
 	}, children...))
 }
 
-var factBoxStyle = registry.LazyStyle{Name: "ui-fact-box", CSS: factBoxCSS}
-
-func factBoxCSS(_ style.Theme) string {
-	return staticCSS("factBox.css")
-}
+var factBoxStyle = registerStaticCSS("ui-fact-box", "factBox.css")

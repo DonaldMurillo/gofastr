@@ -116,9 +116,7 @@ func jsonSentence(on bool, ctx context.Context) string {
 	if !on {
 		return ""
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	return i18nui.TextAreaInvalidJSON.Text(ctx)
 }
 

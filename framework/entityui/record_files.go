@@ -32,6 +32,10 @@ func (u *UI) fileHref(val string) string {
 	if u.ext.FilesURL == "" || strings.Contains(val, ":") {
 		return ""
 	}
+	return escapeRelativeFile(u.ext.FilesURL, val)
+}
+
+func escapeRelativeFile(base, val string) string {
 	parts := strings.Split(val, "/")
 	for i, p := range parts {
 		if p == "" || p == "." || p == ".." {
@@ -39,7 +43,7 @@ func (u *UI) fileHref(val string) string {
 		}
 		parts[i] = url.PathEscape(p)
 	}
-	return u.ext.FilesURL + strings.Join(parts, "/")
+	return base + strings.Join(parts, "/")
 }
 
 func (m *meta) uploads() bool { return m.hasAPI && m.ch != nil && m.ch.Storage != nil }
@@ -71,10 +75,7 @@ func (fb *formBuilder) uploadInput(ctx context.Context, f schema.Field, label, h
 	}
 	input := ui.FileUpload(ui.FileUploadConfig{
 		Name: fb.m.inputName(f.Name), ID: id, Label: label, Accept: accept,
-		Required:  required && val == "",
-		MaxSizeMB: uploadMaxMB,
-		Help:      help,
-		Ctx:       ctx,
+		Required: required && val == "", MaxSizeMB: uploadMaxMB, Help: help, Ctx: ctx,
 	})
 	if cur := fb.b.ui.fileValue(f, label, val, ui.ThumbnailLG); cur != "" {
 		return ui.Stack(ui.StackConfig{Gap: ui.GapSM}, cur, input)

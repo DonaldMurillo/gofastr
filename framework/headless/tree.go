@@ -45,9 +45,7 @@ type TreeProps struct {
 // Tree renders the treeview.
 func Tree(p TreeProps, s Classes) render.HTML {
 	ensureTreeBehavior()
-	if p.ID == "" {
-		panic("headless: Tree requires ID — the treeitem ids and the lazy signal names hang off the tree's own identity; pass one")
-	}
+	requireNonEmpty("Tree", "ID", p.ID, "the treeitem ids and the lazy signal names hang off the tree's own identity; pass one")
 	checkLabel("Tree", "Label", p.Label)
 	if len(p.Nodes) == 0 {
 		panic("headless: Tree requires at least one Node — an empty tree is a landmark that names nothing; render nothing at all instead")
@@ -59,12 +57,7 @@ func Tree(p TreeProps, s Classes) render.HTML {
 	treeCheckNodes("Tree", p.Nodes, &ids)
 	checkNoDuplicateIDs("Tree", ids)
 	b := p.Parts.Box(s)
-	own := Merge(Safe(p.ExtraAttrs, "aria-label", "id"), Attrs(map[string]string{
-		"id":         p.ID,
-		"aria-label": p.Label,
-		"role":       "tree",
-	}))
-	Mark(own, "data-hui-tree")
+	own := Mark(putKV(rootAttrs(p.ExtraAttrs, p.ID, "aria-label", "id"), "aria-label", p.Label, "role", "tree"), "data-hui-tree")
 
 	rendered := make([]render.HTML, len(p.Nodes))
 	for i, n := range p.Nodes {
@@ -103,10 +96,7 @@ func treeCheckNodes(component string, nodes []TreeNode, ids *[]string) {
 
 func treeNeedsSignals(nodes []TreeNode) bool {
 	for _, n := range nodes {
-		if n.LazyPath != "" {
-			return true
-		}
-		if treeNeedsSignals(n.Children) {
+		if n.LazyPath != "" || treeNeedsSignals(n.Children) {
 			return true
 		}
 	}
@@ -130,17 +120,7 @@ func treeNode(b Box, n TreeNode, level, pos, setSize int, signalPrefix string, t
 }
 
 func treeItemAttrs(n TreeNode, level, pos, setSize int, isBranch, expanded, firstFocusable bool) html.Attrs {
-	attrs := Attrs(map[string]string{
-		"id":            n.ID,
-		"role":          "treeitem",
-		"aria-level":    strconv.Itoa(level),
-		"aria-posinset": strconv.Itoa(pos),
-		"aria-setsize":  strconv.Itoa(setSize),
-		"tabindex":      "-1",
-	})
-	if firstFocusable {
-		attrs["tabindex"] = "0"
-	}
+	attrs := kv("id", n.ID, "role", "treeitem", "aria-level", strconv.Itoa(level), "aria-posinset", strconv.Itoa(pos), "aria-setsize", strconv.Itoa(setSize), "tabindex", tabTabIndex(firstFocusable))
 	if isBranch {
 		attrs["aria-expanded"] = strconv.FormatBool(expanded)
 	}
@@ -161,50 +141,33 @@ func treeRowEl(b Box, n TreeNode, isBranch, lazy bool, signalPrefix string, togg
 		row = append(row, treeToggleEl(b, n, lazy, signalPrefix, toggleIcon, markRowKids && toggleOwn))
 	}
 	if n.Icon != "" {
-		iconAttrs := internalIf(markRowKids && iconOwn, Attrs(map[string]string{"aria-hidden": "true"}))
-		row = append(row, b.El("span", PartTreeIcon, iconAttrs, n.Icon))
+		row = append(row, b.El("span", PartTreeIcon, internalIf(markRowKids && iconOwn, kv("aria-hidden", "true")), n.Icon))
 	}
 	row = append(row, treeLabelEl(b, n, markRowKids))
 	return b.El("div", PartTreeRow, internalIf(rowOwn, nil), row...)
 }
 
 func treeToggleEl(b Box, n TreeNode, lazy bool, signalPrefix string, toggleIcon render.HTML, markInternal bool) render.HTML {
-	toggleAttrs := Attrs(map[string]string{
-		"type":        "button",
-		"aria-hidden": "true",
-		"tabindex":    "-1",
-	})
-	Mark(toggleAttrs, "data-hui-tree-toggle")
+	toggleAttrs := Mark(kv("type", "button", "aria-hidden", "true", "tabindex", "-1"), "data-hui-tree-toggle")
 	if lazy {
 		checkSameOrigin("Tree node "+strconv.Quote(n.ID), "LazyPath", n.LazyPath)
-		Mark(toggleAttrs, "data-cui-rpc")
-		toggleAttrs["data-cui-rpc-method"] = "POST"
-		toggleAttrs["data-cui-rpc-signal"] = signalPrefix + "-" + n.ID
-		toggleAttrs["data-cui-rpc"] = n.LazyPath
+		putKV(toggleAttrs, "data-cui-rpc", n.LazyPath, "data-cui-rpc-method", "POST", "data-cui-rpc-signal", signalPrefix+"-"+n.ID)
 	}
-	glyph := toggleIcon
-	if glyph == "" {
-		glyph = render.Text("▶")
-	}
-	return b.El("button", PartTreeToggle, internalIf(markInternal, toggleAttrs), glyph)
+	return b.El("button", PartTreeToggle, internalIf(markInternal, toggleAttrs), orDefaultHTML(toggleIcon, render.Text("▶")))
 }
 
 func treeLabelEl(b Box, n TreeNode, markInternal bool) render.HTML {
 	text := render.Text(scrubControlBytes(n.Label))
 	if href := urlsafe.CleanAnchor(n.Href); href != "" {
-		return b.El("a", PartLabel, internalIf(markInternal, Attrs(map[string]string{"href": href, "tabindex": "-1"})), text)
+		return b.El("a", PartLabel, internalIf(markInternal, kv("href", href, "tabindex", "-1")), text)
 	}
 	return b.El("span", PartLabel, internalIf(markInternal, nil), text)
 }
 
 func treeGroupEl(b Box, n TreeNode, level int, expanded, lazy bool, signalPrefix string, toggleIcon render.HTML, markKids bool) render.HTML {
-	groupAttrs := Attrs(map[string]string{"role": "group"})
-	if !expanded {
-		Mark(groupAttrs, "hidden")
-	}
+	groupAttrs := Flag(kv("role", "group"), "hidden", !expanded)
 	if lazy {
-		groupAttrs["data-cui-signal"] = signalPrefix + "-" + n.ID
-		groupAttrs["data-cui-signal-mode"] = "html"
+		putKV(groupAttrs, "data-cui-signal", signalPrefix+"-"+n.ID, "data-cui-signal-mode", "html")
 	}
 	groupOwn := markKids && treeNodesAllOwn(n.Children, toggleIcon)
 	childMark := markKids && !groupOwn
@@ -222,54 +185,34 @@ func registerSpec_tree_1() {
 		Hooks:   []string{"data-hui-tree", "data-hui-tree-toggle"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Tree(TreeProps{
-				ID: "files", Label: "Project files",
+				ID: "files", Label: "Project files", LazySignalPrefix: "files-tree", Parts: parts,
 				Nodes: []TreeNode{
-					{ID: "src", Label: "src", Icon: Own(render.Text("•")), Expanded: true, Children: []TreeNode{
-						{ID: "src-main", Label: "main.go", Href: "#main"},
-						{ID: "src-util", Label: "util.go", Href: "#util"},
-					}},
+					{ID: "src", Label: "src", Icon: Own(render.Text("•")), Expanded: true, Children: []TreeNode{{ID: "src-main", Label: "main.go", Href: "#main"}, {ID: "src-util", Label: "util.go", Href: "#util"}}},
 					{ID: "vendor", Label: "vendor", LazyPath: "/tree/vendor"},
 				},
-				LazySignalPrefix: "files-tree", Parts: parts,
 			}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "a tree with a selected leaf",
-				Why:  "the roving tabindex puts the keyboard on the first row and aria-selected says which leaf is the current one — the whole keyboard contract is the module's, on hooks the markup carries",
-				HTML: Tree(TreeProps{ID: "t", Label: "File system", Nodes: []TreeNode{
-					{ID: "a", Label: "A", Href: "/a"},
-					{ID: "b", Label: "B"},
-					{ID: "c", Label: "C", Selected: true},
-				}}, s),
-			}, {
-				Name: "an expanded branch",
-				Why:  "children are real markup the server rendered, so a reader without script sees the whole branch — the module only moves focus and flips aria-expanded",
-				HTML: Tree(TreeProps{ID: "fs", Label: "FS", Nodes: []TreeNode{
-					{ID: "src", Label: "src", Expanded: true, Children: []TreeNode{
-						{ID: "src-main", Label: "main.go", Href: "#main"},
-						{ID: "src-util", Label: "util.go", Href: "#util"},
-					}},
-					{ID: "docs", Label: "docs", Children: []TreeNode{
-						{ID: "docs-readme", Label: "README.md", Href: "#readme"},
-					}},
-				}}, s),
-			}, {
-				Name: "a lazy branch",
-				Why:  "a branch whose children are not known at render keeps a hidden group the kernel's rpc primitive fills on first expand — the same contract the pattern shipped, on the framework's own wiring",
-				HTML: Tree(TreeProps{ID: "lz", Label: "Lazy", LazySignalPrefix: "lz", Nodes: []TreeNode{
-					{ID: "vendor", Label: "vendor", LazyPath: "/tree/vendor"},
-				}}, s),
-			}, {
-				Name: "a node with an icon",
-				Why:  "an optional leading icon wraps inside PartTreeIcon with aria-hidden so decorative artwork never alters the row's accessible label or type-ahead",
-				HTML: Tree(TreeProps{ID: "ic", Label: "Icons", Nodes: []TreeNode{
-					{ID: "dir", Label: "src", Icon: Own(render.Text("•")), Expanded: true, Children: []TreeNode{
-						{ID: "file", Label: "main.go", Icon: Own(render.Text("·")), Href: "#main"},
-					}},
-				}}, s),
-			}}
+			return []Case{
+				specCase("a tree with a selected leaf",
+					"the roving tabindex puts the keyboard on the first row and aria-selected says which leaf is the current one — the whole keyboard contract is the module's, on hooks the markup carries",
+					Tree(TreeProps{ID: "t", Label: "File system", Nodes: []TreeNode{{ID: "a", Label: "A", Href: "/a"}, {ID: "b", Label: "B"}, {ID: "c", Label: "C", Selected: true}}}, s)),
+				specCase("an expanded branch",
+					"children are real markup the server rendered, so a reader without script sees the whole branch — the module only moves focus and flips aria-expanded",
+					Tree(TreeProps{ID: "fs", Label: "FS", Nodes: []TreeNode{
+						{ID: "src", Label: "src", Expanded: true, Children: []TreeNode{{ID: "src-main", Label: "main.go", Href: "#main"}, {ID: "src-util", Label: "util.go", Href: "#util"}}},
+						{ID: "docs", Label: "docs", Children: []TreeNode{{ID: "docs-readme", Label: "README.md", Href: "#readme"}}},
+					}}, s)),
+				specCase("a lazy branch",
+					"a branch whose children are not known at render keeps a hidden group the kernel's rpc primitive fills on first expand — the same contract the pattern shipped, on the framework's own wiring",
+					Tree(TreeProps{ID: "lz", Label: "Lazy", LazySignalPrefix: "lz", Nodes: []TreeNode{{ID: "vendor", Label: "vendor", LazyPath: "/tree/vendor"}}}, s)),
+				specCase("a node with an icon",
+					"an optional leading icon wraps inside PartTreeIcon with aria-hidden so decorative artwork never alters the row's accessible label or type-ahead",
+					Tree(TreeProps{ID: "ic", Label: "Icons", Nodes: []TreeNode{
+						{ID: "dir", Label: "src", Icon: Own(render.Text("•")), Expanded: true, Children: []TreeNode{{ID: "file", Label: "main.go", Icon: Own(render.Text("·")), Href: "#main"}}},
+					}}, s)),
+			}
 		},
 	})
 }

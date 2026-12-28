@@ -2,10 +2,8 @@ package ui
 
 import (
 	"context"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -74,10 +72,7 @@ func OneTimeCode(cfg OneTimeCodeConfig) render.HTML {
 	if name == "" {
 		name = "code"
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	return oneTimeCodeStyle.WrapHTML(headless.OneTimeCode(headless.OneTimeCodeProps{
 		Name:         name,
 		Digits:       cfg.Digits,

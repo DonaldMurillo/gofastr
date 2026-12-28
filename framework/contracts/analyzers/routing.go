@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
@@ -28,24 +27,20 @@ func init() {
 	})
 }
 
-var canonicalMethods = map[string]bool{
-	"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true,
-	"DELETE": true, "OPTIONS": true, "CONNECT": true, "TRACE": true,
-}
-
-var reColonParam = regexp.MustCompile(`/:([A-Za-z_][A-Za-z0-9_]*)`)
-
-var stateSegments = map[string]bool{
-	"page": true, "sort": true, "sortby": true,
-	"orderby": true, "filter": true, "tab": true, "perpage": true,
-	"pagesize": true, "offset": true,
-}
+var (
+	canonicalMethods = map[string]bool{
+		"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true,
+		"DELETE": true, "OPTIONS": true, "CONNECT": true, "TRACE": true,
+	}
+	reColonParam  = regexp.MustCompile(`/:([A-Za-z_][A-Za-z0-9_]*)`)
+	stateSegments = map[string]bool{
+		"page": true, "sort": true, "sortby": true, "orderby": true, "filter": true,
+		"tab": true, "perpage": true, "pagesize": true, "offset": true,
+	}
+)
 
 func runRouting(p *contracts.Pass) ([]contracts.Diagnostic, error) {
-	var out []contracts.Diagnostic
-
-	out = append(out, checkPrefixBoundary(p)...)
-
+	out := checkPrefixBoundary(p)
 	table := Routes(p)
 	if !table.Registered {
 		return out, nil
@@ -73,14 +68,10 @@ func checkMethodCase(p *contracts.Pass, table *RouteTable) []contracts.Diagnosti
 			continue
 		}
 		d := diag(p, contracts.RuleNonUppercaseVerb, r.File, r.Pos,
-			fmt.Sprintf("route %q %s registers under a non-uppercase method: every real %s request will get 405",
-				r.Method, r.Pattern, upper))
+			fmt.Sprintf("route %q %s registers under a non-uppercase method: every real %s request will get 405", r.Method, r.Pattern, upper))
 		d.Suggestion = fmt.Sprintf("change %q to %q", r.Method, upper)
 		d.Evidence = map[string]string{"method": r.Method, "want": upper, "pattern": r.Pattern}
-		if fix := replaceLiteralFix(p, r.File, r.Line, r.Method, upper,
-			fmt.Sprintf("uppercase the method to %q", upper)); fix != nil {
-			d.Fix = fix
-		}
+		d.Fix = replaceLiteralFix(p, r.File, r.Line, r.Method, upper, fmt.Sprintf("uppercase the method to %q", upper))
 		out = append(out, d)
 	}
 	return out
@@ -106,9 +97,7 @@ func checkColonParams(p *contracts.Pass, table *RouteTable) []contracts.Diagnost
 			"route %s %s uses `:%s`: ServeMux matches that literally, so requests to a real value 404",
 			r.Method, r.RawPattern, names[0]))
 		d.Suggestion = fmt.Sprintf("write %q, and read the value with r.PathValue(%q)", braced, names[0])
-		d.Evidence = map[string]string{
-			"pattern": r.RawPattern, "want": braced, "params": strings.Join(names, ","),
-		}
+		d.Evidence = map[string]string{"pattern": r.RawPattern, "want": braced, "params": strings.Join(names, ",")}
 		out = append(out, d)
 	}
 	return out
@@ -119,13 +108,9 @@ func checkDuplicates(p *contracts.Pass, table *RouteTable) []contracts.Diagnosti
 		file string
 		line int
 	}
-	type routeKey struct {
-		pkg     string
-		method  string
-		pattern string
-	}
+	type routeKey struct{ pkg, method, pattern string }
 	seen := map[routeKey][]site{}
-	order := []routeKey{}
+	var order []routeKey
 	byKey := map[routeKey]Route{}
 	for _, r := range table.Routes {
 		if r.Pattern == "" || strings.Contains(r.Pattern, "{$}") {
@@ -164,24 +149,27 @@ func checkStateRoutes(p *contracts.Pass, table *RouteTable) []contracts.Diagnost
 	}
 	var out []contracts.Diagnostic
 	for _, r := range table.Routes {
-		for seg := range strings.SplitSeq(strings.Trim(r.Pattern, "/"), "/") {
-			if strings.HasPrefix(seg, "{") {
-				continue
-			}
-			clean := strings.ToLower(strings.Trim(seg, "{}."))
-			clean = strings.NewReplacer("-", "", "_", "").Replace(clean)
-			if !stateSegments[clean] {
-				continue
-			}
+		if seg, ok := firstStateSegment(r.Pattern); ok {
 			d := diag(p, contracts.RuleStateAsRoute, r.File, r.Pos, fmt.Sprintf(
-				"route %s %s puts %q in the path: that is in-page state, not navigation",
-				r.Method, r.Pattern, seg))
+				"route %s %s puts %q in the path: that is in-page state, not navigation", r.Method, r.Pattern, seg))
 			d.Evidence = map[string]string{"pattern": r.Pattern, "segment": seg}
 			out = append(out, d)
-			break
 		}
 	}
 	return out
+}
+
+func firstStateSegment(pattern string) (string, bool) {
+	repl := strings.NewReplacer("-", "", "_", "")
+	for seg := range strings.SplitSeq(strings.Trim(pattern, "/"), "/") {
+		if strings.HasPrefix(seg, "{") {
+			continue
+		}
+		if stateSegments[repl.Replace(strings.ToLower(strings.Trim(seg, "{}.")))] {
+			return seg, true
+		}
+	}
+	return "", false
 }
 
 func checkUntested(p *contracts.Pass, table *RouteTable) []contracts.Diagnostic {
@@ -194,8 +182,7 @@ func checkUntested(p *contracts.Pass, table *RouteTable) []contracts.Diagnostic 
 		if routeMentioned(r.Pattern, literals) {
 			continue
 		}
-		d := diag(p, contracts.RuleUntestedRoute, r.File, r.Pos,
-			fmt.Sprintf("no test file mentions %s", r.Pattern))
+		d := diag(p, contracts.RuleUntestedRoute, r.File, r.Pos, fmt.Sprintf("no test file mentions %s", r.Pattern))
 		d.Suggestion = fmt.Sprintf("add a test that requests %s: framework.TestHarness(t, app) gives you an in-process client", r.Pattern)
 		d.Evidence = map[string]string{"pattern": r.Pattern, "method": r.Method}
 		out = append(out, d)
@@ -206,31 +193,26 @@ func checkUntested(p *contracts.Pass, table *RouteTable) []contracts.Diagnostic 
 const testLiteralsKey = "analyzers.testliterals"
 
 func testStringLiterals(p *contracts.Pass) []string {
-	return p.Memo(testLiteralsKey, func() any {
+	return memoVal(p, testLiteralsKey, func() []string {
 		seen := map[string]bool{}
 		for _, f := range p.TestFiles() {
-			file, ok := p.AST(f.Rel)
-			if !ok {
-				continue
+			if file, ok := p.AST(f.Rel); ok {
+				collectSlashStrings(file, seen)
 			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				expr, isExpr := n.(ast.Expr)
-				if !isExpr {
-					return true
-				}
-				if s, litOK := stringLit(expr); litOK && strings.Contains(s, "/") {
-					seen[s] = true
-				}
-				return true
-			})
 		}
-		out := make([]string, 0, len(seen))
-		for s := range seen {
-			out = append(out, s)
+		return sortedKeys(seen)
+	})
+}
+
+func collectSlashStrings(file *ast.File, seen map[string]bool) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		if expr, ok := n.(ast.Expr); ok {
+			if s, litOK := stringLit(expr); litOK && strings.Contains(s, "/") {
+				seen[s] = true
+			}
 		}
-		sort.Strings(out)
-		return out
-	}).([]string)
+		return true
+	})
 }
 
 func routeMentioned(pattern string, literals []string) bool {
@@ -239,17 +221,12 @@ func routeMentioned(pattern string, literals []string) bool {
 		prefix = pattern[:i]
 	}
 	prefix = strings.TrimSuffix(prefix, "/")
-	if prefix == "" {
-		for _, l := range literals {
+	for _, l := range literals {
+		if prefix == "" {
 			if l == "/" || strings.HasPrefix(l, "/?") {
 				return true
 			}
-		}
-		return false
-	}
-	for _, l := range literals {
-		if l == prefix || strings.Contains(l, prefix+"/") || strings.Contains(l, prefix+"?") ||
-			strings.HasSuffix(l, prefix) {
+		} else if l == prefix || strings.Contains(l, prefix+"/") || strings.Contains(l, prefix+"?") || strings.HasSuffix(l, prefix) {
 			return true
 		}
 	}
@@ -277,18 +254,22 @@ func replaceLiteralFix(p *contracts.Pass, rel string, line int, oldText, newText
 	start := offset + idx
 	return &contracts.SuggestedFix{
 		Description: description,
-		Edits: []contracts.TextEdit{{
-			File:  rel,
-			Start: start,
-			End:   start + len(target),
-			Old:   target,
-			New:   `"` + newText + `"`,
-		}},
+		Edits:       []contracts.TextEdit{{File: rel, Start: start, End: start + len(target), Old: target, New: `"` + newText + `"`}},
 	}
 }
 
 func checkPrefixBoundary(p *contracts.Pass) []contracts.Diagnostic {
+	pkgLits := collectPkgConstLits(p)
 	var out []contracts.Diagnostic
+	for _, f := range p.AppFiles() {
+		if file, ok := p.AST(f.Rel); ok {
+			out = append(out, checkFilePrefixBoundary(p, f.Rel, file, pkgLits[path.Dir(f.Rel)])...)
+		}
+	}
+	return out
+}
+
+func collectPkgConstLits(p *contracts.Pass) map[string]map[string]string {
 	pkgLits := map[string]map[string]string{}
 	conflicted := map[string]map[string]bool{}
 	for _, f := range p.AppFiles() {
@@ -298,52 +279,46 @@ func checkPrefixBoundary(p *contracts.Pass) []contracts.Diagnostic {
 		}
 		dir := path.Dir(f.Rel)
 		if pkgLits[dir] == nil {
-			pkgLits[dir] = map[string]string{}
+			pkgLits[dir], conflicted[dir] = map[string]string{}, map[string]bool{}
 		}
-		if conflicted[dir] == nil {
-			conflicted[dir] = map[string]bool{}
-		}
-		for name, val := range fileScopedLits(file) {
-			if conflicted[dir][name] {
-				continue // a third declaration cannot resurrect the name
-			}
-			if old, ok := pkgLits[dir][name]; ok && old != val {
-				conflicted[dir][name] = true
-				delete(pkgLits[dir], name)
-				continue
-			}
-			pkgLits[dir][name] = val
-		}
+		mergePkgLits(pkgLits[dir], conflicted[dir], fileScopedLits(file))
 	}
-	for _, f := range p.AppFiles() {
-		file, ok := p.AST(f.Rel)
-		if !ok {
+	return pkgLits
+}
+
+func mergePkgLits(dst map[string]string, conflicted map[string]bool, src map[string]string) {
+	for name, val := range src {
+		if conflicted[name] {
+			continue // a third declaration cannot resurrect the name
+		}
+		if old, ok := dst[name]; ok && old != val {
+			conflicted[name] = true
+			delete(dst, name)
 			continue
 		}
-		aliases := importAliases(file)
-		fileLits := pkgLits[path.Dir(f.Rel)]
-		for _, fn := range functionsIn(file) {
-			localLits := bodyScopedLits(fn, aliases)
-			ast.Inspect(fn.body, func(n ast.Node) bool {
-				call, ok := qualifiedCall(n, aliases, "strings", "HasPrefix")
-				if !ok || len(call.Args) != 2 {
-					return true
-				}
-				if !pathishExpr(call.Args[0]) {
-					return true
-				}
-				if !unboundedPrefix(call.Args[1], call.Args[0], localLits, fileLits, aliases) {
-					return true
-				}
-				hay, needle := exprText(call.Args[0]), exprText(call.Args[1])
-				d := diag(p, contracts.RulePrefixSegmentBoundary, f.Rel, call.Pos(),
-					fmt.Sprintf("HasPrefix(%s, %s) matches without a segment boundary: the prefix also matches longer siblings (\"cmd\" matches \"cmdline\") — compare equality or HasPrefix(%s, %s+\"/\")",
-						hay, needle, hay, needle))
-				d.Evidence = map[string]string{"haystack": hay, "prefix": needle}
-				out = append(out, d)
+		dst[name] = val
+	}
+}
+
+func checkFilePrefixBoundary(p *contracts.Pass, rel string, file *ast.File, fileLits map[string]string) []contracts.Diagnostic {
+	aliases := importAliases(file)
+	var out []contracts.Diagnostic
+	for _, fn := range functionsIn(file) {
+		localLits := bodyScopedLits(fn, aliases)
+		ast.Inspect(fn.body, func(n ast.Node) bool {
+			call, ok := qualifiedCall(n, aliases, "strings", "HasPrefix")
+			if !ok || len(call.Args) != 2 || !pathishExpr(call.Args[0]) ||
+				!unboundedPrefix(call.Args[1], call.Args[0], localLits, fileLits, aliases) {
 				return true
-			})
-		}
+			}
+			hay, needle := exprText(call.Args[0]), exprText(call.Args[1])
+			d := diag(p, contracts.RulePrefixSegmentBoundary, rel, call.Pos(),
+				fmt.Sprintf("HasPrefix(%s, %s) matches without a segment boundary: the prefix also matches longer siblings (\"cmd\" matches \"cmdline\") — compare equality or HasPrefix(%s, %s+\"/\")",
+					hay, needle, hay, needle))
+			d.Evidence = map[string]string{"haystack": hay, "prefix": needle}
+			out = append(out, d)
+			return true
+		})
 	}
 	return out
 }
@@ -360,35 +335,35 @@ func unboundedPrefix(e ast.Expr, haystack ast.Expr, local localLits, fileLits ma
 		}
 		return true
 	case *ast.BinaryExpr:
-		if v.Op != token.ADD {
-			return true // arithmetic a prefix is not; treat as dynamic
+		return unboundedAddPrefix(v, local, fileLits, aliases)
+	}
+	return true
+}
+
+func unboundedAddPrefix(v *ast.BinaryExpr, local localLits, fileLits map[string]string, aliases map[string]string) bool {
+	if v.Op != token.ADD {
+		return true // arithmetic a prefix is not; treat as dynamic
+	}
+	chain := v
+	for inner, ok := chain.Y.(*ast.BinaryExpr); ok; inner, ok = chain.Y.(*ast.BinaryExpr) {
+		chain = inner
+	}
+	switch last := chain.Y.(type) {
+	case *ast.BasicLit:
+		if val, ok := stringLit(last); ok {
+			return !strings.HasSuffix(val, "/")
 		}
-		chain := v
-		for {
-			inner, ok := chain.Y.(*ast.BinaryExpr)
-			if !ok {
-				break
-			}
-			chain = inner
+	case *ast.Ident:
+		if val, ok := resolveLit(last.Name, local, fileLits); ok {
+			return !strings.HasSuffix(val, "/")
 		}
-		switch last := chain.Y.(type) {
-		case *ast.BasicLit:
-			if val, ok := stringLit(last); ok {
-				return !strings.HasSuffix(val, "/")
-			}
-		case *ast.Ident:
-			if val, ok := resolveLit(last.Name, local, fileLits); ok {
-				return !strings.HasSuffix(val, "/")
-			}
-			if local.seps[last.Name] {
-				return false // root+sep, sep := string(filepath.Separator)
-			}
-		case *ast.CallExpr:
-			if separatorExpr(last, aliases) {
-				return false // base+string(os.PathSeparator)
-			}
+		if local.seps[last.Name] {
+			return false // root+sep, sep := string(filepath.Separator)
 		}
-		return true
+	case *ast.CallExpr:
+		if separatorExpr(last, aliases) {
+			return false // base+string(os.PathSeparator)
+		}
 	}
 	return true
 }
@@ -398,8 +373,7 @@ func separatorExpr(e ast.Expr, aliases map[string]string) bool {
 	if !ok || len(call.Args) != 1 {
 		return false
 	}
-	fun, ok := call.Fun.(*ast.Ident)
-	if !ok || fun.Name != "string" {
+	if fun, ok := call.Fun.(*ast.Ident); !ok || fun.Name != "string" {
 		return false
 	}
 	sel, ok := call.Args[0].(*ast.SelectorExpr)
@@ -410,13 +384,8 @@ func separatorExpr(e ast.Expr, aliases map[string]string) bool {
 	if !ok {
 		return false
 	}
-	switch aliases[pkg.Name] {
-	case "os":
-		return sel.Sel.Name == "PathSeparator"
-	case "path/filepath":
-		return sel.Sel.Name == "Separator"
-	}
-	return false
+	return aliases[pkg.Name] == "os" && sel.Sel.Name == "PathSeparator" ||
+		aliases[pkg.Name] == "path/filepath" && sel.Sel.Name == "Separator"
 }
 
 func resolveLit(name string, local localLits, fileLits map[string]string) (string, bool) {
@@ -434,10 +403,7 @@ func segmentPrefixCandidate(val string, strongHaystack bool) bool {
 	if val == "" || strings.HasSuffix(val, "/") || strings.HasSuffix(val, ":") {
 		return false
 	}
-	if strings.Contains(val, "/") {
-		return true
-	}
-	return strongHaystack
+	return strings.Contains(val, "/") || strongHaystack
 }
 
 func fileScopedLits(file *ast.File) map[string]string {
@@ -448,12 +414,8 @@ func fileScopedLits(file *ast.File) map[string]string {
 			continue
 		}
 		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok || len(vs.Values) != 1 || len(vs.Names) != 1 {
-				continue
-			}
-			if lit, ok := vs.Values[0].(*ast.BasicLit); ok {
-				if val, ok := stringLit(lit); ok {
+			if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Values) == 1 && len(vs.Names) == 1 {
+				if val, ok := basicStringLit(vs.Values[0]); ok {
 					lits[vs.Names[0].Name] = val
 				}
 			}
@@ -462,122 +424,120 @@ func fileScopedLits(file *ast.File) map[string]string {
 	return lits
 }
 
+func basicStringLit(e ast.Expr) (string, bool) {
+	if lit, ok := e.(*ast.BasicLit); ok {
+		return stringLit(lit)
+	}
+	return "", false
+}
+
 type localLits struct {
 	vals map[string]string
 	dyn  map[string]bool
 	seps map[string]bool
 }
 
+type localLitTracker struct {
+	res      localLits
+	aliases  map[string]string
+	isParam  map[string]bool
+	sepEvery map[string]bool
+	sepNever map[string]bool
+}
+
+func (t *localLitTracker) set(name, val string, literal bool) {
+	if t.res.dyn[name] {
+		return
+	}
+	if !literal || t.res.vals[name] != "" && t.res.vals[name] != val {
+		t.res.dyn[name] = true
+		delete(t.res.vals, name)
+		return
+	}
+	t.res.vals[name] = val
+}
+
+func (t *localLitTracker) setSep(name string, rhs ast.Expr) {
+	if t.isParam[name] {
+		return
+	}
+	if rhs == nil || !separatorExpr(rhs, t.aliases) {
+		t.sepNever[name] = true
+		delete(t.sepEvery, name)
+		return
+	}
+	if !t.sepNever[name] {
+		t.sepEvery[name] = true
+	}
+}
+
+func (t *localLitTracker) recordGenDecl(v *ast.GenDecl) {
+	if v.Tok != token.CONST && v.Tok != token.VAR {
+		return
+	}
+	for _, spec := range v.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		oneToOne := len(vs.Values) == 1 && len(vs.Names) == 1
+		var val string
+		var rhs ast.Expr
+		literal := false
+		if oneToOne {
+			rhs = vs.Values[0]
+			val, literal = basicStringLit(rhs)
+		}
+		for _, name := range vs.Names {
+			t.set(name.Name, val, literal)
+			t.setSep(name.Name, rhs)
+		}
+	}
+}
+
+func (t *localLitTracker) recordAssign(v *ast.AssignStmt) {
+	oneToOne := len(v.Rhs) == 1 && len(v.Lhs) == 1
+	var val string
+	var rhs ast.Expr
+	literal := false
+	if oneToOne {
+		rhs = v.Rhs[0]
+		val, literal = basicStringLit(rhs)
+	}
+	for _, lhs := range v.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok {
+			t.set(id.Name, val, literal)
+			t.setSep(id.Name, rhs)
+		}
+	}
+}
+
 func bodyScopedLits(fn *funcScope, aliases map[string]string) localLits {
-	res := localLits{vals: map[string]string{}, dyn: map[string]bool{}, seps: map[string]bool{}}
-	isParam := map[string]bool{}
-	params := func(fl *ast.FieldList) {
-		if fl == nil {
-			return
-		}
-		for _, field := range fl.List {
-			for _, name := range field.Names {
-				res.dyn[name.Name] = true
-				isParam[name.Name] = true
-			}
-		}
+	t := &localLitTracker{
+		res:      localLits{vals: map[string]string{}, dyn: map[string]bool{}, seps: map[string]bool{}},
+		aliases:  aliases,
+		isParam:  map[string]bool{},
+		sepEvery: map[string]bool{},
+		sepNever: map[string]bool{},
 	}
-	switch v := fn.node.(type) {
-	case *ast.FuncDecl:
-		params(v.Type.Params)
-	case *ast.FuncLit:
-		params(v.Type.Params)
-	}
-	set := func(name, val string, literal bool) {
-		if res.dyn[name] {
-			return
-		}
-		if !literal || res.vals[name] != "" && res.vals[name] != val {
-			res.dyn[name] = true
-			delete(res.vals, name)
-			return
-		}
-		res.vals[name] = val
-	}
-	sepEvery := map[string]bool{} // every assignment so far is a separator call
-	sepNever := map[string]bool{} // one assignment was not a separator: sticky
-	setSep := func(name string, rhs ast.Expr) {
-		if isParam[name] {
-			return
-		}
-		if rhs == nil || !separatorExpr(rhs, aliases) {
-			sepNever[name] = true
-			delete(sepEvery, name)
-			return
-		}
-		if sepNever[name] {
-			return
-		}
-		sepEvery[name] = true
+	if ft := funcTypeOf(fn.node); ft != nil {
+		eachParam(ft.Params, func(_ int, name string, _ ast.Expr) {
+			t.res.dyn[name], t.isParam[name] = true, true
+		})
 	}
 	ast.Inspect(fn.body, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.GenDecl:
-			if v.Tok != token.CONST && v.Tok != token.VAR {
-				return true
-			}
-			for _, spec := range v.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				literal := len(vs.Values) == 1 && len(vs.Names) == 1
-				var val string
-				if literal {
-					if lit, ok := vs.Values[0].(*ast.BasicLit); ok {
-						val, literal = stringLit(lit)
-					} else {
-						literal = false
-					}
-				}
-				for _, name := range vs.Names {
-					set(name.Name, val, literal)
-					oneToOne := len(vs.Values) == 1 && len(vs.Names) == 1
-					if oneToOne {
-						setSep(name.Name, vs.Values[0])
-					} else {
-						setSep(name.Name, nil)
-					}
-				}
-			}
+			t.recordGenDecl(v)
 		case *ast.AssignStmt:
-			var val string
-			literal := len(v.Rhs) == 1
-			var rhs ast.Expr
-			if literal {
-				rhs = v.Rhs[0]
-				if lit, ok := v.Rhs[0].(*ast.BasicLit); ok {
-					val, literal = stringLit(lit)
-				} else {
-					literal = false
-				}
-			}
-			single := literal && len(v.Lhs) == 1
-			oneToOne := len(v.Rhs) == 1 && len(v.Lhs) == 1
-			for _, lhs := range v.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok {
-					continue // a field or index write, not this local
-				}
-				set(id.Name, val, single)
-				if oneToOne {
-					setSep(id.Name, rhs)
-				} else {
-					setSep(id.Name, nil)
-				}
-			}
+			t.recordAssign(v)
 		}
 		return true
 	})
-	for name := range sepEvery {
-		res.seps[name] = true
+	for name := range t.sepEvery {
+		t.res.seps[name] = true
 	}
-	return res
+	return t.res
 }
 
 var rePathishName = regexp.MustCompile(`(?i)path|route|url|uri|dir`)
@@ -587,13 +547,9 @@ func pathishExpr(e ast.Expr) bool {
 	ast.Inspect(e, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.Ident:
-			if v.Name == "rel" || rePathishName.MatchString(v.Name) {
-				found = true
-			}
+			found = found || v.Name == "rel" || rePathishName.MatchString(v.Name)
 		case *ast.SelectorExpr:
-			if v.Sel != nil && v.Sel.Name == "URL" {
-				found = true
-			}
+			found = found || (v.Sel != nil && v.Sel.Name == "URL")
 		}
 		return !found
 	})
@@ -601,35 +557,35 @@ func pathishExpr(e ast.Expr) bool {
 }
 
 func strongPathExpr(e ast.Expr) bool {
-	found := false
-	var scan func(x ast.Expr)
-	scan = func(x ast.Expr) {
-		if found || x == nil {
-			return
-		}
-		if call, ok := x.(*ast.CallExpr); ok {
-			for _, a := range call.Args {
-				scan(a)
-			}
-			return
-		}
-		ast.Inspect(x, func(n ast.Node) bool {
-			if found {
-				return false
-			}
-			if c, ok := n.(*ast.CallExpr); ok {
-				for _, a := range c.Args {
-					scan(a)
-				}
-				return false
-			}
-			if id, ok := n.(*ast.Ident); ok && (id.Name == "rel" || rePathishName.MatchString(id.Name)) {
-				found = true
-				return false
-			}
-			return true
-		})
+	if e == nil {
+		return false
 	}
-	scan(e)
+	if call, ok := e.(*ast.CallExpr); ok {
+		return strongPathArgs(call.Args)
+	}
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if c, ok := n.(*ast.CallExpr); ok {
+			found = strongPathArgs(c.Args)
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok && (id.Name == "rel" || rePathishName.MatchString(id.Name)) {
+			found = true
+			return false
+		}
+		return true
+	})
 	return found
+}
+
+func strongPathArgs(args []ast.Expr) bool {
+	for _, a := range args {
+		if strongPathExpr(a) {
+			return true
+		}
+	}
+	return false
 }

@@ -61,11 +61,11 @@ type AlertProps struct {
 
 // Alert renders the message.
 func Alert(p AlertProps, s Classes) render.HTML {
-	b := p.Parts.Box(s)
 	if p.Title == "" && p.Text == "" && p.Body == "" {
 		panic("headless: Alert requires Title, Text or Body — a coloured box that says nothing is decoration pretending to be a message")
 	}
-	own := Merge(Safe(p.ExtraAttrs, "role"), Attrs(map[string]string{"id": p.ID}))
+	b := p.Parts.Box(s)
+	own := putKV(rootAttrs(p.ExtraAttrs, p.ID, "role"), "class", s.Variant(PartRoot, p.Tone))
 	if p.Focus {
 		own["tabindex"] = "-1"
 		Mark(own, "autofocus")
@@ -76,48 +76,39 @@ func Alert(p AlertProps, s Classes) render.HTML {
 	case LivePolite:
 		own["role"] = "status"
 	}
-	if cls := s.Variant(PartRoot, p.Tone); cls != "" {
-		own["class"] = cls
-	}
-
-	kids := []render.HTML{alertHeader(b, p)}
+	var descEl, bodyEl, actEl render.HTML
 	if p.Text != "" {
-		kids = append(kids, b.El("p", PartDesc, Internal(nil), render.Text(p.Text)))
+		descEl = b.El("p", PartDesc, Internal(nil), render.Text(p.Text))
 	}
 	if p.Body != "" {
-		kids = append(kids, b.El("div", PartBody, nil, p.Body))
+		bodyEl = b.El("div", PartBody, nil, p.Body)
 	}
 	if p.Actions != "" {
-		kids = append(kids, b.El("div", PartFooter, nil, p.Actions))
+		actEl = b.El("div", PartFooter, nil, p.Actions)
 	}
-	if p.DismissHref != "" {
-		kids = append(kids, alertDismiss(b, p))
-	}
-	return b.El("div", PartRoot, own, kids...)
+	return b.El("div", PartRoot, own, alertHeaderEl(b, p), descEl, bodyEl, actEl, alertDismissEl(b, p))
 }
 
-func alertHeader(b Box, p AlertProps) render.HTML {
-	headOwn, titleOwn := html.Attrs(nil), Internal(nil)
-	if p.Icon == "" {
-		headOwn, titleOwn = Internal(nil), nil
-	}
-	head := make([]render.HTML, 0, 3)
+func alertHeaderEl(b Box, p AlertProps) render.HTML {
+	headOwn, titleOwn := internalIf(p.Icon == "", nil), internalIf(p.Icon != "", nil)
+	var iconEl, titleEl render.HTML
 	if p.Icon != "" {
-		head = append(head, b.El("span", PartIcon,
-			Attrs(map[string]string{"aria-hidden": "true"}), p.Icon))
-	}
-	title := make([]render.HTML, 0, 2)
-	if p.ToneWord != "" {
-		title = append(title, b.El("span", PartToneWord, nil, render.Text(p.ToneWord+": ")))
+		iconEl = b.El("span", PartIcon, kv("aria-hidden", "true"), p.Icon)
 	}
 	if p.Title != "" || p.ToneWord != "" {
-		title = append(title, render.Text(p.Title))
-		head = append(head, b.El("p", PartTitle, titleOwn, title...))
+		var toneEl render.HTML
+		if p.ToneWord != "" {
+			toneEl = b.El("span", PartToneWord, nil, render.Text(p.ToneWord+": "))
+		}
+		titleEl = b.El("p", PartTitle, titleOwn, toneEl, render.Text(p.Title))
 	}
-	return b.El("div", PartHeader, headOwn, head...)
+	return b.El("div", PartHeader, headOwn, iconEl, titleEl)
 }
 
-func alertDismiss(b Box, p AlertProps) render.HTML {
+func alertDismissEl(b Box, p AlertProps) render.HTML {
+	if p.DismissHref == "" {
+		return ""
+	}
 	requireIsland("Alert with DismissHref", p.Island)
 	if urlsafe.CleanAnchor(p.DismissHref) == "" {
 		panic("headless: Alert DismissHref " + strconv.Quote(p.DismissHref) + " is not a URL the anchor policy allows")
@@ -131,106 +122,49 @@ func alertDismiss(b Box, p AlertProps) render.HTML {
 		w := p.Strings.readOnly()
 		label = w.fill(w.DismissTitled, "title", target)
 	}
-	dismiss := Merge(Attrs(map[string]string{"href": p.DismissHref, "aria-label": label}),
-		p.Island.attrs(p.DismissHref, "GET"))
-	return b.El("a", PartDismiss, Internal(dismiss), render.Text("×"))
+	return b.El("a", PartDismiss, Internal(Merge(kv("href", p.DismissHref, "aria-label", label), p.Island.attrs(p.DismissHref, "GET"))), render.Text("×"))
 }
 
 func registerSpec_feedback_1() {
 	registerBuiltin(Spec{
-		Name:    "Alert",
-		Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartToneWord, PartTitle, PartDesc, PartBody, PartFooter, PartDismiss},
+		Name: "Alert", Anatomy: []Part{PartRoot, PartHeader, PartIcon, PartToneWord, PartTitle, PartDesc, PartBody, PartFooter, PartDismiss},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return Alert(AlertProps{Title: "Deploy failed", Text: "Exit 1 in the test stage.", Tone: "danger",
-				ToneWord: "Error", Icon: SpecimenGlyph, Actions: render.HTML("<a href=\"/logs\">View logs</a>"),
-				DismissHref: "/apps?dismiss=1", Island: Island{Endpoint: "/island/alerts", Signal: "alerts"},
-				Parts: parts}, s)
+			return Alert(AlertProps{Title: "Deploy failed", Text: "Exit 1 in the test stage.", Tone: "danger", ToneWord: "Error", Icon: SpecimenGlyph, Actions: render.HTML(`<a href="/logs">View logs</a>`), DismissHref: "/apps?dismiss=1", Island: Island{Endpoint: "/island/alerts", Signal: "alerts"}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "loud",
-				Why:  "something went wrong and the reader must be interrupted: assertive, with the tone said in words as well as drawn in colour",
-				HTML: Alert(AlertProps{
-					Title: "Deploy failed", Text: "The build exited 1 after 42 seconds.",
-					ToneWord: "Error", Live: LiveAssertive, Icon: SpecimenGlyph,
-					Actions:     Button(ButtonProps{Label: "View logs", Variant: "secondary"}, k.For("Button")),
-					DismissHref: "/apps?dismiss=1", DismissLabel: "Dismiss deploy failure",
-					Island: Island{Endpoint: "/island/alerts", Signal: "alerts"},
-				}, k.Variant("Alert", "danger")),
-			}, {
-				Name: "quiet",
-				Why:  "the default: a standing message that is on screen anyway and must not interrupt whatever is being read",
-				HTML: Alert(AlertProps{Title: "3 apps need attention"}, s),
-			}, {
-				Name: "already there",
-				Why:  "the confirmation after a post-and-redirect — present at load, so the only reliable way to announce it is to put the reader on it",
-				HTML: Alert(AlertProps{Title: "App restarted", Focus: true, ID: "restarted"},
-					k.Variant("Alert", "success")),
-			}, {
-				Name: "with a body",
-				Why:  "the detail as markup: a persistent callout's contents are a list or a sample, and putting markup in the prose part would wrap it in a paragraph no validator allows",
-				HTML: Alert(AlertProps{Title: "Two apps need attention", Tone: "warning",
-					Body: render.HTML("<ul><li>blog: disk at 91%</li><li>wiki: 4 restarts overnight</li></ul>")}, s),
-			}, {
-				Name: "no headline",
-				Why:  "a message with no headline is still a message — the titleless shape is how a status line interrupts, and the refusal is saved for the box that says nothing at all",
-				HTML: Alert(AlertProps{Text: "Two apps need attention.", Tone: "warning", Live: LivePolite}, s),
-			}}
+			return []Case{
+				specCase("loud", "something went wrong and the reader must be interrupted: assertive, with the tone said in words as well as drawn in colour",
+					Alert(AlertProps{Title: "Deploy failed", Text: "The build exited 1 after 42 seconds.", ToneWord: "Error", Live: LiveAssertive, Icon: SpecimenGlyph, Actions: Button(ButtonProps{Label: "View logs", Variant: "secondary"}, k.For("Button")), DismissHref: "/apps?dismiss=1", DismissLabel: "Dismiss deploy failure", Island: Island{Endpoint: "/island/alerts", Signal: "alerts"}}, k.Variant("Alert", "danger"))),
+				specCase("quiet", "the default: a standing message that is on screen anyway and must not interrupt whatever is being read",
+					Alert(AlertProps{Title: "3 apps need attention"}, s)),
+				specCase("already there", "the confirmation after a post-and-redirect — present at load, so the only reliable way to announce it is to put the reader on it",
+					Alert(AlertProps{Title: "App restarted", Focus: true, ID: "restarted"}, k.Variant("Alert", "success"))),
+				specCase("with a body", "the detail as markup: a persistent callout's contents are a list or a sample, and putting markup in the prose part would wrap it in a paragraph no validator allows",
+					Alert(AlertProps{Title: "Two apps need attention", Tone: "warning", Body: render.HTML("<ul><li>blog: disk at 91%</li><li>wiki: 4 restarts overnight</li></ul>")}, s)),
+				specCase("no headline", "a message with no headline is still a message — the titleless shape is how a status line interrupts, and the refusal is saved for the box that says nothing at all",
+					Alert(AlertProps{Text: "Two apps need attention.", Tone: "warning", Live: LivePolite}, s)),
+			}
 		},
 	})
-
 	registerBuiltin(Spec{
-		Name:    "Button",
-		Anatomy: []Part{PartRoot, PartIcon},
+		Name: "Button", Anatomy: []Part{PartRoot, PartIcon},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Button(ButtonProps{AriaLabel: "Close", Icon: SpecimenGlyph, Variant: "ghost", Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "labelled",
-				Why:  "the ordinary case, and the reason type is always stated: inside a form the default is submit",
-				HTML: Button(ButtonProps{Label: "Save changes", Variant: "primary"}, s),
-			}, {
-				Name: "icon only",
-				Why:  "a button with no text still needs a name, or it cannot be operated by anyone who cannot see it",
-				HTML: Button(ButtonProps{AriaLabel: "Close", Icon: SpecimenGlyph, Variant: "ghost"}, s),
-			}, {
-				Name: "link that looks like a button",
-				Why:  "it navigates, so it is an anchor — a button that changes the URL is a button a middle click cannot open",
-				HTML: Button(ButtonProps{Label: "Read the docs", Variant: "primary", Href: "/docs"}, s),
-			}, {
-				Name: "off-site link",
-				Why:  "a link that leaves the site opens a new tab and severs the opener — target=_blank without the noopener rel hands the destination a window handle back",
-				HTML: Button(ButtonProps{Label: "Read the changelog", Variant: "primary", Href: "https://example.com/docs", External: true}, s),
-			}, {
-				Name: "disabled link",
-				Why:  "a disabled anchor is not a thing in HTML, so the href goes and aria-disabled says why, rather than leaving a live link that looks dead",
-				HTML: Button(ButtonProps{Label: "Rollback", Variant: "danger", Href: "/rollback", Disabled: true}, s),
-			}, {
-				Name: "firing a request",
-				Why: "the request a click makes is a prop on the button that fires it, in one reviewable place: " +
-					"the rpc triple lands through the Action seam and cannot arrive any other way, so a button " +
-					"that fires a request says so in its props",
-				HTML: Button(ButtonProps{
-					Label: "Restart api", Variant: "secondary",
-					Action: html.Attrs{
-						"data-cui-rpc":        "/apps/api/restart",
-						"data-cui-rpc-method": "POST",
-						"data-cui-rpc-signal": "apps",
-					},
-				}, s),
-			}, {
-				Name: "mutating a local signal",
-				Why: "a click that never leaves the browser is still what the button DOES, so it travels the same " +
-					"seam as a request: the mutation's attribute sits on the button beside its label, where a " +
-					"reviewer reads them together",
-				HTML: Button(ButtonProps{
-					Label: "Add replica", Variant: "ghost",
-					Action: html.Attrs{"data-cui-signal-inc": "replicas"},
-				}, s),
-			}}
+			return []Case{
+				specCase("labelled", "the ordinary case, and the reason type is always stated: inside a form the default is submit", Button(ButtonProps{Label: "Save changes", Variant: "primary"}, s)),
+				specCase("icon only", "a button with no text still needs a name, or it cannot be operated by anyone who cannot see it", Button(ButtonProps{AriaLabel: "Close", Icon: SpecimenGlyph, Variant: "ghost"}, s)),
+				specCase("link that looks like a button", "it navigates, so it is an anchor — a button that changes the URL is a button a middle click cannot open", Button(ButtonProps{Label: "Read the docs", Variant: "primary", Href: "/docs"}, s)),
+				specCase("off-site link", "a link that leaves the site opens a new tab and severs the opener — target=_blank without the noopener rel hands the destination a window handle back", Button(ButtonProps{Label: "Read the changelog", Variant: "primary", Href: "https://example.com/docs", External: true}, s)),
+				specCase("disabled link", "a disabled anchor is not a thing in HTML, so the href goes and aria-disabled says why, rather than leaving a live link that looks dead", Button(ButtonProps{Label: "Rollback", Variant: "danger", Href: "/rollback", Disabled: true}, s)),
+				specCase("firing a request", "the request a click makes is a prop on the button that fires it, in one reviewable place: the rpc triple lands through the Action seam and cannot arrive any other way, so a button that fires a request says so in its props",
+					Button(ButtonProps{Label: "Restart api", Variant: "secondary", Action: html.Attrs{"data-cui-rpc": "/apps/api/restart", "data-cui-rpc-method": "POST", "data-cui-rpc-signal": "apps"}}, s)),
+				specCase("mutating a local signal", "a click that never leaves the browser is still what the button DOES, so it travels the same seam as a request: the mutation's attribute sits on the button beside its label, where a reviewer reads them together",
+					Button(ButtonProps{Label: "Add replica", Variant: "ghost", Action: html.Attrs{"data-cui-signal-inc": "replicas"}}, s)),
+			}
 		},
 	})
 }

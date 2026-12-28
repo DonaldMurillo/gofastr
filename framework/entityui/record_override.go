@@ -21,11 +21,9 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 )
 
-const overrideReasonMax = 500
-
-const overrideBodyLimit = 8 << 10
-
 const (
+	overrideReasonMax   = 500
+	overrideBodyLimit   = 8 << 10
 	overrideStateField  = "state"
 	overrideReasonField = "reason"
 )
@@ -42,9 +40,7 @@ func (b *RecordBuilder) mayOverride(ctx context.Context, m *meta, id string) boo
 		m.ch.CanUpdateRecordScoped(ctx, id) && inWriteOwnerScope(ctx, m, id)
 }
 
-func hasEnforcedStates(m *meta) bool {
-	return m.states != nil && !m.states.Advisory
-}
+func hasEnforcedStates(m *meta) bool { return m.states != nil && !m.states.Advisory }
 
 func stateValues(m *meta) []string {
 	for _, f := range m.e.GetFields() {
@@ -60,52 +56,31 @@ func (b *RecordBuilder) overridePanel(ctx context.Context, m *meta, row map[stri
 		return ""
 	}
 	current := fieldtext.Cell(m.rowValue(row, m.states.Field))
-	opts := make([]ui.SelectOption, 0, len(stateValues(m)))
-	for _, v := range stateValues(m) {
-		opts = append(opts, ui.SelectOption{
-			Value:    v,
-			Text:     m.valueLabel(ctx, m.states.Field, v),
-			Selected: v == current,
-		})
+	vals := stateValues(m)
+	opts := make([]ui.SelectOption, len(vals))
+	for i, v := range vals {
+		opts[i] = ui.SelectOption{Value: v, Text: m.valueLabel(ctx, m.states.Field, v), Selected: v == current}
 	}
-	action := m.api + "/" + m.idPath(b.id) + "/_override"
-	back := under(base, m.idPath(b.id))
+	action, back := m.api+"/"+m.idPath(b.id)+"/_override", under(base, m.idPath(b.id))
 	form := ui.Form(ui.FormConfig{
-		Ctx:    ctx,
-		Action: action,
-		Method: http.MethodPost,
-		ID:     "eui-" + m.name + "-override",
+		Ctx: ctx, Action: action, Method: http.MethodPost, ID: "eui-" + m.name + "-override",
 		ExtraAttrs: interactive.Post(action).
 			WithConfirmDialog(interactive.Confirm{
 				Title:   i18nui.EntityOverrideTitle.Text(ctx, map[string]any{"entity": m.noun(ctx, false)}),
-				Message: i18nui.EntityOverrideConfirm.Text(ctx),
-				Accept:  i18nui.EntityOverride.Text(ctx),
+				Message: i18nui.EntityOverrideConfirm.Text(ctx), Accept: i18nui.EntityOverride.Text(ctx),
 			}).
 			OnSuccessToast(i18nui.EntityOverrideDone.Text(ctx)).
 			OnSuccess(interactive.Navigate(back)).
 			Attrs(),
 	},
 		hiddenInput("back", back),
-		ui.Select(ui.SelectConfig{Ctx: ctx,
-			Name:     overrideStateField,
-			Label:    i18nui.EntityOverrideState.Text(ctx),
-			Options:  opts,
-			Required: true,
-		}),
+		ui.Select(ui.SelectConfig{Ctx: ctx, Name: overrideStateField, Label: i18nui.EntityOverrideState.Text(ctx), Options: opts, Required: true}),
 		ui.TextArea(ui.TextAreaConfig{
-			Ctx:       ctx,
-			Name:      overrideReasonField,
-			Label:     i18nui.EntityOverrideReason.Text(ctx),
-			Required:  true,
-			MaxLength: overrideReasonMax,
-			Rows:      3,
-			Help:      i18nui.EntityOverrideHelp.Text(ctx),
+			Ctx: ctx, Name: overrideReasonField, Label: i18nui.EntityOverrideReason.Text(ctx),
+			Required: true, MaxLength: overrideReasonMax, Rows: 3, Help: i18nui.EntityOverrideHelp.Text(ctx),
 		}),
 	)
-	return ui.Collapsible(ui.CollapsibleConfig{
-		Summary: i18nui.EntityOverride.Text(ctx),
-		ID:      "eui-" + m.name + "-override-disclosure",
-	}, form)
+	return ui.Collapsible(ui.CollapsibleConfig{Summary: i18nui.EntityOverride.Text(ctx), ID: "eui-" + m.name + "-override-disclosure"}, form)
 }
 
 // OverrideHandler serves POST <write base>/{id}/_override, the route the
@@ -115,89 +90,96 @@ func (b *RecordBuilder) overridePanel(ctx context.Context, m *meta, row map[stri
 // error page. An entity without enforced states answers 404, a caller
 // without <entity>:override_state 403, and an unaudited entity 409.
 func (u *UI) OverrideHandler(entityName string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeBulkError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		if refuseCrossSitePost(w, r, reasonAccessDenied) {
-			return
-		}
-		m, err := u.meta(entityName)
-		if err != nil || !m.hasAPI || !hasEnforcedStates(m) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		id := crud.PathRecordID(r, m.keys)
-		if len(m.keys) == 1 && id == "" {
-			id = overrideID(r)
-		}
-		if id == "" {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		ctx := r.Context()
-		if m.tr != nil {
-			ctx = i18n.WithTranslator(ctx, m.tr)
-		}
-		if !access.CanResourceExact(ctx, overrideCapability(m), access.Ref{Type: m.name, ID: id}) {
-			writeOverrideError(w, r, ctx, http.StatusForbidden, reasonOverrideDenied, map[string]any{"entity": m.singular(ctx)})
-			return
-		}
-		plain := !handler.IsJSONContentType(r.Header.Get("Content-Type"))
-		if plain && !isFormContentType(r.Header.Get("Content-Type")) {
-			writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
-			return
-		}
-		state, reason, back, ok := readOverrideBody(w, r, plain)
-		if !ok {
-			return
-		}
-		if plain {
-			var ok bool
-			if back, ok = scrubBackPath(back); !ok {
-				writeBulkError(w, r, http.StatusBadRequest, reasonInvalidReturnPath)
-				return
-			}
-		}
-		if !m.ch.CanReadRecordScoped(ctx, id) {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		if _, err := m.getRow(ctx, id); err != nil {
-			writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
-			return
-		}
-		if !m.ch.CanUpdateRecordScoped(ctx, id) {
-			writeOverrideError(w, r, ctx, http.StatusForbidden, reasonOverrideDenied, map[string]any{"entity": m.singular(ctx)})
-			return
-		}
-		if !slices.Contains(stateValues(m), state) {
-			writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideStateBad)
-			return
-		}
-		reason = strings.TrimSpace(reason)
-		if reason == "" {
-			writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideBlank)
-			return
-		}
-		if utf8.RuneCountInString(reason) > overrideReasonMax {
-			writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideLong)
-			return
-		}
-		if _, err := m.ch.UpdateOne(crud.WithReadHooks(crud.WithStateOverride(ctx, reason)), id, map[string]any{m.states.Field: state}); err != nil {
-			writeOverrideRefusal(w, r, ctx, m, err)
-			return
-		}
-		if plain {
-			http.Redirect(w, r, back, http.StatusSeeOther)
-			return
-		}
-		ui.AddToast(w, ui.ToastTrigger{Variant: ui.StatusSuccess, Title: i18nui.EntityOverrideDone.Text(ctx)})
-		writeBulkJSON(w, http.StatusOK, map[string]any{"status": "ok", "state": state})
+	return postFormHandler(reasonAccessDenied, func(w http.ResponseWriter, r *http.Request) {
+		u.serveOverride(w, r, entityName)
 	})
+}
+
+func (u *UI) serveOverride(w http.ResponseWriter, r *http.Request, entityName string) {
+	ctx, m, id, ok := u.prepareOverride(w, r, entityName)
+	if !ok {
+		return
+	}
+	plain := !handler.IsJSONContentType(r.Header.Get("Content-Type"))
+	if plain && !isFormContentType(r.Header.Get("Content-Type")) {
+		writeBulkError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
+		return
+	}
+	state, reason, back, ok := readOverrideBody(w, r, plain)
+	if !ok {
+		return
+	}
+	if plain {
+		if back, ok = scrubBackPath(back); !ok {
+			writeBulkError(w, r, http.StatusBadRequest, reasonInvalidReturnPath)
+			return
+		}
+	}
+	reason, ok = validateOverrideWrite(w, r, ctx, m, id, state, reason)
+	if !ok {
+		return
+	}
+	if _, err := m.ch.UpdateOne(crud.WithReadHooks(crud.WithStateOverride(ctx, reason)), id, map[string]any{m.states.Field: state}); err != nil {
+		writeOverrideRefusal(w, r, ctx, m, err)
+		return
+	}
+	if plain {
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
+	}
+	ui.AddToast(w, ui.ToastTrigger{Variant: ui.StatusSuccess, Title: i18nui.EntityOverrideDone.Text(ctx)})
+	writeBulkJSON(w, http.StatusOK, map[string]any{"status": "ok", "state": state})
+}
+
+func (u *UI) prepareOverride(w http.ResponseWriter, r *http.Request, entityName string) (context.Context, *meta, string, bool) {
+	m, err := u.meta(entityName)
+	if err != nil || !m.hasAPI || !hasEnforcedStates(m) {
+		writeStatusError(w, r, http.StatusNotFound)
+		return nil, nil, "", false
+	}
+	id := crud.PathRecordID(r, m.keys)
+	if len(m.keys) == 1 && id == "" {
+		id = overrideID(r)
+	}
+	if id == "" {
+		writeStatusError(w, r, http.StatusNotFound)
+		return nil, nil, "", false
+	}
+	ctx := m.withTranslator(r.Context())
+	if !access.CanResourceExact(ctx, overrideCapability(m), access.Ref{Type: m.name, ID: id}) {
+		writeOverrideError(w, r, ctx, http.StatusForbidden, reasonOverrideDenied, map[string]any{"entity": m.singular(ctx)})
+		return nil, nil, "", false
+	}
+	return ctx, m, id, true
+}
+
+func validateOverrideWrite(w http.ResponseWriter, r *http.Request, ctx context.Context, m *meta, id, state, reason string) (string, bool) {
+	if !m.ch.CanReadRecordScoped(ctx, id) {
+		writeStatusError(w, r, http.StatusNotFound)
+		return "", false
+	}
+	if _, err := m.getRow(ctx, id); err != nil {
+		writeStatusError(w, r, http.StatusNotFound)
+		return "", false
+	}
+	if !m.ch.CanUpdateRecordScoped(ctx, id) {
+		writeOverrideError(w, r, ctx, http.StatusForbidden, reasonOverrideDenied, map[string]any{"entity": m.singular(ctx)})
+		return "", false
+	}
+	if !slices.Contains(stateValues(m), state) {
+		writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideStateBad)
+		return "", false
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideBlank)
+		return "", false
+	}
+	if utf8.RuneCountInString(reason) > overrideReasonMax {
+		writeOverrideError(w, r, ctx, http.StatusBadRequest, reasonOverrideLong)
+		return "", false
+	}
+	return reason, true
 }
 
 func overrideID(r *http.Request) string {
@@ -241,10 +223,9 @@ func writeOverrideError(w http.ResponseWriter, r *http.Request, ctx context.Cont
 		writeBulkError(w, r, status, reason, params...)
 		return
 	}
-	msg := reason.Text(ctx, params...)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	body := ui.Callout(ui.CalloutConfig{Title: i18nui.EntityOverride.Text(ctx), Variant: ui.StatusDanger}, render.Text(msg))
+	body := ui.Callout(ui.CalloutConfig{Title: i18nui.EntityOverride.Text(ctx), Variant: ui.StatusDanger}, render.Text(reason.Text(ctx, params...)))
 	_, _ = w.Write([]byte(body))
 }
 
@@ -257,7 +238,7 @@ func writeOverrideRefusal(w http.ResponseWriter, r *http.Request, ctx context.Co
 	case errors.Is(err, crud.ErrForbidden):
 		writeOverrideError(w, r, ctx, http.StatusForbidden, reasonOverrideDenied, map[string]any{"entity": m.singular(ctx)})
 	case crud.IsNotFound(err):
-		writeBulkError(w, r, http.StatusNotFound, i18n.StatusPhrase(http.StatusNotFound))
+		writeStatusError(w, r, http.StatusNotFound)
 	case isWriteInvalid(err):
 		writeOverrideError(w, r, ctx, http.StatusUnprocessableEntity, reasonOverrideFailed)
 	case crud.IsHookRefusal(err):
@@ -269,9 +250,7 @@ func writeOverrideRefusal(w http.ResponseWriter, r *http.Request, ctx context.Co
 }
 
 func isWriteInvalid(err error) bool {
-	if _, ok := errors.AsType[*crud.ValidationError](err); ok {
-		return true
-	}
-	_, ok := errors.AsType[*crud.StateError](err)
-	return ok
+	_, v := errors.AsType[*crud.ValidationError](err)
+	_, s := errors.AsType[*crud.StateError](err)
+	return v || s
 }

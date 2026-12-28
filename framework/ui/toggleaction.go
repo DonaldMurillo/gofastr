@@ -5,9 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -69,10 +66,7 @@ func ToggleAction(cfg ToggleActionConfig) render.HTML {
 	if extra := strings.TrimSpace(buttonClassTokens(tv, cfg.Size) + " fui-toggle-action " + cfg.Class); extra != "" {
 		parts.Attrs = headless.PartAttrs{headless.PartRoot: {"class": strings.TrimSpace(extra)}}
 	}
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	return toggleActionStyle.WrapHTML(headless.ToggleAction(headless.ToggleActionProps{
 		Endpoint:         cfg.Endpoint,
 		Method:           cfg.Method,
@@ -97,14 +91,10 @@ func ToggleAction(cfg ToggleActionConfig) render.HTML {
 
 var toggleActionClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:           "fui-button",
-		headless.PartActionIdle:     "fui-toggle-action__label",
-		headless.PartActionDone:     "fui-toggle-action__label",
-		headless.PartIcon:           "fui-toggle-action__icon",
+		headless.PartRoot: "fui-button", headless.PartActionIdle: "fui-toggle-action__label",
+		headless.PartActionDone: "fui-toggle-action__label", headless.PartIcon: "fui-toggle-action__icon",
 		headless.PartVisuallyHidden: "fui-visually-hidden",
 	}
 }}
 
-var toggleActionStyle = registry.LazyStyle{Name: "ui-toggle-action", CSS: func(_ style.Theme) string {
-	return staticCSS("ui_toggle_action.css")
-}}
+var toggleActionStyle = registerStaticCSS("ui-toggle-action", "ui_toggle_action.css")

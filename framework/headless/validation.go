@@ -46,52 +46,35 @@ type ValidationSummaryProps struct {
 // nothing when there are none; it panics without ID or on an empty Message.
 func ValidationSummary(p ValidationSummaryProps, s Classes) render.HTML {
 	ensureValidityBehavior()
-	b := p.Parts.Box(s)
-	if p.ID == "" {
-		panic("headless: ValidationSummary requires ID — two summaries on one page would share one title id, breaking both labels")
-	}
+	requireNonEmpty("ValidationSummary", "ID", p.ID, "two summaries on one page would share one title id, breaking both labels")
 	if len(p.Errors) == 0 && !p.Live {
 		return ""
 	}
-	items := make([]render.HTML, 0, len(p.Errors))
-	for _, e := range p.Errors {
-		if e.Message == "" {
-			panic("headless: FieldError requires Message")
-		}
-		var inner render.HTML
-		jump := ""
+	b := p.Parts.Box(s)
+	items := make([]render.HTML, len(p.Errors))
+	for i, e := range p.Errors {
+		requireNonEmpty("FieldError", "Message", e.Message, "")
+		inner := render.Text(e.Message)
 		if e.For != "" {
-			jump = urlsafe.CleanAnchor("#" + e.For)
+			if jump := urlsafe.CleanAnchor("#" + e.For); jump != "" {
+				inner = b.El("a", PartErrorLink, kv("href", jump), render.Text(e.Message))
+			}
 		}
-		if jump != "" {
-			inner = b.El("a", PartErrorLink,
-				Attrs(map[string]string{"href": jump}), render.Text(e.Message))
-		} else {
-			inner = render.Text(e.Message)
-		}
-		items = append(items, b.El("li", PartErrorItem, nil, inner))
+		items[i] = b.El("li", PartErrorItem, nil, inner)
 	}
-	own := Merge(Safe(p.ExtraAttrs, "role", "tabindex", "hidden"), Attrs(map[string]string{
-		"id": p.ID, "aria-labelledby": titleIDFor(p.ID),
-	}))
-	own["role"] = "alert"
-	own["tabindex"] = "-1"
+	own := putKV(rootAttrs(p.ExtraAttrs, p.ID, "role", "tabindex", "hidden"),
+		"aria-labelledby", titleIDFor(p.ID), "role", "alert", "tabindex", "-1")
 	if p.Live {
-		own = Mark(own, "data-hui-validation-live")
-		own = Flag(own, "hidden", len(p.Errors) == 0)
+		own = Flag(Mark(own, "data-hui-validation-live"), "hidden", len(p.Errors) == 0)
 	}
-
 	return b.El("div", PartRoot, own,
-		b.El(headingTag(p.Level), PartTitle,
-			Internal(Attrs(map[string]string{"id": titleIDFor(p.ID)})),
+		b.El(headingTag(p.Level), PartTitle, internalKV("id", titleIDFor(p.ID)),
 			render.Text(orDefault(p.Title, p.Strings.readOnly().ThereIsAProblem))),
 		b.El("ul", PartErrorList, Internal(nil), items...),
 	)
 }
 
-func titleIDFor(id string) string {
-	return id + "-title"
-}
+func titleIDFor(id string) string { return id + "-title" }
 
 // Timeline parts.
 const (
@@ -138,138 +121,97 @@ func Timeline(p TimelineProps, s Classes) render.HTML {
 		panic("headless: Timeline requires at least one event")
 	}
 	b := p.Parts.Box(s)
-	items := make([]render.HTML, 0, len(p.Events))
-	for _, e := range p.Events {
-		if (e.Title == "") == (e.Lead == "") {
-			panic("headless: Event requires exactly one of Title and Lead")
-		}
-		kids := make([]render.HTML, 0, 4)
-		lead := e.Lead != ""
-		slot := e.Body != "" || e.Icon != "" || lead
-		markAttrs := internalIf(slot && e.Icon == "", Attrs(map[string]string{"aria-hidden": "true"}))
-		if cls := s.Variant(PartTimelineMark, e.Tone); cls != "" {
-			markAttrs["class"] = cls
-		}
-		kids = append(kids, b.El("span", PartTimelineMark, markAttrs, e.Icon))
-
-		body := make([]render.HTML, 0, 4)
-		if e.When != "" {
-			if e.Machine != "" {
-				if _, err := time.Parse(time.RFC3339, e.Machine); err != nil {
-					panic("headless: Event Machine must be an RFC 3339 timestamp, not " + strconv.Quote(e.Machine))
-				}
-				body = append(body, b.El("time", PartTimelineTime,
-					internalIf(slot, Attrs(map[string]string{"datetime": e.Machine})), render.Text(e.When)))
-			} else {
-				body = append(body, b.El("span", PartTimelineTime, internalIf(slot, nil), render.Text(e.When)))
-			}
-		}
-		title, titleAttrs := e.Lead, html.Attrs{"data-lead": ""}
-		if !lead {
-			title, titleAttrs = render.Text(e.Title), nil
-		}
-		body = append(body, b.El("p", PartTitle, internalIf(slot && e.Meta == "" && !lead, titleAttrs), title))
-		if e.Meta != "" {
-			headRow := body[len(body)-1]
-			body[len(body)-1] = b.El("div", PartTimelineHead, internalIf(slot && !lead, nil),
-				headRow,
-				b.El("span", PartTimelineMeta, internalIf(lead, nil), render.Text(e.Meta)))
-		}
-		if e.Detail != "" {
-			body = append(body, b.El("p", PartDesc, internalIf(slot, nil), render.Text(e.Detail)))
-		}
-		if e.Body != "" {
-			body = append(body, e.Body)
-		}
-		kids = append(kids, b.El("div", PartTimelineBody, internalIf(e.Icon != "" && e.Body == "" && !lead, nil), body...))
-		items = append(items, b.El("li", PartTimelineItem, internalIf(!slot, nil), kids...))
+	items := make([]render.HTML, len(p.Events))
+	for i, e := range p.Events {
+		items[i] = timelineEventEl(b, s, e)
 	}
-	own := Merge(Safe(p.ExtraAttrs), Attrs(map[string]string{
-		"id": p.ID, "aria-label": p.Label,
-	}))
-	return b.El("ol", PartRoot, own, items...)
+	return b.El("ol", PartRoot, putKV(rootAttrs(p.ExtraAttrs, p.ID), "aria-label", p.Label), items...)
+}
+
+func timelineEventEl(b Box, s Classes, e Event) render.HTML {
+	if (e.Title == "") == (e.Lead == "") {
+		panic("headless: Event requires exactly one of Title and Lead")
+	}
+	lead := e.Lead != ""
+	slot := e.Body != "" || e.Icon != "" || lead
+	markAttrs := internalIf(slot && e.Icon == "", kv("aria-hidden", "true", "class", s.Variant(PartTimelineMark, e.Tone)))
+	whenEl := timelineWhenEl(b, e, slot)
+
+	title, titleAttrs := e.Lead, html.Attrs{"data-lead": ""}
+	if !lead {
+		title, titleAttrs = render.Text(e.Title), nil
+	}
+	headEl := b.El("p", PartTitle, internalIf(slot && e.Meta == "" && !lead, titleAttrs), title)
+	if e.Meta != "" {
+		headEl = b.El("div", PartTimelineHead, internalIf(slot && !lead, nil), headEl,
+			b.El("span", PartTimelineMeta, internalIf(lead, nil), render.Text(e.Meta)))
+	}
+	var detailEl render.HTML
+	if e.Detail != "" {
+		detailEl = b.El("p", PartDesc, internalIf(slot, nil), render.Text(e.Detail))
+	}
+	return b.El("li", PartTimelineItem, internalIf(!slot, nil),
+		b.El("span", PartTimelineMark, markAttrs, e.Icon),
+		b.El("div", PartTimelineBody, internalIf(e.Icon != "" && e.Body == "" && !lead, nil), whenEl, headEl, detailEl, e.Body),
+	)
+}
+
+func timelineWhenEl(b Box, e Event, slot bool) render.HTML {
+	if e.When == "" {
+		return ""
+	}
+	if e.Machine == "" {
+		return b.El("span", PartTimelineTime, internalIf(slot, nil), render.Text(e.When))
+	}
+	if _, err := time.Parse(time.RFC3339, e.Machine); err != nil {
+		panic("headless: Event Machine must be an RFC 3339 timestamp, not " + strconv.Quote(e.Machine))
+	}
+	return b.El("time", PartTimelineTime, internalIf(slot, kv("datetime", e.Machine)), render.Text(e.When))
 }
 
 func registerSpec_validation_1() {
 	registerBuiltin(Spec{
-		Name:    "ValidationSummary",
-		Anatomy: []Part{PartRoot, PartTitle, PartErrorList, PartErrorItem, PartErrorLink},
-		Hooks:   []string{"data-hui-validation-live"},
+		Name: "ValidationSummary", Anatomy: []Part{PartRoot, PartTitle, PartErrorList, PartErrorItem, PartErrorLink}, Hooks: []string{"data-hui-validation-live"},
 		WithParts: func(s Classes, parts Parts) render.HTML {
-			return ValidationSummary(ValidationSummaryProps{ID: "errors",
-				Errors: []FieldError{{For: "name", Message: "Enter an app name."}},
-				Parts:  parts}, s)
+			return ValidationSummary(ValidationSummaryProps{ID: "errors", Errors: []FieldError{{For: "name", Message: "Enter an app name."}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "after a failed submit",
-				Why:  "it interrupts and can take focus, and every error is a link to the field it is about — a list of complaints you cannot navigate to is a list you have to hunt through",
-				HTML: ValidationSummary(ValidationSummaryProps{
-					Title: "This form could not be saved", ID: "errors",
-					Errors: []FieldError{
-						{For: "name", Message: "Enter an app name."},
-						{For: "port", Message: "Port 8080 is already in use."},
-					}}, s),
-			}, {
-				Name: "an error with no field",
-				Why:  "\"the registry rejected the push\" belongs to no input, and dropping it because it has nowhere to link would lose the only message that explains the failure",
-				HTML: ValidationSummary(ValidationSummaryProps{
-					Title: "This form could not be saved", ID: "errors2",
-					Errors: []FieldError{{Message: "The registry rejected the push."}}}, s),
-			}, {
-				Name: "nothing wrong",
-				Why:  "no errors renders nothing at all, so a page can ask for the summary unconditionally and not get an empty red box on first load",
-				HTML: group(ValidationSummary(ValidationSummaryProps{Title: "x", ID: "errors-empty"}, s),
-					render.HTML("<p>Nothing to report.</p>")),
-			}, {
-				Name: "live empty shell",
-				Why:  "Live renders the summary hidden when empty so headless-validity can populate native client-side constraint errors immediately without a round-trip",
-				HTML: ValidationSummary(ValidationSummaryProps{ID: "errors-live", Live: true}, s),
-			}, {
-				Name: "two summaries on one page",
-				Why: "two forms that failed on one page label two summaries, and the required ids are what keep the titles from " +
-					"sharing one name — the reference gate reads both labels and both resolve to their own heading",
-				HTML: group(
-					ValidationSummary(ValidationSummaryProps{ID: "errors-left",
-						Errors: []FieldError{{For: "left-name", Message: "Enter a name."}}}, s),
-					ValidationSummary(ValidationSummaryProps{ID: "errors-right",
-						Errors: []FieldError{{For: "right-name", Message: "Enter a name."}}}, s)),
-			}}
+			return []Case{
+				specCase("after a failed submit", "it interrupts and can take focus, and every error is a link to the field it is about — a list of complaints you cannot navigate to is a list you have to hunt through",
+					ValidationSummary(ValidationSummaryProps{Title: "This form could not be saved", ID: "errors", Errors: []FieldError{{For: "name", Message: "Enter an app name."}, {For: "port", Message: "Port 8080 is already in use."}}}, s)),
+				specCase("an error with no field", "\"the registry rejected the push\" belongs to no input, and dropping it because it has nowhere to link would lose the only message that explains the failure",
+					ValidationSummary(ValidationSummaryProps{Title: "This form could not be saved", ID: "errors2", Errors: []FieldError{{Message: "The registry rejected the push."}}}, s)),
+				specCase("nothing wrong", "no errors renders nothing at all, so a page can ask for the summary unconditionally and not get an empty red box on first load",
+					group(ValidationSummary(ValidationSummaryProps{Title: "x", ID: "errors-empty"}, s), render.HTML("<p>Nothing to report.</p>"))),
+				specCase("live empty shell", "Live renders the summary hidden when empty so headless-validity can populate native client-side constraint errors immediately without a round-trip",
+					ValidationSummary(ValidationSummaryProps{ID: "errors-live", Live: true}, s)),
+				specCase("two summaries on one page", "two forms that failed on one page label two summaries, and the required ids are what keep the titles from sharing one name — the reference gate reads both labels and both resolve to their own heading",
+					group(
+						ValidationSummary(ValidationSummaryProps{ID: "errors-left", Errors: []FieldError{{For: "left-name", Message: "Enter a name."}}}, s),
+						ValidationSummary(ValidationSummaryProps{ID: "errors-right", Errors: []FieldError{{For: "right-name", Message: "Enter a name."}}}, s))),
+			}
 		},
 	})
-
 	registerBuiltin(Spec{
-		Name:    "Timeline",
-		Anatomy: []Part{PartRoot, PartTimelineItem, PartTimelineMark, PartTimelineTime, PartTimelineHead, PartTimelineMeta, PartTimelineBody, PartTitle, PartDesc},
+		Name: "Timeline", Anatomy: []Part{PartRoot, PartTimelineItem, PartTimelineMark, PartTimelineTime, PartTimelineHead, PartTimelineMeta, PartTimelineBody, PartTitle, PartDesc},
 		WithParts: func(s Classes, parts Parts) render.HTML {
 			return Timeline(TimelineProps{Events: []Event{{Title: "Deployed"}}, Parts: parts}, s)
 		},
 		Cases: func(k Kit) []Case {
 			s := k.Classes
-			return []Case{{
-				Name: "history",
-				Why:  "an event with no tone is the ordinary case and draws an untinted marker; ordered, because the order is the content: a screen reader announces the count and the position, so \"3 of 7\" locates you in the history without seeing the line down the left",
-				HTML: Timeline(TimelineProps{Label: "Deploy history", Events: []Event{
-					{Title: "Deployed", Detail: "From main, by Donald.", When: "3 days ago",
-						Machine: "2026-09-08T11:04:00Z", Tone: "success"},
-					{Title: "Build failed", Detail: "Exit 1 in the test stage.", When: "4 days ago",
-						Machine: "2026-09-07T09:12:00Z", Tone: "danger"},
-					{Title: "Configuration changed", When: "5 days ago", Machine: "2026-09-06T16:40:00Z"},
-				}}, s),
-			}, {
-				Name: "attributed",
-				Why:  "the meta line qualifies the title from the same row — an actor or a relative time — and the title stays first in the tree so a reader hears the event before its attribution",
-				HTML: Timeline(TimelineProps{Label: "Audit log", Events: []Event{
-					{Title: "Role granted", Meta: "by dom", Detail: "admin, on the api app."},
-				}}, s),
-			}, {
-				Name: "with icons",
-				Why:  "an activity feed marks each event with what kind it was, a pencil or a plus, inside the hidden marker; the title still carries the words",
-				HTML: Timeline(TimelineProps{Label: "Recent activity", Events: []Event{
-					{Title: "Ada created INV-1", Meta: "2h ago", Icon: render.HTML(`<svg aria-hidden="true" viewBox="0 0 24 24"></svg>`)},
-				}}, s),
-			}}
+			return []Case{
+				specCase("history", "an event with no tone is the ordinary case and draws an untinted marker; ordered, because the order is the content: a screen reader announces the count and the position, so \"3 of 7\" locates you in the history without seeing the line down the left",
+					Timeline(TimelineProps{Label: "Deploy history", Events: []Event{
+						{Title: "Deployed", Detail: "From main, by Donald.", When: "3 days ago", Machine: "2026-09-08T11:04:00Z", Tone: "success"},
+						{Title: "Build failed", Detail: "Exit 1 in the test stage.", When: "4 days ago", Machine: "2026-09-07T09:12:00Z", Tone: "danger"},
+						{Title: "Configuration changed", When: "5 days ago", Machine: "2026-09-06T16:40:00Z"},
+					}}, s)),
+				specCase("attributed", "the meta line qualifies the title from the same row — an actor or a relative time — and the title stays first in the tree so a reader hears the event before its attribution",
+					Timeline(TimelineProps{Label: "Audit log", Events: []Event{{Title: "Role granted", Meta: "by dom", Detail: "admin, on the api app."}}}, s)),
+				specCase("with icons", "an activity feed marks each event with what kind it was, a pencil or a plus, inside the hidden marker; the title still carries the words",
+					Timeline(TimelineProps{Label: "Recent activity", Events: []Event{{Title: "Ada created INV-1", Meta: "2h ago", Icon: render.HTML(`<svg aria-hidden="true" viewBox="0 0 24 24"></svg>`)}}}, s)),
+			}
 		},
 	})
 }

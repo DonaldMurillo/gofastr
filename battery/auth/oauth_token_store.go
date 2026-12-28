@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -72,6 +71,53 @@ func (s *aeadSealer) open(sealed string) (string, bool) {
 	return string(pt), true
 }
 
+// aeadKeyRing seals values under primary and opens values sealed under primary or previous keys.
+type aeadKeyRing struct {
+	primary  *aeadSealer
+	previous []*aeadSealer
+}
+
+func newAEADKeyRing(primary []byte, previous [][]byte) (aeadKeyRing, error) {
+	sealer, err := newAEADSealer(primary)
+	if err != nil {
+		return aeadKeyRing{}, err
+	}
+	prev := make([]*aeadSealer, 0, len(previous))
+	for i, k := range previous {
+		if len(k) == 0 {
+			return aeadKeyRing{}, fmt.Errorf("PreviousEncryptionKeys[%d] is empty", i)
+		}
+		ps, err := newAEADSealer(k)
+		if err != nil {
+			return aeadKeyRing{}, fmt.Errorf("PreviousEncryptionKeys[%d]: %w", i, err)
+		}
+		prev = append(prev, ps)
+	}
+	return aeadKeyRing{primary: sealer, previous: prev}, nil
+}
+
+func (r *aeadKeyRing) seal(plaintext string) (string, error) {
+	if r.primary == nil || plaintext == "" {
+		return plaintext, nil
+	}
+	return r.primary.seal(plaintext)
+}
+
+func (r *aeadKeyRing) open(sealed string) (plain string, viaPrevious, ok bool) {
+	if sealed == "" {
+		return "", false, true
+	}
+	if pt, ok := r.primary.open(sealed); ok {
+		return pt, false, true
+	}
+	for _, prev := range r.previous {
+		if pt, ok := prev.open(sealed); ok {
+			return pt, true, true
+		}
+	}
+	return "", false, false
+}
+
 // OAuthTokenRecord is one provider grant held for a local user.
 type OAuthTokenRecord struct {
 	// UserID is the local user/account id the token belongs to.
@@ -126,10 +172,8 @@ type SQLOAuthTokenStoreConfig struct {
 
 // SQLOAuthTokenStore is an OAuthTokenStore in a SQLite or PostgreSQL table, tokens sealed with AES-GCM.
 type SQLOAuthTokenStore struct {
-	db      *sql.DB
-	table   string
-	sealer  *aeadSealer
-	dialect storeDialect
+	sqlTable
+	keys aeadKeyRing
 }
 
 // NewSQLOAuthTokenStore creates the table and returns the store, or an error without an EncryptionKey.
@@ -145,14 +189,11 @@ func NewSQLOAuthTokenStore(db *sql.DB, cfg ...SQLOAuthTokenStoreConfig) (*SQLOAu
 	if _, err := query.SafeIdent(t); err != nil {
 		return nil, fmt.Errorf("auth: oauth token table %q: %w", t, err)
 	}
-
-	sealer, err := newAEADSealer(c.EncryptionKey)
+	keys, err := newAEADKeyRing(c.EncryptionKey, nil)
 	if err != nil {
 		return nil, fmt.Errorf("auth: oauth token store: %w", err)
 	}
-
-	s := &SQLOAuthTokenStore{db: db, table: t, sealer: sealer}
-
+	s := &SQLOAuthTokenStore{sqlTable: sqlTable{db: db, table: t}, keys: keys}
 	if err := s.ensureTable(context.Background()); err != nil {
 		return nil, fmt.Errorf("auth: create oauth token table: %w", err)
 	}
@@ -172,11 +213,10 @@ func registerOAuthTokens(table string) {
 }
 
 func (s *SQLOAuthTokenStore) ensureTable(ctx context.Context) error {
-	if err := refuseCaseKeptTable(ctx, s.db, s.dialect.of(s.db), s.table); err != nil {
+	if err := s.refuseCaseKept(ctx); err != nil {
 		return err
 	}
-	q := fmt.Sprintf(
-		`CREATE TABLE IF NOT EXISTS %s (
+	q := s.qTable(`CREATE TABLE IF NOT EXISTS %s (
 			user_id TEXT NOT NULL,
 			provider TEXT NOT NULL,
 			access_token TEXT NOT NULL,
@@ -184,49 +224,36 @@ func (s *SQLOAuthTokenStore) ensureTable(ctx context.Context) error {
 			refresh_sha TEXT NOT NULL DEFAULT '',
 			expires_at BIGINT NOT NULL,
 			PRIMARY KEY (user_id, provider)
-		)`,
-		query.QuoteFolded(s.table),
-	)
+		)`)
 	if _, err := s.db.ExecContext(ctx, q); err != nil {
 		return err
 	}
 	if err := s.migrateRefreshSHA(ctx); err != nil {
 		return err
 	}
-	return s.addColumn(ctx, "refresh_lease_ms BIGINT NOT NULL DEFAULT 0")
-}
-
-func (s *SQLOAuthTokenStore) addColumn(ctx context.Context, def string) error {
-	col, typ, _ := strings.Cut(def, " ")
-	return addColumnIfMissing(ctx, s.db, s.dialect.of(s.db), s.table, col, typ)
+	return s.addColumnIfMissing(ctx, "refresh_lease_ms", "BIGINT NOT NULL DEFAULT 0")
 }
 
 // LeaseRefresh implements OAuthTokenLeaser with one conditional UPDATE.
 func (s *SQLOAuthTokenStore) LeaseRefresh(ctx context.Context, userID, provider, from string, until time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, fmt.Sprintf(
-		`UPDATE %s SET refresh_lease_ms = $1 WHERE user_id = $2 AND provider = $3 AND refresh_sha = $4 AND refresh_lease_ms < $5`,
-		query.QuoteFolded(s.table)), until.UnixMilli(), userID, provider, sha256hex(from), time.Now().UnixMilli())
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return s.execOne(ctx,
+		s.qTable(`UPDATE %s SET refresh_lease_ms = $1 WHERE user_id = $2 AND provider = $3 AND refresh_sha = $4 AND refresh_lease_ms < $5`),
+		until.UnixMilli(), userID, provider, sha256hex(from), time.Now().UnixMilli())
 }
 
 // ReleaseRefresh implements OAuthTokenLeaser.
 func (s *SQLOAuthTokenStore) ReleaseRefresh(ctx context.Context, userID, provider, from string) error {
-	_, err := s.db.ExecContext(ctx, fmt.Sprintf(
-		`UPDATE %s SET refresh_lease_ms = 0 WHERE user_id = $1 AND provider = $2 AND refresh_sha = $3`,
-		query.QuoteFolded(s.table)), userID, provider, sha256hex(from))
+	_, err := s.db.ExecContext(ctx,
+		s.qTable(`UPDATE %s SET refresh_lease_ms = 0 WHERE user_id = $1 AND provider = $2 AND refresh_sha = $3`),
+		userID, provider, sha256hex(from))
 	return err
 }
 
 func (s *SQLOAuthTokenStore) migrateRefreshSHA(ctx context.Context) error {
-	if err := s.addColumn(ctx, "refresh_sha TEXT NOT NULL DEFAULT ''"); err != nil {
+	if err := s.addColumnIfMissing(ctx, "refresh_sha", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx,
-		fmt.Sprintf(`SELECT user_id, provider, refresh_token FROM %s WHERE refresh_sha = ''`, query.QuoteFolded(s.table)))
+	rows, err := s.db.QueryContext(ctx, s.qTable(`SELECT user_id, provider, refresh_token FROM %s WHERE refresh_sha = ''`))
 	if err != nil {
 		return err
 	}
@@ -241,7 +268,7 @@ func (s *SQLOAuthTokenStore) migrateRefreshSHA(ctx context.Context) error {
 			_ = rows.Close()
 			return err
 		}
-		refresh, ok := s.sealer.open(sealed)
+		refresh, _, ok := s.keys.open(sealed)
 		if !ok {
 			stale = append(stale, k)
 			continue
@@ -253,7 +280,7 @@ func (s *SQLOAuthTokenStore) migrateRefreshSHA(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	updateQuery := fmt.Sprintf(`UPDATE %s SET refresh_sha = $1 WHERE user_id = $2 AND provider = $3`, query.QuoteFolded(s.table))
+	updateQuery := s.qTable(`UPDATE %s SET refresh_sha = $1 WHERE user_id = $2 AND provider = $3`)
 	for _, u := range updates {
 		if _, err := s.db.ExecContext(ctx, updateQuery, u.sha, u.user, u.provider); err != nil {
 			return err
@@ -266,91 +293,74 @@ func (s *SQLOAuthTokenStore) migrateRefreshSHA(ctx context.Context) error {
 	return nil
 }
 
+func (s *SQLOAuthTokenStore) sealPair(rec OAuthTokenRecord) (access, refresh string, err error) {
+	if access, err = s.keys.seal(rec.AccessToken); err != nil {
+		return "", "", err
+	}
+	if refresh, err = s.keys.seal(rec.RefreshToken); err != nil {
+		return "", "", err
+	}
+	return access, refresh, nil
+}
+
 // Save upserts the token row for (UserID, Provider).
 func (s *SQLOAuthTokenStore) Save(ctx context.Context, rec OAuthTokenRecord) error {
-	access, err := s.sealer.seal(rec.AccessToken)
+	access, refresh, err := s.sealPair(rec)
 	if err != nil {
 		return err
 	}
-	refresh, err := s.sealer.seal(rec.RefreshToken)
-	if err != nil {
-		return err
-	}
-	q := fmt.Sprintf(
-		`INSERT INTO %s (user_id, provider, access_token, refresh_token, refresh_sha, expires_at)
+	q := s.qTable(`INSERT INTO %s (user_id, provider, access_token, refresh_token, refresh_sha, expires_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT (user_id, provider)
 		 DO UPDATE SET access_token = EXCLUDED.access_token,
 		               refresh_token = EXCLUDED.refresh_token,
 		               refresh_sha = EXCLUDED.refresh_sha,
 		               expires_at = EXCLUDED.expires_at,
-		               refresh_lease_ms = 0`,
-		query.QuoteFolded(s.table),
-	)
+		               refresh_lease_ms = 0`)
 	_, err = s.db.ExecContext(ctx, q, rec.UserID, rec.Provider, access, refresh, sha256hex(rec.RefreshToken), rec.Expiry.Unix())
 	return err
 }
 
 // SaveIfRefreshUnchanged implements the compare-and-swap on refresh_sha.
 func (s *SQLOAuthTokenStore) SaveIfRefreshUnchanged(ctx context.Context, rec OAuthTokenRecord, from string) (bool, error) {
-	access, err := s.sealer.seal(rec.AccessToken)
+	access, refresh, err := s.sealPair(rec)
 	if err != nil {
 		return false, err
 	}
-	refresh, err := s.sealer.seal(rec.RefreshToken)
-	if err != nil {
-		return false, err
-	}
-	q := fmt.Sprintf(
-		`UPDATE %s SET access_token = $1, refresh_token = $2, refresh_sha = $3, expires_at = $4, refresh_lease_ms = 0
-		 WHERE user_id = $5 AND provider = $6 AND refresh_sha = $7`,
-		query.QuoteFolded(s.table),
-	)
-	res, err := s.db.ExecContext(ctx, q,
+	q := s.qTable(`UPDATE %s SET access_token = $1, refresh_token = $2, refresh_sha = $3, expires_at = $4, refresh_lease_ms = 0
+		 WHERE user_id = $5 AND provider = $6 AND refresh_sha = $7`)
+	return s.execOne(ctx, q,
 		access, refresh, sha256hex(rec.RefreshToken), rec.Expiry.Unix(), rec.UserID, rec.Provider, sha256hex(from))
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
 }
 
 // Get returns the stored token, or ErrOAuthTokenNotFound.
 func (s *SQLOAuthTokenStore) Get(ctx context.Context, userID, provider string) (OAuthTokenRecord, error) {
-	q := fmt.Sprintf(
-		`SELECT access_token, refresh_token, expires_at FROM %s WHERE user_id = $1 AND provider = $2`,
-		query.QuoteFolded(s.table),
-	)
 	var access, refresh string
 	var exp int64
-	err := s.db.QueryRowContext(ctx, q, userID, provider).Scan(&access, &refresh, &exp)
+	err := s.db.QueryRowContext(ctx, s.qTable(`SELECT access_token, refresh_token, expires_at FROM %s WHERE user_id = $1 AND provider = $2`),
+		userID, provider).Scan(&access, &refresh, &exp)
 	if err == sql.ErrNoRows {
 		return OAuthTokenRecord{}, ErrOAuthTokenNotFound
 	}
 	if err != nil {
 		return OAuthTokenRecord{}, err
 	}
-	at, ok := s.sealer.open(access)
+	at, _, ok := s.keys.open(access)
 	if !ok {
 		return OAuthTokenRecord{}, errors.New("auth: oauth token ciphertext failed to open (wrong EncryptionKey?)")
 	}
-	rt, ok := s.sealer.open(refresh)
+	rt, _, ok := s.keys.open(refresh)
 	if !ok {
 		return OAuthTokenRecord{}, errors.New("auth: oauth token ciphertext failed to open (wrong EncryptionKey?)")
 	}
 	return OAuthTokenRecord{
-		UserID:       userID,
-		Provider:     provider,
-		AccessToken:  at,
-		RefreshToken: rt,
-		Expiry:       time.Unix(exp, 0),
+		UserID: userID, Provider: provider, AccessToken: at, RefreshToken: rt, Expiry: time.Unix(exp, 0),
 	}, nil
 }
 
 // Delete removes the stored token; deleting a missing row is not an error.
 func (s *SQLOAuthTokenStore) Delete(ctx context.Context, userID, provider string) error {
-	q := fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1 AND provider = $2`, query.QuoteFolded(s.table))
-	_, err := s.db.ExecContext(ctx, q, userID, provider)
+	_, err := s.db.ExecContext(ctx, s.qTable(`DELETE FROM %s WHERE user_id = $1 AND provider = $2`), userID, provider)
 	return err
 }
 

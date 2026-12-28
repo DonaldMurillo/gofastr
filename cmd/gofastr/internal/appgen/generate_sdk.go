@@ -131,9 +131,7 @@ func RunGenerateSDK(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	if err := ApplySDKConfigDefaults(&opts); err != nil {
-		failGenerate(opts.json, err)
-		cli.OsExit(1)
+	if exitOnErr(opts.json, ApplySDKConfigDefaults(&opts)) {
 		return
 	}
 
@@ -144,13 +142,10 @@ func RunGenerateSDK(args []string) {
 		}
 		files, err := renderOpenAPISDK(&opts, root)
 		if err != nil {
-			failGenerate(opts.json, fmt.Errorf("SDK generation failed: %s", textsafe.ScrubControlBytes(err.Error())))
-			cli.OsExit(1)
+			exitFail(opts.json, fmt.Errorf("SDK generation failed: %s", textsafe.ScrubControlBytes(err.Error())))
 			return
 		}
-		if err := validateOutputDir(opts.OutDir); err != nil {
-			failGenerate(opts.json, err)
-			cli.OsExit(1)
+		if exitOnErr(opts.json, validateOutputDir(opts.OutDir)) {
 			return
 		}
 		emitSDKFiles(opts, files, "the OpenAPI document")
@@ -159,8 +154,7 @@ func RunGenerateSDK(args []string) {
 
 	decls, err := ReadAppDecls(".")
 	if err != nil {
-		failGenerate(opts.json, fmt.Errorf("read entities: %v", err))
-		cli.OsExit(1)
+		exitFail(opts.json, fmt.Errorf("read entities: %v", err))
 		return
 	}
 	if len(decls) == 0 {
@@ -171,21 +165,12 @@ func RunGenerateSDK(args []string) {
 	}
 
 	spec, err := buildSDKSpec(decls, &opts)
-	if err != nil {
-		failGenerate(opts.json, err)
-		cli.OsExit(1)
+	if exitOnErr(opts.json, err) || exitOnErr(opts.json, validateOutputDir(opts.OutDir)) {
 		return
 	}
-	if err := validateOutputDir(opts.OutDir); err != nil {
-		failGenerate(opts.json, err)
-		cli.OsExit(1)
-		return
-	}
-
 	files, err := renderSDKFiles(spec, opts.targets, !opts.noArchive)
 	if err != nil {
-		failGenerate(opts.json, fmt.Errorf("SDK generation failed: %v", err))
-		cli.OsExit(1)
+		exitFail(opts.json, fmt.Errorf("SDK generation failed: %v", err))
 		return
 	}
 	emitSDKFiles(opts, files, "the entity declarations")
@@ -195,36 +180,16 @@ func emitSDKFiles(opts SdkOptions, files []GeneratedFile, source string) {
 	if opts.dryRun {
 		if opts.json {
 			printGeneratedFilesJSON(files)
-			return
-		}
-		cli.Info("Would generate %d file(s) in %s:", len(files), opts.OutDir)
-		for _, f := range files {
-			cli.Printf("    %s\n", filepath.Join(opts.OutDir, f.Name))
+		} else {
+			printDryRunFiles(opts.OutDir, files)
 		}
 		return
 	}
 
 	if !opts.json {
-		for _, f := range files {
-			if existing, rerr := readFileUnder(opts.OutDir, f.Name); rerr == nil {
-				warnDerivedEdit("sdk", filepath.Join(opts.OutDir, f.Name), string(existing), source)
-			}
-		}
+		warnEditedDerivedFiles("sdk", opts.OutDir, source, files)
 	}
-	fileSet, err := FileSetFromGeneratedFiles(files, "sdk")
-	if err != nil {
-		failGenerate(opts.json, fmt.Errorf("SDK generation failed: %v", err))
-		cli.OsExit(1)
-		return
-	}
-	writeOpts := codegen.WriteOptions{
-		OutputRoot:   opts.OutDir,
-		SkipManifest: true,
-		Conflict:     codegen.ConflictOverwrite,
-	}
-	if err := codegen.WriteFiles(fileSet, writeOpts); err != nil {
-		failGenerate(opts.json, fmt.Errorf("Failed to write generated files: %v", err))
-		cli.OsExit(1)
+	if exitOnErr(opts.json, writeDerivedFileSet("sdk", opts.OutDir, "SDK generation failed", "Failed to write generated files", files)) {
 		return
 	}
 	if opts.json {
@@ -245,65 +210,30 @@ func emitSDKFiles(opts SdkOptions, files []GeneratedFile, source string) {
 }
 
 func parseSDKOptions(args []string) (SdkOptions, error) {
-	opts := SdkOptions{set: map[string]bool{}}
-	var flagErr error
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		nextValue := func() (string, bool) {
-			if i+1 < len(args) && !cli.IsFlagToken(args[i+1]) {
-				i++
-				return args[i], true
-			}
-			flagErr = cli.NeedsValue(arg)
-			return "", false
-		}
-		value := func(prefix string) (string, bool) {
-			if strings.HasPrefix(arg, prefix+"=") {
-				return strings.TrimPrefix(arg, prefix+"="), true
-			}
-			if arg == prefix {
-				return nextValue()
-			}
-			return "", false
-		}
-		switch {
-		case arg == "--no-archive":
-			opts.noArchive = true
-		case arg == "--stamp-time":
-			opts.stampTime = true
-		case arg == "--dry-run":
-			opts.dryRun = true
-		case arg == "--json":
-			opts.json = true
-		default:
-			if v, ok := value("--out"); ok {
-				opts.OutDir = v
-			} else if v, ok := value("--name"); ok {
-				opts.name = v
-			} else if v, ok := value("--api-prefix"); ok {
-				opts.apiPrefix = v
-			} else if v, ok := value("--module"); ok {
-				opts.module = v
-			} else if v, ok := value("--base-url"); ok {
-				opts.baseURL = v
-			} else if v, ok := value("--sdk-version"); ok {
-				opts.sdkVersion = v
-			} else if v, ok := value("--target"); ok {
-				opts.targets = splitCommaList(v)
-			} else if v, ok := value("--from-openapi"); ok {
-				opts.fromOpenAPI = v
-			} else if v, ok := value("--only"); ok {
-				opts.only = splitCommaList(v)
-			} else if v, ok := value("--exclude"); ok {
-				opts.exclude = splitCommaList(v)
-			} else if flagErr != nil {
-				return opts, flagErr
-			} else {
-				return opts, fmt.Errorf("unknown flag: %s", arg)
-			}
-			flag, _, _ := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-			opts.set[flag] = true
-		}
+	var opts SdkOptions
+	seen, err := parseLongFlags(args,
+		map[string]*bool{
+			"--no-archive": &opts.noArchive,
+			"--stamp-time": &opts.stampTime,
+			"--dry-run":    &opts.dryRun,
+			"--json":       &opts.json,
+		},
+		map[string]func(string){
+			"--out":          func(v string) { opts.OutDir = v },
+			"--name":         func(v string) { opts.name = v },
+			"--api-prefix":   func(v string) { opts.apiPrefix = v },
+			"--module":       func(v string) { opts.module = v },
+			"--base-url":     func(v string) { opts.baseURL = v },
+			"--sdk-version":  func(v string) { opts.sdkVersion = v },
+			"--target":       func(v string) { opts.targets = splitCommaList(v) },
+			"--from-openapi": func(v string) { opts.fromOpenAPI = v },
+			"--only":         func(v string) { opts.only = splitCommaList(v) },
+			"--exclude":      func(v string) { opts.exclude = splitCommaList(v) },
+		},
+	)
+	opts.set = seen
+	if err != nil {
+		return opts, err
 	}
 	for _, t := range opts.targets {
 		if !sdkValidTargets[t] {
@@ -353,53 +283,65 @@ func applySDKAppDefaults(dir string, opts *SdkOptions) error {
 	return nil
 }
 
+type sdkSettingsEntry struct {
+	opts   SdkOptions
+	outDir string
+}
+
 func applySDKConfigDefaults(opts *SdkOptions) error {
-	discovery, err := codegen.DiscoverConfig(".")
+	discovery, entries, found, err := discoverGeneratorEntries(".", "sdk", func(i int, gen codegen.GeneratorConfig) (sdkSettingsEntry, error) {
+		decoded, err := decodeSDKEntry(i, gen)
+		if err != nil {
+			return sdkSettingsEntry{}, err
+		}
+		return sdkSettingsEntry{decoded, filepath.ToSlash(cmp.Or(gen.Output, "sdk"))}, nil
+	})
+	if err != nil || !found {
+		return err
+	}
+	for i := range entries {
+		entries[i].outDir = filepath.ToSlash(filepath.Join(discovery.Config.Codegen.Output, entries[i].outDir))
+	}
+	picked, err := pickSDKSettingsEntry(entries, opts)
 	if err != nil {
 		return err
 	}
-	if !discovery.Found || !sameDir(discovery.ProjectDir, ".") {
-		return nil
+	if err := checkSDKEntryOverlap(entries, picked, cmp.Or(opts.OutDir, sdkDefaultOut)); err != nil {
+		return err
 	}
-	type sdkEntry struct {
-		opts   SdkOptions
-		outDir string
+	if picked != nil {
+		mergeSDKEntryDefaults(opts, picked.opts)
 	}
-	var entries []sdkEntry
-	for i, gen := range discovery.Config.Codegen.Generators {
-		if gen.Name != "sdk" || gen.Extension != "" {
-			continue
-		}
-		decoded, err := decodeSDKEntry(i, gen)
-		if err != nil {
-			return err
-		}
-		out := gen.Output
-		if out == "" {
-			out = "sdk"
-		}
-		entries = append(entries, sdkEntry{decoded, filepath.ToSlash(filepath.Join(discovery.Config.Codegen.Output, out))})
-	}
+	return nil
+}
+
+func pickSDKSettingsEntry(entries []sdkSettingsEntry, opts *SdkOptions) (*sdkSettingsEntry, error) {
 	picked := entries
 	if opts.fromOpenAPI != "" {
-		picked = slices.DeleteFunc(slices.Clone(picked), func(e sdkEntry) bool { return !sameOpenAPISource(e.opts.fromOpenAPI, opts.fromOpenAPI) })
+		picked = slices.DeleteFunc(slices.Clone(picked), func(e sdkSettingsEntry) bool { return !sameOpenAPISource(e.opts.fromOpenAPI, opts.fromOpenAPI) })
 	}
 	if opts.OutDir != "" && (opts.fromOpenAPI == "" || len(picked) > 1) {
-		picked = slices.DeleteFunc(slices.Clone(picked), func(e sdkEntry) bool { return !samePath(e.outDir, opts.OutDir) })
+		picked = slices.DeleteFunc(slices.Clone(picked), func(e sdkSettingsEntry) bool { return !samePath(e.outDir, opts.OutDir) })
 	}
 	if len(picked) > 1 {
-		var dirs []string
-		for _, e := range picked {
-			dirs = append(dirs, e.outDir)
+		dirs := make([]string, len(picked))
+		for i, e := range picked {
+			dirs[i] = e.outDir
 		}
-		return fmt.Errorf("gofastr.settings.yml lists %d sdk entries (%s); pass --out with one of those directories, or --from-openapi with an entry's document, to pick one", len(picked), strings.Join(dirs, ", "))
+		return nil, fmt.Errorf("gofastr.settings.yml lists %d sdk entries (%s); pass --out with one of those directories, or --from-openapi with an entry's document, to pick one", len(picked), strings.Join(dirs, ", "))
 	}
-	if len(picked) == 1 && opts.OutDir == "" {
+	if len(picked) == 0 {
+		return nil, nil
+	}
+	if opts.OutDir == "" {
 		opts.OutDir = picked[0].outDir
 	}
-	out := cmp.Or(opts.OutDir, sdkDefaultOut)
+	return &picked[0], nil
+}
+
+func checkSDKEntryOverlap(entries []sdkSettingsEntry, picked *sdkSettingsEntry, out string) error {
 	for _, e := range entries {
-		if !pathsOverlap(e.outDir, out) || len(picked) == 1 && e.outDir == picked[0].outDir {
+		if !pathsOverlap(e.outDir, out) || (picked != nil && e.outDir == picked.outDir) {
 			continue
 		}
 		source := "the entity set"
@@ -408,10 +350,10 @@ func applySDKConfigDefaults(opts *SdkOptions) error {
 		}
 		return fmt.Errorf("%s is where the sdk entry for %s in gofastr.settings.yml writes, and this run is not that entry; pass --out to write somewhere else", out, source)
 	}
-	if len(picked) == 0 {
-		return nil
-	}
-	entry := picked[0].opts
+	return nil
+}
+
+func mergeSDKEntryDefaults(opts *SdkOptions, entry SdkOptions) {
 	for _, field := range []struct {
 		flag       string
 		dst, entry *string
@@ -445,7 +387,6 @@ func applySDKConfigDefaults(opts *SdkOptions) error {
 			*field.dst = *field.entry
 		}
 	}
-	return nil
 }
 
 func resolvedAbs(p string) (string, error) {
@@ -558,32 +499,11 @@ func settleSDKSpec(opts *SdkOptions) (sdkSpec, error) {
 }
 
 func addSDKEntities(spec sdkSpec, selected []framework.EntityDeclaration) (sdkSpec, error) {
-	structOwners := map[string]string{}
-	propOwners := map[string]string{}
+	structOwners, propOwners := map[string]string{}, map[string]string{}
 	for _, decl := range selected {
 		ent := buildEntityModel(decl, cliVerbs)
-		if !project.IsGoIdentifier(ent.Struct) {
-			return sdkSpec{}, fmt.Errorf("entity %q does not produce a valid Go identifier (%q); it is emitted as the SDK's generated type names. Rename it to letters, digits and underscores starting with a letter", decl.Name, ent.Struct)
-		}
-		if strings.ContainsFunc(ent.Table, func(r rune) bool { return r == '"' || r == '\\' || r < 0x20 || r == 0x7f }) {
-			return sdkSpec{}, fmt.Errorf("entity %q table %q contains a character that cannot survive the Go string literals the SDK emits it into. Rename the table", decl.Name, ent.Table)
-		}
-		if !isJSIdentifier(jsResourceProp(ent)) {
-			return sdkSpec{}, fmt.Errorf("entity %q table %q does not produce a valid JavaScript identifier (%q); the SDK emits it as the unquoted `export const %sFields` declaration in client.js, which the docs site serves to browsers. Rename the table to letters, digits, dashes and underscores", decl.Name, ent.Table, jsResourceProp(ent), jsResourceProp(ent))
-		}
-		if prop := jsResourceProp(ent); slices.Contains(jsClientMembers, prop) || slices.Contains(jsObjectMembers, prop) {
-			return sdkSpec{}, fmt.Errorf("entity %q table %q derives the client property %s, which is reserved: the JS Client already defines it. Rename the table", decl.Name, ent.Table, prop)
-		}
-		if prev, dup := propOwners[jsResourceProp(ent)]; dup {
-			return sdkSpec{}, fmt.Errorf("entities %q and %q both derive the client property %s (their tables collapse under camelCase): client.js would declare it twice and the second binding would win. Rename one table", prev, decl.Name, jsResourceProp(ent))
-		}
-		if prev, dup := structOwners[ent.Struct]; dup {
-			return sdkSpec{}, fmt.Errorf("entities %q and %q both derive the Go type %s: client.go would declare it twice and only fail when the consumer builds the SDK. Rename one entity", prev, decl.Name, ent.Struct)
-		}
-		propOwners[jsResourceProp(ent)] = decl.Name
-		structOwners[ent.Struct] = decl.Name
-		if err := validateDeclarationStates(decl); err != nil {
-			return sdkSpec{}, fmt.Errorf("entity %q: %w", decl.Name, err)
+		if err := validateSDKEntity(decl, ent, structOwners, propOwners); err != nil {
+			return sdkSpec{}, err
 		}
 		spec.Decls = append(spec.Decls, decl)
 		spec.Entities = append(spec.Entities, ent)
@@ -598,6 +518,33 @@ func addSDKEntities(spec sdkSpec, selected []framework.EntityDeclaration) (sdkSp
 		return sdkSpec{}, err
 	}
 	return spec, nil
+}
+
+func validateSDKEntity(decl framework.EntityDeclaration, ent cliEntity, structOwners, propOwners map[string]string) error {
+	if !project.IsGoIdentifier(ent.Struct) {
+		return fmt.Errorf("entity %q does not produce a valid Go identifier (%q); it is emitted as the SDK's generated type names. Rename it to letters, digits and underscores starting with a letter", decl.Name, ent.Struct)
+	}
+	if strings.ContainsFunc(ent.Table, func(r rune) bool { return r == '"' || r == '\\' || r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("entity %q table %q contains a character that cannot survive the Go string literals the SDK emits it into. Rename the table", decl.Name, ent.Table)
+	}
+	prop := jsResourceProp(ent)
+	if !isJSIdentifier(prop) {
+		return fmt.Errorf("entity %q table %q does not produce a valid JavaScript identifier (%q); the SDK emits it as the unquoted `export const %sFields` declaration in client.js, which the docs site serves to browsers. Rename the table to letters, digits, dashes and underscores", decl.Name, ent.Table, prop, prop)
+	}
+	if slices.Contains(jsClientMembers, prop) || slices.Contains(jsObjectMembers, prop) {
+		return fmt.Errorf("entity %q table %q derives the client property %s, which is reserved: the JS Client already defines it. Rename the table", decl.Name, ent.Table, prop)
+	}
+	if prev, dup := propOwners[prop]; dup {
+		return fmt.Errorf("entities %q and %q both derive the client property %s (their tables collapse under camelCase): client.js would declare it twice and the second binding would win. Rename one table", prev, decl.Name, prop)
+	}
+	if prev, dup := structOwners[ent.Struct]; dup {
+		return fmt.Errorf("entities %q and %q both derive the Go type %s: client.go would declare it twice and only fail when the consumer builds the SDK. Rename one entity", prev, decl.Name, ent.Struct)
+	}
+	propOwners[prop], structOwners[ent.Struct] = decl.Name, decl.Name
+	if err := validateDeclarationStates(decl); err != nil {
+		return fmt.Errorf("entity %q: %w", decl.Name, err)
+	}
+	return nil
 }
 
 func renderSDKFiles(spec sdkSpec, targets []string, dist bool) ([]GeneratedFile, error) {
@@ -622,87 +569,104 @@ type sdkSource struct {
 	scope   func(*sdk.Manifest) error
 }
 
+type sdkDistRecorder struct {
+	artifacts map[string]sdk.Artifact
+	files     []GeneratedFile
+}
+
+func (r *sdkDistRecorder) record(key string, artifact sdk.Artifact, data []byte) {
+	artifact.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	artifact.Bytes = int64(len(data))
+	r.artifacts[key] = artifact
+	r.files = append(r.files, GeneratedFile{Name: "dist/" + artifact.File, Content: string(data)})
+}
+
 func renderSDKSource(spec sdkSpec, src sdkSource, targets []string, dist bool) ([]GeneratedFile, error) {
-	want := map[string]bool{}
-	for _, t := range targets {
-		want[t] = true
-	}
-
 	var files []GeneratedFile
-	artifacts := map[string]sdk.Artifact{}
-	var distFiles []GeneratedFile
-
-	record := func(key string, artifact sdk.Artifact, data []byte) {
-		sum := sha256.Sum256(data)
-		artifact.SHA256 = fmt.Sprintf("%x", sum)
-		artifact.Bytes = int64(len(data))
-		artifacts[key] = artifact
-		distFiles = append(distFiles, GeneratedFile{Name: "dist/" + artifact.File, Content: string(data)})
-	}
-
-	if want["go"] {
-		goFiles, err := src.goFiles()
-		if err == nil {
-			goFiles, err = StampGeneratedFiles("sdk", goFiles)
-		}
+	rec := &sdkDistRecorder{artifacts: map[string]sdk.Artifact{}}
+	if slices.Contains(targets, "go") {
+		goOut, err := renderSDKGoTarget(spec, src.goFiles, dist, rec)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range goFiles {
-			files = append(files, GeneratedFile{Name: "go/" + f.Name, Content: f.Content})
-		}
-		if dist {
-			var zipFiles []sdk.File
-			for _, f := range goFiles {
-				zipFiles = append(zipFiles, sdk.File{Path: f.Name, Data: []byte(f.Content)})
-			}
-			raw, err := sdk.PackZip(spec.GoDirectory, zipFiles)
-			if err != nil {
-				return nil, err
-			}
-			record("go", sdk.Artifact{File: sdk.GoArtifact, Module: spec.Module, Directory: spec.GoDirectory}, raw)
-		}
+		files = append(files, goOut...)
 	}
-
-	if want["js"] {
-		jsFiles, err := StampGeneratedFiles("sdk", src.jsFiles())
+	if slices.Contains(targets, "js") {
+		jsOut, err := renderSDKJSTarget(src.jsFiles, dist, rec)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range jsFiles {
-			files = append(files, GeneratedFile{Name: "js/" + f.Name, Content: f.Content})
-			if !dist {
-				continue
-			}
-			switch f.Name {
-			case sdk.JSArtifact:
-				record("js", sdk.Artifact{File: f.Name}, []byte(f.Content))
-			case sdk.JSTypesArtifact:
-				record("js-types", sdk.Artifact{File: f.Name}, []byte(f.Content))
-			}
-		}
+		files = append(files, jsOut...)
 	}
-
 	if dist {
-		manifest := sdk.Manifest{
-			SchemaVersion:  sdk.SchemaVersion,
-			App:            spec.App,
-			SDKVersion:     spec.SDKVersion,
-			GofastrVersion: spec.GofastrVersion,
-			GeneratedAt:    spec.GeneratedAt,
-			Artifacts:      artifacts,
-		}
-		if err := src.scope(&manifest); err != nil {
-			return nil, err
-		}
-		raw, err := json.MarshalIndent(manifest, "", "  ")
+		manifestFile, err := buildSDKManifestFile(spec, src.scope, rec.artifacts)
 		if err != nil {
 			return nil, err
 		}
-		distFiles = append(distFiles, GeneratedFile{Name: "dist/" + sdk.ManifestFile, Content: string(raw) + "\n"})
-		files = append(files, distFiles...)
+		files = append(files, append(rec.files, manifestFile)...)
 	}
 	return files, nil
+}
+
+func renderSDKGoTarget(spec sdkSpec, gen func() ([]GeneratedFile, error), dist bool, rec *sdkDistRecorder) ([]GeneratedFile, error) {
+	goFiles, err := gen()
+	if err == nil {
+		goFiles, err = StampGeneratedFiles("sdk", goFiles)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GeneratedFile, 0, len(goFiles))
+	var zipFiles []sdk.File
+	for _, f := range goFiles {
+		out = append(out, GeneratedFile{Name: "go/" + f.Name, Content: f.Content})
+		if dist {
+			zipFiles = append(zipFiles, sdk.File{Path: f.Name, Data: []byte(f.Content)})
+		}
+	}
+	if dist {
+		raw, err := sdk.PackZip(spec.GoDirectory, zipFiles)
+		if err != nil {
+			return nil, err
+		}
+		rec.record("go", sdk.Artifact{File: sdk.GoArtifact, Module: spec.Module, Directory: spec.GoDirectory}, raw)
+	}
+	return out, nil
+}
+
+func renderSDKJSTarget(gen func() []GeneratedFile, dist bool, rec *sdkDistRecorder) ([]GeneratedFile, error) {
+	jsFiles, err := StampGeneratedFiles("sdk", gen())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GeneratedFile, 0, len(jsFiles))
+	for _, f := range jsFiles {
+		out = append(out, GeneratedFile{Name: "js/" + f.Name, Content: f.Content})
+		if !dist {
+			continue
+		}
+		if f.Name == sdk.JSArtifact {
+			rec.record("js", sdk.Artifact{File: f.Name}, []byte(f.Content))
+		} else if f.Name == sdk.JSTypesArtifact {
+			rec.record("js-types", sdk.Artifact{File: f.Name}, []byte(f.Content))
+		}
+	}
+	return out, nil
+}
+
+func buildSDKManifestFile(spec sdkSpec, scope func(*sdk.Manifest) error, artifacts map[string]sdk.Artifact) (GeneratedFile, error) {
+	manifest := sdk.Manifest{
+		SchemaVersion: sdk.SchemaVersion, App: spec.App, SDKVersion: spec.SDKVersion,
+		GofastrVersion: spec.GofastrVersion, GeneratedAt: spec.GeneratedAt, Artifacts: artifacts,
+	}
+	if err := scope(&manifest); err != nil {
+		return GeneratedFile{}, err
+	}
+	raw, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return GeneratedFile{}, err
+	}
+	return GeneratedFile{Name: "dist/" + sdk.ManifestFile, Content: string(raw) + "\n"}, nil
 }
 
 // SdkSchemaHash is the drift hash over the selected declarations under camel JSON case, the case the artifacts speak.

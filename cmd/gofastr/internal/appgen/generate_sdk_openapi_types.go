@@ -9,8 +9,6 @@ import (
 )
 
 type oaType struct {
-	// Kind is string, integer, number, boolean, array, map, struct or raw
-	// (any JSON value, kept as written).
 	Kind         string
 	Elem         *oaType
 	ElemNullable bool
@@ -104,50 +102,88 @@ func (ts *oaTypeSet) typeOf(schema map[string]any, hint string) (t *oaType, null
 		return oaRaw, false, nil
 	}
 	if raw, isRef := schema["$ref"]; isRef {
-		ref, ok := raw.(string)
-		if !ok {
-			return nil, false, fmt.Errorf("$ref: want a string, got %T", raw)
-		}
-		if name, seen := ts.byRef[ref]; seen {
-			return &oaType{Kind: "struct", Name: name}, ts.refNullable[ref], nil
-		}
-		resolved, err := oaResolve(ts.root, schema)
-		if err != nil {
-			return nil, false, err
-		}
-		if comp, ok := strings.CutPrefix(ref, "#/components/schemas/"); ok && oaStructShaped(resolved) {
-			if name := oaGoName(comp); oaValidIdent(name) && oaFieldsNameable(resolved) {
-				if err := ts.claim(name, fmt.Sprintf("component schema %q", comp)); err != nil {
-					return nil, false, err
-				}
-				ts.byRef[ref] = name
-				ts.refNullable[ref] = oaNullable(resolved)
-				if err := ts.addStruct(name, resolved); err != nil {
-					return nil, false, err
-				}
-				return &oaType{Kind: "struct", Name: name}, oaNullable(resolved), nil
-			}
-		}
-		if cached, typed := ts.inlineTypes[ref]; typed {
-			return cached.t, cached.nullable, nil
-		}
-		if ts.inline[ref] {
-			return oaRaw, false, nil
-		}
-		if comp, ok := strings.CutPrefix(ref, "#/components/schemas/"); ok && oaValidIdent(oaGoName(comp)) {
-			hint = oaGoName(comp)
-		}
-		ts.inline[ref] = true
-		t, nullable, err := ts.typeOf(resolved, hint)
-		delete(ts.inline, ref)
-		if err == nil {
-			ts.inlineTypes[ref] = oaInlineType{t, nullable}
-		}
-		return t, nullable, err
+		return ts.typeOfRef(schema, raw, hint)
 	}
 	if t, nullable, ok, err := ts.singleAllOf(schema, hint); ok {
 		return t, nullable, err
 	}
+	if t, nullable, handled, err := ts.typeOfUnion(schema, hint); handled {
+		return t, nullable, err
+	}
+	s, err := oaResolve(ts.root, schema)
+	if err != nil {
+		return nil, false, err
+	}
+	nullable = oaNullable(s)
+	typ, ok := oaSchemaTypeName(s)
+	if !ok {
+		return oaRaw, nullable, nil
+	}
+	switch typ {
+	case "string", "integer", "number", "boolean":
+		return &oaType{Kind: typ}, nullable, nil
+	case "array":
+		return ts.typeOfArray(s, hint, nullable)
+	case "object", "":
+		return ts.typeOfObject(s, typ, hint, nullable)
+	}
+	return oaRaw, nullable, nil
+}
+
+func (ts *oaTypeSet) typeOfRef(schema map[string]any, raw any, hint string) (*oaType, bool, error) {
+	ref, ok := raw.(string)
+	if !ok {
+		return nil, false, fmt.Errorf("$ref: want a string, got %T", raw)
+	}
+	if name, seen := ts.byRef[ref]; seen {
+		return &oaType{Kind: "struct", Name: name}, ts.refNullable[ref], nil
+	}
+	resolved, err := oaResolve(ts.root, schema)
+	if err != nil {
+		return nil, false, err
+	}
+	if t, nullable, ok, err := ts.registerRefStruct(ref, resolved); ok || err != nil {
+		return t, nullable, err
+	}
+	if cached, typed := ts.inlineTypes[ref]; typed {
+		return cached.t, cached.nullable, nil
+	}
+	if ts.inline[ref] {
+		return oaRaw, false, nil
+	}
+	if comp, ok := strings.CutPrefix(ref, "#/components/schemas/"); ok && oaValidIdent(oaGoName(comp)) {
+		hint = oaGoName(comp)
+	}
+	ts.inline[ref] = true
+	t, nullable, err := ts.typeOf(resolved, hint)
+	delete(ts.inline, ref)
+	if err == nil {
+		ts.inlineTypes[ref] = oaInlineType{t, nullable}
+	}
+	return t, nullable, err
+}
+
+func (ts *oaTypeSet) registerRefStruct(ref string, resolved map[string]any) (*oaType, bool, bool, error) {
+	comp, ok := strings.CutPrefix(ref, "#/components/schemas/")
+	if !ok || !oaStructShaped(resolved) {
+		return nil, false, false, nil
+	}
+	name := oaGoName(comp)
+	if !oaValidIdent(name) || !oaFieldsNameable(resolved) {
+		return nil, false, false, nil
+	}
+	if err := ts.claim(name, fmt.Sprintf("component schema %q", comp)); err != nil {
+		return nil, false, false, err
+	}
+	ts.byRef[ref] = name
+	ts.refNullable[ref] = oaNullable(resolved)
+	if err := ts.addStruct(name, resolved); err != nil {
+		return nil, false, false, err
+	}
+	return &oaType{Kind: "struct", Name: name}, oaNullable(resolved), true, nil
+}
+
+func (ts *oaTypeSet) typeOfUnion(schema map[string]any, hint string) (*oaType, bool, bool, error) {
 	for _, union := range []string{"oneOf", "anyOf"} {
 		raw, present := schema[union]
 		if !present {
@@ -155,8 +191,9 @@ func (ts *oaTypeSet) typeOf(schema map[string]any, hint string) (t *oaType, null
 		}
 		branches, isList := raw.([]any)
 		if !isList {
-			return nil, false, fmt.Errorf("%s: want a list, got %T", union, raw)
+			return nil, false, true, fmt.Errorf("%s: want a list, got %T", union, raw)
 		}
+		var nullable bool
 		var nonNull []map[string]any
 		for _, b := range branches {
 			member, _ := b.(map[string]any)
@@ -167,65 +204,50 @@ func (ts *oaTypeSet) typeOf(schema map[string]any, hint string) (t *oaType, null
 			nonNull = append(nonNull, member)
 		}
 		if len(nonNull) != 1 {
-			return oaRaw, nullable, nil
+			return oaRaw, nullable, true, nil
 		}
 		t, n, err := ts.typeOf(nonNull[0], hint)
-		return t, nullable || n, err
+		return t, nullable || n, true, err
 	}
-	s, err := oaResolve(ts.root, schema)
+	return nil, false, false, nil
+}
+
+func (ts *oaTypeSet) typeOfArray(s map[string]any, hint string, nullable bool) (*oaType, bool, error) {
+	items, _ := s["items"].(map[string]any)
+	if items == nil {
+		return &oaType{Kind: "array", Elem: oaRaw}, nullable, nil
+	}
+	elem, elemNullable, err := ts.typeOf(items, hint+"Item")
 	if err != nil {
 		return nil, false, err
 	}
-	nullable = oaNullable(s)
-	typ, _ := s["type"].(string)
-	if list, isList := s["type"].([]any); isList {
-		var types []string
-		for _, e := range list {
-			if name, _ := e.(string); name != "null" {
-				types = append(types, name)
-			}
-		}
-		if len(types) != 1 {
+	return &oaType{Kind: "array", Elem: elem, ElemNullable: elemNullable}, nullable, nil
+}
+
+func (ts *oaTypeSet) typeOfObject(s map[string]any, typ, hint string, nullable bool) (*oaType, bool, error) {
+	if oaStructShaped(s) {
+		if !oaFieldsNameable(s) {
 			return oaRaw, nullable, nil
 		}
-		typ = types[0]
-	}
-	switch typ {
-	case "string", "integer", "number", "boolean":
-		return &oaType{Kind: typ}, nullable, nil
-	case "array":
-		items, _ := s["items"].(map[string]any)
-		if items == nil {
-			return &oaType{Kind: "array", Elem: oaRaw}, nullable, nil
-		}
-		elem, elemNullable, err := ts.typeOf(items, hint+"Item")
-		if err != nil {
+		if err := ts.claim(hint, "an inline object schema"); err != nil {
 			return nil, false, err
 		}
-		return &oaType{Kind: "array", Elem: elem, ElemNullable: elemNullable}, nullable, nil
-	case "object", "":
-		if oaStructShaped(s) {
-			if !oaFieldsNameable(s) {
-				return oaRaw, nullable, nil
-			}
-			if err := ts.claim(hint, "an inline object schema"); err != nil {
-				return nil, false, err
-			}
-			if err := ts.addStruct(hint, s); err != nil {
-				return nil, false, err
-			}
-			return &oaType{Kind: "struct", Name: hint}, nullable, nil
+		if err := ts.addStruct(hint, s); err != nil {
+			return nil, false, err
 		}
-		if ap, isSchema := s["additionalProperties"].(map[string]any); isSchema && len(ap) > 0 {
+		return &oaType{Kind: "struct", Name: hint}, nullable, nil
+	}
+	if rawAP, hasAP := s["additionalProperties"]; hasAP {
+		if ap, isSchema := rawAP.(map[string]any); isSchema && len(ap) > 0 {
 			elem, elemNullable, err := ts.typeOf(ap, hint+"Value")
 			if err != nil {
 				return nil, false, err
 			}
 			return &oaType{Kind: "map", Elem: elem, ElemNullable: elemNullable}, nullable, nil
 		}
-		if typ == "object" {
-			return &oaType{Kind: "map", Elem: oaRaw}, nullable, nil
-		}
+	}
+	if typ == "object" {
+		return &oaType{Kind: "map", Elem: oaRaw}, nullable, nil
 	}
 	return oaRaw, nullable, nil
 }

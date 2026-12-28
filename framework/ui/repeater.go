@@ -2,10 +2,8 @@ package ui
 
 import (
 	"context"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -41,15 +39,12 @@ type RepeaterConfig struct {
 
 var repeaterClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:           "fui-repeater",
-		headless.PartLabel:          "fui-repeater__label",
-		headless.PartRepeaterItems:  "fui-repeater__items",
-		headless.PartRepeaterItem:   "fui-repeater__item",
-		headless.PartRepeaterFields: "fui-repeater__item-fields",
-		headless.PartActions:        "fui-repeater__item-actions",
-		headless.PartDismiss:        buttonClassTokens(ButtonGhost, ButtonSizeDefault) + " fui-repeater__remove",
-		headless.PartRepeaterAdd:    buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-repeater__add",
-		headless.PartStatus:         "fui-visually-hidden",
+		headless.PartRoot: "fui-repeater", headless.PartLabel: "fui-repeater__label",
+		headless.PartRepeaterItems: "fui-repeater__items", headless.PartRepeaterItem: "fui-repeater__item",
+		headless.PartRepeaterFields: "fui-repeater__item-fields", headless.PartActions: "fui-repeater__item-actions",
+		headless.PartDismiss:     buttonClassTokens(ButtonGhost, ButtonSizeDefault) + " fui-repeater__remove",
+		headless.PartRepeaterAdd: buttonClassTokens(ButtonSecondary, ButtonSizeDefault) + " fui-repeater__add",
+		headless.PartStatus:      "fui-visually-hidden",
 	}
 }}
 
@@ -90,10 +85,7 @@ func resolveRepeaterClasses(addIconOnly, removeIconOnly bool) headless.Classes {
 
 // Repeater renders a dynamic list of form fields with add/remove controls.
 func Repeater(cfg RepeaterConfig) render.HTML {
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	id := cfg.ID
 	if id == "" {
 		id = scopedID(cfg.Ctx, "rep", "-items")

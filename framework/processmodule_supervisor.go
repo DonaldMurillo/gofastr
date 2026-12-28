@@ -3,13 +3,14 @@ package framework
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,118 +27,60 @@ import (
 type ProcessState int
 
 const (
-	// StateAbsent: not registered with this supervisor.
-	StateAbsent ProcessState = iota
-
-	// StateInstalledDisabled: registered, no child running.
-	StateInstalledDisabled
-
-	// StateStarting: child exec'd, handshake not started.
-	StateStarting
-
-	// StateHandshaking: handshake in progress.
-	StateHandshaking
-
-	// StateReady: child live; the proxy forwards to it.
-	StateReady
-
-	// StateCrashed: unexpected exit while enabled.
-	StateCrashed
-
-	// StateBackoff: waiting to restart.
-	StateBackoff
-
-	// StateDrainingDisable: draining the child after a disable.
-	StateDrainingDisable
-
-	// StateDrainingUpgrade: draining the old child before a new generation.
-	StateDrainingUpgrade
-
-	// StateFailed: terminal integrity fault, until a generation bump.
-	StateFailed
+	StateAbsent            ProcessState = iota // not registered with this supervisor
+	StateInstalledDisabled                     // registered, no child running
+	StateStarting                              // child exec'd, handshake not started
+	StateHandshaking                           // handshake in progress
+	StateReady                                 // child live; the proxy forwards to it
+	StateCrashed                               // unexpected exit while enabled
+	StateBackoff                               // waiting to restart
+	StateDrainingDisable                       // draining the child after a disable
+	StateDrainingUpgrade                       // draining the old child before a new generation
+	StateFailed                                // terminal integrity fault, until a generation bump
 )
+
+var processStateNames = [...]string{
+	StateAbsent: "Absent", StateInstalledDisabled: "InstalledDisabled", StateStarting: "Starting",
+	StateHandshaking: "Handshaking", StateReady: "Ready", StateCrashed: "Crashed",
+	StateBackoff: "Backoff", StateDrainingDisable: "DrainingDisable",
+	StateDrainingUpgrade: "DrainingUpgrade", StateFailed: "Failed",
+}
 
 // String returns the state's name.
 func (s ProcessState) String() string {
-	switch s {
-	case StateAbsent:
-		return "Absent"
-	case StateInstalledDisabled:
-		return "InstalledDisabled"
-	case StateStarting:
-		return "Starting"
-	case StateHandshaking:
-		return "Handshaking"
-	case StateReady:
-		return "Ready"
-	case StateCrashed:
-		return "Crashed"
-	case StateBackoff:
-		return "Backoff"
-	case StateDrainingDisable:
-		return "DrainingDisable"
-	case StateDrainingUpgrade:
-		return "DrainingUpgrade"
-	case StateFailed:
-		return "Failed"
-	default:
-		return fmt.Sprintf("ProcessState(%d)", int(s))
+	if s >= 0 && int(s) < len(processStateNames) {
+		return processStateNames[s]
 	}
+	return fmt.Sprintf("ProcessState(%d)", int(s))
 }
 
 // SupervisorConfig configures a supervisor. Every zero field takes a default.
 type SupervisorConfig struct {
-	// Store is required.
-	Store ProcessModuleStore
-
-	// Runner spawns trusted modules (default [TrustedProcessRunner]).
-	Runner Runner
-
-	// Sandbox spawns untrusted modules; nil refuses every untrusted Register.
-	Sandbox *SandboxRunner
-
-	// Broker answers reverse calls (default [NopBroker], deny-all).
-	Broker ReverseBroker
-
-	// ToolRegistrar installs verified module tools; nil verifies without installing.
-	ToolRegistrar ToolRegistrar
-
-	// ToolListTimeout bounds the handshake's module.tool.list call (default 2s).
-	ToolListTimeout time.Duration
-
-	// ReplicaID names this replica in heartbeat rows (default random).
-	ReplicaID string
-
-	// SpawnDeadline bounds spawn, handshake and ready together (default 5s).
-	SpawnDeadline time.Duration
-
-	// PollInterval is the periodic reconcile tick (default 2s).
-	PollInterval time.Duration
-
-	// HeartbeatInterval is the heartbeat write interval (default 1s).
-	HeartbeatInterval time.Duration
-
-	// LeaseTTL is how long an unreadable store is tolerated before children are
-	// drained (default 5s).
-	LeaseTTL time.Duration
-
-	// DrainPerModule bounds one child's graceful drain (default 30s).
-	DrainPerModule time.Duration
-
-	// BackoffMin and BackoffMax bound the restart backoff (default 250ms, 30s).
-	BackoffMin time.Duration
-	BackoffMax time.Duration
-
-	// CircuitThreshold crashes within CircuitWindow stop restarts until a generation
-	// bump (default 5 in 60s).
-	CircuitThreshold int
-	CircuitWindow    time.Duration
-
-	// Now is the clock (default time.Now).
-	Now func() time.Time
-
+	Store             ProcessModuleStore // required
+	Runner            Runner             // trusted modules (default TrustedProcessRunner)
+	Sandbox           *SandboxRunner     // untrusted modules; nil refuses untrusted Register
+	Broker            ReverseBroker      // reverse calls (default NopBroker, deny-all)
+	ToolRegistrar     ToolRegistrar      // nil verifies without installing
+	ToolListTimeout   time.Duration      // handshake module.tool.list timeout (default 2s)
+	ReplicaID         string             // heartbeat replica id (default random)
+	SpawnDeadline     time.Duration      // spawn + handshake + ready (default 5s)
+	PollInterval      time.Duration      // periodic reconcile tick (default 2s)
+	HeartbeatInterval time.Duration      // heartbeat write interval (default 1s)
+	LeaseTTL          time.Duration      // unreadable-store tolerance before drain (default 5s)
+	DrainPerModule    time.Duration      // graceful drain budget per child (default 30s)
+	BackoffMin        time.Duration      // restart backoff min (default 250ms)
+	BackoffMax        time.Duration      // restart backoff max (default 30s)
+	CircuitThreshold  int                // crashes in CircuitWindow to open circuit (default 5)
+	CircuitWindow     time.Duration      // circuit breaker window (default 60s)
+	Now               func() time.Time   // clock (default time.Now)
 	// Logf receives diagnostic lines; nil discards them.
 	Logf func(format string, args ...any)
+}
+
+func defaultDur(dst *time.Duration, fallback time.Duration) {
+	if *dst <= 0 {
+		*dst = fallback
+	}
 }
 
 func (c *SupervisorConfig) applyDefaults() {
@@ -148,34 +91,19 @@ func (c *SupervisorConfig) applyDefaults() {
 		c.Broker = NopBroker{}
 	}
 	if c.ReplicaID == "" {
-		c.ReplicaID = randomReplicaID()
+		c.ReplicaID = "replica-" + randomHex(8)
 	}
-	if c.SpawnDeadline <= 0 {
-		c.SpawnDeadline = 5 * time.Second
-	}
-	if c.PollInterval <= 0 {
-		c.PollInterval = 2 * time.Second
-	}
-	if c.HeartbeatInterval <= 0 {
-		c.HeartbeatInterval = 1 * time.Second
-	}
-	if c.LeaseTTL <= 0 {
-		c.LeaseTTL = 5 * time.Second
-	}
-	if c.DrainPerModule <= 0 {
-		c.DrainPerModule = 30 * time.Second
-	}
-	if c.BackoffMin <= 0 {
-		c.BackoffMin = 250 * time.Millisecond
-	}
-	if c.BackoffMax <= 0 {
-		c.BackoffMax = 30 * time.Second
-	}
+	defaultDur(&c.SpawnDeadline, 5*time.Second)
+	defaultDur(&c.PollInterval, 2*time.Second)
+	defaultDur(&c.HeartbeatInterval, 1*time.Second)
+	defaultDur(&c.LeaseTTL, 5*time.Second)
+	defaultDur(&c.DrainPerModule, 30*time.Second)
+	defaultDur(&c.BackoffMin, 250*time.Millisecond)
+	defaultDur(&c.BackoffMax, 30*time.Second)
+	defaultDur(&c.CircuitWindow, 60*time.Second)
+	defaultDur(&c.ToolListTimeout, 2*time.Second)
 	if c.CircuitThreshold <= 0 {
 		c.CircuitThreshold = 5
-	}
-	if c.CircuitWindow <= 0 {
-		c.CircuitWindow = 60 * time.Second
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -183,63 +111,55 @@ func (c *SupervisorConfig) applyDefaults() {
 	if c.Logf == nil {
 		c.Logf = func(string, ...any) {}
 	}
-	if c.ToolListTimeout <= 0 {
-		c.ToolListTimeout = 2 * time.Second
-	}
 }
 
 // ProcessModuleSupervisor spawns, watches, restarts and stops process modules.
 // Supervisors on several replicas converge through one shared store.
 type ProcessModuleSupervisor struct {
-	cfg     SupervisorConfig
-	store   ProcessModuleStore
-	runner  Runner
-	sandbox *SandboxRunner
-	broker  ReverseBroker
-	tools   ToolRegistrar
-	now     func() time.Time
-	logf    func(string, ...any)
-	mu      sync.Mutex
-	slots   map[string]*moduleSlot
-	closed  atomic.Bool
-	closeCh chan struct{}
-	wg      sync.WaitGroup
-	spawns  sync.WaitGroup
-
+	cfg          SupervisorConfig
+	store        ProcessModuleStore
+	runner       Runner
+	sandbox      *SandboxRunner
+	broker       ReverseBroker
+	tools        ToolRegistrar
+	now          func() time.Time
+	logf         func(string, ...any)
+	mu           sync.Mutex
+	slots        map[string]*moduleSlot
+	closed       atomic.Bool
+	closeCh      chan struct{}
+	wg           sync.WaitGroup
+	spawns       sync.WaitGroup
 	loopsStarted atomic.Bool
-
-	leaseMu sync.Mutex
-	lease   map[string]time.Time
+	leaseMu      sync.Mutex
+	lease        map[string]time.Time
 }
 
 type moduleSlot struct {
-	name   string
-	desc   ProcessModuleDescriptor
-	sup    *ProcessModuleSupervisor
-	runner Runner
-	wake   chan struct{}
-	done   chan struct{}
-	mu     sync.RWMutex
-
-	state        ProcessState
-	desiredGen   uint64
-	enabled      bool
-	instanceID   string
-	child        RunningChild
-	peer         *moduleproto.Peer
-	codec        *moduleproto.Codec
-	stderr       *moduleproto.RingSink
-	restarts     []time.Time
-	circuitOpen  bool
-	lastExit     string
-	leaseFailing bool
-	loopStarted  bool
-
+	name          string
+	desc          ProcessModuleDescriptor
+	sup           *ProcessModuleSupervisor
+	runner        Runner
+	wake          chan struct{}
+	done          chan struct{}
+	mu            sync.RWMutex
+	state         ProcessState
+	desiredGen    uint64
+	enabled       bool
+	instanceID    string
+	child         RunningChild
+	peer          *moduleproto.Peer
+	codec         *moduleproto.Codec
+	stderr        *moduleproto.RingSink
+	restarts      []time.Time
+	circuitOpen   bool
+	lastExit      string
+	leaseFailing  bool
+	loopStarted   bool
 	liveGrants    []access.Permission
 	reverseClosed *atomic.Bool
-
-	spawnSeq    uint64
-	spawnCancel context.CancelFunc
+	spawnSeq      uint64
+	spawnCancel   context.CancelFunc
 }
 
 type snapshot struct {
@@ -258,15 +178,9 @@ func (s *moduleSlot) snapshot() snapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return snapshot{
-		state:        s.state,
-		desiredGen:   s.desiredGen,
-		enabled:      s.enabled,
-		instanceID:   s.instanceID,
-		peer:         s.peer,
-		restartCnt:   len(s.restarts),
-		circuitOpen:  s.circuitOpen,
-		lastExit:     s.lastExit,
-		leaseFailing: s.leaseFailing,
+		state: s.state, desiredGen: s.desiredGen, enabled: s.enabled, instanceID: s.instanceID,
+		peer: s.peer, restartCnt: len(s.restarts), circuitOpen: s.circuitOpen,
+		lastExit: s.lastExit, leaseFailing: s.leaseFailing,
 	}
 }
 
@@ -277,20 +191,11 @@ func NewProcessModuleSupervisor(cfg SupervisorConfig) (*ProcessModuleSupervisor,
 		return nil, errors.New("processmodule: NewProcessModuleSupervisor: nil Store")
 	}
 	cfg.applyDefaults()
-	s := &ProcessModuleSupervisor{
-		cfg:     cfg,
-		store:   cfg.Store,
-		runner:  cfg.Runner,
-		sandbox: cfg.Sandbox,
-		broker:  cfg.Broker,
-		tools:   cfg.ToolRegistrar,
-		now:     cfg.Now,
-		logf:    cfg.Logf,
-		slots:   make(map[string]*moduleSlot),
-		lease:   make(map[string]time.Time),
-		closeCh: make(chan struct{}),
-	}
-	return s, nil
+	return &ProcessModuleSupervisor{
+		cfg: cfg, store: cfg.Store, runner: cfg.Runner, sandbox: cfg.Sandbox,
+		broker: cfg.Broker, tools: cfg.ToolRegistrar, now: cfg.Now, logf: cfg.Logf,
+		slots: make(map[string]*moduleSlot), lease: make(map[string]time.Time), closeCh: make(chan struct{}),
+	}, nil
 }
 
 // Closed reports whether Close or Drain has run.
@@ -324,14 +229,17 @@ func (s *ProcessModuleSupervisor) Close(ctx context.Context) error {
 
 func waitUntilDone(ctx context.Context, wait func()) {
 	done := make(chan struct{})
-	go func() {
-		wait()
-		close(done)
-	}()
+	go func() { wait(); close(done) }()
 	select {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+func (s *ProcessModuleSupervisor) allSlots() []*moduleSlot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Values(s.slots))
 }
 
 func (s *ProcessModuleSupervisor) stopLoops(ctx context.Context) []*moduleSlot {
@@ -339,12 +247,7 @@ func (s *ProcessModuleSupervisor) stopLoops(ctx context.Context) []*moduleSlot {
 		return nil
 	}
 	close(s.closeCh)
-	s.mu.Lock()
-	slots := make([]*moduleSlot, 0, len(s.slots))
-	for _, sl := range s.slots {
-		slots = append(slots, sl)
-	}
-	s.mu.Unlock()
+	slots := s.allSlots()
 	for _, sl := range slots {
 		close(sl.done)
 		sl.mu.Lock()
@@ -362,23 +265,14 @@ func (s *ProcessModuleSupervisor) Drain(ctx context.Context) error {
 	if slots == nil {
 		return nil
 	}
-
-	deadline, ok := ctx.Deadline()
 	remaining := s.cfg.DrainPerModule
-	if ok {
-		if r := time.Until(deadline); r < remaining {
-			remaining = r
-		}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = min(remaining, time.Until(deadline))
 	}
-	if remaining < 0 {
-		remaining = 0
-	}
-
+	remaining = max(remaining, 0)
 	var wg sync.WaitGroup
 	for _, sl := range slots {
-		wg.Go(func() {
-			s.drainOneForShutdown(sl, remaining)
-		})
+		wg.Go(func() { s.drainOneForShutdown(sl, remaining) })
 	}
 	wg.Wait()
 	spawnCtx, cancel := context.WithTimeout(ctx, remaining)
@@ -387,25 +281,23 @@ func (s *ProcessModuleSupervisor) Drain(ctx context.Context) error {
 	return nil
 }
 
+func (s *ProcessModuleSupervisor) recoverLog(what string) {
+	if r := recover(); r != nil {
+		s.logf("processmodule: %s panic: %v\n%s", what, textsafe.Recovered(r), debug.Stack())
+	}
+}
+
 func (s *ProcessModuleSupervisor) drainOneForShutdown(sl *moduleSlot, budget time.Duration) {
-	defer func() {
-		if r := recover(); r != nil {
-			s.logf("processmodule: drain %s panic: %v\n%s", sl.name, textsafe.Recovered(r), debug.Stack())
-		}
-	}()
+	defer s.recoverLog("drain " + sl.name)
 	sl.mu.Lock()
-	child := sl.child
-	peer := sl.peer
+	child, peer := sl.child, sl.peer
 	sl.mu.Unlock()
 	if child == nil {
 		return
 	}
 	s.drainChild(sl.name, child, peer, budget, "shutdown", false)
 	sl.mu.Lock()
-	sl.child = nil
-	sl.peer = nil
-	sl.codec = nil
-	sl.lastExit = exitLabel(nil, true)
+	sl.child, sl.peer, sl.codec, sl.lastExit = nil, nil, nil, exitLabel(nil, true)
 	sl.mu.Unlock()
 }
 
@@ -418,16 +310,11 @@ func (s *ProcessModuleSupervisor) drainChild(name string, child RunningChild, pe
 		drained := make(chan struct{})
 		go func() {
 			defer close(drained)
-			defer func() {
-				if r := recover(); r != nil {
-					s.logf("processmodule: drain %s panic: %v\n%s", name, textsafe.Recovered(r), debug.Stack())
-				}
-			}()
-			drainCtx, cancel := context.WithTimeout(context.Background(), minDur(budget/2, 2*time.Second))
+			defer s.recoverLog("drain " + name)
+			drainCtx, cancel := context.WithTimeout(context.Background(), min(budget/2, 2*time.Second))
 			defer cancel()
 			_, _ = peer.Call(drainCtx, moduleproto.MethodDrain, moduleproto.DrainParams{
-				Reason:     reason,
-				DeadlineMs: int(budget.Milliseconds()),
+				Reason: reason, DeadlineMs: int(budget.Milliseconds()),
 			})
 		}()
 		select {
@@ -454,50 +341,25 @@ func (s *ProcessModuleSupervisor) drainChild(name string, child RunningChild, pe
 }
 
 func (s *ProcessModuleSupervisor) wake(name string) {
-	s.mu.Lock()
-	sl := s.slots[name]
-	s.mu.Unlock()
-	if sl == nil {
-		return
-	}
-	select {
-	case sl.wake <- struct{}{}:
-	default:
+	if sl := s.Slot(name); sl != nil {
+		sl.signalWake()
 	}
 }
 
-func randomReplicaID() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return "replica-" + hex.EncodeToString(b[:])
-}
+func mintInstanceID() string { return randomHex(16) }
 
-func mintInstanceID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
-}
-
-func minDur(a, b time.Duration) time.Duration {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-var errClosedSup = errors.New("processmodule: supervisor closed")
-
-var _ ReverseBroker = NopBroker{}
+var (
+	errClosedSup               = errors.New("processmodule: supervisor closed")
+	_            ReverseBroker = NopBroker{}
+)
 
 // RegisterResult is what [ProcessModuleSupervisor.Register] did.
 type RegisterResult struct {
 	Descriptor      ProcessModuleDescriptor
 	EffectiveGrants []access.Permission
 	Generation      uint64
-	// Outcome says how the store reconciled an existing row.
-	Outcome InstallOutcome
-	// PreviousGrants is the grant set a grants change replaced, else nil.
-	PreviousGrants []access.Permission
+	Outcome         InstallOutcome      // how the store reconciled an existing row
+	PreviousGrants  []access.Permission // prior grant set on a grants change, else nil
 }
 
 // Register validates d, selects its runner by trust tier, and installs or
@@ -520,13 +382,8 @@ func (s *ProcessModuleSupervisor) Register(ctx context.Context, d ProcessModuleD
 		return RegisterResult{}, &UntrustedNoSandboxError{Module: d.Name, cause: err}
 	}
 	slot := &moduleSlot{
-		name:   d.Name,
-		desc:   d,
-		sup:    s,
-		runner: selectedRunner,
-		wake:   make(chan struct{}, 1),
-		done:   make(chan struct{}),
-		state:  StateInstalledDisabled,
+		name: d.Name, desc: d, sup: s, runner: selectedRunner,
+		wake: make(chan struct{}, 1), done: make(chan struct{}), state: StateInstalledDisabled,
 	}
 	s.mu.Lock()
 	if s.slots[d.Name] != nil {
@@ -536,11 +393,7 @@ func (s *ProcessModuleSupervisor) Register(ctx context.Context, d ProcessModuleD
 	s.slots[d.Name] = slot
 	s.mu.Unlock()
 	inst, err := s.store.InstallOrUpdate(ctx, DesiredState{
-		Module:            d.Name,
-		DesiredGeneration: 1,
-		Enabled:           false,
-		ArtifactSHA256:    d.ArtifactSHA256,
-		EffectiveGrants:   effective,
+		Module: d.Name, DesiredGeneration: 1, ArtifactSHA256: d.ArtifactSHA256, EffectiveGrants: effective,
 	})
 	if err != nil {
 		s.mu.Lock()
@@ -557,11 +410,8 @@ func (s *ProcessModuleSupervisor) Register(ctx context.Context, d ProcessModuleD
 	}
 	s.logf("processmodule: registered %q %s gen=%d grants=%d", d.Name, inst.Outcome, inst.Row.DesiredGeneration, len(effective))
 	return RegisterResult{
-		Descriptor:      d,
-		EffectiveGrants: effective,
-		Generation:      inst.Row.DesiredGeneration,
-		Outcome:         inst.Outcome,
-		PreviousGrants:  inst.PreviousGrants,
+		Descriptor: d, EffectiveGrants: effective, Generation: inst.Row.DesiredGeneration,
+		Outcome: inst.Outcome, PreviousGrants: inst.PreviousGrants,
 	}, nil
 }
 
@@ -583,10 +433,11 @@ type UntrustedNoSandboxError struct {
 func (e *UntrustedNoSandboxError) Unwrap() error { return e.cause }
 
 func (e *UntrustedNoSandboxError) Error() string {
+	base := fmt.Sprintf("processmodule: %q declares TrustUntrusted but no probe-passing SandboxRunner backend is available (design §6 fail-closed; never a silent downgrade)", e.Module)
 	if e.cause != nil {
-		return fmt.Sprintf("processmodule: %q declares TrustUntrusted but no probe-passing SandboxRunner backend is available (design §6 fail-closed; never a silent downgrade): %v", e.Module, e.cause)
+		return fmt.Sprintf("%s: %v", base, e.cause)
 	}
-	return fmt.Sprintf("processmodule: %q declares TrustUntrusted but no probe-passing SandboxRunner backend is available (design §6 fail-closed; never a silent downgrade)", e.Module)
+	return base
 }
 
 // Slot returns the module's slot, or nil when it is not registered.
@@ -599,13 +450,7 @@ func (s *ProcessModuleSupervisor) Slot(name string) *moduleSlot {
 // StartLoops starts every registered module's supervise loop. It is idempotent.
 func (s *ProcessModuleSupervisor) StartLoops() {
 	s.loopsStarted.Store(true)
-	s.mu.Lock()
-	slots := make([]*moduleSlot, 0, len(s.slots))
-	for _, sl := range s.slots {
-		slots = append(slots, sl)
-	}
-	s.mu.Unlock()
-	for _, sl := range slots {
+	for _, sl := range s.allSlots() {
 		s.startLoop(sl)
 	}
 }
@@ -623,8 +468,7 @@ func (s *ProcessModuleSupervisor) startLoop(sl *moduleSlot) {
 	go sl.heartbeat()
 }
 
-// Enable marks the module enabled and wakes it; it wraps [ErrNoDesiredRow] for an
-// unknown name.
+// Enable marks the module enabled and wakes it; it wraps [ErrNoDesiredRow] for an unknown name.
 func (s *ProcessModuleSupervisor) Enable(ctx context.Context, name string) error {
 	if err := s.setDesiredEnabled(ctx, name, true); err != nil {
 		return err
@@ -643,13 +487,21 @@ func (s *ProcessModuleSupervisor) Disable(ctx context.Context, name string) erro
 	return nil
 }
 
-func (s *ProcessModuleSupervisor) setDesiredEnabled(ctx context.Context, name string, enabled bool) error {
+func (s *ProcessModuleSupervisor) requireActiveSlot(name string) (*moduleSlot, error) {
 	if s.closed.Load() {
-		return errClosedSup
+		return nil, errClosedSup
 	}
 	sl := s.Slot(name)
 	if sl == nil {
-		return fmt.Errorf("processmodule: %w: %q", ErrNoDesiredRow, name)
+		return nil, fmt.Errorf("processmodule: %w: %q", ErrNoDesiredRow, name)
+	}
+	return sl, nil
+}
+
+func (s *ProcessModuleSupervisor) setDesiredEnabled(ctx context.Context, name string, enabled bool) error {
+	sl, err := s.requireActiveSlot(name)
+	if err != nil {
+		return err
 	}
 	if err := s.store.SetEnabled(ctx, name, enabled); err != nil {
 		return err
@@ -660,17 +512,11 @@ func (s *ProcessModuleSupervisor) setDesiredEnabled(ctx context.Context, name st
 	return nil
 }
 
-// RevokeGrants removes grants from the module's effective grants and bumps its
-// generation, so every replica restarts the child with the narrower set. It
-// returns the new generation.
-func (s *ProcessModuleSupervisor) RevokeGrants(ctx context.Context, name string, grants []access.Permission) (uint64, error) {
-	if s.closed.Load() {
-		return 0, errClosedSup
+func (s *ProcessModuleSupervisor) bumpAndWake(name string, op func() (uint64, error)) (uint64, error) {
+	if _, err := s.requireActiveSlot(name); err != nil {
+		return 0, err
 	}
-	if s.Slot(name) == nil {
-		return 0, fmt.Errorf("processmodule: %w: %q", ErrNoDesiredRow, name)
-	}
-	gen, err := s.store.RemoveEffectiveGrants(ctx, name, grants)
+	gen, err := op()
 	if err != nil {
 		return 0, err
 	}
@@ -678,40 +524,29 @@ func (s *ProcessModuleSupervisor) RevokeGrants(ctx context.Context, name string,
 	return gen, nil
 }
 
+// RevokeGrants removes grants from the module's effective grants and bumps its
+// generation, so every replica restarts the child with the narrower set.
+func (s *ProcessModuleSupervisor) RevokeGrants(ctx context.Context, name string, grants []access.Permission) (uint64, error) {
+	return s.bumpAndWake(name, func() (uint64, error) { return s.store.RemoveEffectiveGrants(ctx, name, grants) })
+}
+
 // BumpGeneration increments the module's generation, which drains and respawns
 // its child and re-arms a Failed or circuit-open module.
 func (s *ProcessModuleSupervisor) BumpGeneration(ctx context.Context, name string) (uint64, error) {
-	if s.closed.Load() {
-		return 0, errClosedSup
-	}
-	if s.Slot(name) == nil {
-		return 0, fmt.Errorf("processmodule: %w: %q", ErrNoDesiredRow, name)
-	}
-	gen, err := s.store.BumpGeneration(ctx, name)
-	if err != nil {
-		return 0, err
-	}
-	s.wake(name)
-	return gen, nil
+	return s.bumpAndWake(name, func() (uint64, error) { return s.store.BumpGeneration(ctx, name) })
 }
 
 func (s *ProcessModuleSupervisor) startLoopIfAbsent(name string) {
 	if !s.loopsStarted.Load() {
 		return
 	}
-	s.mu.Lock()
-	sl := s.slots[name]
-	s.mu.Unlock()
-	if sl == nil {
-		return
+	if sl := s.Slot(name); sl != nil {
+		s.startLoop(sl)
 	}
-	s.startLoop(sl)
 }
 
 // Reconcile wakes the module's supervise loop; an unknown name is a no-op.
-func (s *ProcessModuleSupervisor) Reconcile(name string) {
-	s.wake(name)
-}
+func (s *ProcessModuleSupervisor) Reconcile(name string) { s.wake(name) }
 
 func (sl *moduleSlot) supervise() {
 	defer sl.sup.wg.Done()
@@ -741,8 +576,7 @@ func (sl *moduleSlot) heartbeat() {
 		case <-t.C:
 		}
 		sl.mu.RLock()
-		gen := sl.desiredGen
-		state := sl.state
+		gen, state := sl.desiredGen, sl.state
 		sl.mu.RUnlock()
 		if state == StateAbsent {
 			continue
@@ -754,20 +588,12 @@ func (sl *moduleSlot) heartbeat() {
 }
 
 func (sl *moduleSlot) recordHeartbeatSafely(ctx context.Context, gen uint64, state ProcessState) {
-	defer func() {
-		if r := recover(); r != nil {
-			sl.sup.logf("processmodule: %s heartbeat panic: %v\n%s", sl.name, textsafe.Recovered(r), debug.Stack())
-		}
-	}()
+	defer sl.sup.recoverLog(sl.name + " heartbeat")
 	_ = sl.sup.store.RecordHeartbeat(ctx, sl.name, sl.sup.cfg.ReplicaID, gen, state.String())
 }
 
 func (sl *moduleSlot) reconcile() {
-	defer func() {
-		if r := recover(); r != nil {
-			sl.sup.logf("processmodule: reconcile %s panic: %v\n%s", sl.name, textsafe.Recovered(r), debug.Stack())
-		}
-	}()
+	defer sl.sup.recoverLog("reconcile " + sl.name)
 	desired, err := sl.refreshDesired()
 	if err != nil {
 		if errors.Is(err, errLeaseExpired) {
@@ -777,70 +603,71 @@ func (sl *moduleSlot) reconcile() {
 		sl.sup.logf("processmodule: reconcile %s store read: %v", sl.name, err)
 		return
 	}
-
 	sl.mu.Lock()
 	oldGen := sl.desiredGen
 	genAdvanced := desired.DesiredGeneration > oldGen
-	sl.desiredGen = desired.DesiredGeneration
-	sl.enabled = desired.Enabled
-	state := sl.state
-	childLive := sl.child != nil
-	leaseRecovered := sl.leaseFailing
+	sl.desiredGen, sl.enabled = desired.DesiredGeneration, desired.Enabled
+	state, childLive, leaseRecovered := sl.state, sl.child != nil, sl.leaseFailing
 	sl.leaseFailing = false
 	sl.mu.Unlock()
-
 	if leaseRecovered {
 		sl.sup.logf("processmodule: %s lease recovered: re-arming", sl.name)
 	}
-
 	if genAdvanced && oldGen != 0 {
 		sl.resetCircuit()
 	}
+	sl.applyDesired(desired, state, genAdvanced, childLive)
+}
 
+func stateNeedsDisableDrain(state ProcessState) bool {
+	return state == StateReady || state == StateStarting ||
+		state == StateHandshaking || state == StateCrashed || state == StateBackoff
+}
+
+func (sl *moduleSlot) drainOrDisable(state ProcessState, desired DesiredState) {
+	if stateNeedsDisableDrain(state) {
+		sl.transitionDrain(StateDrainingDisable, desired.DesiredGeneration, nil)
+	} else if state != StateInstalledDisabled {
+		sl.setState(StateInstalledDisabled)
+	}
+}
+
+func (sl *moduleSlot) applyDesired(desired DesiredState, state ProcessState, genAdvanced, childLive bool) {
 	switch {
 	case !desired.Enabled:
-		if state == StateReady || state == StateStarting ||
-			state == StateHandshaking || state == StateCrashed ||
-			state == StateBackoff {
+		if stateNeedsDisableDrain(state) {
 			sl.transitionDrain(StateDrainingDisable, desired.DesiredGeneration, nil)
-		} else if state == StateDrainingDisable || state == StateInstalledDisabled ||
-			state == StateAbsent || state == StateFailed {
+		} else if state == StateDrainingDisable || state == StateInstalledDisabled || state == StateAbsent || state == StateFailed {
 			sl.setState(StateInstalledDisabled)
 		}
-	case desired.Enabled && migrationsPending(sl.desc, desired):
-		if state == StateReady || state == StateStarting ||
-			state == StateHandshaking || state == StateCrashed ||
-			state == StateBackoff {
-			sl.transitionDrain(StateDrainingDisable, desired.DesiredGeneration, nil)
-		} else if state != StateInstalledDisabled {
-			sl.setState(StateInstalledDisabled)
-		}
-	case desired.Enabled && otherArtifact(sl.desc, desired):
-		if state == StateReady || state == StateStarting ||
-			state == StateHandshaking || state == StateCrashed ||
-			state == StateBackoff {
+	case migrationsPending(sl.desc, desired):
+		sl.drainOrDisable(state, desired)
+	case otherArtifact(sl.desc, desired):
+		if stateNeedsDisableDrain(state) {
 			sl.sup.logf("processmodule: %s row names artifact %s, this replica runs %s: holding", sl.name, shortHash(desired.ArtifactSHA256), shortHash(sl.desc.ArtifactSHA256))
-			sl.transitionDrain(StateDrainingDisable, desired.DesiredGeneration, nil)
-		} else if state != StateInstalledDisabled {
-			sl.setState(StateInstalledDisabled)
 		}
-	case desired.Enabled && (state == StateInstalledDisabled || state == StateAbsent):
+		sl.drainOrDisable(state, desired)
+	default:
+		sl.reconcileEnabled(desired, state, genAdvanced, childLive)
+	}
+}
+
+func (sl *moduleSlot) reconcileEnabled(desired DesiredState, state ProcessState, genAdvanced, childLive bool) {
+	switch state {
+	case StateInstalledDisabled, StateAbsent, StateBackoff:
 		sl.spawnAsync(desired)
-	case desired.Enabled && genAdvanced &&
-		(state == StateReady || state == StateStarting || state == StateHandshaking):
-		sl.transitionDrain(StateDrainingUpgrade, desired.DesiredGeneration, desired.EffectiveGrants)
-	case desired.Enabled && state == StateReady && !childLive:
-		sl.spawnAsync(desired)
-	case desired.Enabled && state == StateCrashed:
+	case StateReady, StateStarting, StateHandshaking:
+		if genAdvanced {
+			sl.transitionDrain(StateDrainingUpgrade, desired.DesiredGeneration, desired.EffectiveGrants)
+		} else if state == StateReady && !childLive {
+			sl.spawnAsync(desired)
+		}
+	case StateCrashed:
 		sl.handleCrashed(desired)
-	case desired.Enabled && state == StateBackoff:
-		sl.spawnAsync(desired)
-	case desired.Enabled && state == StateFailed:
+	case StateFailed:
 		if genAdvanced {
 			sl.spawnAsync(desired)
 		}
-	case desired.Enabled && state == StateReady:
-	default:
 	}
 }
 
@@ -868,22 +695,22 @@ func (sl *moduleSlot) refreshDesired() (DesiredState, error) {
 	return DesiredState{}, err
 }
 
-func (sl *moduleSlot) getDesiredSafely(ctx context.Context) (d DesiredState, err error) {
+func callSafely[T any](what string, fn func() (T, error)) (v T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			d, err = DesiredState{}, fmt.Errorf("store GetDesired panic: %v\n%s", textsafe.Recovered(r), debug.Stack())
+			var zero T
+			v, err = zero, fmt.Errorf("%s panic: %v\n%s", what, textsafe.Recovered(r), debug.Stack())
 		}
 	}()
-	return sl.sup.store.GetDesired(ctx, sl.name)
+	return fn()
 }
 
-func (s *ProcessModuleSupervisor) listDesiredSafely(ctx context.Context) (rows []DesiredState, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			rows, err = nil, fmt.Errorf("store ListDesired panic: %v\n%s", textsafe.Recovered(r), debug.Stack())
-		}
-	}()
-	return s.store.ListDesired(ctx)
+func (sl *moduleSlot) getDesiredSafely(ctx context.Context) (DesiredState, error) {
+	return callSafely("store GetDesired", func() (DesiredState, error) { return sl.sup.store.GetDesired(ctx, sl.name) })
+}
+
+func (s *ProcessModuleSupervisor) listDesiredSafely(ctx context.Context) ([]DesiredState, error) {
+	return callSafely("store ListDesired", func() ([]DesiredState, error) { return s.store.ListDesired(ctx) })
 }
 
 var errLeaseExpired = errors.New("processmodule: state lease expired")
@@ -891,32 +718,15 @@ var errLeaseExpired = errors.New("processmodule: state lease expired")
 func (sl *moduleSlot) handleLeaseExpired() {
 	sl.mu.Lock()
 	sl.leaseFailing = true
-	child := sl.child
-	peer := sl.peer
-	state := sl.state
+	child, peer, state := sl.child, sl.peer, sl.state
 	sl.mu.Unlock()
 	sl.sup.logf("processmodule: %s lease expired: draining (fail-closed)", sl.name)
 	if child == nil {
 		return
 	}
-	if peer != nil {
-		_ = peer.Close()
-	}
-	_ = child.CloseStdin()
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- child.Wait() }()
-	select {
-	case <-waitCh:
-	case <-time.After(sl.sup.cfg.BackoffMin):
-		_ = child.Kill()
-		<-waitCh
-	}
+	teardownChild(child, peer, sl.sup.cfg.BackoffMin)
 	sl.mu.Lock()
-	sl.child = nil
-	sl.peer = nil
-	sl.codec = nil
-	sl.state = state
-	sl.lastExit = "lease-expired-drain"
+	sl.child, sl.peer, sl.codec, sl.state, sl.lastExit = nil, nil, nil, state, "lease-expired-drain"
 	sl.mu.Unlock()
 }
 
@@ -934,9 +744,7 @@ func (sl *moduleSlot) transitionDrain(drainState ProcessState, gen uint64, next 
 	sl.setState(drainState)
 	sl.mu.Lock()
 	sl.supersedeSpawnLocked()
-	child := sl.child
-	peer := sl.peer
-	closed, held := sl.reverseClosed, sl.liveGrants
+	child, peer, closed, held := sl.child, sl.peer, sl.reverseClosed, sl.liveGrants
 	if closed != nil && (drainState == StateDrainingDisable || !grantsCover(next, held)) {
 		closed.Store(true)
 	}
@@ -949,10 +757,7 @@ func (sl *moduleSlot) transitionDrain(drainState ProcessState, gen uint64, next 
 	sl.sup.drainChild(sl.name, child, peer, sl.sup.cfg.DrainPerModule, drainReason(drainState), true)
 	stopWatch()
 	sl.mu.Lock()
-	sl.child = nil
-	sl.peer = nil
-	sl.codec = nil
-	sl.lastExit = drainState.String()
+	sl.child, sl.peer, sl.codec, sl.lastExit = nil, nil, nil, drainState.String()
 	sl.mu.Unlock()
 	sl.finishDrain(drainState, gen)
 }
@@ -1027,9 +832,7 @@ func (sl *moduleSlot) finishDrain(drainState ProcessState, gen uint64) {
 			sl.setState(StateInstalledDisabled)
 			return
 		}
-		if desired.DesiredGeneration < gen {
-			desired.DesiredGeneration = gen
-		}
+		desired.DesiredGeneration = max(desired.DesiredGeneration, gen)
 		if desired.Enabled && !migrationsPending(sl.desc, desired) && !otherArtifact(sl.desc, desired) {
 			sl.spawnAsync(desired)
 		} else {
@@ -1130,11 +933,8 @@ func (sl *moduleSlot) spawnOnce(ctx context.Context, seq uint64, desired Desired
 	sl.stderr = stderr
 	sl.mu.Unlock()
 	spec := ChildSpec{
-		Descriptor:      sl.desc,
-		InstanceID:      instanceID,
-		EffectiveGrants: desired.EffectiveGrants,
-		Generation:      desired.DesiredGeneration,
-		Stderr:          stderr,
+		Descriptor: sl.desc, InstanceID: instanceID,
+		EffectiveGrants: desired.EffectiveGrants, Generation: desired.DesiredGeneration, Stderr: stderr,
 	}
 	spawnCtx, cancel := context.WithTimeout(ctx, sl.sup.cfg.SpawnDeadline)
 	defer cancel()
@@ -1143,57 +943,64 @@ func (sl *moduleSlot) spawnOnce(ctx context.Context, seq uint64, desired Desired
 	if err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
-	sl.mu.Lock()
-	if sl.spawnSeq != seq {
-		sl.mu.Unlock()
+	if err := sl.claimSpawnedChild(seq, instanceID, child, stderr); err != nil {
 		_ = child.Kill()
 		_ = child.Wait()
+		return err
+	}
+	hostPeer, err := sl.wireSpawnedPeer(seq, child, desired)
+	if err != nil {
+		return err
+	}
+	if err := sl.completeSpawnHandshake(spawnCtx, seq, instanceID, child, hostPeer, desired); err != nil {
+		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
+		return err
+	}
+	go sl.watchExit(child, instanceID)
+	go sl.watchFault(hostPeer, child, instanceID)
+	return nil
+}
+
+func (sl *moduleSlot) claimSpawnedChild(seq uint64, instanceID string, child RunningChild, stderr *moduleproto.RingSink) error {
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.spawnSeq != seq {
 		return errSpawnSuperseded
 	}
 	if sl.state == StateFailed || sl.state == StateDrainingDisable || sl.sup.closed.Load() {
-		sl.mu.Unlock()
-		_ = child.Kill()
-		_ = child.Wait()
 		return errors.New("spawn aborted: state changed during spawn")
 	}
-	sl.state = StateHandshaking
-	sl.instanceID = instanceID
-	sl.child = child
-	sl.codec = child.Codec()
-	sl.stderr = stderr
-	sl.mu.Unlock()
+	sl.state, sl.instanceID, sl.child, sl.codec, sl.stderr = StateHandshaking, instanceID, child, child.Codec(), stderr
+	return nil
+}
 
+func (sl *moduleSlot) wireSpawnedPeer(seq uint64, child RunningChild, desired DesiredState) (*moduleproto.Peer, error) {
 	hostPeer, reverseClosed := sl.newHostPeer(child.Codec())
-	view := ModuleGrantView{
-		Name:       sl.name,
-		Grants:     desired.EffectiveGrants,
-		Generation: desired.DesiredGeneration,
-	}
+	view := ModuleGrantView{Name: sl.name, Grants: desired.EffectiveGrants, Generation: desired.DesiredGeneration}
 	if err := sl.installHandlersSafely(hostPeer, view); err != nil {
 		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
-		return fmt.Errorf("install handlers: %w", err)
+		return nil, fmt.Errorf("install handlers: %w", err)
 	}
 	hostPeer.Start()
-
 	sl.mu.Lock()
-	if sl.spawnSeq != seq {
-		sl.mu.Unlock()
-		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
-		return errSpawnSuperseded
+	current := sl.spawnSeq == seq
+	if current {
+		sl.peer, sl.liveGrants, sl.reverseClosed = hostPeer, desired.EffectiveGrants, reverseClosed
 	}
-	sl.peer = hostPeer
-	sl.liveGrants = desired.EffectiveGrants
-	sl.reverseClosed = reverseClosed
 	sl.mu.Unlock()
+	if !current {
+		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
+		return nil, errSpawnSuperseded
+	}
+	return hostPeer, nil
+}
 
-	_, err = moduleproto.Handshake(spawnCtx, hostPeer, moduleproto.HandshakeConfig{
+func (sl *moduleSlot) completeSpawnHandshake(ctx context.Context, seq uint64, instanceID string, child RunningChild, hostPeer *moduleproto.Peer, desired DesiredState) error {
+	_, err := moduleproto.Handshake(ctx, hostPeer, moduleproto.HandshakeConfig{
 		Expected: moduleproto.HandshakeExpected{
-			Name:              sl.desc.Name,
-			Version:           sl.desc.Version,
-			ArtifactSHA256:    sl.desc.ArtifactSHA256,
-			SurfaceSHA256:     sl.desc.SurfaceSHA256,
-			DesiredGeneration: desired.DesiredGeneration,
-			InstanceID:        instanceID,
+			Name: sl.desc.Name, Version: sl.desc.Version,
+			ArtifactSHA256: sl.desc.ArtifactSHA256, SurfaceSHA256: sl.desc.SurfaceSHA256,
+			DesiredGeneration: desired.DesiredGeneration, InstanceID: instanceID,
 		},
 		Grants: grantsAsStrings(desired.EffectiveGrants),
 		Limits: moduleproto.Limits{
@@ -1201,42 +1008,28 @@ func (sl *moduleSlot) spawnOnce(ctx context.Context, seq uint64, desired Desired
 			DeadlineMs: int(sl.callDeadline().Milliseconds()),
 			Inflight:   sl.maxInflight(),
 		},
-		HostProto:    moduleproto.DefaultProtoRange,
-		HostFeatures: nil,
-		HostCritical: nil,
+		HostProto: moduleproto.DefaultProtoRange,
 	})
 	if err != nil {
-		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
 		return fmt.Errorf("handshake: %w", err)
 	}
-
-	if err := moduleproto.WaitForReady(spawnCtx, hostPeer, 50*time.Millisecond); err != nil {
-		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
+	if err := moduleproto.WaitForReady(ctx, hostPeer, 50*time.Millisecond); err != nil {
 		return fmt.Errorf("ready: %w", err)
 	}
-
 	if len(sl.desc.Tools) > 0 {
-		if err := sl.verifyToolSurface(spawnCtx, hostPeer); err != nil {
-			teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
+		if err := sl.verifyToolSurface(ctx, hostPeer); err != nil {
 			return fmt.Errorf("tool surface: %w", err)
 		}
 	}
 	sl.mu.Lock()
+	defer sl.mu.Unlock()
 	if sl.spawnSeq != seq {
-		sl.mu.Unlock()
-		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
 		return errSpawnSuperseded
 	}
 	if sl.state == StateDrainingDisable || sl.state == StateFailed {
-		sl.mu.Unlock()
-		teardownChild(child, hostPeer, sl.sup.cfg.BackoffMin)
 		return errors.New("spawn aborted: disabled/failed during ready")
 	}
 	sl.state = StateReady
-	sl.mu.Unlock()
-
-	go sl.watchExit(child, instanceID)
-	go sl.watchFault(hostPeer, child, instanceID)
 	return nil
 }
 
@@ -1249,24 +1042,15 @@ func (sl *moduleSlot) watchExit(child RunningChild, instanceID string) {
 		return
 	}
 	leaseDrain := sl.leaseFailing
-	expected := sup.closed.Load() ||
-		sl.state == StateDrainingDisable ||
-		sl.state == StateDrainingUpgrade ||
-		sl.state == StateInstalledDisabled ||
-		sl.state == StateFailed ||
-		leaseDrain
-	curState := sl.state
-	sl.child = nil
-	sl.peer = nil
-	sl.codec = nil
-	sl.lastExit = exitLabel(waitErr, expected)
-	if leaseDrain {
-		sl.lastExit = "lease-expired-drain"
-	}
+	expected := sup.closed.Load() || leaseDrain ||
+		sl.state == StateDrainingDisable || sl.state == StateDrainingUpgrade ||
+		sl.state == StateInstalledDisabled || sl.state == StateFailed
+	curState, stderr := sl.state, sl.stderr
+	sl.child, sl.peer, sl.codec = nil, nil, nil
+	sl.lastExit = boolLabel(leaseDrain, "lease-expired-drain", exitLabel(waitErr, expected))
 	if !expected {
 		sl.state = StateCrashed
 	}
-	stderr := sl.stderr
 	sl.mu.Unlock()
 	if expected {
 		sup.logf("processmodule: %s expected exit: %v", sl.name, waitErr)
@@ -1274,6 +1058,10 @@ func (sl *moduleSlot) watchExit(child RunningChild, instanceID string) {
 	}
 	sup.logf("processmodule: %s UNEXPECTED exit in %s: %v", sl.name, curState, waitErr)
 	sup.logChildStderr(sl.name, stderr)
+	sl.signalWake()
+}
+
+func (sl *moduleSlot) signalWake() {
 	select {
 	case sl.wake <- struct{}{}:
 	default:
@@ -1299,6 +1087,33 @@ func (sl *moduleSlot) watchFault(peer *moduleproto.Peer, child RunningChild, ins
 	_ = child.Kill()
 }
 
+func matchToolDigests(declared []ToolDigest, reported []moduleproto.Tool) error {
+	want := make(map[string]string, len(declared))
+	for _, td := range declared {
+		want[td.ID] = td.SHA256
+	}
+	seen := make(map[string]struct{}, len(reported))
+	for _, t := range reported {
+		if _, dup := seen[t.ID]; dup {
+			return &moduleproto.HandshakeMismatchError{Field: "module.tool.list", Want: "unique tool ids", Got: "duplicate " + t.ID}
+		}
+		seen[t.ID] = struct{}{}
+		expected, ok := want[t.ID]
+		if !ok {
+			return &moduleproto.HandshakeMismatchError{Field: "module.tool.list", Want: "only descriptor-approved tools", Got: "extra tool " + t.ID}
+		}
+		if got := ModuleToolDigest(t); got != expected {
+			return &moduleproto.HandshakeMismatchError{Field: "tools[" + t.ID + "].sha256", Want: expected, Got: got}
+		}
+	}
+	for id := range want {
+		if _, ok := seen[id]; !ok {
+			return &moduleproto.HandshakeMismatchError{Field: "module.tool.list", Want: "tool " + id, Got: "missing"}
+		}
+	}
+	return nil
+}
+
 func (sl *moduleSlot) verifyToolSurface(ctx context.Context, peer *moduleproto.Peer) error {
 	listCtx, cancel := context.WithTimeout(ctx, sl.sup.cfg.ToolListTimeout)
 	defer cancel()
@@ -1310,80 +1125,27 @@ func (sl *moduleSlot) verifyToolSurface(ctx context.Context, peer *moduleproto.P
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return fmt.Errorf("decode tool.list: %w", err)
 	}
-	want := make(map[string]string, len(sl.desc.Tools))
-	for _, td := range sl.desc.Tools {
-		want[td.ID] = td.SHA256
-	}
-	seen := make(map[string]struct{}, len(res.Tools))
-	for _, t := range res.Tools {
-		if _, dup := seen[t.ID]; dup {
-			return &moduleproto.HandshakeMismatchError{
-				Field: "module.tool.list",
-				Want:  "unique tool ids",
-				Got:   "duplicate " + t.ID,
-			}
-		}
-		seen[t.ID] = struct{}{}
-		expected, ok := want[t.ID]
-		if !ok {
-			return &moduleproto.HandshakeMismatchError{
-				Field: "module.tool.list",
-				Want:  "only descriptor-approved tools",
-				Got:   "extra tool " + t.ID,
-			}
-		}
-		if got := ModuleToolDigest(t); got != expected {
-			return &moduleproto.HandshakeMismatchError{
-				Field: "tools[" + t.ID + "].sha256",
-				Want:  expected,
-				Got:   got,
-			}
-		}
-	}
-	for id := range want {
-		if _, ok := seen[id]; !ok {
-			return &moduleproto.HandshakeMismatchError{
-				Field: "module.tool.list",
-				Want:  "tool " + id,
-				Got:   "missing",
-			}
-		}
+	if err := matchToolDigests(sl.desc.Tools, res.Tools); err != nil {
+		return err
 	}
 	if sl.sup.tools != nil {
-		if err := sl.registerToolsSafely(sl.name, res.Tools); err != nil {
-			return err
-		}
+		return sl.registerToolsSafely(sl.name, res.Tools)
 	}
 	return nil
 }
 
-func (sl *moduleSlot) startChildSafely(ctx context.Context, spec ChildSpec) (child RunningChild, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			child = nil
-			err = fmt.Errorf("runner Start panic: %v\n%s", textsafe.Recovered(r), debug.Stack())
-		}
-	}()
-	return sl.runner.Start(ctx, spec)
+func (sl *moduleSlot) startChildSafely(ctx context.Context, spec ChildSpec) (RunningChild, error) {
+	return callSafely("runner Start", func() (RunningChild, error) { return sl.runner.Start(ctx, spec) })
 }
 
-func (sl *moduleSlot) installHandlersSafely(peer *moduleproto.Peer, view ModuleGrantView) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("broker InstallHandlers panic: %v\n%s", textsafe.Recovered(r), debug.Stack())
-		}
-	}()
-	sl.sup.broker.InstallHandlers(peer, view)
-	return nil
+func (sl *moduleSlot) installHandlersSafely(peer *moduleproto.Peer, view ModuleGrantView) error {
+	_, err := callSafely("broker InstallHandlers", func() (struct{}, error) { sl.sup.broker.InstallHandlers(peer, view); return struct{}{}, nil })
+	return err
 }
 
-func (sl *moduleSlot) registerToolsSafely(name string, tools []moduleproto.Tool) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("tools RegisterTools panic: %v\n%s", textsafe.Recovered(r), debug.Stack())
-		}
-	}()
-	return sl.sup.tools.RegisterTools(name, tools)
+func (sl *moduleSlot) registerToolsSafely(name string, tools []moduleproto.Tool) error {
+	_, err := callSafely("tools RegisterTools", func() (struct{}, error) { return struct{}{}, sl.sup.tools.RegisterTools(name, tools) })
+	return err
 }
 
 func migrationsPending(desc ProcessModuleDescriptor, desired DesiredState) bool {
@@ -1394,10 +1156,9 @@ func otherArtifact(desc ProcessModuleDescriptor, desired DesiredState) bool {
 	return desired.ArtifactSHA256 != "" && asciicase.Lower(desired.ArtifactSHA256) != asciicase.Lower(desc.ArtifactSHA256)
 }
 
-func (sl *moduleSlot) handleCrashed(desired DesiredState) {
+func (sl *moduleSlot) handleCrashed(_ DesiredState) {
 	sl.chargeCircuit()
-	open := sl.isCircuitOpen()
-	if open {
+	if sl.isCircuitOpen() {
 		sl.sup.logf("processmodule: %s circuit OPEN: staying Crashed until generation bump", sl.name)
 		return
 	}
@@ -1411,10 +1172,7 @@ func (sl *moduleSlot) handleCrashed(desired DesiredState) {
 		case <-sl.sup.closeCh:
 			return
 		default:
-		}
-		select {
-		case sl.wake <- struct{}{}:
-		default:
+			sl.signalWake()
 		}
 	}()
 }
@@ -1423,19 +1181,15 @@ func (sl *moduleSlot) nextBackoff() time.Duration {
 	sl.mu.RLock()
 	n := len(sl.restarts)
 	sl.mu.RUnlock()
-	min := sl.sup.cfg.BackoffMin
-	max := sl.sup.cfg.BackoffMax
-	d := min << n
-	if d <= 0 || d > max {
-		d = max
+	lo, hi := sl.sup.cfg.BackoffMin, sl.sup.cfg.BackoffMax
+	d := lo << n
+	if d <= 0 || d > hi {
+		d = hi
 	}
-	if d < min {
-		d = min
-	}
+	d = max(d, lo)
 	var b [4]byte
 	_, _ = rand.Read(b[:])
-	jitter := time.Duration(int64(d) * int64(b[0]) / 512)
-	return d + jitter
+	return d + time.Duration(int64(d)*int64(b[0])/512)
 }
 
 func (sl *moduleSlot) chargeCircuit() {
@@ -1464,28 +1218,22 @@ func (sl *moduleSlot) isCircuitOpen() bool {
 
 func (sl *moduleSlot) resetCircuit() {
 	sl.mu.Lock()
-	defer sl.mu.Unlock()
-	sl.restarts = nil
-	sl.circuitOpen = false
+	sl.restarts, sl.circuitOpen = nil, false
+	sl.mu.Unlock()
 }
 
 func (sl *moduleSlot) markCrashedLocked(reason string) {
-	sl.state = StateCrashed
-	sl.lastExit = reason
+	sl.state, sl.lastExit = StateCrashed, reason
 }
 
 func (sl *moduleSlot) reportCrashed(reason string, stderr *moduleproto.RingSink) {
 	sl.sup.logChildStderr(sl.name, stderr)
 	sl.sup.logf("processmodule: %s spawn failed: %s", sl.name, reason)
-	select {
-	case sl.wake <- struct{}{}:
-	default:
-	}
+	sl.signalWake()
 }
 
 func (sl *moduleSlot) markFailedLocked(reason string) {
-	sl.state = StateFailed
-	sl.lastExit = "failed: " + reason
+	sl.state, sl.lastExit = StateFailed, "failed: "+reason
 }
 
 func (sl *moduleSlot) reportFailed(reason string, stderr *moduleproto.RingSink) {
@@ -1529,22 +1277,13 @@ func isIntegrityFault(err error) bool {
 	if _, ok := errors.AsType[*moduleproto.HandshakeMismatchError](err); ok {
 		return true
 	}
-	if errors.Is(err, moduleproto.ErrNegotiation) {
-		return true
-	}
-	if errors.Is(err, moduleproto.ErrCriticalFeature) {
-		return true
-	}
 	if _, ok := errors.AsType[*ExecutableSHAMismatchError](err); ok {
 		return true
 	}
-	if isTransportFailure(err) {
-		return false
-	}
-	if errStr := err.Error(); strings.Contains(errStr, "handshake:") {
+	if errors.Is(err, moduleproto.ErrNegotiation) || errors.Is(err, moduleproto.ErrCriticalFeature) {
 		return true
 	}
-	return false
+	return !isTransportFailure(err) && strings.Contains(err.Error(), "handshake:")
 }
 
 func isTransportFailure(err error) bool {
@@ -1585,8 +1324,7 @@ func (s *ProcessModuleSupervisor) logChildStderr(name string, stderr *moduleprot
 	if stderr == nil {
 		return
 	}
-	tail := textsafe.ScrubControlBytes(string(stderr.Tail()))
-	if tail != "" {
+	if tail := textsafe.ScrubControlBytes(string(stderr.Tail())); tail != "" {
 		s.logf("processmodule: %s stderr tail: %s", textsafe.ScrubControlBytes(name), tail)
 	}
 }

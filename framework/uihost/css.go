@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DonaldMurillo/gofastr/core/i18n"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
@@ -22,21 +20,16 @@ import (
 )
 
 // CustomCSS returns the extra CSS string injected into every page.
-func (ds *UIHost) CustomCSS() string {
-	return ds.customCSS
-}
+func (ds *UIHost) CustomCSS() string { return ds.customCSS }
 
 // AppCSS returns the app stylesheet under the app theme, the body
 // /__gofastr/app.css serves and static export writes.
-func (ds *UIHost) AppCSS() string {
-	return ds.AppCSSFor(ds.activeTheme())
-}
+func (ds *UIHost) AppCSS() string { return ds.AppCSSFor(ds.activeTheme()) }
 
 // AppCSSFor returns the app stylesheet under t without touching App.Theme.
 // The caller content-addresses the result.
 func (ds *UIHost) AppCSSFor(t style.Theme) string {
-	out := t.CSSCustomProperties() + "\n"
-	out += registry.CSSLayerOrder + "\n" + frameworkResetCSS + "\n@layer gofastr-kit {\n" + ds.frameworkCSS()
+	out := t.CSSCustomProperties() + "\n" + registry.CSSLayerOrder + "\n" + frameworkResetCSS + "\n@layer gofastr-kit {\n" + ds.frameworkCSS()
 	if ds.hasInterceptingRoute() {
 		out += app.InterceptOverlayCSS() + "\n"
 	}
@@ -68,29 +61,11 @@ func (ds *UIHost) frameworkCSS() string {
 }
 
 const frameworkResetCSS = `@layer gofastr-reset {
-/* Border-box everywhere: padding/borders count toward declared widths, so
-   padded full-width bars don't overflow the viewport. The single most common
-   reset every app needs — shipping it here means no app re-declares it. */
 *, *::before, *::after { box-sizing: border-box; }
-/* The hidden attribute wins over every component's own display rule.
-   ui.Button sets display: inline-flex on its element, which beat the
-   UA's [hidden] { display: none } and left a server-rendered
-   hidden="" button visible (a pixel check of desktop-focus caught all
-   four timer buttons on screen at once). One reset here, so no
-   component needs its own [hidden] rule. hidden="until-found" is
-   exempt: the browser hides it with content-visibility so find-in-page
-   and fragment links can reveal it, and display: none would stop both
-   (a tab strip's inactive panels). */
 [hidden]:not([hidden="until-found" i]) { display: none !important; }
 }`
 
 const frameworkBuiltinCSS = `
-/* Base surface + typography floor. The page picks up the theme background/text
-   tokens (so it's readable on any OS canvas, light or dark) and the --font-body
-   family. Headings use --font-heading (falls back to body). Without an explicit
-   body font-family the UA default (Times/serif) renders, which reads as
-   unstyled. Apps override via their own WithCustomCSS (appended after this
-   block — last rule wins). */
 html {
   --fui-safe-inline-start: env(safe-area-inset-left, 0px);
   --fui-safe-inline-end: env(safe-area-inset-right, 0px);
@@ -98,252 +73,88 @@ html {
   --fui-safe-block-end: env(safe-area-inset-bottom, 0px);
   background-color: var(--color-background, #fff);
 }
-html:dir(rtl) {
-  --fui-safe-inline-start: env(safe-area-inset-right, 0px);
-  --fui-safe-inline-end: env(safe-area-inset-left, 0px);
-}
+html:dir(rtl) { --fui-safe-inline-start: env(safe-area-inset-right, 0px); --fui-safe-inline-end: env(safe-area-inset-left, 0px); }
 body {
   margin: 0;
   padding-inline: var(--fui-safe-inline-start) var(--fui-safe-inline-end);
   padding-block: var(--fui-safe-block-start) var(--fui-safe-block-end);
-  min-block-size: 100vh;
-  min-block-size: 100dvh;
-  background-color: var(--color-background, #fff);
-  color: var(--color-text, #09090B);
-  font-family: var(--font-body, sans-serif);
-  line-height: var(--leading-normal, 1.5);
-  -webkit-text-size-adjust: 100%;
-  -webkit-font-smoothing: antialiased;
+  min-block-size: 100vh; min-block-size: 100dvh;
+  background-color: var(--color-background, #fff); color: var(--color-text, #09090B);
+  font-family: var(--font-body, sans-serif); line-height: var(--leading-normal, 1.5);
+  -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased;
 }
 body:has([data-cui-comp="ui-step-rail"]) { container: gofastr-page / inline-size; }
 h1, h2, h3, h4 { font-family: var(--font-heading, var(--font-body, inherit)); }
-/* Semantic <kbd> elements (html.Kbd, markdown) read as inline keycaps
-   out of the box; zero specificity lets ShortcutHint and component
-   classes override every property, and :not(:has(kbd)) keeps nested
-   chord wrappers (<kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>) unboxed. */
 :where(kbd:not(:has(kbd))) {
-  font-family: var(--font-mono, monospace);
-  font-size: 0.85em;
-  font-weight: var(--font-weight-semibold, 600);
+  font-family: var(--font-mono, monospace); font-size: 0.85em; font-weight: var(--font-weight-semibold, 600);
   padding: 0.05em var(--spacing-sm, 4px);
-  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
-  border-bottom-width: var(--stroke-thick, 2px);
-  border-radius: var(--radii-sm, 6px);
-  background: var(--color-surface-soft, #F4F4F5);
-  color: var(--color-text, #09090B);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7); border-bottom-width: var(--stroke-thick, 2px);
+  border-radius: var(--radii-sm, 6px); background: var(--color-surface-soft, #F4F4F5); color: var(--color-text, #09090B);
   white-space: nowrap;
 }
-/* Native checkboxes, radios, ranges and progress bars take the brand
-   colour instead of the browser's blue, and selected text a tint of it. */
 :root { accent-color: var(--color-primary, #18181B); }
 ::selection { background-color: color-mix(in oklab, var(--color-primary, #18181B) 22%, transparent); }
-/* Columns of numbers (money, counts) align when figures are tabular. */
-[data-cui-comp="ui-data-table"] td,
-[data-cui-comp="ui-stat-card"],
-[data-cui-comp="ui-bar-chart"],
-[data-cui-comp="ui-detail-list"] .fui-detail-list__value,
-.ui-money,
-td[data-align="end"] {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1, "lnum" 1;
+[data-cui-comp="ui-data-table"] td, [data-cui-comp="ui-stat-card"], [data-cui-comp="ui-bar-chart"],
+[data-cui-comp="ui-detail-list"] .fui-detail-list__value, .ui-money, td[data-align="end"] {
+  font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1, "lnum" 1;
 }
-/* The SPA runtime focuses the swap target (<main id="main-content"> or
-   a nested .layout-content cell, both tabindex="-1") after a
-   client-side nav so screen readers announce the new content. It is a
-   programmatic focus target, not a tabbable control, so the focus ring
-   is noise there — EXCEPT when focus is keyboard-visible, where the
-   ring is the only signal of where focus went. The runtime also passes
-   focusVisible:false for pointer-initiated navigations; this rule is
-   the cross-browser belt for engines without the FocusOptions member
-   and for any host CSS that keys a ring on bare :focus. */
-#main-content:focus:not(:focus-visible),
-main[tabindex="-1"]:focus:not(:focus-visible),
-article[tabindex="-1"]:focus:not(:focus-visible),
-.layout-content[tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
-/* Manual popovers (headless.Tooltip, headless.Menu, headless.Disclosure,
-   toast stacks, anchored popovers) never dim the page. Hiding their
-   unused default ::backdrop keeps iOS 26 Safari's top-layer compositor
-   from clipping page content above the collapsed bottom URL pill — for
-   both styled and unstyled headless pages. */
+#main-content:focus:not(:focus-visible), main[tabindex="-1"]:focus:not(:focus-visible),
+article[tabindex="-1"]:focus:not(:focus-visible), .layout-content[tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
 :where([popover="manual"])::backdrop { display: none; }
-/* Visually-hidden helper, one recipe under two names: .cui-visually-hidden
-   is the kernel's (the SPA route-announce region core-ui/app renders),
-   .fui-visually-hidden is framework/ui's (CommandPalette's SR-only
-   trigger, CopyButton's status region, the toast tone word). Apps never
-   call ui.BaseCSS() to opt in; the helper is part of the built-in
-   auto-emitted app.css floor. An app that wants its own recipe
-   overrides either class from its own sheet — last rule wins. */
-.cui-visually-hidden, .fui-visually-hidden {
-  position: absolute !important;
-  width: 1px; height: 1px;
-  padding: 0; margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-/* Skip-link: visually hidden until focused, then revealed as a
-   visible overlay so keyboard users can jump to #main-content.
-   Apps can override via their own .skip-link / .skip-link:focus
-   rules. */
-.skip-link {
-  position: absolute !important;
-  width: 1px; height: 1px;
-  padding: 0; margin: -1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
+.cui-visually-hidden, .fui-visually-hidden { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.skip-link { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .skip-link:focus {
   position: fixed !important;
   inset-block-start: calc(var(--spacing-md, 8px) + var(--fui-safe-block-start));
   inset-inline-start: calc(var(--spacing-md, 8px) + var(--fui-safe-inline-start));
-  width: auto; height: auto;
-  padding: var(--spacing-md, 8px) var(--spacing-lg, 16px);
-  margin: 0;
-  overflow: visible;
-  clip-path: none;
-  white-space: normal;
-  z-index: calc(var(--z-toast, 500) + 1);
-  background: var(--color-text, #09090B);
-  color: var(--color-background, #FFFFFF);
-  border-radius: var(--radii-sm, 6px);
-  font: var(--text-sm, 0.875rem) var(--font-body, sans-serif);
-  text-decoration: none;
+  width: auto; height: auto; padding: var(--spacing-md, 8px) var(--spacing-lg, 16px); margin: 0;
+  overflow: visible; clip-path: none; white-space: normal; z-index: calc(var(--z-toast, 500) + 1);
+  background: var(--color-text, #09090B); color: var(--color-background, #FFFFFF);
+  border-radius: var(--radii-sm, 6px); font: var(--text-sm, 0.875rem) var(--font-body, sans-serif); text-decoration: none;
 }
-/* SPA-nav failure toast — shown when loadPage can't fetch the new
-   page (offline, server error). Positioned bottom-right; auto-hides after 8s via the runtime. Strict-CSP-clean (no inline styles). */
 .cui-nav-toast {
   position: fixed;
   inset-inline-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-inline-end));
   inset-block-end: calc(var(--spacing-lg, 16px) + var(--fui-safe-block-end));
-  z-index: var(--z-toast, 500);
-  max-width: calc(100vi - var(--spacing-2xl, 32px));
+  z-index: var(--z-toast, 500); max-width: calc(100vi - var(--spacing-2xl, 32px));
   padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
-  /* Reuses the theme's always-dark inkwell pair rather than hardcoding a
-     palette or inventing an inverse-surface token. CodeSurface/CodeText are
-     deliberately non-inverting and contrast-tuned in both schemes, which is
-     exactly what a transient overlay wants — and unlike literal hex, a themed
-     app's toast now tracks its palette. */
-  background: var(--color-code-surface, #18181B);
-  color: var(--color-code-text, #E4E4E7);
-  border-radius: var(--radii-md, 8px);
-  font: var(--text-sm, 0.875rem) var(--font-body, sans-serif);
-  box-shadow: var(--shadow-lg);
-  opacity: 0;
-  transform: translateY(8px);
-  transition: opacity var(--duration-fast, 150ms), transform var(--duration-fast, 150ms);
-  pointer-events: none;
+  background: var(--color-code-surface, #18181B); color: var(--color-code-text, #E4E4E7);
+  border-radius: var(--radii-md, 8px); font: var(--text-sm, 0.875rem) var(--font-body, sans-serif);
+  box-shadow: var(--shadow-lg); opacity: 0; transform: translateY(8px);
+  transition: opacity var(--duration-fast, 150ms), transform var(--duration-fast, 150ms); pointer-events: none;
 }
-.cui-nav-toast.is-visible {
-  opacity: 1;
-  transform: translateY(0);
-}
-/* data-cui-flash-on-update: the runtime adds .cui-flash to a
-   signal-bound element after each update and removes it after
-   data-cui-flash-duration-ms. The highlight fades from a primary tint
-   back to the element's own background. Motion-averse users get no
-   animation (the runtime also skips the class for them). */
+.cui-nav-toast.is-visible { opacity: 1; transform: translateY(0); }
 @media (prefers-reduced-motion: no-preference) {
-  .cui-flash {
-    animation: cui-flash var(--duration-slow, 400ms) var(--easing-ease-out, ease-out);
-  }
+  .cui-flash { animation: cui-flash var(--duration-slow, 400ms) var(--easing-ease-out, ease-out); }
 }
-@keyframes cui-flash {
-  from { background-color: color-mix(in oklab, var(--color-primary, #18181B) 25%, transparent); }
-}
-/* Progress indicator on slow SPA navigation. The bar tracks the theme's
-   primary color via the token — a literal hex here would keep the bar
-   indigo in a teal app, and would ignore a per-request theme variant
-   entirely (the whole point of app.css being theme-addressed). The
-   fallback only applies if a host serves this CSS with no :root tokens. */
-html[aria-busy="true"] {
-  cursor: progress;
-}
+@keyframes cui-flash { from { background-color: color-mix(in oklab, var(--color-primary, #18181B) 25%, transparent); } }
+html[aria-busy="true"] { cursor: progress; }
 `
 
 const frameworkProgressStripCSS = `html[aria-busy="true"]::after {
-  content: '';
-  position: fixed;
-  inset: 0 0 auto 0;
-  height: var(--ui-nav-progress-height, 2px);
+  content: ''; position: fixed; inset: 0 0 auto 0; height: var(--ui-nav-progress-height, 2px);
   background: linear-gradient(90deg, transparent, currentColor 50%, transparent);
-  animation: fui-nav-progress 1s linear infinite;
-  z-index: calc(var(--z-toast, 500) + 1);
-  pointer-events: none;
-  color: var(--color-primary, #18181B);
+  animation: fui-nav-progress 1s linear infinite; z-index: calc(var(--z-toast, 500) + 1);
+  pointer-events: none; color: var(--color-primary, #18181B);
 }
-/* The sweep runs in the reading direction. */
 html[aria-busy="true"]:dir(rtl)::after { animation-direction: reverse; }
-@keyframes fui-nav-progress {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
-}`
+@keyframes fui-nav-progress { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }`
 
-const frameworkPageLoadingCSS = `[data-fui-page-loading] {
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), visibility var(--duration-fast, 150ms);
-  pointer-events: none;
-}
-html[aria-busy="true"] [data-fui-page-loading] {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-}`
+const frameworkPageLoadingCSS = `[data-fui-page-loading] { visibility: hidden; opacity: 0; transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease), visibility var(--duration-fast, 150ms); pointer-events: none; }
+html[aria-busy="true"] [data-fui-page-loading] { visibility: visible; opacity: 1; pointer-events: auto; }`
 
 const frameworkDimCSS = `
-/* the navigator also marks every outlet,
-   area and swap slot the in-flight navigation will change with
-   aria-busy="true"; dim those regions so the user sees WHICH parts of
-   the kept layout are about to change. The delay lives here, not in
-   JS: a response that lands before the delay elapses cancels the
-   transition before a single dimmed frame paints, so fast (<100ms)
-   navigations never flicker, while the clear restores opacity with no
-   delay (the busy rule stops matching). 
-   a region holding cloned loading content (data-cui-loadstate) is
-   NOT dimmed — the loading content replaces the old content, dimming
-   it would double the signal. */
-[data-cui-outlet], [data-cui-area], [data-cui-layout-slot] {
-  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
-}
-[data-cui-outlet][aria-busy="true"],
-[data-cui-area][aria-busy="true"],
-[data-cui-layout-slot][aria-busy="true"] {
-  opacity: var(--opacity-muted, 0.6);
-  transition-delay: var(--duration-fast, 150ms);
-}
-[data-cui-outlet][data-cui-loadstate],
-[data-cui-area][data-cui-loadstate],
-[data-cui-layout-slot][data-cui-loadstate] {
-  opacity: 1;
-  transition-delay: 0s;
-}
-/* the loading content's default enter
-   and exit — a fade. Author CSS overrides either side by keying the
-   same state attributes from a component's registered style; the
-   runtime waits for the region's own animationend (capped at 400ms)
-   before replacing exit content, so a longer exit delays the swap and
-   an absent one costs nothing. */
-[data-cui-outlet][data-cui-loadstate="shown"],
-[data-cui-area][data-cui-loadstate="shown"],
-[data-cui-layout-slot][data-cui-loadstate="shown"] {
-  animation: fui-load-in var(--duration-fast, 150ms) var(--easing-ease-in-out, ease) both;
-}
-[data-cui-outlet][data-cui-loadstate="exit"],
-[data-cui-area][data-cui-loadstate="exit"],
-[data-cui-layout-slot][data-cui-loadstate="exit"] {
-  animation: fui-load-out var(--duration-fast, 150ms) var(--easing-ease-in-out, ease) both;
-}
+[data-cui-outlet], [data-cui-area], [data-cui-layout-slot] { transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease); }
+[data-cui-outlet][aria-busy="true"], [data-cui-area][aria-busy="true"], [data-cui-layout-slot][aria-busy="true"] { opacity: var(--opacity-muted, 0.6); transition-delay: var(--duration-fast, 150ms); }
+[data-cui-outlet][data-cui-loadstate], [data-cui-area][data-cui-loadstate], [data-cui-layout-slot][data-cui-loadstate] { opacity: 1; transition-delay: 0s; }
+[data-cui-outlet][data-cui-loadstate="shown"], [data-cui-area][data-cui-loadstate="shown"], [data-cui-layout-slot][data-cui-loadstate="shown"] { animation: fui-load-in var(--duration-fast, 150ms) var(--easing-ease-in-out, ease) both; }
+[data-cui-outlet][data-cui-loadstate="exit"], [data-cui-area][data-cui-loadstate="exit"], [data-cui-layout-slot][data-cui-loadstate="exit"] { animation: fui-load-out var(--duration-fast, 150ms) var(--easing-ease-in-out, ease) both; }
 @keyframes fui-load-in { from { opacity: 0; } }
 @keyframes fui-load-out { to { opacity: 0; } }
 `
 
 // ActiveTheme returns App.Theme, or the default theme when it is unset.
-func (ds *UIHost) ActiveTheme() style.Theme {
-	return ds.activeTheme()
-}
+func (ds *UIHost) ActiveTheme() style.Theme { return ds.activeTheme() }
 
 // ComponentCSSFiles maps each registered component's sheet path
 // ("/__gofastr/comp/<name>.css") to its CSS under the app theme.
@@ -362,15 +173,12 @@ func (ds *UIHost) ComponentCSSFiles() map[string]string {
 
 func (ds *UIHost) handleAppCSS(w http.ResponseWriter, r *http.Request) {
 	if hash := r.URL.Query().Get("t"); hash != "" {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		if t, ok := ds.themeVariant(hash); ok {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			fmt.Fprint(w, minify.ServedCSS(ds.AppCSSFor(t)))
+			writeText(w, "text/css; charset=utf-8", "public, max-age=31536000, immutable", minify.ServedCSS(ds.AppCSSFor(t)))
 			return
 		}
-		w.Header().Set("Cache-Control", "no-cache")
 		body, _ := ds.appCSSCached()
-		fmt.Fprint(w, body)
+		writeText(w, "text/css; charset=utf-8", "no-cache", body)
 		return
 	}
 
@@ -426,7 +234,7 @@ func (ds *UIHost) warnSheetlessTransitions() {
 func (ds *UIHost) handleColorSchemeJS(w http.ResponseWriter, r *http.Request) {
 	js, err := runtime.ColorSchemeJS()
 	if err != nil {
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		writeInternalErr(w, r)
 		return
 	}
 	serveVersionedText(w, r, "application/javascript; charset=utf-8", js, colorSchemeHash(), false)
@@ -449,10 +257,6 @@ func colorSchemeHash() string {
 	return colorSchemeHashVal
 }
 
-func (ds *UIHost) componentCSSTags(page string, bundle bool, always ...string) string {
-	return ds.componentCSSTagsWithTemplate(page, "", bundle, always...)
-}
-
 func (ds *UIHost) componentCSSTagsWithTemplate(page, confirmTpl string, bundle bool, always ...string) string {
 	names, held := pageSheetNamesWithTemplate(page, confirmTpl, always...)
 	if len(names) == 0 && len(held) == 0 {
@@ -465,10 +269,6 @@ func (ds *UIHost) componentCSSTagsWithTemplate(page, confirmTpl string, bundle b
 		return links + "\n" + prefetch
 	}
 	return links + prefetch
-}
-
-func pageSheetNames(page string, always ...string) (names, held []string) {
-	return pageSheetNamesWithTemplate(page, "", always...)
 }
 
 func pageSheetNamesWithTemplate(page, confirmTpl string, always ...string) (names, held []string) {
@@ -488,9 +288,8 @@ func pageSheetNamesWithTemplate(page, confirmTpl string, always ...string) (name
 			sort.Strings(held)
 		}
 	}
-	eager := registry.EagerNames()
 	seen := setOf(used)
-	for _, n := range eager {
+	for _, n := range registry.EagerNames() {
 		seen[n] = struct{}{}
 	}
 	for _, n := range always {
@@ -542,10 +341,7 @@ func (ds *UIHost) stylesheetLinks(names []string, bundle bool, theme style.Theme
 		defer returnBuilder(b)
 		for i, n := range names {
 			e, ok := registry.Lookup(n)
-			if !ok {
-				continue
-			}
-			if !safeComponentName(n) {
+			if !ok || !safeComponentName(n) {
 				continue
 			}
 			if i > 0 {
@@ -570,11 +366,9 @@ func liveSheetURL(names []string, theme style.Theme, th string) string {
 	}
 	versions := make([]string, 0, len(names))
 	for _, n := range names {
-		e, ok := registry.Lookup(n)
-		if !ok {
-			continue
+		if e, ok := registry.Lookup(n); ok {
+			versions = append(versions, e.VersionForHash(theme, th))
 		}
-		versions = append(versions, e.VersionForHash(theme, th))
 	}
 	return "/__gofastr/comp-bundle.css?names=" + strings.Join(names, ",") + "&v=" + hashStrings(versions...)
 }
@@ -593,8 +387,7 @@ func safeComponentName(n string) bool {
 }
 
 func (ds *UIHost) handleComponentCSS(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(r.URL.Path, "/__gofastr/comp/")
-	name = strings.TrimSuffix(name, ".css")
+	name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/comp/"), ".css")
 	if !isValidAssetName(name) {
 		http.NotFound(w, r)
 		return
@@ -605,14 +398,11 @@ func (ds *UIHost) handleComponentCSS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	theme := ds.requestTheme(r)
-	css := e.ServedCSSFor(theme)
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	cc := "no-cache"
 	if v := r.URL.Query().Get("v"); v != "" && v == e.VersionFor(theme) {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
-		w.Header().Set("Cache-Control", "no-cache")
+		cc = "public, max-age=31536000, immutable"
 	}
-	fmt.Fprint(w, css)
+	writeText(w, "text/css; charset=utf-8", cc, e.ServedCSSFor(theme))
 }
 
 func (ds *UIHost) handleCompBundleCSS(w http.ResponseWriter, r *http.Request) {
@@ -621,25 +411,17 @@ func (ds *UIHost) handleCompBundleCSS(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	strict := r.URL.Query().Get("strict") == "1"
 	theme := ds.requestTheme(r)
-	th := style.ThemeHash(theme)
-	versions, bodies, skipped, ok := collectBundleSheets(strings.Split(namesParam, ","), strict, theme, th)
+	versions, bodies, skipped, ok := collectBundleSheets(strings.Split(namesParam, ","), r.URL.Query().Get("strict") == "1", theme, style.ThemeHash(theme))
 	if !ok || len(bodies) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	wantV := hashStrings(versions...)
-	if v := r.URL.Query().Get("v"); v != "" && v == wantV && !skipped {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
-		w.Header().Set("Cache-Control", "no-cache")
+	cc := "no-cache"
+	if v := r.URL.Query().Get("v"); v != "" && v == hashStrings(versions...) && !skipped {
+		cc = "public, max-age=31536000, immutable"
 	}
-	for _, body := range bodies {
-		fmt.Fprint(w, body)
-		fmt.Fprint(w, "\n")
-	}
+	writeText(w, "text/css; charset=utf-8", cc, strings.Join(bodies, "\n")+"\n")
 }
 
 func collectBundleSheets(names []string, strict bool, theme style.Theme, th string) (versions, bodies []string, skipped, ok bool) {
@@ -696,9 +478,7 @@ func (ds *UIHost) activeThemeHash() (style.Theme, string) {
 	theme := ds.activeTheme()
 	th := style.ThemeHash(theme)
 	ds.themeHashMu.Lock()
-	ds.themeHashPtr = ptr
-	ds.themeHashVal = th
-	ds.themeHashSet = true
+	ds.themeHashPtr, ds.themeHashVal, ds.themeHashSet = ptr, th, true
 	ds.themeHashMu.Unlock()
 	return theme, th
 }
@@ -720,8 +500,7 @@ func hashStrings(parts ...string) string {
 		_, _ = h.Write([]byte(p))
 		_, _ = h.Write([]byte{0})
 	}
-	sum := h.Sum(nil)
-	return hex.EncodeToString(sum[:6])
+	return hex.EncodeToString(h.Sum(nil)[:6])
 }
 
 // ReadCustomCSSFile returns the content of the file at path, or "" when it

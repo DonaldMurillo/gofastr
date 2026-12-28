@@ -42,22 +42,17 @@ func (u *UI) meta(name string) (*meta, error) {
 	if err != nil {
 		return nil, fmt.Errorf("entityui: entity %q: %w", name, err)
 	}
-	m := &meta{e: e, name: e.GetName(), states: e.Config.States, ch: ch, tr: u.host.Translator(), ext: u.ext.Entities[e.GetName()]}
+	m := &meta{e: e, name: e.GetName(), states: e.Config.States, ch: ch, tr: u.host.Translator(), ext: u.ext.Entities[e.GetName()], byName: map[string]schema.Field{}}
 	if e.Config.Display != nil {
 		m.d = *e.Config.Display
 	}
 	m.api, m.hasAPI = u.host.APIPath(e)
-	m.byName = map[string]schema.Field{}
-	for _, f := range e.GetFields() {
-		if f.Hidden {
-			continue
-		}
-		m.fields = append(m.fields, f)
-		m.byName[f.Name] = f
-	}
 	m.keys = e.KeyColumns()
 	m.pk, _ = e.KeyColumn()
 	for _, f := range e.GetFields() {
+		if !f.Hidden {
+			m.fields, m.byName[f.Name] = append(m.fields, f), f
+		}
 		if f.WireName != "" && f.WireName != f.Name {
 			if m.wire == nil {
 				m.wire = map[string]string{}
@@ -66,6 +61,13 @@ func (u *UI) meta(name string) (*meta, error) {
 		}
 	}
 	return m, nil
+}
+
+func (m *meta) withTranslator(ctx context.Context) context.Context {
+	if m.tr != nil {
+		return i18n.WithTranslator(ctx, m.tr)
+	}
+	return ctx
 }
 
 func (m *meta) isKey(field string) bool { return slices.Contains(m.keys, field) }
@@ -125,8 +127,7 @@ func (m *meta) keyWheres(ids []string) []*filter.Predicate {
 		for i, c := range m.keys {
 			rec.Children[i] = filter.Predicate{Field: c, Op: filter.OpEq, Value: parts[i]}
 		}
-		or := out[len(out)-1]
-		or.Children = append(or.Children, rec)
+		out[len(out)-1].Children = append(out[len(out)-1].Children, rec)
 	}
 	return out
 }
@@ -134,35 +135,27 @@ func (m *meta) keyWheres(ids []string) []*filter.Predicate {
 func (m *meta) getRow(ctx context.Context, id string) (map[string]any, error) {
 	return m.ch.GetOne(crud.WithReadHooks(ctx), id, nil)
 }
-
 func (m *meta) getRowUnhooked(ctx context.Context, id string) (map[string]any, error) {
 	return m.ch.GetOne(ctx, id, nil)
 }
-
 func (m *meta) listRows(ctx context.Context, opts crud.ListOptions) ([]map[string]any, error) {
 	return m.ch.ListAll(crud.WithReadHooks(ctx), opts)
 }
-
 func (m *meta) listRowsUnhooked(ctx context.Context, opts crud.ListOptions) ([]map[string]any, error) {
 	return m.ch.ListAll(ctx, opts)
 }
-
 func (m *meta) countRows(ctx context.Context, opts crud.ListOptions) (int, error) {
 	return m.ch.CountAll(crud.WithReadHooks(ctx), opts)
 }
-
 func (m *meta) sumRows(ctx context.Context, field string, opts crud.ListOptions) (string, error) {
 	return m.ch.SumAll(crud.WithReadHooks(ctx), field, opts)
 }
-
 func (m *meta) groupRows(ctx context.Context, field string, opts crud.ListOptions, limit int) ([]crud.GroupCount, error) {
 	return m.ch.GroupCountAll(crud.WithReadHooks(ctx), field, opts, limit)
 }
-
 func (m *meta) listByIDs(ctx context.Context, ids []string, opts crud.ListOptions) ([]map[string]any, error) {
 	return m.listByIDsWith(ctx, ids, opts, m.listRows)
 }
-
 func (m *meta) listByIDsUnhooked(ctx context.Context, ids []string, opts crud.ListOptions) ([]map[string]any, error) {
 	return m.listByIDsWith(ctx, ids, opts, m.listRowsUnhooked)
 }
@@ -190,23 +183,23 @@ func (m *meta) listByIDsWith(ctx context.Context, ids []string, opts crud.ListOp
 	return out, nil
 }
 
-func (m *meta) field(name string) (schema.Field, bool) {
-	f, ok := m.byName[name]
-	return f, ok
-}
-
-func (m *meta) hint(field string) entity.FieldDisplay { return m.d.Fields[field] }
-
-func (m *meta) inputName(column string) string {
-	return m.ch.WireKey(column)
-}
-
+func (m *meta) field(name string) (schema.Field, bool) { f, ok := m.byName[name]; return f, ok }
+func (m *meta) hint(field string) entity.FieldDisplay  { return m.d.Fields[field] }
+func (m *meta) inputName(column string) string         { return m.ch.WireKey(column) }
 func (m *meta) singular(ctx context.Context) string {
 	return i18nui.EntitySingular(ctx, m.tr, m.name, m.d.Singular)
 }
-
 func (m *meta) plural(ctx context.Context) string {
 	return i18nui.EntityPlural(ctx, m.tr, m.name, m.d.Plural)
+}
+func (m *meta) description(ctx context.Context) string {
+	return i18nui.EntityDescription(ctx, m.tr, m.name, m.d.Description)
+}
+func (m *meta) help(ctx context.Context, field string) string {
+	return i18nui.FieldHelp(ctx, m.tr, m.name, field, m.hint(field).Help)
+}
+func (m *meta) valueLabel(ctx context.Context, field, value string) string {
+	return i18nui.FieldValueLabel(ctx, m.tr, m.name, field, value)
 }
 
 func (m *meta) noun(ctx context.Context, plural bool) string {
@@ -217,10 +210,6 @@ func (m *meta) noun(ctx context.Context, plural bool) string {
 	return i18nui.EntityNoun(ctx, m.tr, m.name, display, plural)
 }
 
-func (m *meta) description(ctx context.Context) string {
-	return i18nui.EntityDescription(ctx, m.tr, m.name, m.d.Description)
-}
-
 func (m *meta) label(ctx context.Context, field string) string {
 	if f, ok := m.byName[field]; ok && f.Type == schema.Relation {
 		return i18nui.RelationLabel(ctx, m.tr, m.name, field, m.hint(field).Label)
@@ -228,31 +217,15 @@ func (m *meta) label(ctx context.Context, field string) string {
 	return i18nui.FieldLabel(ctx, m.tr, m.name, field, m.hint(field).Label)
 }
 
-func (m *meta) help(ctx context.Context, field string) string {
-	return i18nui.FieldHelp(ctx, m.tr, m.name, field, m.hint(field).Help)
-}
-
-func (m *meta) valueLabel(ctx context.Context, field, value string) string {
-	return i18nui.FieldValueLabel(ctx, m.tr, m.name, field, value)
-}
-
 func (m *meta) system(f schema.Field) bool {
-	if f.AutoGenerate != schema.AutoNone || f.ReadOnly {
-		return true
-	}
-	return f.Name == m.pk && !f.Required
+	return f.AutoGenerate != schema.AutoNone || f.ReadOnly || (f.Name == m.pk && !f.Required)
 }
 
 func (m *meta) guarded(field string) bool {
-	if m.states == nil {
-		return false
-	}
-	return slices.Contains(m.states.Guarded(), field)
+	return m.states != nil && slices.Contains(m.states.Guarded(), field)
 }
 
-func (m *meta) locked(f schema.Field) bool {
-	return m.createLocked(f) || m.isKey(f.Name)
-}
+func (m *meta) locked(f schema.Field) bool { return m.createLocked(f) || m.isKey(f.Name) }
 
 func (m *meta) createLocked(f schema.Field) bool {
 	return m.hint(f.Name).Locked || m.guarded(f.Name) || m.system(f) || m.serverOwned(f.Name)
@@ -260,13 +233,7 @@ func (m *meta) createLocked(f schema.Field) bool {
 
 func (m *meta) serverOwned(field string) bool {
 	sc := m.e.Config.Scope
-	if sc == nil {
-		return false
-	}
-	if sc.OwnerField != "" && field == sc.OwnerField {
-		return true
-	}
-	return sc.MultiTenant && field == m.e.Config.TenantColumn()
+	return sc != nil && ((sc.OwnerField != "" && field == sc.OwnerField) || (sc.MultiTenant && field == m.e.Config.TenantColumn()))
 }
 
 func (m *meta) omitted(field string) bool { return m.hint(field).Omit }
@@ -301,10 +268,9 @@ func (m *meta) columns() []string {
 	}
 	var out []string
 	for _, f := range m.fields {
-		if m.system(f) || m.omitted(f.Name) || f.Type == schema.JSON {
-			continue
+		if !m.system(f) && !m.omitted(f.Name) && f.Type != schema.JSON {
+			out = append(out, f.Name)
 		}
-		out = append(out, f.Name)
 	}
 	return out
 }

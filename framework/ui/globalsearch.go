@@ -5,7 +5,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -78,10 +77,7 @@ func globalSearchShortcut(cfg GlobalSearchConfig) (string, bool) {
 // GlobalSearch renders the search bar.
 func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	validateGlobalSearchConfig(cfg)
-	ctx := cfg.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := bgCtx(cfg.Ctx)
 	placeholder := cfg.Placeholder
 	if placeholder == "" {
 		placeholder = i18nui.SearchPlaceholder.Text(ctx)
@@ -93,15 +89,13 @@ func GlobalSearch(cfg GlobalSearchConfig) render.HTML {
 	}
 
 	classes := headless.Classes{
-		headless.PartLabel:           "fui-visually-hidden",
-		headless.PartComboboxForm:    "fui-global-search__field",
+		headless.PartLabel: "fui-visually-hidden", headless.PartComboboxForm: "fui-global-search__field",
 		headless.PartComboboxInput:   "fui-global-search__input",
 		headless.PartComboboxListbox: "fui-global-search__listbox",
 		headless.PartComboboxOption:  globalSearchRowClasses.get()[headless.PartComboboxOption],
-		headless.PartComboboxEmpty:   "fui-global-search__empty",
-		headless.PartComboboxStatus:  "fui-visually-hidden",
-		headless.PartText:            globalSearchRowClasses.get()[headless.PartText],
-		headless.PartComboboxMeta:    globalSearchRowClasses.get()[headless.PartComboboxMeta],
+		headless.PartComboboxEmpty:   "fui-global-search__empty", headless.PartComboboxStatus: "fui-visually-hidden",
+		headless.PartText:         globalSearchRowClasses.get()[headless.PartText],
+		headless.PartComboboxMeta: globalSearchRowClasses.get()[headless.PartComboboxMeta],
 	}
 
 	box := headless.Combobox(headless.ComboboxProps{

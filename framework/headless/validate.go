@@ -1,15 +1,63 @@
 package headless
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 func hasControlBytes(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
-func checkSelector(component, what, sel string) {
-	if sel == "" {
-		panic("headless: " + component + " " + what + " is required — the observer has nothing to watch without it")
+func panicReason(prefix, reason string) {
+	if reason != "" {
+		panic(prefix + " — " + reason)
 	}
+	panic(prefix)
+}
+
+func requireNonEmpty(component, prop, val, reason string) {
+	if val == "" {
+		panicReason("headless: "+component+" requires "+prop, reason)
+	}
+}
+
+func requireTrimmed(component, prop, val, reason string) {
+	if strings.TrimSpace(val) == "" {
+		panicReason("headless: "+component+" requires "+prop, reason)
+	}
+}
+
+func checkNonNegative(component, prop string, n int, reason string) {
+	if n < 0 {
+		panicReason("headless: "+component+" "+prop+" "+strconv.Itoa(n)+" is negative", reason)
+	}
+}
+
+func checkPositive(component, prop string, n int, reason string) {
+	if n <= 0 {
+		panicReason("headless: "+component+" "+prop+" "+strconv.Itoa(n)+" must be positive", reason)
+	}
+}
+
+func checkIntRange(component, lowName, highName string, low, high int, reason string) {
+	if low > high {
+		panicReason("headless: "+component+" "+lowName+" "+strconv.Itoa(low)+" is above "+highName+" "+strconv.Itoa(high), reason)
+	}
+}
+
+func checkPathNoQuery(component, path, reason string) {
+	if path == "" {
+		return
+	}
+	checkSameOrigin(component, "Path", path)
+	if strings.ContainsAny(path, "?#") {
+		panicReason("headless: "+component+" Path "+strconv.Quote(path)+" carries its own query or fragment", reason)
+	}
+}
+
+func checkSelector(component, what, sel string) {
+	requireNonEmpty(component, what, sel, "the observer has nothing to watch without it")
 	checkNoControlBytes(component, what, sel)
 	if strings.Contains(sel, "<") {
 		panic("headless: " + component + " " + what + " must be a selector, not markup: " + sel)
@@ -23,15 +71,11 @@ func checkNoControlBytes(component, what, s string) {
 }
 
 func checkLabel(component, what, label string) {
-	if strings.TrimSpace(label) == "" {
-		panic("headless: " + component + " " + what + " is required — a label of nothing but whitespace is a name nobody can read")
-	}
+	requireTrimmed(component, what, label, "a label of nothing but whitespace is a name nobody can read")
 }
 
 func checkFragmentID(component, what, id string) {
-	if id == "" {
-		panic("headless: " + component + " " + what + " is required — a link to nothing is not a link")
-	}
+	requireNonEmpty(component, what, id, "a link to nothing is not a link")
 	checkNoControlBytes(component, what, id)
 	if strings.ContainsAny(id, "<>\"' #") {
 		panic("headless: " + component + " " + what + " must be a bare id, not a selector or markup: " + id)

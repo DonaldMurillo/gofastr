@@ -2,13 +2,12 @@ package ui
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
@@ -118,9 +117,7 @@ func checkCommandPalette(cfg CommandPaletteConfig) {
 // cfg.Ctx, resolving its default words.
 func CommandPaletteTrigger(ctx context.Context, cfg CommandPaletteConfig) render.HTML {
 	checkCommandPalette(cfg)
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	name := cfg.Name
 	if name == "" {
 		name = "command-palette"
@@ -233,9 +230,7 @@ func shortcutGlyphs(chord string) string {
 // answers for the named palette. A safe Href renders a link.
 // With no commands it renders one disabled row with a localized default.
 func PaletteResults(ctx context.Context, name string, cmds []PaletteCommand, empty string) render.HTML {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = bgCtx(ctx)
 	if name == "" {
 		name = "command-palette"
 	}
@@ -266,16 +261,11 @@ func paletteCommandsToOptions(cmds []PaletteCommand) []headless.ComboboxOption {
 
 var paletteComboboxClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:            "fui-cmd-palette__field",
-		headless.PartLabel:           "fui-visually-hidden",
-		headless.PartComboboxInput:   "fui-cmd-palette__input",
-		headless.PartComboboxForm:    "fui-cmd-palette__combobox",
-		headless.PartComboboxListbox: "fui-cmd-palette__listbox",
-		headless.PartComboboxOption:  "fui-cmd-palette__option",
-		headless.PartComboboxEmpty:   "fui-cmd-palette__empty",
-		headless.PartText:            "fui-cmd-palette__option-label",
-		headless.PartComboboxMeta:    "fui-cmd-palette__option-meta",
-		headless.PartComboboxStatus:  "fui-visually-hidden",
+		headless.PartRoot: "fui-cmd-palette__field", headless.PartLabel: "fui-visually-hidden",
+		headless.PartComboboxInput: "fui-cmd-palette__input", headless.PartComboboxForm: "fui-cmd-palette__combobox",
+		headless.PartComboboxListbox: "fui-cmd-palette__listbox", headless.PartComboboxOption: "fui-cmd-palette__option",
+		headless.PartComboboxEmpty: "fui-cmd-palette__empty", headless.PartText: "fui-cmd-palette__option-label",
+		headless.PartComboboxMeta: "fui-cmd-palette__option-meta", headless.PartComboboxStatus: "fui-visually-hidden",
 	}
 }}
 
@@ -398,8 +388,4 @@ func commandPaletteCSS(_ style.Theme) string {
 	return staticCSS("commandPalette.css") + style.TouchFloor("var(--text-base, 1rem)") + staticCSS("commandPalette_2.css")
 }
 
-var commandPaletteTriggerStyle = registry.LazyStyle{Name: "ui-cmd-palette-trigger", CSS: commandPaletteTriggerCSS}
-
-func commandPaletteTriggerCSS(_ style.Theme) string {
-	return staticCSS("commandPaletteTrigger.css")
-}
+var commandPaletteTriggerStyle = registerStaticCSS("ui-cmd-palette-trigger", "commandPaletteTrigger.css")

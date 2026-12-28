@@ -23,10 +23,8 @@ const siteCSSFloor = 1 << 10
 // against siteCSSCap.
 func TestCSSWeightSite(t *testing.T) {
 	t.Parallel()
-	if testing.Short() {
-		t.Skip("boots the site")
-	}
-	base := startE2EServer(t)
+	skipShort(t)
+	base := siteE2EServer(t)
 	heaviest, at := 0, ""
 	for _, p := range axePages(t) {
 		w, err := cssweight.Measure(http.DefaultClient, base+p)

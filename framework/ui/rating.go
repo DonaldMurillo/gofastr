@@ -5,9 +5,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 )
@@ -77,10 +74,8 @@ type RatingConfig struct {
 
 var ratingClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:         "fui-rating",
-		headless.PartControl:      "fui-rating__input",
-		headless.PartOptionChoice: "fui-rating__choice",
-		headless.PartIcon:         "fui-rating__star",
+		headless.PartRoot: "fui-rating", headless.PartControl: "fui-rating__input",
+		headless.PartOptionChoice: "fui-rating__choice", headless.PartIcon: "fui-rating__star",
 	}
 }}
 
@@ -178,8 +173,4 @@ func ratingIcon(shape RatingShape) string {
 	return `<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">` + ratingIconBody(shape) + `</svg>`
 }
 
-var ratingStyle = registry.LazyStyle{Name: "ui-rating", CSS: ratingCSS}
-
-func ratingCSS(_ style.Theme) string {
-	return staticCSS("rating.css")
-}
+var ratingStyle = registerStaticCSS("ui-rating", "rating.css")

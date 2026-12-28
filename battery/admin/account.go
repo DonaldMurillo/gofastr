@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -25,21 +26,19 @@ const (
 	nameFormID     = "admin-name-form"
 )
 
+func detailCard(ctx context.Context, title, sub i18n.Phrase, body ...render.HTML) render.HTML {
+	return ui.Card(ui.CardConfig{Heading: title.Text(ctx), HeadingLevel: 2, Description: sub.Text(ctx)}, body...)
+}
+
 func (b *Battery) renderAccount(ctx context.Context, _ map[string]string) render.HTML {
 	parts := []render.HTML{
-		ui.PageHeader(ui.PageHeaderConfig{
-			Title:    i18nui.AdminAccountSettings.Text(ctx),
-			Subtitle: i18nui.AdminAccountSub.Text(ctx),
-		}),
-		resultNotice(ctx),
-		b.profileCard(ctx),
-		b.appearanceCard(ctx),
+		pageHeader(ctx, i18nui.AdminAccountSettings, i18nui.AdminAccountSub, ""),
+		resultNotice(ctx), b.profileCard(ctx), b.appearanceCard(ctx),
 	}
 	if b.cfg.Auth != nil {
 		parts = append(parts, b.passwordCard(ctx))
 	}
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Start: true},
-		ui.Stack(ui.StackConfig{Gap: ui.GapLG}, parts...))
+	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Start: true}, stackLG(parts...))
 }
 
 func (b *Battery) profileCard(ctx context.Context) render.HTML {
@@ -49,48 +48,33 @@ func (b *Battery) profileCard(ctx context.Context) render.HTML {
 		items = append(items, ui.DetailItem{Label: i18nui.AdminName.Text(ctx), Value: render.Text(name)})
 	}
 	if email := userEmail(ctx); email != "" {
-		value := render.Text(email)
+		val := render.Text(email)
 		if verified, known := b.emailVerified(ctx); known {
-			badge := ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.AdminUnverified.Text(ctx), Variant: ui.StatusWarning})
+			label, variant := i18nui.AdminUnverified.Text(ctx), ui.StatusWarning
 			if verified {
-				badge = ui.StatusBadge(ui.StatusBadgeConfig{Label: i18nui.AdminVerified.Text(ctx), Variant: ui.StatusSuccess})
+				label, variant = i18nui.AdminVerified.Text(ctx), ui.StatusSuccess
 			}
-			value = ui.Cluster(ui.ClusterConfig{Gap: ui.GapSM, Align: ui.AlignCenter}, value, badge)
+			val = clusterCenter(ui.GapSM, val, badge(label, variant))
 		}
-		items = append(items, ui.DetailItem{Label: i18nui.AdminEmail.Text(ctx), Value: value})
+		items = append(items, ui.DetailItem{Label: i18nui.AdminEmail.Text(ctx), Value: val})
 	}
-	roles := ui.Muted(render.Text(i18nui.AdminNoRoles.Text(ctx)))
-	if held := callerHeldRoles(ctx); len(held) > 0 {
-		tags := make([]render.HTML, len(held))
-		for i, r := range held {
-			tags[i] = ui.Tag(ui.TagConfig{Ctx: ctx, Label: r})
-		}
-		roles = ui.Cluster(ui.ClusterConfig{Gap: ui.GapXS}, tags...)
-	}
+	roles := cmp.Or(tagCluster(ctx, callerHeldRoles(ctx)), mutedText(i18nui.AdminNoRoles.Text(ctx)))
 	items = append(items, ui.DetailItem{Label: i18nui.AdminRoles.Text(ctx), Value: roles})
 	body := []render.HTML{ui.DetailList(ui.DetailListConfig{Items: items})}
 	if nameStore != nil {
 		body = append(body, b.nameForm(ctx))
 	}
-	return ui.Card(ui.CardConfig{
-		Heading:      i18nui.AdminProfile.Text(ctx),
-		HeadingLevel: 2,
-		Description:  i18nui.AdminProfileSub.Text(ctx),
-	}, body...)
+	return detailCard(ctx, i18nui.AdminProfile, i18nui.AdminProfileSub, body...)
 }
 
 func (b *Battery) nameForm(ctx context.Context) render.HTML {
 	action := b.cfg.PathPrefix + "/account/_name"
 	return ui.Form(ui.FormConfig{
-		Ctx:         ctx,
-		Action:      action,
-		ID:          nameFormID,
-		SubmitLabel: i18nui.AdminSaveName.Text(ctx),
-		ExtraAttrs:  interactive.Post(action).OnSuccess(interactive.Navigate(b.cfg.PathPrefix + "/account")).Attrs(),
-	}, ui.TextField(ui.TextFieldConfig{Ctx: ctx,
-		Name: "name", ID: nameFormID + "-name", Label: i18nui.AdminName.Text(ctx),
-		Value: b.userName(ctx), Help: i18nui.AdminNameHelp.Text(ctx),
-		AutoComplete: "name", MaxLength: auth.MaxNameRunes,
+		Ctx: ctx, Action: action, ID: nameFormID, SubmitLabel: i18nui.AdminSaveName.Text(ctx),
+		ExtraAttrs: interactive.Post(action).OnSuccess(interactive.Navigate(b.cfg.PathPrefix + "/account")).Attrs(),
+	}, ui.TextField(ui.TextFieldConfig{
+		Ctx: ctx, Name: "name", ID: nameFormID + "-name", Label: i18nui.AdminName.Text(ctx),
+		Value: b.userName(ctx), Help: i18nui.AdminNameHelp.Text(ctx), AutoComplete: "name", MaxLength: auth.MaxNameRunes,
 	}))
 }
 
@@ -121,11 +105,10 @@ func (b *Battery) handleName(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Battery) nameEditor(ctx context.Context) (string, auth.NameStore) {
-	id := access.UserID(ctx)
-	if id == "" {
-		return "", nil
+	if id := access.UserID(ctx); id != "" {
+		return id, b.nameStore()
 	}
-	return id, b.nameStore()
+	return "", nil
 }
 
 func (b *Battery) nameStore() auth.NameStore {
@@ -137,19 +120,12 @@ func (b *Battery) nameStore() auth.NameStore {
 }
 
 func (b *Battery) appearanceCard(ctx context.Context) render.HTML {
-	items := []ui.DetailItem{{
-		Label: i18nui.AdminThemeLabel.Text(ctx),
-		Value: ui.ThemeToggle(ui.ThemeToggleConfig{Variant: ui.ThemeTogglePill, Ctx: ctx}),
-	}}
+	items := []ui.DetailItem{{Label: i18nui.AdminThemeLabel.Text(ctx), Value: ui.ThemeToggle(ui.ThemeToggleConfig{Variant: ui.ThemeTogglePill, Ctx: ctx})}}
 	if look := b.themePicker(ctx, false); look != "" {
 		items = append(items, ui.DetailItem{Label: i18nui.AdminLook.Text(ctx), Value: look})
 	}
 	items = append(items, b.timeItems(ctx)...)
-	return ui.Card(ui.CardConfig{
-		Heading:      i18nui.AdminAppearance.Text(ctx),
-		HeadingLevel: 2,
-		Description:  i18nui.AdminAppearanceSub.Text(ctx),
-	}, ui.DetailList(ui.DetailListConfig{Items: items}))
+	return detailCard(ctx, i18nui.AdminAppearance, i18nui.AdminAppearanceSub, ui.DetailList(ui.DetailListConfig{Items: items}))
 }
 
 func (b *Battery) timeItems(ctx context.Context) []ui.DetailItem {
@@ -187,85 +163,55 @@ func (b *Battery) timeItems(ctx context.Context) []ui.DetailItem {
 }
 
 func (b *Battery) passwordCard(ctx context.Context) render.HTML {
-	card := func(body render.HTML) render.HTML {
-		return ui.Card(ui.CardConfig{
-			Heading:      i18nui.AdminSecurity.Text(ctx),
-			HeadingLevel: 2,
-			Description:  i18nui.AdminSecuritySub.Text(ctx),
-		}, body)
-	}
 	if has, known := b.hasPassword(ctx); known && !has {
-		return card(ui.Callout(ui.CalloutConfig{Variant: ui.StatusInfo}, render.Text(i18nui.AdminNoPassword.Text(ctx))))
+		return detailCard(ctx, i18nui.AdminSecurity, i18nui.AdminSecuritySub, callout(ui.StatusInfo, i18nui.AdminNoPassword.Text(ctx)))
 	}
 	field := func(name, label, help, autocomplete string) render.HTML {
 		id := passwordFormID + "-" + name
 		return ui.FormField(ui.FormFieldConfig{
 			Label: label, For: id, Help: help, Required: true,
 			Input: func(c headless.FieldControl) render.HTML {
-				return ui.PasswordInput(ui.PasswordInputConfig{
-					Name: name, ID: id, Required: true, Autocomplete: autocomplete, Field: c, Ctx: ctx,
-				})
+				return ui.PasswordInput(ui.PasswordInputConfig{Name: name, ID: id, Required: true, Autocomplete: autocomplete, Field: c, Ctx: ctx})
 			},
 		})
 	}
 	action := b.cfg.Auth.Config().BasePath + "/password"
-	return card(ui.Form(ui.FormConfig{
-		Ctx:         ctx,
-		Action:      action,
-		ID:          passwordFormID,
-		SubmitLabel: i18nui.AdminChangePassword.Text(ctx),
-		ExtraAttrs: interactive.Post(action).
-			OnSuccessToast(i18nui.AdminPasswordChanged.Text(ctx)).
-			OnSuccess(interactive.ResetForm()).
-			Attrs(),
+	return detailCard(ctx, i18nui.AdminSecurity, i18nui.AdminSecuritySub, ui.Form(ui.FormConfig{
+		Ctx: ctx, Action: action, ID: passwordFormID, SubmitLabel: i18nui.AdminChangePassword.Text(ctx),
+		ExtraAttrs: interactive.Post(action).OnSuccessToast(i18nui.AdminPasswordChanged.Text(ctx)).OnSuccess(interactive.ResetForm()).Attrs(),
 	},
 		field("current_password", i18nui.AdminCurrentPassword.Text(ctx), "", "current-password"),
 		field("password", i18nui.AdminNewPassword.Text(ctx),
-			i18nui.AdminNewPasswordHelp.Text(ctx, map[string]any{"min": auth.RecommendedMinPasswordBytes}),
-			"new-password"),
+			i18nui.AdminNewPasswordHelp.Text(ctx, map[string]any{"min": auth.RecommendedMinPasswordBytes}), "new-password"),
 	))
 }
 
-func (b *Battery) emailVerified(ctx context.Context) (verified, known bool) {
+func (b *Battery) emailVerified(ctx context.Context) (bool, bool) {
 	if b.cfg.Auth == nil {
 		return false, false
 	}
 	checker, ok := b.cfg.Auth.UserStore().(auth.EmailVerifiedChecker)
-	if !ok {
-		return false, false
-	}
 	id := access.UserID(ctx)
-	if id == "" {
+	if !ok || id == "" {
 		return false, false
 	}
 	v, err := checker.IsEmailVerified(ctx, id)
-	if err != nil {
-		return false, false
-	}
-	return v, true
+	return v, err == nil
 }
 
-func (b *Battery) hasPassword(ctx context.Context) (has, known bool) {
+func (b *Battery) hasPassword(ctx context.Context) (bool, bool) {
 	checker, ok := b.cfg.Auth.UserStore().(auth.PasswordChecker)
-	if !ok {
-		return false, false
-	}
 	id := access.UserID(ctx)
-	if id == "" {
+	if !ok || id == "" {
 		return false, false
 	}
 	v, err := checker.HasPassword(ctx, id)
-	if err != nil {
-		return false, false
-	}
-	return v, true
+	return v, err == nil
 }
 
 func (b *Battery) userName(ctx context.Context) string {
-	if u, _ := handlerUser(ctx).(interface{ GetName() string }); u != nil {
-		if name := u.GetName(); name != "" {
-			return name
-		}
+	if u, _ := handlerUser(ctx).(interface{ GetName() string }); u != nil && u.GetName() != "" {
+		return u.GetName()
 	}
 	store, actor := b.nameStore(), access.UserID(ctx)
 	if store == nil || actor == "" {
@@ -279,9 +225,8 @@ func (b *Battery) userName(ctx context.Context) string {
 }
 
 func userEmail(ctx context.Context) string {
-	u, _ := handlerUser(ctx).(interface{ GetEmail() string })
-	if u == nil {
-		return ""
+	if u, _ := handlerUser(ctx).(interface{ GetEmail() string }); u != nil {
+		return u.GetEmail()
 	}
-	return u.GetEmail()
+	return ""
 }

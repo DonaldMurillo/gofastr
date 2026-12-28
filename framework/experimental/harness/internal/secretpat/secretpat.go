@@ -15,17 +15,17 @@ const SecretNameSuffixes = `API_KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|ACCESS_KEY|
 
 // Secrets are the secret shapes the session store redacts on every write and the maintainer export redacts again.
 var Secrets = []Pattern{
-	{Kind: "aws-access-key", Re: regexp.MustCompile(`AKIA[0-9A-Z]{16}`), Repl: "«redacted:aws-access-key»"},
-	{Kind: "aws-session-key", Re: regexp.MustCompile(`ASIA[0-9A-Z]{16}`), Repl: "«redacted:aws-session-key»"},
-	{Kind: "github-pat", Re: regexp.MustCompile(`ghp_[A-Za-z0-9]{36,}`), Repl: "«redacted:github-pat»"},
-	{Kind: "github-oauth", Re: regexp.MustCompile(`gho_[A-Za-z0-9]{30,}`), Repl: "«redacted:github-oauth»"},
-	{Kind: "github-pat", Re: regexp.MustCompile(`github_pat_[A-Za-z0-9_]{60,}`), Repl: "«redacted:github-pat»"},
-	{Kind: "bearer", Re: regexp.MustCompile(`Bearer\s+[A-Za-z0-9\-_\.=]{20,}`), Repl: "Bearer «redacted:bearer»"},
-	{Kind: "private-key", Re: regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+PRIVATE KEY-----.*?-----END [A-Z ]+PRIVATE KEY-----`), Repl: "-----BEGIN «redacted:private-key»-----"},
-	{Kind: "private-key", Re: regexp.MustCompile(`-----BEGIN [A-Z ]+PRIVATE KEY-----`), Repl: "-----BEGIN «redacted:private-key»-----"},
-	{Kind: "jwt", Re: regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`), Repl: "«redacted:jwt»"},
-	{Kind: "provider-key", Re: regexp.MustCompile(`sk-(or-|ant-|proj-)?[A-Za-z0-9][A-Za-z0-9_\-]{15,}`), Repl: "«redacted:provider-key»"},
-	{Kind: "secret-assignment", Re: regexp.MustCompile(`([A-Z][A-Z0-9]*_(?:` + SecretNameSuffixes + `)=)['"]?[^\s'"]{6,}['"]?`), Repl: "${1}«redacted:secret-assignment»"},
+	{"aws-access-key", regexp.MustCompile(`AKIA[0-9A-Z]{16}`), "«redacted:aws-access-key»"},
+	{"aws-session-key", regexp.MustCompile(`ASIA[0-9A-Z]{16}`), "«redacted:aws-session-key»"},
+	{"github-pat", regexp.MustCompile(`ghp_[A-Za-z0-9]{36,}`), "«redacted:github-pat»"},
+	{"github-oauth", regexp.MustCompile(`gho_[A-Za-z0-9]{30,}`), "«redacted:github-oauth»"},
+	{"github-pat", regexp.MustCompile(`github_pat_[A-Za-z0-9_]{60,}`), "«redacted:github-pat»"},
+	{"bearer", regexp.MustCompile(`Bearer\s+[A-Za-z0-9\-_\.=]{20,}`), "Bearer «redacted:bearer»"},
+	{"private-key", regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+PRIVATE KEY-----.*?-----END [A-Z ]+PRIVATE KEY-----`), "-----BEGIN «redacted:private-key»-----"},
+	{"private-key", regexp.MustCompile(`-----BEGIN [A-Z ]+PRIVATE KEY-----`), "-----BEGIN «redacted:private-key»-----"},
+	{"jwt", regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`), "«redacted:jwt»"},
+	{"provider-key", regexp.MustCompile(`sk-(or-|ant-|proj-)?[A-Za-z0-9][A-Za-z0-9_\-]{15,}`), "«redacted:provider-key»"},
+	{"secret-assignment", regexp.MustCompile(`([A-Z][A-Z0-9]*_(?:` + SecretNameSuffixes + `)=)['"]?[^\s'"]{6,}['"]?`), "${1}«redacted:secret-assignment»"},
 }
 
 // Redact replaces every match of pats in text, in order, and calls hit, when set, once per match with its kind.

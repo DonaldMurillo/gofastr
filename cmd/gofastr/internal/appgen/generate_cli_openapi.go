@@ -17,7 +17,6 @@ import (
 	"unicode"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/core/yaml"
 	"golang.org/x/net/http/httpguts"
@@ -26,25 +25,16 @@ import (
 func runGenerateCLIFromOpenAPI(opts CliOptions) {
 	doc, err := loadOpenAPIDoc(opts.FromOpenAPI)
 	if err != nil {
-		failGenerate(opts.json, fmt.Errorf("read OpenAPI document: %s", textsafe.ScrubControlBytes(err.Error())))
-		cli.OsExit(1)
+		exitFail(opts.json, fmt.Errorf("read OpenAPI document: %s", textsafe.ScrubControlBytes(err.Error())))
 		return
 	}
-	abs, err := filepath.Abs(".")
-	if err != nil {
-		failGenerate(opts.json, err)
-		cli.OsExit(1)
+	abs, importBase, err := resolveModuleImportBase(".")
+	if exitOnErr(opts.json, err) {
 		return
 	}
-	modulePath, moduleRoot := project.FindEnclosingGoMod(abs)
-	if modulePath == "" {
-		failGenerate(opts.json, fmt.Errorf("no enclosing go.mod: the generated CLI's internal client package needs a module path"))
-		cli.OsExit(1)
+	if importBase == "" {
+		exitFail(opts.json, fmt.Errorf("no enclosing go.mod: the generated CLI's internal client package needs a module path"))
 		return
-	}
-	importBase := modulePath
-	if rel, relErr := filepath.Rel(moduleRoot, abs); relErr == nil && rel != "." {
-		importBase = modulePath + "/" + filepath.ToSlash(rel)
 	}
 	if opts.Binary == "" {
 		opts.Binary = strings.ToLower(filepath.Base(abs))
@@ -61,23 +51,20 @@ func runGenerateCLIFromOpenAPI(opts CliOptions) {
 			cli.OsExit(1)
 			return
 		}
-		failGenerate(opts.json, fmt.Errorf("%s", textsafe.ScrubControlBytes(err.Error())))
-		cli.OsExit(1)
+		exitFail(opts.json, fmt.Errorf("%s", textsafe.ScrubControlBytes(err.Error())))
 		return
 	}
 	emitCLIFiles(opts, spec)
 }
 
 type cliOpParam struct {
-	Name     string
-	Flag     string
-	GoType   string
-	Required bool
-	Repeated bool
-	Joined   bool
-	In       string
-	// Description is the spec's description folded to one line; it
-	// leads the flag's usage text.
+	Name        string
+	Flag        string
+	GoType      string
+	Required    bool
+	Repeated    bool
+	Joined      bool
+	In          string
 	Description string
 }
 
@@ -89,29 +76,21 @@ type cliOpBodyField struct {
 }
 
 type cliOp struct {
-	ID           string
-	GoName       string
-	Command      string
-	Summary      string
-	Method       string
-	PathTemplate string
-	PathParams   []cliOpParam
-	QueryParams  []cliOpParam
-	HeaderParams []cliOpParam
-	// BodyKind: "" (none), "json" (object with field flags + --json),
-	// "raw" (--json only), "binary" (--file).
-	BodyKind   string
-	BodyFields []cliOpBodyField
-	// NoFlagFields are the body fields only --json can set.
-	NoFlagFields    []cliOpBodyField
-	Download        bool
-	BodyContentType string
-	// BodyRequired mirrors requestBody.required: the runner refuses to
-	// send nothing.
-	BodyRequired bool
-	// AuthHeader and AuthPrefix carry the token for an operation whose
-	// own security names another scheme than the client's default; both
-	// empty sends it the default way.
+	ID                     string
+	GoName                 string
+	Command                string
+	Summary                string
+	Method                 string
+	PathTemplate           string
+	PathParams             []cliOpParam
+	QueryParams            []cliOpParam
+	HeaderParams           []cliOpParam
+	BodyKind               string
+	BodyFields             []cliOpBodyField
+	NoFlagFields           []cliOpBodyField
+	Download               bool
+	BodyContentType        string
+	BodyRequired           bool
 	AuthHeader, AuthPrefix string
 	node                   map[string]any
 }
@@ -203,127 +182,150 @@ func oaResolve(root, node map[string]any) (map[string]any, error) {
 	return oaResolveIn(root, node, map[string]bool{})
 }
 
-func oaResolveIn(root, node map[string]any, active map[string]bool) (map[string]any, error) {
-	unions := map[string]any{}
-	if raw, has := node["$ref"]; has {
-		ref, ok := raw.(string)
+func oaCollectUnions(node, dst map[string]any) {
+	for _, union := range []string{"oneOf", "anyOf"} {
+		if value, present := node[union]; present {
+			dst[union] = value
+		}
+	}
+}
+
+func oaFollowRef(root, node map[string]any, raw any, active map[string]bool) (map[string]any, string, error) {
+	ref, ok := raw.(string)
+	if !ok {
+		return nil, "", fmt.Errorf("$ref: want a string, got %T", raw)
+	}
+	if active[ref] {
+		return nil, "", fmt.Errorf("$ref cycle through %q", ref)
+	}
+	if !strings.HasPrefix(ref, "#/") {
+		return nil, "", fmt.Errorf("external $ref %q is not supported (local #/... refs only)", ref)
+	}
+	cur := any(root)
+	for _, seg := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
+		seg = strings.ReplaceAll(strings.ReplaceAll(seg, "~1", "/"), "~0", "~")
+		m, ok := cur.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("$ref: want a string, got %T", raw)
+			return nil, "", fmt.Errorf("$ref %q: segment %q not found", ref, seg)
 		}
-		if active[ref] {
-			return nil, fmt.Errorf("$ref cycle through %q", ref)
-		}
-		if !strings.HasPrefix(ref, "#/") {
-			return nil, fmt.Errorf("external $ref %q is not supported (local #/... refs only)", ref)
-		}
-		cur := any(root)
-		for _, seg := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
-			seg = strings.ReplaceAll(strings.ReplaceAll(seg, "~1", "/"), "~0", "~")
-			m, ok := cur.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("$ref %q: segment %q not found", ref, seg)
-			}
-			cur, ok = m[seg]
-			if !ok {
-				return nil, fmt.Errorf("$ref %q: segment %q not found", ref, seg)
-			}
-		}
-		target, ok := cur.(map[string]any)
+		cur, ok = m[seg]
 		if !ok {
-			return nil, fmt.Errorf("$ref %q does not resolve to an object", ref)
+			return nil, "", fmt.Errorf("$ref %q: segment %q not found", ref, seg)
 		}
-		active[ref] = true
-		defer delete(active, ref)
-		resolved, err := oaResolveIn(root, target, active)
+	}
+	target, ok := cur.(map[string]any)
+	if !ok {
+		return nil, "", fmt.Errorf("$ref %q does not resolve to an object", ref)
+	}
+	active[ref] = true
+	resolved, err := oaResolveIn(root, target, active)
+	if err != nil {
+		delete(active, ref)
+		return nil, "", err
+	}
+	out := maps.Clone(resolved)
+	for key, value := range node {
+		if key != "$ref" {
+			out[key] = value
+		}
+	}
+	return out, ref, nil
+}
+
+type oaAllOfAcc struct {
+	props      map[string]any
+	required   []any
+	typed      []map[string]any
+	additional bool
+}
+
+func (a *oaAllOfAcc) apply(pm, unions map[string]any) {
+	oaCollectUnions(pm, unions)
+	if _, has := pm["type"]; has {
+		a.typed = append(a.typed, pm)
+	}
+	if pp, ok := pm["properties"].(map[string]any); ok {
+		maps.Copy(a.props, pp)
+	}
+	if rq, ok := pm["required"].([]any); ok {
+		a.required = append(a.required, rq...)
+	}
+	a.additional = a.additional || oaAllowsAdditionalProperties(pm)
+}
+
+func oaMergeAllOf(root, node map[string]any, raw any, active map[string]bool, unions map[string]any) (map[string]any, error) {
+	parts, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("allOf: want a list, got %T", raw)
+	}
+	own := maps.Clone(node)
+	delete(own, "allOf")
+	acc := oaAllOfAcc{props: map[string]any{}}
+	for _, p := range append(parts, any(own)) {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		pm, err := oaResolveIn(root, pm, active)
 		if err != nil {
 			return nil, err
 		}
-		siblings := node
-		node = maps.Clone(resolved)
-		for key, value := range siblings {
-			if key != "$ref" {
-				node[key] = value
-			}
-		}
+		acc.apply(pm, unions)
 	}
-	for _, union := range []string{"oneOf", "anyOf"} {
-		if value, present := node[union]; present {
-			unions[union] = value
-		}
+	if len(acc.props) == 0 && len(acc.typed) > 0 && acc.typed[0]["type"] != "object" &&
+		!slices.ContainsFunc(acc.typed, func(m map[string]any) bool { return fmt.Sprint(m["type"]) != fmt.Sprint(acc.typed[0]["type"]) }) {
+		return acc.typed[0], nil
 	}
-	if raw, has := node["allOf"]; has {
-		parts, ok := raw.([]any)
+	merged := map[string]any{"type": "object", "properties": acc.props}
+	if len(acc.required) > 0 {
+		merged["required"] = acc.required
+	}
+	if acc.additional {
+		merged["additionalProperties"] = true
+	}
+	return merged, nil
+}
+
+func oaResolveUnions(root, node, unions map[string]any, active map[string]bool) map[string]any {
+	out := maps.Clone(node)
+	maps.Copy(out, unions)
+	for union, raw := range unions {
+		branches, ok := raw.([]any)
 		if !ok {
-			return nil, fmt.Errorf("allOf: want a list, got %T", raw)
+			continue
 		}
-		merged := map[string]any{"type": "object"}
-		props := map[string]any{}
-		var required []any
-		additional := false
-		own := map[string]any{}
-		for k, v := range node {
-			if k != "allOf" {
-				own[k] = v
-			}
-		}
-		var typed []map[string]any
-		for _, p := range append(parts, any(own)) {
-			pm, ok := p.(map[string]any)
-			if !ok {
-				continue
-			}
-			pm, err := oaResolveIn(root, pm, active)
-			if err != nil {
-				return nil, err
-			}
-			for _, union := range []string{"oneOf", "anyOf"} {
-				if value, present := pm[union]; present {
-					unions[union] = value
+		resolved := slices.Clone(branches)
+		for index, branch := range branches {
+			if member, ok := branch.(map[string]any); ok {
+				if value, err := oaResolveIn(root, member, active); err == nil {
+					resolved[index] = value
 				}
 			}
-			if _, has := pm["type"]; has {
-				typed = append(typed, pm)
-			}
-			if pp, ok := pm["properties"].(map[string]any); ok {
-				for k, v := range pp {
-					props[k] = v
-				}
-			}
-			if rq, ok := pm["required"].([]any); ok {
-				required = append(required, rq...)
-			}
-			additional = additional || oaAllowsAdditionalProperties(pm)
 		}
-		if len(props) == 0 && len(typed) > 0 && typed[0]["type"] != "object" &&
-			!slices.ContainsFunc(typed, func(m map[string]any) bool { return fmt.Sprint(m["type"]) != fmt.Sprint(typed[0]["type"]) }) {
-			node = typed[0]
-		} else {
-			merged["properties"] = props
-			if len(required) > 0 {
-				merged["required"] = required
-			}
-			if additional {
-				merged["additionalProperties"] = true
-			}
-			node = merged
+		out[union] = resolved
+	}
+	return out
+}
+
+func oaResolveIn(root, node map[string]any, active map[string]bool) (map[string]any, error) {
+	unions := map[string]any{}
+	if raw, has := node["$ref"]; has {
+		var ref string
+		var err error
+		if node, ref, err = oaFollowRef(root, node, raw, active); err != nil {
+			return nil, err
+		}
+		defer delete(active, ref)
+	}
+	oaCollectUnions(node, unions)
+	if raw, has := node["allOf"]; has {
+		var err error
+		if node, err = oaMergeAllOf(root, node, raw, active, unions); err != nil {
+			return nil, err
 		}
 	}
 	if len(unions) > 0 {
-		node = maps.Clone(node)
-		maps.Copy(node, unions)
-		for union, raw := range unions {
-			if branches, ok := raw.([]any); ok {
-				resolved := slices.Clone(branches)
-				for index, branch := range branches {
-					if member, ok := branch.(map[string]any); ok {
-						if value, err := oaResolveIn(root, member, active); err == nil {
-							resolved[index] = value
-						}
-					}
-				}
-				node[union] = resolved
-			}
-		}
+		node = oaResolveUnions(root, node, unions, active)
 	}
 	return node, nil
 }
@@ -365,81 +367,99 @@ func oaParamJoined(pm map[string]any, name, in string, repeated bool) (bool, err
 	return in == "query" && repeated && !explode, nil
 }
 
-func oaGoType(schema map[string]any) (goType string, repeated, ok bool) {
-	if _, unresolved := schema["$ref"]; unresolved {
-		return "", false, false
+func oaSchemaTypeName(s map[string]any) (string, bool) {
+	if t, ok := s["type"].(string); ok {
+		return t, true
 	}
-	var unionType string
+	list, isList := s["type"].([]any)
+	if !isList {
+		return "", true
+	}
+	var types []string
+	for _, e := range list {
+		if name, _ := e.(string); name != "null" {
+			types = append(types, name)
+		}
+	}
+	if len(types) != 1 || types[0] == "" {
+		return "", false
+	}
+	return types[0], true
+}
+
+func oaUnionScalarBranch(raw any) (map[string]any, bool) {
+	branches, valid := raw.([]any)
+	if !valid {
+		return nil, false
+	}
+	var nonNull map[string]any
+	for _, branch := range branches {
+		member, valid := branch.(map[string]any)
+		if !valid {
+			return nil, false
+		}
+		if member["type"] == "null" {
+			continue
+		}
+		if nonNull != nil {
+			return nil, false
+		}
+		nonNull = member
+	}
+	return nonNull, nonNull != nil
+}
+
+func oaUnionGoType(schema map[string]any) (goType string, hasUnion, ok bool) {
 	for _, union := range []string{"oneOf", "anyOf"} {
 		raw, present := schema[union]
 		if !present {
 			continue
 		}
-		branches, valid := raw.([]any)
+		hasUnion = true
+		nonNull, valid := oaUnionScalarBranch(raw)
 		if !valid {
-			return "", false, false
-		}
-		var nonNull map[string]any
-		for _, branch := range branches {
-			member, valid := branch.(map[string]any)
-			if !valid {
-				return "", false, false
-			}
-			if member["type"] == "null" {
-				continue
-			}
-			if nonNull != nil {
-				return "", false, false
-			}
-			nonNull = member
-		}
-		if nonNull == nil {
-			return "", false, false
+			return "", true, false
 		}
 		valueType, valueRepeated, valid := oaGoType(nonNull)
-		if !valid || valueRepeated || unionType != "" && unionType != valueType {
-			return "", false, false
+		if !valid || valueRepeated || (goType != "" && goType != valueType) {
+			return "", true, false
 		}
-		unionType = valueType
+		goType = valueType
 	}
-	if unionType != "" {
-		return unionType, false, true
-	}
-	t, _ := schema["type"].(string)
-	if list, isList := schema["type"].([]any); isList {
-		var types []string
-		for _, e := range list {
-			if s, _ := e.(string); s != "null" {
-				types = append(types, s)
-			}
-		}
-		if len(types) != 1 || types[0] == "" {
-			return "", false, false
-		}
-		t = types[0]
-	}
-	switch t {
-	case "string", "":
-		return "string", false, true
-	case "integer":
-		return "int", false, true
-	case "number":
-		return "float64", false, true
-	case "boolean":
-		return "bool", false, true
-	case "array":
-		items, _ := schema["items"].(map[string]any)
-		if items == nil {
-			return "", false, false
-		}
-		gt, rep, ok := oaGoType(items)
-		if !ok || rep {
-			return "", false, false
-		}
-		return gt, true, ok
-	default:
+	return goType, hasUnion, true
+}
+
+var oaScalarGoTypes = map[string]string{
+	"":        "string",
+	"string":  "string",
+	"integer": "int",
+	"number":  "float64",
+	"boolean": "bool",
+}
+
+func oaGoType(schema map[string]any) (goType string, repeated, ok bool) {
+	if _, unresolved := schema["$ref"]; unresolved {
 		return "", false, false
 	}
+	if uType, hasUnion, valid := oaUnionGoType(schema); hasUnion {
+		return uType, false, valid && uType != ""
+	}
+	t, valid := oaSchemaTypeName(schema)
+	if !valid {
+		return "", false, false
+	}
+	if gt, found := oaScalarGoTypes[t]; found {
+		return gt, false, true
+	}
+	if t != "array" {
+		return "", false, false
+	}
+	items, _ := schema["items"].(map[string]any)
+	if items == nil {
+		return "", false, false
+	}
+	gt, rep, ok := oaGoType(items)
+	return gt, true, ok && !rep
 }
 
 func oaKebab(s string) string {
@@ -596,36 +616,51 @@ type oaModelOptions struct {
 }
 
 func buildOpenAPIModel(doc map[string]any, o oaModelOptions) (cliSpec, error) {
+	if err := oaCheckDocHeader(doc, o); err != nil {
+		return cliSpec{}, err
+	}
+	spec := cliSpec{TokenHeader: "Authorization", TokenPrefix: "Bearer "}
+	if err := oaApplyServerDefaults(doc, o, &spec); err != nil {
+		return cliSpec{}, err
+	}
+	if err := oaSecurity(doc, &spec); err != nil {
+		return spec, err
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	if len(paths) == 0 {
+		return spec, fmt.Errorf("the OpenAPI document has no paths")
+	}
+	seen, goSeen := map[string]string{}, map[string]string{}
+	for _, p := range slices.Sorted(maps.Keys(paths)) {
+		if err := oaAddPathOps(doc, p, paths[p], o, &spec, seen, goSeen); err != nil {
+			return spec, err
+		}
+	}
+	sort.Slice(spec.Ops, func(i, j int) bool { return spec.Ops[i].Command < spec.Ops[j].Command })
+	return spec, nil
+}
+
+func oaCheckDocHeader(doc map[string]any, o oaModelOptions) error {
 	if v, set := doc["swagger"]; set {
-		return cliSpec{}, fmt.Errorf("the document is Swagger %q; --from-openapi reads OpenAPI 3 (convert it first)", fmt.Sprint(v))
+		return fmt.Errorf("the document is Swagger %q; --from-openapi reads OpenAPI 3 (convert it first)", fmt.Sprint(v))
 	}
 	if v, set := doc["openapi"]; set {
 		if s, _ := v.(string); !strings.HasPrefix(s, "3.") {
-			return cliSpec{}, fmt.Errorf("the document is openapi %q; --from-openapi reads OpenAPI 3", fmt.Sprint(v))
+			return fmt.Errorf("the document is openapi %q; --from-openapi reads OpenAPI 3", fmt.Sprint(v))
 		}
 	}
 	if strings.ContainsFunc(o.Source, isControlByte) {
-		return cliSpec{}, fmt.Errorf("%q contains a control character: it is interpolated into generated source", o.Source)
+		return fmt.Errorf("%q contains a control character: it is interpolated into generated source", o.Source)
 	}
-	spec := cliSpec{
-		TokenHeader: "Authorization",
-		TokenPrefix: "Bearer ",
-	}
+	return nil
+}
 
+func oaApplyServerDefaults(doc map[string]any, o oaModelOptions, spec *cliSpec) error {
 	if servers, ok := doc["servers"].([]any); ok && len(servers) > 0 {
 		if s0, ok := servers[0].(map[string]any); ok {
 			if u, ok := s0["url"].(string); ok && !strings.Contains(u, "{") {
-				if strings.ContainsFunc(u, isControlByte) {
-					return cliSpec{}, fmt.Errorf("servers[0].url %q contains a control character: its path is joined into every request URL", u)
-				}
-				if pu, err := url.Parse(u); err == nil {
-					switch {
-					case (pu.Scheme == "http" || pu.Scheme == "https") && pu.Host != "":
-						spec.DefaultURL = pu.Scheme + "://" + pu.Host
-						spec.APIPrefix = apiMountPrefix(pu.EscapedPath())
-					case pu.Scheme == "" && pu.Host == "":
-						spec.APIPrefix = apiMountPrefix(pu.EscapedPath())
-					}
+				if err := oaApplyServerURL(u, spec); err != nil {
+					return err
 				}
 			}
 		}
@@ -633,69 +668,79 @@ func buildOpenAPIModel(doc map[string]any, o oaModelOptions) (cliSpec, error) {
 	if o.APIPrefixSet {
 		spec.APIPrefix = apiMountPrefix(o.APIPrefix)
 		if strings.ContainsFunc(o.APIPrefix, isControlByte) {
-			return cliSpec{}, fmt.Errorf("--api-prefix must not contain control characters: %q", o.APIPrefix)
+			return fmt.Errorf("--api-prefix must not contain control characters: %q", o.APIPrefix)
 		}
 	}
+	return nil
+}
 
-	if err := oaSecurity(doc, &spec); err != nil {
-		return spec, err
+func oaApplyServerURL(u string, spec *cliSpec) error {
+	if strings.ContainsFunc(u, isControlByte) {
+		return fmt.Errorf("servers[0].url %q contains a control character: its path is joined into every request URL", u)
 	}
+	pu, err := url.Parse(u)
+	if err != nil {
+		return nil
+	}
+	switch {
+	case (pu.Scheme == "http" || pu.Scheme == "https") && pu.Host != "":
+		spec.DefaultURL = pu.Scheme + "://" + pu.Host
+		spec.APIPrefix = apiMountPrefix(pu.EscapedPath())
+	case pu.Scheme == "" && pu.Host == "":
+		spec.APIPrefix = apiMountPrefix(pu.EscapedPath())
+	}
+	return nil
+}
 
-	paths, _ := doc["paths"].(map[string]any)
-	if len(paths) == 0 {
-		return spec, fmt.Errorf("the OpenAPI document has no paths")
+func oaAddPathOps(doc map[string]any, path string, raw any, o oaModelOptions, spec *cliSpec, seen, goSeen map[string]string) error {
+	item, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("path %s: want an object, got %T", path, raw)
 	}
-	pathKeys := make([]string, 0, len(paths))
-	for p := range paths {
-		pathKeys = append(pathKeys, p)
+	item, err := oaResolve(doc, item)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	sort.Strings(pathKeys)
+	baseParams, _ := item["parameters"].([]any)
+	for _, m := range oaMethods {
+		v, present := item[m]
+		if !present {
+			continue
+		}
+		if err := oaAddOneOp(doc, path, m, v, baseParams, o, spec, seen, goSeen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	seen := map[string]string{}
-	goSeen := map[string]string{}
-	for _, p := range pathKeys {
-		item, ok := paths[p].(map[string]any)
-		if !ok {
-			return spec, fmt.Errorf("path %s: want an object, got %T", p, paths[p])
-		}
-		item, err := oaResolve(doc, item)
-		if err != nil {
-			return spec, fmt.Errorf("%s: %w", p, err)
-		}
-		baseParams, _ := item["parameters"].([]any)
-		for _, m := range oaMethods {
-			v, present := item[m]
-			if !present {
-				continue
-			}
-			opNode, ok := v.(map[string]any)
-			if !ok {
-				return spec, fmt.Errorf("%s %s: want an object, got %T", strings.ToUpper(m), p, v)
-			}
-			where := strings.ToUpper(m) + " " + p
-			op, err := oaBuildOp(doc, opNode, baseParams, strings.ToUpper(m), p, o.CLI)
-			if err == nil {
-				err = oaOpAuth(doc, opNode, spec, &op)
-			}
-			if err != nil {
-				return spec, fmt.Errorf("%s: %w", where, err)
-			}
-			if prev, dup := seen[op.Command]; dup {
-				return spec, fmt.Errorf("%s: operationId %q maps to command %q, already used by %s; operationIds must be unique (no auto-renaming)", where, op.ID, op.Command, prev)
-			}
-			if o.CLI && oaReservedCommands[op.Command] {
-				return spec, fmt.Errorf("%s: operationId %q maps to reserved command %q; rename the operation", where, op.ID, op.Command)
-			}
-			if prev, dup := goSeen[op.GoName]; dup {
-				return spec, fmt.Errorf("%s: operationId %q and %s both derive the Go name %s, and the generated code would declare it twice; rename one operation", where, op.ID, prev, op.GoName)
-			}
-			seen[op.Command] = where
-			goSeen[op.GoName] = fmt.Sprintf("operationId %q (%s)", op.ID, where)
-			spec.Ops = append(spec.Ops, op)
-		}
+func oaAddOneOp(doc map[string]any, path, method string, raw any, baseParams []any, o oaModelOptions, spec *cliSpec, seen, goSeen map[string]string) error {
+	upper := strings.ToUpper(method)
+	opNode, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s %s: want an object, got %T", upper, path, raw)
 	}
-	sort.Slice(spec.Ops, func(i, j int) bool { return spec.Ops[i].Command < spec.Ops[j].Command })
-	return spec, nil
+	where := upper + " " + path
+	op, err := oaBuildOp(doc, opNode, baseParams, upper, path, o.CLI)
+	if err == nil {
+		err = oaOpAuth(doc, opNode, *spec, &op)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	if prev, dup := seen[op.Command]; dup {
+		return fmt.Errorf("%s: operationId %q maps to command %q, already used by %s; operationIds must be unique (no auto-renaming)", where, op.ID, op.Command, prev)
+	}
+	if o.CLI && oaReservedCommands[op.Command] {
+		return fmt.Errorf("%s: operationId %q maps to reserved command %q; rename the operation", where, op.ID, op.Command)
+	}
+	if prev, dup := goSeen[op.GoName]; dup {
+		return fmt.Errorf("%s: operationId %q and %s both derive the Go name %s, and the generated code would declare it twice; rename one operation", where, op.ID, prev, op.GoName)
+	}
+	seen[op.Command] = where
+	goSeen[op.GoName] = fmt.Sprintf("operationId %q (%s)", op.ID, where)
+	spec.Ops = append(spec.Ops, op)
+	return nil
 }
 
 func oaSecurity(doc map[string]any, spec *cliSpec) error {
@@ -704,11 +749,7 @@ func oaSecurity(doc map[string]any, spec *cliSpec) error {
 	if len(schemes) == 0 {
 		return nil
 	}
-	names := make([]string, 0, len(schemes))
-	for n := range schemes {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(schemes))
 	var unsupported []string
 	for _, n := range names {
 		s, ok := schemes[n].(map[string]any)
@@ -788,282 +829,374 @@ func oaOpAuth(doc, opNode map[string]any, spec cliSpec, op *cliOp) error {
 	return nil
 }
 
+type oaOpBuilder struct {
+	root, opNode map[string]any
+	method, path string
+	cli          bool
+	op           cliOp
+	flagSeen     map[string]string
+}
+
 func oaBuildOp(root, opNode map[string]any, baseParams []any, method, path string, cli bool) (cliOp, error) {
 	id, _ := opNode["operationId"].(string)
 	if id == "" {
 		return cliOp{}, fmt.Errorf("missing operationId; every operation needs one (no auto-naming)")
 	}
-	op := cliOp{
-		ID:           id,
-		GoName:       oaGoName(id),
-		Command:      oaKebab(id),
-		Method:       method,
-		PathTemplate: path,
-		node:         opNode,
+	b := &oaOpBuilder{
+		root: root, opNode: opNode, method: method, path: path, cli: cli,
+		flagSeen: map[string]string{},
+		op: cliOp{
+			ID: id, GoName: oaGoName(id), Command: oaKebab(id),
+			Method: method, PathTemplate: path, node: opNode,
+		},
 	}
-	if !oaValidIdent(op.GoName) || !oaValidFlag(op.Command) {
-		return op, fmt.Errorf("operationId %q does not derive a usable %s name (letters, digits, - and _ only, not digit-led); rename the operation", id, oaWord(cli, "command", "method"))
+	if err := b.initSummary(); err != nil {
+		return b.op, err
 	}
-	summary := method + " " + path
-	if s, ok := opNode["summary"].(string); ok && s != "" {
+	if err := b.parseParams(baseParams); err != nil {
+		return b.op, err
+	}
+	if err := b.verifyPlaceholders(); err != nil {
+		return b.op, err
+	}
+	if err := b.parseRequestBody(); err != nil {
+		return b.op, err
+	}
+	return b.op, nil
+}
+
+func (b *oaOpBuilder) initSummary() error {
+	if !oaValidIdent(b.op.GoName) || !oaValidFlag(b.op.Command) {
+		return fmt.Errorf("operationId %q does not derive a usable %s name (letters, digits, - and _ only, not digit-led); rename the operation", b.op.ID, oaWord(b.cli, "command", "method"))
+	}
+	summary := b.method + " " + b.path
+	if s, ok := b.opNode["summary"].(string); ok && s != "" {
 		summary = s
 	}
-	if cli && strings.ContainsFunc(summary, func(r rune) bool {
+	if b.cli && strings.ContainsFunc(summary, func(r rune) bool {
 		return (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f || textsafe.IsC1(r)
 	}) {
-		return op, fmt.Errorf("operation %q has a summary carrying terminal-control bytes (ESC, CR, BEL or another C0/DEL, or the 8-bit C1 forms U+0080–U+009F): summaries are printed verbatim in the generated CLI's help output. Remove them from the spec", id)
+		return fmt.Errorf("operation %q has a summary carrying terminal-control bytes (ESC, CR, BEL or another C0/DEL, or the 8-bit C1 forms U+0080–U+009F): summaries are printed verbatim in the generated CLI's help output. Remove them from the spec", b.op.ID)
 	}
-	op.Summary = summary
+	b.op.Summary = summary
+	return nil
+}
 
-	flagSeen := map[string]string{}
-	claim := func(flag, owner string) error {
-		if !cli {
-			return nil
-		}
-		if !oaValidFlag(flag) {
-			return fmt.Errorf("%s derives flag --%s, which is not a usable flag name (lowercase letters, digits, dashes); rename it in the spec (no auto-renaming)", owner, flag)
-		}
-		if oaReservedFlags[flag] {
-			return fmt.Errorf("%s derives flag --%s, which the CLI reserves; rename it in the spec (no auto-renaming)", owner, flag)
-		}
-		if prev, dup := flagSeen[flag]; dup {
-			return fmt.Errorf("%s derives flag --%s, already taken by %s (no auto-renaming)", owner, flag, prev)
-		}
-		flagSeen[flag] = owner
+func (b *oaOpBuilder) claimFlag(flag, owner string) error {
+	if !b.cli {
 		return nil
 	}
+	if !oaValidFlag(flag) {
+		return fmt.Errorf("%s derives flag --%s, which is not a usable flag name (lowercase letters, digits, dashes); rename it in the spec (no auto-renaming)", owner, flag)
+	}
+	if oaReservedFlags[flag] {
+		return fmt.Errorf("%s derives flag --%s, which the CLI reserves; rename it in the spec (no auto-renaming)", owner, flag)
+	}
+	if prev, dup := b.flagSeen[flag]; dup {
+		return fmt.Errorf("%s derives flag --%s, already taken by %s (no auto-renaming)", owner, flag, prev)
+	}
+	b.flagSeen[flag] = owner
+	return nil
+}
 
-	var params []map[string]any
-	at := map[[2]string]int{}
-	resolveAll := func(list []any, override bool) error {
-		for _, raw := range list {
-			pm, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			pm, err := oaResolve(root, pm)
-			if err != nil {
-				return err
-			}
-			name, _ := pm["name"].(string)
-			in, _ := pm["in"].(string)
-			key := [2]string{name, in}
-			if i, ok := at[key]; ok && override {
-				params[i] = pm
-				delete(at, key)
-				continue
-			}
-			if !override {
-				at[key] = len(params)
-			}
-			params = append(params, pm)
-		}
-		return nil
-	}
-	if err := resolveAll(baseParams, false); err != nil {
-		return op, err
-	}
-	own, _ := opNode["parameters"].([]any)
-	if err := resolveAll(own, true); err != nil {
-		return op, err
+func (b *oaOpBuilder) parseParams(baseParams []any) error {
+	params, err := b.collectParams(baseParams)
+	if err != nil {
+		return err
 	}
 	for _, pm := range params {
-		name, _ := pm["name"].(string)
-		in, _ := pm["in"].(string)
-		if name == "" {
-			continue
-		}
-		if in == "cookie" {
-			return op, fmt.Errorf("cookie parameter %q is not supported", name)
-		}
-		if in != "path" && in != "query" && in != "header" {
-			return op, fmt.Errorf("parameter %q has in %q; %s sends path, query or header parameters", name, in, oaWord(cli, "the CLI", "the SDK"))
-		}
-		schema, _ := pm["schema"].(map[string]any)
-		if schema != nil {
-			resolved, err := oaResolve(root, schema)
-			if err != nil {
-				return op, err
-			}
-			schema = resolved
-		}
-		goType, repeated, ok := oaGoType(orEmpty(schema))
-		if !ok {
-			for _, union := range []string{"oneOf", "anyOf"} {
-				if _, present := schema[union]; present {
-					return op, fmt.Errorf("parameter %q has an unsupported %s union; only one non-null scalar branch %s", name, union, oaWord(cli, "maps to a flag", "is a parameter value"))
-				}
-			}
-			return op, fmt.Errorf("parameter %q has a non-scalar schema; only scalars and arrays of strings %s", name, oaWord(cli, "map to flags", "are sent as parameters"))
-		}
-		if repeated {
-			if in == "path" {
-				return op, fmt.Errorf("path parameter %q is an array; a path segment is one value", name)
-			}
-			if goType != "string" {
-				return op, fmt.Errorf("parameter %q is an array of %s; only arrays of strings %s", name, goType, oaWord(cli, "map to repeatable flags", "are sent as repeated parameters"))
-			}
-		}
-		joined, err := oaParamJoined(pm, name, in, repeated)
-		if err != nil {
-			return op, err
-		}
-		required, _ := pm["required"].(bool)
-		desc, _ := pm["description"].(string)
-		desc = strings.Join(strings.Fields(desc), " ")
-		if cli && strings.ContainsFunc(desc, func(r rune) bool { return isControlByte(r) || textsafe.IsC1(r) }) {
-			return op, fmt.Errorf("parameter %q has a description carrying terminal-control bytes: descriptions are printed verbatim in the generated CLI's help output. Remove them from the spec", name)
-		}
-		cp := cliOpParam{
-			Name: name, Flag: oaKebab(name), GoType: goType,
-			Required: required || in == "path", Repeated: repeated, Joined: joined, In: in,
-			Description: desc,
-		}
-		if err := claim(cp.Flag, "parameter "+name); err != nil {
-			return op, err
-		}
-		switch in {
-		case "path":
-			op.PathParams = append(op.PathParams, cp)
-		case "query":
-			op.QueryParams = append(op.QueryParams, cp)
-		case "header":
-			if !httpguts.ValidHeaderFieldName(name) {
-				return op, fmt.Errorf("header parameter %q is not a plain header name", name)
-			}
-			op.HeaderParams = append(op.HeaderParams, cp)
+		if err := b.addParam(pm); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
+func (b *oaOpBuilder) collectParams(baseParams []any) ([]map[string]any, error) {
+	var params []map[string]any
+	at := map[[2]string]int{}
+	for _, raw := range baseParams {
+		pm, err := b.resolveParamEntry(raw)
+		if err != nil {
+			return nil, err
+		}
+		if pm == nil {
+			continue
+		}
+		at[oaParamKey(pm)] = len(params)
+		params = append(params, pm)
+	}
+	own, _ := b.opNode["parameters"].([]any)
+	for _, raw := range own {
+		pm, err := b.resolveParamEntry(raw)
+		if err != nil {
+			return nil, err
+		}
+		if pm == nil {
+			continue
+		}
+		key := oaParamKey(pm)
+		if i, ok := at[key]; ok {
+			params[i] = pm
+			delete(at, key)
+			continue
+		}
+		params = append(params, pm)
+	}
+	return params, nil
+}
+
+func (b *oaOpBuilder) resolveParamEntry(raw any) (map[string]any, error) {
+	pm, ok := raw.(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	return oaResolve(b.root, pm)
+}
+
+func oaParamKey(pm map[string]any) [2]string {
+	name, _ := pm["name"].(string)
+	in, _ := pm["in"].(string)
+	return [2]string{name, in}
+}
+
+func (b *oaOpBuilder) resolveParamSchema(pm map[string]any, name, in string) (goType string, repeated bool, err error) {
+	schema, _ := pm["schema"].(map[string]any)
+	if schema != nil {
+		if schema, err = oaResolve(b.root, schema); err != nil {
+			return "", false, err
+		}
+	}
+	goType, repeated, ok := oaGoType(orEmpty(schema))
+	if !ok {
+		for _, union := range []string{"oneOf", "anyOf"} {
+			if _, present := schema[union]; present {
+				return "", false, fmt.Errorf("parameter %q has an unsupported %s union; only one non-null scalar branch %s", name, union, oaWord(b.cli, "maps to a flag", "is a parameter value"))
+			}
+		}
+		return "", false, fmt.Errorf("parameter %q has a non-scalar schema; only scalars and arrays of strings %s", name, oaWord(b.cli, "map to flags", "are sent as parameters"))
+	}
+	if repeated && in == "path" {
+		return "", false, fmt.Errorf("path parameter %q is an array; a path segment is one value", name)
+	}
+	if repeated && goType != "string" {
+		return "", false, fmt.Errorf("parameter %q is an array of %s; only arrays of strings %s", name, goType, oaWord(b.cli, "map to repeatable flags", "are sent as repeated parameters"))
+	}
+	return goType, repeated, nil
+}
+
+func (b *oaOpBuilder) addParam(pm map[string]any) error {
+	name, _ := pm["name"].(string)
+	in, _ := pm["in"].(string)
+	if name == "" {
+		return nil
+	}
+	if in == "cookie" {
+		return fmt.Errorf("cookie parameter %q is not supported", name)
+	}
+	if in != "path" && in != "query" && in != "header" {
+		return fmt.Errorf("parameter %q has in %q; %s sends path, query or header parameters", name, in, oaWord(b.cli, "the CLI", "the SDK"))
+	}
+	goType, repeated, err := b.resolveParamSchema(pm, name, in)
+	if err != nil {
+		return err
+	}
+	joined, err := oaParamJoined(pm, name, in, repeated)
+	if err != nil {
+		return err
+	}
+	required, _ := pm["required"].(bool)
+	desc, _ := pm["description"].(string)
+	desc = strings.Join(strings.Fields(desc), " ")
+	if b.cli && strings.ContainsFunc(desc, func(r rune) bool { return isControlByte(r) || textsafe.IsC1(r) }) {
+		return fmt.Errorf("parameter %q has a description carrying terminal-control bytes: descriptions are printed verbatim in the generated CLI's help output. Remove them from the spec", name)
+	}
+	cp := cliOpParam{
+		Name: name, Flag: oaKebab(name), GoType: goType,
+		Required: required || in == "path", Repeated: repeated, Joined: joined, In: in,
+		Description: desc,
+	}
+	if err := b.claimFlag(cp.Flag, "parameter "+name); err != nil {
+		return err
+	}
+	switch in {
+	case "path":
+		b.op.PathParams = append(b.op.PathParams, cp)
+	case "query":
+		b.op.QueryParams = append(b.op.QueryParams, cp)
+	case "header":
+		if !httpguts.ValidHeaderFieldName(name) {
+			return fmt.Errorf("header parameter %q is not a plain header name", name)
+		}
+		b.op.HeaderParams = append(b.op.HeaderParams, cp)
+	}
+	return nil
+}
+
+func (b *oaOpBuilder) verifyPlaceholders() error {
 	placeholders := map[string]bool{}
-	rest := path
-	for {
+	for rest := b.path; ; {
 		open := strings.Index(rest, "{")
 		if open < 0 {
 			break
 		}
 		closing := strings.Index(rest[open:], "}")
 		if closing < 0 {
-			return op, fmt.Errorf("path template %q has an unclosed '{'", path)
+			return fmt.Errorf("path template %q has an unclosed '{'", b.path)
 		}
 		placeholders[rest[open+1:open+closing]] = true
 		rest = rest[open+closing+1:]
 	}
-	for _, p := range op.PathParams {
+	for _, p := range b.op.PathParams {
 		if !placeholders[p.Name] {
-			return op, fmt.Errorf("path parameter %q has no {%s} placeholder in %q", p.Name, p.Name, path)
+			return fmt.Errorf("path parameter %q has no {%s} placeholder in %q", p.Name, p.Name, b.path)
 		}
 		delete(placeholders, p.Name)
 	}
 	for ph := range placeholders {
-		return op, fmt.Errorf("path template %q has placeholder {%s} with no declared path parameter", path, ph)
+		return fmt.Errorf("path template %q has placeholder {%s} with no declared path parameter", b.path, ph)
 	}
+	return nil
+}
 
-	if bodyNode, has := opNode["requestBody"]; has {
-		body, ok := bodyNode.(map[string]any)
-		if !ok {
-			return op, fmt.Errorf("operation %s %s: requestBody must be an object, got %T", strings.ToUpper(method), path, bodyNode)
-		}
-		body, err := oaResolve(root, body)
-		if err != nil {
-			return op, err
-		}
-		if v, set := body["required"]; set {
-			if op.BodyRequired, ok = v.(bool); !ok {
-				return op, fmt.Errorf("operation %s %s: requestBody.required must be a boolean, got %T", strings.ToUpper(method), path, v)
-			}
-		}
-		var content map[string]any
-		if v, set := body["content"]; set {
-			if content, ok = v.(map[string]any); !ok {
-				return op, fmt.Errorf("operation %s %s: requestBody.content must be an object, got %T", strings.ToUpper(method), path, v)
-			}
-		}
-		if jsonMedia, ok := content["application/json"].(map[string]any); ok {
-			schema, _ := jsonMedia["schema"].(map[string]any)
-			if schema != nil {
-				schema, err = oaResolve(root, schema)
-				if err != nil {
-					return op, err
-				}
-			}
-			op.BodyKind = "raw"
-			op.BodyContentType = "application/json"
-			if t, _ := orEmpty(schema)["type"].(string); t == "object" || orEmpty(schema)["properties"] != nil {
-				op.BodyKind = "json"
-				props, _ := orEmpty(schema)["properties"].(map[string]any)
-				requiredSet := map[string]bool{}
-				if rq, ok := orEmpty(schema)["required"].([]any); ok {
-					for _, r := range rq {
-						if rs, ok := r.(string); ok {
-							requiredSet[rs] = true
-						}
-					}
-				}
-				propNames := make([]string, 0, len(props))
-				for n := range props {
-					propNames = append(propNames, n)
-				}
-				sort.Strings(propNames)
-				for _, n := range propNames {
-					ps, _ := props[n].(map[string]any)
-					ps, err = oaResolve(root, orEmpty(ps))
-					if err != nil {
-						return op, err
-					}
-					goType, repeated, ok := oaGoType(ps)
-					if !ok || repeated {
-						continue
-					}
-					if slices.ContainsFunc(op.PathParams, func(p cliOpParam) bool { return p.Name == n }) {
-						continue
-					}
-					f := cliOpBodyField{Wire: n, Flag: oaKebab(n), GoType: goType, Required: requiredSet[n]}
-					if _, taken := flagSeen[f.Flag]; taken || !oaValidFlag(f.Flag) || oaReservedFlags[f.Flag] {
-						continue
-					}
-					flagSeen[f.Flag] = "body field " + n
-					op.BodyFields = append(op.BodyFields, f)
-				}
-			}
-		} else {
-			types := slices.Sorted(maps.Keys(content))
-			if i := slices.Index(types, "application/octet-stream"); i > 0 {
-				copy(types[1:i+1], types[:i])
-				types[0] = "application/octet-stream"
-			}
-			for _, ct := range types {
-				base := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
-				if strings.HasPrefix(base, "multipart/") || base == "application/x-www-form-urlencoded" {
-					continue
-				}
-				mm, _ := content[ct].(map[string]any)
-				schema, _ := orEmpty(mm)["schema"].(map[string]any)
-				schema, err = oaResolve(root, orEmpty(schema))
-				if err != nil {
-					return op, err
-				}
-				format, _ := orEmpty(schema)["format"].(string)
-				if ct == "application/octet-stream" || format == "binary" {
-					if strings.ContainsFunc(ct, func(r rune) bool { return isControlByte(r) || textsafe.IsC1(r) }) {
-						return op, fmt.Errorf("request body content type %q carries control bytes: it is %s. Remove them from the spec", ct, oaWord(cli, "printed in the generated CLI's help output and sent as a header", "sent as a header"))
-					}
-					if _, _, err := mime.ParseMediaType(ct); err != nil || !strings.Contains(ct, "/") {
-						return op, fmt.Errorf("request body content type %q is not a media type (type/subtype)", ct)
-					}
-					op.BodyKind = "binary"
-					op.BodyContentType = ct
-					break
-				}
-			}
-			if op.BodyKind == "" && len(content) > 0 {
-				return op, fmt.Errorf("request body offers %s; %s", strings.Join(slices.Sorted(maps.Keys(content)), ", "), oaWord(cli,
-					"supported are application/json and binary (application/octet-stream / format: binary)",
-					"the SDK sends application/json and binary (application/octet-stream / format: binary) bodies"))
-			}
+func (b *oaOpBuilder) parseRequestBody() error {
+	bodyNode, has := b.opNode["requestBody"]
+	if !has {
+		return nil
+	}
+	body, ok := bodyNode.(map[string]any)
+	if !ok {
+		return fmt.Errorf("operation %s %s: requestBody must be an object, got %T", strings.ToUpper(b.method), b.path, bodyNode)
+	}
+	body, err := oaResolve(b.root, body)
+	if err != nil {
+		return err
+	}
+	if v, set := body["required"]; set {
+		if b.op.BodyRequired, ok = v.(bool); !ok {
+			return fmt.Errorf("operation %s %s: requestBody.required must be a boolean, got %T", strings.ToUpper(b.method), b.path, v)
 		}
 	}
-	return op, nil
+	var content map[string]any
+	if v, set := body["content"]; set {
+		if content, ok = v.(map[string]any); !ok {
+			return fmt.Errorf("operation %s %s: requestBody.content must be an object, got %T", strings.ToUpper(b.method), b.path, v)
+		}
+	}
+	if jsonMedia, ok := content["application/json"].(map[string]any); ok {
+		return b.parseJSONBody(jsonMedia)
+	}
+	return b.parseBinaryBody(content)
+}
+
+func (b *oaOpBuilder) parseJSONBody(jsonMedia map[string]any) error {
+	schema, _ := jsonMedia["schema"].(map[string]any)
+	if schema != nil {
+		var err error
+		if schema, err = oaResolve(b.root, schema); err != nil {
+			return err
+		}
+	}
+	b.op.BodyKind = "raw"
+	b.op.BodyContentType = "application/json"
+	s := orEmpty(schema)
+	if t, _ := s["type"].(string); t != "object" && s["properties"] == nil {
+		return nil
+	}
+	b.op.BodyKind = "json"
+	props, _ := s["properties"].(map[string]any)
+	requiredSet := oaRequiredSet(s["required"])
+	for _, n := range slices.Sorted(maps.Keys(props)) {
+		if err := b.addJSONBodyField(n, props[n], requiredSet[n]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func oaRequiredSet(raw any) map[string]bool {
+	out := map[string]bool{}
+	rq, _ := raw.([]any)
+	for _, r := range rq {
+		if rs, ok := r.(string); ok {
+			out[rs] = true
+		}
+	}
+	return out
+}
+
+func (b *oaOpBuilder) addJSONBodyField(name string, raw any, required bool) error {
+	var ps map[string]any
+	if m, ok := raw.(map[string]any); ok {
+		ps = m
+	}
+	ps, err := oaResolve(b.root, orEmpty(ps))
+	if err != nil {
+		return err
+	}
+	goType, repeated, ok := oaGoType(ps)
+	if !ok || repeated {
+		return nil
+	}
+	if slices.ContainsFunc(b.op.PathParams, func(p cliOpParam) bool { return p.Name == name }) {
+		return nil
+	}
+	f := cliOpBodyField{Wire: name, Flag: oaKebab(name), GoType: goType, Required: required}
+	if _, taken := b.flagSeen[f.Flag]; taken || !oaValidFlag(f.Flag) || oaReservedFlags[f.Flag] {
+		return nil
+	}
+	b.flagSeen[f.Flag] = "body field " + name
+	b.op.BodyFields = append(b.op.BodyFields, f)
+	return nil
+}
+
+func (b *oaOpBuilder) parseBinaryBody(content map[string]any) error {
+	types := slices.Sorted(maps.Keys(content))
+	if i := slices.Index(types, "application/octet-stream"); i > 0 {
+		copy(types[1:i+1], types[:i])
+		types[0] = "application/octet-stream"
+	}
+	for _, ct := range types {
+		ok, err := b.tryBinaryContentType(ct, content[ct])
+		if err != nil || ok {
+			return err
+		}
+	}
+	if b.op.BodyKind == "" && len(content) > 0 {
+		return fmt.Errorf("request body offers %s; %s", strings.Join(slices.Sorted(maps.Keys(content)), ", "), oaWord(b.cli,
+			"supported are application/json and binary (application/octet-stream / format: binary)",
+			"the SDK sends application/json and binary (application/octet-stream / format: binary) bodies"))
+	}
+	return nil
+}
+
+func (b *oaOpBuilder) tryBinaryContentType(ct string, raw any) (bool, error) {
+	base := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	if strings.HasPrefix(base, "multipart/") || base == "application/x-www-form-urlencoded" {
+		return false, nil
+	}
+	var mm map[string]any
+	if m, ok := raw.(map[string]any); ok {
+		mm = m
+	}
+	schema, _ := orEmpty(mm)["schema"].(map[string]any)
+	schema, err := oaResolve(b.root, orEmpty(schema))
+	if err != nil {
+		return false, err
+	}
+	format, _ := orEmpty(schema)["format"].(string)
+	if ct != "application/octet-stream" && format != "binary" {
+		return false, nil
+	}
+	if strings.ContainsFunc(ct, func(r rune) bool { return isControlByte(r) || textsafe.IsC1(r) }) {
+		return false, fmt.Errorf("request body content type %q carries control bytes: it is %s. Remove them from the spec", ct, oaWord(b.cli, "printed in the generated CLI's help output and sent as a header", "sent as a header"))
+	}
+	if _, _, err := mime.ParseMediaType(ct); err != nil || !strings.Contains(ct, "/") {
+		return false, fmt.Errorf("request body content type %q is not a media type (type/subtype)", ct)
+	}
+	b.op.BodyKind = "binary"
+	b.op.BodyContentType = ct
+	return true, nil
 }
 
 func oaWord(cli bool, forCLI, forSDK string) string {

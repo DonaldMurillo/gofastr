@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -18,8 +16,4 @@ func InlineCodeDanger(text string) render.HTML {
 		map[string]string{"class": "fui-code fui-code--danger"}, render.Text(text)))
 }
 
-var inlineCodeStyle = registry.LazyStyle{Name: "ui-code", CSS: inlineCodeCSS}
-
-func inlineCodeCSS(_ style.Theme) string {
-	return staticCSS("inlineCode.css")
-}
+var inlineCodeStyle = registerStaticCSS("ui-code", "inlineCode.css")

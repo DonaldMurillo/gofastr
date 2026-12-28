@@ -5,7 +5,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -48,11 +47,9 @@ type StepRailConfig struct {
 
 var stepRailClasses = lazyClasses{fn: func() headless.Classes {
 	return headless.Classes{
-		headless.PartRoot:    "fui-step-rail__list",
-		headless.PartStep:    "fui-step-rail__item",
-		headless.PartStepRow: "fui-step-rail__link",
-		headless.PartMarker:  "fui-step-rail__num",
-		headless.PartLabel:   "fui-step-rail__label",
+		headless.PartRoot: "fui-step-rail__list", headless.PartStep: "fui-step-rail__item",
+		headless.PartStepRow: "fui-step-rail__link", headless.PartMarker: "fui-step-rail__num",
+		headless.PartLabel: "fui-step-rail__label",
 	}
 }}
 
@@ -129,8 +126,4 @@ func StepRail(cfg StepRailConfig) render.HTML {
 	return stepRailStyle.WrapHTML(render.Tag("aside", attrs, body...))
 }
 
-var stepRailStyle = registry.LazyStyle{Name: "ui-step-rail", CSS: stepRailCSS}
-
-func stepRailCSS(_ style.Theme) string {
-	return staticCSS("stepRail.css")
-}
+var stepRailStyle = registerStaticCSS("ui-step-rail", "stepRail.css")

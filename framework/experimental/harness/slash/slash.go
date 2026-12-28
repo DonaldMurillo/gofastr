@@ -8,98 +8,71 @@ import (
 
 // Cmd is a parsed command: "/skills:foo a b" has Namespace "skills", Name "foo", Args [a b]; "/help" is a built-in.
 type Cmd struct {
-	IsBuiltin bool
-	Namespace string
-	Name      string
-	Args      []string
-	Raw       string
+	IsBuiltin            bool
+	Namespace, Name, Raw string
+	Args                 []string
 }
 
 // Parse parses "/[namespace:]name args..." with double-quoted args and \\, \", \n, \t escapes; ErrNotSlashCommand without a leading "/".
 func Parse(input string) (Cmd, error) {
-	if !strings.HasPrefix(input, "/") {
+	body, ok := strings.CutPrefix(input, "/")
+	if !ok {
 		return Cmd{}, ErrNotSlashCommand
 	}
-	body := strings.TrimPrefix(input, "/")
 	if body == "" {
 		return Cmd{}, errors.New("slash: empty command")
 	}
-	head, rest := splitHead(body)
+	head, rest := body, ""
+	if i := strings.IndexAny(body, " \t"); i >= 0 {
+		head, rest = body[:i], strings.TrimLeft(body[i:], " \t")
+	}
 	c := Cmd{Raw: input, Args: splitArgs(rest)}
-	if before, after, ok := strings.Cut(head, ":"); ok {
-		c.Namespace = before
-		c.Name = after
-		if c.Name == "" {
-			return Cmd{}, fmt.Errorf("slash: missing name after %q:", c.Namespace)
+	if ns, name, hasColon := strings.Cut(head, ":"); hasColon {
+		if name == "" {
+			return Cmd{}, fmt.Errorf("slash: missing name after %q:", ns)
 		}
+		c.Namespace, c.Name = ns, name
 	} else {
-		c.Name = head
-		c.IsBuiltin = true
+		c.Name, c.IsBuiltin = head, true
 	}
 	return c, nil
 }
 
-func splitHead(s string) (head, rest string) {
-	for i, r := range s {
-		if r == ' ' || r == '\t' {
-			return s[:i], strings.TrimLeft(s[i:], " \t")
-		}
-	}
-	return s, ""
-}
+var slashEsc = map[byte]byte{'n': '\n', 't': '\t'}
 
 func splitArgs(s string) []string {
 	var out []string
 	var cur strings.Builder
 	inQuote := false
-	i := 0
-	for i < len(s) {
-		c := s[i]
-		if c == '\\' && i+1 < len(s) {
-			next := s[i+1]
-			switch next {
-			case '\\':
-				cur.WriteByte('\\')
-			case '"':
-				cur.WriteByte('"')
-			case 'n':
-				cur.WriteByte('\n')
-			case 't':
-				cur.WriteByte('\t')
-			default:
-				cur.WriteByte(next)
-			}
-			i += 2
-			continue
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
 		}
-		if c == '"' {
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s):
+			i++
+			ch := s[i]
+			if repl, ok := slashEsc[ch]; ok {
+				ch = repl
+			}
+			cur.WriteByte(ch)
+		case c == '"':
 			inQuote = !inQuote
-			i++
-			continue
+		case !inQuote && (c == ' ' || c == '\t'):
+			flush()
+		default:
+			cur.WriteByte(c)
 		}
-		if !inQuote && (c == ' ' || c == '\t') {
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-				cur.Reset()
-			}
-			i++
-			continue
-		}
-		cur.WriteByte(c)
-		i++
 	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
+	flush()
 	return out
 }
 
 // Builtin describes one built-in command.
-type Builtin struct {
-	Name        string
-	Description string
-	ArgsHelp    string
-}
+type Builtin struct{ Name, Description, ArgsHelp string }
 
 // AllBuiltins returns the built-in command catalog clients list; the handlers live elsewhere.
 func AllBuiltins() []Builtin {
@@ -119,13 +92,12 @@ func AllBuiltins() []Builtin {
 
 // AllNamespaces returns the namespaces reserved by the harness.
 func AllNamespaces() []string {
-	return []string{
-		"skills", "agents", "profiles", "sessions", "mcp", "permissions",
-	}
+	return []string{"skills", "agents", "profiles", "sessions", "mcp", "permissions"}
 }
 
-// ErrNotSlashCommand is returned by Parse for input without a leading "/".
-var ErrNotSlashCommand = errors.New("slash: not a slash command")
-
-// ErrUnknownNamespace reports a namespace nothing has claimed.
-var ErrUnknownNamespace = errors.New("slash: unknown namespace")
+var (
+	// ErrNotSlashCommand is returned by Parse for input without a leading "/".
+	ErrNotSlashCommand = errors.New("slash: not a slash command")
+	// ErrUnknownNamespace reports a namespace nothing has claimed.
+	ErrUnknownNamespace = errors.New("slash: unknown namespace")
+)
