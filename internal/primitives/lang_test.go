@@ -4151,3 +4151,68 @@ export class API {
 		},
 	)
 }
+
+func TestPythonPublicSlotDeclarations(t *testing.T) {
+	py := PythonAdapter()
+	inlineBase := []byte("class Options: __slots__ = ('host',)\n")
+	assertAPISurfaceCases(t, py, inlineBase,
+		[]apiSurfaceCase{
+			{"inline-slots-tuple", "('host',)", "('port',)"},
+		},
+		nil,
+	)
+
+	base := []byte(`_MOD_SLOTS = ('host',)
+_UNUSED_MOD = ('ignored',)
+
+class _Base:
+    __slots__ = ('base_host',)
+
+class Options:
+    __slots__ = ('host',)
+    __match_args__ = ('host',)
+    _unused = 1
+    _internal: int = 2
+
+class AnnotatedOptions:
+    __slots__: tuple[str, ...] = ('alpha',)
+
+class ModSlotted:
+    __slots__ = _MOD_SLOTS
+
+class ClassLocalSlotted:
+    _cls_slots = ('a',)
+    _ignored_cls = ('z',)
+    __slots__ = (*_cls_slots, 'c')
+
+class Sub(_Base):
+    __slots__ = ('port',)
+
+class AugSlotted:
+    __slots__ = ['x']
+    __slots__ += ['y']
+`)
+	assertAPISurfaceCases(t, py, base,
+		[]apiSurfaceCase{
+			{"multiline-slots", "__slots__ = ('host',)", "__slots__ = ('port',)"},
+			{"match-args", "__match_args__ = ('host',)", "__match_args__ = ('port',)"},
+			{"annotated-slots", "('alpha',)", "('beta',)"},
+			{"module-slot-dep", "_MOD_SLOTS = ('host',)", "_MOD_SLOTS = ('port',)"},
+			{"class-local-slot-dep", "_cls_slots = ('a',)", "_cls_slots = ('b',)"},
+			{"private-base-slots", "('base_host',)", "('base_port',)"},
+			{"augmented-slots", "__slots__ += ['y']", "__slots__ += ['z']"},
+		},
+		[]apiSurfaceCase{
+			{"unreferenced-class-priv", "_unused = 1", "_unused = 2"},
+			{"unreferenced-class-priv-annot", "_internal: int = 2", "_internal: str = 'x'"},
+			{"unreferenced-class-local-tuple", "_ignored_cls = ('z',)", "_ignored_cls = ('w',)"},
+			{"unreferenced-module-priv", "_UNUSED_MOD = ('ignored',)", "_UNUSED_MOD = ('other',)"},
+		},
+	)
+
+	sfBefore, ok1 := py.APISurface(TriggerStructField, inlineBase)
+	sfAfter, ok2 := py.APISurface(TriggerStructField, []byte("class Options: __slots__ = ('port',)\n"))
+	if !ok1 || !ok2 || sfBefore == sfAfter {
+		t.Fatalf("expected struct_field_changed surface to detect __slots__ edit: before=%q after=%q", sfBefore, sfAfter)
+	}
+}

@@ -3668,6 +3668,7 @@ var (
 	rePyField         = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=#]+)`)
 	rePyPubVar        = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*|__all__)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
 	rePyDunderAllAug  = regexp.MustCompile(`^__all__\s*(?:\+=|\.(?:append|extend)\s*\()`)
+	rePySlotsAug      = regexp.MustCompile(`^__slots__\s*(?:\+=|\.(?:append|extend)\s*\()`)
 	rePyPrivVar       = regexp.MustCompile(`^(_[A-Za-z0-9_]*)\s*(?::[^=]+(?:=.*)?|=(?:[^=].*|$))`)
 	rePyTypeAliasHead = regexp.MustCompile(`^type\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	rePyFromImport    = regexp.MustCompile(`^\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.+)$`)
@@ -4194,6 +4195,7 @@ func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []
 		aliases[name] = "typing.TypedDict"
 	}
 	var initOrder []string
+	privDecls := map[string][]string{}
 	opts := pyFieldOpts{
 		publicOnly:      true,
 		includeDefaults: true,
@@ -4201,6 +4203,7 @@ func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []
 		enumMembers:     isPyEnumClass(headerItem, aliases),
 		typedDict:       typedDict,
 		aliases:         aliases,
+		privDecls:       privDecls,
 	}
 	if opts.dataclassInit {
 		opts.initOrder = &initOrder
@@ -4213,7 +4216,29 @@ func pyClassSurfaceItems(name, headerItem string, decs, bodyLines, structBody []
 	if len(fields) > 1 && (opts.enumMembers || isPyNamedTupleClass(headerItem, aliases) || pyFieldsUseAuto(fields, aliases)) {
 		out = append(out, name+".__ordered_fields__("+strings.Join(fields, "; ")+")")
 	}
+	if len(privDecls) > 0 {
+		out = appendReferencedDecls(out, nil, privDecls, nil, func(item string, enqueue func(string)) {
+			scanPyClassPrivRefs(item, name, privDecls, enqueue)
+		})
+	}
 	return out
+}
+
+func scanPyClassPrivRefs(item, className string, privDecls map[string][]string, enqueue func(string)) {
+	scanPyItemRefs(item, privDecls, nil, enqueue)
+	prefix := className + "."
+	for _, tok := range rePyDottedIdent.FindAllString(item, -1) {
+		rest, ok := strings.CutPrefix(tok, prefix)
+		if !ok {
+			continue
+		}
+		if dot := strings.IndexByte(rest, '.'); dot >= 0 {
+			rest = rest[:dot]
+		}
+		if _, ok := privDecls[rest]; ok {
+			enqueue(rest)
+		}
+	}
 }
 
 func pyClassHeaderBases(headerItem string) []string {
@@ -5166,6 +5191,8 @@ type pyFieldOpts struct {
 	typedDict       bool
 	aliases         map[string]string
 	initOrder       *[]string
+	privDecls       map[string][]string
+	conds           []string
 }
 
 func pyBodyFields(className string, bodyLines, structBody []string, opts pyFieldOpts) []string {
@@ -5206,9 +5233,11 @@ func pyBodyFieldsStep(className string, raw, st []string, i, end, fieldIndent in
 	if headerEnd, colonCol, ok := matchPySuiteHeader(st, i, end); ok {
 		cond, nextChain := pyNextSuiteCond(*branchChain, pySuiteGuardHeader(raw, i, headerEnd, colonCol))
 		*branchChain = nextChain
+		childOpts := opts
+		childOpts.conds = append(slices.Clone(opts.conds), cond)
 		var sub []string
 		next := walkPySuiteBody(raw, st, end, fieldIndent, headerEnd, colonCol, func(subRaw, subSt []string, s, e, ind int) {
-			sub = append(sub, pyBodyFieldsRange(className, subRaw, subSt, s, e, ind, opts)...)
+			sub = append(sub, pyBodyFieldsRange(className, subRaw, subSt, s, e, ind, childOpts)...)
 		})
 		return prefixPyCondItems([]string{cond}, sub), next
 	}
@@ -5236,17 +5265,41 @@ func pyBodyFieldEntry(className string, bodyLines, structBody []string, i int, t
 		if entry, endIdx, ok := pyClassAssignFieldEntry(className, bodyLines, structBody, i, trimmed, opts); ok {
 			return entry, endIdx
 		}
+		return "", i
+	}
+	if entry, endIdx, ok := pyClassSlotAssignEntry(className, bodyLines, structBody, i, trimmed); ok {
+		return entry, endIdx
 	}
 	return "", i
 }
 
+func pyClassSlotAssignEntry(className string, bodyLines, structBody []string, i int, trimmed string) (string, int, bool) {
+	if rePySlotsAug.MatchString(trimmed) {
+		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+		return className + "." + stmt, endIdx, true
+	}
+	if !isPyAssignStart(trimmed) {
+		return "", i, false
+	}
+	stmt, structStmt, endIdx := collectPyBalancedStmtPair(bodyLines, structBody, i)
+	if _, priv, ok := parsePyAssignTargets(structStmt); ok && hasPyPublicClassDunder(priv) {
+		return className + "." + stmt, endIdx, true
+	}
+	return "", i, false
+}
+
 func pyClassAssignFieldEntry(className string, bodyLines, structBody []string, i int, trimmed string, opts pyFieldOpts) (string, int, bool) {
+	if rePySlotsAug.MatchString(trimmed) {
+		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+		return className + "." + stmt, endIdx, true
+	}
 	if isPyAssignStart(trimmed) {
 		stmt, structStmt, endIdx := collectPyBalancedStmtPair(bodyLines, structBody, i)
 		if pub, priv, ok := parsePyAssignTargets(structStmt); ok {
-			if len(pub) > 0 || (opts.enumMembers && hasPyEnumPrivTarget(priv)) {
+			if len(pub) > 0 || pyClassKeepsPrivTargets(opts, priv) {
 				return className + "." + stmt, endIdx, true
 			}
+			recordPyClassPrivDecl(opts, className, stmt, priv...)
 			return "", endIdx, true
 		}
 	}
@@ -5254,13 +5307,46 @@ func pyClassAssignFieldEntry(className string, bodyLines, structBody []string, i
 		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 		return className + "." + stmt, endIdx, true
 	}
-	if opts.enumMembers {
-		if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil && !strings.HasSuffix(m[1], "_") {
-			stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+	if m := rePyPrivVar.FindStringSubmatch(trimmed); m != nil {
+		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+		if pyClassKeepsPrivName(opts, m[1]) {
 			return className + "." + stmt, endIdx, true
 		}
+		recordPyClassPrivDecl(opts, className, stmt, m[1])
+		return "", endIdx, true
 	}
 	return "", i, false
+}
+
+func pyClassKeepsPrivTargets(opts pyFieldOpts, priv []string) bool {
+	return hasPyPublicClassDunder(priv) || (opts.enumMembers && hasPyEnumPrivTarget(priv))
+}
+
+func pyClassKeepsPrivName(opts pyFieldOpts, name string) bool {
+	return isPyPublicClassDunder(name) || (opts.enumMembers && !strings.HasSuffix(name, "_"))
+}
+
+func recordPyClassPrivDecl(opts pyFieldOpts, className, stmt string, names ...string) {
+	if opts.privDecls == nil {
+		return
+	}
+	entry := prefixPyCond(opts.conds, className+"."+stmt)
+	for _, nm := range names {
+		opts.privDecls[nm] = append(opts.privDecls[nm], entry)
+	}
+}
+
+func isPyPublicClassDunder(name string) bool {
+	return name == "__slots__" || name == "__match_args__"
+}
+
+func hasPyPublicClassDunder(priv []string) bool {
+	for _, name := range priv {
+		if isPyPublicClassDunder(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasPyEnumPrivTarget(priv []string) bool {
@@ -5277,11 +5363,13 @@ func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i i
 		stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
 		isEnum := opts.enumMembers && !strings.HasSuffix(fm[1], "_") && strings.Contains(stmt, "=")
 		isDC := isPyDataclassInitField(opts, stmt)
-		if !opts.typedDict && !isDC && !isEnum {
-			return "", endIdx
-		}
+		isDunder := isPyPublicClassDunder(fm[1])
 		_, rest, _ := strings.Cut(stmt, ":")
 		fieldSig := fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy)
+		if !opts.typedDict && !isDC && !isEnum && !isDunder {
+			recordPyClassPrivDecl(opts, className, fieldSig, fm[1])
+			return "", endIdx
+		}
 		if isDC {
 			recordPyDataclassInitField(opts, fieldSig)
 		}
@@ -5297,6 +5385,10 @@ func pyAnnotatedFieldEntry(className string, bodyLines, structBody []string, i i
 		return className + "." + fieldSig, endIdx
 	}
 	stmt, endIdx := collectPyBalancedStmt(bodyLines, structBody, i)
+	if isPyPublicClassDunder(fm[1]) {
+		_, rest, _ := strings.Cut(stmt, ":")
+		return className + "." + fm[1] + ":" + normalizeAPISpace(rest, apiSpacePy), endIdx
+	}
 	return className + "." + fm[1] + ":" + pyFieldAnnotationWithoutDefault(stmt), endIdx
 }
 
