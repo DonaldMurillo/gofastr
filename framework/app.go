@@ -253,6 +253,7 @@ type App struct {
 
 	fanout fanout.Fanout
 	live   liveState
+	pages  pageSink
 
 	secret          []byte
 	previousSecrets [][]byte
@@ -1003,6 +1004,7 @@ func (a *App) Mount(m Mountable) *App {
 	a.wireMountFanout(m)
 	a.wireMountSessionKeys(m)
 	a.wireMountEmbedHost(m)
+	a.wireMountSharedPages(m)
 	return a
 }
 
@@ -1728,7 +1730,7 @@ func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 		ch.Outbox = ob
 	}
 	ch.Registry = a.Registry
-	changesink.Set(ch, lazyLiveSink{s: &a.live.sink})
+	changesink.Set(ch, writeSink{live: lazyLiveSink{s: &a.live.sink}, app: a})
 	return ch
 }
 
