@@ -4216,3 +4216,94 @@ class AugSlotted:
 		t.Fatalf("expected struct_field_changed surface to detect __slots__ edit: before=%q after=%q", sfBefore, sfAfter)
 	}
 }
+
+func TestTSGlobalScriptAmbientDeclarations(t *testing.T) {
+	js := JSAdapter()
+	globalBase := []byte(`declare function configure(x: number): void;
+declare const VERSION: string;
+declare class Client {
+  ping(timeout: number): void;
+  private secret: number;
+}
+declare enum Mode {
+  Fast = 1,
+  Slow = 2,
+}
+declare namespace Legacy {
+  function init(port: number): void;
+}
+namespace ScriptNS {
+  function hidden(x: number): number { return x; }
+  export function exposed(x: number): number { return x; }
+}
+interface GlobalConfig {
+  host: string;
+}
+type GlobalID = string;
+`)
+	assertAPISurfaceCases(t, js, globalBase,
+		[]apiSurfaceCase{
+			{"declare-func-param", "configure(x: number)", "configure(x: string)"},
+			{"declare-const-type", "VERSION: string", "VERSION: number"},
+			{"declare-class-method", "ping(timeout: number)", "ping(timeout: string)"},
+			{"declare-enum-member", "Slow = 2,", "Slow = 3,"},
+			{"declare-namespace-func", "init(port: number)", "init(port: string)"},
+			{"script-namespace-export", "export function exposed(x: number): number", "export function exposed(x: string): number"},
+			{"global-interface-field", "host: string;", "host: number;"},
+			{"global-type-alias", "type GlobalID = string;", "type GlobalID = number;"},
+		},
+		[]apiSurfaceCase{
+			{"declare-class-private-member", "private secret: number;", "private secret: string;"},
+			{"script-namespace-private-func", "function hidden(x: number): number", "function hidden(x: string): number"},
+		},
+	)
+
+	moduleWithEmptyExport := []byte("export {};\ndeclare function internal(x: number): void;\n")
+	assertAPISurfaceCases(t, js, moduleWithEmptyExport, nil, []apiSurfaceCase{
+		{"empty-export-module-hides-ambient", "x: number", "x: string"},
+	})
+
+	moduleWithImport := []byte("import { Foo } from './foo';\ndeclare function internal(x: Foo): void;\n")
+	assertAPISurfaceCases(t, js, moduleWithImport, nil, []apiSurfaceCase{
+		{"import-module-hides-ambient", "internal(x: Foo)", "internal(x: string)"},
+	})
+
+	root := t.TempDir()
+	write(t, root, NeutralConfigFile, "strict: false\n")
+	write(t, root, "types/api.d.ts", "declare function configure(x: number): void;\n")
+	write(t, root, "docs/api.md", "# API\n")
+	write(t, root, "primitives/api/primitive.yml", `primitive: api
+summary: Ambient TS declarations.
+code: [types/]
+docs: [docs/api.md]
+obligations:
+  - kind: co_change
+    when: exported_api_changed
+    targets: [docs/api.md]
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	readMap := func(m map[string][]byte) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) { return m[p], nil }
+	}
+	before := []byte("declare function configure(x: number): void;\n")
+	after := []byte("declare function configure(x: string): void;\n")
+	if vs := c.EvaluateCoChange(
+		[]string{"types/api.d.ts"},
+		readMap(map[string][]byte{"types/api.d.ts": before}),
+		readMap(map[string][]byte{"types/api.d.ts": after}),
+	); len(vs) != 1 || vs[0].When != TriggerExportedAPI {
+		t.Fatalf("expected exported_api_changed violation on api.d.ts edit, got %+v", vs)
+	}
+	if vs := c.EvaluateCoChange(
+		[]string{"types/api.d.ts", "docs/api.md"},
+		readMap(map[string][]byte{"types/api.d.ts": before}),
+		readMap(map[string][]byte{"types/api.d.ts": after}),
+	); len(vs) != 0 {
+		t.Fatalf("expected companion doc update to satisfy api.d.ts obligation, got %+v", vs)
+	}
+}

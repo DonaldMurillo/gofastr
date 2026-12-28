@@ -6801,3 +6801,95 @@ func SafeKeyed() {
 		}
 	}
 }
+
+func TestCheckDSLMapParameterCallbacks(t *testing.T) {
+	files := map[string]string{
+		"pkg/a/a.go": `package a
+
+import "sync"
+
+var mu sync.Mutex
+
+func noop() {}
+func authorize() {}
+func emit() {}
+
+func run(callbacks map[string]func()) {
+	callbacks["emit"]()
+}
+
+func runRange(callbacks map[string]func()) {
+	for _, cb := range callbacks {
+		cb()
+	}
+}
+
+func runNested(callbacks map[string][]func()) {
+	callbacks["k"][0]()
+}
+
+func runLock(locks map[string]*sync.Mutex) {
+	locks["m"].Lock()
+	emit()
+	locks["m"].Unlock()
+}
+
+func Start() {
+	mu.Lock()
+	run(map[string]func(){"emit": emit})
+	mu.Unlock()
+}
+
+func StartRange() {
+	mu.Lock()
+	runRange(map[string]func(){"emit": emit})
+	mu.Unlock()
+}
+
+func StartNested() {
+	mu.Lock()
+	runNested(map[string][]func(){"k": {0: emit}})
+	mu.Unlock()
+}
+
+func StartLockMap() {
+	runLock(map[string]*sync.Mutex{"m": &mu})
+}
+
+func OrderMapParam() {
+	run(map[string]func(){"emit": emit})
+	authorize()
+}
+
+func RequireMapParam() {
+	run(map[string]func(){"auth": authorize})
+}
+
+func SafeMapParam() {
+	mu.Lock()
+	run(map[string]func(){"ok": noop})
+	mu.Unlock()
+}
+`,
+	}
+	for _, tc := range []struct {
+		expr     string
+		wantFail bool
+	}{
+		{"no_call_under_lock(mu -> emit) func=Start", true},
+		{"no_call_under_lock(mu -> emit) func=StartRange", true},
+		{"no_call_under_lock(mu -> emit) func=StartNested", true},
+		{"no_call_under_lock(mu -> emit) func=StartLockMap", true},
+		{"call_order(authorize < emit) func=OrderMapParam", true},
+		{"require_call(authorize) func=RequireMapParam", false},
+		{"no_call_under_lock(mu -> emit) func=SafeMapParam", false},
+	} {
+		got := evalSpecOnMap(t, files, tc.expr, []string{"pkg/a/"})
+		if tc.wantFail && len(got) == 0 {
+			t.Errorf("%s unexpectedly passed", tc.expr)
+		}
+		if !tc.wantFail && len(got) != 0 {
+			t.Errorf("%s unexpectedly failed: %v", tc.expr, got)
+		}
+	}
+}

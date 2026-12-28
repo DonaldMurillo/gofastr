@@ -9064,15 +9064,22 @@ func filterParamVal(typ ast.Expr, v localVal) localVal {
 
 func classifyParamType(typ ast.Expr) (mayFn, mayLock, mayBool bool) {
 	switch t := typ.(type) {
+	case *ast.ParenExpr:
+		return classifyParamType(t.X)
 	case *ast.Ellipsis:
 		return classifyParamType(t.Elt)
 	case *ast.ArrayType:
 		return classifyParamType(t.Elt)
+	case *ast.MapType:
+		return classifyParamType(t.Value)
 	case *ast.FuncType:
 		return true, false, false
-	case *ast.StarExpr, *ast.StructType:
+	case *ast.StarExpr:
+		mayFn, _, _ = classifyParamType(t.X)
+		return mayFn, true, false
+	case *ast.StructType:
 		return false, true, false
-	case *ast.MapType, *ast.ChanType:
+	case *ast.ChanType:
 		return false, false, false
 	case *ast.Ident:
 		return classifyIdentParamType(t.Name)
@@ -9149,7 +9156,8 @@ func bindFieldListVals(env *localEnv, fl *ast.FieldList, vals []localVal) {
 		if tname == "any" {
 			tname = ""
 		}
-		if _, isArr := p.typ.(*ast.ArrayType); isVariadic || isArr {
+		switch p.typ.(type) {
+		case *ast.Ellipsis, *ast.ArrayType, *ast.MapType:
 			tname = "[]"
 		}
 		env.declareType(p.name, tname)
