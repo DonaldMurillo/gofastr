@@ -69,7 +69,18 @@ type Pass struct {
 	// Config is the resolved configuration for this run.
 	Config *Config
 
-	files []SourceFile
+	// RequireSEO makes missing browser evidence a failure for screen apps.
+	RequireSEO bool
+
+	*passCache
+	covered map[deferKey]bool
+}
+
+// A run owns its coverage results, but shares the immutable source snapshot,
+// ASTs and memoized discovery with every other use of this Pass.
+type passCache struct {
+	files     []SourceFile
+	seoAssets []string
 
 	mu      sync.Mutex
 	fset    *token.FileSet
@@ -104,10 +115,12 @@ func NewPass(root string, cfg *Config) (*Pass, error) {
 		Root:       abs,
 		ModulePath: ReadModulePath(abs),
 		Config:     cfg,
-		fset:       token.NewFileSet(),
-		sources:    map[string][]byte{},
-		asts:       map[string]*ast.File{},
-		memo:       map[string]any{},
+		passCache: &passCache{
+			fset:    token.NewFileSet(),
+			sources: map[string][]byte{},
+			asts:    map[string]*ast.File{},
+			memo:    map[string]any{},
+		},
 	}
 	if err := p.discover(); err != nil {
 		return nil, err
@@ -143,6 +156,14 @@ func (p *Pass) discover() error {
 			}
 			if buildoutput.StaticExport(os.DirFS(path), ".") {
 				return fs.SkipDir
+			}
+			return nil
+		}
+		// Static servers may serve these without embedding them in Go.
+		// They affect browser evidence, but are not analyzer input files.
+		if strings.HasSuffix(path, ".html") || d.Name() == "robots.txt" || d.Name() == "sitemap.xml" {
+			if rel, err := filepath.Rel(p.Root, path); err == nil && d.Type().IsRegular() {
+				p.seoAssets = append(p.seoAssets, filepath.ToSlash(rel))
 			}
 			return nil
 		}

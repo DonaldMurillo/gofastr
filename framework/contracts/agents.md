@@ -45,6 +45,13 @@ r.Handle("POST", "/hooks/stripe", stripeWebhook)
 footer so a run that passes because half of it was switched off says so.
 A directive with no reason is itself a finding.
 
+**Work that must block production** belongs in `contracts.defer`.
+Use `gofastr defer GOFASTR1101 --route "GET /orders" --reason "Fixtures pending"`.
+Review with `gofastr verify --deferred` and run `gofastr defer --clean`
+after tests. Security violations cannot be deferred. Run
+`gofastr verify` in an app directory to collect fresh test coverage,
+run axe and measure SEO and Core Web Vitals in Chrome. See `gofastr docs contracts`.
+
 **Adopting on an existing app:** `gofastr verify --strict
 --baseline-write` records current findings as accepted debt and fails
 only on new ones. Counts are keyed by (rule, file), not line, so a

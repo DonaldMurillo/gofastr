@@ -167,6 +167,13 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 		}
 	}
 
+	// Coverage evidence is specific to this run. A reused Pass must not
+	// carry a prior manifest's successes across a missing or changed file.
+	if len(p.Config.Deferrals) > 0 {
+		run := *p
+		run.covered = make(map[deferKey]bool)
+		p = &run
+	}
 	start := time.Now()
 	raw, timings := runAll(p, selected, opts.Parallel)
 
@@ -293,6 +300,7 @@ func Run(p *Pass, opts RunOptions) (*Report, error) {
 	kept = dedupe(kept)
 	sortDiagnostics(kept)
 	report.Diagnostics = kept
+	report.evaluateDeferrals(p, active, raw, len(opts.Analyzers) == 0 && len(opts.Capabilities) == 0)
 	report.Duration = time.Since(start)
 	report.summarize()
 	return report, nil

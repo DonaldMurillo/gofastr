@@ -374,3 +374,11 @@ for you.
   `"postgres"` driver name. Import `_ "github.com/lib/pq"` or
   `_ "github.com/jackc/pgx/v5/stdlib"` to register the driver; without
   it, `sql.Open("postgres", …)` returns an error immediately.
+
+## Verification from an app directory
+
+`gofastr verify` enables semantic coverage in Go tests, including tests
+serving `app.Router()` through `httptest`. Each full run collects fresh
+evidence and publishes it after the tests pass. When several apps
+share a module, `axetest.WithCoverageDir(dir)` sends a browser scan's
+coverage to the selected app. Verification sets this automatically.

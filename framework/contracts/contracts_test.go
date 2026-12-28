@@ -2002,16 +2002,16 @@ func TestConfigCanEscalateNotOnlyRelax(t *testing.T) {
 	// and every test until now only exercised the downward direction.
 	dir := t.TempDir()
 	writeTemp(t, dir, "gofastr.settings.yml",
-		"contracts:\n  rules:\n    GOFASTR1902: error\n  routing: error\n")
+		"contracts:\n  rules:\n    GOFASTR1502: error\n  routing: error\n")
 	cfg, err := LoadConfig(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	unguarded, _ := LookupRule(RuleUnguardedMutation)
-	if unguarded.Severity != SeverityWarn {
-		t.Fatalf("test premise broken: %s now defaults to %v", unguarded.ID, unguarded.Severity)
+	loop, _ := LookupRule(RuleQueryInLoop)
+	if loop.Severity != SeverityWarn {
+		t.Fatalf("test premise broken: %s now defaults to %v", loop.ID, loop.Severity)
 	}
-	if got := cfg.SeverityFor(unguarded); got != SeverityError {
+	if got := cfg.SeverityFor(loop); got != SeverityError {
 		t.Errorf("rule escalation not applied: %v", got)
 	}
 	// Capability-level escalation too.
