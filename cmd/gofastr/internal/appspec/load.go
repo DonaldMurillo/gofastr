@@ -55,7 +55,12 @@ func loadAppSpecDir(path string) (AppSpec, error) {
 			continue
 		}
 		foundAppSpec = true
-		next, err := loadAppSpecDirEntry(path, entry.Name(), appNode, appKeyFile)
+		// Follows a symlink: a project may share a fragment that lives outside its spec directory.
+		node, err := parseAppSpecFile(filepath.Join(path, entry.Name()))
+		if err != nil {
+			return AppSpec{}, fragmentError{entry.Name(), err}
+		}
+		next, err := decodeAppSpecDirEntry(node, path, entry.Name(), appNode, appKeyFile)
 		if err != nil {
 			return AppSpec{}, err
 		}
@@ -75,12 +80,7 @@ func loadAppSpecDir(path string) (AppSpec, error) {
 	return merged, nil
 }
 
-// loadAppSpecDirEntry follows a symlink: a project may share a fragment that lives outside its spec directory.
-func loadAppSpecDirEntry(dir, name string, appNode *coreyaml.Node, appKeyFile map[string]string) (AppSpec, error) {
-	node, err := parseAppSpecFile(filepath.Join(dir, name))
-	if err != nil {
-		return AppSpec{}, fragmentError{name, err}
-	}
+func decodeAppSpecDirEntry(node *coreyaml.Node, dir, name string, appNode *coreyaml.Node, appKeyFile map[string]string) (AppSpec, error) {
 	next, err := DecodeAppSpec(node)
 	if err != nil {
 		return AppSpec{}, fragmentError{name, err}
