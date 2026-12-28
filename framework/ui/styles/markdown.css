@@ -61,9 +61,9 @@
   vertical-align: -0.15em;
 }
 
-[data-cui-comp="ui-markdown"] .md-align-left { text-align: left; }
+[data-cui-comp="ui-markdown"] .md-align-left { text-align: start; }
 [data-cui-comp="ui-markdown"] .md-align-center { text-align: center; }
-[data-cui-comp="ui-markdown"] .md-align-right { text-align: right; }
+[data-cui-comp="ui-markdown"] .md-align-right { text-align: end; }
 [data-cui-comp="ui-markdown"] .md-align-justify { text-align: justify; }
 
 [data-cui-comp="ui-markdown"] mark {

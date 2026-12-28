@@ -818,7 +818,7 @@ func TestMarkdownProseRulesWin(t *testing.T) {
 	})()`, &got)); err != nil {
 		t.Fatal(err)
 	}
-	for k, want := range map[string]string{"middle": "center", "last": "right", "bullets": "none", "figure": "0px", "heading": "true"} {
+	for k, want := range map[string]string{"middle": "center", "last": "end", "bullets": "none", "figure": "0px", "heading": "true"} {
 		if got[k] != want {
 			t.Errorf("%s = %q, want %q", k, got[k], want)
 		}

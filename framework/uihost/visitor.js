@@ -7,7 +7,15 @@
   'use strict';
   const needs = (document.currentScript?.getAttribute('data-cui-visitor') || '').split(' ');
   const host = window.__gofastr_transport;
-  const send = (input, init) => (typeof host == 'function' ? host(input, init) : fetch(input, init));
+  const hostFetch = (u, i) => ((window.__gofastr && window.__gofastr.fetch) || fetch)(u, i);
+  // Sends below hold. The slot is as it was before hold for the length of the
+  // call, or the runtime's fetch would hand the request back to hold.
+  const send = (input, init) => {
+    if (typeof host == 'function') return host(input, init);
+    const slot = window.__gofastr_transport;
+    window.__gofastr_transport = host;
+    try { return hostFetch(input, init); } finally { window.__gofastr_transport = slot; }
+  };
   const meta = (name) => document.querySelector('meta[name="' + CSS.escape(name) + '"]');
 
   let asked = null;
@@ -44,11 +52,9 @@
     }
     const { csrf } = await visitor();
     const method = (init?.method || input?.method || 'GET').toUpperCase();
-    if (csrf && method != 'GET' && method != 'HEAD' && !headers.has('X-CSRF-Token')) {
-      headers.set('X-CSRF-Token', csrf);
-      init = { ...init, headers };
-    }
-    return send(input, init);
+    if (csrf && method != 'GET' && method != 'HEAD' && !headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrf);
+    // A Headers object marks a write the live module has already dressed.
+    return send(input, { ...init, headers });
   };
   window.__gofastr_transport = hold;
 

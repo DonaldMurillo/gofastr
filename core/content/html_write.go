@@ -373,7 +373,7 @@ var markTags = map[string]string{
 
 func (w *htmlWriter) mark(m Mark, inner render.HTML) render.HTML {
 	if tag, ok := markTags[m.Type]; ok {
-		return render.HTML("<"+tag+">") + inner + render.HTML("</"+tag+">")
+		return render.Tag(tag, nil, inner)
 	}
 	if m.Type != Link {
 		if w.o.Mark != nil {
