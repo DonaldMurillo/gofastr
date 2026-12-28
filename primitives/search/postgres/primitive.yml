@@ -29,6 +29,10 @@ invariants:
       - test: battery/search.TestPostgresLongTableIndexes
       - test: battery/search.TestPostgresKeepsReleasedTsvIndex
       - test: battery/search.TestPgRelNameFitsAndDiffers
+  - id: old-vectors-are-split-again
+    rule: The comment on tsv_prefix says how a table's vectors were split. A table an older release filled gets tsv and tsv_prefix of every row written again as Index writes them today, in batches by id, so a document indexed before a change to gluedPunctuation answers the queries a new one does. No row is emptied first, so a search between two batches finds every document; a start cut short begins again at the first row.
+    enforced_by:
+      - test: battery/search.TestPostgresResplitsOldVectors
   - id: backfill-runs-until-no-row-is-left
     rule: ensurePrefixColumn fills tsv_prefix in batches until a probe finds no unfilled row, so a batch another replica emptied does not end it early.
     enforced_by:

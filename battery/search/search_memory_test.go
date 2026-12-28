@@ -470,6 +470,9 @@ func TestSearchMatchParity(t *testing.T) {
 		{ID: "path", Type: "note", Text: "see src/app/page.tsx+layout.tsx in ~/work"},
 		{ID: "markup", Type: "note", Text: "returns List<String>&error"},
 		{ID: "stemmed", Type: "note", Text: "open docs/running.md"},
+		{ID: "invoice", Type: "note", Text: "Invoice INV-1234 is due"},
+		{ID: "phone", Type: "note", Text: "call 555-9876 today"},
+		{ID: "dated", Type: "note", Text: "the covid-19 test"},
 	}
 	inPunctuated := []matchCase{
 		{"email", Query{Text: "admin@acme.test"}, []string{"mail"}},
@@ -486,6 +489,13 @@ func TestSearchMatchParity(t *testing.T) {
 		{"prefix of a later part", Query{Text: "tsx layo"}, []string{"path"}},
 		{"prefix past the stem of a later part", Query{Text: "docs/runnin"}, []string{"stemmed"}},
 		{"prefix ending in punctuation", Query{Text: "admin@ac"}, []string{"mail"}},
+		// Postgres read the digits after a hyphen as a signed number, "-1234".
+		{"number after a hyphen", Query{Text: "1234"}, []string{"invoice"}},
+		{"both sides of a hyphen", Query{Text: "inv 1234"}, []string{"invoice"}},
+		{"hyphenated code", Query{Text: "INV-1234"}, []string{"invoice"}},
+		{"second half of a phone number", Query{Text: "9876"}, []string{"phone"}},
+		{"word and number", Query{Text: "covid 19"}, []string{"dated"}},
+		{"word, hyphen, number", Query{Text: "covid-19"}, []string{"dated"}},
 	}
 	for name, open := range backends {
 		t.Run(name, func(t *testing.T) {
@@ -659,7 +669,7 @@ func TestBuildTsQuery(t *testing.T) {
 		{"parens payload matches nothing-everything", "a & b | c :* ! (", "a & b & c:*"},
 		{"dedupes repeated", "go go go", "go:*"},
 		{"dedupes case-insensitive", "Go go GO", "go:*"},
-		{"hyphen term kept internal", "e-commerce", "e-commerce:*"},
+		{"hyphen splits a term", "e-commerce", "e & commerce:*"},
 		{"leading trailing hyphens trimmed", "--foo--", "foo:*"},
 		{"pure punctuation dropped", "---", ""},
 		{"underscore kept", "foo_bar baz", "foo_bar & baz:*"},
@@ -1221,6 +1231,60 @@ func TestPostgresPrefixBackfillsOldTable(t *testing.T) {
 	assertSingleID(t, idx, Query{Text: "paginat"}, "1")
 }
 
+// A table the last release filled holds "INV-1234" as inv and the signed
+// number -1234, which a query split at the hyphen does not match. The first
+// start after the upgrade writes its vectors again.
+func TestPostgresResplitsOldVectors(t *testing.T) {
+	ctx, db := context.Background(), openSearchPG(t)
+	idx := openPostgresSearch(t, db, PostgresConfig{WeightedFields: map[string]byte{"title": 'B'}})
+	if err := idx.Index(ctx, Document{ID: "1", Text: "invoice INV-1234", Fields: map[string]any{"title": "PO-77 widget"}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, text := range map[string]string{"2": "invoice two", "3": "invoice three"} {
+		if err := idx.Index(ctx, Document{ID: id, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE search_documents DISABLE TRIGGER USER`,
+		`UPDATE search_documents SET tsv = to_tsvector('english', text || ' ' || coalesce(fields->>'title', '')), tsv_prefix = to_tsvector('simple', text || ' ' || coalesce(fields->>'title', ''))`,
+		`ALTER TABLE search_documents ENABLE TRIGGER USER`,
+		`COMMENT ON COLUMN search_documents.tsv_prefix IS '` + prefixFilledComment + `'`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res := mustSearch(t, idx, Query{Text: "1234"}); len(res) != 0 {
+		t.Fatalf("the old vectors already answer 1234 (%d hits), so this proves nothing", len(res))
+	}
+	// The rows are written again a batch at a time and none is emptied first:
+	// a search in between finds all of them.
+	defer func(n int) { prefixBackfillBatch = n }(prefixBackfillBatch)
+	prefixBackfillBatch = 1
+	batches := 0
+	afterPrefixBatch = func(int64) {
+		batches++
+		if res := mustSearch(t, idx, Query{Text: "invoi"}); len(res) != 3 {
+			t.Errorf("batch %d: %d of 3 documents found while the vectors are written again", batches, len(res))
+		}
+	}
+	defer func() { afterPrefixBatch = nil }()
+	if err := idx.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if batches < 3 {
+		t.Errorf("the vectors were written again in %d batches, want >= 3", batches)
+	}
+	for _, q := range []string{"INV-1234", "1234", "PO-77", "77 widg"} {
+		assertSingleID(t, idx, Query{Text: q}, "1")
+	}
+	batches = 0
+	if err := idx.EnsureSchema(ctx); err != nil || batches != 0 {
+		t.Errorf("second start: %v, %d batches, want none", err, batches)
+	}
+}
+
 func TestPostgresBackfillLeavesTableOpen(t *testing.T) {
 	ctx, db := context.Background(), openSearchPG(t)
 	seedOldPGTable(t, db, false, "1", "2", "3")
@@ -1467,7 +1531,7 @@ func TestBuildFts5Query(t *testing.T) {
 		{"parens payload", "(a) (b)", `"a" "b"*`},
 		{"dedupes repeated", "go go go", `"go"*`},
 		{"dedupes case-insensitive", "Go go GO", `"go"*`},
-		{"hyphen term kept internal", "e-commerce", `"e-commerce"*`},
+		{"hyphen splits a term", "e-commerce", `"e" "commerce"*`},
 		{"column filter split", "col:value other", `"col" "value" "other"*`},
 		{"apostrophe splits", "won't", `"won" "t"*`},
 		{"other-number rune kept", "H₂O", `"h₂o"*`},

@@ -209,9 +209,19 @@ var afterPrefixBatch func(filled int64)
 
 var prefixBackfillBatch = 1000
 
-const prefixFilledComment = "gofastr search: tsv_prefix filled"
+// The comment on tsv_prefix says how far a table's vectors are.
+// prefixFilledComment is what releases before the hyphen became a word
+// boundary left: every row filled, split the old way.
+const (
+	prefixFilledComment   = "gofastr search: tsv_prefix filled"
+	vectorsStaleComment   = "gofastr search: vectors being split again"
+	vectorsCurrentComment = "gofastr search: vectors split at hyphens"
+)
 
-const gluedPunctuation = `'./@+<&~', '       '`
+// gluedPunctuation turns each mark Postgres would keep inside a word into a
+// space, as the query's terms are split. The hyphen is one of them: the parser
+// reads "INV-1234" as inv and the signed number -1234.
+const gluedPunctuation = `'./@+<&~-', '        '`
 
 const prefixTriggerBody = `
 BEGIN
@@ -224,13 +234,9 @@ END
 `
 
 func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
-	var has bool
-	var comment sql.NullString
-	if err := p.db.QueryRowContext(ctx, `SELECT
-		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped),
-		(SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped)`,
-		p.quotedTable).Scan(&has, &comment); err != nil {
-		return fmt.Errorf("search: probe tsv_prefix: %w", err)
+	has, comment, err := p.prefixColumn(ctx)
+	if err != nil {
+		return err
 	}
 	if !has {
 		if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS tsv_prefix TSVECTOR`, p.quotedTable)); err != nil {
@@ -240,15 +246,92 @@ func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
 	if err := p.ensurePrefixTrigger(ctx); err != nil {
 		return err
 	}
-	if has && comment.String == prefixFilledComment {
+	switch comment {
+	case vectorsCurrentComment:
 		return nil
+	case prefixFilledComment, vectorsStaleComment:
+		if err := p.resplitVectors(ctx); err != nil {
+			return err
+		}
 	}
-	backfill := fmt.Sprintf(`UPDATE %[1]s SET text = text
+	if err := p.fillVectors(ctx); err != nil {
+		return err
+	}
+	return p.commentPrefix(ctx, vectorsCurrentComment)
+}
+
+func (p *PostgresSearch) prefixColumn(ctx context.Context) (has bool, comment string, err error) {
+	var c sql.NullString
+	if err := p.db.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped),
+		(SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'tsv_prefix' AND NOT attisdropped)`,
+		p.quotedTable).Scan(&has, &c); err != nil {
+		return false, "", fmt.Errorf("search: probe tsv_prefix: %w", err)
+	}
+	return has, c.String, nil
+}
+
+func (p *PostgresSearch) commentPrefix(ctx context.Context, comment string) error {
+	if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`COMMENT ON COLUMN %s.tsv_prefix IS '%s'`, p.quotedTable, comment)); err != nil {
+		return fmt.Errorf("search: mark tsv_prefix: %w", err)
+	}
+	return nil
+}
+
+// resplitVectors writes tsv and tsv_prefix again on a table an older release
+// filled, a batch at a time in id order, and says so on the column first. No
+// row is emptied, so each stays as findable as it was until its turn comes.
+// A start that is cut short begins again at the first row.
+func (p *PostgresSearch) resplitVectors(ctx context.Context) error {
+	if err := p.commentPrefix(ctx, vectorsStaleComment); err != nil {
+		return err
+	}
+	tsv, args := p.tsvFromRow()
+	args = append(args, "")
+	resplit := fmt.Sprintf(`WITH done AS (
+			UPDATE %[1]s SET text = text, tsv = %[2]s
+			WHERE id IN (SELECT id FROM %[1]s WHERE id > $%[3]d ORDER BY id LIMIT $1) RETURNING id)
+		SELECT count(*), coalesce(max(id), '') FROM done`, p.quotedTable, tsv, len(args))
+	for {
+		args[0] = prefixBackfillBatch
+		var n int64
+		if err := p.db.QueryRowContext(ctx, resplit, args...).Scan(&n, &args[len(args)-1]); err != nil {
+			return fmt.Errorf("search: split the vectors again: %w", err)
+		}
+		if afterPrefixBatch != nil {
+			afterPrefixBatch(n)
+		}
+		if n == 0 {
+			return nil
+		}
+	}
+}
+
+// tsvFromRow is the SQL that computes a row's tsv as Index splits it today,
+// with its arguments: $1 is left for the caller and $2 is the language.
+func (p *PostgresSearch) tsvFromRow() (string, []any) {
+	args := []any{nil, p.language}
+	var tsv strings.Builder
+	fmt.Fprintf(&tsv, "setweight(to_tsvector($2::regconfig, translate(text, %s)), 'A')", gluedPunctuation)
+	for _, key := range p.weightedFieldOrder {
+		args = append(args, key)
+		fmt.Fprintf(&tsv, " || setweight(to_tsvector($2::regconfig, translate(coalesce(fields->>$%d, ''), %s)), '%c')",
+			len(args), gluedPunctuation, p.weightedFields[key])
+	}
+	return tsv.String(), args
+}
+
+// fillVectors writes tsv again, split as Index splits it today, for every row
+// whose tsv_prefix is empty; the trigger fills tsv_prefix on the same write.
+func (p *PostgresSearch) fillVectors(ctx context.Context) error {
+	tsv, args := p.tsvFromRow()
+	backfill := fmt.Sprintf(`UPDATE %[1]s SET text = text, tsv = %[2]s
 		WHERE tsv_prefix IS NULL AND id IN (SELECT id FROM %[1]s WHERE tsv_prefix IS NULL LIMIT $1)`,
-		p.quotedTable)
+		p.quotedTable, tsv)
 	remaining := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE tsv_prefix IS NULL)`, p.quotedTable)
 	for {
-		res, err := p.db.ExecContext(ctx, backfill, prefixBackfillBatch)
+		args[0] = prefixBackfillBatch
+		res, err := p.db.ExecContext(ctx, backfill, args...)
 		if err != nil {
 			return fmt.Errorf("search: backfill tsv_prefix: %w", err)
 		}
@@ -267,13 +350,9 @@ func (p *PostgresSearch) ensurePrefixColumn(ctx context.Context) error {
 			return fmt.Errorf("search: backfill tsv_prefix: %w", err)
 		}
 		if !left {
-			break
+			return nil
 		}
 	}
-	if _, err := p.db.ExecContext(ctx, fmt.Sprintf(`COMMENT ON COLUMN %s.tsv_prefix IS '%s'`, p.quotedTable, prefixFilledComment)); err != nil {
-		return fmt.Errorf("search: mark tsv_prefix filled: %w", err)
-	}
-	return nil
 }
 
 func (p *PostgresSearch) ensurePrefixTrigger(ctx context.Context) error {
@@ -649,11 +728,11 @@ func sanitizeTsTerm(s string) string {
 			b.WriteRune(unicode.ToLower(r))
 		}
 	}
-	return strings.Trim(b.String(), "-_")
+	return strings.Trim(b.String(), "_")
 }
 
 func termRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '-'
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_'
 }
 
 var _ Backend = (*PostgresSearch)(nil)
